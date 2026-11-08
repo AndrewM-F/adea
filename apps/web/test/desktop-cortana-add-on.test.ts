@@ -27,7 +27,7 @@ afterEach(() => {
 })
 
 const RELEASE = { tag: 'v1.2.3', version: '1.2.3', requestedPermissions: ['context-read'] }
-const MAPPING = { projectId: null, suggestedProjectId: 'adea-1a2b3c4d' }
+const MAPPING = { projectId: null, suggestedProjectId: 'default' }
 
 describe('desktop Cortana add-on bridge', () => {
   test('sends each lifecycle step to its shell command with exact arguments', async () => {

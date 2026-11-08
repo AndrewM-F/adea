@@ -145,6 +145,13 @@ function fakeAdapter() {
 }
 
 const ACCOUNT = '11111111-1111-4111-8111-111111111111'
+/** Cortana's ExternalWorkspaceMapping::new id for LANE. */
+const MAPPING_1 = `map_${createHash('sha256')
+  .update(
+    '{"consumer_id":"adea-agent-hq","cortana_project_id":"proj-1","external_workspace_id":"ws-1"}'
+  )
+  .digest('hex')
+  .slice(0, 24)}`
 const LANE: CortanaWorkspaceLane = {
   workspaceId: 'ws-1',
   projectId: 'proj-1',
@@ -346,6 +353,7 @@ describe('installing, running and removing the add-on', () => {
         projectId: 'proj-1',
         scopeDigest: LANE.scopeDigest,
         contextEndpoint: 'http://127.0.0.1:47331/v1/provider/local/context',
+        mappingRef: MAPPING_1,
         principalRef: 'adea-agent-ws-1',
         agentToken: 'token-1',
         approverRef: 'adea-agent-hq-ws-1',
@@ -366,7 +374,12 @@ describe('installing, running and removing the add-on', () => {
           '127.0.0.1:47331',
           '--no-web',
         ],
-        env: { CORTANA_ADDON_AGENT_TOKEN_0: 'token-1', CORTANA_ADDON_APPROVER_TOKEN_0: 'token-2' },
+        env: {
+          CORTANA_ADDON_AGENT_TOKEN_0: 'token-1',
+          CORTANA_ADDON_APPROVER_TOKEN_0: 'token-2',
+          // Cortana stops itself once this shell is gone, even if the shell never signals it.
+          CORTANA_ADDON_PARENT_PID: String(process.pid),
+        },
         cwd: root,
         // Cortana's own output is kept for the owner and testers, next to the add-on.
         logFile: join(root, 'logs', 'cortana.log'),
@@ -431,6 +444,8 @@ describe('installing, running and removing the add-on', () => {
       CORTANA_CONTEXT_PRINCIPAL_REF: 'adea-agent-ws-1',
       CORTANA_CONTEXT_PROJECT_REF: 'proj-1',
       CORTANA_CONTEXT_SCOPE_DIGEST: LANE.scopeDigest,
+      // Agents name the mapping when they propose a memory.
+      CORTANA_CONTEXT_MAPPING_REF: MAPPING_1,
     })
     expect(Object.values(env)).not.toContain('token-1')
     expect(env.PI_HOST_MACHINE).toBe('desktop')
@@ -479,6 +494,7 @@ describe('installing, running and removing the add-on', () => {
       projectId: 'proj-1',
       scopeDigest: LANE.scopeDigest,
       contextEndpoint: 'http://127.0.0.1:3211/v1/provider/local/context',
+      mappingRef: MAPPING_1,
       principalRef: 'adea-agent-ws-1',
       agentToken: 'agent-token',
       approverRef: 'adea-agent-hq-ws-1',
@@ -1321,7 +1337,7 @@ describe('the App Library commands', () => {
     // A window names only a project; the shell binds it to its own workspace and account.
     expect(await invoke('cortana_add_on_mapping')).toEqual({
       ok: true,
-      value: { projectId: null, suggestedProjectId: 'adea-ws1' },
+      value: { projectId: null, suggestedProjectId: 'default' },
     })
     for (const projectId of [7, '', 'my notes', '../escape', 'x'.repeat(201)])
       expect(await invoke('cortana_add_on_activate', { projectId })).toEqual({
@@ -1346,7 +1362,7 @@ describe('the App Library commands', () => {
     ])
     expect(await invoke('cortana_add_on_mapping')).toEqual({
       ok: true,
-      value: { projectId: 'work-notes', suggestedProjectId: 'adea-ws1' },
+      value: { projectId: 'work-notes', suggestedProjectId: 'default' },
     })
     expect((await invoke('cortana_add_on_state')).value).toMatchObject({
       active: true,
@@ -1544,5 +1560,66 @@ describe('the App Library commands', () => {
         ok: false,
         error: 'cortana_add_on_unavailable',
       })
+  })
+})
+
+describe('the shell around the running add-on', () => {
+  test('every lifecycle step tells the shell, so the Pi host picks up the lane without a restart', async () => {
+    const release = fakeRelease()
+    let changes = 0
+    const { host: cortana } = host(tempRoot(), release.key, { onLaneChange: () => changes++ })
+    cortana.install({ ...release, approvedPermissions: ALL_PERMISSIONS })
+    expect(changes).toBe(0)
+    const activated = await cortana.activate({ lanes: [LANE] })
+    expect(activated.ok).toBe(true)
+    // The lane is readable by the time the shell is told.
+    await Promise.resolve()
+    expect(changes).toBe(1)
+    expect(cortana.access('ws-1')?.mappingRef).toBe(MAPPING_1)
+    await cortana.deactivate()
+    await Promise.resolve()
+    expect(changes).toBe(2)
+    expect(cortana.access('ws-1')).toBeUndefined()
+    // A refused step tells the shell too: the lane it reads is unchanged, so nothing restarts.
+    const { host: refusing } = host(tempRoot(), release.key, { onLaneChange: () => changes++ })
+    expect((await refusing.activate({ lanes: [LANE] })).ok).toBe(false)
+    await Promise.resolve()
+    expect(changes).toBe(3)
+  })
+
+  test('the exit path signals the Cortana process this shell launched, once', async () => {
+    const release = fakeRelease()
+    const children: Array<ReturnType<typeof Bun.spawn>> = []
+    const { host: cortana } = host(tempRoot(), release.key, {
+      // A real process stands in for Cortana: the exit path signals its pid.
+      adapter: () => ({
+        async spawn() {
+          const child = Bun.spawn(['sleep', '30'], { stdout: 'ignore', stderr: 'ignore' })
+          children.push(child)
+          const identity = {
+            pid: child.pid,
+            pidStartIdentity: 'start',
+            executableIdentity: 'sleep',
+          }
+          return { identity, processGroup: `pgid-${child.pid}` }
+        },
+        async currentIdentity(pid: number) {
+          return { pid, pidStartIdentity: 'start', executableIdentity: 'sleep', processGroup: 'g' }
+        },
+        async probe() {
+          return 'responsive' as const
+        },
+        async signalIdentity(identity: { pid: number }) {
+          process.kill(identity.pid, 'SIGTERM')
+        },
+      }),
+    })
+    cortana.install({ ...release, approvedPermissions: ALL_PERMISSIONS })
+    expect((await cortana.activate({ lanes: [LANE] })).ok).toBe(true)
+    expect(children).toHaveLength(1)
+    cortana.terminateOnExit()
+    cortana.terminateOnExit()
+    expect(await children[0]!.exited).not.toBe(0)
+    expect(children[0]!.signalCode).toBe('SIGTERM')
   })
 })

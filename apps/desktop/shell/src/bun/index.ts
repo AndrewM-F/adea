@@ -101,6 +101,7 @@ import {
 import { reconcileSupervisionAtBoot } from './boot-supervision'
 import { createAppCoreHost } from '../herdr-core'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
+import { installShellExit } from '../shell-exit'
 import { createDeviceLocalAgent } from '../local-agent'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
 import { createProjectConversationAuthorization } from '../local-agent/project-conversations'
@@ -390,6 +391,10 @@ const cortanaAddOn = createCortanaAddOnHost({
   dataDir: DATA_DIR,
   appVersion: APP_VERSION,
   port: CORTANA_ADD_ON_DEFAULT_PORT,
+  // Activating, deactivating or updating changes the lane the Pi host is pointed at: reconcile so
+  // the host restarts on the new lane now, not at the next app launch. `piDevice` is declared
+  // below; no lifecycle step settles before it exists, and a throw here is swallowed.
+  onLaneChange: () => void piDevice.reconcile(),
 })
 // This machine's own conversations (local-agent/): the personal workspace's Agent view needs no
 // account. `piDevice` is declared below; the host is only read once a command runs.
@@ -952,13 +957,15 @@ const piDevice = createPiDeviceManager({
   harnessSessions: () => host?.harness,
   cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
 })
-// A quit by signal (logout, Activity Monitor, `kill`) runs no 'exit' handler on its own, which left
-// the Pi host running with nothing to stop it. Stop it here, then exit the usual way.
-for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const)
-  process.on(signal, () => process.exit(0))
-process.on('exit', () => {
-  piDevice.stop()
-  cortanaAddOn.terminateOnExit()
+// A quit by signal (logout, Activity Monitor, `kill`) stops the Pi host and the Cortana add-on in
+// the signal handler itself, then the app's launcher, then exits (shell-exit.ts).
+installShellExit({
+  stopOwned: () => {
+    piDevice.stop()
+    cortanaAddOn.terminateOnExit()
+  },
+  execPath: process.execPath,
+  parentPid: () => process.ppid,
 })
 void cortanaAddOn.resume().then((resumed) => {
   if (resumed && !resumed.ok)

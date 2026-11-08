@@ -97,7 +97,8 @@ holds accounts, configuration, and relay brokering only.
   export to a folder the owner picks before anything is removed. While the release key is
   unpublished, the entry says so and install fails closed as `untrusted_key`.
 - Activating maps the window's workspace to a Cortana project the owner names (prefilled
-  with `adea-<workspace>`; Cortana's opaque-id rules). Only the project id crosses the
+  with Cortana's own `default` project, where its sources land unless the owner names
+  another; Cortana's opaque-id rules). Only the project id crosses the
   bridge (`cortana_add_on_activate { projectId }`): the shell binds it to the workspace its
   own identity authorizes, derives the consumer scope digest (`sha256:` over the sorted-key
   JSON of consumer, workspace, project and ACL) and records the local account at the
@@ -106,7 +107,16 @@ holds accounts, configuration, and relay brokering only.
   `state/lane.json` and to the Pi host. Other workspaces already mapped on the machine keep
   their lanes; mappings survive deactivate (`cortana_add_on_mapping` reads them back) and go
   with uninstall. No account is needed: the device-local Pi host gets the lane of the
-  machine's own workspace, signed in or not.
+  machine's own workspace, signed in or not. Every lifecycle step (activate, deactivate,
+  update, uninstall) reconciles the Pi host, so it restarts on the new lane at once, and the
+  Pi host also receives the mapping id (`CORTANA_CONTEXT_MAPPING_REF`): with it, agents get
+  `propose_memory`, which submits a bounded `MemoryWriteProposal` as the workspace's agent
+  principal. Agent HQ approves or rejects it as the approver principal; only an approved
+  proposal is applied, through Cortana's idempotent write.
+- The shell owns the Cortana process's lifetime. A quit by signal stops it (and the Pi host)
+  in the signal handler itself, then the app's launcher; Cortana also receives
+  `CORTANA_ADDON_PARENT_PID` and stops itself once that process is gone, so a shell that dies
+  without its exit path never leaves Cortana serving.
 - The certification lanes that moved out of #130 run in the Cortana
   repository (`tests/addon_certification.rs`), not in Adea's gates.
 

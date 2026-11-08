@@ -204,14 +204,11 @@ function cortanaActivationLanes(
 
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** The project a new mapping starts from: this workspace's own, unique on the machine. */
-function suggestedCortanaProject(workspaceId: string): string {
-  const short = workspaceId
-    .replace(/[^A-Za-z0-9]/g, '')
-    .slice(0, 8)
-    .toLowerCase()
-  return `adea-${short || 'workspace'}`
-}
+/**
+ * The project a new mapping starts from: Cortana's own default project, where its sources land
+ * unless the owner names another. A made-up per-workspace id mapped an empty project.
+ */
+const SUGGESTED_CORTANA_PROJECT = 'default'
 
 /** A new file for Cortana's memory export in the folder the owner picked. */
 function cortanaExportFile(folder: unknown, at: Date): string {
@@ -1013,7 +1010,7 @@ export function createCommandSurface(
       const lane = cortana.mappedLanes().find((entry) => entry.workspaceId === workspaceId)
       return {
         projectId: lane?.projectId ?? null,
-        suggestedProjectId: suggestedCortanaProject(workspaceId),
+        suggestedProjectId: SUGGESTED_CORTANA_PROJECT,
       }
     },
     // The owner maps this workspace to a Cortana project and activates in one step.

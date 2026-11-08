@@ -57,7 +57,7 @@ function fakeService(initial: State, overrides: Partial<Service> = {}) {
       calls.push(['update', release.tag, approved])
       state = { ...state, version: release.version }
     },
-    mapping: async () => ({ projectId: mapped, suggestedProjectId: 'adea-1a2b3c4d' }),
+    mapping: async () => ({ projectId: mapped, suggestedProjectId: 'default' }),
     activate: async (projectId) => {
       calls.push(['activate', projectId])
       mapped = projectId
@@ -154,7 +154,7 @@ test('Activate maps this workspace to the Cortana project the owner names', asyn
   const { service, calls } = fakeService({ availability: 'installed', releaseKeyPublished: true })
   await mount(service)
   expect(text()).toContain('Cortana project for this workspace')
-  expect(projectInput()?.value).toBe('adea-1a2b3c4d')
+  expect(projectInput()?.value).toBe('default')
   expect(button('Activate')?.disabled).toBe(false)
 
   // Only ids Cortana accepts can be submitted.

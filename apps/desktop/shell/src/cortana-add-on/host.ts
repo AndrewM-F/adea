@@ -163,6 +163,8 @@ export type CortanaWorkspaceAccess = Readonly<{
   projectId: string
   scopeDigest: string
   contextEndpoint: string
+  /** Cortana's mapping id for this workspace: agents name it when they propose a memory. */
+  mappingRef: string
   principalRef: string
   agentToken: string
   approverRef: string
@@ -392,6 +394,13 @@ export function createCortanaAddOnHost(
     token?: () => string
     /** How often a running Cortana's process identity is re-observed. */
     watchIntervalMs?: number
+    /** The process Cortana watches for (this shell); production passes nothing. */
+    parentPid?: number
+    /**
+     * Runs after every lifecycle step (activate, deactivate, update, uninstall, resume, stop), so
+     * whoever is pointed at the lane (the Pi host) picks the change up without an app restart.
+     */
+    onLaneChange?: () => void
   }>
 ) {
   const platform =
@@ -416,19 +425,20 @@ export function createCortanaAddOnHost(
   let updating = false
   let lifecycleTail: Promise<unknown> = Promise.resolve()
   let lifecyclePending = 0
+  /** Set once the shell's exit path has signalled the process; a later call sends nothing. */
+  let terminated = false
 
   /** Own the whole lifecycle step, including spawn and its install-record/access updates. */
   function serializeLifecycle<T>(operation: () => Promise<T>): Promise<T> {
     lifecyclePending += 1
     const pending = lifecycleTail.then(operation)
-    lifecycleTail = pending.then(
-      () => {
-        lifecyclePending -= 1
-      },
-      () => {
-        lifecyclePending -= 1
-      }
-    )
+    const settled = () => {
+      lifecyclePending -= 1
+      try {
+        input.onLaneChange?.()
+      } catch {}
+    }
+    lifecycleTail = pending.then(settled, settled)
     return pending
   }
 
@@ -787,6 +797,7 @@ export function createCortanaAddOnHost(
         projectId: lane.projectId,
         scopeDigest: lane.scopeDigest,
         contextEndpoint: `${endpointBase}${CORTANA_LOCAL_CONTEXT_PATH}`,
+        mappingRef: mapping,
         principalRef: agent,
         agentToken,
         approverRef: approver,
@@ -950,7 +961,12 @@ export function createCortanaAddOnHost(
           `127.0.0.1:${input.port}`,
           '--no-web',
         ],
-        env: provisioned.env,
+        // Cortana builds that know it stop themselves once this shell is gone, even when the shell
+        // dies without running its own exit path (SIGKILL, a crash). Older builds ignore it.
+        env: {
+          ...provisioned.env,
+          CORTANA_ADDON_PARENT_PID: String(input.parentPid ?? process.pid),
+        },
         cwd: paths.root,
         logFile: paths.log,
       },
@@ -1170,6 +1186,8 @@ export function createCortanaAddOnHost(
      * shell launched, once, so it never outlives the app.
      */
     terminateOnExit() {
+      if (terminated) return
+      terminated = true
       stopWatch()
       const launch = supervisor
         ?.snapshot()

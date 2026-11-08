@@ -190,6 +190,9 @@ export function piHostEnvironment(
           CORTANA_CONTEXT_PRINCIPAL_REF: cortana.principalRef,
           CORTANA_CONTEXT_PROJECT_REF: cortana.projectId,
           CORTANA_CONTEXT_SCOPE_DIGEST: cortana.scopeDigest,
+          // With the mapping, the host gives agents `propose_memory` (pi-host 9.2.0 and later;
+          // earlier hosts ignore it). Proposals wait for the owner's approval in Agent HQ.
+          CORTANA_CONTEXT_MAPPING_REF: cortana.mappingRef,
         }
       : {}),
   })
