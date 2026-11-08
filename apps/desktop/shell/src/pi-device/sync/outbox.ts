@@ -36,6 +36,12 @@ export function openPiSyncOutbox(path: string): PiSyncOutbox {
     'INSERT INTO outbox (entry_id, record, blob) VALUES ($id, $record, $blob)'
   )
   const drop = db.query('DELETE FROM outbox WHERE entry_id = $id')
+  const dropRelated = db.transaction((entryId: string, relatedEntryIds: readonly string[]) => {
+    for (const id of [entryId, ...relatedEntryIds]) drop.run({ id })
+  })
+  const exists = db.query<{ one: number }, { id: string }>(
+    'SELECT 1 AS one FROM outbox WHERE entry_id = $id'
+  )
   const save = db.transaction((write: QueuedSyncWrite) => {
     const { object, ...rest } = write
     const record = JSON.stringify({
@@ -47,6 +53,11 @@ export function openPiSyncOutbox(path: string): PiSyncOutbox {
     const values = { id: write.entryId, record, blob: object?.blob ?? null }
     // An update keeps the write's place in the queue.
     if (update.run(values).changes === 0) insert.run(values)
+  })
+  const land = db.transaction((entryId: string, original: QueuedSyncWrite) => {
+    // An original the person already dismissed has nothing to record on.
+    if (exists.get({ id: original.entryId })) save(original)
+    drop.run({ id: entryId })
   })
   return {
     async list() {
@@ -63,8 +74,11 @@ export function openPiSyncOutbox(path: string): PiSyncOutbox {
     async save(write) {
       save(write)
     },
-    async drop(entryId) {
-      drop.run({ id: entryId })
+    async drop(entryId, relatedEntryIds = []) {
+      dropRelated(entryId, relatedEntryIds)
+    },
+    async land(entryId, original) {
+      land(entryId, original)
     },
     close: () => db.close(),
   }

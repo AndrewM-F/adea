@@ -6,6 +6,7 @@ import type {
 
 import {
   DeviceSyncRequestError,
+  syncOutboxCounts,
   type DeviceSyncObjectRef,
   type DeviceSyncPull,
   type OpenedSyncEntry,
@@ -348,11 +349,7 @@ export function createSyncedLibrary(
         ...(pending === undefined
           ? {}
           : {
-              outbox: Object.freeze({
-                pending: pending.filter((write) => !write.refused).length,
-                // One already sent again as a new write counts once, as that write.
-                refused: pending.filter((write) => write.refused && !write.landedAs).length,
-              }),
+              outbox: Object.freeze(syncOutboxCounts(pending)),
             }),
       })
       lastKept = snapshot

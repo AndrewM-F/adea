@@ -41,8 +41,14 @@ export type QueuedSyncWrite = Readonly<{
    * the person has seen it or the same change lands again as a new write.
    */
   refused?: string
-  /** A refused write sent again as a new entry (after re-approval): the new entry's id. */
+  /**
+   * A refused write queued again as a new entry (after re-approval): the replay's entry id. It
+   * stops a second replay, but does not make this row discardable; only `landedAs` does.
+   */
+  replayedAs?: string
+  /** Set with `landedSeq` only once Adea appended the replay `replayedAs` and answered its seq. */
   landedAs?: string
+  landedSeq?: number
 }>
 
 /** The writes a device has queued, in the order it made them. */
@@ -50,7 +56,14 @@ export interface DeviceSyncOutboxStore {
   list(): Promise<readonly QueuedSyncWrite[]>
   /** Inserts or replaces by `entryId`, keeping the write's place in the queue. */
   save(write: QueuedSyncWrite): Promise<void>
-  drop(entryId: string): Promise<void>
+  /** Drops a write and any linked originals together in one durable step. */
+  drop(entryId: string, relatedEntryIds?: readonly string[]): Promise<void>
+  /**
+   * In one durable step: drops the delivered write `entryId` and saves `original` (already queued)
+   * as given. A replay lands this way, so the replay row never leaves without its original
+   * recording where it landed, and the original never says landed while its replay is queued.
+   */
+  land(entryId: string, original: QueuedSyncWrite): Promise<void>
 }
 
 /** The log a device has read, as Adea served it: sealed entries up to `cursor`. */
@@ -133,8 +146,18 @@ export function createMemorySyncIndex(): DeviceSyncIndex {
         if (index < 0) writes = [...writes, copyWrite(write)]
         else writes = writes.with(index, copyWrite(write))
       },
-      async drop(entryId) {
-        writes = writes.filter((write) => write.entryId !== entryId)
+      async drop(entryId, relatedEntryIds = []) {
+        const ids = new Set([entryId, ...relatedEntryIds])
+        writes = writes.filter((write) => !ids.has(write.entryId))
+      },
+      async land(entryId, original) {
+        writes = writes.flatMap((write) =>
+          write.entryId === entryId
+            ? []
+            : write.entryId === original.entryId
+              ? [copyWrite(original)]
+              : [write]
+        )
       },
     },
     async clear() {
@@ -311,11 +334,26 @@ export function createIndexedDbSyncIndex(
         })
         await commit
       },
-      async drop(entryId) {
+      async drop(entryId, relatedEntryIds = []) {
         const db = await database()
         const transaction = db.transaction(OUTBOX_STORE, 'readwrite')
         const commit = finished(transaction)
-        transaction.objectStore(OUTBOX_STORE).delete(entryId)
+        const store = transaction.objectStore(OUTBOX_STORE)
+        for (const id of [entryId, ...relatedEntryIds]) store.delete(id)
+        await commit
+      },
+      async land(entryId, original) {
+        const db = await database()
+        const transaction = db.transaction(OUTBOX_STORE, 'readwrite')
+        const commit = finished(transaction)
+        const store = transaction.objectStore(OUTBOX_STORE)
+        const existing = store.get(original.entryId)
+        existing.addEventListener('success', () => {
+          const known = existing.result as OutboxRow | undefined
+          // An original the person already dismissed has nothing to record on.
+          if (known) store.put({ ...copyWrite(original), order: known.order } satisfies OutboxRow)
+          store.delete(entryId)
+        })
         await commit
       },
     },

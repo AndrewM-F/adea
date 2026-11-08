@@ -4,6 +4,8 @@ import { describe, expect, test } from 'bun:test'
 import { generateRelaySigningKeyPair } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { newSyncItemId } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
+import { syncOutboxCounts } from '../../src/device-sync'
+
 import {
   createIndexedDbSyncIndex,
   createMemorySyncIndex,
@@ -397,9 +399,13 @@ describe('device-sync outbox: key state, refusals and re-approval', () => {
     const [replayed] = await again.replayRevoked()
     expect(replayed?.entryId).toBe(old.entryId)
     expect((await again.flush()).delivered.map((write) => write.entryId)).toEqual([
-      replayed!.landedAs,
+      replayed!.replayedAs,
     ])
     expect(w.server.log.map((entry) => entry.authorKeyId)).toEqual([fresh.keyId])
+    expect(await again.pending()).toMatchObject([
+      { entryId: old.entryId, landedAs: replayed!.replayedAs, landedSeq: 1 },
+    ])
+    await again.discard(old.entryId)
     expect(await again.pending()).toEqual([])
   })
 
@@ -439,12 +445,23 @@ describe('device-sync outbox: key state, refusals and re-approval', () => {
     const replayed = await again.replayRevoked()
     expect(replayed).toHaveLength(1)
     expect(replayed[0]!.entryId).toBe(old.entryId)
-    expect(replayed[0]!.landedAs).not.toBe(old.entryId)
+    const replay = replayed[0]!.replayedAs
+    expect(replay).not.toBe(old.entryId)
     expect(await again.replayRevoked()).toEqual([])
-    expect((await again.flush()).delivered.map((write) => write.entryId)).toEqual([
-      replayed[0]!.landedAs,
+    // Queued is not landed: the original is kept, not yet discardable, and counted once.
+    expect((await again.pending()).find((write) => write.entryId === old.entryId)).toMatchObject({
+      refused: 'SYNC_AUTHOR_REVOKED',
+      replayedAs: replay,
+    })
+    expect(
+      (await again.pending()).find((write) => write.entryId === old.entryId)?.landedAs
+    ).toBeUndefined()
+    expect((await again.flush()).delivered.map((write) => write.entryId)).toEqual([replay])
+    // Adea's answer for that exact entry lands it: the replay row leaves and the original records
+    // where, together.
+    expect(await again.pending()).toMatchObject([
+      { entryId: old.entryId, replayedAs: replay, landedAs: replay, landedSeq: 1 },
     ])
-    expect(await again.pending()).toEqual([])
     expect(w.server.log).toHaveLength(1)
     const [landed] = w.server.log
     expect(landed!.authorKeyId).toBe(fresh.keyId)
@@ -465,5 +482,259 @@ describe('device-sync outbox: key state, refusals and re-approval', () => {
       await codeOf(phone.queuePut('files', newSyncItemId(), canary(), { path: canaryPath }))
     ).toBe('SYNC_CONTENT_KEYS_UNAVAILABLE')
     expect(await phone.pending()).toEqual([])
+  })
+
+  test('a replay whose answer was lost lands once on the next flush; a restart queues no second replay', async () => {
+    const w = await syncWorld()
+    const outbox = createMemorySyncIndex().outbox
+    const old = await w
+      .client(w.keys.laptop, outbox)
+      .queuePut('files', newSyncItemId(), canary(), { path: canaryPath })
+    await w.revoke(w.keys.laptop)
+    await w.client(w.keys.laptop, outbox).flush()
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    const [replayed] = await w.client(fresh, outbox).replayRevoked()
+    w.server.fault({ action: 'append', mode: 'lose' })
+    expect(await codeOf(w.client(fresh, outbox).flush())).not.toBe('accepted')
+    // The append landed but its answer did not: nothing is marked landed yet.
+    expect(w.server.log).toHaveLength(1)
+    const original = () => w.client(fresh, outbox).pending()
+    expect((await original()).find((write) => write.entryId === old.entryId)?.landedAs).toBe(
+      undefined
+    )
+    // A restart (a new client on the same queue) neither replays again nor lands without an answer.
+    const restarted = w.client(fresh, outbox)
+    expect(await restarted.replayRevoked()).toEqual([])
+    expect((await restarted.flush()).delivered.map((write) => write.entryId)).toEqual([
+      replayed!.replayedAs,
+    ])
+    expect(w.server.log).toHaveLength(1)
+    expect(await restarted.pending()).toMatchObject([
+      { entryId: old.entryId, landedAs: replayed!.replayedAs, landedSeq: 1 },
+    ])
+  })
+
+  test('a refused replay leaves the original kept and not landed', async () => {
+    const w = await syncWorld()
+    const outbox = createMemorySyncIndex().outbox
+    const old = await w
+      .client(w.keys.laptop, outbox)
+      .queuePut('files', newSyncItemId(), canary(), { path: canaryPath })
+    await w.revoke(w.keys.laptop)
+    await w.client(w.keys.laptop, outbox).flush()
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    const again = w.client(fresh, outbox)
+    const [replayed] = await again.replayRevoked()
+    w.server.fault({ action: 'append', mode: 'status', code: 'SYNC_ENTRY_TOO_LARGE', status: 413 })
+    expect((await again.flush()).refused).toEqual([
+      { entryId: replayed!.replayedAs, code: 'SYNC_ENTRY_TOO_LARGE' },
+    ])
+    const rows = await again.pending()
+    expect(rows.find((write) => write.entryId === old.entryId)).toMatchObject({
+      refused: 'SYNC_AUTHOR_REVOKED',
+    })
+    expect(rows.find((write) => write.entryId === old.entryId)?.landedAs).toBeUndefined()
+    expect(await again.replayRevoked()).toEqual([])
+  })
+
+  test('a replay that cannot open the old key stays counted until its replacement is queued', async () => {
+    const w = await syncWorld()
+    const outbox = createMemorySyncIndex().outbox
+    const old = await w
+      .client(w.keys.laptop, outbox)
+      .queuePut('files', newSyncItemId(), canary(), { path: canaryPath })
+    await w.revoke(w.keys.laptop)
+    await w.client(w.keys.laptop, outbox).flush()
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    w.hold(fresh, [w.ck2])
+    const again = w.client(fresh, outbox)
+    expect(await codeOf(again.replayRevoked())).toBe('SYNC_KEY_UNAVAILABLE')
+    expect((await again.pending()).map((write) => write.entryId)).toEqual([old.entryId])
+    expect((await createSyncedLibrary(again).refresh()).outbox).toEqual({
+      pending: 0,
+      refused: 1,
+    })
+    // The marker also survives a stop between marking and saving the replay. Once the missing
+    // key arrives, a restarted client queues exactly one replay and counts that change once.
+    w.hold(fresh, [w.ck2, w.ck1])
+    const restarted = w.client(fresh, outbox)
+    expect(await restarted.replayRevoked()).toHaveLength(1)
+    expect(await restarted.replayRevoked()).toEqual([])
+    expect(syncOutboxCounts(await restarted.pending())).toEqual({ pending: 1, refused: 0 })
+    await restarted.flush()
+    expect(syncOutboxCounts(await restarted.pending())).toEqual({ pending: 0, refused: 0 })
+    expect(w.server.log).toHaveLength(1)
+  })
+
+  for (const storage of ['memory', 'IndexedDB'] as const)
+    test(`${storage}: dismissing a refused replay also dismisses its original across restart`, async () => {
+      const w = await syncWorld()
+      const workspace = `wsp_discard-replay-${storage}`
+      const open = () =>
+        storage === 'memory'
+          ? createMemorySyncIndex()
+          : createIndexedDbSyncIndex({ controlPlaneWorkspaceId: workspace })
+      const index = open()
+      const old = await w
+        .client(w.keys.laptop, index.outbox)
+        .queuePut('files', newSyncItemId(), canary(), { path: canaryPath })
+      await w.revoke(w.keys.laptop)
+      await w.client(w.keys.laptop, index.outbox).flush()
+      const fresh = await generateRelaySigningKeyPair('device')
+      await w.approve(fresh)
+      const again = w.client(fresh, index.outbox)
+      const [replayed] = await again.replayRevoked()
+      w.server.fault({
+        action: 'append',
+        mode: 'status',
+        code: 'SYNC_ENTRY_TOO_LARGE',
+        status: 413,
+      })
+      await again.flush()
+      const unrelated = await again.queuePut('files', newSyncItemId(), canary('other'), {
+        path: 'other.txt',
+      })
+      await again.discard(replayed!.replayedAs)
+      const restarted = w.client(fresh, storage === 'memory' ? index.outbox : open().outbox)
+      expect(await restarted.replayRevoked()).toEqual([])
+      expect((await restarted.pending()).map((write) => write.entryId)).toEqual([unrelated.entryId])
+      expect((await index.outbox.list()).some((write) => write.entryId === old.entryId)).toBe(false)
+      await restarted.flush()
+      expect(w.server.log.map((entry) => entry.entryId)).toEqual([unrelated.entryId])
+      if (storage === 'IndexedDB')
+        await deleteIndexedDbSyncIndex({ controlPlaneWorkspaceId: workspace })
+    })
+
+  test('dismissing a refused replay removes every earlier replay in its chain', async () => {
+    const w = await syncWorld()
+    const outbox = createMemorySyncIndex().outbox
+    await w.client(w.keys.laptop, outbox).queuePut('files', newSyncItemId(), canary(), {
+      path: canaryPath,
+    })
+    await w.revoke(w.keys.laptop)
+    await w.client(w.keys.laptop, outbox).flush()
+    const first = await generateRelaySigningKeyPair('device')
+    await w.approve(first)
+    await w.client(first, outbox).replayRevoked()
+    await w.revoke(first)
+    await w.client(first, outbox).flush()
+    const second = await generateRelaySigningKeyPair('device')
+    await w.approve(second)
+    const again = w.client(second, outbox)
+    const [replayed] = await again.replayRevoked()
+    w.server.fault({ action: 'append', mode: 'status', code: 'SYNC_ENTRY_TOO_LARGE', status: 413 })
+    await again.flush()
+    expect(await again.pending()).toHaveLength(3)
+    await again.discard(replayed!.replayedAs)
+    expect(await again.pending()).toEqual([])
+    expect(await w.client(second, outbox).replayRevoked()).toEqual([])
+    expect(w.server.log).toHaveLength(0)
+  })
+
+  for (const outcome of ['landed', 'refused'] as const)
+    test(`a newer ${outcome} change cannot resurrect a superseded refused replay`, async () => {
+      const w = await syncWorld()
+      const outbox = createMemorySyncIndex().outbox
+      const itemId = newSyncItemId()
+      await w.client(w.keys.laptop, outbox).queuePut('files', itemId, canary('old'), {
+        path: canaryPath,
+      })
+      await w.revoke(w.keys.laptop)
+      await w.client(w.keys.laptop, outbox).flush()
+      const fresh = await generateRelaySigningKeyPair('device')
+      await w.approve(fresh)
+      const again = w.client(fresh, outbox)
+      await again.replayRevoked()
+      const refuse = () =>
+        w.server.fault({
+          action: 'append',
+          mode: 'status',
+          code: 'SYNC_ENTRY_TOO_LARGE',
+          status: 413,
+        })
+      refuse()
+      await again.flush()
+      const newer = await again.queuePut('files', itemId, canary('new'), { path: canaryPath })
+      if (outcome === 'refused') refuse()
+      await again.flush()
+      const restarted = w.client(fresh, outbox)
+      expect(await restarted.replayRevoked()).toEqual([])
+      expect((await restarted.pending()).map((write) => write.entryId)).toEqual(
+        outcome === 'refused' ? [newer.entryId] : []
+      )
+      await restarted.flush()
+      if (outcome === 'landed') {
+        const item = restarted.fold((await restarted.pull(0)).entries).get(itemId)
+        expect(decode(await restarted.getObject(item!.current!))).toBe('new')
+        expect(w.server.log.map((entry) => entry.entryId)).toEqual([newer.entryId])
+      } else expect(w.server.log).toHaveLength(0)
+    })
+
+  test('a newer landed change also retires a replay that never finished queuing', async () => {
+    const w = await syncWorld()
+    const outbox = createMemorySyncIndex().outbox
+    const itemId = newSyncItemId()
+    await w.client(w.keys.laptop, outbox).queuePut('files', itemId, canary('old'), {
+      path: canaryPath,
+    })
+    await w.revoke(w.keys.laptop)
+    await w.client(w.keys.laptop, outbox).flush()
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    w.hold(fresh, [w.ck2])
+    const again = w.client(fresh, outbox)
+    expect(await codeOf(again.replayRevoked())).toBe('SYNC_KEY_UNAVAILABLE')
+    const newer = await again.queuePut('files', itemId, canary('new'), { path: canaryPath })
+    await again.flush()
+    expect(await again.pending()).toEqual([])
+    w.hold(fresh, [w.ck2, w.ck1])
+    const restarted = w.client(fresh, outbox)
+    expect(await restarted.replayRevoked()).toEqual([])
+    await restarted.flush()
+    const item = restarted.fold((await restarted.pull(0)).entries).get(itemId)
+    expect(decode(await restarted.getObject(item!.current!))).toBe('new')
+    expect(w.server.log.map((entry) => entry.entryId)).toEqual([newer.entryId])
+  })
+
+  test('the IndexedDB queue lands a replay in one step', async () => {
+    const w = await syncWorld()
+    const index = createIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_land-1' })
+    const old = await w
+      .client(w.keys.laptop, index.outbox)
+      .queuePut('files', newSyncItemId(), canary(), { path: canaryPath })
+    await w.revoke(w.keys.laptop)
+    await w.client(w.keys.laptop, index.outbox).flush()
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    const again = w.client(fresh, index.outbox)
+    const [replayed] = await again.replayRevoked()
+    await again.flush()
+    expect(await index.outbox.list()).toMatchObject([
+      { entryId: old.entryId, landedAs: replayed!.replayedAs, landedSeq: 1 },
+    ])
+    await deleteIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_land-1' })
+  })
+
+  test('a kept key newer than the wraps read now holds the queue and opens nothing', async () => {
+    const w = await syncWorld()
+    w.hold(w.keys.primary, [w.ck2, w.ck1])
+    const primary = w.client(w.keys.primary)
+    const itemId = newSyncItemId()
+    await primary.putObject('files', itemId, canary('new'), { path: 'new.txt' })
+    // The relay now serves the phone only ckv 1, though it kept ckv 2 from an earlier read.
+    w.hold(w.keys.phone, [w.ck1])
+    const phone = w.client(w.keys.phone, undefined, [w.ck2, w.ck1])
+    const pulled = await phone.pull(0)
+    expect(pulled.waitingForKey).toBe(true)
+    expect(pulled.entries).toEqual([])
+    await phone.queuePut('files', newSyncItemId(), canary(), { path: canaryPath })
+    expect(await codeOf(phone.flush())).toBe('SYNC_HOLD_FOR_KEYS')
+    expect(w.server.log).toHaveLength(1)
+    w.hold(w.keys.phone, [w.ck2, w.ck1])
+    expect((await phone.flush()).delivered).toHaveLength(1)
+    expect(w.server.log.map((entry) => entry.ckv)).toEqual([2, 2])
   })
 })

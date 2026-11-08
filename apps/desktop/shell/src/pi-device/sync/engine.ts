@@ -26,6 +26,7 @@ import {
 
 import {
   DeviceSyncRequestError,
+  syncOutboxCounts,
   type createDeviceSync,
   type OpenedSyncEntry,
 } from '@adea-ai/api-client/device-sync'
@@ -573,10 +574,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       for (const write of flushed.refused) log(write.code)
       return flushed.delivered.length > 0
     } finally {
-      if (sync.pending)
-        refused = (await sync.pending().catch(() => [])).filter(
-          (write) => write.refused && !write.landedAs
-        ).length
+      if (sync.pending) refused = syncOutboxCounts(await sync.pending().catch(() => [])).refused
     }
   }
 

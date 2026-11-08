@@ -112,8 +112,11 @@ export type PendingSyncWrite = Readonly<{
   attempts: number
   lastCode?: string
   refused?: string
-  /** A refused write already sent again as this new entry. */
+  /** A refused write queued again as this new entry, not landed yet. */
+  replayedAs?: string
+  /** That new entry, once Adea appended it at `landedSeq`. */
   landedAs?: string
+  landedSeq?: number
 }>
 
 export type DeviceSyncFlush = Readonly<{
@@ -127,6 +130,26 @@ export type DeviceSyncFlush = Readonly<{
   /** Writes still waiting, refused ones included. */
   pending: number
 }>
+
+/** Originals without a queued replay remain unsettled, including interrupted replay saves. */
+function unsettledSyncWrites<T extends PendingSyncWrite>(writes: readonly T[]): readonly T[] {
+  const ids = new Set(writes.map((write) => write.entryId))
+  return writes.filter(
+    (write) => !write.landedAs && !(write.replayedAs && ids.has(write.replayedAs))
+  )
+}
+
+/** Counts each unlanded change once, including a replay that stopped before it was queued. */
+export function syncOutboxCounts(writes: readonly PendingSyncWrite[]): Readonly<{
+  pending: number
+  refused: number
+}> {
+  const visible = unsettledSyncWrites(writes)
+  return {
+    pending: visible.filter((write) => !write.refused).length,
+    refused: visible.filter((write) => write.refused).length,
+  }
+}
 
 export type DeviceSyncPutResult = Readonly<{
   entryId: string
@@ -227,22 +250,34 @@ export function createDeviceSync(options: DeviceSyncOptions) {
   let hlc = options.hlc
 
   let keys: Promise<readonly ContentKey[]> | undefined
+  // The newest version the last successful read of the wraps gave this device, if any read did.
+  let readNewest: number | undefined
   const load = (refresh = false) => {
     if (!keys || refresh)
-      keys = options.contentKeys().catch((error: unknown) => {
-        keys = undefined
-        throw error
-      })
+      keys = options.contentKeys().then(
+        (list) => {
+          readNewest = list.reduce((newest, key) => Math.max(newest, key.ckv), 0)
+          return list
+        },
+        (error: unknown) => {
+          keys = undefined
+          throw error
+        }
+      )
     return keys
   }
+  const keptKeys = async () =>
+    options.keptContentKeys ? await options.keptContentKeys().catch(() => []) : []
   /** Opens only: a key to read with, from the wraps or from the ones this device kept. */
   async function contentKey(ckv?: number): Promise<ContentKey | undefined> {
     const find = (list: readonly ContentKey[]) =>
       ckv === undefined ? list[0] : list.find((candidate) => candidate.ckv === ckv)
+    // A kept version past what the wraps say this device holds now is outside its grant (the
+    // read is the grant until the primary's signed manifest ships): it never opens anything.
     const kept = async () =>
-      ckv === undefined || !options.keptContentKeys
+      ckv === undefined || (readNewest !== undefined && ckv > readNewest)
         ? undefined
-        : find(await options.keptContentKeys().catch(() => []))
+        : find(await keptKeys())
     try {
       // A version newer than the ones held arrives with the next read of the wraps.
       return find(await load()) ?? find(await load(true)) ?? (await kept())
@@ -267,8 +302,10 @@ export function createDeviceSync(options: DeviceSyncOptions) {
   /**
    * The key queued writes are re-sealed and delivered under, read fresh for this flush. Until the
    * primary's signed grant manifest ships, a device's key state counts as current when its wraps
-   * were read just now and their newest version is at least every version the log showed it.
-   * Otherwise the queue holds (`SYNC_HOLD_FOR_KEYS`) rather than send under a stale key.
+   * were read just now and their newest version is at least every version the log showed it and
+   * every version it kept: a kept version past the read means the read is stale or withheld.
+   * Otherwise the queue holds (`SYNC_HOLD_FOR_KEYS`) rather than send under a stale key. Writes
+   * seal only under the read's newest version, never under a kept one.
    */
   async function currentKey(): Promise<ContentKey> {
     let key: ContentKey | undefined
@@ -278,7 +315,9 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       // Offline stays offline; any other failure to read the wraps holds the queue.
       if (error instanceof TypeError) throw error
     }
-    if (!key || key.ckv < newestSeen) throw new DeviceSyncRequestError('SYNC_HOLD_FOR_KEYS', 409)
+    const kept = (await keptKeys()).reduce((newest, held) => Math.max(newest, held.ckv), 0)
+    if (!key || key.ckv < newestSeen || key.ckv < kept)
+      throw new DeviceSyncRequestError('SYNC_HOLD_FOR_KEYS', 409)
     return key
   }
 
@@ -561,20 +600,43 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     if (latest) await outbox.save({ ...latest, ...next })
   }
 
+  /** Removes a completed or dismissed change without making an older replay eligible again. */
+  async function dropWithOriginals(entryId: string, queued?: readonly QueuedSyncWrite[]) {
+    const writes = queued ?? (await outbox.list())
+    const removed = new Set([entryId])
+    // A replay can itself have been replayed after another re-approval. Remove every linked
+    // original together, so none mistakes this cleanup for an interrupted replay save.
+    for (let changed = true; changed;) {
+      changed = false
+      for (const old of writes)
+        if (old.replayedAs && removed.has(old.replayedAs) && !removed.has(old.entryId)) {
+          removed.add(old.entryId)
+          changed = true
+        }
+    }
+    removed.delete(entryId)
+    await outbox.drop(entryId, [...removed])
+  }
+
   /**
-   * Refused writes the same change has now landed past: one sent again as `write`, or an older
-   * write of the same item (the item's newer version landed). Only then do they leave the queue.
+   * A delivered write leaves the queue. When it replays a refused write, that write records where
+   * it landed (`landedAs`, `landedSeq`) in the same durable step, and stays until dismissed.
+   * Older refused writes of the same item that are not replayed leave too: its newer version
+   * landed.
    */
-  async function dropLandedPast(write: QueuedSyncWrite) {
-    for (const old of await outbox.list())
+  async function settle(write: QueuedSyncWrite, seq: number) {
+    const original = (await outbox.list()).find((old) => old.replayedAs === write.entryId)
+    if (original)
+      await outbox.land(write.entryId, { ...original, landedAs: write.entryId, landedSeq: seq })
+    else await outbox.drop(write.entryId)
+    for (const old of unsettledSyncWrites(await outbox.list()))
       if (
-        old.landedAs === write.entryId ||
-        (old.refused &&
-          old.namespace === write.namespace &&
-          old.itemId === write.itemId &&
-          old.queuedAt <= write.queuedAt)
+        old.refused &&
+        old.namespace === write.namespace &&
+        old.itemId === write.itemId &&
+        old.queuedAt <= write.queuedAt
       )
-        await outbox.drop(old.entryId)
+        await dropWithOriginals(old.entryId)
   }
 
   /**
@@ -602,8 +664,7 @@ export function createDeviceSync(options: DeviceSyncOptions) {
         }
         try {
           const landed = await deliver(write, key)
-          await outbox.drop(landed.write.entryId)
-          await dropLandedPast(landed.write)
+          await settle(landed.write, landed.seq)
           delivered.push({
             entryId: landed.write.entryId,
             seq: landed.seq,
@@ -619,16 +680,15 @@ export function createDeviceSync(options: DeviceSyncOptions) {
           if (!outcome.refused) throw error
           refused.push({ entryId: write.entryId, code: outcome.code })
           // An item's newer change refused for the same reason is listed in place of the older.
-          for (const old of await outbox.list())
+          for (const old of unsettledSyncWrites(await outbox.list()))
             if (
               old.entryId !== write.entryId &&
               old.refused === outcome.code &&
-              !old.landedAs &&
               old.namespace === write.namespace &&
               old.itemId === write.itemId &&
               old.queuedAt <= write.queuedAt
             )
-              await outbox.drop(old.entryId)
+              await dropWithOriginals(old.entryId)
           if (outcome.code === 'SYNC_AUTHOR_REVOKED') {
             for (const rest of await outbox.list())
               if (sendable(rest)) {
@@ -648,17 +708,22 @@ export function createDeviceSync(options: DeviceSyncOptions) {
    * Sends writes refused under a revoked key (or queued under a key this device no longer signs
    * with) again, once this device signs with a key the keyring
    * authorizes (after re-approval): each is opened, sealed under the newest key with a new object,
-   * data key, entry id and clock, signed with the new key, and queued. The old row stays, marked
-   * `landedAs`, until the new write lands. Nothing is ever resent under the revoked key.
+   * data key, entry id and clock, signed with the new key, and queued. The old row is marked
+   * `replayedAs` first, so a restart never queues a second replay; it records `landedAs` only when
+   * Adea appends that exact replay (`settle`). Nothing is ever resent under the revoked key.
    */
-  function replayRevoked(): Promise<readonly Readonly<{ entryId: string; landedAs: string }>[]> {
+  function replayRevoked(): Promise<readonly Readonly<{ entryId: string; replayedAs: string }>[]> {
     return exclusive(async () => {
       const own = await options.signingKey()
       const keyring = await options.keyring()
-      const stale = (await outbox.list()).filter(
+      const queued = await outbox.list()
+      const ids = new Set(queued.map((write) => write.entryId))
+      const stale = queued.filter(
         (write) =>
           (write.refused === undefined || write.refused === 'SYNC_AUTHOR_REVOKED') &&
           !write.landedAs &&
+          // Marked but never queued (a stop between the two steps): replay it now.
+          !(write.replayedAs && ids.has(write.replayedAs)) &&
           write.entry.authorKeyId !== own.keyId
       )
       if (stale.length === 0) return []
@@ -668,11 +733,12 @@ export function createDeviceSync(options: DeviceSyncOptions) {
         return []
       }
       const key = await currentKey()
-      const replayed: { entryId: string; landedAs: string }[] = []
+      const replayed: { entryId: string; replayedAs: string }[] = []
       for (const old of stale) {
-        const entryId = await replayOne(old, keyring, key)
-        await mark(old.entryId, { landedAs: entryId })
-        replayed.push({ entryId: old.entryId, landedAs: entryId })
+        const entryId = newSyncEntryId()
+        await mark(old.entryId, { replayedAs: entryId })
+        await replayOne(old, keyring, key, entryId)
+        replayed.push({ entryId: old.entryId, replayedAs: entryId })
       }
       return replayed
     })
@@ -682,15 +748,15 @@ export function createDeviceSync(options: DeviceSyncOptions) {
   async function replayOne(
     old: QueuedSyncWrite,
     keyring: AuthorizedSenderKeyring,
-    key: ContentKey
-  ): Promise<string> {
+    key: ContentKey,
+    entryId: string
+  ): Promise<void> {
     const { authorKeyId: _author, ...entry } = await openSyncEntry({
       workspaceId: options.controlPlaneWorkspaceId,
       keyring,
       entry: old.entry,
       contentKey,
     })
-    const entryId = newSyncEntryId()
     const clock = await tick()
     if (entry.kind === 'delete') {
       await queue({
@@ -700,7 +766,7 @@ export function createDeviceSync(options: DeviceSyncOptions) {
         itemId: old.itemId,
         entry: await seal({ ...entry, entryId, hlc: clock }, key),
       })
-      return entryId
+      return
     }
     if (entry.kind !== 'put' || !old.object) throw new DeviceSyncError('SYNC_ENTRY_INVALID')
     const sealedUnder = await contentKey(entry.dataKey.ckv)
@@ -729,7 +795,6 @@ export function createDeviceSync(options: DeviceSyncOptions) {
         ),
         object: { objectId, blob, ciphertextSha256: await sha256(blob) },
       })
-      return entryId
     } finally {
       oldKey.fill(0)
       dataKey.fill(0)
@@ -894,14 +959,20 @@ export function createDeviceSync(options: DeviceSyncOptions) {
         attempts: write.attempts,
         ...(write.lastCode === undefined ? {} : { lastCode: write.lastCode }),
         ...(write.refused === undefined ? {} : { refused: write.refused }),
+        ...(write.replayedAs === undefined ? {} : { replayedAs: write.replayedAs }),
         ...(write.landedAs === undefined ? {} : { landedAs: write.landedAs }),
+        ...(write.landedSeq === undefined ? {} : { landedSeq: write.landedSeq }),
       }))
     },
 
-    /** Removes a refused write from the queue once the person has seen it. */
-    async discard(entryId: string): Promise<void> {
-      const write = (await outbox.list()).find((candidate) => candidate.entryId === entryId)
-      if (write?.refused) await outbox.drop(entryId)
+    /** Removes a seen refusal and the originals whose change it replayed, in one durable step. */
+    discard(entryId: string): Promise<void> {
+      return exclusive(async () => {
+        const queued = await outbox.list()
+        const write = queued.find((candidate) => candidate.entryId === entryId)
+        if (!write?.refused && !write?.landedAs) return
+        await dropWithOriginals(entryId, queued)
+      })
     },
 
     /**

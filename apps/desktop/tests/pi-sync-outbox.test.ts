@@ -4,7 +4,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { RelaySigningKeyPair } from '@adea-ai/runtime-gateway-protocol/device-relay'
+import {
+  generateRelaySigningKeyPair,
+  type RelaySigningKeyPair,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+import { newSyncItemId } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import { createPiSyncEngine } from '../shell/src/pi-device/sync/engine'
 import { openPiSyncOutbox, piSyncOutboxPath } from '../shell/src/pi-device/sync/outbox'
@@ -178,5 +182,119 @@ describe('desktop sync queue', () => {
     w.hold(w.keys.laptop, [w.ck1])
     expect(await laptop.sync()).toEqual({ status: 'synced' })
     expect(puts(w.server.log)).toBe(1)
+  })
+
+  test('the SQLite queue keeps a replay across a restart and lands it in one step', async () => {
+    const w = await syncWorld()
+    const path = join(mkdtempSync(join(tmpdir(), 'pi-sync-land-')), 'q.outbox.sqlite')
+    let outbox = openPiSyncOutbox(path)
+    const old = await w
+      .client(w.keys.laptop, outbox)
+      .queuePut('files', newSyncItemId(), new TextEncoder().encode('replay-body'), {
+        path: 'replay.txt',
+      })
+    await w.revoke(w.keys.laptop)
+    await w.client(w.keys.laptop, outbox).flush()
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    const [replayed] = await w.client(fresh, outbox).replayRevoked()
+    outbox.close()
+    outbox = openPiSyncOutbox(path)
+    const again = w.client(fresh, outbox)
+    expect(await again.replayRevoked()).toEqual([])
+    expect((await again.flush()).delivered.map((write) => write.entryId)).toEqual([
+      replayed!.replayedAs,
+    ])
+    expect(await outbox.list()).toMatchObject([
+      { entryId: old.entryId, landedAs: replayed!.replayedAs, landedSeq: 1 },
+    ])
+    outbox.close()
+  })
+
+  test('the SQLite queue dismisses a refused replay and its original across restart', async () => {
+    const w = await syncWorld()
+    const path = join(mkdtempSync(join(tmpdir(), 'pi-sync-discard-')), 'q.outbox.sqlite')
+    let outbox = openPiSyncOutbox(path)
+    await w.client(w.keys.laptop, outbox).queuePut('files', newSyncItemId(), new Uint8Array([1]), {
+      path: 'dismissed.txt',
+    })
+    await w.revoke(w.keys.laptop)
+    await w.client(w.keys.laptop, outbox).flush()
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    const again = w.client(fresh, outbox)
+    const [replayed] = await again.replayRevoked()
+    w.server.fault({ action: 'append', mode: 'status', code: 'SYNC_ENTRY_TOO_LARGE', status: 413 })
+    await again.flush()
+    await again.discard(replayed!.replayedAs)
+    outbox.close()
+    outbox = openPiSyncOutbox(path)
+    expect(await outbox.list()).toEqual([])
+    expect(await w.client(fresh, outbox).replayRevoked()).toEqual([])
+    expect(w.server.log).toHaveLength(0)
+    outbox.close()
+  })
+
+  test('a failed SQLite dismissal rolls back the replay and original together', async () => {
+    const w = await syncWorld()
+    const path = join(mkdtempSync(join(tmpdir(), 'pi-sync-discard-rollback-')), 'q.outbox.sqlite')
+    const outbox = openPiSyncOutbox(path)
+    const old = await w
+      .client(w.keys.laptop, outbox)
+      .queuePut('files', newSyncItemId(), new Uint8Array([1]), { path: 'kept.txt' })
+    await w.revoke(w.keys.laptop)
+    await w.client(w.keys.laptop, outbox).flush()
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    const again = w.client(fresh, outbox)
+    const [replayed] = await again.replayRevoked()
+    w.server.fault({ action: 'append', mode: 'status', code: 'SYNC_ENTRY_TOO_LARGE', status: 413 })
+    await again.flush()
+    const db = new Database(path)
+    db.run(`CREATE TRIGGER refuse_original_delete BEFORE DELETE ON outbox
+      WHEN OLD.position = 1 BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END`)
+    try {
+      await expect(again.discard(replayed!.replayedAs)).rejects.toThrow('injected delete failure')
+      expect((await outbox.list()).map((write) => write.entryId)).toEqual([
+        old.entryId,
+        replayed!.replayedAs,
+      ])
+      expect(await w.client(fresh, outbox).replayRevoked()).toEqual([])
+    } finally {
+      db.close()
+      outbox.close()
+    }
+  })
+
+  test('the desktop still counts a refusal when replay creation cannot open its old key', async () => {
+    const w = await syncWorld()
+    const directory = mkdtempSync(join(tmpdir(), 'pi-sync-failed-replay-'))
+    const outbox = openPiSyncOutbox(join(directory, 'q.outbox.sqlite'))
+    await w.client(w.keys.laptop, outbox).queuePut('files', newSyncItemId(), new Uint8Array([1]), {
+      path: 'kept.txt',
+    })
+    await w.revoke(w.keys.laptop)
+    await w.client(w.keys.laptop, outbox).flush()
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    w.hold(fresh, [w.ck2])
+    const engine = createPiSyncEngine({
+      root: join(directory, 'Synced'),
+      statePath: join(directory, 'state.json'),
+      keyId: fresh.keyId,
+      now: w.now,
+      watch: false,
+      reconcile: false,
+      client: () => w.client(fresh, outbox),
+    })
+    try {
+      expect(await engine.syncOnce()).toEqual({ status: 'failed', code: 'SYNC_KEY_UNAVAILABLE' })
+      expect(engine.status().refused).toBe(1)
+      expect(await outbox.list()).toHaveLength(1)
+      expect(w.server.log).toHaveLength(0)
+    } finally {
+      engine.stop()
+      outbox.close()
+    }
   })
 })

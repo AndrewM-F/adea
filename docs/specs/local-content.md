@@ -359,6 +359,16 @@ retry under its new binding. Retained ciphertext alone grants no later access.
 
 ## Encrypted synced-folder change detection
 
+The durable sync outbox counts a replayed change once only after its replacement
+row exists. A replay marker without that row means replay preparation stopped;
+the original stays visible as pending or refused until recovery queues the
+replacement. Only the server's append answer marks the original landed.
+Explicitly dismissing a refused replay removes it and its linked originals in
+one outbox transaction, including earlier replay generations. A restart must
+not recreate a dismissed change or remove unrelated queued writes. Automatic
+cleanup after a newer change lands or supersedes a refusal removes the same
+linked originals, so older content cannot return as a new replay.
+
 The Pi synced folder keeps its existing pairing, workspace key and signed/encrypted
 sync-client authority. Native recursive watching is a latency hint, not a reliable
 journal. The desktop also reconciles local metadata independently of native event
