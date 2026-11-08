@@ -16,7 +16,7 @@ jobs:
     # Enable only after an administrator enables immutable releases. This is a
     # post-publication verifier, not a substitute for the GitHub repository setting.
     if: vars.CI_BILLING_PAUSED != 'true' && (vars.REQUIRE_IMMUTABLE_RELEASES == 'true' || github.event_name == 'workflow_dispatch')
-    uses: 0xPlayerOne/code-foundry/.github/workflows/release-integrity.yml@5100c8c67d7ca32786c3ec688566c9bf1b62d635
+    uses: 0xPlayerOne/code-foundry/.github/workflows/release-integrity.yml@a8fcac90f8c96e1f294aecc7f3a2e874803b9c2b
     with:
-      runtime-ref: 5100c8c67d7ca32786c3ec688566c9bf1b62d635
+      runtime-ref: a8fcac90f8c96e1f294aecc7f3a2e874803b9c2b
       tag: ${{ github.event.release.tag_name || inputs.tag }}
