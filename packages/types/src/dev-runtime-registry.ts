@@ -1872,6 +1872,6 @@ export const devOperationDefinitions = {
   },
 } as const
 
-export const devOperations = Object.freeze(
+export const devOperations = /* @__PURE__ */ Object.freeze(
   Object.keys(devOperationDefinitions)
 ) as readonly (keyof typeof devOperationDefinitions)[]
