@@ -8,11 +8,12 @@
 //
 // The `ApplicationMenu` seam is injected so the desktop suite can check the
 // menu and the fail-open behaviour without an Electrobun runtime.
-export type NativeMenuItem =
-  | Readonly<{ type: 'separator' }>
-  | Readonly<{ label: string; submenu: readonly NativeMenuItem[] }>
-  | Readonly<{ role: string; label?: string }>
-  | Readonly<{ label: string; action: string; accelerator?: string }>
+import {
+  createApplicationMenu,
+  type ApplicationMenuItem as NativeMenuItem,
+} from '@adea-ai/app-framework/application-menu'
+
+export type { NativeMenuItem }
 
 export type NativeApplicationMenu = Readonly<{
   setApplicationMenu(menu: NativeMenuItem[]): void
@@ -23,11 +24,6 @@ export type NativeApplicationMenu = Readonly<{
 export const OPEN_SETTINGS_MENU_ACTION = 'open-settings'
 /** The shell event the page listens for to open Settings from the native menu. */
 export const DESKTOP_MENU_OPEN_SETTINGS_EVENT = 'desktop-menu-open-settings'
-
-/** The Settings… key equivalent: Electrobun's bare-key form, Cmd implied on macOS. */
-export const SETTINGS_ACCELERATOR = ','
-
-const separator = { type: 'separator' } as const
 
 /**
  * How much of the Settings… item the menu carries. The product is `roles-only`: standard roles
@@ -50,51 +46,24 @@ export function standardApplicationMenu(
   variant: MenuVariant = 'roles-only'
 ): readonly NativeMenuItem[] | undefined {
   if (platform !== 'darwin' || variant === 'none') return undefined
-  const settings: readonly NativeMenuItem[] =
-    variant === 'roles-only'
-      ? []
-      : [
-          {
-            label: 'Settings…',
-            action: OPEN_SETTINGS_MENU_ACTION,
-            ...(variant === 'full' ? { accelerator: SETTINGS_ACCELERATOR } : {}),
-          },
-          separator,
-        ]
-  return [
-    {
-      label: name,
-      submenu: [
-        { role: 'about', label: `About ${name}` },
-        separator,
-        ...settings,
-        { role: 'hide' },
-        { role: 'hideOthers' },
-        { role: 'showAll' },
-        separator,
-        { role: 'quit' },
-      ],
+  const menu = createApplicationMenu({
+    name,
+    platform,
+    settings: variant !== 'roles-only',
+    macOS: {
+      about: 'native',
+      help: false,
+      settingsAccelerator: variant === 'full',
+      settingsAction: OPEN_SETTINGS_MENU_ACTION,
     },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
-        separator,
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'pasteAndMatchStyle' },
-        { role: 'delete' },
-        { role: 'selectAll' },
-      ],
-    },
-    { label: 'View', submenu: [{ role: 'toggleFullScreen' }] },
-    {
-      label: 'Window',
-      submenu: [{ role: 'minimize' }, { role: 'zoom' }, separator, { role: 'bringAllToFront' }],
-    },
-  ]
+  })
+  // Older framework packages ignore the macOS options. Never install their
+  // action-based About/Help menu as the roles-only production menu.
+  const application = menu[0]
+  const about = application && 'submenu' in application ? application.submenu?.[0] : undefined
+  if (!about || !('role' in about) || about.role !== 'about')
+    throw new Error('The framework does not support the native macOS menu')
+  return menu
 }
 
 /**
@@ -112,9 +81,9 @@ export function installStandardApplicationMenu(options: {
 }): boolean {
   const variant = options.variant ?? 'roles-only'
   if (variant !== 'roles-only') options.log(`application menu variant: ${variant}`)
-  const menu = standardApplicationMenu(options.name, options.platform, variant)
-  if (!menu) return false
   try {
+    const menu = standardApplicationMenu(options.name, options.platform, variant)
+    if (!menu) return false
     if (!options.applicationMenu) throw new Error('this Electrobun build has no application menu')
     options.applicationMenu.setApplicationMenu([...menu])
     options.applicationMenu.on?.('application-menu-clicked', (event) => {

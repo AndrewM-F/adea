@@ -9,14 +9,13 @@ import {
   menuActionHandler,
   menuVariantFrom,
   OPEN_SETTINGS_MENU_ACTION,
-  SETTINGS_ACCELERATOR,
   standardApplicationMenu,
   type NativeMenuItem,
 } from '../shell/src/native-menu'
 
 const rolesOf = (items: readonly NativeMenuItem[]): string[] =>
   items.flatMap((item) =>
-    'role' in item ? [item.role] : 'submenu' in item ? rolesOf(item.submenu) : []
+    'role' in item && item.role ? [item.role] : 'submenu' in item ? rolesOf(item.submenu ?? []) : []
   )
 
 describe('native application menu', () => {
@@ -37,8 +36,8 @@ describe('native application menu', () => {
     const actions: string[] = []
     const walk = (items: readonly NativeMenuItem[]): void => {
       for (const item of items) {
-        if ('submenu' in item) walk(item.submenu)
-        else if ('action' in item) actions.push(item.action)
+        if ('submenu' in item && item.submenu) walk(item.submenu)
+        else if ('action' in item && item.action) actions.push(item.action)
         else expect('type' in item || 'role' in item).toBe(true)
       }
     }
@@ -48,7 +47,7 @@ describe('native application menu', () => {
 
   test('the app menu has About and Settings… with the Cmd+, accelerator, ahead of Hide and Quit', () => {
     const app = standardApplicationMenu('Adea', 'darwin', 'full')![0]!
-    const items = 'submenu' in app ? app.submenu : []
+    const items = 'submenu' in app ? (app.submenu ?? []) : []
     const names = items.map((item) =>
       'role' in item ? item.role : 'action' in item ? item.action : 'separator'
     )
@@ -67,7 +66,7 @@ describe('native application menu', () => {
     expect(items[2]).toEqual({
       label: 'Settings…',
       action: OPEN_SETTINGS_MENU_ACTION,
-      accelerator: SETTINGS_ACCELERATOR,
+      accelerator: ',',
     })
   })
 
@@ -141,6 +140,21 @@ describe('native application menu', () => {
     expect(lines.every((line) => line.startsWith('application menu unavailable'))).toBe(true)
   })
 
+  test('an invalid menu configuration logs and leaves the host running', () => {
+    const lines: string[] = []
+    let installed = false
+    expect(
+      installStandardApplicationMenu({
+        applicationMenu: { setApplicationMenu: () => void (installed = true) },
+        name: '',
+        platform: 'darwin',
+        log: (line) => lines.push(line),
+      })
+    ).toBe(false)
+    expect(installed).toBe(false)
+    expect(lines[0]).toStartWith('application menu unavailable:')
+  })
+
   test('no menu is installed where there is none to fill', () => {
     let called = false
     expect(
@@ -156,12 +170,11 @@ describe('native application menu', () => {
 
   test('Settings… uses the bare key Electrobun expects, with Cmd implied', () => {
     // A spelled-out chord ("Cmd+,") is not the form the framework's own menu writes; the app froze on it.
-    expect(SETTINGS_ACCELERATOR).toBe(',')
     const accelerators: unknown[] = []
     const walk = (items: readonly NativeMenuItem[]) => {
       for (const item of items) {
         if ('accelerator' in item) accelerators.push(item.accelerator)
-        if ('submenu' in item) walk(item.submenu)
+        if ('submenu' in item && item.submenu) walk(item.submenu)
       }
     }
     walk(standardApplicationMenu('Adea', 'darwin', 'full')!)
@@ -203,7 +216,7 @@ describe('native application menu', () => {
     const walk = (items: readonly NativeMenuItem[]) => {
       for (const item of items) {
         if ('action' in item || 'accelerator' in item) custom.push(item)
-        if ('submenu' in item) walk(item.submenu)
+        if ('submenu' in item && item.submenu) walk(item.submenu)
       }
     }
     walk(standardApplicationMenu('Adea', 'darwin')!)
@@ -217,14 +230,14 @@ describe('native application menu', () => {
       const walk = (menu: readonly NativeMenuItem[]) => {
         for (const item of menu) {
           if ('action' in item) items.push(item)
-          if ('submenu' in item) walk(item.submenu)
+          if ('submenu' in item && item.submenu) walk(item.submenu)
         }
       }
       walk(standardApplicationMenu('Adea', 'darwin', variant) ?? [])
       return items
     }
     expect(find('full')).toEqual([
-      { label: 'Settings…', action: OPEN_SETTINGS_MENU_ACTION, accelerator: SETTINGS_ACCELERATOR },
+      { label: 'Settings…', action: OPEN_SETTINGS_MENU_ACTION, accelerator: ',' },
     ])
     expect(find('no-accelerator')).toEqual([
       { label: 'Settings…', action: OPEN_SETTINGS_MENU_ACTION },
