@@ -24,6 +24,7 @@ import {
   devOperationDefinitions,
   type DevCommand,
   type DevOperation,
+  type HarnessAuthState,
   type Scope,
 } from '../../../packages/types/src/dev-runtime'
 import {
@@ -117,10 +118,15 @@ function device() {
     approvalVerifier: verifier,
     credentialStore: createInMemoryVaultKeyStore(),
   })
-  const families = [
-    { harnessId: 'pi' as const, displayName: 'Pi' },
-    { harnessId: 'claude-code' as const, displayName: 'Claude Code' },
+  const families: {
+    harnessId: 'pi' | 'claude-code'
+    displayName: string
+    auth: HarnessAuthState
+  }[] = [
+    { harnessId: 'pi', displayName: 'Pi', auth: 'ready' },
+    { harnessId: 'claude-code', displayName: 'Claude Code', auth: 'required' },
   ]
+  const signIns: string[] = []
   function workspace(scope: Scope): Workspace {
     const { authority, handlers } = fakeAuthority()
     const runtime = registerConnectionsRuntime({
@@ -129,6 +135,12 @@ function device() {
       scope,
       vault,
       discoveredHarnesses: () => families,
+      signIn: async (harnessId) => {
+        signIns.push(harnessId)
+        if (harnessId === 'codex') throw { code: 'auth_required', retryable: true, message: 'no' }
+        const family = families.find((entry) => entry.harnessId === harnessId)
+        if (family) family.auth = 'ready'
+      },
     })
     const invoke = async (operation: DevOperation, body: Record<string, unknown> = {}) => {
       const handler = handlers.get(operation)
@@ -195,6 +207,7 @@ function device() {
     enroll,
     auditLines,
     persistedText,
+    signIns,
     dispose: () => rmSync(dataDir, { recursive: true, force: true }),
   }
 }
@@ -211,13 +224,27 @@ describe('workspace connection bindings', () => {
           harnessId: 'claude-code',
           displayName: 'Claude Code',
           accountHosts: ['api.anthropic.com'],
+          auth: 'required',
         },
         {
           harnessId: 'pi',
           displayName: 'Pi',
           accountHosts: ['api.anthropic.com', 'api.openai.com'],
+          auth: 'ready',
         },
       ])
+
+      // Sign in runs the harness's own CLI sign-in, then answers with the re-read connections.
+      const signedIn = await a.run('dev.harness.signIn', { harnessId: 'claude-code' })
+      expect(
+        (signedIn.availableHarnesses as { harnessId: string; auth: string }[]).find(
+          (entry) => entry.harnessId === 'claude-code'
+        )?.auth
+      ).toBe('ready')
+      await expect(a.run('dev.harness.signIn', { harnessId: 'codex' })).rejects.toMatchObject({
+        code: 'auth_required',
+      })
+      expect(shell.signIns).toEqual(['claude-code', 'codex'])
 
       const github = shell.enroll(SCOPE_A, { host: 'github.com' })
       const bound = await a.run('dev.connections.setGitHosting', {
@@ -634,6 +661,7 @@ describe('workspace connection deny-by-default', () => {
           credentialRefId: randomUUID(),
         },
         'dev.harness.accountProfiles.delete': { profileId: randomUUID(), expectedVersion: 1 },
+        'dev.harness.signIn': { harnessId: 'codex' },
       }
       expect([...handlers.keys()].toSorted()).toEqual(Object.keys(bodies).toSorted())
       for (const [operation, body] of Object.entries(bodies) as [DevOperation, object][]) {

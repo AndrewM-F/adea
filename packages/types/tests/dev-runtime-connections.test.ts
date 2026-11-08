@@ -20,7 +20,12 @@ const document = {
   harnessAccounts: [{ harnessId: 'pi', profileId: PROFILE }],
   version: 2,
   availableHarnesses: [
-    { harnessId: 'pi', displayName: 'Pi', accountHosts: ['api.anthropic.com', 'api.openai.com'] },
+    {
+      harnessId: 'pi',
+      displayName: 'Pi',
+      accountHosts: ['api.anthropic.com', 'api.openai.com'],
+      auth: 'ready',
+    },
   ],
 }
 

@@ -7,7 +7,6 @@ import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { For, Show, createSignal, onMount } from 'solid-js'
 
@@ -40,7 +39,6 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
   const [notice, setNotice] = createSignal<Notice>()
   const [busy, setBusy] = createSignal(false)
   const [addingFor, setAddingFor] = createSignal<string>()
-  const [draftLabel, setDraftLabel] = createSignal('')
   const [draftCredential, setDraftCredential] = createSignal('')
 
   const load = async (): Promise<void> => {
@@ -110,16 +108,19 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
 
   const openAdd = (row: HarnessAccountRow) => {
     setAddingFor(row.harnessId)
-    setDraftLabel('')
     setDraftCredential(row.accountCredentials[0]?.value ?? '')
     setNotice(undefined)
   }
 
   const saveAccount = (row: HarnessAccountRow) => {
-    const label = draftLabel().trim()
     const credentialRefId = draftCredential()
-    if (label.length === 0 || credentialRefId === '') {
-      setNotice({ tone: 'alert', text: 'Name the account and choose its credential first.' })
+    // The account is named after its key; nobody names it by hand.
+    const label = row.accountCredentials
+      .find((option) => option.value === credentialRefId)
+      ?.label.slice(0, 80)
+      .trim()
+    if (!label) {
+      setNotice({ tone: 'alert', text: 'Choose the key this account uses first.' })
       return
     }
     void mutate(
@@ -195,14 +196,6 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
                   <Show when={addingFor() === row.harnessId}>
                     <div class="flex flex-col gap-2 border-t border-border bg-muted/30 p-3 sm:pl-20">
                       <div class="flex flex-wrap items-center gap-2">
-                        <Input
-                          aria-label="Account name"
-                          class="w-48 max-w-full"
-                          maxLength={80}
-                          value={draftLabel()}
-                          placeholder="Account name"
-                          onInput={(event) => setDraftLabel(event.currentTarget.value)}
-                        />
                         <Show
                           when={row.accountCredentials.length > 0}
                           fallback={

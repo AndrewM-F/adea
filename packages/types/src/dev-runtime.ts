@@ -1237,6 +1237,8 @@ export type ConnectableHarness = Readonly<{
   harnessId: HarnessAccountFamily
   displayName: string
   accountHosts: readonly string[]
+  /** The harness's own sign-in on this machine, from discovery. */
+  auth: HarnessAuthState
 }>
 
 export type WorkspaceConnections = Readonly<{
@@ -4978,6 +4980,8 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.harness.accountProfiles.list': (value) =>
     decodeDevRuntimePage(decodeHarnessAccountProfile, value),
   'dev.harness.accountProfiles.create': (value) => decodeHarnessAccountProfile(value),
+  // Runs the harness's own CLI sign-in on this machine; replies with the re-read connections.
+  'dev.harness.signIn': (value) => decodeWorkspaceConnections(value),
   'dev.harness.accountProfiles.delete': (value) => decodeHarnessAccountProfile(value),
   // Repository registry (#398 follow-up): adopt/authorize/refresh reply with
   // the re-read Repo record, inspect with fresh read-only facts, and list

@@ -43,7 +43,9 @@ test.beforeAll(async () => {
 })
 test.afterAll(() => sidecar?.stop())
 
-test('no account: add a provider key, register it and choose the models', async ({ page }) => {
+test('no account: add a provider from the list, and its models are ready to choose', async ({
+  page,
+}) => {
   const errors = await openAgentViewLocal(page)
   await page.getByRole('button', { name: 'User settings' }).click()
   await page.getByRole('menuitem', { name: /^Settings/ }).click()
@@ -51,29 +53,29 @@ test('no account: add a provider key, register it and choose the models', async 
   await expect(dialog).toBeVisible()
   await dialog.getByRole('tab', { name: 'Connections', exact: true }).click()
   const panel = dialog.getByRole('tabpanel', { name: 'Connections', exact: true })
-  await expect(panel.getByRole('heading', { name: 'Provider keys' })).toBeVisible()
+  await expect(panel.getByRole('heading', { name: 'Providers' })).toBeVisible()
   // Nothing in this flow asks for an account.
   await expect(dialog).not.toContainText(/sign in again|signed out|session expired/i)
 
-  await panel.getByRole('button', { name: 'Add provider key…' }).click()
-  await panel.getByRole('textbox', { name: 'Provider', exact: true }).fill('openai')
-  const secret = panel.getByLabel('Secret', { exact: true })
+  await panel.getByRole('button', { name: 'Add provider' }).click()
+  await page.getByRole('button', { name: 'Add an API key' }).click()
+  const form = page.getByRole('form', { name: 'Add an API key' })
+  await form.getByLabel('Provider').selectOption('openai')
+  const secret = form.getByLabel('API key', { exact: true })
   await expect(secret).toHaveAttribute('type', 'password')
   await secret.fill(AGENT_VIEW_LOCAL_API_KEY)
-  await panel.getByRole('button', { name: 'Add key' }).click()
-  await expect(panel.getByRole('status').filter({ hasText: 'openai key added.' })).toBeVisible()
-  await expect(panel.getByText(/connector:openai · revision 1/u)).toBeVisible()
-
-  await expect(panel.getByText('Review openai for model use')).toBeVisible()
-  await panel.getByRole('button', { name: 'Register model connection' }).click()
-  await expect(panel.getByText('Model connection registered.', { exact: false })).toBeVisible()
-  await expect(panel.getByText('gpt-5', { exact: true })).toBeVisible()
+  await form.getByRole('button', { name: 'Connect' }).click()
+  // The model connection is registered and the lead gets its first model without another step.
+  await expect(panel.getByRole('status').filter({ hasText: /^OpenAI connected\./u })).toBeVisible({
+    timeout: 30_000,
+  })
+  await expect(panel.getByRole('button', { name: 'Remove OpenAI' })).toBeVisible()
 
   for (const role of ['Workspace Lead', 'Workspace Threads', 'Direct Sessions']) {
     const trigger = panel.getByRole('button', { name: new RegExp(`^${role}\\b`, 'u') })
     await expectReachable(trigger)
     await trigger.click()
-    await page.getByRole('option', { name: 'openai · gpt-5', exact: true }).click()
+    await page.getByRole('option', { name: 'OpenAI · gpt-5', exact: true }).click()
     await expect(trigger).toContainText('gpt-5')
     await expect(page.getByRole('listbox')).toHaveCount(0)
   }

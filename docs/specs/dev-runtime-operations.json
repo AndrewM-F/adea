@@ -938,6 +938,12 @@
       "body": "{ harnessId: 'claude-code'|'codex'|'opencode'|'pi'; label: string(1..80); credentialRefId: string }",
       "reply": "HarnessAccountProfile"
     },
+    "dev.harness.signIn": {
+      "capabilities": ["dev.harness.manage"],
+      "resource": null,
+      "body": "{ harnessId: 'claude-code'|'codex' }",
+      "reply": "WorkspaceConnections"
+    },
     "dev.harness.accountProfiles.delete": {
       "capabilities": ["dev.harness.manage"],
       "resource": null,

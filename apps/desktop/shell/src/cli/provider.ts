@@ -169,7 +169,7 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
   }
   const show = (row: KeyRow) =>
     input.out(
-      `${row.credentialId ?? row.id}  ${row.provider}  ${row.status}  revision ${row.revision}  ${row.connectorRef}`
+      `${row.credentialId ?? row.id}  ${row.provider}  ${row.status}  revision ${row.revision}`
     )
 
   if (action === 'list') {
@@ -225,7 +225,6 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
     method: 'POST',
     body: {
       provider,
-      connectorRef: `${provider}:default`,
       idempotencyKey: idempotencyKey(),
       secret: secret.trim(),
     },

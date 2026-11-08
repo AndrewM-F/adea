@@ -131,7 +131,8 @@ describe('Dev Runtime operation registry', () => {
     // #1393 adds the authorized, generation-fenced follow-up queue operation.
     // #1121 adds the read-only remote child attachment command.
     // Herdr Core migration adds the seven dev.machine.* SSH machine operations.
-    expect(devOperations).toHaveLength(261)
+    // Settings › Providers adds dev.harness.signIn: the harness CLI sign-in Adea runs.
+    expect(devOperations).toHaveLength(262)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

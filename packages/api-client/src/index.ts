@@ -646,7 +646,6 @@ export type ApiProviderKeyResponse = Readonly<{ connection: ApiProviderKey }>
 export type ApiProviderKeyCreateInput = Readonly<{
   idempotencyKey: string
   provider: string
-  connectorRef: string
   /** Write-only. Sent once to the machine's vault; never stored in Adea or echoed. */
   secret: string
   expiresAt?: string

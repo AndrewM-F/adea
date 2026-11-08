@@ -13,12 +13,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { render } from 'solid-js/web'
 
 import LeadModelPane from '../../../../packages/workspace-ui/src/lead-model-pane'
-import ProviderKeysPane from '../../../../packages/workspace-ui/src/provider-keys-pane'
+import ProvidersPane from '../../../../packages/workspace-ui/src/providers-pane'
 
 /**
  * Before-key readiness and key-revoke no-fallback (#1214, #1211) on the machine-relay path.
  *
- * The real Provider keys and Agent models sections (with the real lead status inside) run over the
+ * The real Providers and Agent models sections (with the real lead status inside) run over the
  * real API client. Model connections reach the workspace's machine only through
  * `createRelayModelConnections`, the production relay client, so every model read and change is a
  * Control Plane envelope the machine answers. The machine here is a fake: it holds provider keys in
@@ -256,17 +256,13 @@ const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<
   if (keys && method === 'GET' && !keys[1])
     return json({ canManage: true, connections: state.keys.map(keyView) })
   if (keys && method === 'POST' && !keys[1]) {
-    const draft = JSON.parse(String(init?.body)) as {
-      provider: string
-      connectorRef: string
-      secret: string
-    }
+    const draft = JSON.parse(String(init?.body)) as { provider: string; secret: string }
     if (!PROVIDER_MODELS[draft.provider])
       return json({ code: 'provider_unsupported', message: 'Provider not supported' }, 422)
     const key: VaultKey = {
       credentialId: credentialId(),
       provider: draft.provider,
-      connectorRef: draft.connectorRef,
+      connectorRef: `connector:${draft.provider}`,
       secret: draft.secret,
       status: 'active',
       revision: 1,
@@ -329,7 +325,7 @@ render(
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <main class="grid gap-6 p-6">
-          <ProviderKeysPane client={client} workspaceId={ADEA_WORKSPACE_ID} />
+          <ProvidersPane client={client} workspaceId={ADEA_WORKSPACE_ID} />
           <LeadModelPane client={client} workspaceId={ADEA_WORKSPACE_ID} />
           <FirstRunOnboarding
             facts={facts}

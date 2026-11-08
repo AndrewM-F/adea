@@ -1,14 +1,10 @@
 import '../../src/start/globals.css'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type {
-  ApiModelConnection,
-  ApiModelConnectionCreateInput,
-  ApiModelConnectionRevokeInput,
   ApiModelConnectionsResponse,
   ApiModelDefaultsResponse,
   ApiModelDefaultsSetInput,
 } from '@adea-ai/api-client/model-connections'
-import type { ApiProviderKeysResponse } from '@adea-ai/api-client'
 import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { createSignal } from 'solid-js'
@@ -17,8 +13,8 @@ import { render } from 'solid-js/web'
 import LeadModelPane from '../../../../packages/workspace-ui/src/lead-model-pane'
 
 /**
- * Mounts the real Agent models section (LeadModelPane) over an in-page fake of its model, credential
- * and lead routes. The scenario comes from `window.adeaLeadModelPaneScenario`, set before this module
+ * Mounts the real Agent models section (LeadModelPane) over an in-page fake of its model and lead
+ * routes. The scenario comes from `window.adeaLeadModelPaneScenario`, set before this module
  * loads. Nothing here is a real endpoint or credential; every request stays in the page.
  */
 
@@ -27,7 +23,6 @@ type Scenario = {
   holdReads: boolean
   inventory: ApiModelConnectionsResponse
   defaults: ApiModelDefaultsResponse
-  credentials: ApiProviderKeysResponse
   lead: unknown
 }
 
@@ -36,7 +31,6 @@ type Call = { op: string; input: unknown }
 type PaneState = {
   inventory: ApiModelConnectionsResponse
   defaults: ApiModelDefaultsResponse
-  credentials: ApiProviderKeysResponse
   lead: unknown
   calls: Call[]
   failNext: string[]
@@ -60,7 +54,6 @@ const fallbackScenario: Scenario = {
   holdReads: false,
   inventory: { availability: 'available', canManage: true, target: null, connections: [] },
   defaults: { availability: 'available', canManage: true, defaults: { revision: 0 } },
-  credentials: { canManage: true, connections: [] },
   lead: null,
 }
 
@@ -72,7 +65,6 @@ function createState(scenario: Scenario): PaneState {
   return {
     inventory: clone(scenario.inventory),
     defaults: clone(scenario.defaults),
-    credentials: clone(scenario.credentials),
     lead: clone(scenario.lead),
     calls: [],
     failNext: [],
@@ -121,49 +113,6 @@ function createFakeClient(state: PaneState): AgentHqApiClient {
       if (input.direct) next.direct = input.direct
       state.defaults = { ...state.defaults, defaults: next }
       return clone(state.defaults)
-    },
-    async createModelConnection(workspaceId: string, input: ApiModelConnectionCreateInput) {
-      record('createModelConnection', { workspaceId, input })
-      refuseIfArmed('createModelConnection')
-      const connection: ApiModelConnection = {
-        connectionRef: 'conn_fixture_registered',
-        revision: 1,
-        provider: 'fixture-provider',
-        accountRef: 'fixture-account',
-        authKind: 'api_key',
-        fundingSource: 'byo_api',
-        status: 'active',
-        models: [
-          {
-            providerModel: 'fixture-model',
-            readiness: { ready: true, reasonCode: 'READY', remedy: null },
-          },
-        ],
-      }
-      state.inventory = {
-        ...state.inventory,
-        connections: [...state.inventory.connections, connection],
-      }
-      return { connection: clone(connection) }
-    },
-    async revokeModelConnection(workspaceId: string, input: ApiModelConnectionRevokeInput) {
-      record('revokeModelConnection', { workspaceId, input })
-      refuseIfArmed('revokeModelConnection')
-      let revoked: ApiModelConnection | undefined
-      const connections: ApiModelConnection[] = []
-      for (const item of state.inventory.connections) {
-        if (item.connectionRef === input.connectionRef) {
-          revoked = { ...item, status: 'revoked', revision: item.revision + 1 }
-          connections.push(revoked)
-        } else connections.push(item)
-      }
-      if (!revoked) throw new Error('unknown model connection')
-      state.inventory = { ...state.inventory, connections }
-      return { connection: clone(revoked) }
-    },
-    async listProviderKeys(workspaceId: string) {
-      record('listProviderKeys', { workspaceId })
-      return clone(state.credentials)
     },
     async getWorkspaceLead(workspaceId: string) {
       record('getWorkspaceLead', { workspaceId })

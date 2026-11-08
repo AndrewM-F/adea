@@ -100,7 +100,6 @@ const request = (path: string, init: RequestInit & { auth?: boolean } = {}) =>
 const create = (provider = 'openai', extra: Record<string, unknown> = {}) =>
   JSON.stringify({
     provider,
-    connectorRef: `${provider}:default`,
     idempotencyKey: 'create-key-0123456789',
     secret: SECRET,
     ...extra,
@@ -169,7 +168,7 @@ describe('provider keys stay on the machine', () => {
     expect(call!.body.workspaceId).toBe(CP_WORKSPACE)
     expect(call!.body.payloadHash).toBe(
       createHash('sha256')
-        .update('{"connectorRef":"openai:default","provider":"openai"}')
+        .update('{"connectorRef":"connector:openai","provider":"openai"}')
         .digest('hex')
     )
     expect(call!.body.idempotencyKey).toBe('provider-key-create:create-key-0123456789')
@@ -189,9 +188,25 @@ describe('provider keys stay on the machine', () => {
     expect(Date.parse(parsed.claims.expiresAt) - Date.parse(parsed.claims.issuedAt)).toBe(60_000)
   })
 
+  test('nobody names the connector: a sent connector reference is refused, Anthropic is taken', async () => {
+    const h = harness()
+    const named = await handlePiDeviceCredentialRequest(
+      request(KEYS, { method: 'POST', body: create('openai', { connectorRef: 'mine' }) }),
+      h.context
+    )
+    expect(named?.status).toBe(400)
+    expect(h.hostCalls).toHaveLength(0)
+    const anthropic = await handlePiDeviceCredentialRequest(
+      request(KEYS, { method: 'POST', body: create('anthropic') }),
+      h.context
+    )
+    expect(anthropic?.status).toBe(201)
+    expect(h.hostCalls[0]!.body.payload.connectorRef).toBe('connector:anthropic')
+  })
+
   test('a key the host cannot take is refused, never sent anywhere', async () => {
     // Providers the pinned host cannot use, whether or not a host runs for the workspace.
-    for (const provider of ['anthropic', 'github']) {
+    for (const provider of ['amazon-bedrock', 'github']) {
       for (const running of [true, false]) {
         const h = harness({ running })
         const refused = await handlePiDeviceCredentialRequest(

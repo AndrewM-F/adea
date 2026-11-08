@@ -12,6 +12,8 @@
 // an error.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
+import { API_KEY_PROVIDER_IDS } from '@adea-ai/types/model-providers'
+
 import type {
   DesktopSessionCredential,
   DesktopSessionLoader,
@@ -21,11 +23,11 @@ import type { PiDeviceIdentity } from './identity'
 import type { PiDevicePairing } from './pairing'
 
 /**
- * Providers the pinned Pi host can use: its account check and model registry are OpenAI only
- * (control-plane `createHostedOpenAiAccountAuthority`, `piDurableRegistryMetadata`). A key for any
- * other provider is refused rather than sent anywhere.
+ * Providers the Pi host runs with one pasted key: the catalog Settings offers, equal to the host's
+ * own set (control-plane `PI_API_KEY_PROVIDERS`). A key for any other provider is refused rather
+ * than sent anywhere.
  */
-export const PI_DEVICE_CREDENTIAL_PROVIDERS: ReadonlySet<string> = new Set(['openai'])
+export const PI_DEVICE_CREDENTIAL_PROVIDERS: ReadonlySet<string> = API_KEY_PROVIDER_IDS
 /** The `kid` of the local service key; the host trusts it beside Adea's own. */
 export const PI_DEVICE_LOCAL_KEY_ID = 'pi-device-local-v1'
 
@@ -40,7 +42,6 @@ const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const CREDENTIAL_ID = /^crd_[0-9A-HJKMNP-TV-Z]{26}$/
 const PROVIDER = /^[a-z][a-z0-9.-]{0,127}$/
-const CONNECTOR_REF = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{16,96}$/
 const STATUSES = new Set(['active', 'expired', 'revoked', 'secret_required'])
 const ROUTE =
@@ -377,18 +378,12 @@ function connection(value: unknown, workspaceId: string): Connection {
 
 function parseCreate(body: Record<string, unknown>, now: number) {
   const keys = Object.keys(body)
-  if (
-    !keys.every((key) =>
-      ['connectorRef', 'expiresAt', 'idempotencyKey', 'provider', 'secret'].includes(key)
-    )
-  )
+  if (!keys.every((key) => ['expiresAt', 'idempotencyKey', 'provider', 'secret'].includes(key)))
     return null
-  const { connectorRef, idempotencyKey, provider, secret } = body
+  const { idempotencyKey, provider, secret } = body
   if (
     typeof provider !== 'string' ||
     !PROVIDER.test(provider) ||
-    typeof connectorRef !== 'string' ||
-    !CONNECTOR_REF.test(connectorRef) ||
     typeof idempotencyKey !== 'string' ||
     !IDEMPOTENCY_KEY.test(idempotencyKey) ||
     !isSecret(secret)
@@ -401,7 +396,8 @@ function parseCreate(body: Record<string, unknown>, now: number) {
     if (!Number.isFinite(time) || time <= now) return null
     expiresAt = new Date(time).toISOString()
   }
-  return { connectorRef, idempotencyKey, provider, secret, expiresAt }
+  // The connector reference is the provider's own; nobody names it.
+  return { connectorRef: `connector:${provider}`, idempotencyKey, provider, secret, expiresAt }
 }
 
 function parseRotate(body: unknown) {

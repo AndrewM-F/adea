@@ -1,0 +1,93 @@
+import { describe, expect, test } from 'bun:test'
+import type { ApiProviderKey } from '@adea-ai/api-client'
+import type { ApiModelConnection } from '@adea-ai/api-client/model-connections'
+import { API_KEY_PROVIDERS } from '@adea-ai/types/model-providers'
+
+import {
+  apiKeyProviderOptions,
+  connectedKeys,
+  firstOpenProvider,
+  needsLeadModel,
+  signInRows,
+  signInStatusText,
+  startingModel,
+} from '../../src/providers-model'
+
+const key = (provider: string, status: ApiProviderKey['status'] = 'active'): ApiProviderKey => ({
+  credentialId: `crd_${provider}`,
+  provider,
+  connectorRef: `connector:${provider}`,
+  status,
+  revision: 1,
+  createdAt: '2026-11-08T00:00:00.000Z',
+})
+
+const ready = { ready: true, reasonCode: 'READY', remedy: null }
+const connection = (provider: string, models: string[]): ApiModelConnection => ({
+  connectionRef: `mcn_${provider}`,
+  revision: 1,
+  provider,
+  accountRef: `${provider}-key:x`,
+  authKind: 'api_key',
+  fundingSource: 'byo_api',
+  status: 'active',
+  models: models.map((providerModel) => ({ providerModel, readiness: ready })),
+})
+
+describe('Add provider', () => {
+  test('offers every catalog provider, popular first, and no provider twice', () => {
+    const options = apiKeyProviderOptions([key('openai'), key('google', 'revoked')])
+    expect(options).toHaveLength(API_KEY_PROVIDERS.length)
+    expect(options.slice(0, 3).map((option) => option.value)).toEqual([
+      'openai',
+      'anthropic',
+      'google',
+    ])
+    expect(options[0]).toEqual({ value: 'openai', label: 'OpenAI (connected)', disabled: true })
+    // A revoked key no longer blocks adding the provider again.
+    expect(options[2]!.disabled).toBeUndefined()
+    expect(firstOpenProvider([key('openai')])).toBe('anthropic')
+    // No Bedrock, Azure, Vertex or Cloudflare: each would need typed config.
+    for (const id of ['amazon-bedrock', 'azure', 'google-vertex', 'cloudflare-workers-ai'])
+      expect(options.some((option) => option.value === id)).toBe(false)
+  })
+
+  test('lists held keys by provider name and hides revoked ones', () => {
+    expect(
+      connectedKeys([key('openai'), key('anthropic'), key('xai', 'revoked')]).map(
+        (entry) => entry.provider
+      )
+    ).toEqual(['anthropic', 'openai'])
+  })
+
+  test('sign-in rows follow the harnesses discovery found', () => {
+    const rows = signInRows([
+      { harnessId: 'claude-code', displayName: 'Claude Code', accountHosts: [], auth: 'ready' },
+    ])
+    expect(rows.map((row) => [row.provider.name, row.state])).toEqual([
+      ['Claude', 'signed_in'],
+      ['ChatGPT', 'not_installed'],
+    ])
+    expect(signInStatusText(rows[1]!)).toBe('Install Codex to sign in')
+    expect(
+      signInRows([
+        { harnessId: 'codex', displayName: 'Codex', accountHosts: [], auth: 'expired' },
+      ])[1]!.state
+    ).toBe('expired')
+  })
+
+  test('the lead starts on the recommended model, else the first ready one', () => {
+    expect(startingModel('openai', [connection('openai', ['gpt-4', 'gpt-5.5'])])).toEqual({
+      connectionRef: 'mcn_openai',
+      providerModel: 'gpt-5.5',
+    })
+    expect(
+      startingModel('groq', [connection('groq', ['llama-3.1-8b-instant'])])?.providerModel
+    ).toBe('llama-3.1-8b-instant')
+    expect(startingModel('xai', [connection('openai', ['gpt-5.5'])])).toBeUndefined()
+    expect(needsLeadModel({ revision: 0 })).toBe(true)
+    expect(
+      needsLeadModel({ revision: 1, lead: { connectionRef: 'mcn_x', providerModel: 'm' } })
+    ).toBe(false)
+  })
+})

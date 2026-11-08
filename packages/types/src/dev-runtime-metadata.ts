@@ -212,6 +212,7 @@ export const devOperationMetadata = {
   'dev.gitlab.updateCommit': { capabilities: capabilities20, resource: resource8 },
   'dev.gitlab.updatePlan': { capabilities: capabilities20, resource: resource8 },
   'dev.harness.accountProfiles.create': { capabilities: capabilities10, resource: null },
+  'dev.harness.signIn': { capabilities: capabilities10, resource: null },
   'dev.harness.accountProfiles.delete': { capabilities: capabilities10, resource: null },
   'dev.harness.accountProfiles.list': { capabilities: capabilities21, resource: null },
   'dev.harness.acpClose': { capabilities: capabilities10, resource: resource9 },

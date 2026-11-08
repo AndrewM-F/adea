@@ -199,7 +199,7 @@ describe('adea provider', () => {
     expect(await t.run([])).toBe(2)
     expect(await t.run(['revoke', 'not-an-id'])).toBe(2)
     expect(await t.run(['add', 'Bad Provider'])).toBe(2)
-    expect(await t.run(['add', 'anthropic'])).toBe(1)
+    expect(await t.run(['add', 'amazon-bedrock'])).toBe(1)
     expect(t.prompts).toEqual([])
     expect(t.urls).toEqual([])
   })

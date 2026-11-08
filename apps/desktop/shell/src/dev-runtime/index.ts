@@ -356,9 +356,18 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         discoveredHarnesses: () =>
           (harness?.discoveredFamilies() ?? []).flatMap((entry) =>
             isHarnessAccountFamily(entry.harnessId)
-              ? [{ harnessId: entry.harnessId, displayName: entry.displayName }]
+              ? [{ harnessId: entry.harnessId, displayName: entry.displayName, auth: entry.auth }]
               : []
           ),
+        signIn: async (harnessId) => {
+          if (!harness)
+            throw {
+              code: 'capability_unavailable',
+              retryable: true,
+              message: 'the harness runtime is not ready yet',
+            }
+          await harness.signIn(harnessId)
+        },
       })
     : undefined
   const gitRemoteEnv = connections

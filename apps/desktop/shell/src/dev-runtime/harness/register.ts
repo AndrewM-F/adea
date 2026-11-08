@@ -39,6 +39,7 @@ import type {
   DevCommand,
   DevError,
   DevOperation,
+  HarnessAuthState,
   HarnessRunDiagnostic,
   HarnessPreference,
   HarnessPreferenceMutableFields,
@@ -69,6 +70,7 @@ import type { MemoryPreamble } from '../../memory/preamble'
 import type { MemoryAgentTrace } from '../../memory/provenance'
 import type { HarnessAccountResolution } from '../connections/register'
 import { harnessFamilySpec } from '../discovery/families'
+import { HARNESS_SIGN_IN_ARGS, runHarnessCliSignIn } from './sign-in'
 import type { VaultSecret } from '../vault'
 import {
   createSessionEventLog,
@@ -139,6 +141,8 @@ export type HarnessRuntimeInput = {
    * refuses typed before any run record exists.
    */
   spawnHarnessTerminal?: HarnessPtySpawnSeam
+  /** Test seam for the harness CLI sign-in; production spawns the discovered executable. */
+  runHarnessSignIn?: (executable: string, args: readonly string[]) => Promise<void>
   /**
    * #400 residue: sidecar-OBSERVED terminal terminations. The register
    * derives bound-run status only from these observed facts — a signal is
@@ -276,7 +280,17 @@ export type HarnessRuntimeRegistration = Readonly<{
   ingestSessionPublish(event: string, payload: unknown): void
   /** Harness families this node can launch (managed Pi when ready plus the
    *  discovered inventory) — the workspace connections settings rows. */
-  discoveredFamilies(): readonly { harnessId: string; displayName: string }[]
+  discoveredFamilies(): readonly {
+    harnessId: string
+    displayName: string
+    auth: HarnessAuthState
+  }[]
+  /**
+   * Runs a harness's own CLI sign-in on this machine (`claude auth login`, `codex login`); the CLI
+   * opens the browser and keeps the tokens itself, so Adea never sees them. Resolves after the CLI
+   * exits and discovery has re-read the harness, rejects when it refused or timed out.
+   */
+  signIn(harnessId: 'claude-code' | 'codex'): Promise<void>
 }>
 
 function devError(code: DevError['code'], message: string, retryable = false): DevError {
@@ -492,19 +506,47 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
   }
 
-  function discoveredFamilies(): { harnessId: string; displayName: string }[] {
-    const families = new Map<string, string>()
+  function discoveredFamilies(): {
+    harnessId: string
+    displayName: string
+    auth: HarnessAuthState
+  }[] {
+    const families = new Map<string, { displayName: string; auth: HarnessAuthState }>()
     const managedStatus = managedPi.status()
     if (managedStatus.state === 'ready' && managedStatus.installationId)
-      families.set('pi', harnessFamilySpec('pi')?.displayName ?? 'Pi')
+      families.set('pi', {
+        displayName: harnessFamilySpec('pi')?.displayName ?? 'Pi',
+        auth: 'ready',
+      })
     try {
       for (const entry of inventory.read(input.scope).connections) {
-        if (!families.has(entry.family)) families.set(entry.family, entry.displayName)
+        const known = families.get(entry.family)
+        // One signed-in installation is enough for the family to read as signed in.
+        if (!known || (known.auth !== 'ready' && entry.auth === 'ready'))
+          families.set(entry.family, { displayName: entry.displayName, auth: entry.auth })
       }
     } catch {
       // An unreadable inventory projects no discovered families (fail closed).
     }
-    return [...families].map(([harnessId, displayName]) => ({ harnessId, displayName }))
+    return [...families].map(([harnessId, family]) => ({ harnessId, ...family }))
+  }
+
+  let signingIn: Promise<void> | undefined
+  async function signIn(harnessId: 'claude-code' | 'codex'): Promise<void> {
+    if (signingIn) throw devError('invalid_state', 'a sign-in is already open in the browser')
+    const entry = inventory
+      .read(input.scope)
+      .connections.find((candidate) => candidate.family === harnessId)
+    if (!entry) throw devError('not_found', `${harnessId} is not installed on this machine`)
+    const run = input.runHarnessSignIn ?? runHarnessCliSignIn
+    signingIn = run(entry.executableIdentity, HARNESS_SIGN_IN_ARGS[harnessId])
+      .then(async () => {
+        await runRescan()
+      })
+      .finally(() => {
+        signingIn = undefined
+      })
+    return signingIn
   }
 
   /** Turns an installation resolution into a launch-eligible installation,
@@ -2313,6 +2355,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     history: runs,
     ingestSessionPublish,
     discoveredFamilies,
+    signIn,
   }
 }
 

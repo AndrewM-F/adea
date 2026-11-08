@@ -21,6 +21,11 @@
       "development": "./src/index.ts",
       "import": "./dist/index.js"
     },
+    "./model-providers": {
+      "types": "./dist/model-providers.d.ts",
+      "development": "./src/model-providers.ts",
+      "import": "./dist/model-providers.js"
+    },
     "./dev-runtime": {
       "types": "./dist/dev-runtime.d.ts",
       "development": "./src/dev-runtime.ts",

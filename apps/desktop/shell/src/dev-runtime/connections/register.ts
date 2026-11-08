@@ -28,6 +28,7 @@ import type {
   DevOperation,
   HarnessAccountFamily,
   HarnessAccountProfile,
+  HarnessAuthState,
   Scope,
   WorkspaceConnections,
 } from '../../../../../../packages/types/src/dev-runtime'
@@ -87,7 +88,11 @@ export type HarnessAccountResolution =
       readSecret(): VaultSecret
     }>
 
-export type DiscoveredHarness = Readonly<{ harnessId: HarnessAccountFamily; displayName: string }>
+export type DiscoveredHarness = Readonly<{
+  harnessId: HarnessAccountFamily
+  displayName: string
+  auth: HarnessAuthState
+}>
 
 export type ConnectionsRuntime = Readonly<{
   commands: readonly DevOperation[]
@@ -135,6 +140,8 @@ export function registerConnectionsRuntime(input: {
   vault: CredentialVault
   /** Families the runtime node can launch (discovery + managed Pi). */
   discoveredHarnesses?: () => readonly DiscoveredHarness[]
+  /** Runs a harness's own CLI sign-in (harness runtime `signIn`); absent where none can run. */
+  signIn?: (harnessId: 'claude-code' | 'codex') => Promise<void>
   audit?: AuthorityAudit
   publish?: (event: string, payload: unknown) => void
   now?: () => number
@@ -199,6 +206,7 @@ export function registerConnectionsRuntime(input: {
         harnessId: entry.harnessId,
         displayName: entry.displayName.slice(0, 128) || entry.harnessId,
         accountHosts: [...HARNESS_ACCOUNT_HOSTS[entry.harnessId]],
+        auth: entry.auth,
       })
     }
     return harnesses.toSorted((left, right) => left.harnessId.localeCompare(right.harnessId))
@@ -395,6 +403,22 @@ export function registerConnectionsRuntime(input: {
           ? Buffer.from(String(start + pageSize)).toString('base64url')
           : undefined
       return { items, ...(nextCursor ? { nextCursor } : {}), observedAt: iso() }
+    },
+
+    'dev.harness.signIn': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.harness.signIn'].request(command.body)
+      const harnessId = body.harnessId as 'claude-code' | 'codex'
+      if (!input.signIn)
+        throw devError('capability_unavailable', 'harness sign-in is not available here')
+      try {
+        await input.signIn(harnessId)
+        record('harness.signIn', harnessId, 'granted', {})
+      } catch (error) {
+        record('harness.signIn', harnessId, 'failed', {})
+        throw error
+      }
+      return view(documents.read())
     },
 
     'dev.harness.accountProfiles.create': (command) => {

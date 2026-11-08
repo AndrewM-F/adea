@@ -1,0 +1,774 @@
+// Workspace settings › Connections › Providers. Lazy: loaded only when the Connections section
+// opens. Two ways to add a provider and nothing to type but a key:
+//
+// - Sign in: runs Claude Code's or Codex's own CLI sign-in on this machine; the CLI opens the
+//   browser and keeps the tokens, so Adea never sees them.
+// - API key: pick a provider from the catalog and paste its key. The key goes once to the vault
+//   of this machine's Pi host, never to the cloud, and is cleared from the window on every
+//   outcome. The machine then registers the model connection, and the first provider becomes the
+//   lead's model, so the key is usable the moment it is added.
+import type { AgentHqApiClient, ApiProviderKey } from '@adea-ai/api-client'
+import { settledData } from '@adea-ai/data'
+import {
+  useCreateProviderKeyMutation,
+  useProviderKeysQuery,
+  useRevokeProviderKeyMutation,
+  useRotateProviderKeyMutation,
+} from '@adea-ai/data/control-plane'
+import {
+  useCreateModelConnectionMutation,
+  useModelConnectionsQuery,
+  useRevokeModelConnectionMutation,
+  useSetWorkspaceModelDefaultsMutation,
+  useWorkspaceModelDefaultsQuery,
+} from '@adea-ai/data/model-connections'
+import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
+import { apiKeyProvider, providerName } from '@adea-ai/types/model-providers'
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@adea-ai/ui/components/ui/alert-dialog'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Input } from '@adea-ai/ui/components/ui/input'
+import { Item, ItemDescription, ItemTitle } from '@adea-ai/ui/components/ui/item'
+import { Label } from '@adea-ai/ui/components/ui/label'
+import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
+import { KeyRound, LogIn } from 'lucide-solid'
+import { For, Match, Show, Switch, createSignal, onMount } from 'solid-js'
+
+import {
+  canChangeConnection,
+  connectionDetail,
+  connectionStatusLabel,
+  connectionStatusTone,
+  controlPlaneActionNotice,
+  providerKeysLoadNotice,
+  secretProblem,
+} from './control-plane-settings-model'
+import type { WorkspaceConnectionsService } from './platform'
+import {
+  ModelSetupError,
+  providerSetupNeeded,
+  setUpProviderModels,
+  type ModelSetupPort,
+  type ModelSetupResult,
+} from './provider-model-setup'
+import {
+  apiKeyProviderOptions,
+  connectedKeys,
+  firstOpenProvider,
+  providerConnections,
+  signInRows,
+  signInStatusText,
+  type SignInRow,
+} from './providers-model'
+import { createClientRequestId } from './request-id'
+import { markWorkspaceLeadChanged } from './workspace-lead-revision'
+
+type Notice = Readonly<{ tone: 'alert' | 'status'; text: string }>
+type ReadyResult = Extract<ModelSetupResult, { kind: 'ready' }>
+
+const ROLE_NAMES = { lead: 'the lead', child: 'threads', direct: 'direct sessions' } as const
+
+function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? ''
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+}
+
+/** What a key replacement did to the models that used the old key. */
+function replacedNotice(name: string, result: ReadyResult): string {
+  const moved = result.moved.map((role) => ROLE_NAMES[role])
+  const parts = [`${name} key replaced.`]
+  if (moved.length > 0) {
+    const names = joinNames(moved)
+    parts.push(`${names.charAt(0).toUpperCase()}${names.slice(1)} now use the new key.`)
+  }
+  if (result.leadModel) parts.push(`The lead now uses ${result.leadModel}.`)
+  if (result.kept > 0) parts.push('The old connection could not be removed yet.')
+  return parts.join(' ')
+}
+
+/** How far a failed setup got, and how to finish it. */
+function modelSetupNotice(name: string, error: unknown): string {
+  const retry = 'Use Set up models on its row to try again.'
+  if (error instanceof ModelSetupError && error.stage === 'defaults')
+    return `${name} models are registered, but the default models could not be updated. ${retry}`
+  return `The ${name} key is saved, but its models could not be set up. ${retry}`
+}
+type Step = 'choose' | 'sign-in' | 'api-key'
+
+const HELP =
+  'The model providers your agents use. Sign-ins and keys stay on this computer and are never sent to Adea.'
+
+export default function ProvidersPane(props: {
+  client?: AgentHqApiClient
+  workspaceId: string
+  connections?: WorkspaceConnectionsService
+}) {
+  return (
+    <Show
+      when={props.client}
+      keyed
+      fallback={
+        <SettingsSection title="Providers" help={HELP}>
+          <EmptyDescription role="status">
+            Providers are managed in the Adea desktop app on this workspace's machine.
+          </EmptyDescription>
+        </SettingsSection>
+      }
+    >
+      {(client) => (
+        <ProvidersContent
+          client={client}
+          workspaceId={props.workspaceId}
+          {...(props.connections ? { connections: props.connections } : {})}
+        />
+      )}
+    </Show>
+  )
+}
+
+function ProvidersContent(props: {
+  client: AgentHqApiClient
+  workspaceId: string
+  connections?: WorkspaceConnectionsService
+}) {
+  const workspaceId = () => props.workspaceId
+  const keys = useProviderKeysQuery(props.client, workspaceId)
+  const create = useCreateProviderKeyMutation(props.client, workspaceId)
+  const rotate = useRotateProviderKeyMutation(props.client, workspaceId)
+  const revoke = useRevokeProviderKeyMutation(props.client, workspaceId)
+  const models = useModelConnectionsQuery(props.client, workspaceId)
+  const defaults = useWorkspaceModelDefaultsQuery(props.client, workspaceId)
+  const register = useCreateModelConnectionMutation(props.client, workspaceId)
+  const disconnect = useRevokeModelConnectionMutation(props.client, workspaceId)
+  const saveDefaults = useSetWorkspaceModelDefaultsMutation(props.client, workspaceId)
+
+  const [notice, setNotice] = createSignal<Notice>()
+  const [step, setStep] = createSignal<Step>()
+  const [harnesses, setHarnesses] = createSignal<readonly ConnectableHarness[]>()
+  const [signingIn, setSigningIn] = createSignal<string>()
+  const [busy, setBusy] = createSignal(false)
+
+  const page = () => settledData(keys)
+  const canManage = () => Boolean(page()?.canManage)
+  const listed = () => connectedKeys(page()?.connections ?? [])
+
+  onMount(() => {
+    const service = props.connections
+    if (!service) return
+    service
+      .load()
+      .then((snapshot) => setHarnesses(snapshot.connections.availableHarnesses))
+      .catch(() => setHarnesses([]))
+  })
+
+  /** Keys whose model setup failed in this window; their rows offer Set up models. */
+  const [unset, setUnset] = createSignal<ReadonlySet<string>>(new Set())
+  const markUnset = (credentialId: string, value: boolean) =>
+    setUnset((current) => {
+      const next = new Set(current)
+      if (value) next.add(credentialId)
+      else next.delete(credentialId)
+      return next
+    })
+
+  const port: ModelSetupPort = {
+    inventory: async () => {
+      const result = await models.refetch()
+      if (result.isError || !result.data) throw new Error('model inventory unavailable')
+      return result.data
+    },
+    defaults: async () => {
+      const result = await defaults.refetch()
+      if (result.isError || !result.data) throw new Error('model defaults unavailable')
+      return result.data
+    },
+    register: async (input) => (await register.mutateAsync(input)).connection,
+    revoke: (connection, idempotencyKey) =>
+      disconnect.mutateAsync({
+        connectionRef: connection.connectionRef,
+        expectedRevision: connection.revision,
+        idempotencyKey,
+      }),
+    saveDefaults: (input) => saveDefaults.mutateAsync(input),
+    requestId: createClientRequestId,
+  }
+
+  /** Sets up the key's models and says how far that got. True when the models are usable. */
+  const setUpModels = async (key: ApiProviderKey, done: (result: ReadyResult) => string) => {
+    const name = providerName(key.provider)
+    try {
+      const result = await setUpProviderModels(port, key)
+      markWorkspaceLeadChanged(props.workspaceId)
+      if (result.kind === 'unavailable') {
+        markUnset(key.credentialId, true)
+        setNotice({
+          tone: 'alert',
+          text: `The ${name} key is saved, but this machine's models can't be set up right now. Use Set up models on its row to try again.`,
+        })
+        return false
+      }
+      markUnset(key.credentialId, false)
+      setNotice({ tone: 'status', text: done(result) })
+      return true
+    } catch (error) {
+      markWorkspaceLeadChanged(props.workspaceId)
+      markUnset(key.credentialId, true)
+      setNotice({ tone: 'alert', text: modelSetupNotice(name, error) })
+      return false
+    }
+  }
+
+  const addKey = async (provider: string, secret: string): Promise<boolean> => {
+    const problem = secretProblem(secret)
+    if (problem) {
+      setNotice({ tone: 'alert', text: problem })
+      return false
+    }
+    const name = providerName(provider)
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      const created = await create.mutateAsync({ provider, secret })
+      // The key is saved either way, so the dialog closes; the notice says how far setup got.
+      await setUpModels(created.connection, (result) =>
+        result.leadModel
+          ? `${name} connected. The lead now uses ${result.leadModel}.`
+          : `${name} connected.`
+      )
+      return true
+    } catch (error) {
+      setNotice({ tone: 'alert', text: controlPlaneActionNotice(`Connecting ${name}`, error) })
+      return false
+    } finally {
+      create.reset()
+      setBusy(false)
+    }
+  }
+
+  const replaceKey = async (key: ApiProviderKey, secret: string): Promise<boolean> => {
+    const problem = secretProblem(secret)
+    if (problem) {
+      setNotice({ tone: 'alert', text: problem })
+      return false
+    }
+    const name = providerName(key.provider)
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      const rotated = await rotate.mutateAsync({
+        credentialId: key.credentialId,
+        input: { expectedRevision: key.revision, secret },
+      })
+      await setUpModels(rotated.connection, (result) => replacedNotice(name, result))
+      return true
+    } catch (error) {
+      setNotice({
+        tone: 'alert',
+        text: controlPlaneActionNotice(`Replacing the ${name} key`, error),
+      })
+      return false
+    } finally {
+      rotate.reset()
+      setBusy(false)
+    }
+  }
+
+  /** Finishes model setup for a saved key, without the key: the retry for a partial setup. */
+  const retrySetup = async (key: ApiProviderKey) => {
+    const name = providerName(key.provider)
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      await setUpModels(key, (result) =>
+        result.leadModel
+          ? `${name} models are set up. The lead now uses ${result.leadModel}.`
+          : `${name} models are set up.`
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * A key needs setup when its setup failed in this window, or when the machine's own state says a
+   * setup or replacement did not finish; the second part survives reopening Settings.
+   */
+  const needsSetup = (key: ApiProviderKey) => {
+    if (unset().has(key.credentialId)) return true
+    const inventory = settledData(models)
+    if (!inventory || inventory.availability !== 'available' || !inventory.canManage) return false
+    return providerSetupNeeded(key, inventory.connections, settledData(defaults)?.defaults)
+  }
+
+  const removeKey = async (key: ApiProviderKey) => {
+    const name = providerName(key.provider)
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      for (const connection of providerConnections(
+        key.provider,
+        settledData(models)?.connections ?? []
+      ))
+        await disconnect.mutateAsync({
+          connectionRef: connection.connectionRef,
+          expectedRevision: connection.revision,
+          idempotencyKey: createClientRequestId(),
+        })
+      await revoke.mutateAsync({ credentialId: key.credentialId })
+      markWorkspaceLeadChanged(props.workspaceId)
+      setNotice({ tone: 'status', text: `${name} removed from this computer.` })
+    } catch (error) {
+      setNotice({ tone: 'alert', text: controlPlaneActionNotice(`Removing ${name}`, error) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const signIn = async (row: SignInRow) => {
+    const service = props.connections
+    if (!service || signingIn()) return
+    setSigningIn(row.provider.harnessId)
+    setNotice(undefined)
+    try {
+      const next = await service.signIn({ harnessId: row.provider.harnessId })
+      setHarnesses(next.availableHarnesses)
+      setNotice({ tone: 'status', text: `Signed in to ${row.provider.name}.` })
+      setStep(undefined)
+    } catch {
+      setNotice({
+        tone: 'alert',
+        text: `Signing in to ${row.provider.name} did not finish. Try again.`,
+      })
+    } finally {
+      setSigningIn(undefined)
+    }
+  }
+
+  const signedIn = () => signInRows(harnesses()).filter((row) => row.state === 'signed_in')
+
+  return (
+    <>
+      <SettingsSection
+        title="Providers"
+        help={HELP}
+        action={
+          <Show when={canManage() || props.connections}>
+            <Button
+              type="button"
+              onClick={() => {
+                setNotice(undefined)
+                setStep('choose')
+              }}
+            >
+              Add provider
+            </Button>
+          </Show>
+        }
+      >
+        <For each={signedIn()}>
+          {(row) => (
+            <SettingsRow label={row.provider.name} description={row.provider.plan}>
+              <Badge variant="success">Signed in</Badge>
+            </SettingsRow>
+          )}
+        </For>
+        <Show
+          when={page()}
+          fallback={
+            <EmptyDescription role="status">
+              {keys.isPending ? 'Loading providers…' : providerKeysLoadNotice(keys.error)}
+            </EmptyDescription>
+          }
+        >
+          <For each={listed()}>
+            {(key) => (
+              <KeyRow
+                busy={busy()}
+                canManage={canManage()}
+                connection={key}
+                needsSetup={needsSetup(key)}
+                onRemove={(target) => void removeKey(target)}
+                onReplace={replaceKey}
+                onSetUp={(target) => void retrySetup(target)}
+              />
+            )}
+          </For>
+          <Show when={listed().length === 0 && signedIn().length === 0}>
+            <EmptyDescription role="status">
+              No provider yet. Add one to give your agents a model.
+            </EmptyDescription>
+          </Show>
+        </Show>
+      </SettingsSection>
+      <Show when={notice()}>
+        {(current) => (
+          <Alert
+            class="mt-4"
+            variant={current().tone === 'alert' ? 'destructive' : 'default'}
+            role={current().tone === 'alert' ? 'alert' : 'status'}
+          >
+            <AlertDescription>{current().text}</AlertDescription>
+          </Alert>
+        )}
+      </Show>
+      <AddProviderDialog
+        step={step()}
+        onStep={setStep}
+        busy={busy()}
+        canAddKey={canManage()}
+        canSignIn={Boolean(props.connections)}
+        keys={page()?.connections ?? []}
+        signInRows={signInRows(harnesses())}
+        signingIn={signingIn()}
+        onSignIn={(row) => void signIn(row)}
+        onAddKey={addKey}
+      />
+    </>
+  )
+}
+
+function AddProviderDialog(props: {
+  step: Step | undefined
+  onStep: (step: Step | undefined) => void
+  busy: boolean
+  canAddKey: boolean
+  canSignIn: boolean
+  keys: readonly ApiProviderKey[]
+  signInRows: readonly SignInRow[]
+  signingIn: string | undefined
+  onSignIn: (row: SignInRow) => void
+  onAddKey: (provider: string, secret: string) => Promise<boolean>
+}) {
+  const [provider, setProvider] = createSignal('')
+  const [secret, setSecret] = createSignal('')
+  const close = () => {
+    setSecret('')
+    props.onStep(undefined)
+  }
+  const openApiKey = () => {
+    setProvider(firstOpenProvider(props.keys))
+    setSecret('')
+    props.onStep('api-key')
+  }
+  const keyUrl = () => apiKeyProvider(provider())?.keyUrl
+  return (
+    <ModalDialog
+      open={props.step !== undefined}
+      onClose={close}
+      title={
+        props.step === 'sign-in'
+          ? 'Sign in'
+          : props.step === 'api-key'
+            ? 'Add an API key'
+            : 'Add provider'
+      }
+      description={
+        props.step === 'sign-in'
+          ? 'Use the subscription you already pay for. Your browser opens to finish.'
+          : props.step === 'api-key'
+            ? 'Pick the provider and paste its key. The key stays on this computer.'
+            : 'Choose how to connect.'
+      }
+    >
+      <Switch>
+        <Match when={props.step === 'choose'}>
+          <div class="flex flex-col gap-3">
+            <ChoiceItem
+              icon={<LogIn class="size-5" aria-hidden="true" />}
+              title="Sign in"
+              text="Use your Claude or ChatGPT subscription"
+              action="Sign in"
+              actionLabel="Sign in with a subscription"
+              disabled={!props.canSignIn}
+              onClick={() => props.onStep('sign-in')}
+            />
+            <ChoiceItem
+              icon={<KeyRound class="size-5" aria-hidden="true" />}
+              title="API key"
+              text="OpenAI, Anthropic, Gemini, OpenRouter and more"
+              action="Add key"
+              actionLabel="Add an API key"
+              disabled={!props.canAddKey}
+              onClick={openApiKey}
+            />
+          </div>
+        </Match>
+        <Match when={props.step === 'sign-in'}>
+          <ul class="flex flex-col divide-y divide-border rounded-xl border border-border">
+            <For each={props.signInRows}>
+              {(row) => (
+                <li class="flex items-center justify-between gap-3 p-3">
+                  <div class="flex min-w-0 flex-col">
+                    <span class="text-sm font-medium">{row.provider.name}</span>
+                    <span class="text-sm text-muted-foreground">
+                      {props.signingIn === row.provider.harnessId
+                        ? 'Finish signing in in your browser…'
+                        : row.state === 'signed_in' || row.state === 'not_installed'
+                          ? signInStatusText(row)
+                          : row.provider.plan}
+                    </span>
+                  </div>
+                  <Show
+                    when={row.state !== 'signed_in' && row.state !== 'not_installed'}
+                    fallback={
+                      <Show when={row.state === 'signed_in'}>
+                        <Badge variant="success">Signed in</Badge>
+                      </Show>
+                    }
+                  >
+                    <Button
+                      type="button"
+                      size="sm"
+                      aria-label={`Sign in to ${row.provider.name}`}
+                      disabled={props.signingIn !== undefined}
+                      onClick={() => props.onSignIn(row)}
+                    >
+                      {props.signingIn === row.provider.harnessId ? 'Waiting…' : 'Sign in'}
+                    </Button>
+                  </Show>
+                </li>
+              )}
+            </For>
+          </ul>
+          <div class="mt-4 flex justify-start">
+            <Button type="button" variant="ghost" onClick={() => props.onStep('choose')}>
+              Back
+            </Button>
+          </div>
+        </Match>
+        <Match when={props.step === 'api-key'}>
+          <form
+            aria-label="Add an API key"
+            autocomplete="off"
+            class="flex flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              const value = secret()
+              void props.onAddKey(provider(), value).then((added) => {
+                setSecret('')
+                if (added) props.onStep(undefined)
+              })
+            }}
+          >
+            <div class="flex flex-col gap-2">
+              <Label for="provider-picker">Provider</Label>
+              <NativeSelect
+                id="provider-picker"
+                aria-label="Provider"
+                value={provider()}
+                options={apiKeyProviderOptions(props.keys)}
+                onChange={(event) => setProvider(event.currentTarget.value)}
+              />
+            </div>
+            <div class="flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <Label for="provider-key">API key</Label>
+                <Show when={keyUrl()}>
+                  {(url) => (
+                    <a
+                      class="text-sm text-muted-foreground underline underline-offset-4"
+                      href={url()}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                    >
+                      Get a key
+                    </a>
+                  )}
+                </Show>
+              </div>
+              <Input
+                id="provider-key"
+                type="password"
+                autocomplete="new-password"
+                spellcheck={false}
+                maxLength={65_536}
+                value={secret()}
+                onInput={(event) => setSecret(event.currentTarget.value)}
+              />
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <Button type="button" variant="ghost" onClick={() => props.onStep('choose')}>
+                Back
+              </Button>
+              <Button type="submit" disabled={props.busy || provider() === ''}>
+                {props.busy ? 'Connecting…' : 'Connect'}
+              </Button>
+            </div>
+          </form>
+        </Match>
+      </Switch>
+    </ModalDialog>
+  )
+}
+
+function ChoiceItem(props: {
+  icon: ReturnType<typeof LogIn>
+  title: string
+  text: string
+  action: string
+  actionLabel: string
+  disabled: boolean
+  onClick: () => void
+}) {
+  return (
+    <Item
+      variant="outline"
+      media={props.icon}
+      trailing={
+        <Button
+          type="button"
+          size="sm"
+          aria-label={props.actionLabel}
+          disabled={props.disabled}
+          onClick={() => props.onClick()}
+        >
+          {props.action}
+        </Button>
+      }
+    >
+      <ItemTitle>{props.title}</ItemTitle>
+      <ItemDescription>{props.text}</ItemDescription>
+    </Item>
+  )
+}
+
+function KeyRow(props: {
+  busy: boolean
+  canManage: boolean
+  connection: ApiProviderKey
+  needsSetup: boolean
+  onRemove: (connection: ApiProviderKey) => void
+  onReplace: (connection: ApiProviderKey, secret: string) => Promise<boolean>
+  onSetUp: (connection: ApiProviderKey) => void
+}) {
+  const [replacing, setReplacing] = createSignal(false)
+  const [secret, setSecret] = createSignal('')
+  const name = () => providerName(props.connection.provider)
+  const finish = () => {
+    setSecret('')
+    setReplacing(false)
+  }
+  return (
+    <>
+      <SettingsRow
+        label={name()}
+        description={
+          props.needsSetup
+            ? `${connectionDetail(props.connection)} · Models not set up`
+            : connectionDetail(props.connection)
+        }
+      >
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <Badge variant={connectionStatusTone(props.connection)}>
+            {connectionStatusLabel(props.connection)}
+          </Badge>
+          <Show when={props.canManage && canChangeConnection(props.connection)}>
+            <Show when={props.needsSetup}>
+              <Button
+                type="button"
+                size="sm"
+                aria-label={`Set up ${name()} models`}
+                disabled={props.busy}
+                onClick={() => props.onSetUp(props.connection)}
+              >
+                Set up models
+              </Button>
+            </Show>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`Replace the ${name()} key`}
+              disabled={props.busy}
+              onClick={() => setReplacing(true)}
+            >
+              Replace key
+            </Button>
+            <AlertDialog>
+              <AlertDialogTrigger
+                as={Button}
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label={`Remove ${name()}`}
+                disabled={props.busy}
+              >
+                Remove
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Remove {name()}?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    The key is deleted from this computer and agents stop using {name()} models. Add
+                    it again any time.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel as={Button} type="button" variant="outline">
+                    Keep
+                  </AlertDialogCancel>
+                  <AlertDialogAction
+                    as={Button}
+                    type="button"
+                    variant="destructive"
+                    onClick={() => props.onRemove(props.connection)}
+                  >
+                    Remove
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </Show>
+        </div>
+      </SettingsRow>
+      <Show when={replacing()}>
+        <form
+          aria-label={`Replace the ${name()} key`}
+          autocomplete="off"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void props.onReplace(props.connection, secret()).then((done) => {
+              setSecret('')
+              if (done) finish()
+            })
+          }}
+        >
+          <SettingsRow orientation="vertical" label={`New ${name()} key`}>
+            <div class="flex items-center gap-2">
+              <Input
+                class="min-w-0 flex-1"
+                type="password"
+                aria-label={`New ${name()} key`}
+                autocomplete="new-password"
+                spellcheck={false}
+                maxLength={65_536}
+                value={secret()}
+                onInput={(event) => setSecret(event.currentTarget.value)}
+              />
+              <Button type="submit" disabled={props.busy}>
+                Replace
+              </Button>
+              <Button type="button" variant="ghost" onClick={finish}>
+                Cancel
+              </Button>
+            </div>
+          </SettingsRow>
+        </form>
+      </Show>
+    </>
+  )
+}

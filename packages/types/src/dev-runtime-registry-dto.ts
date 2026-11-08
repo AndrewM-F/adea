@@ -351,8 +351,9 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
     item.availableHarnesses.forEach((entry, index) => {
       const at = `${path}.availableHarnesses[${index}]`
       const harness = record(entry, at)
-      exactKeys(harness, ['harnessId', 'displayName', 'accountHosts'], [], at)
+      exactKeys(harness, ['harnessId', 'displayName', 'accountHosts', 'auth'], [], at)
       literal(harness.harnessId, harnessAccountFamilies, `${at}.harnessId`)
+      literal(harness.auth, ['ready', 'required', 'expired', 'unknown'], `${at}.auth`)
       stringValue(harness.displayName, `${at}.displayName`, 1, 128)
       if (!Array.isArray(harness.accountHosts)) fail(`${at}.accountHosts`, 'expected array')
       if (harness.accountHosts.length > 8) fail(`${at}.accountHosts`, 'array exceeds 8')

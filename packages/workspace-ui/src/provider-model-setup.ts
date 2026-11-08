@@ -1,0 +1,235 @@
+// Turns a saved provider key into usable models on the workspace's machine: registers the key's
+// model connection, moves saved model defaults off any connection the new one replaces, gives a
+// workspace without a lead its first model, and only then revokes connections nothing uses.
+//
+// Every step can be retried. The registration's idempotency key is derived from the key's id and
+// revision, so the machine answers a repeat with the connection it already made (its connection
+// ref is a hash of that idempotency key) instead of a duplicate. A failure says how far setup got,
+// and an old connection is never revoked while a default still names it.
+import type { ApiProviderKey } from '@adea-ai/api-client'
+import type {
+  ApiModelChoice,
+  ApiModelConnection,
+  ApiModelConnectionsResponse,
+  ApiModelDefaultsResponse,
+  ApiModelDefaultsSetInput,
+  ApiModelRole,
+  ApiWorkspaceModelDefaults,
+} from '@adea-ai/api-client/model-connections'
+
+import { providerConnections, startingModel } from './providers-model'
+
+const ROLES: readonly ApiModelRole[] = ['lead', 'child', 'direct']
+/** Saves retried after another writer moved the defaults' revision underneath this one. */
+const DEFAULTS_ATTEMPTS = 3
+
+/** The machine calls setup needs. Each throws when the machine refuses or cannot answer. */
+export type ModelSetupPort = Readonly<{
+  inventory: () => Promise<ApiModelConnectionsResponse>
+  defaults: () => Promise<ApiModelDefaultsResponse>
+  register: (input: {
+    credentialRef: string
+    credentialRevision: number
+    idempotencyKey: string
+  }) => Promise<ApiModelConnection>
+  revoke: (connection: ApiModelConnection, idempotencyKey: string) => Promise<unknown>
+  saveDefaults: (input: ApiModelDefaultsSetInput) => Promise<unknown>
+  requestId: () => string
+}>
+
+export type ModelSetupResult =
+  | Readonly<{ kind: 'unavailable' }>
+  | Readonly<{
+      kind: 'ready'
+      connection: ApiModelConnection
+      /** The model the lead now starts on, when this setup chose it. */
+      leadModel?: string
+      /** Roles whose saved default moved from a replaced connection to the new one. */
+      moved: readonly ApiModelRole[]
+      /** Replaced connections left in place: still named by a default, or refused revocation. */
+      kept: number
+    }>
+
+export type ModelSetupStage = 'inventory' | 'register' | 'defaults'
+
+/** Setup stopped at `stage`; `connection` is set when the registration itself succeeded. */
+export class ModelSetupError extends Error {
+  constructor(
+    readonly stage: ModelSetupStage,
+    readonly connection?: ApiModelConnection
+  ) {
+    super(`model setup failed at ${stage}`)
+    this.name = 'ModelSetupError'
+  }
+}
+
+/** The same registration for the same key revision, however many times it is attempted. */
+export function registrationKey(key: Pick<ApiProviderKey, 'credentialId' | 'revision'>): string {
+  return `model-connection.${key.credentialId}.r${key.revision}`
+}
+
+/**
+ * Defaults with every role that names one of `from` moved to `to`, keeping each role's model and
+ * leaving other roles as saved. Undefined when no role names a replaced connection.
+ */
+export function migratedDefaults(
+  saved: ApiWorkspaceModelDefaults | null | undefined,
+  from: ReadonlySet<string>,
+  to: string
+): { choices: Partial<Record<ApiModelRole, ApiModelChoice>>; moved: ApiModelRole[] } | undefined {
+  if (!saved) return undefined
+  const choices: Partial<Record<ApiModelRole, ApiModelChoice>> = {}
+  const moved: ApiModelRole[] = []
+  for (const role of ROLES) {
+    const choice = saved[role]
+    if (!choice) continue
+    if (from.has(choice.connectionRef)) {
+      choices[role] = { connectionRef: to, providerModel: choice.providerModel }
+      moved.push(role)
+    } else choices[role] = choice
+  }
+  return moved.length > 0 ? { choices, moved } : undefined
+}
+
+/**
+ * Whether a saved key still needs Set up models, read from the machine's own state so it holds
+ * after Settings is reopened or the app restarts:
+ *
+ * - the provider has no active model connection;
+ * - an active connection of the provider belongs to an earlier revision of the key (the machine
+ *   reports CREDENTIAL_REVISION_CHANGED), so a replacement did not finish registering, moving
+ *   defaults or revoking the old connection;
+ * - a saved default names a connection of the provider that is no longer active.
+ *
+ * Other readiness reasons (an unreachable provider, a quota) are not setup problems.
+ */
+export function providerSetupNeeded(
+  key: Pick<ApiProviderKey, 'provider'>,
+  connections: readonly ApiModelConnection[],
+  saved: ApiWorkspaceModelDefaults | null | undefined
+): boolean {
+  const own = connections.filter((item) => item.provider === key.provider)
+  const active = own.filter((item) => item.status === 'active')
+  if (active.length === 0) return true
+  if (
+    active.some((item) =>
+      item.models.some((model) => model.readiness.reasonCode === 'CREDENTIAL_REVISION_CHANGED')
+    )
+  )
+    return true
+  const activeRefs = new Set(active.map((item) => item.connectionRef))
+  const ownRefs = new Set(own.map((item) => item.connectionRef))
+  return ROLES.some((role) => {
+    const ref = saved?.[role]?.connectionRef
+    return ref !== undefined && ownRefs.has(ref) && !activeRefs.has(ref)
+  })
+}
+
+/** The connection refs saved defaults name. */
+function referencedConnections(saved: ApiWorkspaceModelDefaults | null | undefined): Set<string> {
+  return new Set(ROLES.flatMap((role) => (saved?.[role] ? [saved[role]!.connectionRef] : [])))
+}
+
+async function step<T>(
+  stage: ModelSetupStage,
+  run: () => Promise<T>,
+  connection?: ApiModelConnection
+) {
+  try {
+    return await run()
+  } catch {
+    throw new ModelSetupError(stage, connection)
+  }
+}
+
+/**
+ * Sets up the models of `key`. The new connection replaces the provider's other connections:
+ * defaults naming them move to it first, then the active ones nothing names are revoked.
+ */
+export async function setUpProviderModels(
+  port: ModelSetupPort,
+  key: ApiProviderKey
+): Promise<ModelSetupResult> {
+  const inventory = await step('inventory', port.inventory)
+  if (inventory.availability !== 'available' || !inventory.canManage) return { kind: 'unavailable' }
+
+  const connection = await step('register', () =>
+    port.register({
+      credentialRef: key.credentialId,
+      credentialRevision: key.revision,
+      idempotencyKey: registrationKey(key),
+    })
+  )
+  const replaced = providerConnections(key.provider, inventory.connections).filter(
+    (item) => item.connectionRef !== connection.connectionRef
+  )
+  // Defaults move off every other connection of this provider, revoked ones included, so a role
+  // an earlier replacement left on a revoked connection is repaired too.
+  const replacedRefs = new Set(
+    inventory.connections
+      .filter(
+        (item) => item.provider === key.provider && item.connectionRef !== connection.connectionRef
+      )
+      .map((item) => item.connectionRef)
+  )
+
+  // Defaults: move roles off replaced connections and give a lead-less workspace its first model.
+  // A save that loses a race re-reads the defaults and tries again on the new revision.
+  let moved: ApiModelRole[] = []
+  let leadModel: string | undefined
+  let final: ApiWorkspaceModelDefaults | null = null
+  for (let attempt = 1; ; attempt += 1) {
+    const saved = (await step('defaults', port.defaults, connection)).defaults
+    const migration = migratedDefaults(saved, replacedRefs, connection.connectionRef)
+    let choices = migration?.choices
+    let lead: ApiModelChoice | undefined
+    if (!(choices?.lead ?? saved?.lead)) {
+      const fresh = await step('inventory', port.inventory, connection)
+      lead = startingModel(key.provider, fresh.connections)
+      if (lead) {
+        const base = choices ?? {
+          ...(saved?.child ? { child: saved.child } : {}),
+          ...(saved?.direct ? { direct: saved.direct } : {}),
+        }
+        choices = { ...base, lead, ...(base.child ? {} : { child: lead }) }
+      }
+    }
+    if (!choices) {
+      final = saved
+      break
+    }
+    const revision = saved?.revision ?? 0
+    try {
+      await port.saveDefaults({
+        ...choices,
+        expectedRevision: revision,
+        idempotencyKey: port.requestId(),
+      })
+      moved = migration?.moved ?? []
+      leadModel = lead?.providerModel
+      final = { revision: revision + 1, ...choices }
+      break
+    } catch {
+      // Only a moved revision is worth another try: anything else is a refusal.
+      const now = await step('defaults', port.defaults, connection)
+      if ((now.defaults?.revision ?? 0) === revision || attempt >= DEFAULTS_ATTEMPTS)
+        throw new ModelSetupError('defaults', connection)
+    }
+  }
+
+  // Revoke what nothing names any more; keep the rest rather than break a default.
+  const inUse = referencedConnections(final)
+  let kept = 0
+  for (const item of replaced) {
+    if (inUse.has(item.connectionRef)) {
+      kept += 1
+      continue
+    }
+    try {
+      await port.revoke(item, port.requestId())
+    } catch {
+      kept += 1
+    }
+  }
+  return { kind: 'ready', connection, moved, kept, ...(leadModel ? { leadModel } : {}) }
+}

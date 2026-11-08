@@ -21,8 +21,8 @@ const ConnectionsPane = lazy(() =>
 // The settings panes beside Connections load from two entries: the catalog entry (Provider
 // keys) and the host and model panes (Runtime nodes, Lead model). Neither reaches Lead chat's
 // code, which has its own entry in `lead-chat.ts`.
-const ProviderKeysPane = lazy(() =>
-  import('./control-plane-catalog').then((module) => ({ default: module.ProviderKeysPane }))
+const ProvidersPane = lazy(() =>
+  import('./control-plane-catalog').then((module) => ({ default: module.ProvidersPane }))
 )
 const RuntimeNodesPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.RuntimeNodesPane }))
@@ -127,6 +127,16 @@ export function WorkspaceSettingsSectionBody(props: {
         <MemoryPane service={props.services?.memory} workspaceId={props.workspace.id} />
       </Show>
       <Show when={props.open && props.section === 'connections'}>
+        <Suspense fallback={<p role="status">Loading providers…</p>}>
+          <ProvidersPane
+            client={deviceClient()}
+            workspaceId={props.workspace.id}
+            {...(props.services?.connections ? { connections: props.services.connections } : {})}
+          />
+        </Suspense>
+        <Suspense fallback={<p role="status">Loading agent models…</p>}>
+          <LeadModelPane client={deviceClient()} workspaceId={props.workspace.id} />
+        </Suspense>
         <Suspense fallback={<p role="status">Loading device connections…</p>}>
           <ConnectionsPane service={props.services?.connections} />
         </Suspense>
@@ -136,12 +146,6 @@ export function WorkspaceSettingsSectionBody(props: {
             nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
             workspaceId={props.workspace.id}
           />
-        </Suspense>
-        <Suspense fallback={<p role="status">Loading agent models…</p>}>
-          <LeadModelPane client={deviceClient()} workspaceId={props.workspace.id} />
-        </Suspense>
-        <Suspense fallback={<p role="status">Loading provider keys…</p>}>
-          <ProviderKeysPane client={deviceClient()} workspaceId={props.workspace.id} />
         </Suspense>
       </Show>
     </>

@@ -1,5 +1,5 @@
 // Pure presentation and validation for Workspace settings › Skills (ADR 0013)
-// and › Connections › Provider keys. No Solid, no network: the panes import
+// and › Connections › Providers. No Solid, no network: the panes import
 // these and the unit suite exercises them directly.
 import type {
   ApiCatalogItem,
@@ -74,8 +74,8 @@ export function connectionStatusTone(connection: ApiProviderKey): StatusTone {
 }
 
 export function connectionDetail(connection: ApiProviderKey): string {
-  const parts = [connection.connectorRef, `revision ${connection.revision}`]
-  if (connection.rotatedAt) parts.push(`rotated ${shortDate(connection.rotatedAt)}`)
+  const parts = ['API key']
+  if (connection.rotatedAt) parts.push(`replaced ${shortDate(connection.rotatedAt)}`)
   else parts.push(`added ${shortDate(connection.createdAt)}`)
   if (connection.expiresAt && connection.status !== 'revoked')
     parts.push(`expires ${shortDate(connection.expiresAt)}`)
@@ -116,11 +116,11 @@ export function controlPlaneLoadNotice(subject: string, error: unknown): string 
 export function providerKeysLoadNotice(error: unknown): string {
   const { code, status } = errorFields(error)
   if (code === 'pi_device_unavailable')
-    return "This machine's Pi host is not running for this workspace. Start it to manage its provider keys."
+    return "This machine's Pi host is not running for this workspace. Start it to manage its providers."
   if (status === 404)
-    return "Provider keys stay on the workspace's machine. Manage them in the Adea desktop app there."
+    return "Providers stay on the workspace's machine. Manage them in the Adea desktop app there."
   if (status === 401) return 'Sign in to see this.'
-  return 'Provider keys could not be loaded. Try again.'
+  return 'Providers could not be loaded. Try again.'
 }
 
 /** Text for a failed change; `action` names what was attempted. */
@@ -139,7 +139,7 @@ export function controlPlaneActionNotice(action: string, error: unknown): string
       return 'The vault did not accept that secret.'
     case 'CREDENTIAL_CONNECTOR_IN_USE':
     case 'CREDENTIAL_EXISTS':
-      return 'A key for that connector already exists on this machine. Rotate it instead.'
+      return 'That provider is already connected on this machine. Replace its key instead.'
     case 'provider_not_supported_on_device':
       return "This machine's Pi host cannot use keys for that provider, and Adea never stores provider keys in the cloud."
     case 'pi_device_unavailable':
@@ -158,39 +158,16 @@ export function controlPlaneActionNotice(action: string, error: unknown): string
   return `${action} failed. Try again.`
 }
 
-const PROVIDER_PATTERN = /^[a-z][a-z0-9.-]{0,127}$/u
-const CONNECTOR_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/u
-
-export type ProviderKeyDraft = Readonly<{
-  provider: string
-  connectorRef: string
-  secret: string
-}>
-
-/** The default connector reference for a provider. */
-export function defaultConnectorRef(provider: string): string {
-  return `connector:${provider.trim()}`
-}
-
 /** A user-facing problem with a secret, or null when the machine's vault would accept it. */
 export function secretProblem(secret: string): string | null {
-  if (secret.length < 8) return 'The secret must be at least 8 characters.'
-  if (secret.length > 65_536) return 'The secret is too long.'
+  if (secret.length < 8) return 'The key must be at least 8 characters.'
+  if (secret.length > 65_536) return 'The key is too long.'
   for (const character of secret) {
     const code = character.codePointAt(0) ?? 0
     if (code < 0x20 || code === 0x7f)
-      return 'The secret cannot contain line breaks or control characters.'
+      return 'The key cannot contain line breaks or control characters.'
   }
   return null
-}
-
-export function providerKeyDraftProblem(draft: ProviderKeyDraft): string | null {
-  if (!PROVIDER_PATTERN.test(draft.provider.trim()))
-    return 'Use a lowercase provider name such as openai.'
-  const connectorRef = draft.connectorRef.trim() || defaultConnectorRef(draft.provider)
-  if (!CONNECTOR_REF_PATTERN.test(connectorRef))
-    return 'The connector reference may use letters, numbers and . _ : / -'
-  return secretProblem(draft.secret)
 }
 
 export type SkillDraft = Readonly<{ displayName: string; manifest: string; content: string }>

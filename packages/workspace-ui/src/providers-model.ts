@@ -1,0 +1,120 @@
+// Pure view model for Workspace settings › Connections › Providers.
+//
+// Two ways in, and nothing to type but a key: sign in with a subscription (the harness's own CLI
+// sign-in, which Adea runs) or paste an API key for a provider picked from the catalog. A new key
+// is registered as a model connection at once, and the first provider also becomes the lead's
+// model, so nobody visits Agent models just to make a key usable.
+import type { ApiProviderKey } from '@adea-ai/api-client'
+import type {
+  ApiModelChoice,
+  ApiModelConnection,
+  ApiWorkspaceModelDefaults,
+} from '@adea-ai/api-client/model-connections'
+import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
+import {
+  SIGN_IN_PROVIDERS,
+  apiKeyProvider,
+  apiKeyProvidersInOrder,
+  providerName,
+  type SignInProvider,
+} from '@adea-ai/types/model-providers'
+
+import { projectModelReadiness } from './lead-model-state'
+
+export type ProviderOption = Readonly<{ value: string; label: string; disabled?: boolean }>
+
+/** Every catalog provider, popular ones first; a provider already connected cannot be added twice. */
+export function apiKeyProviderOptions(keys: readonly ApiProviderKey[]): ProviderOption[] {
+  const connected = new Set(
+    keys.filter((key) => key.status !== 'revoked').map((key) => key.provider)
+  )
+  return apiKeyProvidersInOrder().map((provider) => ({
+    value: provider.id,
+    label: connected.has(provider.id) ? `${provider.name} (connected)` : provider.name,
+    ...(connected.has(provider.id) ? { disabled: true } : {}),
+  }))
+}
+
+/** The first provider that is not connected yet: what the picker starts on. */
+export function firstOpenProvider(keys: readonly ApiProviderKey[]): string {
+  return apiKeyProviderOptions(keys).find((option) => !option.disabled)?.value ?? ''
+}
+
+/** The keys to list: everything the machine's vault still holds. */
+export function connectedKeys(keys: readonly ApiProviderKey[]): ApiProviderKey[] {
+  return keys
+    .filter((key) => key.status !== 'revoked')
+    .toSorted((left, right) =>
+      providerName(left.provider).localeCompare(providerName(right.provider), 'en')
+    )
+}
+
+export type SignInRow = Readonly<{
+  provider: SignInProvider
+  /** What the row says and offers. */
+  state: 'signed_in' | 'sign_in' | 'expired' | 'not_installed'
+}>
+
+/** One row per subscription sign-in, from the harnesses discovery found on this machine. */
+export function signInRows(harnesses: readonly ConnectableHarness[] | undefined): SignInRow[] {
+  return SIGN_IN_PROVIDERS.map((provider) => {
+    const harness = harnesses?.find((entry) => entry.harnessId === provider.harnessId)
+    if (!harness) return { provider, state: 'not_installed' }
+    if (harness.auth === 'ready') return { provider, state: 'signed_in' }
+    if (harness.auth === 'expired') return { provider, state: 'expired' }
+    return { provider, state: 'sign_in' }
+  })
+}
+
+export function signInStatusText(row: SignInRow): string {
+  switch (row.state) {
+    case 'signed_in':
+      return 'Signed in'
+    case 'expired':
+      return 'Sign-in expired'
+    case 'not_installed':
+      return row.provider.harnessId === 'claude-code'
+        ? 'Install Claude Code to sign in'
+        : 'Install Codex to sign in'
+    default:
+      return 'Not signed in'
+  }
+}
+
+/**
+ * The model the lead starts on after a provider is added: the catalog's recommendation when the
+ * provider reports it ready, else the provider's first ready model. Undefined when none is ready.
+ */
+export function startingModel(
+  provider: string,
+  connections: readonly ApiModelConnection[]
+): ApiModelChoice | undefined {
+  const own = connections.filter(
+    (connection) => connection.provider === provider && connection.status === 'active'
+  )
+  const ready = own.flatMap((connection) =>
+    connection.models
+      .filter((model) => projectModelReadiness(model.readiness).ready)
+      .map((model) => ({
+        connectionRef: connection.connectionRef,
+        providerModel: model.providerModel,
+      }))
+  )
+  const recommended = apiKeyProvider(provider)?.recommendedModel
+  return ready.find((choice) => choice.providerModel === recommended) ?? ready[0]
+}
+
+/** True when the workspace has no lead model yet, so the new provider should become it. */
+export function needsLeadModel(defaults: ApiWorkspaceModelDefaults | null | undefined): boolean {
+  return !defaults?.lead
+}
+
+/** Active model connections of one provider, newest last. */
+export function providerConnections(
+  provider: string,
+  connections: readonly ApiModelConnection[]
+): ApiModelConnection[] {
+  return connections.filter(
+    (connection) => connection.provider === provider && connection.status === 'active'
+  )
+}

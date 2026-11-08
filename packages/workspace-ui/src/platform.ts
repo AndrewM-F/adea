@@ -397,6 +397,11 @@ export type WorkspaceConnectionsService = Readonly<{
   createAccountProfile(
     input: Readonly<{ harnessId: HarnessAccountFamily; label: string; credentialRefId: string }>
   ): Promise<HarnessAccountProfile>
+  /**
+   * Runs the harness's own CLI sign-in on this machine (it opens the browser) and resolves with
+   * the re-read connections once the CLI exits.
+   */
+  signIn(input: Readonly<{ harnessId: 'claude-code' | 'codex' }>): Promise<WorkspaceConnections>
 }>
 
 export type WorkspacePlatformServices = Readonly<{

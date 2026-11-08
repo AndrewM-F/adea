@@ -109,7 +109,7 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   `control_plane.admin.failed` line with the operation, status, a sanitized
   code and the request id — never a body.
 - **Provider keys never reach a hosted Control Plane.** Model provider API
-  keys (Workspace settings › Connections › Provider keys) live only in the
+  keys (Workspace settings › Connections › Providers) live only in the
   vault of the Pi host on the workspace's machine. No Adea web route accepts
   one: the desktop app on that machine answers every
   `/api/workspaces/{id}/provider-keys` call itself against the loopback host

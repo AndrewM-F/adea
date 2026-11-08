@@ -521,9 +521,19 @@ function connectionsFixture(): WorkspaceConnectionsService {
     harnessAccounts: [],
     version: 1,
     availableHarnesses: [
-      { harnessId: 'pi', displayName: 'Pi', accountHosts: ['api.anthropic.com'] },
-      { harnessId: 'claude-code', displayName: 'Claude Code', accountHosts: ['api.anthropic.com'] },
-      { harnessId: 'codex', displayName: 'Codex', accountHosts: ['api.openai.com'] },
+      { harnessId: 'pi', displayName: 'Pi', accountHosts: ['api.anthropic.com'], auth: 'ready' },
+      {
+        harnessId: 'claude-code',
+        displayName: 'Claude Code',
+        accountHosts: ['api.anthropic.com'],
+        auth: 'required',
+      },
+      {
+        harnessId: 'codex',
+        displayName: 'Codex',
+        accountHosts: ['api.openai.com'],
+        auth: 'required',
+      },
     ],
   }
   return {
@@ -543,6 +553,16 @@ function connectionsFixture(): WorkspaceConnectionsService {
       ],
     }),
     setGitHosting: async () => connections,
+    // The CLI sign-in finishes at once here: the harness reads as signed in afterwards.
+    signIn: async (input) => {
+      connections = {
+        ...connections,
+        availableHarnesses: connections.availableHarnesses.map((harness) =>
+          harness.harnessId === input.harnessId ? { ...harness, auth: 'ready' as const } : harness
+        ),
+      }
+      return connections
+    },
     setHarnessAccount: async (input) => {
       connections = {
         ...connections,

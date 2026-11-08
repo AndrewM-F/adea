@@ -367,6 +367,7 @@ describe('workspace harness accounts at launch', () => {
         harnessId: 'pi',
         displayName: 'Pi',
         accountHosts: ['api.anthropic.com', 'api.openai.com'],
+        auth: 'ready',
       })
 
       const refused = await launch(shell, session)

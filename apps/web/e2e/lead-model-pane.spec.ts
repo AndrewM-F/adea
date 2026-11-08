@@ -13,7 +13,6 @@ import {
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-0000000000aa'
 const CONNECTION_REF = 'conn_fixture_0001'
-const CREDENTIAL_ID = 'crd_01HZX5M3Q7K8N2P4R6T8V0W2Y4'
 const READY = { ready: true, reasonCode: 'READY', remedy: null }
 const CREDENTIAL_REVOKED = { ready: false, reasonCode: 'CREDENTIAL_REVOKED', remedy: null }
 
@@ -22,7 +21,6 @@ type Scenario = {
   holdReads: boolean
   inventory: unknown
   defaults: unknown
-  credentials: unknown
   lead: unknown
 }
 
@@ -64,22 +62,12 @@ function connection(models: unknown[] = [{ providerModel: 'fixture-model', readi
   }
 }
 
-const credential = {
-  credentialId: CREDENTIAL_ID,
-  provider: 'fixture-provider',
-  connectorRef: 'fixture-connector',
-  status: 'active',
-  revision: 3,
-  createdAt: '2026-10-01T00:00:00.000Z',
-}
-
 function scenario(parts: Partial<Scenario> = {}): Scenario {
   return {
     client: true,
     holdReads: false,
     inventory: inventory(),
     defaults: { availability: 'available', canManage: true, defaults: { revision: 0 } },
-    credentials: { canManage: true, connections: [] },
     lead,
     ...parts,
   }
@@ -119,8 +107,7 @@ const defaultTrigger = (page: Page, label: string) =>
 
 const ROLE_LABELS = ['Workspace Lead', 'Workspace Threads', 'Direct Sessions'] as const
 
-const noConnectionsCopy =
-  'No model connections are available. Add a provider key in Connections, then refresh.'
+const noConnectionsCopy = 'No models yet. Add a provider above to choose one.'
 
 test('a fresh install shows no model connections, no selected defaults and no model actions', async ({
   page,
@@ -134,12 +121,10 @@ test('a fresh install shows no model connections, no selected defaults and no mo
   await expect(page.getByText('No model selected')).toHaveCount(3)
   for (const label of ROLE_LABELS)
     await expect(defaultTrigger(page, label)).toContainText('No model selected')
-  await expect(page.getByRole('button', { name: 'Register model connection' })).toHaveCount(0)
   // No model is offered for any role.
   await defaultTrigger(page, 'Workspace Lead').click()
   await expect(page.getByRole('option')).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: 'Revoke model connection' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Refresh models' })).toBeEnabled()
   expect(errors).toEqual([])
 })
@@ -188,63 +173,6 @@ test('an unreadable model inventory reads as unavailable, and a refresh recovers
   await page.getByRole('button', { name: 'Refresh models' }).click()
   await expect(page.getByText(noConnectionsCopy)).toBeVisible()
   await expect(page.getByText(unavailable)).toHaveCount(0)
-  expect(errors).toEqual([])
-})
-
-test('a workspace credential is registered as a model connection and its model is then listed', async ({
-  page,
-}) => {
-  const errors = await mount(
-    page,
-    scenario({ credentials: { canManage: true, connections: [credential] } })
-  )
-
-  await page.getByRole('button', { name: 'Register model connection' }).click()
-
-  await expect(
-    page.getByText(
-      'Model connection registered. Refresh model readiness before choosing a default.'
-    )
-  ).toBeVisible()
-  await expect(page.getByText('fixture-provider · fixture-account', { exact: true })).toBeVisible()
-  await expect(page.getByText('fixture-model', { exact: true })).toBeVisible()
-  // The model is eligible: it carries no setup remedy and is offered for a role.
-  await expect(page.getByText(/Setup required/u)).toHaveCount(0)
-  await defaultTrigger(page, 'Workspace Lead').click()
-  await expect(
-    page.getByRole('option', { name: 'fixture-provider · fixture-model', exact: true })
-  ).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(page.getByText(noConnectionsCopy)).toHaveCount(0)
-  const calls = await callsOf(page, 'createModelConnection')
-  expect(calls).toHaveLength(1)
-  expect(calls[0]?.input).toMatchObject({
-    workspaceId: WORKSPACE_ID,
-    input: { credentialRef: CREDENTIAL_ID, credentialRevision: 3 },
-  })
-  expect(errors).toEqual([])
-})
-
-test('a refused registration reports that nothing changed and keeps the credential offered', async ({
-  page,
-}) => {
-  const errors = await mount(
-    page,
-    scenario({ credentials: { canManage: true, connections: [credential] } })
-  )
-  await page.evaluate(() =>
-    (
-      window as unknown as { leadModelPaneHarness: { failNext(op: string): void } }
-    ).leadModelPaneHarness.failNext('createModelConnection')
-  )
-
-  await page.getByRole('button', { name: 'Register model connection' }).click()
-
-  await expect(
-    page.getByText('Model connection could not be changed. Refresh and review provider setup.')
-  ).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Register model connection' })).toBeVisible()
-  await expect(page.getByText(noConnectionsCopy)).toBeVisible()
   expect(errors).toEqual([])
 })
 
@@ -318,9 +246,7 @@ test('choosing a lead model keeps a saved child default', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
-test('a model that is not ready names its remedy and offers no default choice', async ({
-  page,
-}) => {
+test('a model that is not ready is offered for no role', async ({ page }) => {
   const errors = await mount(
     page,
     scenario({
@@ -330,19 +256,15 @@ test('a model that is not ready names its remedy and offers no default choice', 
     })
   )
 
-  const notReady = page.getByText('fixture-model · Setup required', { exact: true })
-  await expect(notReady).toBeVisible()
-  await expect(notReady).toHaveAttribute(
-    'title',
-    'Choose a connection with a valid credential in workspace settings.'
-  )
+  await expect(page.getByRole('heading', { name: 'Agent models' })).toBeVisible({
+    timeout: 30_000,
+  })
   // Neither the lead nor the direct-session default offers the model.
   for (const label of ['Workspace Lead', 'Direct Sessions']) {
     await defaultTrigger(page, label).click()
     await expect(page.getByRole('option')).toHaveCount(0)
     await page.keyboard.press('Escape')
   }
-  await expect(page.getByRole('button', { name: 'Revoke model connection' })).toBeEnabled()
   expect(errors).toEqual([])
 })
 
@@ -369,61 +291,6 @@ test('a saved default that names a connection no longer listed reads as unavaila
     'Saved model connection unavailable'
   )
   await expect(page.getByText('No model selected')).toHaveCount(2)
-  expect(errors).toEqual([])
-})
-
-test('revoking a connection marks it revoked, removes the revoke action and keeps the saved lead default', async ({
-  page,
-}) => {
-  const errors = await mount(
-    page,
-    scenario({
-      inventory: inventory([connection()]),
-      defaults: {
-        availability: 'available',
-        canManage: true,
-        defaults: {
-          revision: 1,
-          lead: { connectionRef: CONNECTION_REF, providerModel: 'fixture-model' },
-        },
-      },
-    })
-  )
-  await expect(defaultTrigger(page, 'Workspace Lead')).toContainText(
-    'fixture-provider · fixture-model'
-  )
-
-  await page.getByRole('button', { name: 'Revoke model connection' }).click()
-
-  // The copy says drafts and direct sessions are preserved. This harness has neither, so only the
-  // copy is asserted for them; the checks below are state checks on the saved lead default.
-  await expect(
-    page.getByText('Model connection revoked. Existing drafts and direct sessions are preserved.')
-  ).toBeVisible()
-  await expect(page.getByText('fixture-model · Revoked', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Revoke model connection' })).toHaveCount(0)
-  await expect(defaultTrigger(page, 'Workspace Lead')).toContainText(
-    'fixture-provider · fixture-model'
-  )
-  await expect(page.getByText('Saved model connection unavailable', { exact: true })).toHaveCount(0)
-  expect(await callsOf(page, 'setWorkspaceModelDefaults')).toHaveLength(0)
-  const saved = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          leadModelPaneHarness: {
-            state: { defaults: { defaults?: { lead?: { connectionRef: string } } } }
-          }
-        }
-      ).leadModelPaneHarness.state.defaults.defaults?.lead?.connectionRef
-  )
-  expect(saved).toBe(CONNECTION_REF)
-  const calls = await callsOf(page, 'revokeModelConnection')
-  expect(calls).toHaveLength(1)
-  expect(calls[0]?.input).toMatchObject({
-    workspaceId: WORKSPACE_ID,
-    input: { connectionRef: CONNECTION_REF, expectedRevision: 1 },
-  })
   expect(errors).toEqual([])
 })
 

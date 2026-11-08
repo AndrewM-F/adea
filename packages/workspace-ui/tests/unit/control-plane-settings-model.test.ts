@@ -5,14 +5,12 @@ import {
   canChangeConnection,
   canRetire,
   catalogItemDetail,
-  providerKeyDraftProblem,
   providerKeysLoadNotice,
   connectionDetail,
   connectionStatusLabel,
   connectionStatusTone,
   controlPlaneActionNotice,
   controlPlaneLoadNotice,
-  defaultConnectorRef,
   lifecycleLabel,
   lifecycleTone,
   parseSkillDraft,
@@ -94,7 +92,7 @@ describe('provider keys presentation', () => {
   test('describes status and history without secret material', () => {
     expect(connectionStatusLabel(connection)).toBe('Active')
     expect(connectionStatusTone(connection)).toBe('success')
-    expect(connectionDetail(connection)).toBe('connector:github · revision 1 · added 2026-10-06')
+    expect(connectionDetail(connection)).toBe('API key · added 2026-10-06')
     expect(
       connectionDetail({
         ...connection,
@@ -102,7 +100,7 @@ describe('provider keys presentation', () => {
         revision: 2,
         rotatedAt: '2026-10-07T00:00:00.000Z',
       })
-    ).toBe('connector:github · revision 2 · rotated 2026-10-07 · expires 2027-01-01')
+    ).toBe('API key · replaced 2026-10-07 · expires 2027-01-01')
     expect(connectionStatusLabel({ ...connection, status: 'secret_required' })).toBe(
       'Secret required'
     )
@@ -110,14 +108,8 @@ describe('provider keys presentation', () => {
     expect(canChangeConnection({ ...connection, status: 'revoked' })).toBe(false)
   })
 
-  test("validates a draft the way the machine's vault will", () => {
-    expect(defaultConnectorRef(' github ')).toBe('connector:github')
-    const valid = { connectorRef: '', provider: 'github', secret: 'long-enough-secret' }
-    expect(providerKeyDraftProblem(valid)).toBeNull()
-    expect(providerKeyDraftProblem({ ...valid, provider: 'GitHub' })).toContain('lowercase')
-    expect(providerKeyDraftProblem({ ...valid, connectorRef: '-bad' })).toContain(
-      'connector reference'
-    )
+  test("validates a key the way the machine's vault will", () => {
+    expect(secretProblem('long-enough-secret')).toBeNull()
     expect(secretProblem('short')).toContain('at least 8')
     expect(secretProblem('line\nbreak-secret')).toContain('control characters')
     expect(secretProblem('x'.repeat(65_537))).toContain('too long')
@@ -137,7 +129,7 @@ describe('provider keys presentation', () => {
     )
     expect(providerKeysLoadNotice({ status: 401 })).toBe('Sign in to see this.')
     expect(providerKeysLoadNotice(new Error('boom'))).toBe(
-      'Provider keys could not be loaded. Try again.'
+      'Providers could not be loaded. Try again.'
     )
     expect(controlPlaneLoadNotice('Skills', { status: 401 })).toBe('Sign in to see this.')
     expect(controlPlaneLoadNotice('Skills', new Error('boom'))).toBe(

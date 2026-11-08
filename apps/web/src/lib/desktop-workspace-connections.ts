@@ -125,5 +125,11 @@ export function createDesktopWorkspaceConnectionsService(
         })
       )
     },
+    async signIn(input) {
+      return strict(
+        decodeWorkspaceConnections,
+        await execute('dev.harness.signIn', { harnessId: input.harnessId })
+      )
+    },
   })
 }

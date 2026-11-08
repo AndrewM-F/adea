@@ -1,17 +1,14 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ApiModelChoice, ApiModelRole } from '@adea-ai/api-client/model-connections'
 import { settledData } from '@adea-ai/data'
-import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
 import {
   useModelConnectionsQuery,
   useWorkspaceModelDefaultsQuery,
   useSetWorkspaceModelDefaultsMutation,
-  useCreateModelConnectionMutation,
-  useRevokeModelConnectionMutation,
 } from '@adea-ai/data/model-connections'
+import { providerName } from '@adea-ai/types/model-providers'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import {
   Select,
@@ -83,9 +80,6 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   const connections = useModelConnectionsQuery(props.client, () => props.workspaceId)
   const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
   const save = useSetWorkspaceModelDefaultsMutation(props.client, () => props.workspaceId)
-  const credentials = useProviderKeysQuery(props.client, () => props.workspaceId)
-  const register = useCreateModelConnectionMutation(props.client, () => props.workspaceId)
-  const disconnect = useRevokeModelConnectionMutation(props.client, () => props.workspaceId)
   const [notice, setNotice] = createSignal<string>()
   // A refetch hides its earlier successful result until current metadata settles.
   const inventory = () => (connections.isFetching ? undefined : settledData(connections))
@@ -95,30 +89,6 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     configured()?.availability === 'available' &&
     inventory()?.canManage &&
     configured()?.canManage
-  const availableCredentials = () =>
-    credentials.isFetching
-      ? []
-      : (settledData(credentials)?.connections ?? []).filter(
-          (credential) =>
-            credential.status === 'active' &&
-            /^crd_[0-9A-HJKMNP-TV-Z]{26}$/.test(credential.credentialId) &&
-            Number.isSafeInteger(credential.revision) &&
-            credential.revision > 0
-        )
-  const manageConnection = async (operation: () => Promise<unknown>, message: string) => {
-    if (!canManage() || register.isPending || disconnect.isPending) return
-    const workspaceId = props.workspaceId
-    setNotice(undefined)
-    try {
-      await operation()
-      // Marked even if this pane was disposed mid-request: the change is real.
-      markWorkspaceLeadChanged(workspaceId)
-      if (workspaceId === props.workspaceId) setNotice(message)
-    } catch {
-      if (workspaceId === props.workspaceId)
-        setNotice('Model connection could not be changed. Refresh and review provider setup.')
-    }
-  }
   const setDefault = async (role: ApiModelRole, choice: ApiModelChoice) => {
     const page = configured()
     const connection = inventory()?.connections.find(
@@ -167,7 +137,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
           .filter((model) => projectModelReadiness(model.readiness).ready)
           .map((model) => ({
             value: `${connection.connectionRef}\u0000${model.providerModel}`,
-            label: `${connection.provider} · ${model.providerModel}`,
+            label: `${providerName(connection.provider)} · ${model.providerModel}`,
             choice: {
               connectionRef: connection.connectionRef,
               providerModel: model.providerModel,
@@ -187,7 +157,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       return undefined
     return {
       value: `${choice.connectionRef}\u0000${choice.providerModel}`,
-      label: `${connection.provider} · ${choice.providerModel}`,
+      label: `${providerName(connection.provider)} · ${choice.providerModel}`,
       choice,
       disabled: true,
     }
@@ -207,7 +177,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   return (
     <SettingsSection
       title="Agent models"
-      help="Default models for this workspace. Credentials are managed in Connections."
+      help="Default models for this workspace, from the providers above."
       bodyLayout="content"
       action={
         <Button
@@ -246,35 +216,6 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         <Show when={notice()}>
           {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
         </Show>
-        <Show when={canManage() && settledData(credentials)?.canManage}>
-          <For each={availableCredentials()}>
-            {(credential) => (
-              <SettingsRow
-                label={`Review ${credential.provider} for model use`}
-                help="The server checks provider account, model and grant eligibility. A provider key alone does not qualify a model."
-              >
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={register.isPending || disconnect.isPending}
-                  onClick={() =>
-                    void manageConnection(
-                      () =>
-                        register.mutateAsync({
-                          credentialRef: credential.credentialId,
-                          credentialRevision: credential.revision,
-                          idempotencyKey: createClientRequestId(),
-                        }),
-                      'Model connection registered. Refresh model readiness before choosing a default.'
-                    )
-                  }
-                >
-                  Register model connection
-                </Button>
-              </SettingsRow>
-            )}
-          </For>
-        </Show>
         <For each={roles}>
           {({ role, label, help }) => (
             <ModelDefaultRow
@@ -294,62 +235,9 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
           when={inventory()?.availability === 'available' && inventory()?.connections.length === 0}
         >
           <EmptyDescription role="status">
-            No model connections are available. Add a provider key in Connections, then refresh.
+            No models yet. Add a provider above to choose one.
           </EmptyDescription>
         </Show>
-        <For each={inventory()?.connections ?? []}>
-          {(connection) => (
-            <SettingsRow
-              label={`${connection.provider} · ${connection.accountRef}`}
-              help={`Authentication: ${connection.authKind} · Funding: ${connection.fundingSource} · Location: ${inventory()?.target?.location ?? 'unavailable'}`}
-            >
-              <div class="flex flex-wrap items-center gap-2">
-                <For each={connection.models}>
-                  {(model) => {
-                    const readiness = () => projectModelReadiness(model.readiness)
-                    return (
-                      <Badge
-                        variant={
-                          readiness().ready && connection.status === 'active'
-                            ? 'secondary'
-                            : 'outline'
-                        }
-                        title={readiness().ready ? undefined : readiness().remedy?.message}
-                      >
-                        {model.providerModel}
-                        {connection.status === 'revoked'
-                          ? ' · Revoked'
-                          : readiness().ready
-                            ? ''
-                            : ' · Setup required'}
-                      </Badge>
-                    )
-                  }}
-                </For>
-                <Show when={canManage() && connection.status === 'active'}>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={register.isPending || disconnect.isPending}
-                    onClick={() =>
-                      void manageConnection(
-                        () =>
-                          disconnect.mutateAsync({
-                            connectionRef: connection.connectionRef,
-                            expectedRevision: connection.revision,
-                            idempotencyKey: createClientRequestId(),
-                          }),
-                        'Model connection revoked. Existing drafts and direct sessions are preserved.'
-                      )
-                    }
-                  >
-                    Revoke model connection
-                  </Button>
-                </Show>
-              </div>
-            </SettingsRow>
-          )}
-        </For>
       </div>
     </SettingsSection>
   )

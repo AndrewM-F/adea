@@ -19,7 +19,12 @@ const connections = (version: number, extra: Record<string, unknown> = {}) => ({
   harnessAccounts: [],
   version,
   availableHarnesses: [
-    { harnessId: 'pi', displayName: 'Pi', accountHosts: ['api.anthropic.com', 'api.openai.com'] },
+    {
+      harnessId: 'pi',
+      displayName: 'Pi',
+      accountHosts: ['api.anthropic.com', 'api.openai.com'],
+      auth: 'ready',
+    },
   ],
   ...extra,
 })
@@ -129,6 +134,12 @@ describe('desktop workspace connections bridge', () => {
     expect(commands[1]).toMatchObject({
       operation: 'dev.connections.setHarnessAccount',
       body: { harnessId: 'pi', profileId: PROFILE_ID, expectedVersion: 3 },
+    })
+    await service.signIn({ harnessId: 'codex' })
+    expect(commands[2]).toMatchObject({
+      operation: 'dev.harness.signIn',
+      body: { harnessId: 'codex' },
+      capabilities: ['dev.harness.manage'],
     })
   })
 

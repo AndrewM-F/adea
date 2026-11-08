@@ -88,7 +88,22 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ],
     ['Machines', ['execution hosts', 'runtimes', 'devices', 'computers', 'this device']],
     ['Agent models', ['lead model', 'default model', 'model', 'llm']],
-    ['Add a provider key', ['api key', 'openai', 'anthropic', 'secret', 'provider keys']],
+    [
+      'Providers',
+      [
+        'add provider',
+        'api key',
+        'sign in',
+        'subscription',
+        'claude',
+        'chatgpt',
+        'openai',
+        'anthropic',
+        'gemini',
+        'openrouter',
+        'provider keys',
+      ],
+    ],
   ],
   agents: [
     ['Open sessions as', ['terminal', 'chat', 'session ui', 'dev view']],
