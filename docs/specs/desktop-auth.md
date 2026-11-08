@@ -457,7 +457,7 @@ boundary test bundles the real shell notification entry to check that graph.
   idempotent creates and posts, restart keeps conversations), the lead recorder, and the
   `local_agent_*` bridge commands.
 - `apps/desktop/tests/local-agent-live.test.ts` (gated on `ADEA_PI_HOST_BUNDLE`, a pi-host bundle
-  of workspace-v8.0.1 or later): with no account, a provider key, a connection and default models
+  of workspace-v9.0.0 or later): with no account, a provider key, a connection and default models
   are stored, a durable turn completes with its answer sealed, and a question the lead asks is
   answered and the turn resumes. A delegated child needs the host's managed child runtime, which
   is not in CI, so it is a Mac check.

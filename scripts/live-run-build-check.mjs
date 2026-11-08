@@ -16,13 +16,16 @@
 // run `git fetch --tags origin` first.
 //
 // usage: bun scripts/live-run-build-check.mjs <tag> [--base origin/main]
-//          [--min-pi-host workspace-v7.1.0] [--expect-pi-host workspace-vX.Y.Z] [--repo <dir>]
+//          [--min-pi-host workspace-v9.0.0] [--expect-pi-host workspace-vX.Y.Z] [--repo <dir>]
 
 import { spawnSync } from 'node:child_process'
 
 export const PIN_PATH = 'apps/desktop/shell/src/pi-device/pi-host-pin.json'
 export const DEFAULT_BASE = 'origin/main'
-export const DEFAULT_MIN_PI_HOST = 'workspace-v7.1.0'
+// workspace-v8.0.0 composed no production lead (every lead call answered
+// PI_LEAD_NOT_CONFIGURED; fixed in control-plane caa0d8fc), so the first pi-host a live run
+// can use is 9.0.0.
+export const DEFAULT_MIN_PI_HOST = 'workspace-v9.0.0'
 
 const RELEASE = /^workspace-v(\d+)\.(\d+)\.(\d+)$/
 const SHA256 = /^[0-9a-f]{64}$/
@@ -125,7 +128,7 @@ export function main(argv, io = { stdout: process.stdout, stderr: process.stderr
     options = parseArgs(argv)
   } catch (error) {
     io.stderr.write(
-      `${error.message}\nusage: live-run-build-check.mjs <tag> [--base origin/main] [--min-pi-host workspace-v7.1.0] [--expect-pi-host <release>] [--repo <dir>]\n`
+      `${error.message}\nusage: live-run-build-check.mjs <tag> [--base origin/main] [--min-pi-host workspace-v9.0.0] [--expect-pi-host <release>] [--repo <dir>]\n`
     )
     return 2
   }

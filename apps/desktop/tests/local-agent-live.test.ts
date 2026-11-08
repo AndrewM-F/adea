@@ -1,6 +1,6 @@
 // A durable lead turn on the real Pi host bundle with no account: the only fake is the model
 // provider, scripted on the host's own fetch. Gated: it runs only when ADEA_PI_HOST_BUNDLE names a
-// pi-host bundle built from a Control Plane that composes the production lead (workspace-v8.0.1
+// pi-host bundle built from a Control Plane that composes the production lead (workspace-v9.0.0
 // or later), because the bundle is not part of this repository.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
