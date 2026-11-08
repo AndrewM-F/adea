@@ -26,6 +26,7 @@ import {
 } from '../shell/src/cortana-add-on/artifact'
 import { cortanaAddOnAssetNames, withCortanaRelease } from '../shell/src/cortana-add-on/download'
 import {
+  compareCortanaVersions,
   cortanaScopeDigest,
   createCortanaAddOnHost,
   type CortanaWorkspaceLane,
@@ -54,21 +55,28 @@ function tempRoot(): string {
   return root
 }
 
-/** A fake Cortana release signed with a test key; the real key belongs to the release lane. */
-function fakeRelease(
-  overrides: Partial<CortanaAddOnManifest> = {},
-  contents: string | Uint8Array = '#!/bin/sh\necho fake cortana\n'
-) {
-  const root = tempRoot()
-  const artifactPath = join(root, 'cortana-release')
-  writeFileSync(artifactPath, contents)
-  const artifactDigest = createHash('sha256').update(readFileSync(artifactPath)).digest('hex')
+/** A test release key; the real key belongs to the release lane. */
+function releaseSigner() {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
   const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x as string, 'base64url')
   const key: CortanaReleaseKey = {
     keyId: 'cortana-release-test',
     publicKey: raw.toString('base64'),
   }
+  return { key, privateKey }
+}
+
+/** A fake Cortana release signed with a test key (a fresh one unless `signer` is given). */
+function fakeRelease(
+  overrides: Partial<CortanaAddOnManifest> = {},
+  contents: string | Uint8Array = '#!/bin/sh\necho fake cortana\n',
+  signer: ReturnType<typeof releaseSigner> = releaseSigner()
+) {
+  const root = tempRoot()
+  const artifactPath = join(root, 'cortana-release')
+  writeFileSync(artifactPath, contents)
+  const artifactDigest = createHash('sha256').update(readFileSync(artifactPath)).digest('hex')
+  const { key, privateKey } = signer
   const manifest: CortanaAddOnManifest = {
     contract_version: 'cortana.addon.v1',
     entry_id: 'adea.addon.cortana',
@@ -690,6 +698,234 @@ describe('installing, running and removing the add-on', () => {
   })
 })
 
+describe('updating the add-on in place', () => {
+  /** Two releases under one key: the installed one and a newer one. */
+  function releases(newer: Partial<CortanaAddOnManifest> = { version: '1.1.0' }) {
+    const signer = releaseSigner()
+    const current = fakeRelease({ version: '1.0.0' }, '#!/bin/sh\necho cortana 1.0.0\n', signer)
+    const next = fakeRelease(newer, '#!/bin/sh\necho cortana 1.1.0\n', signer)
+    return { key: signer.key, signer, current, next }
+  }
+  const STORE_FILE = ['store', 'memory.db'] as const
+
+  test('release versions order by number, a dev build before its release', () => {
+    expect(compareCortanaVersions('0.73.0', '0.72.1')).toBe(1)
+    expect(compareCortanaVersions('0.72.10', '0.72.9')).toBe(1)
+    expect(compareCortanaVersions('0.73.0-dev.2', '0.73.0-dev.10')).toBe(-1)
+    expect(compareCortanaVersions('0.73.0-dev.9', '0.73.0')).toBe(-1)
+    expect(compareCortanaVersions('0.73.0', '0.73.0-dev.9')).toBe(1)
+    expect(compareCortanaVersions('1.0.0', '1.0.0')).toBe(0)
+    expect(compareCortanaVersions('1.0', '1.0.0')).toBeNull()
+    expect(compareCortanaVersions('1.0.0-beta.1', '1.0.0')).toBeNull()
+  })
+
+  test('a running add-on moves to the newer release and keeps its store, lane and mapping', async () => {
+    const { key, current, next } = releases()
+    const dataDir = tempRoot()
+    const { host: cortana, adapter } = host(dataDir, key)
+    cortana.install({ ...current, approvedPermissions: ALL_PERMISSIONS })
+    expect((await cortana.activate({ lanes: [LANE] })).ok).toBe(true)
+    const root = cortana.paths.root
+    writeFileSync(join(root, ...STORE_FILE), 'memories')
+    const lane = readFileSync(cortana.paths.lane, 'utf8')
+    const installedAt = JSON.parse(readFileSync(cortana.paths.install, 'utf8')).installed_at
+
+    const updated = await cortana.update({ ...next, approvedPermissions: ALL_PERMISSIONS })
+    expect(updated.ok).toBe(true)
+    expect(cortana.installedVersion()).toBe('1.1.0')
+    expect(readFileSync(cortana.paths.executable)).toEqual(readFileSync(next.artifactPath))
+    expect(statSync(cortana.paths.executable).mode & 0o777).toBe(0o700)
+    expect(JSON.parse(readFileSync(cortana.paths.signedManifest, 'utf8'))).toEqual(
+      next.signedManifest
+    )
+    expect(JSON.parse(readFileSync(cortana.paths.install, 'utf8'))).toMatchObject({
+      version: '1.1.0',
+      manifest_digest: cortanaManifestDigest(next.signedManifest.manifest),
+      activation: 'active',
+      installed_at: installedAt,
+    })
+    // The owner's data is untouched: the store, the mapping, and the lane the release runs on.
+    expect(readFileSync(join(root, ...STORE_FILE), 'utf8')).toBe('memories')
+    expect(
+      readFileSync(cortana.paths.lane, 'utf8').replace(/"(created|updated)_at": "[^"]+"/g, '')
+    ).toBe(lane.replace(/"(created|updated)_at": "[^"]+"/g, ''))
+    expect(cortana.mappedLanes()).toEqual([LANE])
+    expect(cortana.availability()).toBe('active')
+    expect(cortana.access('ws-1')?.scopeDigest).toBe(LANE.scopeDigest)
+    // The old process stopped, the new one runs; nothing staged is left behind.
+    expect(adapter.launched).toHaveLength(2)
+    expect(adapter.live.size).toBe(1)
+    expect(existsSync(cortana.paths.update)).toBe(false)
+
+    // The same release again is a no-op.
+    expect((await cortana.update({ ...next, approvedPermissions: ALL_PERMISSIONS })).ok).toBe(true)
+    expect(adapter.launched).toHaveLength(2)
+    await cortana.stop()
+  })
+
+  test('an add-on that is not running is updated without starting it', async () => {
+    const { key, current, next } = releases()
+    const dataDir = tempRoot()
+    const { host: cortana, adapter } = host(dataDir, key)
+    cortana.install({ ...current, approvedPermissions: ALL_PERMISSIONS })
+    expect((await cortana.update({ ...next, approvedPermissions: ALL_PERMISSIONS })).ok).toBe(true)
+    expect(cortana.availability()).toBe('installed')
+    expect(cortana.installedVersion()).toBe('1.1.0')
+    expect(adapter.launched).toHaveLength(0)
+    expect((await cortana.activate({ lanes: [LANE] })).ok).toBe(true)
+    await cortana.stop()
+  })
+
+  test('a release that is not verified, approved or newer is refused and changes nothing', async () => {
+    const { key, current, next, signer } = releases()
+    const dataDir = tempRoot()
+    const { host: cortana, adapter } = host(dataDir, key)
+    expect(await cortana.update({ ...next, approvedPermissions: ALL_PERMISSIONS })).toEqual({
+      ok: false,
+      code: 'not_installed',
+    })
+    cortana.install({ ...current, approvedPermissions: ALL_PERMISSIONS })
+    await cortana.activate({ lanes: [LANE] })
+    const before = readFileSync(cortana.paths.executable)
+    const refusals: Array<[Parameters<typeof cortana.update>[0], string]> = [
+      [{ ...next, approvedPermissions: ALL_PERMISSIONS.slice(1) }, 'permissions_not_approved'],
+      // Signed by another key that claims the trusted key id.
+      [
+        { ...fakeRelease({ version: '1.1.0' }), approvedPermissions: ALL_PERMISSIONS },
+        'signature_invalid',
+      ],
+      // The bytes are not the ones the manifest signs.
+      [
+        { ...next, artifactPath: current.artifactPath, approvedPermissions: ALL_PERMISSIONS },
+        'artifact_mismatch',
+      ],
+    ]
+    for (const [request, code] of refusals)
+      expect(await cortana.update(request)).toEqual({ ok: false, code })
+    // An older release, another build of the same version, or a version that is not Cortana's
+    // release form is never an update.
+    for (const version of ['1.0.0', '0.9.0', '1.0.0-dev.4', 'not-a-version']) {
+      const candidate = fakeRelease({ version }, `build ${version}`, signer)
+      expect(await cortana.update({ ...candidate, approvedPermissions: ALL_PERMISSIONS })).toEqual({
+        ok: false,
+        code: 'update_not_newer',
+      })
+    }
+    // A tampered install is never adopted by an update.
+    writeFileSync(cortana.paths.executable, 'tampered')
+    expect(await cortana.update({ ...next, approvedPermissions: ALL_PERMISSIONS })).toEqual({
+      ok: false,
+      code: 'integrity_failure',
+    })
+    writeFileSync(cortana.paths.executable, before)
+    // Every refusal left the running release running, and nothing staged behind.
+    expect(cortana.installedVersion()).toBe('1.0.0')
+    expect(cortana.availability()).toBe('active')
+    expect(existsSync(cortana.paths.update)).toBe(false)
+    expect(adapter.live.size).toBe(1)
+    await cortana.stop()
+  })
+
+  test('a release that fails to start is rolled back, store and all, and the old one runs again', async () => {
+    const { key, current, next } = releases()
+    const dataDir = tempRoot()
+    const newBytes = readFileSync(next.artifactPath)
+    const created = host(dataDir, key, {
+      adapter: (commands) => {
+        const inner = fakeAdapter().factory(commands)
+        return {
+          ...inner,
+          async spawn(spec: { id: string }, generation: number) {
+            const executable = commands[spec.id]!.argv[0]!
+            if (readFileSync(executable).equals(newBytes)) {
+              // The new release migrates the store, then dies before it serves.
+              writeFileSync(join(dataDir, 'addons', 'cortana', ...STORE_FILE), 'migrated')
+              throw new Error('exited during startup')
+            }
+            return inner.spawn(spec as never, generation as never)
+          },
+        } as never
+      },
+    })
+    const cortana = created.host
+    cortana.install({ ...current, approvedPermissions: ALL_PERMISSIONS })
+    expect((await cortana.activate({ lanes: [LANE] })).ok).toBe(true)
+    writeFileSync(join(cortana.paths.root, ...STORE_FILE), 'memories')
+    const record = readFileSync(cortana.paths.install, 'utf8')
+
+    expect(await cortana.update({ ...next, approvedPermissions: ALL_PERMISSIONS })).toEqual({
+      ok: false,
+      code: 'update_rolled_back',
+    })
+    expect(readFileSync(cortana.paths.executable)).toEqual(readFileSync(current.artifactPath))
+    expect(JSON.parse(readFileSync(cortana.paths.signedManifest, 'utf8'))).toEqual(
+      current.signedManifest
+    )
+    expect(readFileSync(cortana.paths.install, 'utf8')).toBe(record)
+    expect(readFileSync(join(cortana.paths.root, ...STORE_FILE), 'utf8')).toBe('memories')
+    expect(existsSync(cortana.paths.update)).toBe(false)
+    expect(cortana.availability()).toBe('active')
+    expect(cortana.access('ws-1')?.scopeDigest).toBe(LANE.scopeDigest)
+    await cortana.stop()
+  })
+
+  test('an update the shell never finished is rolled back at the next start', async () => {
+    const { key, current, next } = releases()
+    const dataDir = tempRoot()
+    const newBytes = readFileSync(next.artifactPath)
+    // The shell quits while the new release is starting: its spawn never settles.
+    const first = host(dataDir, key, {
+      adapter: (commands) => {
+        const inner = fakeAdapter().factory(commands)
+        return {
+          ...inner,
+          spawn(spec: { id: string }, generation: number) {
+            if (readFileSync(commands[spec.id]!.argv[0]!).equals(newBytes))
+              return new Promise<never>(() => {})
+            return inner.spawn(spec as never, generation as never)
+          },
+        } as never
+      },
+    })
+    first.host.install({ ...current, approvedPermissions: ALL_PERMISSIONS })
+    await first.host.activate({ lanes: [LANE] })
+    writeFileSync(join(first.host.paths.root, ...STORE_FILE), 'memories')
+    void first.host.update({ ...next, approvedPermissions: ALL_PERMISSIONS })
+    for (
+      let index = 0;
+      index < 20 && !existsSync(join(first.host.paths.update, 'journal.json'));
+      index += 1
+    )
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(readFileSync(first.host.paths.executable)).toEqual(newBytes)
+    // A second window cannot act while the update owns the root.
+    expect(await first.host.deactivate()).toEqual({ ok: false, code: 'update_in_progress' })
+
+    const next2 = host(dataDir, key)
+    const resumed = await next2.host.resume()
+    expect(resumed?.ok).toBe(true)
+    expect(next2.host.installedVersion()).toBe('1.0.0')
+    expect(readFileSync(next2.host.paths.executable)).toEqual(readFileSync(current.artifactPath))
+    expect(readFileSync(join(next2.host.paths.root, ...STORE_FILE), 'utf8')).toBe('memories')
+    expect(existsSync(next2.host.paths.update)).toBe(false)
+    expect(next2.adapter.launched).toHaveLength(1)
+    await next2.host.stop()
+  })
+
+  test('half-finished staging with no journal is discarded, never adopted', async () => {
+    const { key, current } = releases()
+    const dataDir = tempRoot()
+    const { host: cortana } = host(dataDir, key)
+    cortana.install({ ...current, approvedPermissions: ALL_PERMISSIONS })
+    mkdirSync(join(cortana.paths.update, 'next'), { recursive: true })
+    writeFileSync(join(cortana.paths.update, 'next', 'cortana'), 'partial download')
+    expect((await cortana.activate({ lanes: [LANE] })).ok).toBe(true)
+    expect(existsSync(cortana.paths.update)).toBe(false)
+    expect(readFileSync(cortana.paths.executable)).toEqual(readFileSync(current.artifactPath))
+    await cortana.stop()
+  })
+})
+
 describe('the shell commands Agent HQ uses', () => {
   test('state, list, decide and reconcile answer only for the authorized active workspace', async () => {
     const dataDir = tempRoot()
@@ -699,6 +935,7 @@ describe('the shell commands Agent HQ uses', () => {
       access: (workspaceId: string) => (workspaceId === 'ws-1' ? access : undefined),
       availability: () => 'active',
       releaseKeyPublished: () => true,
+      installedVersion: () => '1.2.3',
       proposals: {
         list: async (workspaceId: string) => (calls.push(['list', workspaceId]), []),
         decide: async (workspaceId: string, decision: unknown) => (
@@ -723,6 +960,7 @@ describe('the shell commands Agent HQ uses', () => {
         approverRef: 'adea-agent-hq-ws-1',
         availability: 'active',
         releaseKeyPublished: true,
+        version: '1.2.3',
       },
     })
     expect(await invoke('cortana_memory_proposals_list')).toEqual({ ok: true, value: [] })
@@ -750,7 +988,7 @@ describe('the shell commands Agent HQ uses', () => {
     workspace = 'ws-2'
     expect(await invoke('cortana_add_on_state')).toEqual({
       ok: true,
-      value: { active: false, availability: 'active', releaseKeyPublished: true },
+      value: { active: false, availability: 'active', releaseKeyPublished: true, version: '1.2.3' },
     })
     expect(await invoke('cortana_memory_proposals_list')).toEqual({
       ok: false,
@@ -1053,7 +1291,12 @@ describe('the App Library commands', () => {
 
     expect(await invoke('cortana_add_on_state')).toEqual({
       ok: true,
-      value: { active: false, availability: 'not_installed', releaseKeyPublished: true },
+      value: {
+        active: false,
+        availability: 'not_installed',
+        releaseKeyPublished: true,
+        version: null,
+      },
     })
     expect(await invoke('cortana_add_on_review', { tag: 'v1.2.3' })).toEqual({
       ok: true,
@@ -1137,6 +1380,55 @@ describe('the App Library commands', () => {
     expect(cortana.availability()).toBe('not_installed')
   })
 
+  test('update installs exactly the reviewed newer tag in place and keeps the mapping', async () => {
+    const signer = releaseSigner()
+    const current = fakeRelease({ version: '1.0.0' }, 'cortana 1.0.0', signer)
+    const next = fakeRelease({ version: '1.1.0' }, 'cortana 1.1.0', signer)
+    const dataDir = tempRoot()
+    const { host: cortana } = host(dataDir, signer.key)
+    const objects = {
+      ...publishedRelease(current, 'v1.0.0').objects,
+      ...publishedRelease(next, 'v1.1.0').objects,
+    }
+    const { invoke, tempDir } = surface(dataDir, cortana, objects)
+    expect(
+      await invoke('cortana_add_on_update', { tag: 'v1.1.0', approvedPermissions: ALL_PERMISSIONS })
+    ).toEqual({
+      ok: false,
+      error: 'not_installed',
+    })
+    await invoke('cortana_add_on_install', { tag: 'v1.0.0', approvedPermissions: ALL_PERMISSIONS })
+    await invoke('cortana_add_on_activate', { projectId: 'work-notes' })
+    expect((await invoke('cortana_add_on_state')).value).toMatchObject({ version: '1.0.0' })
+    // A different version through install is still refused: install never replaces a release.
+    expect(
+      await invoke('cortana_add_on_install', {
+        tag: 'v1.1.0',
+        approvedPermissions: ALL_PERMISSIONS,
+      })
+    ).toEqual({ ok: false, error: 'already_installed_different_version' })
+    expect(await invoke('cortana_add_on_update', { tag: 'v1.1.0' })).toEqual({
+      ok: false,
+      error: 'permissions_not_approved',
+    })
+    expect(
+      await invoke('cortana_add_on_update', { tag: 'v1.1.0', approvedPermissions: ALL_PERMISSIONS })
+    ).toEqual({ ok: true, value: { version: '1.1.0' } })
+    expect((await invoke('cortana_add_on_state')).value).toMatchObject({
+      active: true,
+      availability: 'active',
+      version: '1.1.0',
+    })
+    expect((await invoke('cortana_add_on_mapping')).value).toMatchObject({
+      projectId: 'work-notes',
+    })
+    expect(readdirSync(tempDir)).toEqual([])
+    expect(
+      await invoke('cortana_add_on_update', { tag: 'v1.0.0', approvedPermissions: ALL_PERMISSIONS })
+    ).toEqual({ ok: false, error: 'update_not_newer' })
+    await cortana.stop()
+  })
+
   test('with no trusted release key, review and install fail closed as untrusted_key', async () => {
     const release = fakeRelease()
     const dataDir = tempRoot()
@@ -1149,7 +1441,12 @@ describe('the App Library commands', () => {
     const { invoke, tempDir } = surface(dataDir, cortana, publishedRelease(release).objects)
     expect(await invoke('cortana_add_on_state')).toEqual({
       ok: true,
-      value: { active: false, availability: 'not_installed', releaseKeyPublished: false },
+      value: {
+        active: false,
+        availability: 'not_installed',
+        releaseKeyPublished: false,
+        version: null,
+      },
     })
     expect(await invoke('cortana_add_on_review', { tag: 'v1.2.3' })).toEqual({
       ok: false,

@@ -45,6 +45,14 @@ function cortanaAddOnFailureCopy(code: string): string {
       return "Cortana's files on this computer don't match the signed release. Uninstall and install it again."
     case 'start_failed':
       return "Cortana didn't start. Nothing changed. Try again."
+    case 'update_not_newer':
+      return 'This Cortana is already as new as the release on your update channel.'
+    case 'update_rolled_back':
+      return "The new Cortana didn't start, so the previous version was put back. Its memory and projects are unchanged."
+    case 'update_failed':
+      return "Cortana couldn't be updated. The installed version and its memory are unchanged."
+    case 'update_in_progress':
+      return 'Cortana is already updating. Try again in a moment.'
     default:
       return 'That did not work. Nothing changed. Try again.'
   }
@@ -63,13 +71,16 @@ const STATUS: Record<CortanaAddOnLibraryState['availability'], string> = {
 /**
  * Cortana's App Library entry. Cortana is an add-on with no view of its own: the owner installs
  * it after reading what it asks to do, maps this workspace to a Cortana project to activate it,
- * and can save its memory to a folder before uninstalling.
+ * updates it in place (memory and mappings stay), and can save its memory to a folder before
+ * uninstalling.
  */
 export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService }) {
   const [state, setState] = createSignal<CortanaAddOnLibraryState>()
   const [unreadable, setUnreadable] = createSignal(false)
   /** The release whose permissions the owner is reading before install. */
   const [consent, setConsent] = createSignal<CortanaAddOnRelease>()
+  /** A newer release whose permissions the owner is reading before updating in place. */
+  const [upgrade, setUpgrade] = createSignal<CortanaAddOnRelease>()
   /** Uninstall in progress, with the export folder the owner picked, if any. */
   const [removal, setRemoval] = createSignal<Readonly<{ folder: string | null }>>()
   const [busy, setBusy] = createSignal(false)
@@ -129,6 +140,24 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
       setConsent(undefined)
       await props.service.install(release, release.requestedPermissions)
     })
+  const checkForUpdate = () =>
+    run(async () => {
+      const release = await props.service.review()
+      if (release.version === state()?.version)
+        setNotice(`Cortana ${release.version} is the newest version.`)
+      else setUpgrade(release)
+    })
+  const update = (release: CortanaAddOnRelease) =>
+    run(async () => {
+      setUpgrade(undefined)
+      await props.service.update(release, release.requestedPermissions)
+      setNotice(`Cortana was updated to ${release.version}. Its memory and projects were kept.`)
+    })
+  const updateButton = () => (
+    <Button size="sm" variant="ghost" disabled={busy()} onClick={() => void checkForUpdate()}>
+      Check for update
+    </Button>
+  )
   const pickFolder = (current: string | null) =>
     run(async () => {
       const folder = await props.service.pickExportFolder()
@@ -245,6 +274,44 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
             </div>
           )}
         </Match>
+        <Match when={upgrade()} keyed>
+          {(release) => (
+            <div class="flex flex-col gap-2" data-step="update">
+              <Text variant="label">
+                Update Cortana
+                <Show when={state()?.version}>{(current) => <> from {current()}</>}</Show> to{' '}
+                {release.version}
+              </Text>
+              <Text variant="caption">
+                Cortana's memory, sources and projects stay. If the new version doesn't start, the
+                current one is put back.
+              </Text>
+              <Text variant="caption">Cortana {release.version} will be able to:</Text>
+              <ul class="list-disc ps-5" aria-label="Cortana permissions">
+                <For each={release.requestedPermissions}>
+                  {(permission) => (
+                    <li>
+                      <Text variant="caption">{addOnPermissionCopy[permission] ?? permission}</Text>
+                    </li>
+                  )}
+                </For>
+              </ul>
+              <div class="flex gap-2">
+                <Button size="sm" disabled={busy()} onClick={() => void update(release)}>
+                  Allow and update
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy()}
+                  onClick={() => setUpgrade(undefined)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
+        </Match>
         <Match when={removal()} keyed>
           {({ folder }) => (
             <div class="flex flex-col gap-2" data-step="uninstall">
@@ -344,6 +411,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                       <Button size="sm" type="submit" disabled={busy() || !projectValid()}>
                         Activate
                       </Button>
+                      {updateButton()}
                       <Button
                         size="sm"
                         variant="ghost"
@@ -373,6 +441,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                 >
                   Deactivate
                 </Button>
+                {updateButton()}
                 <Button
                   size="sm"
                   variant="ghost"

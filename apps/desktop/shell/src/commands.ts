@@ -343,6 +343,8 @@ export function createCommandSurface(
       | 'releaseKeyPublished'
       | 'review'
       | 'install'
+      | 'update'
+      | 'installedVersion'
       | 'activate'
       | 'mappedLanes'
       | 'deactivate'
@@ -565,6 +567,30 @@ export function createCommandSurface(
       }
     )
     return installed.ok ? installed.value : refuseCortana(installed)
+  }
+
+  // Updates the installed add-on in place to exactly the reviewed tag, with the permissions the
+  // owner approved for it. Cortana's memory, sources and mappings stay; a failed update leaves the
+  // previous release installed (and running, if it was).
+  async function updateCortanaRelease(args?: Record<string, unknown>) {
+    const { cortana } = cortanaOwner('cortana_add_on_unavailable')
+    const approved = args?.approvedPermissions
+    if (typeof args?.tag !== 'string' || !Array.isArray(approved))
+      throw new Error('permissions_not_approved')
+    const approvedPermissions = approved.filter((item): item is string => typeof item === 'string')
+    const updated = await withCortanaRelease(
+      { release: { tag: args.tag }, artifact: true },
+      options?.cortanaFeed ?? {},
+      async ({ signedManifest, artifactPath }) => {
+        const result = await cortana.update({
+          signedManifest,
+          artifactPath: artifactPath as string,
+          approvedPermissions,
+        })
+        return result.ok ? { version: result.value.version } : refuseCortana(result)
+      }
+    )
+    return updated.ok ? updated.value : refuseCortana(updated)
   }
 
   // With `offerMemoryExport`, Cortana's memories go to a new file in the folder the owner picked
@@ -961,7 +987,8 @@ export function createCommandSurface(
         throw new Error('local_agent_invalid')
       return agent.invoke(area, method, Array.isArray(args?.args) ? args.args : [])
     },
-    // The Cortana add-on in the App Library: review, install, activate, deactivate, uninstall.
+    // The Cortana add-on in the App Library: review, install, update, activate, deactivate,
+    // uninstall.
     cortana_add_on_state: () => {
       const workspaceId = options?.authorizedWorkspaceId?.()
       const cortana = options?.cortana
@@ -973,10 +1000,12 @@ export function createCommandSurface(
         ...(lane ? { approverRef: lane.approverRef } : {}),
         availability: cortana.availability(),
         releaseKeyPublished: cortana.releaseKeyPublished(),
+        version: cortana.installedVersion(),
       }
     },
     cortana_add_on_review: (args) => reviewCortanaRelease(args),
     cortana_add_on_install: (args) => installCortanaRelease(args),
+    cortana_add_on_update: (args) => updateCortanaRelease(args),
     // This workspace's Cortana project on this machine, if it was mapped, and the one a new
     // mapping starts from. Mappings survive deactivate; uninstall removes them.
     cortana_add_on_mapping: () => {

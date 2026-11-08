@@ -33,7 +33,7 @@ describe('desktop Cortana add-on bridge', () => {
   test('sends each lifecycle step to its shell command with exact arguments', async () => {
     const calls = installBridge(({ cmd }) =>
       cmd === 'cortana_add_on_state'
-        ? { active: false, availability: 'not_installed', releaseKeyPublished: false }
+        ? { active: false, availability: 'installed', releaseKeyPublished: true, version: '1.2.2' }
         : cmd === 'cortana_add_on_review'
           ? RELEASE
           : cmd === 'cortana_add_on_mapping'
@@ -45,11 +45,13 @@ describe('desktop Cortana add-on bridge', () => {
                 : null
     )
     expect(await desktopCortanaAddOn.state()).toEqual({
-      availability: 'not_installed',
-      releaseKeyPublished: false,
+      availability: 'installed',
+      releaseKeyPublished: true,
+      version: '1.2.2',
     })
     expect(await desktopCortanaAddOn.review()).toEqual(RELEASE)
     await desktopCortanaAddOn.install(RELEASE, ['context-read'])
+    await desktopCortanaAddOn.update(RELEASE, ['context-read'])
     expect(await desktopCortanaAddOn.mapping()).toEqual(MAPPING)
     await desktopCortanaAddOn.activate('work-notes')
     await desktopCortanaAddOn.deactivate()
@@ -61,6 +63,10 @@ describe('desktop Cortana add-on bridge', () => {
       { cmd: 'cortana_add_on_review' },
       {
         cmd: 'cortana_add_on_install',
+        args: { tag: 'v1.2.3', approvedPermissions: ['context-read'] },
+      },
+      {
+        cmd: 'cortana_add_on_update',
         args: { tag: 'v1.2.3', approvedPermissions: ['context-read'] },
       },
       { cmd: 'cortana_add_on_mapping' },

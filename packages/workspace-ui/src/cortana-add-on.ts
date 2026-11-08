@@ -303,6 +303,8 @@ export type CortanaAddOnLibraryState = Readonly<{
   availability: CortanaAddOnAvailability
   /** False until this build trusts a Cortana release key; every release is refused until then. */
   releaseKeyPublished: boolean
+  /** The installed release's version; null when nothing readable is installed. */
+  version?: string | null
 }>
 
 /** A release the owner reviews before installing: its signed manifest's version and permissions. */
@@ -325,8 +327,8 @@ export type CortanaAddOnMapping = Readonly<{
 export const CORTANA_PROJECT_ID = /^[A-Za-z0-9._:-]{1,200}$/
 
 /**
- * The App Library's link to the desktop host's add-on lifecycle. Install takes the release the
- * owner reviewed and the permissions they approved; activate takes the Cortana project the owner
+ * The App Library's link to the desktop host's add-on lifecycle. Install and update take the
+ * release the owner reviewed and the permissions they approved; activate takes the Cortana project the owner
  * mapped this workspace to; uninstall exports Cortana's memory to the
  * folder they picked first, when they picked one.
  */
@@ -334,6 +336,11 @@ export type CortanaAddOnLibraryService = Readonly<{
   state(): Promise<CortanaAddOnLibraryState>
   review(): Promise<CortanaAddOnRelease>
   install(release: CortanaAddOnRelease, approvedPermissions: readonly string[]): Promise<void>
+  /**
+   * Replaces the installed release with the newer one the owner reviewed, in place. Cortana's
+   * memory, sources and mappings stay; a release that fails is rolled back to the installed one.
+   */
+  update(release: CortanaAddOnRelease, approvedPermissions: readonly string[]): Promise<void>
   /** This workspace's mapping on this machine. */
   mapping(): Promise<CortanaAddOnMapping>
   /**

@@ -6,10 +6,13 @@
 // component. The co-located control plane reads context at /v1/provider/local/context on
 // loopback; nothing here routes through a gateway or the cloud. Uninstalling offers a memory
 // export first, then removes the add-on root and reports any residue. Agents work without it.
+// Updating swaps in a newer verified release in place: the store, the lane, the config and the
+// logs stay, and a release that fails to start is rolled back to the one it replaced.
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -78,6 +81,8 @@ export type CortanaAddOnPaths = Readonly<{
   supervision: string
   /** Cortana's own stdout and stderr, kept for the owner and testers (rotated at 5 MiB). */
   log: string
+  /** Where an in-place update stages the new binary and keeps the release it replaces. */
+  update: string
 }>
 
 function cortanaAddOnPaths(
@@ -97,7 +102,28 @@ function cortanaAddOnPaths(
     store: join(root, 'store'),
     supervision: join(state, 'supervision'),
     log: join(root, 'logs', 'cortana.log'),
+    update: join(root, 'update'),
   }
+}
+
+/** A release version as Cortana tags it: `X.Y.Z`, optionally `-dev.N`. */
+const RELEASE_VERSION = /^(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?$/
+
+/**
+ * Orders two Cortana release versions; null when either is not one. A dev build comes before the
+ * release of the same number.
+ */
+export function compareCortanaVersions(left: string, right: string): number | null {
+  const a = RELEASE_VERSION.exec(left)
+  const b = RELEASE_VERSION.exec(right)
+  if (!a || !b) return null
+  for (let index = 1; index <= 3; index += 1) {
+    const delta = Number(a[index]) - Number(b[index])
+    if (delta !== 0) return Math.sign(delta)
+  }
+  if (a[4] === undefined || b[4] === undefined)
+    return a[4] === b[4] ? 0 : a[4] === undefined ? 1 : -1
+  return Math.sign(Number(a[4]) - Number(b[4]))
 }
 
 type Activation = 'installed' | 'active' | 'disabled'
@@ -147,6 +173,10 @@ type CortanaAddOnFailure =
   | CortanaArtifactRefusal
   | 'permissions_not_approved'
   | 'already_installed_different_version'
+  | 'update_not_newer'
+  | 'update_in_progress'
+  | 'update_failed'
+  | 'update_rolled_back'
   | 'not_installed'
   | 'corrupt'
   | 'integrity_failure'
@@ -378,6 +408,18 @@ export function createCortanaAddOnHost(
   let watch: ReturnType<typeof setInterval> | undefined
   let access = new Map<string, CortanaWorkspaceAccess>()
   let launches = 0
+  /** True while an in-place update owns the add-on root; every other lifecycle step waits. */
+  let updating = false
+  const executableName = platform === 'win32' ? 'cortana.exe' : 'cortana'
+  const staged = {
+    journal: join(paths.update, 'journal.json'),
+    next: join(paths.update, 'next', executableName),
+    previous: join(paths.update, 'previous'),
+    previousExecutable: join(paths.update, 'previous', executableName),
+    previousManifest: join(paths.update, 'previous', 'manifest.json'),
+    previousRecord: join(paths.update, 'previous', 'install.json'),
+    previousStore: join(paths.update, 'previous', 'store'),
+  }
 
   function readRecord(): CortanaInstallRecord | null | 'corrupt' {
     if (!existsSync(paths.install)) return null
@@ -453,6 +495,7 @@ export function createCortanaAddOnHost(
       approvedPermissions: readonly string[]
     }>
   ): Result<CortanaInstallRecord> {
+    if (updating) return { ok: false, code: 'update_in_progress' }
     const verified = verifyCortanaArtifact({
       signedManifest: request.signedManifest,
       artifactPath: request.artifactPath,
@@ -496,6 +539,147 @@ export function createCortanaAddOnHost(
     }
     writeRecord(record)
     return { ok: true, value: record }
+  }
+
+  /**
+   * Puts the release an interrupted update replaced back in place. The journal is written only
+   * once the previous release is fully kept under update/previous, and removed only once the new
+   * release is in place and running (or the add-on was not running), so a journal at start means
+   * the update never finished. Each step moves one kept file back, so a second interruption
+   * resumes where the first stopped. Without a journal, update/ is only staging and goes.
+   */
+  function restorePrevious() {
+    if (existsSync(staged.journal)) {
+      const moves: Array<[string, string]> = [
+        [staged.previousExecutable, paths.executable],
+        [staged.previousManifest, paths.signedManifest],
+        [staged.previousRecord, paths.install],
+      ]
+      for (const [from, to] of moves) if (existsSync(from)) renameSync(from, to)
+      if (existsSync(staged.previousStore)) {
+        rmSync(paths.store, { recursive: true, force: true })
+        renameSync(staged.previousStore, paths.store)
+      }
+      rmSync(staged.journal, { force: true })
+    }
+    rmSync(paths.update, { recursive: true, force: true })
+  }
+
+  function recoverInterruptedUpdate() {
+    if (!updating && existsSync(paths.update)) restorePrevious()
+  }
+
+  /**
+   * Replaces the installed release with a newer one, in place. The new release passes the same
+   * gate as an install (signed manifest under a trusted key, the downloaded and the copied bytes
+   * both matching the signed digest, every requested permission approved by the owner), and must
+   * be newer than the installed one. The store, state/ (lane, supervision records), config and
+   * logs are never touched. The installed binary, manifest, record and a copy of the store are
+   * kept until the new release is in place and, if the add-on was running, has started on the same
+   * lanes; otherwise all of it is put back and the previous release runs again.
+   */
+  async function update(
+    request: Readonly<{
+      signedManifest: unknown
+      artifactPath: string
+      approvedPermissions: readonly string[]
+    }>
+  ): Promise<Result<CortanaInstallRecord>> {
+    if (updating) return { ok: false, code: 'update_in_progress' }
+    recoverInterruptedUpdate()
+    const verified = verifyCortanaArtifact({
+      signedManifest: request.signedManifest,
+      artifactPath: request.artifactPath,
+      trustedKeys,
+    })
+    if (!verified.ok) return verified
+    const manifest = verified.verified.signed.manifest
+    if (!manifest.requested_permissions.every((p) => request.approvedPermissions.includes(p)))
+      return { ok: false, code: 'permissions_not_approved' }
+    const existing = readRecord()
+    if (existing === null) return { ok: false, code: 'not_installed' }
+    if (existing === 'corrupt') return { ok: false, code: 'corrupt' }
+    if (existing.manifest_digest === verified.verified.digest) return { ok: true, value: existing }
+    // The installed release must still be the signed one: an update never adopts tampered files.
+    if (!installedRelease(existing)) return { ok: false, code: 'integrity_failure' }
+    const order = compareCortanaVersions(manifest.version, existing.version)
+    if (order === null || order <= 0) return { ok: false, code: 'update_not_newer' }
+
+    updating = true
+    const wasRunning = existing.activation === 'active'
+    const lanes = wasRunning ? provisionedLanes() : null
+    try {
+      if (wasRunning && !lanes) return { ok: false, code: 'corrupt' }
+      await stopProcess()
+      access = new Map()
+      // Stage everything first; nothing installed changes until both copies are complete.
+      try {
+        ownerOnlyDir(paths.update)
+        ownerOnlyDir(dirname(staged.next))
+        ownerOnlyDir(staged.previous)
+        copyFileSync(request.artifactPath, staged.next)
+        chmodSync(staged.next, 0o700)
+        if (sha256File(staged.next) !== manifest.artifact_digest) {
+          restorePrevious()
+          return await resumeAfterRefusal(wasRunning, lanes, 'artifact_mismatch')
+        }
+        copyFileSync(paths.executable, staged.previousExecutable)
+        copyFileSync(paths.signedManifest, staged.previousManifest)
+        copyFileSync(paths.install, staged.previousRecord)
+        if (existsSync(paths.store)) cpSync(paths.store, staged.previousStore, { recursive: true })
+      } catch {
+        restorePrevious()
+        return await resumeAfterRefusal(wasRunning, lanes, 'update_failed')
+      }
+      writePrivateFile(
+        staged.journal,
+        `${JSON.stringify({ from: existing.manifest_digest, to: verified.verified.digest })}\n`
+      )
+      const record: CortanaInstallRecord = {
+        ...existing,
+        version: manifest.version,
+        manifest_digest: verified.verified.digest,
+        approved_permissions: CORTANA_ADD_ON_PERMISSIONS.filter((permission) =>
+          manifest.requested_permissions.includes(permission)
+        ),
+        updated_at: timestamp(now()),
+      }
+      try {
+        renameSync(staged.next, paths.executable)
+        writePrivateFile(
+          paths.signedManifest,
+          `${JSON.stringify(verified.verified.signed, null, 2)}\n`
+        )
+        writeRecord(record)
+      } catch {
+        restorePrevious()
+        return await resumeAfterRefusal(wasRunning, lanes, 'update_failed')
+      }
+      if (wasRunning && lanes) {
+        const started = await activateInstalled(lanes)
+        if (!started.ok) {
+          await stopProcess()
+          access = new Map()
+          restorePrevious()
+          return await resumeAfterRefusal(wasRunning, lanes, 'update_rolled_back')
+        }
+      }
+      rmSync(staged.journal, { force: true })
+      rmSync(paths.update, { recursive: true, force: true })
+      return { ok: true, value: readRecord() as CortanaInstallRecord }
+    } finally {
+      updating = false
+    }
+  }
+
+  /** After a refused or rolled-back update, the release that was running runs again. */
+  async function resumeAfterRefusal(
+    wasRunning: boolean,
+    lanes: readonly CortanaWorkspaceLane[] | null,
+    code: CortanaAddOnFailure
+  ): Promise<Result<CortanaInstallRecord>> {
+    if (wasRunning && lanes) await activateInstalled(lanes)
+    return { ok: false, code }
   }
 
   /** Writes state/lane.json and config.toml for these workspaces and mints their tokens. */
@@ -626,6 +810,14 @@ export function createCortanaAddOnHost(
   async function activate(
     request: Readonly<{ lanes: readonly CortanaWorkspaceLane[] }>
   ): Promise<Result<readonly CortanaWorkspaceAccess[]>> {
+    if (updating) return { ok: false, code: 'update_in_progress' }
+    recoverInterruptedUpdate()
+    return activateInstalled(request.lanes)
+  }
+
+  async function activateInstalled(
+    lanes: readonly CortanaWorkspaceLane[]
+  ): Promise<Result<readonly CortanaWorkspaceAccess[]>> {
     const record = readRecord()
     if (record === null) return { ok: false, code: 'not_installed' }
     if (record === 'corrupt') return { ok: false, code: 'corrupt' }
@@ -637,9 +829,9 @@ export function createCortanaAddOnHost(
       )
     )
       return { ok: false, code: 'permissions_not_approved' }
-    if (!validLanes(request.lanes)) return { ok: false, code: 'lane_invalid' }
+    if (!validLanes(lanes)) return { ok: false, code: 'lane_invalid' }
     await stopProcess()
-    const provisioned = provision(request.lanes)
+    const provisioned = provision(lanes)
     const commands: Record<string, ComponentCommand> = {
       [CORTANA_COMPONENT_ID]: {
         argv: [
@@ -710,6 +902,7 @@ export function createCortanaAddOnHost(
 
   /** At shell start: an add-on the owner left active runs again on its provisioned lanes. */
   async function resume(): Promise<Result<readonly CortanaWorkspaceAccess[]> | null> {
+    recoverInterruptedUpdate()
     if (availability() !== 'active') return null
     const lanes = provisionedLanes()
     if (!lanes) return { ok: false, code: 'corrupt' }
@@ -717,6 +910,7 @@ export function createCortanaAddOnHost(
   }
 
   async function deactivate(): Promise<Result<null>> {
+    if (updating) return { ok: false, code: 'update_in_progress' }
     await stopProcess()
     access = new Map()
     const record = readRecord()
@@ -734,6 +928,7 @@ export function createCortanaAddOnHost(
   async function uninstall(
     request: Readonly<{ offerMemoryExport?: () => Promise<string | null> }> = {}
   ): Promise<Result<CortanaRemovalReport>> {
+    if (updating) return { ok: false, code: 'update_in_progress' }
     await stopProcess()
     access = new Map()
     if (!existsSync(paths.root))
@@ -837,6 +1032,12 @@ export function createCortanaAddOnHost(
     releaseKeyPublished: () => trustedKeys.length > 0,
     review,
     install,
+    update,
+    /** The installed release's version; null when nothing readable is installed. */
+    installedVersion: (): string | null => {
+      const record = readRecord()
+      return record && record !== 'corrupt' ? record.version : null
+    },
     activate,
     /** Every workspace mapping the last activation provisioned; kept across deactivate. */
     mappedLanes: (): readonly CortanaWorkspaceLane[] =>

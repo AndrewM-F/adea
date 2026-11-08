@@ -51,7 +51,11 @@ function fakeService(initial: State, overrides: Partial<Service> = {}) {
     review: async () => (calls.push(['review']), RELEASE),
     install: async (release, approved) => {
       calls.push(['install', release.tag, approved])
-      state = { ...state, availability: 'installed' }
+      state = { ...state, availability: 'installed', version: release.version }
+    },
+    update: async (release, approved) => {
+      calls.push(['update', release.tag, approved])
+      state = { ...state, version: release.version }
     },
     mapping: async () => ({ projectId: mapped, suggestedProjectId: 'adea-1a2b3c4d' }),
     activate: async (projectId) => {
@@ -262,6 +266,7 @@ test('damaged files can only be removed, without an export', async () => {
   await mount(service)
   expect(text()).toContain('Damaged')
   expect(button('Activate')).toBeUndefined()
+  expect(button('Check for update')).toBeUndefined()
   button('Uninstall')!.click()
   await settle()
   expect(button('Choose export folder')).toBeUndefined()
@@ -269,6 +274,93 @@ test('damaged files can only be removed, without an export', async () => {
   button('Uninstall')!.click()
   await settle()
   expect(calls).toEqual([['uninstall', null]])
+})
+
+test('Check for update offers a newer release with its permissions, then updates in place', async () => {
+  const { service, calls } = fakeService({
+    availability: 'active',
+    releaseKeyPublished: true,
+    version: '1.2.2',
+  })
+  await mount(service)
+  button('Check for update')!.click()
+  await settle()
+  expect(document.querySelector('[data-step="update"]')?.textContent).toContain(
+    'Update Cortana from 1.2.2 to 1.2.3'
+  )
+  expect(text()).toContain("Cortana's memory, sources and projects stay.")
+  const items = [...document.querySelectorAll('[aria-label="Cortana permissions"] li')].map(
+    (item) => item.textContent
+  )
+  expect(items).toEqual(PERMISSIONS.map((permission) => addOnPermissionCopy[permission]!))
+  button('Allow and update')!.click()
+  await settle()
+  expect(calls).toEqual([['review'], ['update', 'v1.2.3', PERMISSIONS]])
+  expect(document.querySelector('[role="status"]')?.textContent).toBe(
+    'Cortana was updated to 1.2.3. Its memory and projects were kept.'
+  )
+  expect(text()).toContain('Active')
+  expect(document.querySelector('[data-step="update"]')).toBeNull()
+})
+
+test('Check for update says so when the installed release is the newest; Cancel changes nothing', async () => {
+  const current = fakeService({
+    availability: 'installed',
+    releaseKeyPublished: true,
+    version: '1.2.3',
+  })
+  await mount(current.service)
+  button('Check for update')!.click()
+  await settle()
+  expect(document.querySelector('[role="status"]')?.textContent).toBe(
+    'Cortana 1.2.3 is the newest version.'
+  )
+  expect(document.querySelector('[data-step="update"]')).toBeNull()
+  expect(current.calls).toEqual([['review']])
+  dispose?.()
+  document.body.innerHTML = ''
+
+  const older = fakeService({
+    availability: 'disabled',
+    releaseKeyPublished: true,
+    version: '1.0.0',
+  })
+  await mount(older.service)
+  button('Check for update')!.click()
+  await settle()
+  button('Cancel')!.click()
+  await settle()
+  expect(document.querySelector('[data-step="update"]')).toBeNull()
+  expect(older.calls).toEqual([['review']])
+})
+
+test('a refused or rolled-back update is explained', async () => {
+  for (const [code, copy] of [
+    [
+      'update_rolled_back',
+      "The new Cortana didn't start, so the previous version was put back. Its memory and projects are unchanged.",
+    ],
+    ['update_not_newer', 'This Cortana is already as new as the release on your update channel.'],
+    ['asset_mismatch', "The download didn't match the signed release. Nothing was installed."],
+  ]) {
+    const { service } = fakeService(
+      { availability: 'active', releaseKeyPublished: true, version: '1.2.2' },
+      {
+        update: async () => {
+          throw new Error(code)
+        },
+      }
+    )
+    await mount(service)
+    button('Check for update')!.click()
+    await settle()
+    button('Allow and update')!.click()
+    await settle()
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(copy)
+    expect(text()).toContain('Active')
+    dispose?.()
+    document.body.innerHTML = ''
+  }
 })
 
 test('the App Library lists Cortana under Add-ons only where the host offers it', async () => {

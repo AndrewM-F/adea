@@ -14,18 +14,27 @@ import { invoke, pickDesktopFolder } from './desktop-bridge'
 type ShellState = Readonly<{
   availability: CortanaAddOnLibraryState['availability'] | 'unavailable'
   releaseKeyPublished: boolean
+  version?: string | null
 }>
 
 export const desktopCortanaAddOn: CortanaAddOnLibraryService = Object.freeze({
   async state() {
     const state = await invoke<ShellState>('cortana_add_on_state')
     if (state.availability === 'unavailable') throw new Error('cortana_add_on_unavailable')
-    return { availability: state.availability, releaseKeyPublished: state.releaseKeyPublished }
+    return {
+      availability: state.availability,
+      releaseKeyPublished: state.releaseKeyPublished,
+      version: state.version ?? null,
+    }
   },
   // The newest release on the channel this app updates on.
   review: () => invoke<CortanaAddOnRelease>('cortana_add_on_review'),
   install: async (release: CortanaAddOnRelease, approvedPermissions: readonly string[]) => {
     await invoke('cortana_add_on_install', { tag: release.tag, approvedPermissions })
+  },
+  // In place: the shell keeps Cortana's memory and mappings and rolls back a release that fails.
+  update: async (release: CortanaAddOnRelease, approvedPermissions: readonly string[]) => {
+    await invoke('cortana_add_on_update', { tag: release.tag, approvedPermissions })
   },
   mapping: () => invoke<CortanaAddOnMapping>('cortana_add_on_mapping'),
   // Only the project crosses the bridge: the shell binds it to this window's workspace.
