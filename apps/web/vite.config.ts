@@ -6,10 +6,10 @@ import { cloudflare } from '@cloudflare/vite-plugin'
 import { tanstackStart } from '@tanstack/solid-start/plugin/vite'
 import tailwindcss from '@tailwindcss/postcss'
 import { forbiddenClientModule, PUBLIC_ENV_NAMES } from './start/client-policy.mjs'
-import { publicFontAssetDirectories } from './start/public-font-assets'
-import { solidPlugins } from './start/solid-compile'
-import { lucideDevShimCheck } from './start/lucide-dev-shim-check'
-import { adeaTailwindSources } from './start/tailwind-sources'
+import { publicFontAssetDirectories } from './start/public-font-assets.ts'
+import { solidPlugins } from './start/solid-compile.ts'
+import { lucideDevShimCheck } from './start/lucide-dev-shim-check.ts'
+import { adeaTailwindSources } from './start/tailwind-sources.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/')

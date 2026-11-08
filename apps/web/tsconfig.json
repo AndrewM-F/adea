@@ -2,6 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
+    // The Vite configs import their helpers with the .ts extension, as the native config loader needs.
+    "allowImportingTsExtensions": true,
     "types": ["bun-types", "vite/client"],
     // Workers and modern browsers both ship ES2023 (toSorted, findLast).
     "lib": ["DOM", "DOM.Iterable", "ES2023"],

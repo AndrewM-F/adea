@@ -57,7 +57,7 @@ describe('build and bundler boundary', () => {
     expect(serverConfig).toContain("from '@cloudflare/vite-plugin'")
     // The Solid plugin is configured by the helper the config wires in, which
     // splits the hydratable and client-only compiles.
-    expect(serverConfig).toContain("from './start/solid-compile'")
+    expect(serverConfig).toContain("from './start/solid-compile.ts'")
     expect(serverConfig).toContain('...solidPlugins()')
     const solidCompile = readFileSync(resolve(root, 'apps/web/start/solid-compile.ts'), 'utf8')
     expect(solidCompile).toContain("from 'vite-plugin-solid'")
