@@ -553,7 +553,9 @@ export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnPr
     const byScope = new Map<string, CallState[]>()
     for (const state of callStates) {
       const id = JSON.stringify([state.scope, state.call.callId])
-      byScope.set(id, [...(byScope.get(id) ?? []), state])
+      const sameCall = byScope.get(id)
+      if (sameCall) sameCall.push(state)
+      else byScope.set(id, [state])
     }
     const parentOf = new Map<CallState, CallState>()
     for (const state of callStates) {
@@ -565,36 +567,78 @@ export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnPr
       // Two calls of different families with the parent's id: which one is meant is unknown.
       if (candidates.length === 1) parentOf.set(state, candidates[0]!)
     }
-    // Break a cycle at the call that arrived first, so its members still all appear.
+    // Mark calls whose parent chain reaches a cycle. The old per-call walk
+    // repeated the same parent links for every descendant, making a deep chain
+    // quadratic. Parent edges only get removed below, so reachability can only
+    // change from cyclic to acyclic.
+    const cycleReachability = new Map<CallState, 'visiting' | 'cyclic' | 'acyclic'>()
     for (const state of callStates) {
-      const seen = new Set<CallState>([state])
-      for (let up = parentOf.get(state); up !== undefined; up = parentOf.get(up)) {
-        if (seen.has(up)) {
-          parentOf.delete(state)
-          break
-        }
-        seen.add(up)
+      if (cycleReachability.has(state)) continue
+      const path: CallState[] = []
+      let up: CallState | undefined = state
+      while (up !== undefined && !cycleReachability.has(up)) {
+        cycleReachability.set(up, 'visiting')
+        path.push(up)
+        up = parentOf.get(up)
+      }
+      const reachesCycle =
+        up !== undefined &&
+        (cycleReachability.get(up) === 'visiting' || cycleReachability.get(up) === 'cyclic')
+      const status = reachesCycle ? 'cyclic' : 'acyclic'
+      for (const call of path) cycleReachability.set(call, status)
+    }
+
+    const childrenByParent = new Map<CallState, CallState[]>()
+    for (const [child, parent] of parentOf) {
+      const children = childrenByParent.get(parent)
+      if (children) children.push(child)
+      else childrenByParent.set(parent, [child])
+    }
+    // Preserve the previous arrival-order behavior: when this call's chain
+    // reaches a cycle, cut this call's parent edge. Descendants that depended
+    // on that edge also stop reaching any cycle, and each is invalidated once.
+    for (const state of callStates) {
+      if (cycleReachability.get(state) !== 'cyclic') continue
+      parentOf.delete(state)
+      const stack = [state]
+      while (stack.length > 0) {
+        const detached = stack.pop()!
+        if (cycleReachability.get(detached) !== 'cyclic') continue
+        cycleReachability.set(detached, 'acyclic')
+        for (const child of childrenByParent.get(detached) ?? []) stack.push(child)
       }
     }
+    // Resolve ancestors once, from root toward leaf. At the depth limit, cache
+    // the nearest ancestor with room for a child so long chains do not repeatedly
+    // walk their original parent links. Iteration also handles reverse arrival.
     const depth = new Map<CallState, number>()
-    const drawnParent = (state: CallState): CallState | undefined => {
-      let parent = parentOf.get(state)
-      while (parent !== undefined && drawnDepth(parent) >= CHAT_CALL_DEPTH_LIMIT - 1)
-        parent = parentOf.get(parent)
-      return parent
+    const drawnParents = new Map<CallState, CallState | undefined>()
+    const nearestRoom = new Map<CallState, CallState | undefined>()
+    for (const state of callStates) {
+      const path: CallState[] = []
+      let current: CallState | undefined = state
+      while (current !== undefined && !depth.has(current)) {
+        path.push(current)
+        current = parentOf.get(current)
+      }
+      while (path.length > 0) {
+        const call = path.pop()!
+        const parent = parentOf.get(call)
+        const drawn = parent === undefined ? undefined : nearestRoom.get(parent)
+        const level = drawn === undefined ? 0 : depth.get(drawn)! + 1
+        drawnParents.set(call, drawn)
+        depth.set(call, level)
+        nearestRoom.set(call, level < CHAT_CALL_DEPTH_LIMIT - 1 ? call : drawn)
+      }
     }
-    const drawnDepth = (state: CallState): number => {
-      const known = depth.get(state)
-      if (known !== undefined) return known
-      const parent = drawnParent(state)
-      const value = parent === undefined ? 0 : drawnDepth(parent) + 1
-      depth.set(state, value)
-      return value
-    }
+    const drawnParent = (state: CallState) => drawnParents.get(state)
     const children = new Map<CallState, CallState[]>()
     for (const state of callStates) {
       const parent = drawnParent(state)
-      if (parent !== undefined) children.set(parent, [...(children.get(parent) ?? []), state])
+      if (parent === undefined) continue
+      const siblings = children.get(parent)
+      if (siblings) siblings.push(state)
+      else children.set(parent, [state])
     }
     const build = (state: CallState): ChatTurnCall => ({
       type: 'call',

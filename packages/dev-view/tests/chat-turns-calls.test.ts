@@ -80,6 +80,20 @@ const calls = (entries: readonly ChatTurnEntry[]) =>
 const shape = (entry: ChatTurnCall): string =>
   entry.children.length === 0 ? entry.id : `${entry.id}(${entry.children.map(shape).join(',')})`
 
+type CallTree = readonly [string, readonly CallTree[]]
+
+const callTree = (call: ChatTurnCall): CallTree => [call.id, call.children.map(callTree)]
+
+function expectedCallTree(parentIndexes: readonly (number | undefined)[], index: number): CallTree {
+  return [
+    `event-${index}`,
+    parentIndexes
+      .map((parent, child) => (parent === index ? child : -1))
+      .filter((child) => child >= 0)
+      .map((child) => expectedCallTree(parentIndexes, child)),
+  ]
+}
+
 const inputText = (value: unknown): string => {
   const { turns } = build([
     prompt('u1'),
@@ -301,6 +315,146 @@ describe('tool and subagent calls', () => {
     expect(turns[0]!.entries.map((entry) => entry.id)).toEqual(['s1'])
     expect(shape(calls(turns[0]!.entries)[0]!)).toBe('s1(s2)')
     expect(entryByEventId.get('s2')).toBe('s1')
+  })
+
+  test('a cycle reached through an earlier tail keeps arrival-order cycle breaking', () => {
+    const { turns } = build([
+      prompt('u1'),
+      subagent('tail', 'tail', 'started', { parentCallId: 'a' }),
+      subagent('a-event', 'a', 'started', { parentCallId: 'b' }),
+      subagent('b-event', 'b', 'started', { parentCallId: 'a' }),
+    ])
+    const roots = calls(turns[0]!.entries)
+    expect(roots.map((call) => call.id)).toEqual(['tail', 'a-event'])
+    expect(shape(roots[1]!)).toBe('a-event(b-event)')
+  })
+
+  test('cycle breaking matches arrival-order reference for every four-call parent graph', () => {
+    const callCount = 4
+    const graphCount = (callCount + 1) ** callCount
+    for (let graph = 0; graph < graphCount; graph++) {
+      let encoded = graph
+      const parentIndexes: (number | undefined)[] = []
+      for (let child = 0; child < callCount; child++) {
+        const parent = (encoded % (callCount + 1)) - 1
+        encoded = Math.floor(encoded / (callCount + 1))
+        parentIndexes.push(parent === child || parent < 0 ? undefined : parent)
+      }
+      const actualParentIndexes = parentIndexes.slice()
+
+      // This is the former sequential walk, retained as the behavioral oracle.
+      for (let child = 0; child < callCount; child++) {
+        const seen = new Set([child])
+        for (let up = parentIndexes[child]; up !== undefined; up = parentIndexes[up]) {
+          if (seen.has(up)) {
+            parentIndexes[child] = undefined
+            break
+          }
+          seen.add(up)
+        }
+      }
+
+      const actual = build([
+        prompt('u1'),
+        ...actualParentIndexes.map((parent, index) =>
+          subagent(
+            `event-${index}`,
+            `call-${index}`,
+            'started',
+            parent === undefined ? {} : { parentCallId: `call-${parent}` }
+          )
+        ),
+      ])
+      const expected = parentIndexes
+        .map((parent, index) => (parent === undefined ? index : -1))
+        .filter((index) => index >= 0)
+        .map((root) => expectedCallTree(parentIndexes, root))
+      expect(calls(actual.turns[0]!.entries).map(callTree)).toEqual(expected)
+    }
+  })
+
+  test('a maximum-size nested call chain preserves every call in arrival order', () => {
+    const callCount = 999
+    const events = [
+      prompt('u1'),
+      ...Array.from({ length: callCount }, (_, index) =>
+        subagent(
+          `event-${index}`,
+          `call-${index}`,
+          'started',
+          index === 0 ? {} : { parentCallId: `call-${index - 1}` }
+        )
+      ),
+    ]
+    const { turns, entryByEventId } = build(events)
+    const arrived: string[] = []
+    const visit = (call: ChatTurnCall) => {
+      arrived.push(call.id)
+      for (const child of call.children) visit(child)
+    }
+    for (const call of calls(turns[0]!.entries)) visit(call)
+    expect(arrived).toEqual(Array.from({ length: callCount }, (_, index) => `event-${index}`))
+    expect(entryByEventId.get(`event-${callCount - 1}`)).toBe('event-0')
+  })
+
+  test('a reverse-arriving maximum-size call chain keeps every descendant', () => {
+    const callCount = 999
+    const events = Array.from({ length: callCount }, (_, index) =>
+      subagent(
+        `reverse-${index}`,
+        `call-${index}`,
+        'started',
+        index === 0 ? {} : { parentCallId: `call-${index - 1}` }
+      )
+    ).toReversed()
+    const { turns, entryByEventId } = build([prompt('u1'), ...events])
+    const arrived: string[] = []
+    const visit = (call: ChatTurnCall) => {
+      arrived.push(call.id)
+      for (const child of call.children) visit(child)
+    }
+    for (const call of calls(turns[0]!.entries)) visit(call)
+    expect(arrived).toHaveLength(callCount)
+    expect(new Set(arrived).size).toBe(callCount)
+    expect(entryByEventId.get(`reverse-${callCount - 1}`)).toBe('reverse-0')
+  })
+
+  test('reverse-arriving deep branches flatten beside their nearest visible ancestor', () => {
+    const parent = [undefined, 0, 1, 2, 3, 4, 5, 6, 5] as const
+    const events = parent.map((parentIndex, index) =>
+      subagent(
+        `branch-${index}`,
+        `call-${index}`,
+        'started',
+        parentIndex === undefined ? {} : { parentCallId: `call-${parentIndex}` }
+      )
+    )
+    const { turns } = build([prompt('u1'), ...events.toReversed()])
+    expect(calls(turns[0]!.entries).map(shape)).toEqual([
+      'branch-0(branch-1(branch-2(branch-3(branch-4(branch-8,branch-7,branch-6,branch-5)))))',
+    ])
+  })
+
+  test('large sibling fanout preserves arrival order and nested descendants', () => {
+    const fanout = 768
+    const siblingIds = Array.from({ length: fanout }, (_, index) => `c${index}`)
+    const middle = Math.floor(fanout / 2)
+    const events = [
+      prompt('u1'),
+      subagent('p1', 'parent', 'started'),
+      ...siblingIds.map((id, index) =>
+        tool(id, `call-${index}`, 'started', { parentCallId: 'parent' })
+      ),
+      tool('g1', 'grandchild', 'started', { parentCallId: `call-${middle}` }),
+    ]
+    const items = projectTranscriptEvents(events)
+    const inputBefore = structuredClone(items)
+    const { turns, entryByEventId } = buildChatTurns(items)
+    const [parent] = calls(turns[0]!.entries)
+    expect(items).toEqual(inputBefore)
+    expect(parent?.children.map((child) => child.id)).toEqual(siblingIds)
+    expect(parent?.children[middle]?.children.map((child) => child.id)).toEqual(['g1'])
+    expect(entryByEventId.get('g1')).toBe('p1')
   })
 
   test('a call that names itself as its parent fails the gate and stays a line', () => {

@@ -12,6 +12,7 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { PanelRightClose } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 
+import { AGENT_THREADS_OVERLAY_QUERY } from './agent-threads-layout'
 import {
   ApprovalPending,
   ApprovalRequests,
@@ -70,11 +71,9 @@ type ThreadsRead =
   | Readonly<{ state: 'ready'; turns: readonly ApiLeadTurnStatus[]; stale?: true }>
   | Readonly<{ state: 'unavailable' }>
 
-/** Below this width Threads overlays the conversation (the shell's overlay breakpoint). */
-const THREADS_OVERLAY_QUERY = '(max-width: 48rem)'
 const overlaid = () => {
   try {
-    return window.matchMedia(THREADS_OVERLAY_QUERY).matches
+    return window.matchMedia(AGENT_THREADS_OVERLAY_QUERY).matches
   } catch {
     return false
   }

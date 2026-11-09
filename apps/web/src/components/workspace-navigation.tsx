@@ -46,6 +46,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from 'lucide-solid'
 import type { WorkspaceSummary } from '@adea-ai/types'
+import { AGENT_THREADS_OVERLAY_QUERY } from '@adea-ai/workspace-ui/agent-threads-layout'
 import type { DevSessionChatTarget } from './dev-session-chat'
 import type {
   WorkspacePlatformServices,
@@ -628,16 +629,13 @@ const relayApprovalLabel = (count: number) =>
 
 const THREADS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
 
-/** Below this width Threads overlays the conversation instead of sitting beside it. */
-const THREADS_OVERLAY_QUERY = '(max-width: 48rem)'
-
 /**
  * Agent view's Threads sidebar starts open; a device remembers closing it. A
  * narrow viewport overlays the sidebar on the conversation, so it starts closed.
  */
 function readThreadsOpen(): boolean {
   try {
-    if (window.matchMedia(THREADS_OVERLAY_QUERY).matches) return false
+    if (window.matchMedia(AGENT_THREADS_OVERLAY_QUERY).matches) return false
     return window.localStorage.getItem(THREADS_OPEN_STORAGE_KEY) !== '0'
   } catch {
     return true
@@ -947,7 +945,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // the conversation; widening it again restores the device's remembered choice.
   const syncThreadsToViewport = () => setThreadsOpen(readThreadsOpen())
   onMount(() => {
-    const overlay = window.matchMedia(THREADS_OVERLAY_QUERY)
+    const overlay = window.matchMedia(AGENT_THREADS_OVERLAY_QUERY)
     overlay.addEventListener('change', syncThreadsToViewport)
     onCleanup(() => overlay.removeEventListener('change', syncThreadsToViewport))
   })
