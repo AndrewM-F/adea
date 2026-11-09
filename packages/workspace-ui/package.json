@@ -125,6 +125,13 @@
       "import": "./dist/agent-threads.js",
       "default": "./dist/agent-threads.js"
     },
+    "./agent-threads-layout": {
+      "types": "./dist/agent-threads-layout.d.ts",
+      "solid": "./src/agent-threads-layout.ts",
+      "development": "./src/agent-threads-layout.ts",
+      "import": "./dist/agent-threads-layout.js",
+      "default": "./dist/agent-threads-layout.js"
+    },
     "./lead-turn-transcript": {
       "types": "./dist/lead-turn-transcript.d.ts",
       "solid": "./src/lead-turn-transcript.tsx",
