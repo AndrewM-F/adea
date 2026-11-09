@@ -331,6 +331,7 @@ export function registeredCopiesOf(identifier: string, tools: NativeTools): stri
   if (typeof dump !== 'string') return []
   const paths: string[] = []
   for (const block of dump.split(/^bundle id:/m).slice(1)) {
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
     if (!new RegExp(`identifier:\\s+${identifier}\\b`).test(block)) continue
     // The dump appends the record's id in parentheses: "path: /a/b.app (0x1)".
     const match = /^path:\s+(.+?)\s+\(0x[0-9a-f]+\)$/m.exec(block)

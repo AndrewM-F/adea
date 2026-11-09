@@ -63,7 +63,9 @@ class ServeTests(unittest.TestCase):
             receipt = Path(directory) / "receipt.json"
             box = {}
             thread = threading.Thread(
-                target=lambda: box.update(result=run_probe(main_port, child_port, 15, receipt))
+                target=lambda: box.update(
+                    result=run_probe(main_port, child_port, 15, receipt)
+                )
             )
             thread.start()
             page = fetch(f"http://127.0.0.1:{main_port}/", retries=50)
@@ -81,6 +83,7 @@ class ServeTests(unittest.TestCase):
                         "seen": json.dumps(body["seen"]),
                     }
                 )
+                # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected - test helper fetching its own loopback server
                 urllib.request.urlopen(f"http://127.0.0.1:{main_port}/report?{query}")
             thread.join(20)
             self.assertEqual(box["result"]["verdict"], "PASS")
@@ -88,13 +91,16 @@ class ServeTests(unittest.TestCase):
 
     def test_timeout_without_reports_is_missing(self):
         with tempfile.TemporaryDirectory() as directory:
-            result = run_probe(free_port(), free_port(), 0.3, Path(directory) / "r.json")
+            result = run_probe(
+                free_port(), free_port(), 0.3, Path(directory) / "r.json"
+            )
             self.assertEqual(result["verdict"], "MISSING")
 
 
 def fetch(url, retries=1):
     for attempt in range(retries):
         try:
+            # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected - test helper fetching its own loopback server
             return urllib.request.urlopen(url).read().decode()
         except OSError:
             if attempt == retries - 1:

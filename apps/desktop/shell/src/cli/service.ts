@@ -49,6 +49,7 @@ function systemdQuote(argument: string): string {
 }
 
 function xmlEscape(value: string): string {
+  // nosemgrep: javascript.audit.detect-replaceall-sanitization.detect-replaceall-sanitization - escapes a local path for a launch-agent plist, ampersand first; not HTML sent to a browser
   return value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')

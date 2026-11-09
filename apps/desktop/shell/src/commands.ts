@@ -413,7 +413,7 @@ export function createCommandSurface(
     const iv = raw.subarray(0, 12)
     const tag = raw.subarray(12, 28)
     const body = raw.subarray(28)
-    const decipher = createDecipheriv('aes-256-gcm', deviceKey(), iv)
+    const decipher = createDecipheriv('aes-256-gcm', deviceKey(), iv, { authTagLength: 16 })
     decipher.setAuthTag(tag)
     return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
   }

@@ -201,9 +201,11 @@ sys.exit(17)
         with self.assertRaisesRegex(ValueError, "canonical"):
             create_native_lease(str(alias))
         alias.unlink()
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - test setup making a temp dir unsafe on purpose, restored after
         os.chmod(self.parent, 0o755)
         with self.assertRaisesRegex(ValueError, "private and owned"):
             create_native_lease(self.parent)
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - test setup making a temp dir unsafe on purpose, restored after
         os.chmod(self.parent, 0o700)
 
     def test_lease_excludes_an_independent_holder_and_is_inherited_by_a_child(self):
@@ -290,9 +292,11 @@ sys.exit(17)
             self.lease.validate()
         self.assertEqual(path.read_text(), "preserve")
         path.unlink()
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - test setup making a temp dir unsafe on purpose, restored after
         os.chmod(self.lease.root, 0o755)
         with self.assertRaisesRegex(ValueError, "not private and owned"):
             self.lease.validate()
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - test setup making a temp dir unsafe on purpose, restored after
         os.chmod(self.lease.root, 0o700)
 
     def test_replaced_cef_and_symlink_are_rejected_without_touching_either(self):

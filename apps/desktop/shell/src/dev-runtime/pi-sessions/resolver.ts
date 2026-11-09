@@ -40,6 +40,7 @@ const HISTORY_LIMIT_MAX = 500
 /** The history page decoder's bound is 224 KiB; the page is trimmed from its oldest end. */
 const HISTORY_BYTES_MAX = 220 * 1024
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
 const OPAQUE = (prefix: string) => new RegExp(`^${prefix}_[0-9A-HJKMNP-TV-Z]{26}$`)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const DISPATCH = /^dispatch_[a-f0-9]{32}$/

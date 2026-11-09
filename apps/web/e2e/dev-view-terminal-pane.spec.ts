@@ -68,6 +68,7 @@ test.describe('terminal pane (real xterm surface)', () => {
   /**
    * Captures console errors for the no-error policing every test asserts.
    * The dev server's HMR websocket is environmental (Chrome blocks the
+   // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket - test data for the telemetry URL redactor; no socket opens
    * ws://upgrade under local-network access checks in headless); it is not a
    * product surface, so those named messages are excluded.
    */

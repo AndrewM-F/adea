@@ -21,7 +21,7 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 
 import { createDurableJsonStore } from '../host-store'
@@ -155,7 +155,7 @@ export function createRepoMutationOwner(options: {
     const record: MutationOwnerRecord & { commonDir: string } = {
       pid: process.pid,
       runtimeNodeId,
-      nonce: sha256(`${process.pid}:${Date.now()}:${Math.random()}`).slice(0, 32),
+      nonce: randomBytes(16).toString('hex'),
       operation,
       acquiredAt: at,
       heartbeatAt: at,

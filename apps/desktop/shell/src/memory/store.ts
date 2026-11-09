@@ -250,7 +250,8 @@ export function createMemoryStore(options: {
     const decipher = createDecipheriv(
       'aes-256-gcm',
       options.key(),
-      Buffer.from(record.nonce, 'base64')
+      Buffer.from(record.nonce, 'base64'),
+      { authTagLength: 16 }
     )
     decipher.setAAD(associatedData(workspaceId, record.id))
     decipher.setAuthTag(Buffer.from(record.tag, 'base64'))

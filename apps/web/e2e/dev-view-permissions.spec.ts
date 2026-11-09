@@ -40,6 +40,7 @@ async function openPermissions(page: Page) {
 /** A font-family trigger's accessible name carries its current choice ("UI font
  * family: System"); the menu it opens is labelled by it. */
 function fontFamily(role: string) {
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   return new RegExp(`^${role} font family: `)
 }
 

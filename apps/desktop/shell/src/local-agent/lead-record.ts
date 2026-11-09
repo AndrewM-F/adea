@@ -266,6 +266,7 @@ export function progressOf(answers: readonly RelayLeadAnswer[], afterSequence: n
 }
 
 const cpId = (prefix: string, value: unknown): value is string =>
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   typeof value === 'string' && new RegExp(`^${prefix}_[0-9A-HJKMNP-TV-Z]{26}$`).test(value)
 const TOKEN = /^[a-z0-9][a-z0-9_.:-]{0,63}$/
 const TERMINAL = new Set(['completed', 'failed', 'cancelled'])

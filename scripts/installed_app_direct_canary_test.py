@@ -58,6 +58,7 @@ class DirectCanaryTests(unittest.TestCase):
             self.assertNotIn("HTTPS_PROXY", env)
             self.assertEqual(env["ADEA_INSTALLED_ACCEPTANCE_ROOT"], "owned")
             lease.native_bindings.assert_called_once_with()
+            # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions - test setup making a temp dir unsafe on purpose, restored after
             os.chmod(home, 0o755)
             with self.assertRaisesRegex(ValueError, "private owned"):
                 child_environment(home, home, lease, "a" * 64)

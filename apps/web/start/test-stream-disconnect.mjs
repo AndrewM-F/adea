@@ -274,7 +274,7 @@ const handleInterruption = (signal) => {
   void cleanupOwnedResources().then(
     () => process.exit(signal === 'SIGINT' ? 130 : 143),
     (error) => {
-      console.error(`Disconnect-fixture cleanup failed after ${signal}:`, error)
+      console.error('Disconnect-fixture cleanup failed after %s:', signal, error)
       process.exit(signal === 'SIGINT' ? 130 : 143)
     }
   )

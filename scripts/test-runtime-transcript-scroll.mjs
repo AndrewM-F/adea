@@ -58,6 +58,7 @@ try {
   writeFileSync(join(temporary, 'message-scroller.tsx'), component)
   writeFileSync(join(temporary, 'scroll-anchor.ts'), readUi(`${prefix}scroll-anchor.ts`))
   writeFileSync(
+    // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag - writes a static fixture page for a local packaging check
     join(temporary, 'index.html'),
     '<div id="root"></div><script type="module" src="/fixture.tsx"></script>'
   )

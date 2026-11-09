@@ -172,6 +172,7 @@ function parseIgnoreFile(content: string, where: string, state: WalkState): Igno
       .replace(/\?/g, '[^/]')
       .replace(/\uE000/g, '.*')
     rules.push({
+      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
       source: new RegExp(`^${escaped}$`),
       anchored,
       dirOnly,
@@ -645,6 +646,7 @@ function expandMemberPattern(
     }
     const last = rest.length === 0
     if (segment.includes('*') || segment.includes('?')) {
+      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
       const matcher = new RegExp(
         `^${segment
           .replace(/[.+^${}()|[\]\\]/g, '\\$&')

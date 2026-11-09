@@ -193,7 +193,9 @@ export function createChatAttachmentStore(input: {
   function unseal(value: Uint8Array, secret: Buffer, id: string, binding: string): unknown {
     try {
       const bytes = Buffer.from(value)
-      const decipher = createDecipheriv('aes-256-gcm', secret, bytes.subarray(0, 12))
+      const decipher = createDecipheriv('aes-256-gcm', secret, bytes.subarray(0, 12), {
+        authTagLength: 16,
+      })
       decipher.setAAD(aad(id, binding))
       decipher.setAuthTag(bytes.subarray(-16))
       return JSON.parse(

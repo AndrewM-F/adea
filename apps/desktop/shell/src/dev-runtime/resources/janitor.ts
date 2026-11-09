@@ -10,6 +10,7 @@
 // item — skipped or failed items never fail the whole run silently, and a
 // changed identity is never disposed.
 import { closeSync, lstatSync, openSync, readdirSync, readSync, renameSync, rmSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -262,8 +263,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
   const home = input.home ?? homedir()
   const fs = input.fs ?? nodeJanitorFs
   const now = input.now ?? Date.now
-  const randomId =
-    input.randomId ?? (() => Math.random().toString(16).slice(2) + Date.now().toString(16))
+  const randomId = input.randomId ?? (() => randomBytes(12).toString('hex'))
   const sectionRoots = janitorSectionRoots(home)
 
   let items = new Map<string, CachedItem>()

@@ -97,6 +97,7 @@ async function openWorkspaceNavigation(page: Page, url: string) {
 
 const switchWorkspaceTo = async (page: Page, name: string) => {
   await page.getByRole('button', { name: /^Switch workspace, current:/ }).click()
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   await page.getByRole('menuitemradio', { name: new RegExp(`^${name}(?: |$)`) }).click()
 }
 

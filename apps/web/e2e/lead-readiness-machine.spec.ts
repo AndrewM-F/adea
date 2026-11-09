@@ -63,6 +63,7 @@ const leadState = (page: Page) =>
   page.getByRole('region', { name: 'Workspace lead' }).getByTestId('lead-setup-state')
 
 const defaultTrigger = (page: Page, label: string) =>
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   page.getByRole('button', { name: new RegExp(`^${label}\\b`) })
 
 /**

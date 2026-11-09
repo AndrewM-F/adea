@@ -271,6 +271,7 @@ export function createHostDeviceEngine(runner: DeviceRunner): DeviceEngine {
         const udid = identity.startIdentity.slice('simctl:'.length)
         const result = await runner.run(['xcrun', 'simctl', 'list', 'devices'])
         const text = typeof result.stdout === 'string' ? result.stdout : ''
+        // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
         return new RegExp(
           `^\\s*${udid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+\\(Booted\\)`,
           'm'

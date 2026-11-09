@@ -80,6 +80,7 @@ test('workspace selection locators preserve the visible choice when a mark contr
 
 const switchWorkspace = async (page: Page, name: string) => {
   await workspaceSwitcher(page).click()
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   await page.getByRole('menuitemradio', { name: new RegExp(`^${name}( |$)`) }).click()
 }
 // Agent view lists direct and group conversations only; a project

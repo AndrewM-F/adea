@@ -125,7 +125,9 @@ export function createFollowUpStorage(input: {
     if (!row) return undefined
     const secret = key()
     try {
-      const decipher = createDecipheriv('aes-256-gcm', secret, Buffer.from(row.nonce, 'base64'))
+      const decipher = createDecipheriv('aes-256-gcm', secret, Buffer.from(row.nonce, 'base64'), {
+        authTagLength: 16,
+      })
       decipher.setAAD(aad(sessionId, row.generation))
       decipher.setAuthTag(Buffer.from(row.tag, 'base64'))
       const clear = Buffer.concat([

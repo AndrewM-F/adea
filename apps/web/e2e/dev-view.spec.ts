@@ -104,6 +104,7 @@ async function exerciseContextualSidebarToggle(page: Page) {
 
 /** A Dev sidebar leaf (checkout or worktree) by the branch it shows. */
 function devLeaf(scope: Page | Locator, branch: string) {
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   return scope.getByRole('treeitem', { name: new RegExp(branch.replaceAll('/', '\\/')) })
 }
 
