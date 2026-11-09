@@ -23,6 +23,8 @@ export function createAppCoreHost(options: {
       connectCore({
         transport: spawnCoreTransport({ binary: resolveCoreBinary(options.entryDir), env }),
         pinnedVersion: PINNED_CORE_VERSION,
+        // An in-place update leaves the previous bundle's core running; hand its terminals over.
+        replaceOlderCore: true,
       }),
   })
 }

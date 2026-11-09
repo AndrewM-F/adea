@@ -1,18 +1,26 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 // @ts-expect-error the staging script is plain ESM without declarations
 import { coreTarget, stageHerdrCore } from '../../../scripts/herdr-core.mjs'
-import { CoreError, connectCore } from './connection'
+import { CoreError, connectCore, isOlderCore, type CoreTransport } from './connection'
 import { createFrameDecoder, encodeFrame, FRAME_KIND } from './frames'
 import { createCoreHost, type CoreHost } from './host'
 import { applyEvent, mirrorFromSnapshot } from './mirror'
 import pin from './pin.json' with { type: 'json' }
 import { spawnCoreTransport } from './transport'
-import type { CoreTerminal } from './types'
+import { REQUIRED_METHODS, type CoreTerminal, type HelloResult } from './types'
 
 const text = new TextEncoder()
 const decode = new TextDecoder()
@@ -233,10 +241,134 @@ describe('windows archive staging', () => {
   })
 })
 
+function hello(version: string, generation = pin.generation): HelloResult {
+  return {
+    core: { id: 'core-1', name: 'here' },
+    features: ['framed', 'attach'],
+    framed: true,
+    generation,
+    methods: [...REQUIRED_METHODS],
+    version,
+  }
+}
+
+/** A core that answers `hello` with `reply` and records every later request by method. */
+function scriptedCore(reply: HelloResult): { transport: CoreTransport; methods: string[] } {
+  const methods: string[] = []
+  let onData: ((bytes: Uint8Array) => void) | undefined
+  const closers: (() => void)[] = []
+  let closed = false
+  let framed = false
+  const frames = createFrameDecoder()
+  const answer = (message: { id: number; method: string }) => {
+    methods.push(message.method)
+    const result = message.method === 'hello' ? reply : { stopped: true }
+    const body = text.encode(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }))
+    queueMicrotask(() => {
+      if (closed) return
+      if (!framed) {
+        framed = true
+        onData?.(new Uint8Array([...body, 0x0a]))
+      } else onData?.(encodeFrame(0, FRAME_KIND.data, body))
+    })
+  }
+  const transport: CoreTransport = {
+    write: (bytes) => {
+      if (!framed) answer(JSON.parse(decode.decode(bytes)))
+      else for (const frame of frames(bytes)) answer(JSON.parse(decode.decode(frame.payload)))
+    },
+    onData: (callback) => {
+      onData = callback
+    },
+    onClose: (callback) => {
+      closers.push(callback)
+    },
+    close: () => {
+      if (closed) return
+      closed = true
+      for (const callback of closers) callback()
+    },
+  }
+  return { transport, methods }
+}
+
+describe('a core left behind by an in-place update', () => {
+  test('only an older release than the pin counts as older', () => {
+    expect(isOlderCore(hello('0.1.15'), '0.1.16')).toBe(true)
+    expect(isOlderCore(hello('0.1.16'), '0.1.16')).toBe(false)
+    expect(isOlderCore(hello('0.2.0'), '0.1.16')).toBe(false)
+    expect(isOlderCore(hello('0.1.9'), '0.1.16')).toBe(true)
+    expect(isOlderCore(hello('9.9.9', pin.generation - 1), '0.1.16')).toBe(true)
+    expect(isOlderCore(hello('0.0.1', pin.generation + 1), '0.1.16')).toBe(false)
+  })
+
+  test('an older core is asked for a planned restart and the caller is told to dial again', async () => {
+    const core = scriptedCore(hello('0.1.15'))
+    const error = await connectCore({
+      transport: core.transport,
+      pinnedVersion: '0.1.16',
+      replaceOlderCore: true,
+    }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(CoreError)
+    expect((error as CoreError).kind).toBe('replaced')
+    // A planned restart keeps programs running; `server.stop` would end them.
+    expect(core.methods).toEqual(['hello', 'server.restart'])
+  })
+
+  test('a newer core is never restarted: it belongs to a newer Adea', async () => {
+    const core = scriptedCore(hello('0.1.17'))
+    const error = await connectCore({
+      transport: core.transport,
+      pinnedVersion: '0.1.16',
+      replaceOlderCore: true,
+    }).catch((e: unknown) => e)
+    expect((error as CoreError).kind).toBe('incompatible')
+    expect(core.methods).toEqual(['hello'])
+  })
+
+  test('without the option an older core is refused and left alone', async () => {
+    const core = scriptedCore(hello('0.1.15'))
+    const error = await connectCore({ transport: core.transport, pinnedVersion: '0.1.16' }).catch(
+      (e: unknown) => e
+    )
+    expect((error as CoreError).kind).toBe('incompatible')
+    expect(core.methods).toEqual(['hello'])
+  })
+
+  test('the host dials again after a replacement, and gives up on a core that will not go', async () => {
+    let opens = 0
+    const host = createCoreHost({
+      open: async () => {
+        opens += 1
+        throw new CoreError('replaced', 'Herdr Core 0.1.15 is running; Adea pins 0.1.16')
+      },
+      backoffMs: () => 1,
+    })
+    const error = await host.ready.catch((e: unknown) => e)
+    expect((error as CoreError).kind).toBe('incompatible')
+    expect(host.state()).toMatchObject({ status: 'unavailable', kind: 'incompatible' })
+    expect(opens).toBe(3)
+  })
+})
+
 // The remaining tests drive the real pinned core of this platform.
 let binary: string
 let scratch: string
 const hosts: CoreHost[] = []
+const updateRoots: string[] = []
+
+/** Herdr Core 0.1.15, the release before the pin, digests taken from releases.herdr.dev. */
+const PREVIOUS_CORE_PIN = {
+  ...pin,
+  version: '0.1.15',
+  targets: {
+    'linux-aarch64': 'e4939faa57cd1597eb2a07ea34b84cc8f861992c943a08f5e685b41d4d0bfa4f',
+    'linux-x86_64': 'efbb1382da3d5053cb20c60c166a62ec34e73d8299977fb1f5abed28ddec8d66',
+    'macos-aarch64': '47eba8367e0626a1efced8795fcb03d5434b2541c5a84d78c50cc02c8fb49fc8',
+    'macos-x86_64': '55acac7e0ba75c829028655cd7e7964d138b10a03946fd73628508a2821b1118',
+    'windows-x86_64': '8a1bc80030c93e76a0c77295c641d4f939aa56e36925ff7421d24c13e74a690e',
+  },
+}
 
 function isolatedEnv(root: string): Record<string, string> {
   const runtime = join(root, 'run')
@@ -272,15 +404,17 @@ beforeAll(async () => {
     directory: join(tmpdir(), `adea-herdr-core-test-${pin.version}-${coreTarget()}`),
   })
   scratch = mkdtempSync(join(tmpdir(), 'hc-'))
-  const { mkdirSync } = await import('node:fs')
   mkdirSync(join(scratch, 'run'), { mode: 0o700 })
 }, 120_000)
 
 afterAll(async () => {
   for (const host of hosts) host.close()
-  Bun.spawnSync([binary, 'server', 'stop'], {
-    env: { ...isolatedEnv(scratch), HC_SESSION: 'adea' },
-  })
+  for (const root of [scratch, ...updateRoots]) {
+    Bun.spawnSync([binary, 'server', 'stop'], {
+      env: { ...isolatedEnv(root), HC_SESSION: 'adea' },
+    })
+  }
+  for (const root of updateRoots) rmSync(root, { recursive: true, force: true })
   rmSync(scratch, { recursive: true, force: true })
 })
 
@@ -401,6 +535,53 @@ describe('real Herdr Core', () => {
     await connection.request('terminal.kill', { terminal: created.address })
     connection.close()
   })
+
+  test('after an in-place update the pinned core takes over the old core and its terminals', async () => {
+    // The release before the pin, as a previous bundle would have carried it.
+    const previous = await stageHerdrCore({
+      pin: PREVIOUS_CORE_PIN,
+      target: coreTarget(),
+      directory: mkdtempSync(join(tmpdir(), 'adea-herdr-core-previous-')),
+    })
+    const root = mkdtempSync(join(tmpdir(), 'hc-update-'))
+    mkdirSync(join(root, 'run'), { mode: 0o700 })
+    updateRoots.push(root)
+    const env = isolatedEnv(root)
+    const old = await connectCore({
+      transport: spawnCoreTransport({ binary: previous, env }),
+      pinnedVersion: PREVIOUS_CORE_PIN.version,
+    })
+    const shell = await old.request<CoreTerminal>('terminal.run', { argv: [], cwd: tmpdir() })
+    old.close()
+    // The update replaced the bundle: only the running processes still hold the old binary.
+    if (process.platform !== 'win32') rmSync(dirname(previous), { recursive: true, force: true })
+
+    const host = createCoreHost({
+      open: () =>
+        connectCore({
+          transport: spawnCoreTransport({ binary, env }),
+          pinnedVersion: pin.version,
+          replaceOlderCore: true,
+        }),
+      backoffMs: () => 100,
+    })
+    hosts.push(host)
+    await host.ready
+    expect(host.state()).toMatchObject({ status: 'ready', version: pin.version })
+    expect(host.terminals().get(shell.address)?.state).toBe('live')
+    // The adopted terminal still works: input reaches the program and its output comes back.
+    const output: string[] = []
+    const { stream } = await host
+      .connection()
+      .attach(
+        { terminal: shell.address, cols: 80, rows: 24 },
+        { onData: (bytes) => output.push(decode.decode(bytes)), onClose: () => undefined }
+      )
+    stream.write(text.encode('echo adopted-$((6*7))\n'))
+    await until(() => (output.join('').includes('adopted-42') ? true : undefined), 'adopted shell')
+    stream.detach()
+    await host.connection().request('terminal.kill', { terminal: shell.address })
+  }, 120_000)
 
   test('a core that is not the pinned version leaves the host permanently unavailable', async () => {
     const host = createCoreHost({ open: () => openSession(scratch, '0.0.1') })

@@ -42,6 +42,11 @@ export type CoreHostOptions = Readonly<{
 }>
 
 const PERMANENT_KINDS = new Set(['incompatible', 'binary_missing'])
+/**
+ * `replaced`: an older core was asked to restart so the pinned one takes over; dial again. A core
+ * that is still older after this many restarts is not going away, so it counts as incompatible.
+ */
+const MAX_REPLACEMENTS = 2
 
 const defaultBackoff = (attempt: number): number => Math.min(500 * 2 ** attempt, 8_000)
 
@@ -94,6 +99,7 @@ export function createCoreHost(options: CoreHostOptions): CoreHost {
 
   async function run(): Promise<void> {
     let attempt = 0
+    let replacements = 0
     for (;;) {
       if (closed) return
       try {
@@ -116,8 +122,12 @@ export function createCoreHost(options: CoreHostOptions): CoreHost {
         setState({ status: 'reconnecting', message: 'the Herdr Core connection closed' })
       } catch (error) {
         current = undefined
-        const kind = error instanceof CoreError ? error.kind : 'unavailable'
+        let kind = error instanceof CoreError ? error.kind : 'unavailable'
         const message = error instanceof Error ? error.message : String(error)
+        if (kind === 'replaced') {
+          replacements += 1
+          if (replacements > MAX_REPLACEMENTS) kind = 'incompatible'
+        }
         if (PERMANENT_KINDS.has(kind)) {
           setState({ status: 'unavailable', kind, message })
           rejectReady(new CoreError(kind, message))

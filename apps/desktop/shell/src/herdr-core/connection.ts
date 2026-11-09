@@ -97,6 +97,21 @@ type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => vo
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
+/**
+ * True when the running core is an older release than the pin: a lower protocol generation, or the
+ * same generation and a lower version. That is what an in-place app update leaves behind, since the
+ * core outlives the app and keeps running from the replaced bundle.
+ */
+export function isOlderCore(hello: HelloResult, pinnedVersion: string): boolean {
+  if (hello.generation !== CORE_PROTOCOL_GENERATION)
+    return hello.generation < CORE_PROTOCOL_GENERATION
+  try {
+    return Bun.semver.order(hello.version, pinnedVersion) < 0
+  } catch {
+    return false
+  }
+}
+
 function compatibilityError(hello: HelloResult, pinnedVersion: string): string | undefined {
   if (hello.generation !== CORE_PROTOCOL_GENERATION)
     return `Herdr Core speaks protocol generation ${hello.generation}; Adea needs ${CORE_PROTOCOL_GENERATION}`
@@ -114,6 +129,13 @@ export async function connectCore(options: {
   /** The version this Adea build pins; a different running core is refused. */
   pinnedVersion: string
   requestTimeoutMs?: number
+  /**
+   * When the running core is an older release than the pin, ask it for a planned restart
+   * (`server.restart`: screens are saved, programs keep running, the next core adopts them) and
+   * throw a `replaced` error so the caller dials again and starts the pinned core. A newer core is
+   * never replaced: it belongs to a newer Adea, and replacing it would downgrade that app.
+   */
+  replaceOlderCore?: boolean
 }): Promise<CoreConnection> {
   const { transport } = options
   const timeoutMs = options.requestTimeoutMs ?? 30_000
@@ -326,6 +348,13 @@ export async function connectCore(options: {
   }
   const incompatible = compatibilityError(hello, options.pinnedVersion)
   if (incompatible) {
+    if (options.replaceOlderCore && isOlderCore(hello, options.pinnedVersion)) {
+      // The old core may answer and then exit, or exit before answering; either way it is going.
+      await request('server.restart').catch(() => undefined)
+      const replaced = `${incompatible}; restarting it so ${options.pinnedVersion} takes over its terminals`
+      fail(new CoreError('replaced', replaced))
+      throw new CoreError('replaced', replaced)
+    }
     fail(new CoreError('incompatible', incompatible))
     throw new CoreError('incompatible', incompatible)
   }
