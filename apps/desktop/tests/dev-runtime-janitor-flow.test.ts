@@ -496,11 +496,14 @@ describe('janitor flow: a large home stays responsive', () => {
       mkdirSync(folder, { recursive: true })
       for (let inner = 0; inner < 250; inner += 1) writeFileSync(join(folder, `f${inner}`), 'x')
     }
-  })
+    // Writing and removing ~15,000 fixture files outruns the 5 s default hook
+    // timeout on a loaded CI runner. The responsiveness checks below are what
+    // this suite measures; the fixture setup and cleanup are not.
+  }, 60_000)
 
   afterAll(() => {
     if (big) rmSync(big, { recursive: true, force: true })
-  })
+  }, 60_000)
 
   function bigAuthority() {
     return createJanitorAuthority({

@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   finalize:
-    uses: adea-ai/app-framework/.github/workflows/desktop-release-finalize.yml@83020d26992ad1f15b17cbc9fa259734cd33a5f7 # v0.28.0
+    uses: adea-ai/app-framework/.github/workflows/desktop-release-finalize.yml@467eed71bb6f007ae6c25caae2e28534622a2b7d # v0.28.2
     permissions:
       contents: write
       actions: read
