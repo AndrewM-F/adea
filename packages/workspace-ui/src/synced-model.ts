@@ -3,7 +3,7 @@
 import type { SyncedItem, SyncedKind, SyncedSnapshot } from '@adea-ai/api-client/synced-library'
 import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
 
-import { formatSyncBytes, lastSyncedPhrase } from './device-sync-settings'
+import { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
 
 export const SYNCED_TABS: ReadonlyArray<Readonly<{ kind: SyncedKind; label: string }>> = [
   { kind: 'files', label: 'Files' },

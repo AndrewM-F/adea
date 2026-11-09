@@ -30,7 +30,7 @@ import {
   type JSX,
 } from 'solid-js'
 
-import { formatSyncBytes } from './device-sync-settings'
+import { formatSyncBytes } from './device-sync-format'
 import { SyncedUnavailableError } from './synced-bridge'
 import {
   SYNCED_TABS,
