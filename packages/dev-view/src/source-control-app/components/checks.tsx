@@ -11,8 +11,18 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
+import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
 import { RefreshCw } from 'lucide-solid'
-import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js'
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  type JSX,
+} from 'solid-js'
 
 import { createReadResource } from '../resource'
 import { errorText, type ScmClient } from '../client'
@@ -119,6 +129,15 @@ export function ChecksView(props: {
   const [selected, setSelected] = createSignal<string>()
   const [mode, setMode] = createSignal<'failures' | 'full'>('failures')
   const [rerunning, setRerunning] = createSignal(false)
+  const [copyStatus, setCopyStatus] = createSignal('')
+  let copyGeneration = 0
+  createEffect(
+    on([sha, selected, mode], () => {
+      copyGeneration++
+      setCopyStatus('')
+    })
+  )
+  onCleanup(() => copyGeneration++)
   createEffect(
     on(
       () => props.pr.headSha,
@@ -337,17 +356,29 @@ export function ChecksView(props: {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  disabled={!log()}
-                  onClick={() =>
-                    void navigator.clipboard?.writeText(
+                  disabled={!log() || shown().length === 0}
+                  onClick={() => {
+                    const generation = ++copyGeneration
+                    setCopyStatus('')
+                    void writeClipboardText(
                       shown()
                         .map((line) => line.text)
                         .join('\n')
+                    ).then(
+                      () => {
+                        if (generation === copyGeneration) setCopyStatus('Log copied.')
+                      },
+                      () => {
+                        if (generation === copyGeneration) setCopyStatus('Log could not be copied.')
+                      }
                     )
-                  }
+                  }}
                 >
                   Copy
                 </Button>
+                <span class="dev-scm-caption" role="status">
+                  {copyStatus()}
+                </span>
               </div>
               <div class="dev-scm-log__body" role="log" aria-label="Log lines">
                 <Show
