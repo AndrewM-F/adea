@@ -327,13 +327,14 @@ export function piHostLogWriter(
 const PI_HOST_MAX_LINE_BYTES = 8192
 
 /**
- * The host's spend alert: its committed spend plus the turn being admitted reached the alert line.
+ * The host's spend alert: what providers charged reached the alert line. `heldMicrounits` is set
+ * aside for turns still running or not yet settled; it counts toward the cap but is not spend.
  * Amounts are micro-USD integers, as the host logs them.
  */
 export type PiHostSpendAlert = Readonly<{
   at: string
-  committedMicrounits: number
-  requestedMicrounits: number
+  spentMicrounits: number
+  heldMicrounits: number
   capMicrounits: number
   alertMicrounits: number
 }>
@@ -357,20 +358,20 @@ export function parsePiHostSpendAlert(line: string): PiHostSpendAlert | null {
     const number = fields[key]
     return typeof number === 'number' && Number.isSafeInteger(number) && number >= 0 ? number : null
   }
-  const committedMicrounits = amount('committedMicrounits')
-  const requestedMicrounits = amount('requestedMicrounits')
+  const spentMicrounits = amount('spentMicrounits')
+  const heldMicrounits = amount('heldMicrounits')
   const capMicrounits = amount('capMicrounits')
   const alertMicrounits = amount('alertMicrounits')
   if (
-    committedMicrounits === null ||
-    requestedMicrounits === null ||
+    spentMicrounits === null ||
+    heldMicrounits === null ||
     capMicrounits === null ||
     alertMicrounits === null
   ) {
     return null
   }
   const at = typeof record['timestamp'] === 'string' ? record['timestamp'] : ''
-  return { at, committedMicrounits, requestedMicrounits, capMicrounits, alertMicrounits }
+  return { at, spentMicrounits, heldMicrounits, capMicrounits, alertMicrounits }
 }
 
 /** Drains a stdout stream, handing each bounded complete line on; always reads to the end. */

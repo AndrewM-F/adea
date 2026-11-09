@@ -1631,8 +1631,10 @@ describe('Pi host spend alert', () => {
     JSON.stringify({ timestamp: '2026-11-01T04:00:00.000Z', level: 'warn', event, metadata })
   const metadata = {
     workspaceId: 'w',
-    committedMicrounits: 9_500_000,
-    requestedMicrounits: 1_000_000,
+    committedMicrounits: 15_500_000,
+    spentMicrounits: 10_500_000,
+    heldMicrounits: 5_000_000,
+    requestedMicrounits: 5_000_000,
     capMicrounits: 25_000_000,
     alertMicrounits: 10_000_000,
   }
@@ -1640,15 +1642,17 @@ describe('Pi host spend alert', () => {
   test('reads only a well-formed alert line from the host', () => {
     expect(parsePiHostSpendAlert(line(metadata))).toEqual({
       at: '2026-11-01T04:00:00.000Z',
-      committedMicrounits: 9_500_000,
-      requestedMicrounits: 1_000_000,
+      spentMicrounits: 10_500_000,
+      heldMicrounits: 5_000_000,
       capMicrounits: 25_000_000,
       alertMicrounits: 10_000_000,
     })
     expect(parsePiHostSpendAlert(line(metadata, 'pi_host.ready'))).toBeNull()
     expect(parsePiHostSpendAlert(line({ ...metadata, capMicrounits: -1 }))).toBeNull()
     expect(parsePiHostSpendAlert(line({ ...metadata, capMicrounits: '25000000' }))).toBeNull()
-    expect(parsePiHostSpendAlert(line({ ...metadata, committedMicrounits: 1.5 }))).toBeNull()
+    expect(parsePiHostSpendAlert(line({ ...metadata, spentMicrounits: 1.5 }))).toBeNull()
+    // A host that reports only its committed total cannot say what was spent.
+    expect(parsePiHostSpendAlert(line({ ...metadata, heldMicrounits: undefined }))).toBeNull()
     expect(parsePiHostSpendAlert(line({ ...metadata, alertMicrounits: undefined }))).toBeNull()
     expect(parsePiHostSpendAlert('pi_host.spend.alert but not json')).toBeNull()
     expect(parsePiHostSpendAlert('{"event":"pi_host.spend.alert"}')).toBeNull()

@@ -68,14 +68,16 @@ export type RelayApprovalService = Readonly<{
 }>
 
 /**
- * The desktop's own Pi host reported its committed spend, with the turn it was admitting, reaching
- * the alert line. Amounts are whole micro-USD; the host enforces the cap, this only tells the person.
+ * The desktop's own Pi host reported that what providers charged on this machine reached the alert
+ * line. Amounts are whole micro-USD; the host enforces the cap, this only tells the person.
  */
 export type SpendAlertNotice = Readonly<{
   /** When the host wrote it; a newer one replaces an older. */
   at: string
-  committedMicrounits: number
-  requestedMicrounits: number
+  /** What providers charged. */
+  spentMicrounits: number
+  /** Set aside for turns still running or not yet settled; it counts toward the cap, not spend. */
+  heldMicrounits: number
   capMicrounits: number
   alertMicrounits: number
 }>

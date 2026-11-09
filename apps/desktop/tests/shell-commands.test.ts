@@ -124,8 +124,8 @@ describe('desktop shell command surface', () => {
       })
       const notice = {
         at: 't',
-        committedMicrounits: 1,
-        requestedMicrounits: 2,
+        spentMicrounits: 1,
+        heldMicrounits: 2,
         capMicrounits: 3,
         alertMicrounits: 4,
       }

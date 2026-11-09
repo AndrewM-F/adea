@@ -148,15 +148,18 @@ test('a browser waiting on the main machine says history opens once it approves,
 
 const spend = {
   at: '2026-11-01T04:00:00.000Z',
-  committedMicrounits: 9_500_000,
-  requestedMicrounits: 1_000_000,
+  spentMicrounits: 10_500_000,
+  heldMicrounits: 5_000_000,
   capMicrounits: 25_000_000,
   alertMicrounits: 10_000_000,
 }
 
-test('the spend alert names the amount spent, the turn reserve and the limit', () => {
+test('the spend alert names what was spent apart from what is only set aside, and the limit', () => {
   expect(spendAlertMessage(spend)).toBe(
-    'Pi has spent $9.50 on this machine, and this turn may use up to $1.00 more. Pi stops new turns at the $25.00 limit.'
+    'Pi has spent $10.50 on this machine. Another $5.00 is set aside for turns still running or not yet settled. New turns stop when spending and set-aside amounts reach the $25.00 limit.'
+  )
+  expect(spendAlertMessage({ ...spend, heldMicrounits: 0 })).toBe(
+    'Pi has spent $10.50 on this machine. New turns stop at the $25.00 limit.'
   )
 })
 

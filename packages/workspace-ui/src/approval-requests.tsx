@@ -154,7 +154,11 @@ const dollars = (microunits: number) =>
 
 /** What the person reads when this machine's spend reaches the alert line. */
 export function spendAlertMessage(notice: SpendAlertNotice): string {
-  return `Pi has spent ${dollars(notice.committedMicrounits)} on this machine, and this turn may use up to ${dollars(notice.requestedMicrounits)} more. Pi stops new turns at the ${dollars(notice.capMicrounits)} limit.`
+  const spent = `Pi has spent ${dollars(notice.spentMicrounits)} on this machine.`
+  const limit = dollars(notice.capMicrounits)
+  return notice.heldMicrounits > 0
+    ? `${spent} Another ${dollars(notice.heldMicrounits)} is set aside for turns still running or not yet settled. New turns stop when spending and set-aside amounts reach the ${limit} limit.`
+    : `${spent} New turns stop at the ${limit} limit.`
 }
 
 /** The spend alert above Threads: amount and limit, with a way to dismiss until the next report. */
