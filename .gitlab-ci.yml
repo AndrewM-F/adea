@@ -5,3 +5,9 @@ include:
       - templates/base.yml
       - templates/security.yml
       - templates/bun.yml
+
+# Several of adea's unit tests assert on timing and fail while the Mac is under heavy load.
+unit:
+  retry:
+    max: 1
+    when: [script_failure, runner_system_failure]

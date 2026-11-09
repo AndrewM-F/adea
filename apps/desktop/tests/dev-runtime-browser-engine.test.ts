@@ -307,7 +307,7 @@ describe('live Bun WebView/CDP browser engine', () => {
   test('refuses simultaneous reuse of one persistent profile and releases the lease on close', async () => {
     const views: FakeWebView[] = []
     const engine = createBunWebViewLaneEngine({
-      dataDir: '/tmp/adea-browser-engine-profile-lease-test',
+      dataDir: join(tmpdir(), 'adea-browser-engine-profile-lease-test'),
       webViewFactory: fakeFactory(views),
     })
     const first = lane()
