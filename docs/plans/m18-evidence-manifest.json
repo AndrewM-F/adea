@@ -23,7 +23,6 @@
       },
       "gaps": [
         "browse, reconnect and transcript open with zero model calls are not asserted as one journey",
-        "Home and blank-workspace provisioning with no outbound call: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
         "the placeholder-lead test \"structural lead remains setup-blocked without catalog or model calls\" was removed with the placeholder (octy-pin 636b21e7); the device lead pin now resolves without a catalog call, and a lead with no ready model is funding-blocked in workspace-lead-setup"
       ],
       "repoEvidence": [
@@ -68,6 +67,18 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-setup.test.execution.json",
           "sha256": "8c615dfa316e7c7fb78dd136b236562c21be9d7056ab692cdba497e512009e91"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__blank-workspace-isolation.test.execution.json",
+          "sha256": "7e71a3a2f0837c3b8bc5107786c8435ca205d71c01559d4dfd2b17b06240c8fa"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-setup-blocked-independence.test.execution.json",
+          "sha256": "dd690f95d0409e357d5691c66f466848b2a1dffa5721780996be2ce53e2c6135"
         }
       ],
       "candidateEvidence": [],
@@ -466,7 +477,6 @@
       },
       "gaps": [
         "quota and budget remedies (the device cap) are covered by the live run under A26, not here",
-        "saved message retained while setup is blocked: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
         "the placeholder-lead test \"structural lead remains setup-blocked without catalog or model calls\" was removed with the placeholder (octy-pin 636b21e7); the device lead pin now resolves without a catalog call, and a lead with no ready model is funding-blocked in workspace-lead-setup"
       ],
       "repoEvidence": [
@@ -547,6 +557,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
           "sha256": "fce52c099bb05c75b76b69d5533f5394cca16244d1dfb45fe96ae28f57b472b3"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-setup-blocked-independence.test.execution.json",
+          "sha256": "dd690f95d0409e357d5691c66f466848b2a1dffa5721780996be2ce53e2c6135"
         }
       ],
       "candidateEvidence": [],
@@ -1100,14 +1116,32 @@
     },
     {
       "id": "REQ-154",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
         "note": "Fence attribution and operator fences on lead turns are tested by DB-backed integration suites at current main."
       },
-      "gaps": [
-        "operator fence attribution: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
-        "stopping new admissions by backend or profile does not apply to the single device profile and is not tested"
+      "criteria": [
+        {
+          "text": "Operator fences on lead turns record their attribution with the fence, keep the first attribution and refuse rewrites; only an authorized operator can fence and an outsider learns nothing. Stopping new admissions per backend or profile is not applicable: the device pi-host is the only backend and profile (adea #1818; control-plane #1478, #1489).",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+              "name": "A31 REQ 154 fence attribution is written with the fence and the first attribution is kept"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+              "name": "A31 REQ 154 a plain member cannot fence and an outsider learns nothing"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+              "name": "A31 REQ 154 recorded fence attribution cannot be rewritten or cleared, and unrelated updates still pass"
+            }
+          ]
+        }
       ],
       "repoEvidence": [
         {
@@ -1127,6 +1161,12 @@
           "repository": "adea",
           "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
           "name": "A31 REQ 154 recorded fence attribution cannot be rewritten or cleared, and unrelated updates still pass"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
+          "sha256": "1c183b12351a1a4c3a537e1418d1fd0e59dcacb0f87590b21ededf7c3e6653d3"
         }
       ],
       "candidateEvidence": [],
@@ -1178,8 +1218,7 @@
         "note": "Comparator and capture are tested; the migration report itself must be produced against real before and after data from a deployed candidate."
       },
       "gaps": [
-        "comparator-level and capture-level only; no migration report over real before and after data",
-        "snapshot capture: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
+        "comparator-level and capture-level only; no migration report over real before and after data"
       ],
       "repoEvidence": [
         {
@@ -1211,6 +1250,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__migration-snapshot-comparator.test.execution.json",
           "sha256": "c5286faae09aff654a947a106eccc34d47a7169e57eb4efc1eee0f0bfb3c56ae"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__migration-snapshot-capture.test.execution.json",
+          "sha256": "35d7697a8e74ba51688babdd66466ec178080b497243d0da5f4fed0c156fda27"
         }
       ],
       "candidateEvidence": [],
@@ -1266,14 +1311,27 @@
     },
     {
       "id": "REQ-176",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
         "note": "Single-owner fencing of a lead attempt is tested by DB-backed integration suites; there is one engine (device pi-host), so rollback between engines no longer occurs."
       },
-      "gaps": [
-        "fenced owner per attempt: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
-        "rollback between two engines no longer applies after adea #1818 and control-plane #1478 and #1489"
+      "criteria": [
+        {
+          "text": "A lead attempt has one fenced owner: a fence blocks new dispatch, and uncertain dispatch reconciles by binding and is never redispatched. Rollback between engines is not applicable: one engine (device pi-host) remains after adea #1818 and control-plane #1478 and #1489.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+              "name": "A31 fencing a prepared admission blocks new dispatch and keeps the prepared record intact"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+              "name": "A31 uncertain dispatch keeps its evidence, reconciles by binding and is never redispatched"
+            }
+          ]
+        }
       ],
       "repoEvidence": [
         {
@@ -1287,6 +1345,12 @@
           "repository": "adea",
           "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
           "name": "A31 uncertain dispatch keeps its evidence, reconciles by binding and is never redispatched"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
+          "sha256": "1c183b12351a1a4c3a537e1418d1fd0e59dcacb0f87590b21ededf7c3e6653d3"
         }
       ],
       "candidateEvidence": [],
@@ -1312,13 +1376,42 @@
     },
     {
       "id": "A01",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
         "note": "Exactly one lead per workspace, with identities kept, is tested in unit and DB-backed suites."
       },
-      "gaps": [
-        "one lead under concurrent provisioning and identity survival: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
+      "criteria": [
+        {
+          "text": "Exactly one designated lead per workspace, provisioned once under concurrent retries, without replacing or altering existing Agents; custom Agent identity, pins, placement and attribution survive provisioning and edits; only the designated same-workspace lead uses lead admission and members can see it.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/workspace-leads.test.ts",
+              "name": "provisions exactly one lead under concurrent retries without replacing existing Agents"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/workspace-leads.test.ts",
+              "name": "leaves custom Agent identity, pins, placement, and attribution intact through lead provisioning and edits"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/workspace-ui/tests/unit/lead-conversation-model.test.ts",
+              "name": "only the designated same-workspace direct Agent uses explicit lead admission"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/workspace-ui/tests/unit/workspace-lead-presentation.test.ts",
+              "name": "a designated lead is visible to members, and topics keep their own participants"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/workspace-ui/tests/unit/workspace-lead-load.test.ts",
+              "name": "an admin with no lead provisions once on the device profile and lands on ready setup"
+            }
+          ]
+        }
       ],
       "repoEvidence": [
         {
@@ -1368,6 +1461,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-load.test.execution.json",
           "sha256": "760983ff5de4c52d280fa8d211383def8c11c7556f8657c39e84fb20ee9a70ae"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__workspace-leads.test.execution.json",
+          "sha256": "d020f9acd89a5b91778c3eb3d647913f1f438c5a34268990f0787bcb25c37555"
         }
       ],
       "candidateEvidence": [],
@@ -1380,13 +1479,37 @@
     },
     {
       "id": "A02",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
         "note": "Topic creation retry identity is unit-tested; DB-backed suites cover the original id on retry."
       },
-      "gaps": [
-        "retried creation returning the original id: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
+      "criteria": [
+        {
+          "text": "A retried topic creation or lead admission returns the original id and intent; topics keep their own retry identity and history, separate from the default lane.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/api-client/tests/unit/conversations.test.ts",
+              "name": "starts distinct topics with caller retry keys while default opening stays separate"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/data/tests/unit/conversations.test.ts",
+              "name": "creates a topic with its own retry identity and caches only its workspace"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/conversations.test.ts",
+              "name": "isolates topic histories and caller retries from the legacy default lane"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+              "name": "A02 a retried admission after the fence returns the original intent and topics with one Agent stay distinct"
+            }
+          ]
+        }
       ],
       "repoEvidence": [
         {
@@ -1424,6 +1547,18 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__conversations.test.execution.json",
           "sha256": "03f633deed6ea4071409db56b27d0ab7a1a31e1091eb2d2c59e20cff799367d1"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__conversations.test.execution.json",
+          "sha256": "14942f5f07beb4b0a17a0e2d805017aa0f45ea0bb2e8cbe9f5b929a0e79fcee1"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
+          "sha256": "1c183b12351a1a4c3a537e1418d1fd0e59dcacb0f87590b21ededf7c3e6653d3"
         }
       ],
       "candidateEvidence": [],
@@ -1583,13 +1718,27 @@
     },
     {
       "id": "A06",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
         "note": "Candidate listing never reports enlistment authority; DB-backed route suites deny enlistment without authority."
       },
-      "gaps": [
-        "enlistment refusal without authority: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
+      "criteria": [
+        {
+          "text": "Enlistment needs authority: candidate listing never reports enlistment authority or a grant identity, and an owner without authority over a foreign Agent can neither enlist it nor learn its source identity.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "apps/web/test/group-agent-candidates.test.ts",
+              "name": "never reports enlistment authority and never carries a grant identity"
+            },
+            {
+              "repository": "adea",
+              "path": "apps/web/test/integration/group-channel-routes.test.ts",
+              "name": "an unrelated host owner cannot enlist a foreign Agent or learn its source identity"
+            }
+          ]
+        }
       ],
       "repoEvidence": [
         {
@@ -1609,6 +1758,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__group-agent-candidates.test.execution.json",
           "sha256": "eb29efe2852b5a42eb966e52846e0644cba8e3c8c4422d3710c98e8ac1cf2968"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__group-channel-routes.test.execution.json",
+          "sha256": "7bcc3ce4ecb173ae7464d96f5a4dd91e4180690fe21bdd28c061a3ba6866acc9"
         }
       ],
       "candidateEvidence": [],
@@ -1621,13 +1776,32 @@
     },
     {
       "id": "A07",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
         "note": "Audience change erases caches and late publication is held, in unit and DB-backed suites."
       },
-      "gaps": [
-        "removed and re-added Agent late result held: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
+      "criteria": [
+        {
+          "text": "An audience change erases observers, selection and resident bodies before refetch; a late response or late publication after revocation is held, including for an Agent that was removed and re-added.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/data/tests/unit/events-audience.test.ts",
+              "name": "an audience change erases active observers, selection and resident bodies before denied refetch and late responses"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/data/tests/unit/mutations-audience.test.ts",
+              "name": "an accepted message response arriving after audience revocation cannot restore its body"
+            },
+            {
+              "repository": "adea",
+              "path": "apps/web/test/integration/group-turn-authority-journey.test.ts",
+              "name": "a removed and re-added Agent does not authorize the old work: the late result is held"
+            }
+          ]
+        }
       ],
       "repoEvidence": [
         {
@@ -1671,6 +1845,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__group-participation-policy.test.execution.json",
           "sha256": "5049c8850a85c3828d76d7f590c880b3c2acb9b9f1d5c82b5bb82ddb7c7f9974"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__group-turn-authority-journey.test.execution.json",
+          "sha256": "c77342b5bbae915e9952ab7331c6c9414fc931746522e475a24b848e79cdf40b"
         }
       ],
       "candidateEvidence": [],
@@ -1719,10 +1899,7 @@
         "state": "repo-evidence",
         "note": "Exact-version artifact grants are tested at policy level; DB-backed service and route suites exist at current main."
       },
-      "gaps": [
-        "artifact reference service and routes: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
-        "a group send path is not tested"
-      ],
+      "gaps": ["a group send path is not tested"],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -1759,6 +1936,18 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__artifact-reference-policy.test.execution.json",
           "sha256": "5e3ac486b23fa6b51b1486911edd7ac0d19c53c61c53af4edf04293a0525380e"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__artifact-reference-routes.test.execution.json",
+          "sha256": "69bd7ea1b8c7ce426fa4726a3e8b2c0aa164f366ad95ecd226a6c0e823136bf3"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__artifact-reference-service.test.execution.json",
+          "sha256": "5d1cce35a194bcd4e543fbdb6289e28d4d7e290f85724c7d1345e9b1f473981d"
         }
       ],
       "candidateEvidence": [],
@@ -1771,14 +1960,32 @@
     },
     {
       "id": "A10",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
         "note": "Protected Home and blank optional workspaces with no setup model charge are tested by DB-backed suites; the no-model-call lead is unit-tested."
       },
-      "gaps": [
-        "Home protection and blank workspace isolation: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
-        "the placeholder-lead test \"structural lead remains setup-blocked without catalog or model calls\" was removed with the placeholder (octy-pin 636b21e7); the device lead pin now resolves without a catalog call, and a lead with no ready model is funding-blocked in workspace-lead-setup"
+      "criteria": [
+        {
+          "text": "Home is protected (renameable, never archivable, identity kept) and an optional blank workspace inherits nothing from Home; the device lead pin resolves with no catalog or model call, so setup charges nothing.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "apps/web/test/integration/protected-home-lifecycle.test.ts",
+              "name": "the protected Home is renameable, never archivable, and keeps its identity"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/blank-workspace-isolation.test.ts",
+              "name": "an optional blank workspace inherits nothing from Home: no lead, agents, channels, or context"
+            },
+            {
+              "repository": "adea",
+              "path": "apps/web/test/agent-profile-availability.test.ts",
+              "name": "the built-in device lead pin is available at any revision without a catalog call"
+            }
+          ]
+        }
       ],
       "repoEvidence": [
         {
@@ -1804,6 +2011,18 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-availability.test.execution.json",
           "sha256": "fd148e6eb63f2fd6391d78b3ae17213aa7984f96de182ee5b1e4e521b262583f"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__protected-home-lifecycle.test.execution.json",
+          "sha256": "2356a58eeccfb49d5c2857e533aa25889e35b83900abcdf1fde4cb4efc63d599"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__blank-workspace-isolation.test.execution.json",
+          "sha256": "7e71a3a2f0837c3b8bc5107786c8435ca205d71c01559d4dfd2b17b06240c8fa"
         }
       ],
       "candidateEvidence": []
@@ -2107,8 +2326,7 @@
         "note": "Crash boundaries are now in the device pi-host (control-plane); a crash at admission, child send, outcome and publication needs a packaged candidate fault run."
       },
       "gaps": [
-        "crashes at child-send, outcome and publication boundaries are not tested against the device pi-host",
-        "one outcome per child under replay: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
+        "crashes at child-send, outcome and publication boundaries are not tested against the device pi-host"
       ],
       "repoEvidence": [
         {
@@ -2128,6 +2346,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
           "sha256": "9caeb4fd73f6c6ef221c31195a6c48c7928de8a0f10c17921431f48d2040e7ba"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-child-publications.test.execution.json",
+          "sha256": "6c0fc77e9049a67687e046b96645d3f25bbce24d9dc63c5e07f3647bf67901db"
         }
       ],
       "candidateEvidence": [],
@@ -2177,6 +2401,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
           "sha256": "220dc35eb9f425162fe24cbb6f61a627b6db23db81a632f34c8db8d1a98e7131"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-child-publications.test.execution.json",
+          "sha256": "6c0fc77e9049a67687e046b96645d3f25bbce24d9dc63c5e07f3647bf67901db"
         }
       ],
       "candidateEvidence": [],
@@ -2299,6 +2529,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
           "sha256": "9caeb4fd73f6c6ef221c31195a6c48c7928de8a0f10c17921431f48d2040e7ba"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
+          "sha256": "1c183b12351a1a4c3a537e1418d1fd0e59dcacb0f87590b21ededf7c3e6653d3"
         }
       ],
       "candidateEvidence": [],
@@ -2564,11 +2800,7 @@
         "state": "repo-evidence",
         "note": "Workspace purge retention and portable export audience are tested; export routes are DB-backed."
       },
-      "gaps": [
-        "offline executor delete with retained evidence is not tested",
-        "portable authorized export: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
-        "sealed-body residency through export and restore: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map (passed on 2026-10-31 per docs/evidence/m18-02-2-export-residency.md, not receipted here)"
-      ],
+      "gaps": ["offline executor delete with retained evidence is not tested"],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -2623,6 +2855,18 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__portable-export-content.test.execution.json",
           "sha256": "0a1897087f110005743e1e84e1a1f8b3ff9509fa578a5fb66abe3ea0a8cab59d"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__portable-export-authenticated-path.test.execution.json",
+          "sha256": "93551e1c4a3ec5892fc587f1d399eec77566beb04a123d540ddf2d54413d9afa"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__portable-export-sealed-residency.test.execution.json",
+          "sha256": "9d7afce5d00bd1179da6f93ea653093f62e3bd93cb8a9cdc7b2b8d7432d41ae7"
         }
       ],
       "candidateEvidence": [],
@@ -2715,10 +2959,7 @@
         "state": "repo-evidence",
         "note": "Archived lead history and migration comparisons are tested; the historical suites are DB-backed."
       },
-      "gaps": [
-        "archived history and denied users: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
-        "read-state and link preservation are not compared"
-      ],
+      "gaps": ["read-state and link preservation are not compared"],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -2743,6 +2984,18 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__migration-snapshot-comparator.test.execution.json",
           "sha256": "c5286faae09aff654a947a106eccc34d47a7169e57eb4efc1eee0f0bfb3c56ae"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-historical.test.execution.json",
+          "sha256": "c76e8f117b2f5d0ad320b4e164a5ea3a0f6fe1063e470505355b8463d1c47c7b"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
+          "sha256": "1c183b12351a1a4c3a537e1418d1fd0e59dcacb0f87590b21ededf7c3e6653d3"
         }
       ],
       "candidateEvidence": [],
@@ -2755,13 +3008,32 @@
     },
     {
       "id": "A31",
-      "coverage": "partial",
+      "coverage": "complete",
       "disposition": {
         "state": "repo-evidence",
         "note": "One fenced owner per attempt and no redispatch of uncertain work are tested by DB-backed suites."
       },
-      "gaps": [
-        "fencing and reconciliation: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
+      "criteria": [
+        {
+          "text": "One fenced owner per attempt: a fence blocks new dispatch and keeps the prepared record; uncertain dispatch, current or archived, reconciles by binding and observation and is never redispatched.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+              "name": "A31 fencing a prepared admission blocks new dispatch and keeps the prepared record intact"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+              "name": "A31 uncertain dispatch keeps its evidence, reconciles by binding and is never redispatched"
+            },
+            {
+              "repository": "adea",
+              "path": "packages/db/tests/integration/lead-turn-historical.test.ts",
+              "name": "A31 a current participant reconciles an archived uncertain dispatch by binding and observation, and never by redispatch"
+            }
+          ]
+        }
       ],
       "repoEvidence": [
         {
@@ -2781,6 +3053,18 @@
           "repository": "adea",
           "path": "packages/db/tests/integration/lead-turn-historical.test.ts",
           "name": "A31 a current participant reconciles an archived uncertain dispatch by binding and observation, and never by redispatch"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-historical.test.execution.json",
+          "sha256": "c76e8f117b2f5d0ad320b4e164a5ea3a0f6fe1063e470505355b8463d1c47c7b"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
+          "sha256": "1c183b12351a1a4c3a537e1418d1fd0e59dcacb0f87590b21ededf7c3e6653d3"
         }
       ],
       "candidateEvidence": [],
@@ -2798,10 +3082,7 @@
         "state": "needs-packaged-candidate",
         "note": "The removals landed (adea #1818; control-plane #1478, #1489, #1504); \"all supported workflows pass\" needs a packaged candidate run of the remaining workflows."
       },
-      "gaps": [
-        "no workflow suite has run against a packaged candidate after the removals",
-        "historical lead turns stay readable: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
-      ],
+      "gaps": ["no workflow suite has run against a packaged candidate after the removals"],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -2814,6 +3095,18 @@
           "repository": "adea",
           "path": "packages/db/tests/integration/lead-turns-recent.test.ts",
           "name": "a member reads the newest turns first, bounded by the limit; an outsider reads none"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-historical.test.execution.json",
+          "sha256": "c76e8f117b2f5d0ad320b4e164a5ea3a0f6fe1063e470505355b8463d1c47c7b"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turns-recent.test.execution.json",
+          "sha256": "8a057fa5311bd88c84db5629291bb961cba7167c8a6617e46d3db5b7ebc2967e"
         }
       ],
       "candidateEvidence": []
@@ -2848,7 +3141,6 @@
       },
       "gaps": [
         "no native child signed-in fixture exists",
-        "direct session while the lead is blocked: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
         "the placeholder-lead test \"structural lead remains setup-blocked without catalog or model calls\" was removed with the placeholder (octy-pin 636b21e7); the device lead pin now resolves without a catalog call, and a lead with no ready model is funding-blocked in workspace-lead-setup"
       ],
       "repoEvidence": [
@@ -2929,6 +3221,12 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
           "sha256": "220dc35eb9f425162fe24cbb6f61a627b6db23db81a632f34c8db8d1a98e7131"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-setup-blocked-independence.test.execution.json",
+          "sha256": "dd690f95d0409e357d5691c66f466848b2a1dffa5721780996be2ce53e2c6135"
         }
       ],
       "candidateEvidence": [],
@@ -2997,7 +3295,6 @@
       },
       "gaps": [
         "reading history from a second device after relay approval is not tested in a running build",
-        "pre-fence projection unchanged: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
         "in-app approval of a member session (relay approvals) is queued in a separate bundle (relay-approvals__project-thread-x2h213__bb5c5b1b, apps/desktop/tests/pi-device-relay-approval-queue.test.ts) stacked on the encryption PR #1859; it is not at this pin and only the live run step relay-approval proves it in the app"
       ],
       "repoEvidence": [
@@ -3048,6 +3345,18 @@
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__machine-lead-turns.test.execution.json",
           "sha256": "b066c263ca52850b0900bb455b908e0c59cf249c06beb36aad8ceed82824bf00"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__lead-turn-rollback.test.execution.json",
+          "sha256": "1c183b12351a1a4c3a537e1418d1fd0e59dcacb0f87590b21ededf7c3e6653d3"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__portable-export-sealed-residency.test.execution.json",
+          "sha256": "9d7afce5d00bd1179da6f93ea653093f62e3bd93cb8a9cdc7b2b8d7432d41ae7"
         }
       ],
       "candidateEvidence": [],

@@ -26,11 +26,12 @@ command. `packages/data` files, `packages/workspace-ui/tests/unit/lead-turn-even
 with the package's own test flags. Workspace packages were built first so tests resolve their
 exports.
 
-`REQ-012` is `repo-verified`; the other 63 ids are `partial` and list their gaps. Nothing is
-certified: `certification: incomplete (0 of 64 candidate-compatible)`.
+Nine ids are `repo-verified`: `REQ-012`, `REQ-154`, `REQ-176`, `A01`, `A02`, `A06`, `A07`, `A10`
+and `A31`. The other 55 ids are `partial` and list their gaps. Nothing is certified:
+`certification: incomplete (0 of 64 candidate-compatible)`.
 
 DB-backed integration suites (for example `lead-turn-rollback`, `lead-turn-historical` and the
-artifact-reference service and routes) are cited as source text only. Their receipts need a
+artifact-reference service and routes) have receipts since 2026-11-09. Regenerating them needs a
 disposable database from `compose.yml` and `infra/postgres/init` under its own compose project,
 with `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and `DATABASE_MIGRATION_URL` pointing at its
 application and migration roles, and `database-health` and `db:verify` passing first. The shared
