@@ -57,6 +57,26 @@ What closes the remaining ids is unchanged: the in-app live run (`lead-turn`, `c
 `child-cancel`, `cap-and-alert`, `relay-approval`) for the 13 `needs-live-run` ids, and a packaged
 candidate for the 16 `needs-packaged-candidate` ids.
 
+## DB-backed receipts, 2026-11-09
+
+The 16 DB-backed integration files the manifest cited as source text now have receipts, run at
+the same pin (`2aa27379…`) on a disposable PostgreSQL 16.15 instance initialised with
+`infra/postgres/init/001-roles.sql` and migrated with `bun run --cwd packages/db db:verify` (77
+migrations). `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and `AUTH_DATABASE_URL` used the application
+role, `DATABASE_MIGRATION_URL` the migration role and `MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL` the
+administrator. Each envelope records its exact command; all 16 passed (154 tests).
+
+Eight ids whose only remaining gap was that missing receipt, or a gap that no longer applies with a
+single device engine, are now `complete` with human-authored criteria: `A01`, `A02`, `A06`, `A07`,
+`A10`, `A31`, `REQ-154` and `REQ-176`. The DB-receipt gap was dropped from the other entries that
+cited those files; their remaining gaps are unchanged.
+
+```text
+{"pending":55,"invalid":0,"repo-verified":9,"candidate-compatible":0}
+dispositions: {"repo-evidence":32,"needs-live-run":13,"needs-packaged-candidate":16,"superseded":3,"unassigned":0}
+certification: incomplete (0 of 64 candidate-compatible)
+```
+
 ## Refresh, later on 2026-10-31
 
 Re-pinned from `ec8b8dcc…` to `173b007b…` and every receipt regenerated there (57 files, all
