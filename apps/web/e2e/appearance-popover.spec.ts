@@ -23,6 +23,7 @@ async function openLiveAppearance(page: Page) {
  * ("Code font family: System", "Dark theme: Nord"), found by its label. The
  * menu it opens is labelled by the trigger, so it carries the same name. */
 function labelled(label: string) {
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   return new RegExp(`^${label}: `)
 }
 

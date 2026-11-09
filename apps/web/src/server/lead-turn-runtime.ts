@@ -233,6 +233,7 @@ const isState = (value: unknown): value is LeadTurnRuntimeState =>
 const record = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 const cpId = (prefix: string, value: unknown) =>
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   typeof value === 'string' && new RegExp(`^${prefix}_[0-9A-HJKMNP-TV-Z]{26}$`).test(value)
 function binding(value: unknown, intentId: string, prior?: LeadRuntimeStored): LeadRuntimeBinding {
   if (

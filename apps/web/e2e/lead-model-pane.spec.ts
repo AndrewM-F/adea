@@ -103,6 +103,7 @@ const callsOf = (page: Page, op: string) =>
 
 /** The select trigger of one default-model row; its accessible name starts with the row label. */
 const defaultTrigger = (page: Page, label: string) =>
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   page.getByRole('button', { name: new RegExp(`^${label}\\b`) })
 
 const ROLE_LABELS = ['Workspace Lead', 'Workspace Threads', 'Direct Sessions'] as const

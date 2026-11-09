@@ -28,6 +28,7 @@ function editor(panel: ReturnType<Page['getByRole']>) {
  * ("Dark theme: Nord"), so it is found by the row label and its text is
  * asserted separately. */
 function themeRow(panel: ReturnType<Page['getByRole']>, label: string) {
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   return editor(panel).getByRole('button', { name: new RegExp(`^${label}: `) })
 }
 

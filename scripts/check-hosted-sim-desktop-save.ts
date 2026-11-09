@@ -186,6 +186,7 @@ await context.addInitScript(() => {
     )
   const delayed = new WeakSet<object>()
   if (window.parent === window)
+    // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation - test harness page or a handler that passes origin to the allowlist check
     window.addEventListener(
       'message',
       (event) => {
@@ -212,6 +213,7 @@ await context.addInitScript(() => {
       },
       { capture: true }
     )
+  // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation - test harness page or a handler that passes origin to the allowlist check
   window.addEventListener('message', (event) => {
     if (event.data?.type === 'host.launch') {
       const win = window as unknown as { testLaunches?: unknown[] }
@@ -269,6 +271,7 @@ await context.addInitScript(() => {
   let activeSurface: string | undefined
   ;(window as unknown as { simLifecycleTrace: string[] }).simLifecycleTrace = trace
   window.addEventListener('pagehide', () => trace.push('pagehide'))
+  // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation - test harness page or a handler that passes origin to the allowlist check
   window.addEventListener('message', (event) => {
     if (event.data?.type === 'host.launch') {
       parentOrigin = event.origin

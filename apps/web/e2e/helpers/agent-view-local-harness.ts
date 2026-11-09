@@ -61,6 +61,7 @@ export async function openAgentViewLocal(
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize(viewport)
   await page.exposeFunction('agentViewLocalBridge', async (command: string, args: unknown) => {
+    // nosemgrep: typescript.react.security.react-insecure-request.react-insecure-request - e2e harness calling its own loopback sidecar
     const response = await fetch(`http://127.0.0.1:${SIDECAR_PORT}/command`, {
       method: 'POST',
       body: JSON.stringify({ command, args }),

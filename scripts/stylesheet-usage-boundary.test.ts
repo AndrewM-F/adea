@@ -52,6 +52,7 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\
 // A class name counts as referenced only as a whole token, so
 // `dev-browser-mini` is not kept alive by `dev-browser-mini__viewport`.
 function referencesClass(text: string, name: string): boolean {
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   return new RegExp(`(^|[^a-z0-9_-])${escapeRegExp(name)}($|[^a-z0-9_-])`).test(text)
 }
 

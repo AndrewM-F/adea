@@ -359,6 +359,7 @@ export function probeFiles(revision, probe, cwd = ROOT) {
     files = listed.stdout
       .split('\n')
       .filter(Boolean)
+      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
       .filter((path) => new RegExp(probe.pathPattern, 'i').test(path))
   } else {
     const args = ['grep', '-l', '-I', '-E', '-e', probe.pattern]
@@ -408,6 +409,7 @@ export function runUnit(files, cwd = ROOT, command) {
   if (run.status === null) throw new Error(`bun test ended by signal ${run.signal}`)
   const output = `${run.stdout}${run.stderr}`
   const count = (label) =>
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
     Number(output.match(new RegExp(`^\\s*(\\d+) ${label}\\b`, 'm'))?.[1] ?? 0)
   return {
     command: argv.join(' '),

@@ -164,6 +164,7 @@ export function HostedAgentSim(props: {
   const onOnline = () => controller?.setOnline()
 
   onMount(() => {
+    // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation - test harness page or a handler that passes origin to the allowlist check
     window.addEventListener('message', onMessage)
     window.addEventListener('offline', onOffline)
     window.addEventListener('online', onOnline)

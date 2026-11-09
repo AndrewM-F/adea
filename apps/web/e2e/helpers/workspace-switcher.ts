@@ -11,5 +11,6 @@ export function workspaceSwitcher(page: Page, current?: string): Locator {
 /** The shared label includes the complete choice and may also name a textual mark. */
 export function workspaceSwitcherName(current: string): RegExp {
   const escaped = current.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   return new RegExp(`^Switch workspace, current: (?:.* )?${escaped}$`)
 }

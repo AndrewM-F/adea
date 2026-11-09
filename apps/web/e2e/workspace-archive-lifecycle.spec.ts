@@ -45,6 +45,7 @@ function workspaceIds(result: ApiResult): string[] {
 /** Opens a workspace the way a person does: from the top bar's switcher, then its General settings. */
 async function openWorkspaceSettings(page: Page, name: string) {
   await page.getByRole('button', { name: /^Switch workspace, current:/ }).click()
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   await page.getByRole('menuitemradio', { name: new RegExp(`^${name}(?: |$)`) }).click()
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible({ timeout: 60_000 })
   await page.evaluate(() => {

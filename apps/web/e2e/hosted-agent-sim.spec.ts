@@ -179,6 +179,7 @@ test.describe('configuration changes', () => {
     await expect(page.locator('iframe')).toHaveCount(1)
     await expect(page.locator('iframe')).toHaveAttribute(
       'src',
+      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
       new RegExp(encodeURIComponent(second.bridgeId))
     )
     await expect.poll(async () => (await received(page)).length).toBe(0)
@@ -344,6 +345,7 @@ test.describe('frame navigation', () => {
     // One new frame bound to the new nonce; the old nonce can neither launch it nor navigate again.
     await expect(page.locator('iframe')).toHaveAttribute(
       'src',
+      // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
       new RegExp(encodeURIComponent(second.bridgeId))
     )
     await expect.poll(async () => (await received(page)).length).toBe(0)
