@@ -221,9 +221,10 @@ export default defineConfig(({ command }) => ({
           '@adea-ai/runtime-gateway-protocol/device-relay',
           '@adea-ai/runtime-gateway-protocol/device-sync',
           '@tanstack/solid-query',
-          '@xterm/addon-fit',
-          '@xterm/addon-web-links',
-          '@xterm/xterm',
+          // Resolve terminal dependencies from their owning workspace, not the web app.
+          '@adea-ai/dev-view > @xterm/addon-fit',
+          '@adea-ai/dev-view > @xterm/addon-web-links',
+          '@adea-ai/dev-view > @xterm/xterm',
           'solid-js',
           'solid-js/store',
           'solid-js/web',
