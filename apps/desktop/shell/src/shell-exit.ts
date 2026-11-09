@@ -4,7 +4,7 @@
 // run a SIGTERM to the shell left Cortana serving on its port, unsignalled.
 import { dirname, join } from 'node:path'
 
-export const SHELL_EXIT_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
+const SHELL_EXIT_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
 
 /** The packaged app's native launcher, beside the bundled Bun binary in Contents/MacOS. */
 export function appLauncherPath(execPath: string): string {
@@ -12,7 +12,7 @@ export function appLauncherPath(execPath: string): string {
 }
 
 /** The executable path of `pid` as `ps` reports it, or undefined. */
-export function processCommand(pid: number): string | undefined {
+function processCommand(pid: number): string | undefined {
   try {
     const result = Bun.spawnSync(['ps', '-o', 'comm=', '-p', String(pid)], {
       stdout: 'pipe',
