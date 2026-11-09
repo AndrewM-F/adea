@@ -7,3 +7,6 @@ assertLocalTestTargets()
 import { ensureZstd } from './zstd-shim'
 
 ensureZstd()
+
+// On CI, raise bun's per-test timeout (see ci-test-timeout.ts).
+import './ci-test-timeout'

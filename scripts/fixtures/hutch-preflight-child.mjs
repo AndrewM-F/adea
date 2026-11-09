@@ -37,12 +37,14 @@ if (mode === 'resolve-failure') {
     ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"],
     { stdio: 'ignore' }
   )
-  if (readyPath) writeFileSync(readyPath, String(stubbornChild.pid))
+  // Handlers first: the test signals as soon as the ready file exists, and a SIGTERM that lands
+  // before the handler is installed ends the process without the message the test waits for.
   process.on('SIGTERM', () => {
     process.stderr.write('fixture received termination\n')
     process.exit(0)
   })
   process.on('SIGINT', () => process.exit(0))
+  if (readyPath) writeFileSync(readyPath, String(stubbornChild.pid))
   setInterval(() => {}, 1000)
 } else {
   process.stderr.write(`unknown fixture mode: ${mode}\n`)
