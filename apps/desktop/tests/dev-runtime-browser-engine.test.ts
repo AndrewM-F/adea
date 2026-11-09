@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { describe, expect, test } from 'bun:test'
 
 import {
@@ -188,7 +190,7 @@ describe('live Bun WebView/CDP browser engine', () => {
   test('admits the initial document at Fetch.requestPaused and exposes targets, screenshot, and inspection', async () => {
     const views: FakeWebView[] = []
     const engine = createBunWebViewLaneEngine({
-      dataDir: '/tmp/adea-browser-engine-test',
+      dataDir: join(tmpdir(), 'adea-browser-engine-test'),
       webViewFactory: fakeFactory(views),
     })
     const browserLane = lane()
@@ -305,7 +307,7 @@ describe('live Bun WebView/CDP browser engine', () => {
   test('refuses simultaneous reuse of one persistent profile and releases the lease on close', async () => {
     const views: FakeWebView[] = []
     const engine = createBunWebViewLaneEngine({
-      dataDir: '/tmp/adea-browser-engine-profile-lease-test',
+      dataDir: join(tmpdir(), 'adea-browser-engine-profile-lease-test'),
       webViewFactory: fakeFactory(views),
     })
     const first = lane()
