@@ -19,6 +19,7 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import { ContextualSidebar } from '@adea-ai/ui/components/layout/contextual-sidebar'
+import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import {
   createViewAdapter,
@@ -456,17 +457,27 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
   const adapter: ViewAdapter = { ...baseAdapter, projectMenu, leafMenu }
 
+  let copyGeneration = 0
   const fail = (text: string) => {
+    copyGeneration++
     setActionError(text)
     props.announce(text)
   }
 
+  onCleanup(() => {
+    copyGeneration++
+  })
   const copyText = (text: string, label: string) => {
+    const generation = ++copyGeneration
     setActionError(undefined)
-    void navigator.clipboard
-      .writeText(text)
-      .then(() => props.announce(`${label} copied.`))
-      .catch(() => fail(`${label} could not be copied.`))
+    void writeClipboardText(text).then(
+      () => {
+        if (generation === copyGeneration) props.announce(`${label} copied.`)
+      },
+      () => {
+        if (generation === copyGeneration) fail(`${label} could not be copied.`)
+      }
+    )
   }
 
   const leafLabel = (leaf: NavLeaf, project: NavProject) => adapter.leafLabel(leaf, project).text

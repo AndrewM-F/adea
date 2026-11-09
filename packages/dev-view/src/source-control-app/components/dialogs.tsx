@@ -20,8 +20,9 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
+import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
 import { ArrowLeft, Copy } from 'lucide-solid'
-import { For, Show, createEffect, createSignal, on, type JSX } from 'solid-js'
+import { For, Show, createEffect, createSignal, on, onCleanup, type JSX } from 'solid-js'
 
 import { createReadResource } from '../resource'
 import { errorText, type ScmClient } from '../client'
@@ -382,14 +383,32 @@ function ProviderAccountRow(props: {
   onCheck(): void
 }): JSX.Element {
   const [copied, setCopied] = createSignal(false)
+  const [copyError, setCopyError] = createSignal('')
+  let copyGeneration = 0
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => {
+    copyGeneration++
+    clearTimeout(copiedTimer)
+  })
   const name = () => providerLabel[props.row.provider]
   const connected = (): GitHubAccount | undefined =>
     props.settled?.status === 'connected' ? props.settled.account : undefined
   const copy = () => {
-    void navigator.clipboard?.writeText(props.row.login).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    })
+    const generation = ++copyGeneration
+    clearTimeout(copiedTimer)
+    setCopied(false)
+    setCopyError('')
+    void writeClipboardText(props.row.login).then(
+      () => {
+        if (generation !== copyGeneration) return
+        setCopied(true)
+        copiedTimer = setTimeout(() => setCopied(false), 2000)
+      },
+      () => {
+        if (generation !== copyGeneration) return
+        setCopyError('Command could not be copied.')
+      }
+    )
   }
   return (
     <>
@@ -458,6 +477,9 @@ function ProviderAccountRow(props: {
           >
             <Copy aria-hidden="true" />
           </ActionButton>
+          <span class="dev-scm-caption" role="status">
+            {copyError()}
+          </span>
         </div>
       </Show>
     </>
