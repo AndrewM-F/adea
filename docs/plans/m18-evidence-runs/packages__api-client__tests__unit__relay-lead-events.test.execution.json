@@ -1,8 +1,8 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "92b4f890ae423055bd64305e9aadbec4969b37cc",
-  "executedAtHead": "92b4f890ae423055bd64305e9aadbec4969b37cc",
+  "sourceSha": "2aa27379d0d3d93219f68f8226e923b3e19a24a0",
+  "executedAtHead": "2aa27379d0d3d93219f68f8226e923b3e19a24a0",
   "file": "packages/api-client/tests/unit/relay-lead-events.test.ts",
   "command": "bun test packages/api-client/tests/unit/relay-lead-events.test.ts --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
@@ -12,5 +12,5 @@
     "fail": 0
   },
   "ids": ["A15", "A39"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"4\" assertions=\"42\" failures=\"0\" skipped=\"0\" time=\"0.110135457\">\n  <testsuite name=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" file=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" tests=\"4\" assertions=\"42\" failures=\"0\" skipped=\"0\" time=\"0.099935469\" hostname=\"vm\">\n    <testcase name=\"a sealed events page opens here and decodes into runtime events, in seq order\" classname=\"\" time=\"0.015788\" file=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" line=\"85\" assertions=\"7\" />\n    <testcase name=\"a wrong contract version is refused\" classname=\"\" time=\"0.001756\" file=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" line=\"135\" assertions=\"12\" />\n    <testcase name=\"a malformed page is refused whole, never kept in part\" classname=\"\" time=\"0.016849\" file=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" line=\"155\" assertions=\"17\" />\n    <testcase name=\"a request outside the contract never leaves the session, nor does one without a key\" classname=\"\" time=\"0.000374\" file=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" line=\"228\" assertions=\"6\" />\n  </testsuite>\n</testsuites>\n"
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"4\" assertions=\"42\" failures=\"0\" skipped=\"0\" time=\"0.080912318\">\n  <testsuite name=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" file=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" tests=\"4\" assertions=\"42\" failures=\"0\" skipped=\"0\" time=\"0.073512331\" hostname=\"vm\">\n    <testcase name=\"a sealed events page opens here and decodes into runtime events, in seq order\" classname=\"\" time=\"0.010732\" file=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" line=\"85\" assertions=\"7\" />\n    <testcase name=\"a wrong contract version is refused\" classname=\"\" time=\"0.000877\" file=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" line=\"135\" assertions=\"12\" />\n    <testcase name=\"a malformed page is refused whole, never kept in part\" classname=\"\" time=\"0.015591\" file=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" line=\"155\" assertions=\"17\" />\n    <testcase name=\"a request outside the contract never leaves the session, nor does one without a key\" classname=\"\" time=\"0.00033\" file=\"packages/api-client/tests/unit/relay-lead-events.test.ts\" line=\"228\" assertions=\"6\" />\n  </testsuite>\n</testsuites>\n"
 }

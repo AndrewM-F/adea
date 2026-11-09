@@ -32,6 +32,31 @@ This is a readiness map. It certifies nothing and closes no issue: #1225 and #11
 | Browsers and phones called hosted routes.                   | An end-to-end encrypted device relay carries sealed envelopes; the primary device approves each session.                                                                                                                                                               |
 | Chat view.                                                  | Agent view.                                                                                                                                                                                                                                                            |
 
+## Re-pin on GitLab main, 2026-11-09
+
+Re-pinned to `2aa27379d0d3d93219f68f8226e923b3e19a24a0`, GitLab `main` after the move to GitLab
+(issue [adea-ai/ade/adea#11](https://gitlab.com/adea-ai/ade/adea/-/work_items/11), formerly
+#1225). All 57 receipts were regenerated there and all passed; no test reference changed.
+
+The GitLab history rewrite gave the repository a new root commit, `707e40a7…` (it was
+`663f2bd9…`, with the same subject). The manifest's identity root and the two validator tests that
+named pre-rewrite commits now use the rewritten ones (`707e40a7…`, and `3e3ad172…` for the old
+release commit `34e173df…`). Before this change the validator refused a GitLab checkout with
+"root 663f2bd9… absent", and `scripts/evidence-manifest.test.ts` failed one test on that checkout.
+
+`node scripts/evidence-manifest.mjs --local-only` at the new pin:
+
+```text
+{"pending":63,"invalid":0,"repo-verified":1,"candidate-compatible":0}
+dispositions: {"repo-evidence":32,"needs-live-run":13,"needs-packaged-candidate":16,"superseded":3,"unassigned":0}
+certification: incomplete (0 of 64 candidate-compatible)
+```
+
+Counts match the 2026-10-31 refresh, so the code that landed since then left this evidence intact.
+What closes the remaining ids is unchanged: the in-app live run (`lead-turn`, `child-session`,
+`child-cancel`, `cap-and-alert`, `relay-approval`) for the 13 `needs-live-run` ids, and a packaged
+candidate for the 16 `needs-packaged-candidate` ids.
+
 ## Refresh, later on 2026-10-31
 
 Re-pinned from `ec8b8dcc…` to `173b007b…` and every receipt regenerated there (57 files, all

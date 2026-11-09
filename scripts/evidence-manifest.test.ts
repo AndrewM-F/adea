@@ -1017,14 +1017,14 @@ describePinned('committed manifest at its pinned commit (authorized read)', () =
           { remoteBase, timeoutMs: 5_000 }
         )
       ).toThrow(`cannot read ${unknownRevision} from ${name}`)
-      expect(rootCommit).toBe('663f2bd9133cd8bd3b4576224eb1caabf96cc34b')
+      expect(rootCommit).toBe('707e40a70ce84bb13319747075db30a5ede56367')
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }
   }, 30_000)
 
   test('evidence pinned to another revision is refused by its own envelopes', () => {
-    const older = '34e173df7bf4654d53e2b4daed5ff41239cafd8b'
+    const older = '3e3ad172cd7fd9ed4e9b918a0d0131f2dc7e6833'
     const mutated = {
       ...committed,
       repositories: { adea: { ...committed.repositories.adea, sourceSha: older } },

@@ -1,8 +1,8 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "92b4f890ae423055bd64305e9aadbec4969b37cc",
-  "executedAtHead": "92b4f890ae423055bd64305e9aadbec4969b37cc",
+  "sourceSha": "2aa27379d0d3d93219f68f8226e923b3e19a24a0",
+  "executedAtHead": "2aa27379d0d3d93219f68f8226e923b3e19a24a0",
   "file": "packages/api-client/tests/unit/lead-turns.test.ts",
   "command": "bun test packages/api-client/tests/unit/lead-turns.test.ts --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
@@ -12,5 +12,5 @@
     "fail": 0
   },
   "ids": ["REQ-131"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"1\" assertions=\"4\" failures=\"0\" skipped=\"0\" time=\"0.0202743\">\n  <testsuite name=\"packages/api-client/tests/unit/lead-turns.test.ts\" file=\"packages/api-client/tests/unit/lead-turns.test.ts\" tests=\"1\" assertions=\"4\" failures=\"0\" skipped=\"0\" time=\"0.010045345\" hostname=\"vm\">\n    <testcase name=\"explicit lead-turn message retains its blocked receipt and retry key\" classname=\"\" time=\"0.002881\" file=\"packages/api-client/tests/unit/lead-turns.test.ts\" line=\"5\" assertions=\"4\" />\n  </testsuite>\n</testsuites>\n"
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"1\" assertions=\"4\" failures=\"0\" skipped=\"0\" time=\"0.015249585\">\n  <testsuite name=\"packages/api-client/tests/unit/lead-turns.test.ts\" file=\"packages/api-client/tests/unit/lead-turns.test.ts\" tests=\"1\" assertions=\"4\" failures=\"0\" skipped=\"0\" time=\"0.008942254\" hostname=\"vm\">\n    <testcase name=\"explicit lead-turn message retains its blocked receipt and retry key\" classname=\"\" time=\"0.001274\" file=\"packages/api-client/tests/unit/lead-turns.test.ts\" line=\"5\" assertions=\"4\" />\n  </testsuite>\n</testsuites>\n"
 }
