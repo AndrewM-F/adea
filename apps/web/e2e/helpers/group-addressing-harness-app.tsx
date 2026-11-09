@@ -128,6 +128,16 @@ function build() {
     messages.push(created)
     return created
   }
+  if (new URLSearchParams(window.location.search).has('transcript-days')) {
+    for (const [body, createdAt] of [
+      ['Earlier year message', '2025-01-02T12:00:00.000Z'],
+      ['New year message', '2026-01-02T12:00:00.000Z'],
+      ['Same day message', '2026-01-02T13:00:00.000Z'],
+      ['Next day message', '2026-01-03T12:00:00.000Z'],
+    ] as const) {
+      Object.assign(message({ kind: 'user', userId }, body), { createdAt, updatedAt: createdAt })
+    }
+  }
   const supersedeLive = () => {
     for (const turn of turns)
       if (turn.state === 'claimed' || turn.state === 'dispatching')

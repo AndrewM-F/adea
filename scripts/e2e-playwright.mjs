@@ -82,6 +82,7 @@ const specs = [
   // Addressed-turn client UI (#1179): qualified Agents, addressing mode, committed order, cancel,
   // lost-response retry and reconnect, mounted over an in-page stand-in for the routes (no host inputs).
   'apps/web/e2e/group-addressing.spec.ts',
+  'apps/web/e2e/transcript-day-divider.spec.ts',
   // Archive and reopen of optional workspaces (#1175): the real shell end to end, and the
   // targeted settings harness for the confirmation, refusal and retry cases.
   'apps/web/e2e/workspace-archive-lifecycle.spec.ts',

@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import type { MessageSummary } from '@adea-ai/types'
+import { createMemo, createRoot, createSignal } from 'solid-js'
+import { keyedRows } from '../../src/keyed-rows'
 
 import {
+  createTranscriptDayKey,
+  createTranscriptDayProjection,
   mergeMessages,
   sameShownMessage,
   withOlderPage,
@@ -85,4 +89,144 @@ test('a row shows a body that opened after the page that listed it', () => {
   expect(sameShownMessage(listed, { ...listed })).toBe(true)
   expect(sameShownMessage(listed, message(1))).toBe(false)
   expect(sameShownMessage(message(1), message(1, 2))).toBe(false)
+  expect(sameShownMessage(message(1), { ...message(1), createdAt: '2026-10-02T00:00:00Z' })).toBe(
+    false
+  )
+})
+
+test('reuses day labels across updates and evicts timestamps outside the loaded history', () => {
+  let keys = 0
+  let labels = 0
+  const project = createTranscriptDayProjection(
+    (timestamp) => {
+      keys += 1
+      return timestamp.slice(0, 10)
+    },
+    (timestamp) => {
+      labels += 1
+      return timestamp.slice(0, 10)
+    }
+  )
+  const first = { ...message(1), createdAt: '2026-10-01T10:00:00Z' }
+  const second = { ...message(2), createdAt: '2026-10-01T11:00:00Z' }
+  const third = { ...message(3), createdAt: '2026-10-02T09:00:00Z' }
+  expect(
+    project([first, second]).map(({ dayLabel, showDayDivider }) => [dayLabel, showDayDivider])
+  ).toEqual([
+    ['', false],
+    ['', false],
+  ])
+  expect(keys).toBe(2)
+  expect(labels).toBe(0)
+  const next = project([{ ...first }, { ...second }, third])
+  expect(next.map(({ showDayDivider }) => showDayDivider)).toEqual([false, false, true])
+  expect(keys).toBe(3)
+  expect(labels).toBe(1)
+  expect(project([third, second]).map(({ showDayDivider }) => showDayDivider)).toEqual([
+    false,
+    true,
+  ])
+  expect(keys).toBe(3)
+  expect(labels).toBe(2)
+  project([first, third])
+  expect(keys).toBe(4)
+  expect(labels).toBe(2)
+})
+
+test('day dividers use local calendar dates, including the year', () => {
+  const describeUtc = createTranscriptDayKey(
+    new Intl.DateTimeFormat('en-US', {
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    })
+  )
+  const projectUtc = createTranscriptDayProjection(describeUtc, () => 'January 1')
+  const rows = projectUtc([
+    { createdAt: '2025-01-01T12:00:00Z' },
+    { createdAt: '2026-01-01T12:00:00Z' },
+  ])
+  expect(rows[1]!.dayLabel).toBe('January 1')
+  expect(rows.map(({ showDayDivider }) => showDayDivider)).toEqual([false, true])
+
+  const describePacific = createTranscriptDayKey(
+    new Intl.DateTimeFormat('en-US', {
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'America/Los_Angeles',
+    })
+  )
+  const projectPacific = createTranscriptDayProjection(describePacific, () => 'day')
+  expect(
+    projectPacific([
+      { createdAt: '2026-01-01T07:30:00Z' },
+      { createdAt: '2026-01-01T08:30:00Z' },
+    ]).map(({ showDayDivider }) => showDayDivider)
+  ).toEqual([false, true])
+  expect(
+    projectUtc([{ createdAt: '2026-01-01T07:30:00Z' }, { createdAt: '2026-01-01T08:30:00Z' }]).map(
+      ({ showDayDivider }) => showDayDivider
+    )
+  ).toEqual([false, false])
+})
+
+test('day grouping remains stable across daylight saving time transitions', () => {
+  const project = createTranscriptDayProjection(
+    createTranscriptDayKey(
+      new Intl.DateTimeFormat('en-US', {
+        month: 'long',
+        day: 'numeric',
+        timeZone: 'America/Los_Angeles',
+      })
+    ),
+    () => 'day'
+  )
+  for (const timestamps of [
+    ['2026-03-08T09:30:00Z', '2026-03-08T10:30:00Z'],
+    ['2026-11-01T08:30:00Z', '2026-11-01T09:30:00Z'],
+  ]) {
+    expect(
+      project(timestamps.map((createdAt) => ({ createdAt }))).map(
+        ({ showDayDivider }) => showDayDivider
+      )
+    ).toEqual([false, false])
+  }
+})
+
+test('day dividers and message timestamps update while keyed rows stay mounted', () => {
+  createRoot((dispose) => {
+    try {
+      const first = { ...message(1), createdAt: '2025-01-01T12:00:00Z' }
+      const second = { ...message(2), createdAt: '2026-01-01T12:00:00Z' }
+      const [messages, setMessages] = createSignal<readonly MessageSummary[]>([first])
+      const project = createTranscriptDayProjection(
+        createTranscriptDayKey(
+          new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })
+        ),
+        () => 'January 1'
+      )
+      const projected = createMemo(() => project(messages()))
+      const rows = keyedRows(
+        projected,
+        (item) => item.message.id,
+        (previous, next) =>
+          previous.showDayDivider === next.showDayDivider &&
+          previous.dayLabel === next.dayLabel &&
+          sameShownMessage(previous.message, next.message)
+      )
+      const firstRow = rows()[0]!
+      setMessages([{ ...first }, second])
+      expect(rows()[0]).toBe(firstRow)
+      const secondRow = rows()[1]!
+      expect(secondRow.item().showDayDivider).toBe(true)
+      setMessages([{ ...first }, { ...second, createdAt: '2026-01-01T13:00:00Z' }])
+      expect(rows()[1]).toBe(secondRow)
+      expect(secondRow.item().message.createdAt).toBe('2026-01-01T13:00:00Z')
+      setMessages([first, { ...second, createdAt: '2025-01-01T13:00:00Z' }])
+      expect(rows()[1]).toBe(secondRow)
+      expect(secondRow.item().showDayDivider).toBe(false)
+    } finally {
+      dispose()
+    }
+  })
 })
