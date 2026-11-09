@@ -24,8 +24,44 @@ export function sameShownMessage(previous: OpenedMessage, next: OpenedMessage): 
   return (
     previous.version === next.version &&
     previous.updatedAt === next.updatedAt &&
+    previous.createdAt === next.createdAt &&
     previous.bodyText === next.bodyText
   )
+}
+
+/** Use the display formatter's time zone when deciding whether two instants share a day. */
+export function createTranscriptDayKey(formatter: Intl.DateTimeFormat) {
+  const calendar = new Intl.DateTimeFormat('en-CA-u-ca-gregory-nu-latn', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: formatter.resolvedOptions().timeZone,
+  })
+  return (timestamp: string) => calendar.format(new Date(timestamp))
+}
+
+/** Reuse day data while its timestamp remains in the loaded window. */
+export function createTranscriptDayProjection(
+  dayKey: (timestamp: string) => string,
+  formatDay: (timestamp: string) => string
+) {
+  let previousDays = new Map<string, { key: string; label?: string }>()
+  return <T extends { createdAt: string }>(messages: readonly T[]) => {
+    const nextDays = new Map<string, { key: string; label?: string }>()
+    let previousKey: string | undefined
+    const rows = messages.map((message) => {
+      const timestamp = message.createdAt
+      const day = nextDays.get(timestamp) ??
+        previousDays.get(timestamp) ?? { key: dayKey(timestamp) }
+      nextDays.set(timestamp, day)
+      const showDayDivider = previousKey !== undefined && previousKey !== day.key
+      previousKey = day.key
+      const dayLabel = showDayDivider ? (day.label ??= formatDay(timestamp)) : ''
+      return { message, dayLabel, showDayDivider }
+    })
+    previousDays = nextDays
+    return rows
+  }
 }
 
 /** Merges by message id (the incoming copy wins), ascending by sequence. */

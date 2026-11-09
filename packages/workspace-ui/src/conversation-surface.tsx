@@ -50,7 +50,13 @@ import {
   type ComposerSubmissionOutcome,
 } from './message-composer'
 import { MessageRow } from './message-row'
-import { sameShownMessage, withOlderPage, withTailPage } from './transcript-history'
+import {
+  createTranscriptDayKey,
+  createTranscriptDayProjection,
+  sameShownMessage,
+  withOlderPage,
+  withTailPage,
+} from './transcript-history'
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { ThreadPanel } from './thread-panel'
 import { MachineStatusNotice } from './machine-picker'
@@ -135,7 +141,11 @@ function cachedTranscript(workspaceId: string, audienceEpoch: number, channelId:
   return cached?.audienceEpoch === audienceEpoch ? cached : undefined
 }
 
-const dayFormatter = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long' })
+const dayFormatter = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+})
 
 type ConversationPerson = Readonly<{
   active: boolean
@@ -178,10 +188,6 @@ function peopleForConversation(
     })
   }
   return people
-}
-
-function formatMessageDay(value: string): string {
-  return dayFormatter.format(new Date(value))
 }
 
 export function ConversationSurface(props: {
@@ -617,18 +623,11 @@ export function ConversationSurface(props: {
     }
   }
 
-  const messagesWithDividers = createMemo(() => {
-    const list = rootMessages()
-    // Format each message's day exactly once. The previous shape called
-    // `formatMessageDay` twice per message to test a single adjacency
-    // condition — 2n Intl.DateTimeFormat.format calls per memo run, and
-    // re-running the whole memo for one appended message redid all of them.
-    const days = list.map((message) => formatMessageDay(message.createdAt))
-    return list.map((message, index) => ({
-      message,
-      showDayDivider: index > 0 && days[index - 1] !== days[index],
-    }))
-  })
+  const projectMessageDays = createTranscriptDayProjection(
+    createTranscriptDayKey(dayFormatter),
+    (timestamp) => dayFormatter.format(new Date(timestamp))
+  )
+  const messagesWithDividers = createMemo(() => projectMessageDays(rootMessages()))
   // Keyed by message id so a refetched page updates rows in place instead of
   // remounting the whole transcript on every new object identity.
   const transcriptRows = keyedRows(
@@ -636,6 +635,7 @@ export function ConversationSurface(props: {
     (entry) => entry.message.id,
     (previous, next) =>
       previous.showDayDivider === next.showDayDivider &&
+      previous.dayLabel === next.dayLabel &&
       sameShownMessage(previous.message, next.message)
   )
 
@@ -866,10 +866,7 @@ export function ConversationSurface(props: {
                     {(entry) => (
                       <>
                         <Show when={entry.item().showDayDivider}>
-                          <MessageDayDivider
-                            label={formatMessageDay(entry.item().message.createdAt)}
-                            role="separator"
-                          />
+                          <MessageDayDivider label={entry.item().dayLabel} role="separator" />
                         </Show>
                         <MessageRow
                           agents={agentById()}
