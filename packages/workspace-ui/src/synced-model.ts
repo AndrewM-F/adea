@@ -46,17 +46,15 @@ export function syncedAgo(iso: string | undefined, now: number = Date.now()): st
   return lastSyncedPhrase(iso, now).replace(/\.$/, '') || 'Nothing synced yet'
 }
 
-export function syncedCounts(snapshot: Pick<SyncedSnapshot, 'items'>): Record<SyncedKind, number> {
-  const counts: Record<SyncedKind, number> = { files: 0, artifacts: 0, sessions: 0 }
-  for (const item of snapshot.items) counts[item.kind] += 1
-  return counts
-}
-
-export function syncedItemsFor(
-  snapshot: Pick<SyncedSnapshot, 'items'>,
-  kind: SyncedKind
-): readonly SyncedItem[] {
-  return snapshot.items.filter((item) => item.kind === kind)
+export function syncedItemsByKind(
+  snapshot: Pick<SyncedSnapshot, 'items'>
+): Record<SyncedKind, SyncedItem[]> {
+  const groups: Record<SyncedKind, SyncedItem[]> = { files: [], artifacts: [], sessions: [] }
+  for (const item of snapshot.items) {
+    const kind = item.kind
+    if (kind === 'files' || kind === 'artifacts' || kind === 'sessions') groups[kind].push(item)
+  }
+  return groups
 }
 
 /**
@@ -68,15 +66,33 @@ export function syncedAuthorLabel(
   snapshot: Pick<SyncedSnapshot, 'authors' | 'selfKeyId'>,
   machines: readonly Pick<RelayMachine, 'deviceId' | 'name'>[]
 ): string {
+  return authorLabel(item, snapshot, (id) => machines.find(({ deviceId }) => deviceId === id))
+}
+
+function authorLabel(
+  item: Pick<SyncedItem, 'authorKeyId'>,
+  snapshot: Pick<SyncedSnapshot, 'authors' | 'selfKeyId'>,
+  machineById: (id: string) => Pick<RelayMachine, 'name'> | undefined
+): string {
   if (snapshot.selfKeyId !== undefined && item.authorKeyId === snapshot.selfKeyId)
     return 'This browser'
   const author = snapshot.authors[item.authorKeyId]
   if (author?.kind === 'session') return 'Another browser'
-  const machine =
-    author?.deviceId === undefined
-      ? undefined
-      : machines.find(({ deviceId }) => deviceId === author.deviceId)
+  const machine = author?.deviceId === undefined ? undefined : machineById(author.deviceId)
   return machine?.name ?? 'Another device'
+}
+
+/** Build once for a table so each row does not scan the machine list. */
+export function syncedAuthorLabeler(
+  snapshot: Pick<SyncedSnapshot, 'authors' | 'selfKeyId'>,
+  machines: readonly Pick<RelayMachine, 'deviceId' | 'name'>[]
+): (item: Pick<SyncedItem, 'authorKeyId'>) => string {
+  const byId = new Map<string, Pick<RelayMachine, 'name'>>()
+  for (const machine of machines) {
+    const id = machine.deviceId
+    if (!byId.has(id)) byId.set(id, machine)
+  }
+  return (item) => authorLabel(item, snapshot, (id) => byId.get(id))
 }
 
 /**
@@ -87,19 +103,22 @@ export function syncedDeviceRows(
   snapshot: Pick<SyncedSnapshot, 'authors' | 'lastWrite' | 'selfKeyId'>,
   machines: readonly RelayMachine[]
 ): SyncedDeviceRow[] {
-  const lastWriteOf = (deviceId: string): string | undefined => {
-    let latest: string | undefined
+  const visibleMachines = machines.filter((machine) => machine.state !== 'revoked')
+  const lastWrites = new Map<string, string>()
+  if (visibleMachines.length > 0) {
+    const visibleIds = new Set(visibleMachines.map((machine) => machine.deviceId))
     for (const [keyId, author] of Object.entries(snapshot.authors)) {
+      const deviceId = author.deviceId
+      if (deviceId === undefined || !visibleIds.has(deviceId)) continue
       const at = snapshot.lastWrite[keyId]
-      if (author.deviceId !== deviceId || at === undefined) continue
-      if (latest === undefined || Date.parse(at) > Date.parse(latest)) latest = at
+      if (at === undefined) continue
+      const latest = lastWrites.get(deviceId)
+      if (latest === undefined || Date.parse(at) > Date.parse(latest)) lastWrites.set(deviceId, at)
     }
-    return latest
   }
-  const rows: SyncedDeviceRow[] = machines
-    .filter((machine) => machine.state !== 'revoked')
+  const rows: SyncedDeviceRow[] = visibleMachines
     .map((machine) => {
-      const lastWriteAt = lastWriteOf(machine.deviceId)
+      const lastWriteAt = lastWrites.get(machine.deviceId)
       const presence: SyncedPresence = machine.state === 'online' ? 'online' : 'offline'
       return {
         id: machine.deviceId,

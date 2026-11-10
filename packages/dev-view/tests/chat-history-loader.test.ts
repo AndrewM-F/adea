@@ -4,6 +4,7 @@ import {
   createTranscriptAccumulator,
   acceptRuntimeEvent,
   acceptRuntimeStreamFrame,
+  type TranscriptAccumulator,
 } from '../src/chat/model/transcript'
 import { createRuntimeHistoryLoader, prependRuntimeHistory } from '../src/chat/model/history'
 import { openRuntimeEventStream } from '../src/chat/model/event-stream'
@@ -171,6 +172,87 @@ describe('older transcript loading', () => {
       nextCursor: undefined,
     })
     expect(completed.retention.complete).toBe(true)
+  })
+  test('backfilling a near-full transcript does not scan the live window for every event', async () => {
+    let sequenceReads = 0
+    const liveEvents = Array.from({ length: 999 }, (_, index) => {
+      const value = event(index + 101)
+      return {
+        ...value,
+        get seq() {
+          sequenceReads++
+          return value.seq
+        },
+      }
+    })
+    let state: TranscriptAccumulator = {
+      ...initial(),
+      events: liveEvents,
+      expectedSequence: '1100',
+    }
+    const historyPage: RuntimeEventHistoryPage = {
+      runtimeSessionId: 'session-a',
+      generation: 1,
+      beforeSequence: '101',
+      retainedFromSequence: '1',
+      retainedThroughSequence: '1099',
+      historyStart: 'generation_start',
+      items: Array.from({ length: 100 }, (_, index) => event(index + 1)),
+    }
+    const requests: Array<{ beforeSequence?: string; cursor?: string }> = []
+    const reader = createRuntimeHistoryLoader({
+      state: () => state,
+      commit: (next) => {
+        state = next
+      },
+      read: async (request) => {
+        requests.push(request)
+        return historyPage
+      },
+    })
+    expect(reader.hasOlder()).toBe(true)
+    await reader.loadOlder()
+    expect(sequenceReads).toBeLessThan(15_000)
+    expect(requests).toEqual([{ beforeSequence: '101' }])
+    expect(state.events).toHaveLength(1_000)
+    expect(state.events[0]?.seq).toBe('100')
+    expect(state.events.at(-1)?.seq).toBe('1099')
+    expect(state.expectedSequence).toBe('1100')
+    expect(reader.hasOlder()).toBe(false)
+    reader.close()
+  })
+  test('backfill detects matching source event IDs only within the same source', () => {
+    const state = initial()
+    expect(() =>
+      prependRuntimeHistory(state, {
+        ...page(),
+        items: [event(2), { ...event(3), sourceEventId: 'source-4' }],
+      })
+    ).toThrow('Transcript history conflicts with an accepted event.')
+    const loaded = prependRuntimeHistory(state, {
+      ...page(),
+      items: [event(2), { ...event(3), source: 'native', sourceEventId: 'source-4' }],
+    })
+    expect(loaded.events.map((entry) => entry.seq)).toEqual(['2', '3', '4'])
+    expect(() =>
+      prependRuntimeHistory(state, {
+        ...page(),
+        items: [event(2), { ...event(3), sourceEventId: 'source-2' }],
+      })
+    ).toThrow('Transcript history conflicts with an accepted event.')
+  })
+  test('backfill uses the earliest matching event when the two identity keys disagree', () => {
+    const exact = event(3)
+    const other = { ...event(4), sourceEventId: exact.sourceEventId }
+    const state = { ...initial(), events: [exact, other] }
+    expect(prependRuntimeHistory(state, page()).events.map((entry) => entry.seq)).toEqual([
+      '2',
+      '3',
+      '4',
+    ])
+    expect(() => prependRuntimeHistory({ ...state, events: [other, exact] }, page())).toThrow(
+      'Transcript history conflicts with an accepted event.'
+    )
   })
   test('rejects mixed identities, gaps, conflicts and invalid private payloads without changing the visible window', () => {
     const state = initial()

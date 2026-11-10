@@ -35,7 +35,7 @@ import { SyncedUnavailableError } from './synced-bridge'
 import {
   SYNCED_TABS,
   syncedAuthorLabel,
-  syncedCounts,
+  syncedAuthorLabeler,
   syncedDeviceRows,
   syncedDownloadName,
   syncedEmptyCopy,
@@ -45,7 +45,7 @@ import {
   syncedIsStale,
   syncedReadAgo,
   syncedSessionOwner,
-  syncedItemsFor,
+  syncedItemsByKind,
   syncedNotice,
   syncedStorage,
   syncedUnavailableCopy,
@@ -104,7 +104,12 @@ function saveBytes(name: string, bytes: Uint8Array) {
   setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
-function Preview(props: { item: SyncedItem; from: string; library: SyncedLibrary }) {
+function Preview(props: {
+  item: SyncedItem
+  from: string
+  library: SyncedLibrary
+  calendarDay: Date
+}) {
   const [opened, setOpened] = createSignal<Opened>({ state: 'opening' })
   const [imageUrl, setImageUrl] = createSignal<string>()
   let live = 0
@@ -156,7 +161,8 @@ function Preview(props: { item: SyncedItem; from: string; library: SyncedLibrary
       <CardHeader>
         <CardTitle>{props.item.name}</CardTitle>
         <Text variant="caption" tone="muted">
-          {formatSyncBytes(props.item.size)} · {syncedWhen(props.item.modifiedAt)} · {props.from}
+          {formatSyncBytes(props.item.size)} ·{' '}
+          {syncedWhen(props.item.modifiedAt, props.calendarDay)} · {props.from}
         </Text>
       </CardHeader>
       <CardContent>
@@ -233,8 +239,10 @@ function ItemTable(props: {
   selectedId: string | undefined
   snapshot: SyncedSnapshot
   machines: readonly RelayMachine[]
+  calendarDay: Date
   onSelect: (item: SyncedItem) => void
 }) {
+  const authorLabel = createMemo(() => syncedAuthorLabeler(props.snapshot, props.machines))
   return (
     <div class="overflow-x-auto rounded-lg border">
       <table class="w-full text-left text-sm">
@@ -293,7 +301,7 @@ function ItemTable(props: {
                           <Show when={session().startedAt}>
                             {(at) => (
                               <span class="text-muted-foreground text-xs">
-                                Started {syncedWhen(at())}
+                                Started {syncedWhen(at(), props.calendarDay)}
                               </span>
                             )}
                           </Show>
@@ -303,8 +311,8 @@ function ItemTable(props: {
                   </div>
                 </td>
                 <td class="px-3 py-2">{formatSyncBytes(item.size)}</td>
-                <td class="px-3 py-2">{syncedWhen(item.modifiedAt)}</td>
-                <td class="px-3 py-2">{syncedAuthorLabel(item, props.snapshot, props.machines)}</td>
+                <td class="px-3 py-2">{syncedWhen(item.modifiedAt, props.calendarDay)}</td>
+                <td class="px-3 py-2">{authorLabel()(item)}</td>
               </tr>
             )}
           </For>
@@ -314,7 +322,11 @@ function ItemTable(props: {
   )
 }
 
-function DevicesCard(props: { snapshot: SyncedSnapshot; machines: readonly RelayMachine[] }) {
+function DevicesCard(props: {
+  snapshot: SyncedSnapshot
+  machines: readonly RelayMachine[]
+  now: number
+}) {
   const rows = createMemo(() => syncedDeviceRows(props.snapshot, props.machines))
   const storage = createMemo(() => syncedStorage(props.snapshot.usage))
   return (
@@ -338,7 +350,7 @@ function DevicesCard(props: { snapshot: SyncedSnapshot; machines: readonly Relay
                     <span class="text-muted-foreground text-xs">
                       {row.presence === 'reading'
                         ? 'Opening synced items'
-                        : syncedAgo(row.lastWriteAt)}
+                        : syncedAgo(row.lastWriteAt, props.now)}
                     </span>
                   </div>
                   <StatusChip
@@ -397,6 +409,11 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
   const [refreshing, setRefreshing] = createSignal(false)
   const [online, setOnline] = createSignal(isOnline())
   const [now, setNow] = createSignal(Date.now())
+  const dayStart = createMemo(() => {
+    const current = new Date(now())
+    return new Date(current.getFullYear(), current.getMonth(), current.getDate()).getTime()
+  })
+  const calendarDay = createMemo(() => new Date(dayStart()))
   let generation = 0
 
   const snapshot = (): SyncedSnapshot | undefined => {
@@ -513,9 +530,9 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     return current ? syncedFailureCopy(current, readAt(), now()) : null
   })
 
-  const counts = createMemo(() => {
+  const groupedItems = createMemo(() => {
     const current = snapshot()
-    return current ? syncedCounts(current) : { files: 0, artifacts: 0, sessions: 0 }
+    return syncedItemsByKind(current ?? { items: [] })
   })
   const selected = createMemo(() => snapshot()?.items.find(({ id }) => id === selectedId()))
   const notice = createMemo(() => {
@@ -653,7 +670,9 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                         {(entry) => (
                           <TabsTrigger value={entry.kind}>
                             {entry.label}
-                            <span class="text-muted-foreground ml-1.5">{counts()[entry.kind]}</span>
+                            <span class="text-muted-foreground ml-1.5">
+                              {groupedItems()[entry.kind].length}
+                            </span>
                           </TabsTrigger>
                         )}
                       </For>
@@ -662,7 +681,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                       {(entry) => (
                         <TabsContent value={entry.kind}>
                           {(() => {
-                            const items = () => syncedItemsFor(current(), entry.kind)
+                            const items = () => groupedItems()[entry.kind]
                             return (
                               <Show
                                 when={items().length > 0}
@@ -678,6 +697,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                                   selectedId={selectedId()}
                                   snapshot={current()}
                                   machines={props.machines}
+                                  calendarDay={calendarDay()}
                                   onSelect={(item) => setSelectedId(item.id)}
                                 />
                               </Show>
@@ -695,13 +715,14 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                             item={item()}
                             library={library()}
                             from={syncedAuthorLabel(item(), current(), props.machines)}
+                            calendarDay={calendarDay()}
                           />
                         )}
                       </Show>
                     )}
                   </Show>
                 </div>
-                <DevicesCard snapshot={current()} machines={props.machines} />
+                <DevicesCard snapshot={current()} machines={props.machines} now={now()} />
               </div>
             </>
           )}

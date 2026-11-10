@@ -2,7 +2,7 @@
 // counts, rows with who wrote them, a preview that opens from sealed copies, a download, and a
 // plain note for each state the log can be in. The DOM is registered before the component loads
 // because Solid's browser build decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
 import type {
@@ -15,6 +15,7 @@ import type {
 GlobalRegistrator.register()
 
 const { render } = await import('solid-js/web')
+const { createSignal } = await import('solid-js')
 const { SyncedSurface } = await import('../../src/synced-surface')
 const { SyncedUnavailableError } = await import('../../src/synced-bridge')
 
@@ -146,6 +147,121 @@ function setOnline(online: boolean) {
 }
 
 describe('Synced section', () => {
+  test('updates visible dates and device recency across midnight without refreshing the library', async () => {
+    const start = new Date(2026, 0, 2, 23, 58)
+    const lastWrite = new Date(2026, 0, 2, 23, 56).toISOString()
+    let tick: (() => void) | undefined
+    const realSetInterval = globalThis.setInterval
+    const timeFormat = spyOn(Date.prototype, 'toLocaleTimeString')
+    const timer = spyOn(globalThis, 'setInterval').mockImplementation(
+      (callback, delay, ...args) => {
+        if (delay === 15_000 && typeof callback === 'function') tick = () => callback(...args)
+        return realSetInterval(callback, delay, ...args)
+      }
+    )
+    setSystemTime(start)
+    try {
+      const fake = fakeLibrary(async () =>
+        snapshot({
+          items: [item('clock', { modifiedAt: start.toISOString() })],
+          lastWrite: { 'k-mac': lastWrite },
+        })
+      )
+      mount(fake.library)
+      await waitFor(() => button('clock.md') !== undefined, 'the clock row')
+      button('clock.md')!.click()
+      await waitFor(() => text().includes('## Q3 plan'), 'the preview')
+      expect(text()).toContain('Today, 23:58')
+      expect(text()).toContain('Last synced 2 minutes ago')
+      expect(tick).toBeDefined()
+      const initialTimeFormats = timeFormat.mock.calls.length
+      setSystemTime(new Date(2026, 0, 2, 23, 59))
+      tick!()
+      expect(text()).toContain('Last synced 3 minutes ago')
+      expect(timeFormat.mock.calls).toHaveLength(initialTimeFormats)
+      setSystemTime(new Date(2026, 0, 3, 0, 2))
+      tick!()
+      expect(text()).not.toContain('Today, 23:58')
+      expect(text()).toContain('Yesterday')
+      expect(text()).toContain('Last synced 6 minutes ago')
+      expect(fake.calls.filter((call) => call === 'refresh')).toHaveLength(1)
+    } finally {
+      timer.mockRestore()
+      timeFormat.mockRestore()
+      setSystemTime()
+    }
+  })
+
+  test('groups synced items once while preserving tab counts and rows', async () => {
+    let reads = 0
+    const kinds = ['files', 'artifacts', 'sessions'] as const
+    const entries = Array.from({ length: 48 }, (_, index) => ({
+      ...item(`grouped-${index}`),
+      get kind() {
+        reads++
+        return kinds[index % kinds.length]!
+      },
+    }))
+    let current = snapshot({ items: entries })
+    mount(fakeLibrary(async () => current).library)
+    await waitFor(() => button('grouped-0.md') !== undefined, 'the grouped files')
+    const tabs = [...document.querySelectorAll('[role="tab"]')]
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      'Files16',
+      'Artifacts16',
+      'Session history16',
+    ])
+    expect(reads).toBeLessThan(130)
+    ;(tabs[1] as HTMLButtonElement).click()
+    await waitFor(() => button('grouped-1.md') !== undefined, 'the grouped artifacts')
+    expect(tabs[1]?.getAttribute('aria-selected')).toBe('true')
+    current = snapshot({ items: [item('new-artifact', { kind: 'artifacts' })] })
+    button('Refresh')!.click()
+    await waitFor(() => button('new-artifact.md') !== undefined, 'the refreshed artifact')
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Files0', 'Artifacts1', 'Session history0'])
+  })
+
+  test('resolves visible authors without rescanning machines and follows machine updates', async () => {
+    let reads = 0
+    const list = Array.from({ length: 32 }, (_, index) => ({
+      runtimeNodeId: `node-${index}`,
+      get deviceId() {
+        reads++
+        return `device-${index}`
+      },
+      name: `Device ${index}`,
+      primary: false,
+      state: 'online' as const,
+      lastSeenAt: null,
+    }))
+    const entries = Array.from({ length: 48 }, (_, index) => item(`file-${index}`))
+    const initial = snapshot({
+      items: entries,
+      authors: { 'k-mac': { kind: 'device', deviceId: 'device-31' } },
+    })
+    const [currentMachines, setMachines] = createSignal<readonly RelayMachine[]>(list)
+    const fake = fakeLibrary(async () => initial)
+    disposers.push(
+      render(
+        () => (
+          <SyncedSurface
+            library={fake.library}
+            machines={currentMachines()}
+            refreshMs={3_600_000}
+          />
+        ),
+        document.body
+      )
+    )
+    await waitFor(() => button('file-47.md') !== undefined, 'the file rows')
+    const row = button('file-47.md')!.closest('tr')!
+    expect(row.textContent).toContain('Device 31')
+    expect(reads).toBeLessThan(400)
+    setMachines([...list.slice(0, 31), { ...list[31]!, name: 'Renamed device' }])
+    await waitFor(() => row.textContent?.includes('Renamed device') === true, 'the renamed author')
+    expect(row.textContent).toContain('Renamed device')
+  })
+
   test('lists files with counts, who wrote them and a conflict copy, and says every machine is off', async () => {
     mount(fakeLibrary(async () => snapshot()).library)
     await waitFor(() => text().includes('plan.md'), 'the files')

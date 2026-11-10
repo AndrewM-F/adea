@@ -7,7 +7,7 @@ import type { SyncedItem, SyncedSnapshot } from '@adea-ai/api-client/synced-libr
 import {
   syncedAgo,
   syncedAuthorLabel,
-  syncedCounts,
+  syncedAuthorLabeler,
   syncedDeviceRows,
   syncedDownloadName,
   syncedEmptyCopy,
@@ -15,7 +15,7 @@ import {
   syncedFailureCopy,
   syncedIsStale,
   syncedSessionOwner,
-  syncedItemsFor,
+  syncedItemsByKind,
   syncedNotice,
   syncedStorage,
   syncedWhen,
@@ -81,6 +81,17 @@ test('an item is from this browser, a named machine, or an honest other device',
   expect(syncedAuthorLabel(item('x', 'files', 'k-mac'), snapshot, [])).toBe('Another device')
 })
 
+test('indexed author labels keep first-match and unknown-device behavior', () => {
+  const resolve = syncedAuthorLabeler(snapshot, [
+    machine('rnr_mac', 'First', 'online'),
+    machine('rnr_mac', 'Second', 'online'),
+  ])
+  expect(resolve(item('a', 'files', 'k-mac'))).toBe('First')
+  expect(resolve(item('b', 'files', 'k-me'))).toBe('This browser')
+  expect(resolve(item('c', 'files', 'k-other'))).toBe('Another browser')
+  expect(resolve(item('d', 'files', 'k-mini'))).toBe('Another device')
+})
+
 test('the Devices card lists the main machine first, drops revoked ones and ends with this browser', () => {
   const rows = syncedDeviceRows(snapshot, machines)
   expect(rows.map((row) => [row.name, row.presence, row.main])).toEqual([
@@ -92,9 +103,59 @@ test('the Devices card lists the main machine first, drops revoked ones and ends
   expect(rows[1]?.lastWriteAt).toBe('2026-10-31T09:00:00.000Z')
 })
 
+test('device rows resolve the latest author write with one author pass', () => {
+  let reads = 0
+  const authors: SyncedSnapshot['authors'] = Object.fromEntries(
+    Array.from({ length: 128 }, (_, index) => [
+      `author-${index}`,
+      {
+        kind: 'device',
+        get deviceId() {
+          reads++
+          return `device-${index % 64}`
+        },
+      },
+    ])
+  )
+  const lastWrite = Object.fromEntries(
+    Array.from({ length: 128 }, (_, index) => [
+      `author-${index}`,
+      new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+    ])
+  )
+  const devices = Array.from({ length: 64 }, (_, index) =>
+    machine(`device-${index}`, `Device ${index}`, 'online', index === 1)
+  )
+  const rows = syncedDeviceRows({ ...snapshot, authors, lastWrite }, devices)
+  expect(rows[0]?.id).toBe('device-1')
+  expect(rows[0]?.lastWriteAt).toBe(lastWrite['author-65'])
+  expect(rows.find((row) => row.id === 'device-0')?.lastWriteAt).toBe(lastWrite['author-64'])
+  expect(rows.at(-1)?.id).toBe('this-browser')
+  expect(reads).toBeLessThanOrEqual(128)
+})
+
+test('device rows skip author inspection when there are no machines', () => {
+  let reads = 0
+  const authors = {
+    one: {
+      kind: 'device' as const,
+      get deviceId() {
+        reads++
+        return 'device-1'
+      },
+    },
+  }
+  const rows = syncedDeviceRows({ ...snapshot, authors, lastWrite: { one: '2026-01-01' } }, [])
+  expect(rows.map((row) => row.id)).toEqual(['this-browser'])
+  expect(reads).toBe(0)
+})
+
 test('counts and tabs split items by kind', () => {
-  expect(syncedCounts(snapshot)).toEqual({ files: 2, artifacts: 0, sessions: 1 })
-  expect(syncedItemsFor(snapshot, 'sessions').map(({ id }) => id)).toEqual(['c'])
+  const grouped = syncedItemsByKind(snapshot)
+  expect(
+    Object.fromEntries(Object.entries(grouped).map(([kind, items]) => [kind, items.length]))
+  ).toEqual({ files: 2, artifacts: 0, sessions: 1 })
+  expect(grouped.sessions.map(({ id }) => id)).toEqual(['c'])
 })
 
 test('the notice says items still open when every machine is off, and when a key is missing', () => {

@@ -64,16 +64,29 @@ export function prependRuntimeHistory(
   if (['conflict', 'resync_required', 'stale_generation'].includes(state.availability.status))
     invalid('resync_required', 'Reattach the transcript before loading older history.')
   const merged = [...state.events]
+  const sequences = new Map<string, number>()
+  const sources = new Map<string, Map<string, number>>()
+  const indexEvent = (event: (typeof merged)[number], index: number) => {
+    if (!sequences.has(event.seq)) sequences.set(event.seq, index)
+    let ids = sources.get(event.source)
+    if (!ids) sources.set(event.source, (ids = new Map()))
+    if (!ids.has(event.sourceEventId)) ids.set(event.sourceEventId, index)
+  }
+  merged.forEach(indexEvent)
   for (const event of page.items) {
-    const existing = merged.find(
-      (entry) =>
-        entry.seq === event.seq ||
-        (entry.source === event.source && entry.sourceEventId === event.sourceEventId)
-    )
+    const bySequence = sequences.get(event.seq)
+    const bySource = sources.get(event.source)?.get(event.sourceEventId)
+    // `find` previously selected the earliest matching entry if the two keys
+    // matched different entries; preserve that ordering even for unusual input.
+    const index = Math.min(bySequence ?? Infinity, bySource ?? Infinity)
+    const existing = merged[index]
     if (existing) {
       if (JSON.stringify(existing) !== JSON.stringify(event))
         invalid('idempotency_conflict', 'Transcript history conflicts with an accepted event.')
-    } else merged.push(event)
+    } else {
+      indexEvent(event, merged.length)
+      merged.push(event)
+    }
   }
   merged.sort((a, b) => (BigInt(a.seq) < BigInt(b.seq) ? -1 : 1))
   for (let i = 1; i < merged.length; i++)

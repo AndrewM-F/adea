@@ -78,11 +78,11 @@ export function workspaceSectionDescription(
  * its navigation and the Appearance section; each section here only names
  * itself and renders its app-owned panel, which the host loads on demand.
  *
- * Build the list once per dialog and keep it: the framework mounts one panel per
- * section object, so a rebuilt list remounts the open panel and drops its state
- * (an open confirmation, a draft). The workspace is therefore read through
- * `workspaceName`, and the workspace sections render their own description,
- * which names the workspace and must follow it when the active workspace changes.
+ * Build the list once per dialog and read changing workspace context through
+ * `workspaceName`. The framework keys panels by section id and keeps the active
+ * panel mounted when the list is rebuilt, so a replacement renderer for the
+ * same id does not replace it. Workspace descriptions must remain reactive to
+ * follow changes to the active workspace.
  */
 export function workspaceSettingsSections(options: {
   workspaceName(): string
