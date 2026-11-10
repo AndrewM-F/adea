@@ -536,3 +536,15 @@ Branch/PR:
 Use exact command names and outcomes. Mention external changes separately from local changes, and distinguish completed work from recommendations.
 
 <!-- /code-foundry-managed: completion-report -->
+
+## Design canvas sync
+
+This repository's Claude design canvas is the Adea App canvas
+(`https://claude.ai/artifact/3HDZ1rsehA5eVz7tSpVidP`). It must match what is on
+`main`: any drift between the canvas and the shipped code is a design bug.
+
+When an MR changes anything a user can see (screens, states, layout and copy),
+fill in the **Design canvas** section of the MR template: list each changed view
+with its verbatim copy and the source files. After the MR merges, the canvas is
+republished from `main`. MRs with no user-visible change tick the "No
+user-visible change" box instead.
