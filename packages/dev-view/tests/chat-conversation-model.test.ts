@@ -1022,6 +1022,13 @@ describe('ChatConversationModel', () => {
       source: 'chat_user',
       text: 'hello',
     })
+    // The dedicated input transport is text only: files are refused, never silently dropped.
+    await expect(
+      model.send(live.id, 'with a file', {
+        attachmentIds: ['00000000-0000-4000-8000-0000000000aa'],
+      })
+    ).rejects.toMatchObject({ code: 'capability_unavailable' })
+    expect(inputs).toHaveLength(1)
   })
 
   test('with no input transport a message joins the follow-up queue and is delivered when the harness is ready', async () => {
@@ -1069,6 +1076,11 @@ describe('ChatConversationModel', () => {
     bodies.length = 0
     await model.send(live.id, 'later')
     expect(bodies.map((body) => body.action)).toEqual(['read', 'enqueue'])
+    // Stored attachments ride on the queued message (#1392); the host opens them at delivery.
+    bodies.length = 0
+    const attachmentIds = ['00000000-0000-4000-8000-0000000000aa']
+    await model.send(live.id, 'files', { attachmentIds })
+    expect(bodies[1]).toMatchObject({ action: 'enqueue', text: 'files', attachmentIds })
   })
 
   test("reads the state of the session's active run from the host", async () => {

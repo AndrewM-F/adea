@@ -3,6 +3,7 @@ import {
   decodeFollowUpQueueEventPayload,
   decodeFollowUpQueueRequest,
   decodeFollowUpQueueSnapshot,
+  FOLLOW_UP_ATTACHMENT_BYTES_MAX,
   FOLLOW_UP_QUEUE_MAX_BYTES,
   FOLLOW_UP_QUEUE_MAX_ITEMS,
   type FollowUpQueueEventPayload,
@@ -39,11 +40,50 @@ type State = {
   outboxPublication?: 'prepared' | 'attempted' | 'delivered'
   stopped: boolean
 }
+/** One stored attachment's authorized text, as the attachment store opened it just now. */
+export type FollowUpAttachmentText = Readonly<{ name: string; text: string }>
+/**
+ * Opens a message's attachments for this exact session generation. Throws the store's own
+ * refusal (for example `not_found` once a file was removed); never returns a partial list.
+ */
+export type FollowUpAttachmentReader = (
+  binding: Readonly<{ runtimeSessionId: string; generation: number }>,
+  attachmentIds: readonly string[]
+) => readonly FollowUpAttachmentText[]
+
+/**
+ * The prompt a message with attachments becomes: the typed text, then each file as a fenced
+ * text block under its display name. The fence is longer than any backtick run in the file, so
+ * file content cannot close it; the content is inert text and is never interpreted here.
+ */
+export function composeFollowUpPrompt(
+  text: string,
+  attachments: readonly FollowUpAttachmentText[]
+): string {
+  if (attachments.length === 0) return text
+  const blocks = attachments.map(({ name, text: body }) => {
+    const longest = Math.max(0, ...Array.from(body.matchAll(/`+/g), (match) => match[0].length))
+    const fence = '`'.repeat(Math.max(3, longest + 1))
+    const bytes = new TextEncoder().encode(body).byteLength
+    return `Attached file: ${name} (text/plain, ${bytes} bytes)\n${fence}text\n${body}${
+      body.endsWith('\n') ? '' : '\n'
+    }${fence}`
+  })
+  return [text, ...blocks].join('\n\n')
+}
+
+function attachmentBytes(attachments: readonly FollowUpAttachmentText[]): number {
+  const encoder = new TextEncoder()
+  return attachments.reduce((sum, item) => sum + encoder.encode(item.text).byteLength, 0)
+}
+
 type Authorization = { idempotencyKey?: string; authorize: () => Promise<() => void> }
 type Attempt = {
   attempt: true
   request: FollowUpQueueRequest
   item: FollowUpQueueItem
+  /** The text handed to the transport: the message plus its attachments. */
+  prompt: string
   live: FollowUpLiveState
   fence: () => void
 }
@@ -57,6 +97,8 @@ export function createFollowUpQueue(input: {
   scope: Scope
   key?: () => Buffer
   resolve: (runtimeSessionId: string) => FollowUpLiveState
+  /** Without a reader, a message that names attachments is refused as unavailable. */
+  attachments?: FollowUpAttachmentReader
   publish: (event: FollowUpQueueEventPayload) => void
   isPublished?: (event: FollowUpQueueEventPayload) => boolean
   deliver?: (input: {
@@ -226,7 +268,7 @@ export function createFollowUpQueue(input: {
       runtimeSessionId: state.runtimeSessionId,
       generation: state.generation,
       version: state.version,
-      items: state.items.map(({ text: _text, ...item }) => item),
+      items: state.items.map(({ text: _text, attachmentIds: _attachments, ...item }) => item),
       change,
       ...(state.lastDelivery ? { lastDelivery: state.lastDelivery } : {}),
     })
@@ -283,6 +325,9 @@ export function createFollowUpQueue(input: {
         version: request.expectedVersion,
         ...('messageId' in request ? { messageId: request.messageId } : {}),
         ...('text' in request ? { text: request.text } : {}),
+        ...('attachmentIds' in request && request.attachmentIds
+          ? { attachmentIds: request.attachmentIds }
+          : {}),
         ...('messageIds' in request ? { messageIds: request.messageIds } : {}),
       })
       const prior = state.operations.find((entry) => entry.key === key)
@@ -306,7 +351,29 @@ export function createFollowUpQueue(input: {
           state.items.reduce((sum, item) => sum + item.bytes, 0) + bytes > FOLLOW_UP_QUEUE_MAX_BYTES
         )
           error('limit_exceeded', 'follow-up queue limit reached')
-        state.items.push({ id: request.messageId, text: request.text, bytes, state: 'queued' })
+        const ids = request.attachmentIds
+        if (ids) {
+          if (!input.attachments)
+            error('capability_unavailable', 'this host cannot send attachments with a message')
+          // Opened now only to refuse a missing, removed or oversized file before it is queued;
+          // delivery opens them again and sends what is stored then.
+          if (
+            attachmentBytes(
+              input.attachments(
+                { runtimeSessionId: request.runtimeSessionId, generation: state.generation },
+                ids
+              )
+            ) > FOLLOW_UP_ATTACHMENT_BYTES_MAX
+          )
+            error('limit_exceeded', 'attachments are too large to send with one message')
+        }
+        state.items.push({
+          id: request.messageId,
+          text: request.text,
+          bytes,
+          state: 'queued',
+          ...(ids ? { attachmentIds: [...ids] } : {}),
+        })
         state.seenIds.push(request.messageId)
       } else if (request.action === 'remove') {
         const removed = state.items.find((item) => item.id === request.messageId)
@@ -332,6 +399,20 @@ export function createFollowUpQueue(input: {
           error('invalid_state', 'follow-up delivery requires a fresh observed input boundary')
         const item = state.items[0]
         if (!item) error('not_found', 'follow-up queue is empty')
+        // Re-open the attachments at use time, before any claim: a file removed since the
+        // message was queued refuses delivery plainly instead of making it ambiguous.
+        let prompt = item.text
+        if (item.attachmentIds) {
+          if (!input.attachments)
+            error('capability_unavailable', 'this host cannot send attachments with a message')
+          const files = input.attachments(
+            { runtimeSessionId: request.runtimeSessionId, generation: state.generation },
+            item.attachmentIds
+          )
+          if (attachmentBytes(files) > FOLLOW_UP_ATTACHMENT_BYTES_MAX)
+            error('limit_exceeded', 'attachments are too large to send with one message')
+          prompt = composeFollowUpPrompt(item.text, files)
+        }
         releaseDeliveryClaim = await storage.tryDeliveryClaim(request.runtimeSessionId)
         if (!releaseDeliveryClaim)
           error('invalid_state', 'another follow-up delivery is still active')
@@ -343,7 +424,7 @@ export function createFollowUpQueue(input: {
         // Persist the claim before handing text to any transport. A crash here
         // is intentionally ambiguous and never causes a blind retry.
         publish(state, 'delivery_started')
-        return { attempt: true, request, item, live, fence }
+        return { attempt: true, request, item, prompt, live, fence }
       }
       fence()
       liveFor(request)
@@ -385,7 +466,7 @@ export function createFollowUpQueue(input: {
     attempt: Attempt,
     retain: (pending: Promise<{ ok: boolean }>) => void
   ): Promise<FollowUpQueueSnapshot> {
-    const { request, item, fence } = attempt
+    const { request, item, prompt, fence } = attempt
     const controller = new AbortController()
     const flightKey = `${request.runtimeSessionId}:${request.expectedGeneration}`
     inFlight.set(flightKey, controller)
@@ -416,7 +497,7 @@ export function createFollowUpQueue(input: {
         generation: request.expectedGeneration,
         runId: attempt.live.runId!,
         messageId: item.id,
-        text: item.text,
+        text: prompt,
         signal: controller.signal,
         deliveryBinding: attempt.live.deliveryBinding,
       })

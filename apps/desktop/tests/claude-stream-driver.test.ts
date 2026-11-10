@@ -19,6 +19,23 @@ const installation = {
 }
 
 describe('Claude stream mapping', () => {
+  test("the init message's slash commands become an available-commands update, names only", () => {
+    expect(
+      claudeUpdates({
+        type: 'system',
+        subtype: 'init',
+        session_id: 's',
+        slash_commands: ['compact', 'review', 42],
+      })
+    ).toEqual([
+      {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [{ name: 'compact' }, { name: 'review' }],
+      },
+    ])
+    expect(claudeUpdates({ type: 'system', subtype: 'init' })).toEqual([])
+  })
+
   test('text deltas, tool calls and the result become the updates the producer reads', () => {
     expect(
       claudeUpdates({

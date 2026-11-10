@@ -453,6 +453,7 @@ type RuntimeEventKind =
   | 'checkpoint.restore_failed'
   | 'subagent.observed'
   | 'usage.observed'
+  | 'commands.available'
   | 'queue.updated'
   | 'terminal.command_started'
   | 'terminal.command_finished'
@@ -2941,6 +2942,59 @@ Event constraints:
   older terminal bodies are references to separately bounded terminal storage;
 - gaps return `resync_required` with checkpoint anchor; clients never advance
   past an unexplained gap.
+
+### Harness-advertised commands (2026-11-10)
+
+`commands.available` records the commands a harness itself said it accepts as
+`/<name>`: ACP `available_commands_update`, and Claude Code's `slash_commands` in
+its stream `init` message (names only; it reports no description or input hint).
+The canonical decoder admits it only from `acp` or `native` sources, with
+`authoritative` confidence and `workspace_metadata` classification.
+
+```ts
+type RuntimeCommandsAvailablePayload = {
+  schemaVersion: 1
+  commands: {
+    name: string // 1-64 of [A-Za-z0-9._:-], starting with a letter or digit
+    description?: string // 1-256 characters, no control characters
+    takesInput?: true // the harness said the command takes input
+  }[] // at most 64, distinct names
+}
+```
+
+- Each report is the whole set for the generation; the newest replaces earlier
+  ones and an empty set means none are offered.
+- The ACP producer drops a leading `/`, keeps only names that fit, leaves out a
+  description that does not fit (never truncated), keeps at most the first 64,
+  and records a report only when the set changed.
+- Agent view offers the newest set of the generation on screen as one-click
+  Suggestions above the composer. A chip sends exactly `/<name>` through the
+  ordinary send path; a command that takes input is not offered, because one
+  click could never complete it. The chips are disabled, with the reason in
+  words, while sending is unavailable, disconnected or archived.
+- A command is a name only. Nothing in Adea runs, expands or vouches for it; the
+  harness decides what `/<name>` does.
+
+### Harness plans (2026-11-10)
+
+The ACP producer maps the harness's own `plan` session update to `plan.observed`
+(the existing `RuntimePlanPayload`), appended with producer ownership of that kind
+(`ownedActivityKinds: ['plan.observed']`), `source: 'acp'`, `authoritative`, and
+`workspace_private` classification, because entries describe the person's work.
+
+- ACP requires every `plan` update to carry the whole plan, so the payload is
+  `complete: true` and uses one `planId` per run (`acp-plan-<harnessRunId>`); the
+  newest snapshot replaces the earlier one in Agent view. An empty plan is recorded.
+- Each entry becomes an item `{ id: 'entry-<n>', title, status }` with the entry's
+  text and its ACP status (`pending`, `in_progress`, `completed`). ACP priority is
+  not carried.
+- The plan's own status is `unknown` and no `summary` is sent: the harness reports
+  neither, and the producer never counts or derives one.
+- An entry with no text, text over 512 characters, or a status ACP does not define
+  refuses the whole update. Part of a plan is never recorded as the whole of it.
+- A repeated identical plan is not recorded again.
+- Claude Code's stream sends no plan update. Its to-do tool is a tool call, and a
+  tool call is never turned into a plan.
 
 ### Context and token usage observations (#1391)
 
@@ -5549,15 +5603,42 @@ Open/remove always reauthorize the bound session at use time.
 The production host composition and authenticated local operations are wired.
 The dev-view chat canvas consumes upload and remove: a picker and chips for files the
 host accepts, with the limits stated before a file is chosen, an upload retried under
-one idempotency key after a lost answer, and the words "Stored on this device only. The
-assistant does not receive attachments yet." beside stored files. It does not open
-stored content and keeps no list beyond what it staged in the current session generation.
-Request-to-message attachment association, harness delivery,
-image/binary/bulk transfer, remote/cloud storage and packaged owner-journey
-qualification remain separate integration work. The consumer must offer no
-unsupported action and make no delivered-to-agent claim from these events.
-UI416, consumer1385 and transcript-history1396 are not changed by this producer
-increment.
+one idempotency key after a lost answer, and the words "Stored on this device only. Your
+next message sends these files to the assistant as text." beside stored files. It does not
+open stored content and keeps no list beyond what it staged in the current session generation.
+Image/binary/bulk transfer, remote/cloud storage and packaged owner-journey qualification
+remain separate integration work. `attachment.added`/`attachment.removed` events are still
+not evidence of delivery; a consumer makes no delivered-to-agent claim from them.
+
+### Delivery with a message (2026-11-10)
+
+A message sent from the canvas carries the host ids of the files its tray holds as
+`stored`. `dev.session.followUps` `enqueue` accepts an optional `attachmentIds` list:
+1 to 4 distinct lowercase UUIDs (`FOLLOW_UP_ATTACHMENTS_MAX`). Only `enqueue` may name
+attachments, and the dedicated text-only input transport refuses a message with files
+(`capability_unavailable`) instead of dropping them.
+
+- At enqueue the host opens every named file for the exact session generation, through
+  the same store `open` path and live-binding checks as `dev.session.attachmentOpen`. A
+  missing, removed, foreign, stale-generation or archived-session file refuses the
+  whole message; the decoded text of all files together is bounded by
+  `FOLLOW_UP_ATTACHMENT_BYTES_MAX` (256 KiB) or the message is `limit_exceeded`. A host
+  composed without the attachment store refuses with `capability_unavailable`.
+- The queue keeps only the ids, inside its sealed per-generation state. They are part of
+  the enqueue idempotency digest, so a retry naming other files is
+  `idempotency_conflict`. `queue.updated` events carry neither ids nor text.
+- At `deliver`, before the delivery claim, the host opens the files again (use-time
+  authorization). A file removed since queueing refuses delivery plainly with the
+  store's code; the message stays `queued`, nothing is claimed and nothing becomes
+  ambiguous. The opened text is the snapshot handed over.
+- The harness receives one prompt: the typed text, then for each file a line
+  `Attached file: <name> (text/plain, <bytes> bytes)` and a fenced `text` block whose
+  backtick fence is longer than any backtick run in the file. Content is inert text; the
+  host never interprets, renders or executes it. Display names are already restricted to
+  the safe ASCII set above.
+- After the host accepts the message the canvas drops those files from its tray. Their
+  stored copies stay on the device until removed, and an unconfirmed upload never rides
+  on a message.
 
 ## Files and search
 

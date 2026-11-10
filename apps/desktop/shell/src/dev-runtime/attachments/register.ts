@@ -67,5 +67,20 @@ export function registerChatAttachmentRuntime(input: {
       return store.remove(binding, body.attachmentId as string)
     })
   }
-  return Object.freeze({ commands: [...commands] as DevOperation[], store })
+  /**
+   * #1392 delivery: the text of each available attachment, in order, for this exact session
+   * generation. Any missing, removed or foreign id refuses the whole read with the store's code.
+   */
+  function readForDelivery(binding: AttachmentBinding, attachmentIds: readonly string[]) {
+    const session = assertBinding(binding)
+    if (session.archived) throw new AttachmentError('invalid_state')
+    return attachmentIds.map((attachmentId) => {
+      const opened = store.open(binding, attachmentId)
+      return {
+        name: opened.attachment.name,
+        text: Buffer.from(opened.contentBase64, 'base64').toString('utf8'),
+      }
+    })
+  }
+  return Object.freeze({ commands: [...commands] as DevOperation[], store, readForDelivery })
 }

@@ -11,6 +11,7 @@ import {
   type FollowUpQueueEventPayload,
 } from './dev-runtime-follow-up-event'
 import { usageDataRecord, type RuntimeUsageObservedPayload } from './dev-runtime-usage'
+import type { RuntimeCommandsAvailablePayload } from './dev-runtime-commands'
 import { assertWellFormedUnicode } from './dev-runtime-unicode'
 import { cborByteLength } from './dev-runtime-cbor-length'
 import {
@@ -70,6 +71,7 @@ export const runtimeEventKinds = [
   ...runtimeActivityEventKinds,
   'subagent.observed',
   'usage.observed',
+  'commands.available',
   'terminal.command_started',
   'terminal.command_finished',
   'terminal.cwd_changed',
@@ -104,11 +106,13 @@ export type RuntimeEvent<K extends RuntimeEventKind = RuntimeEventKind> = Readon
   kind: K
   payload: K extends 'usage.observed'
     ? RuntimeUsageObservedPayload
-    : K extends 'queue.updated'
-      ? FollowUpQueueEventPayload
-      : K extends RuntimeActivityEventKind
-        ? RuntimeActivityPayloads[K]
-        : unknown
+    : K extends 'commands.available'
+      ? RuntimeCommandsAvailablePayload
+      : K extends 'queue.updated'
+        ? FollowUpQueueEventPayload
+        : K extends RuntimeActivityEventKind
+          ? RuntimeActivityPayloads[K]
+          : unknown
 }>
 
 /** Existing runtime-events-v1 data-frame budget; includes the entire encoded event. */

@@ -200,6 +200,118 @@ describe('ACP structured-update producer', () => {
     expect(log.events()).toHaveLength(0)
   })
 
+  test('advertised commands become one commands.available fact per change, bounded and never truncated', () => {
+    const { log, producer } = setup()
+    const update = (availableCommands: unknown) => ({
+      sessionUpdate: 'available_commands_update',
+      availableCommands,
+    })
+    expect(
+      producer.observe(
+        update([
+          { name: '/review', description: '  Review the current changes  ' },
+          { name: 'compact' },
+          { name: 'web', description: 'Search the web', input: { hint: 'query' } },
+          { name: 'has space' },
+          { name: 'compact' },
+          { name: 'long', description: 'x'.repeat(300) },
+          { description: 'no name' },
+          'not a record',
+        ])
+      )
+    ).toMatchObject({ outcome: 'appended' })
+    expect(producer.observe(update([{ name: 'review' }]))).toMatchObject({ outcome: 'appended' })
+    // The same set again is not a new fact.
+    expect(producer.observe(update([{ name: 'review' }]))).toMatchObject({ outcome: 'duplicate' })
+    expect(producer.observe(update('nope'))).toMatchObject({ outcome: 'refused' })
+    const events = log.events()
+    expect(events.map((event) => event.kind)).toEqual(['commands.available', 'commands.available'])
+    expect(events[0]!.payload).toEqual({
+      schemaVersion: 1,
+      commands: [
+        { name: 'review', description: 'Review the current changes' },
+        { name: 'compact' },
+        { name: 'web', description: 'Search the web', takesInput: true },
+        { name: 'long' },
+      ],
+    })
+    expect(events[0]).toMatchObject({
+      source: 'acp',
+      confidence: 'authoritative',
+      classification: 'workspace_metadata',
+    })
+  })
+
+  test('a plan update is the whole plan as the harness sent it, recorded once per change', () => {
+    const { log, producer } = setup()
+    const plan = (entries: unknown[]) => ({ sessionUpdate: 'plan', entries })
+    expect(
+      producer.observe(
+        plan([
+          { content: 'Read the failing test', priority: 'high', status: 'completed' },
+          { content: 'Fix the parser', priority: 'medium', status: 'in_progress' },
+          { content: 'Run the suite', priority: 'low', status: 'pending' },
+        ])
+      )
+    ).toMatchObject({ outcome: 'appended' })
+    // The same plan again is no new fact; a changed plan is.
+    expect(
+      producer.observe(
+        plan([
+          { content: 'Read the failing test', priority: 'high', status: 'completed' },
+          { content: 'Fix the parser', priority: 'medium', status: 'in_progress' },
+          { content: 'Run the suite', priority: 'low', status: 'pending' },
+        ])
+      )
+    ).toEqual({ outcome: 'duplicate' })
+    producer.observe(plan([{ content: 'Read the failing test', status: 'completed' }]))
+    const events = log.events()
+    expect(events.map((event) => event.kind)).toEqual(['plan.observed', 'plan.observed'])
+    expect(events[0]!.payload).toEqual({
+      schemaVersion: 1,
+      planId: 'acp-plan-run-1',
+      // ACP reports no status for the plan as a whole, and nothing is counted.
+      status: 'unknown',
+      items: [
+        { id: 'entry-1', title: 'Read the failing test', status: 'completed' },
+        { id: 'entry-2', title: 'Fix the parser', status: 'in_progress' },
+        { id: 'entry-3', title: 'Run the suite', status: 'pending' },
+      ],
+      complete: true,
+    })
+    expect(events[1]!.payload).toMatchObject({ planId: 'acp-plan-run-1', complete: true })
+    expect(events.every((event) => event.source === 'acp')).toBe(true)
+    expect(events.every((event) => event.classification === 'workspace_private')).toBe(true)
+    // An empty plan is a report that there is no plan left.
+    expect(producer.observe(plan([]))).toMatchObject({ outcome: 'appended' })
+  })
+
+  test('a plan entry that does not fit or has no ACP status refuses the update, never part of it', () => {
+    const { log, producer } = setup()
+    for (const entries of [
+      [{ content: 'x'.repeat(513), status: 'pending' }],
+      [{ content: '', status: 'pending' }],
+      [{ content: 'ok', status: 'done' }],
+      [{ content: 'ok' }],
+      ['not an entry'],
+    ])
+      expect(producer.observe({ sessionUpdate: 'plan', entries })).toMatchObject({
+        outcome: 'refused',
+      })
+    expect(producer.observe({ sessionUpdate: 'plan' })).toMatchObject({ outcome: 'refused' })
+    expect(log.events()).toHaveLength(0)
+  })
+
+  test('at most 64 advertised commands are kept', () => {
+    const { log, producer } = setup()
+    producer.observe({
+      sessionUpdate: 'available_commands_update',
+      availableCommands: Array.from({ length: 70 }, (_, index) => ({ name: `c${index}` })),
+    })
+    const payload = log.events()[0]!.payload as { commands: unknown[] }
+    expect(payload.commands).toHaveLength(64)
+  })
+
   test('usage is recorded only with a host-supplied model', () => {
     const without = setup()
     expect(

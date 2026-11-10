@@ -7,7 +7,7 @@ import type { AcpLane } from './acp-lane'
 import { EVENT_PAGE_MAX, type SessionEventLog } from './events'
 import type { RunHistoryStore } from './runs'
 import { RUN_ACTIVE_STATES } from './status'
-import { createFollowUpQueue } from './follow-ups'
+import { createFollowUpQueue, type FollowUpAttachmentReader } from './follow-ups'
 
 function queueSourceEventId(payload: {
   runtimeSessionId: string
@@ -28,10 +28,26 @@ export function registerFollowUpQueue(input: {
   events: SessionEventLog
   lane: AcpLane
   structuredDelivery: boolean
+  readAttachments?: () => FollowUpAttachmentReader | undefined
 }) {
+  const readAttachments = input.readAttachments
   const queue = createFollowUpQueue({
     dataDir: input.dataDir,
     scope: input.scope,
+    ...(readAttachments
+      ? {
+          attachments: (binding, ids) => {
+            const reader = readAttachments()
+            if (!reader)
+              throw {
+                code: 'capability_unavailable',
+                retryable: false,
+                message: 'chat attachments are unavailable on this host',
+              }
+            return reader(binding, ids)
+          },
+        }
+      : {}),
     resolve: (id) => {
       const session = input.resolveSession(id)
       if (!session)

@@ -48,7 +48,7 @@ appear on the desktop, because nothing supplies the service there.
 ## Still open
 
 - Suggestion has no producer (unchanged from the 2026-10-15 matrix).
-- Attachments are stored on the device but not delivered to the assistant (#1392).
+- Attachments are stored on the device and, since 2026-11-10, delivered to the assistant as text with the next message (#1392; see `docs/specs/dev-runtime.md`, Delivery with a message).
 - Packaged, soak and cross-product certification stay with #536, #42 and #130.
 - Green protected CI on exact heads waits for GitHub Actions to return. Until then the offline
   CI evidence above stands in, per the interim plan.

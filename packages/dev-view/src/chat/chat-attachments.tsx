@@ -29,6 +29,10 @@ export type AttachmentsBinding = Readonly<{
   retry(id: string): Promise<void>
   remove(id: string): Promise<void>
   dismissNotice(): void
+  /** Host ids of the stored files the next message carries. */
+  stored(): readonly string[]
+  /** Drops files the host accepted with a message from the tray. */
+  sent(attachmentIds: readonly string[]): void
 }>
 
 /** A view of this session generation's tray, released with the owner. */
@@ -53,6 +57,8 @@ export function createAttachmentsBinding(input: {
     retry: tray.retry,
     remove: tray.remove,
     dismissNotice: () => setNotice(undefined),
+    stored: tray.stored,
+    sent: tray.sent,
   }
 }
 

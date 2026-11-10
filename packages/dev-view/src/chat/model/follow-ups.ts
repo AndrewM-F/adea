@@ -35,6 +35,8 @@ export type FollowUpQueuePort = Readonly<{
       expectedVersion: number
       messageId: string
       text: string
+      /** Stored attachment ids (#1392) the host sends with this message. */
+      attachmentIds?: readonly string[]
       idempotencyKey?: string
     }>
   ): Promise<FollowUpQueueSnapshot>
@@ -114,7 +116,14 @@ export function createFollowUpQueuePort(
       mutate(
         identity,
         'enqueue',
-        { expectedVersion: input.expectedVersion, messageId: input.messageId, text: input.text },
+        {
+          expectedVersion: input.expectedVersion,
+          messageId: input.messageId,
+          text: input.text,
+          ...(input.attachmentIds && input.attachmentIds.length > 0
+            ? { attachmentIds: [...input.attachmentIds] }
+            : {}),
+        },
         input.idempotencyKey
       ),
     remove: (identity, input) =>

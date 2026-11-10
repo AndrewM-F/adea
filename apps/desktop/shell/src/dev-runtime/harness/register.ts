@@ -87,6 +87,7 @@ import { createRunHistoryStore, type RunHistoryStore } from './runs'
 import { RUN_ACTIVE_STATES, RUN_TERMINAL_STATES, canTransitionRun, runEventKind } from './status'
 import { summarizeWorkspaceRuns } from './workspace-summary'
 import { registerFollowUpQueue } from './follow-up-register'
+import type { FollowUpAttachmentReader } from './follow-ups'
 
 export type HarnessRuntimeInput = {
   /** Absent in production until a native/ACP adapter proves restore support. */
@@ -133,6 +134,11 @@ export type HarnessRuntimeInput = {
    * records a typed non-delivery instead of pretending the prompt shipped.
    */
   deliverPrompt?: PromptDeliverySeam
+  /**
+   * #1392: opens a queued message's stored attachments at delivery. Read lazily because the
+   * attachment store is composed after this runtime; absent, messages with attachments refuse.
+   */
+  readAttachments?: () => FollowUpAttachmentReader | undefined
   /**
    * #400 residue: harness-in-PTY spawn (the terminal runtime's spawn seam).
    * Spawns the host-resolved harness executable as the PTY child of a new
@@ -371,6 +377,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     events,
     lane,
     structuredDelivery: input.acpDriver?.deliverPrompt !== undefined,
+    ...(input.readAttachments ? { readAttachments: input.readAttachments } : {}),
   })
   const deviceDefault = createHarnessDeviceDefaultAuthority({ dataDir: input.dataDir })
   const preferences = createHarnessPreferenceAuthority({

@@ -603,9 +603,13 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     input.publish?.(event, payload)
     harness?.ingestSessionPublish(event, payload)
   }
+  // The attachment store is composed after the harness (it writes to the harness event log),
+  // so the follow-up queue reads it through this late-bound reference.
+  let attachmentReader: ReturnType<typeof registerChatAttachmentRuntime> | undefined
   harness = input.scope
     ? registerHarnessRuntime({
         authority: input.authority,
+        readAttachments: () => attachmentReader?.readForDelivery,
         dataDir: input.dataDir,
         scope: input.scope,
         resolveSession: (runtimeSessionId) => projectSession?.getSession(runtimeSessionId),
@@ -653,6 +657,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           events: harness.events,
         })
       : undefined
+  attachmentReader = attachments
   // #31 consumer zero-config: the opted-in boot warm never breaks the boot —
   // it is fire-and-forget, its every failure mode is a typed durable driver
   // state, and it is skipped entirely for a scripted (injected) driver.
