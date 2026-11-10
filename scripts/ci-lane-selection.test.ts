@@ -497,3 +497,41 @@ test('a mismatched synthetic merge makes every selector run its full lane', () =
     }
   })
 })
+
+test('the GitLab test lanes skip only a positively identified documentation-only change', () => {
+  expect(selectLane('tests', ['README.md', 'docs/guides/setup.md'])).toEqual({
+    applicable: false,
+  })
+  for (const path of ['apps/web/src/server/auth.ts', '.gitlab-ci.yml', 'bun.lock', 'x.sql']) {
+    expect(selectLane('tests', ['README.md', path])).toEqual({ applicable: true })
+  }
+})
+
+test(
+  'reads a GitLab merge request diff from its diff base and prints the selection without a step output file',
+  () => {
+    withRepository((directory, git) => {
+      const base = commit(directory, git, 'README.md')
+      const docs = commit(directory, git, 'docs/note.md')
+      const code = commit(directory, git, 'packages/ui/src/styles/theme.css')
+      const run = (head: string, diffBase: string) => {
+        const { GITHUB_EVENT_NAME: _a, GITHUB_OUTPUT: _b, ...inherited } = process.env
+        return execFileSync('node', [selector, 'tests'], {
+          cwd: directory,
+          encoding: 'utf8',
+          env: {
+            ...inherited,
+            CI_PIPELINE_SOURCE: 'merge_request_event',
+            CI_MERGE_REQUEST_DIFF_BASE_SHA: diffBase,
+            CI_COMMIT_SHA: head,
+          },
+        }).trim()
+      }
+      expect(run(docs, base)).toBe('{"applicable":false}')
+      expect(run(code, base)).toBe('{"applicable":true}')
+      // An unusable diff base fails open to the full lane.
+      expect(run(docs, 'not-a-sha')).toBe('{"applicable":true}')
+    })
+  },
+  realGitTimeout
+)

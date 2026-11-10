@@ -557,35 +557,31 @@ describe('test suite boundaries', () => {
     ])
   })
 
-  test('runs CodeQL for every main push, including release commits', () => {
-    const workflow = Bun.YAML.parse(
-      readFileSync(resolve(root, '.github/workflows/validation.yml'), 'utf8')
-    ) as {
-      on: { push: { branches: string[] } }
-      jobs: { 'default-branch-codeql': { if: string } }
-    }
-    expect(workflow.on.push.branches).toEqual(['main'])
-    expect(workflow.jobs['default-branch-codeql'].if).toBe(
-      "vars.CI_BILLING_PAUSED != 'true' && github.event_name == 'push'"
-    )
-  })
-
-  test('uses four E2E shards in the required pull-request validation lane', () => {
+  test('runs four E2E shards and two integration shards in the GitLab merge request pipeline', () => {
     const config = Bun.YAML.parse(
       readFileSync(resolve(root, '.github/code-foundry.yml'), 'utf8')
     ) as { e2e_shards: number }
-    const workflow = Bun.YAML.parse(
-      readFileSync(resolve(root, '.github/workflows/validation.yml'), 'utf8')
-    ) as {
-      jobs: {
-        validation: {
-          with: { 'e2e-shard-list': string; 'e2e-total-shards': number }
-        }
-      }
-    }
+    const pipeline = Bun.YAML.parse(
+      readFileSync(resolve(root, '.gitlab-ci.yml'), 'utf8')
+    ) as Record<
+      string,
+      { parallel?: number; variables?: Record<string, string>; rules?: unknown[] }
+    >
     expect(config.e2e_shards).toBe(4)
-    expect(workflow.jobs.validation.with['e2e-shard-list']).toBe('1,2,3,4')
-    expect(workflow.jobs.validation.with['e2e-total-shards']).toBe(4)
+    expect(pipeline.e2e!.parallel).toBe(4)
+    expect(pipeline.e2e!.variables).toMatchObject({
+      E2E_SHARD_INDEX: '$CI_NODE_INDEX',
+      E2E_TOTAL_SHARDS: '4',
+    })
+    expect(pipeline.integration!.parallel).toBe(2)
+    expect(pipeline.integration!.variables).toMatchObject({
+      INTEGRATION_SHARD_INDEX: '$CI_NODE_INDEX',
+      INTEGRATION_TOTAL_SHARDS: '2',
+    })
+    // Ready merge requests only: never on drafts, release merge requests or main pushes.
+    for (const job of ['integration', 'e2e', 'sim-frame-host', 'cloudflare-preview-guard']) {
+      expect(pipeline[job]!.rules![0]).toEqual(['.adea-rules', 'skip-main-push'])
+    }
   })
 
   test('partitions the integration inventory explicitly instead of delegating to Bun --shard', () => {

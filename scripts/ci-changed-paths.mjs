@@ -96,3 +96,14 @@ export function pushChangedPaths(event) {
   ensureEventCommitsAvailable([event.before, event.after])
   return diffPaths(event.before, event.after)
 }
+
+/**
+ * The paths a GitLab merge request pipeline changes: the source head compared with the merge
+ * request's diff base (the merge base GitLab records with the target branch). Both must be full
+ * commit ids; anything else throws, so the caller runs its full lane.
+ */
+export function mergeRequestChangedPaths(env = process.env) {
+  const base = env['CI_MERGE_REQUEST_DIFF_BASE_SHA']
+  const head = env['CI_COMMIT_SHA']
+  return pullRequestChangedPaths({ pull_request: { base: { sha: base }, head: { sha: head } } }, '')
+}

@@ -47,28 +47,23 @@ blocked: no isolated preview resources are configured`). It does not fall back
 to production bindings, and it does not publish an assets-only Worker: that
 Worker serves the static client but answers every API route with a 500, and a
 green Preview check for it would claim a working preview that does not exist.
-The Preview caller uses `cloudflare-deploy.yml@v1.53.1` and passes the seven
-selected values through its `build-env` input. Code Foundry restricts that
-input to the seven `ADEA_PREVIEW_*` names and exposes them only to the Worker
-build process. The caller still runs the `unavailable` guard path when no
-selection is configured; it does not create preview resources. Creating those
-resources is a separate decision. The Preview check is not a required status
-check, so merging is not blocked by it.
+No preview is deployed from merge requests: no isolated preview resources
+exist, and creating them is a separate decision.
 
-`cloudflare-preview.yml` reports one of three outcomes, decided by
-`scripts/preview-availability.mjs` with the same rules as `previewEnv`:
+The GitLab merge request job `cloudflare-preview-guard` (`.gitlab-ci.yml`)
+proves that state with `scripts/preview-availability.mjs`, which applies the
+same rules as `previewEnv`:
 
 - **Unavailable, no isolated resources** (none of the seven `ADEA_PREVIEW_*`
-  repository variables is set). The `unavailable` job passes and says so in a
-  notice and the job summary. It still builds the Worker, runs the config,
-  availability and workflow tests, and asserts that the preview build is
-  refused with the guard message. Only the deployment is skipped, and no
-  Cloudflare credential or deploy permission is present in that job.
-- **Configured** (a complete, valid selection). The `preview` job deploys, and a
-  failed deployment is a failed check.
-- **Invalid** (partial, production-valued or non-preview selection). The
-  `availability` job fails with the reason, and nothing else runs.
-  `test/cloudflare-config.test.ts` pins all of this.
+  variables is set). The job builds the Worker, runs the config and
+  availability tests, and asserts that the preview build is refused with the
+  guard message. No Cloudflare credential is present in the job.
+- **Configured or invalid** (any `ADEA_PREVIEW_*` value is set). The job fails:
+  a partial, production-valued or non-preview selection fails
+  `preview-availability.mjs`, and a complete selection is not `unavailable`.
+  Deploying a preview needs a deploy step first.
+
+`test/cloudflare-config.test.ts` pins the rules.
 
 The production `wrangler.jsonc` keeps `main` pointed at the source entry
 (`src/start/worker.ts`) because the Cloudflare Vite plugin requires that file
@@ -90,11 +85,8 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    Worker. The name
    `adea-web` now belongs to the static company site in `adea-ai/site`.
 2. **GitHub Actions deployment.** The repository-owned
-   `.github/workflows/cloudflare-preview.yml` and
-   `.github/workflows/cloudflare-production.yml` call the shared Code Foundry
-   Cloudflare workflow. The Preview caller pins `v1.53.1` to pass the validated
-   preview selection only to the build; the production caller currently pins
-   `v1.49.0`. Earlier release `v1.36.4` omitted the production Build Output
+   `.github/workflows/cloudflare-production.yml` calls the shared Code Foundry
+   Cloudflare workflow; it currently pins `v1.49.0`. Earlier release `v1.36.4` omitted the production Build Output
    before prebuilt upload and failed with "no root config found" despite a
    successful Vite build. Configure these repository secrets:
    - `CLOUDFLARE_API_TOKEN`: scoped to deploy the `octy-web` Worker

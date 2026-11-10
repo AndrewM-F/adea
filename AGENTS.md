@@ -48,7 +48,7 @@ module-spec router and shared UI guidance below when changing those subsystems.
 | Durable data and migrations     | `packages/db/src/schema/index.ts`, `packages/db/drizzle`, `packages/db/drizzle.config.ts`                                     |
 | Shared UI and app composition   | `packages/ui`, [shared UI design reference](docs/guides/shared-ui-design-reference.md)                                        |
 | Desktop shell                   | `apps/desktop`, [desktop README](apps/desktop/README.md)                                                                      |
-| CI and validation               | `.github/code-foundry.yml`, `.github/workflows/validation.yml`, `.github/workflows/review-policy.yml`                         |
+| CI and validation               | `.gitlab-ci.yml` (merge request gates), `.github/code-foundry.yml`, `.github/workflows/review-policy.yml`                     |
 | Database and deployment CI      | `.github/workflows/database-proof.yml`, `.github/workflows/cloudflare-db-migrate.yml`, `.github/workflows/tanstack-start.yml` |
 
 ## Adea commands

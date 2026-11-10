@@ -564,7 +564,14 @@ try {
   // An explicit target owns no loopback instance, so the lifecycle is not
   // proven there. That is stated rather than hidden: this lane did not prove
   // the lifecycle, and it does not claim it.
-  if (usesExplicitDatabase) {
+  // A CI service database is an instance this job alone owns, reached through a loopback forward,
+  // so the job hands over its administrative URL and the lifecycle is proven there as it is
+  // against the Compose instance. proveSelfHostedAuthLifecycle refuses a non-loopback URL.
+  const serviceAdminUrl =
+    process.env.ADEA_INTEGRATION_SERVICE_DATABASE === '1'
+      ? process.env.ADEA_INTEGRATION_SERVICE_ADMIN_URL
+      : undefined
+  if (usesExplicitDatabase && !serviceAdminUrl) {
     console.warn(
       'the self-hosted auth lifecycle was not proven: this run uses an explicit target and owns no loopback instance'
     )
@@ -585,9 +592,11 @@ try {
           stderr: result.stderr ?? '',
         }
       },
-      { databaseUrl: localAuthDatabaseUrl }
+      { databaseUrl: serviceAdminUrl ?? localAuthDatabaseUrl }
     )
-    console.log('the self-hosted auth lifecycle was proven against the local instance')
+    console.log(
+      `the self-hosted auth lifecycle was proven against the ${serviceAdminUrl ? "job's service" : 'local'} instance`
+    )
   }
   // Test-only provisioning for the capture proofs, independent of DATABASE_URL
   // (see startCaptureProvisioning). Without docker the proofs skip cleanly;
@@ -604,6 +613,12 @@ try {
   )
   if (captureProvisioning) {
     environment[captureProvisioningDatabaseUrlVariable] = captureProvisioning.databaseUrl
+  } else if (
+    process.env.ADEA_INTEGRATION_SERVICE_DATABASE === '1' &&
+    environment[captureProvisioningDatabaseUrlVariable]
+  ) {
+    // A CI job without Docker supplies its own throwaway capture instance (a per-job service).
+    console.log(`${captureProvisioningDatabaseUrlVariable} is the job's own capture service`)
   } else {
     console.warn(
       `Docker is unavailable; ${captureProvisioningDatabaseUrlVariable} is not provisioned and the migration-snapshot capture proofs will skip`

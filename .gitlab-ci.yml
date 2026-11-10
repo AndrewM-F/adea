@@ -42,3 +42,205 @@ bundled-pins:
     - export CCUSAGE_BUN="$(mise which bun)"
     - (cd "$CCUSAGE_CHECK" && BUN_INSTALL_CACHE_DIR="$CCUSAGE_CHECK/.cache" "$CCUSAGE_BUN" install --frozen-lockfile --production --ignore-scripts)
     - '"$CCUSAGE_CHECK"/node_modules/@ccusage/ccusage-linux-arm64/bin/ccusage --version'
+
+# --- Merge request test gates (adea#241) ------------------------------------------------------
+#
+# These used to be GitHub workflows (validation, database-proof, sim-frame-host,
+# cloudflare-preview). They run only in ready merge request pipelines: skip-main-push keeps them off
+# drafts, release merge requests and main pushes, so no test runs twice.
+#
+# Each job asks scripts/ci-lane-selection.mjs first and ends green straight away when the merge
+# request changes only prose documentation. A failed change detection runs the full lane.
+
+.adea-tests-selection:
+  script:
+    - |
+      selection=$(node scripts/ci-lane-selection.mjs tests)
+      echo "Lane selection: $selection"
+      case "$selection" in
+        *'"applicable":false'*)
+          echo "Only prose documentation changed; $CI_JOB_NAME does not apply."
+          exit 0
+          ;;
+      esac
+
+# A PostgreSQL 18 for one job, created with the job and removed with it. The CI containers have no
+# Docker socket, so the lanes cannot start the Compose instance they start locally; they use this
+# instance through their explicit-target path instead. It is the image and digest compose.yml pins.
+# The lanes accept a database without TLS only on loopback, so scripts/ci-postgres-service.mjs
+# forwards 127.0.0.1:5432 to the service for the rest of the job, then applies the same
+# infra/postgres/init files Compose does. The lanes see the same loopback URLs as a local run.
+.adea-postgres-service:
+  services:
+    - &adea-postgres-service
+      name: public.ecr.aws/docker/library/postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+      alias: postgres
+      variables:
+        POSTGRES_DB: agent_hq
+        POSTGRES_USER: agent_hq_local_admin
+        POSTGRES_PASSWORD: agent_hq_local_admin
+  variables:
+    DATABASE_URL: postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:5432/agent_hq?sslmode=disable
+    DATABASE_URL_UNPOOLED: postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:5432/agent_hq?sslmode=disable
+    DATABASE_MIGRATION_URL: postgresql://agent_hq_local_migration:agent_hq_local_migration@127.0.0.1:5432/agent_hq?sslmode=disable
+  script:
+    - bun scripts/ci-postgres-service.mjs forward 5432 postgres > "$TMPDIR/postgres-forward.log" 2>&1 &
+    - bun scripts/ci-postgres-service.mjs init "postgresql://agent_hq_local_admin:agent_hq_local_admin@127.0.0.1:5432/agent_hq?sslmode=disable"
+
+# Integration, in two shards on the test runner, each against its own PostgreSQL service.
+# scripts/integration-shard-entry.mjs maps the shard inputs onto the integration inventory. A second
+# service, forwarded to 127.0.0.1:5433, stands in for the throwaway instance the migration-snapshot
+# capture proofs start with Docker locally (same image and digest as scripts/capture-provisioning.mjs).
+# The self-hosted auth lifecycle is proven against the main service through its administrative URL.
+integration:
+  extends: [.adea-linux-tests, .adea-postgres-service]
+  stage: test
+  timeout: 45m
+  parallel: 2
+  # Unit first: it takes a test slot before the shards, and a failing pipeline stops there. build is
+  # listed so the shards still get its artifacts.
+  needs:
+    - job: build
+      optional: true
+    - job: unit
+      optional: true
+  # The first CI image with the PostgreSQL client (scripts/database-health.mjs runs psql). Drop this
+  # once the v1 templates use it (ci-templates 1.5.8).
+  image:
+    name: registry.gitlab.com/adea-ai/misc/ci-templates/ci:2026.11.5-6
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - when: on_success
+  services:
+    - *adea-postgres-service
+    - name: public.ecr.aws/docker/library/postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+      alias: postgres-capture
+      variables:
+        POSTGRES_PASSWORD: capture
+  variables:
+    ADEA_INTEGRATION_SERVICE_DATABASE: '1'
+    ADEA_INTEGRATION_SERVICE_ADMIN_URL: postgresql://agent_hq_local_admin:agent_hq_local_admin@127.0.0.1:5432/agent_hq?sslmode=disable
+    MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL: postgresql://postgres:capture@127.0.0.1:5433/postgres?sslmode=disable
+    INTEGRATION_SHARD_INDEX: $CI_NODE_INDEX
+    INTEGRATION_TOTAL_SHARDS: '2'
+  before_script:
+    - !reference [.adea-linux, before_script]
+    - !reference [.adea-tests-selection, script]
+    - bun install --frozen-lockfile
+    - !reference [.adea-postgres-service, script]
+    - bun scripts/ci-postgres-service.mjs forward 5433 postgres-capture > "$TMPDIR/postgres-capture-forward.log" 2>&1 &
+    - bun scripts/ci-postgres-service.mjs wait "$MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL"
+  script:
+    - bun run test:integration
+
+# E2E, in four shards on the test runner, inside the Playwright image whose version matches the
+# locked @playwright/test (the browsers come with the image; scripts/e2e-browser-server.mjs pins the
+# same digest for local Linux runs). The image runs as root and has no mise, so the job installs
+# mise and the repository's node and bun into folders on the builds volume that only these jobs
+# use, never into the shared /mise volume the `ci` user owns.
+e2e:
+  extends: [.adea-linux-tests, .adea-postgres-service]
+  stage: test
+  timeout: 45m
+  parallel: 4
+  # Unit first: it takes a test slot before the shards, and a failing pipeline stops there. build is
+  # listed so the shards still get its artifacts.
+  needs:
+    - job: build
+      optional: true
+    - job: unit
+      optional: true
+  image:
+    name: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+    docker:
+      platform: $ADEA_RUNNER_PLATFORM
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - when: on_success
+  variables:
+    ADEA_E2E_PREINSTALLED_BROWSERS: '1'
+    E2E_SHARD_INDEX: $CI_NODE_INDEX
+    E2E_TOTAL_SHARDS: '4'
+    MISE_VERSION: v2026.11.5
+    MISE_INSTALL_PATH: $CI_BUILDS_DIR/.playwright-tools/bin/mise
+    MISE_DATA_DIR: $CI_BUILDS_DIR/.playwright-tools/mise
+    MISE_CACHE_DIR: $CI_BUILDS_DIR/.playwright-tools/mise-cache
+    BUN_INSTALL_CACHE_DIR: $CI_BUILDS_DIR/.playwright-tools/bun-cache
+  before_script:
+    - !reference [.adea-linux-tmp, script]
+    - echo "container cpus=$(nproc) cpu.max=$(cat /sys/fs/cgroup/cpu.max 2>/dev/null) memory.max=$(cat /sys/fs/cgroup/memory.max 2>/dev/null)"
+    - '"$MISE_INSTALL_PATH" --version 2>/dev/null | grep -q "^${MISE_VERSION#v} " || curl -fsSL https://mise.run | sh'
+    - export PATH="$(dirname "$MISE_INSTALL_PATH"):$PATH"
+    - mise install --yes node bun
+    - eval "$(mise env -s bash)"
+    - !reference [.adea-tests-selection, script]
+    - bun install --frozen-lockfile
+    - !reference [.adea-postgres-service, script]
+  script:
+    - bun run test:e2e
+
+# The Agent Sim frame host: deployment helper tests, the generated qualification config, the hosted
+# Worker build and a Wrangler dry run. It needs no credential and deploys nothing; a real deploy is a
+# release step (release-local), not a merge request job.
+sim-frame-host:
+  extends: .adea-linux
+  stage: test
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - when: on_success
+  variables:
+    CLOUDFLARE_ACCOUNT_ID: '00000000000000000000000000000001'
+    SIM_EXPORT_PREFIX: qualification-only/agent-sim
+  before_script:
+    - !reference [.adea-linux, before_script]
+    - !reference [.adea-tests-selection, script]
+    - bun install --frozen-lockfile
+  script:
+    - node --test scripts/write-sim-host-wrangler-config.test.mjs scripts/check-sim-host-live.test.mjs scripts/verify-sim-host-deployment-prerequisites.test.mjs
+    - bun test scripts/verify-sim-host-fixture-build.test.ts
+    - node scripts/write-sim-host-wrangler-config.mjs
+    - bun scripts/build-sim-host.ts apps/web/dist-sim-host
+    - cd apps/web
+    - bunx --bun wrangler deploy --config sim-host.deploy.wrangler.json --dry-run --outdir "$TMPDIR/sim-host-dry-run"
+
+# The Cloudflare preview guard. No isolated preview resources exist, so no preview is deployed and no
+# Cloudflare credential is present. The job proves that state: the Worker builds, the configuration
+# and guard tests pass, and a preview build is refused by the isolation guard. A partial or
+# production-valued ADEA_PREVIEW_* selection fails preview-availability instead.
+cloudflare-preview-guard:
+  extends: .adea-linux
+  stage: test
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - when: on_success
+  before_script:
+    - !reference [.adea-linux, before_script]
+    - !reference [.adea-tests-selection, script]
+    - bun install --frozen-lockfile
+  script:
+    - bun scripts/preview-availability.mjs | tee "$TMPDIR/preview-availability.txt"
+    - |
+      grep -qx 'Preview availability: unavailable' "$TMPDIR/preview-availability.txt"
+    - (cd apps/web && bun run build:cloudflare)
+    - bun test apps/web/test/cloudflare-config.test.ts scripts/preview-availability.test.ts
+    - |
+      cd apps/web
+      # Same binary lookup as the old deploy workflow: bun hoists workspace bins to arbitrary levels.
+      binpath="$PWD"
+      while [ "$binpath" != / ]; do
+        [ -d "$binpath/node_modules/.bin" ] && PATH="$binpath/node_modules/.bin:$PATH"
+        binpath=$(dirname "$binpath")
+      done
+      command -v cf-wrangler >/dev/null || { echo 'cf-wrangler not found; the preview guard could not be exercised'; exit 1; }
+      status=0
+      out="$(CLOUDFLARE_PREVIEW_BUILD=true cf-wrangler build --mode preview 2>&1)" || status=$?
+      printf '%s\n' "$out"
+      if [ "$status" -eq 0 ]; then
+        echo 'The preview build succeeded without isolated resources; the guard no longer blocks it'
+        exit 1
+      fi
+      if ! printf '%s\n' "$out" | grep -qF 'Preview deployment blocked: no isolated preview resources are configured'; then
+        echo 'The preview build failed for a reason other than the isolation guard'
+        exit 1
+      fi
+      echo 'The preview build is refused by the isolation guard, as intended.'

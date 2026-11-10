@@ -443,26 +443,4 @@ describe('cloudflare.config.ts preview isolation', () => {
       }
     }
   })
-
-  test('the preview deploy job passes the selection as build input, not deploy secrets', async () => {
-    const workflow = Bun.YAML.parse(
-      await Bun.file(
-        new URL('../../../.github/workflows/cloudflare-preview.yml', import.meta.url)
-      ).text()
-    ) as {
-      jobs: {
-        preview: {
-          with: Record<string, string>
-          secrets: Record<string, unknown>
-        }
-      }
-    }
-    const preview = workflow.jobs.preview
-    const buildEnv = preview.with['build-env']
-    const buildEnvNames = [...buildEnv.matchAll(/"(ADEA_PREVIEW_[A-Z_]+)":/g)].map(
-      ([, name]) => name
-    )
-    expect(buildEnvNames.toSorted()).toEqual(Object.keys(selection).toSorted())
-    expect(JSON.stringify(preview.secrets)).not.toContain('ADEA_PREVIEW_')
-  })
 })

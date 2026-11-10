@@ -114,9 +114,8 @@ export const PACKAGE_RULES = {
     test: [
       'scripts/setup-source-contract-tests.mjs',
       // `desktop-local-content.test.ts` reads the desktop shell source;
-      // `cloudflare-config.test.ts` reads the preview and production workflows.
+      // `cloudflare-config.test.ts` reads the production workflow.
       'apps/desktop/shell/src/**',
-      '.github/workflows/cloudflare-preview.yml',
       '.github/workflows/cloudflare-production.yml',
     ],
   },

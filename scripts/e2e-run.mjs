@@ -5,8 +5,13 @@ import {
 } from './e2e-preparation.mjs'
 import { startBrowserServer } from './e2e-browser-server.mjs'
 
-// Linux CI uses the pinned browser environment; local runs retain their native browser setup.
+// A job that already runs inside the pinned Playwright image (GitLab CI, which has no Docker socket)
+// sets ADEA_E2E_PREINSTALLED_BROWSERS=1: its browsers are installed, so nothing is downloaded and
+// no browser container is started.
+const preinstalledBrowsers = process.env.ADEA_E2E_PREINSTALLED_BROWSERS === '1'
+// Other Linux CI uses the pinned browser environment; local runs retain their native browser setup.
 const useBrowserImage =
+  !preinstalledBrowsers &&
   process.platform === 'linux' &&
   (process.env.CI === 'true' || process.env.ADEA_E2E_BROWSER_IMAGE === '1')
 let browser
@@ -24,13 +29,14 @@ const handlers = new Map(
 )
 for (const [signal, handler] of handlers) process.on(signal, handler)
 try {
-  const preparation = useBrowserImage
-    ? runE2ePreparation(
-        undefined,
-        e2ePreparationCommands.filter(({ command }) => command !== 'bunx'),
-        controller.signal
-      )
-    : runE2ePreparation(undefined, undefined, controller.signal)
+  const preparation =
+    useBrowserImage || preinstalledBrowsers
+      ? runE2ePreparation(
+          undefined,
+          e2ePreparationCommands.filter(({ command }) => command !== 'bunx'),
+          controller.signal
+        )
+      : runE2ePreparation(undefined, undefined, controller.signal)
   const results = await Promise.allSettled([
     preparation,
     useBrowserImage

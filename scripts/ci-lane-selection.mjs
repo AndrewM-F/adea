@@ -1,5 +1,5 @@
 import { appendFileSync, readFileSync } from 'node:fs'
-import { pullRequestChangedPaths } from './ci-changed-paths.mjs'
+import { mergeRequestChangedPaths, pullRequestChangedPaths } from './ci-changed-paths.mjs'
 import { fileURLToPath } from 'node:url'
 
 // Selects what the path-sensitive pull-request lanes (the workspace visual lane and the Start host
@@ -27,6 +27,9 @@ const lanes = {
   // Only prose documentation is proven irrelevant. Unknown paths, structured
   // specs, SQL, all product code, dependencies and workflow edits still run.
   database: [],
+  // The GitLab test lanes (integration, E2E, the Sim frame host and the Cloudflare preview guard)
+  // use the same rule: a proven prose-docs-only change skips them, everything else runs them.
+  tests: [],
   visual: [...webInputs, /^\.github\/workflows\/visual-lane\.yml$/],
   host: [
     ...webInputs,
@@ -55,7 +58,7 @@ const visualLaneNonInputs = new Set(['scripts/e2e-playwright.mjs'])
 export function selectLane(lane, paths) {
   const inputs = lanes[lane]
   if (!inputs) throw new Error(`Unknown lane: ${lane}`)
-  if (lane === 'database') {
+  if (lane === 'database' || lane === 'tests') {
     const documentation = /^(?:README\.md|CHANGELOG\.md|LICENSE|NOTICE|docs\/.*\.md)$/
     return { applicable: paths.some((path) => !documentation.test(path)) }
   }
@@ -98,9 +101,18 @@ function main() {
     } catch {
       console.warn(`::warning::Change detection failed; running the full ${lane} lane.`)
     }
+  } else if (process.env['CI_PIPELINE_SOURCE'] === 'merge_request_event') {
+    try {
+      selection = selectLane(lane, mergeRequestChangedPaths(process.env))
+    } catch {
+      console.warn(`Change detection failed; running the full ${lane} lane.`)
+    }
   }
   const lines = Object.entries(selection).map(([key, value]) => `${key}=${value}`)
-  appendFileSync(process.env['GITHUB_OUTPUT'], `${lines.join('\n')}\n`)
+  // GitLab jobs read the JSON line below; only GitHub Actions has a step output file.
+  if (process.env['GITHUB_OUTPUT']) {
+    appendFileSync(process.env['GITHUB_OUTPUT'], `${lines.join('\n')}\n`)
+  }
   console.log(JSON.stringify(selection))
 }
 

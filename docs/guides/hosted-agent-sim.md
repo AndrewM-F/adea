@@ -74,8 +74,13 @@ The R2 adapter supplies known MIME types when metadata is absent; unknown types 
 
 `bun scripts/build-sim-host.ts apps/web/dist-sim-host` builds the dedicated Worker module and
 embeds the public frame bootstrap. `scripts/write-sim-host-wrangler-config.mjs` generates its
-deployment config, and `.github/workflows/sim-frame-host.yml` validates it on every change and
-deploys it only on a manual dispatch from `main`. The frame Worker has no database, Hyperdrive,
+deployment config. The `sim-frame-host` job in `.gitlab-ci.yml` validates both in every ready
+merge request (helper tests, generated config, build and a Wrangler dry run) and deploys nothing.
+A deploy is a manual release step from `main` with the Cloudflare credentials:
+`node scripts/verify-sim-host-deployment-prerequisites.mjs`, then
+`node scripts/write-sim-host-wrangler-config.mjs`, the build above,
+`bunx --bun wrangler deploy --config sim-host.deploy.wrangler.json` in `apps/web`, and
+`node scripts/check-sim-host-live.mjs https://agent-sim.adea-ai.workers.dev https://octy.ink`. The frame Worker has no database, Hyperdrive,
 Durable Object or secret. It holds the private R2 export (`SIM_EXPORT`) and one Service Binding,
 `SIM_AUTHORITY`, to the `SimAuthority` entrypoint the app Worker exports
 (`apps/web/src/start/sim-authority-entrypoint.ts`). That entrypoint has no `fetch` handler, so no
