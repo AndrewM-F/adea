@@ -12,8 +12,9 @@
 //     long-task budget (50 ms), no single delta over 100 ms. The one-frame target (16 ms) is
 //     reported beside it and not gated: on 2026-11-07 a full window with a 300-delta reply
 //     measured about 18 ms p95 on a 4-core Linux container, most of it in `buildChatTurns`
-//     re-redacting the whole delta streak for every delta. That is a recorded follow-up, not a
-//     reason to loosen the long-task gate.
+//     re-redacting the whole delta streak for every delta. On 2026-11-10 the per-fragment
+//     redaction and the assistant identity became cached by retained event, and the same run
+//     measured about 7 to 8 ms p95. The one-frame target stays reported, not gated.
 //
 // The browser's own share of a streamed delta (layout and paint) is measured by
 // apps/web/e2e/agent-view-streaming-performance.spec.ts, and the route's initial module graph is
