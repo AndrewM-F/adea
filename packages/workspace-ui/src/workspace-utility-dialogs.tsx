@@ -61,10 +61,11 @@ const searchResultIcon = (kind: SearchResult['kind']) =>
  * cmdk resolves `aria-activedescendant` through an `encodeURIComponent()`d
  * `data-value` selector while items register their value raw, so the key has
  * to survive `encodeURIComponent` unchanged or the combobox loses its active
- * option for any result whose id contains a reserved character.
+ * option for any result whose id contains a reserved character. Escape literal
+ * underscores first so an encoded colon (`_3A`) cannot collide with `_3A` in an id.
  */
 const searchResultKey = (result: SearchResult) =>
-  encodeURIComponent(`${result.kind}:${result.id}`).replaceAll('%', '_')
+  encodeURIComponent(`${result.kind}:${result.id}`).replaceAll('_', '_5F').replaceAll('%', '_')
 
 export function WorkspaceSearchDialog(props: {
   agents: readonly AgentSummary[]
