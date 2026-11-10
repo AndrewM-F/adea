@@ -27,7 +27,7 @@ concurrency:
 jobs:
   assets:
     name: Desktop assets
-    uses: adea-ai/app-framework/.github/workflows/desktop-release-assets.yml@9ba046d80699c484a994ff177b2a72b52e4db438 # v0.32.0
+    uses: adea-ai/app-framework/.github/workflows/desktop-release-assets.yml@c0d47a5bed1a1d47838e66063839560804f3374d # v0.33.0
     # The finalize job dispatches desktop-release-finalize.yml for a daily.
     permissions:
       contents: write
