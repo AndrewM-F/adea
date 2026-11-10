@@ -65,7 +65,7 @@ import {
   type AcpLaneDriver,
   type ResolvedHarnessInstallation,
 } from './acp-lane'
-import { createAcpEventProducer } from './acp-event-producer'
+import { createAcpEventProducer, providerQualifiedModel } from './acp-event-producer'
 import type { MemoryPreamble } from '../../memory/preamble'
 import type { MemoryAgentTrace } from '../../memory/provenance'
 import type { HarnessAccountResolution } from '../connections/register'
@@ -914,11 +914,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         }
       }
       const worktreeRoot = input.resolveWorktreeRoot?.(params.session.worktreeId)
+      // Usage is credited only to the provider the launch itself named.
+      const launchModel = providerQualifiedModel(params.run.modelId)
       const producer = createAcpEventProducer({
         events,
         session: params.session,
         harnessRunId: params.run.id,
         ...(worktreeRoot ? { worktreeRoot } : {}),
+        ...(launchModel ? { model: launchModel } : {}),
       })
       const updates = lane.subscribeUpdates({
         acpConnectionId: liveLane.id,
