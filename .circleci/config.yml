@@ -1,0 +1,94 @@
+# Build, release and publish only. GitLab CI tests and validates merge requests before they reach
+# main, so nothing here re-runs tests. Runs on pushes to main.
+#
+# release: release-please against GitLab (shared script from adea-ai/misc/ci-templates). On an
+#   ordinary commit it opens or updates the release merge request and sets it to auto-merge. Once a
+#   release merge request has merged, it waits for GitLab's build and unit jobs to pass on that
+#   merge commit itself, then creates the GitLab release and tag.
+# publish: only after a release; builds the released commit and runs the repo's own publish
+#   script, which skips versions npm already has. npm trusted publishing (OIDC), no provenance.
+#   Publishes @adea-ai/audio and @adea-ai/spatial.
+version: 2.1
+
+parameters:
+  release_tooling_ref:
+    type: string
+    default: circleci-3
+
+jobs:
+  release:
+    docker:
+      - image: cimg/node:24.22.2
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Fetch tags and the shared release tooling
+          command: |
+            git fetch -q --tags origin
+            npm install --silent --prefix "$HOME/rp" --no-audit --no-fund release-please@17.11.2
+            curl -fsS -H "PRIVATE-TOKEN: $GITLAB_RELEASE_TOKEN" -o "$HOME/release-please-gitlab.mjs" \
+              "https://gitlab.com/api/v4/projects/adea-ai%2Fmisc%2Fci-templates/repository/files/circleci%2Frelease-please-gitlab.mjs/raw?ref=<< pipeline.parameters.release_tooling_ref >>"
+      - run:
+          name: release-please
+          command: NODE_PATH="$HOME/rp/node_modules" node "$HOME/release-please-gitlab.mjs"
+      - persist_to_workspace:
+          root: .
+          paths: [release-out]
+
+  publish:
+    docker:
+      - image: cimg/node:24.22.2
+    resource_class: medium
+    steps:
+      - attach_workspace:
+          at: /tmp/release
+      - run:
+          name: Stop unless this commit released something
+          command: |
+            node -e 'process.exit(JSON.parse(require("fs").readFileSync("/tmp/release/release-out/released.json","utf8")).released.length?0:1)' ||
+              { echo "no release"; circleci-agent step halt; }
+      - checkout
+      - run:
+          name: Check out the released commit
+          command: |
+            sha=$(node -p 'JSON.parse(require("fs").readFileSync("/tmp/release/release-out/released.json","utf8")).released[0].sha')
+            git checkout -q "$sha"
+      - run:
+          name: Install bun and npm 12.2.0
+          command: |
+            npm install --prefix "$HOME/tools" --no-audit --no-fund bun@1.4.4 npm@12.2.0
+            echo "export PATH=$HOME/tools/node_modules/.bin:\$PATH" >> "$BASH_ENV"
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd packages/audio build
+      - run: bun run --cwd packages/spatial build
+      - run:
+          name: Drop publishConfig.provenance, which npm cannot honour on CircleCI
+          command: |
+            for f in $(git ls-files '*package.json' | grep -v node_modules); do
+              node -e '
+                const fs = require("fs"), f = process.argv[1], m = JSON.parse(fs.readFileSync(f, "utf8"))
+                if (m.publishConfig && "provenance" in m.publishConfig) {
+                  delete m.publishConfig.provenance
+                  fs.writeFileSync(f, JSON.stringify(m, null, 2) + "\n")
+                  console.log("provenance off: " + f)
+                }' "$f"
+            done
+      - run:
+          name: Publish with npm trusted publishing
+          command: |
+            npm --version
+            NPM_ID_TOKEN=$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')
+            export NPM_ID_TOKEN NPM_CONFIG_PROVENANCE=false
+            bun scripts/publish-packages.mjs
+
+workflows:
+  release:
+    when:
+      equal: [main, << pipeline.git.branch >>]
+    jobs:
+      - release:
+          context: release-please
+      - publish:
+          requires: [release]
+          context: npm-publish
