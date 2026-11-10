@@ -31,7 +31,7 @@ import {
   cliUpdateTrust,
   defaultUpdateChannel,
   locateCliInstall,
-  parseUpdateChannel,
+  parseCliUpdateChannel,
   updateCli,
   type CliInstall,
 } from '../shell/src/cli/update'
@@ -506,9 +506,9 @@ describe('adea update policy', () => {
   test('follows dev for a dev build and stable otherwise, and takes only known channels', () => {
     expect(defaultUpdateChannel('0.113.0-dev.4')).toBe('dev')
     expect(defaultUpdateChannel('0.113.0')).toBe('stable')
-    expect(parseUpdateChannel('daily')).toBe('daily')
-    expect(parseUpdateChannel(undefined)).toBeUndefined()
-    expect(() => parseUpdateChannel('beta')).toThrow('--channel')
+    expect(parseCliUpdateChannel('daily')).toBe('daily')
+    expect(parseCliUpdateChannel(undefined)).toBeUndefined()
+    expect(() => parseCliUpdateChannel('beta')).toThrow('--channel')
   })
 
   test('has a release only for the published platforms', () => {

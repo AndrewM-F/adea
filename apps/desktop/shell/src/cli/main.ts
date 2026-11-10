@@ -42,7 +42,7 @@ import {
   cliPlatform,
   defaultUpdateChannel,
   locateCliInstall,
-  parseUpdateChannel,
+  parseCliUpdateChannel,
   updateCli,
   type CliUpdateRun,
 } from './update'
@@ -560,7 +560,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         const flagChannel = flags.get('channel')
         let chosenChannel
         try {
-          chosenChannel = parseUpdateChannel(
+          chosenChannel = parseCliUpdateChannel(
             typeof flagChannel === 'string' ? flagChannel : undefined
           )
         } catch (error) {

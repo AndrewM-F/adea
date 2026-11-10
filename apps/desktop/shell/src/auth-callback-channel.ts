@@ -1,76 +1,28 @@
 // The native boundary for `adea://auth/callback` (docs/specs/desktop-auth.md
 // "The callback"). Electrobun 2.0.5's main-process `app.on('open-url', ...)`
-// hands the shell the URL the OS opened, for both a running app (warm delivery,
+// hands the shell the URL the OS opened, for a running app (warm delivery,
 // including the single-instance reopen) and a launch that carries the URL
-// (cold start). The native side buffers a URL that arrives before the shell
-// registered its handler, so this channel also buffers anything delivered
-// between subscription and the receiver being ready: the shell subscribes at
-// the top of its entry (before the boot's awaits) and attaches the receiver
-// once the command surface and gateway exist.
-//
-// The `app` seam is injected rather than imported so the desktop suite can
-// exercise cold and warm delivery with a mocked native boundary and without an
-// Electrobun runtime.
-export type DesktopAuthCallbackOpenUrlApp = Readonly<{
-  on(name: 'open-url', handler: (payload: { url?: unknown }) => void): unknown
-}>
+// (cold start). The framework's open-url channel buffers anything delivered
+// before the receiver is attached: the shell subscribes at the top of its entry
+// and attaches the receiver once the command surface and gateway exist. Over-long
+// URLs and pre-attach URLs beyond the bound are dropped, which is safe because
+// duplicate deliveries of one attempt are refused as replay downstream.
+import { createOpenUrlChannel } from '@adea-ai/app-framework/open-url-channel'
 
-/**
- * The number of pre-attach URLs the channel holds. A callback URL is short and
- * a burst before the receiver exists is at most a few duplicates of one
- * attempt, so a small bound is generous; anything beyond it is dropped rather
- * than buffered without limit.
- */
-export const DESKTOP_AUTH_CALLBACK_MAX_BUFFERED = 8
-/**
- * The longest URL the channel will accept. A real callback is well under this;
- * the bound keeps an oversized or hostile `open-url` payload from being held or
- * parsed.
- */
-export const DESKTOP_AUTH_CALLBACK_MAX_URL_LENGTH = 2048
+export type DesktopAuthCallbackOpenUrlApp = Parameters<typeof createOpenUrlChannel>[0]
+export type DesktopAuthCallbackChannel = ReturnType<typeof createOpenUrlChannel>
 
-export interface DesktopAuthCallbackChannel {
-  /** Attach the receiver; URLs captured before now (cold launch) drain first. */
-  attach(receive: (rawUrl: string) => void): void
-  dispose(): void
-}
+/** Pre-attach callback URLs held: a burst is at most a few duplicates of one attempt. */
+const DESKTOP_AUTH_CALLBACK_MAX_BUFFERED = 8
+/** The longest callback URL accepted; a real callback is well under it. */
+const DESKTOP_AUTH_CALLBACK_MAX_URL_LENGTH = 2048
 
-/**
- * Subscribe to Electrobun's `open-url` event and forward callback URLs to the
- * receiver attached with `attach`.
- *
- * URLs are ingested on a bounded buffer: a URL longer than
- * `DESKTOP_AUTH_CALLBACK_MAX_URL_LENGTH` is dropped, and once
- * `DESKTOP_AUTH_CALLBACK_MAX_BUFFERED` URLs are held, further pre-attach URLs
- * are dropped (the buffer never grows). Dropping is safe because duplicate
- * deliveries of one attempt are already refused as replay downstream.
- */
+/** Subscribe to Electrobun's `open-url` event for desktop sign-in callbacks. */
 export function createDesktopAuthCallbackChannel(
   app: DesktopAuthCallbackOpenUrlApp
 ): DesktopAuthCallbackChannel {
-  const pending: string[] = []
-  let receive: ((rawUrl: string) => void) | undefined
-
-  const unsubscribe = app.on('open-url', (payload) => {
-    const url = typeof payload?.url === 'string' ? payload.url : ''
-    if (url === '' || url.length > DESKTOP_AUTH_CALLBACK_MAX_URL_LENGTH) return
-    if (receive) {
-      receive(url)
-      return
-    }
-    if (pending.length >= DESKTOP_AUTH_CALLBACK_MAX_BUFFERED) return
-    pending.push(url)
+  return createOpenUrlChannel(app, {
+    maxBuffered: DESKTOP_AUTH_CALLBACK_MAX_BUFFERED,
+    maxLength: DESKTOP_AUTH_CALLBACK_MAX_URL_LENGTH,
   })
-
-  return {
-    attach(next) {
-      receive = next
-      while (pending.length > 0) next(pending.shift()!)
-    },
-    dispose() {
-      receive = undefined
-      pending.length = 0
-      if (typeof unsubscribe === 'function') unsubscribe()
-    },
-  }
 }

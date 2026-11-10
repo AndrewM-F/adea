@@ -40,15 +40,8 @@ describe('native window transparency preference', () => {
         }),
         ...nativeWindowProfileOptions(mode),
       }
-      expect(options).toMatchObject({
-        title: 'Adea',
-        url: 'http://127.0.0.1:4789/',
-        renderer: 'native',
-        transparent: true,
-        titleBarStyle: 'hiddenInset',
-        trafficLightOffset: { x: 0, y: 8 },
-        frame: { width: 1280, height: 840, x: 120, y: 90 },
-      })
+      // The framework owns the window defaults; Adea adds transparency and the profile.
+      expect(options).toMatchObject({ renderer: 'native', transparent: true })
       expect(mode?.partition).toContain('persist:adea-acceptance-')
     } finally {
       rmSync(dir, { recursive: true, force: true })

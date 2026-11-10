@@ -22,7 +22,7 @@ ELECTROBUN_VERSION = "2.0.5"
 # Electrobun 2.0.5's package/src/shared/bun-version.ts.
 BUNDLED_BUN_VERSION = "1.4.4"
 SOURCE_COMMIT = "d06abc9edf0b4e55116129cabbfe17bf89e11791"
-PATCH_SHA256 = "32ec73883cb5af03b1d8f832aa65939710deac85b17e6338fdbeddc55d69aefa"
+PATCH_SHA256 = "738306a821fa3ac6d68be1f911e1535b7c88bb058a46143010a4eea7ea1ff0ec"
 # The 2.0.5 devkit manifest and the build tools are observed on the macOS build
 # host (see src/acceptance/README.md). Until they are recorded, staging, the
 # build and the receipt check all refuse.

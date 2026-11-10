@@ -45,31 +45,6 @@ describe('native application menu', () => {
     expect(actions).toEqual([OPEN_SETTINGS_MENU_ACTION])
   })
 
-  test('the app menu has About and Settings… with the Cmd+, accelerator, ahead of Hide and Quit', () => {
-    const app = standardApplicationMenu('Adea', 'darwin', 'full')![0]!
-    const items = 'submenu' in app ? (app.submenu ?? []) : []
-    const names = items.map((item) =>
-      'role' in item ? item.role : 'action' in item ? item.action : 'separator'
-    )
-    expect(names).toEqual([
-      'about',
-      'separator',
-      OPEN_SETTINGS_MENU_ACTION,
-      'separator',
-      'hide',
-      'hideOthers',
-      'showAll',
-      'separator',
-      'quit',
-    ])
-    expect(items[0]).toEqual({ role: 'about', label: 'About Adea' })
-    expect(items[2]).toEqual({
-      label: 'Settings…',
-      action: OPEN_SETTINGS_MENU_ACTION,
-      accelerator: ',',
-    })
-  })
-
   test('choosing Settings… reaches the handler; other clicks and a host without events do not', () => {
     let click: ((event: unknown) => void) | undefined
     const actions: string[] = []

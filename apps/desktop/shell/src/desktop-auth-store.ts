@@ -19,7 +19,6 @@
 // `desktop-state/device.key`) are migrated on first read: the legacy value is
 // decrypted, validated, written to the OS store, read back for exact equality,
 // and only then retired. Any failure leaves the legacy file untouched.
-import { execFileSync } from 'node:child_process'
 import { createDecipheriv } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -37,10 +36,10 @@ import {
 
 import { loadDeviceKey } from './device-key'
 import {
-  classifySecurityFailure,
   KeychainAccessError,
-  type KeychainFailureReason,
+  securityCommand,
   type SecurityCommandRunner,
+  type SecurityRun,
 } from './dev-runtime/vault'
 
 /** The OS credential-store service shared by all three entries. */
@@ -75,42 +74,6 @@ export function createMemoryKeychainPort(
   }
 }
 
-const SECURITY_TIMEOUT_MS = 10_000
-
-/** Result of one classified `security` process run. */
-type SecurityRun =
-  | { ok: true; stdout: Buffer }
-  | { ok: false; reason: KeychainFailureReason; message: string; exitCode?: number }
-
-function classifySystemRun(args: string[], input?: Buffer): SecurityRun {
-  try {
-    const stdout = execFileSync('/usr/bin/security', args, {
-      encoding: 'buffer',
-      input,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      timeout: SECURITY_TIMEOUT_MS,
-    }) as Buffer
-    return { ok: true, stdout }
-  } catch (error) {
-    const failed = error as NodeJS.ErrnoException & {
-      status?: number
-      stderr?: Buffer | string
-      killed?: boolean
-      signal?: string
-    }
-    return {
-      ok: false,
-      ...classifySecurityFailure({
-        code: failed?.code,
-        exitCode: typeof failed?.status === 'number' ? failed.status : undefined,
-        killed: failed?.killed,
-        signal: failed?.signal,
-        stderr: String(failed?.stderr ?? ''),
-      }),
-    }
-  }
-}
-
 function storeFailure(error: KeychainAccessError): Error {
   // Fail closed with a stable, secret-free message; the reason keeps the
   // distinction actionable for diagnostics.
@@ -128,31 +91,16 @@ export function createSystemKeychainPort(options?: {
 }): DesktopAuthKeychainPort {
   const service = options?.service ?? DESKTOP_AUTH_SERVICE
   const injected = options?.runSecurity
+  const runSecurity = securityCommand(injected)
 
-  const runClassified = (args: string[], input?: Buffer): SecurityRun => {
-    if (!injected) {
-      if (process.platform !== 'darwin') {
-        return {
+  const runClassified = (args: string[], input?: Buffer): SecurityRun =>
+    !injected && process.platform !== 'darwin'
+      ? {
           ok: false,
           reason: 'unavailable_executable',
           message: 'the OS credential store is unavailable on this platform',
         }
-      }
-      return classifySystemRun(args, input)
-    }
-    try {
-      return { ok: true, stdout: injected(args, input) }
-    } catch (error) {
-      if (error instanceof KeychainAccessError) {
-        return { ok: false, exitCode: error.exitCode, message: error.message, reason: error.reason }
-      }
-      return {
-        ok: false,
-        message: error instanceof Error ? error.message : 'security command failed',
-        reason: 'process_failure',
-      }
-    }
-  }
+      : runSecurity(args, input)
 
   return {
     delete(account) {

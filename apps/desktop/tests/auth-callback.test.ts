@@ -23,11 +23,6 @@ import {
   type DesktopAuthCallbackReceipt,
   type DesktopAuthCallbackReceiver,
 } from '../shell/src/auth-callback'
-import {
-  DESKTOP_AUTH_CALLBACK_MAX_BUFFERED,
-  DESKTOP_AUTH_CALLBACK_MAX_URL_LENGTH,
-  createDesktopAuthCallbackChannel,
-} from '../shell/src/auth-callback-channel'
 import { createCommandSurface } from '../shell/src/commands'
 import {
   createMemoryKeychainPort,
@@ -92,99 +87,6 @@ function deferred<T>() {
   })
   return { promise, reject, resolve }
 }
-
-function createMockOpenUrlApp(): {
-  app: { on(name: 'open-url', handler: (payload: { url?: unknown }) => void): unknown }
-  emit: (url: string) => void
-} {
-  let handler: ((payload: { url?: unknown }) => void) | undefined
-  return {
-    app: {
-      on: (_name: 'open-url', next: (payload: { url?: unknown }) => void) => {
-        handler = next
-        return () => {
-          handler = undefined
-        }
-      },
-    },
-    emit: (url) => handler?.({ url }),
-  }
-}
-
-describe('desktop auth callback native channel', () => {
-  test('buffers a cold-launch URL until the receiver attaches, then drains it once', () => {
-    const handlers: Array<(payload: { url?: unknown }) => void> = []
-    const app = {
-      on: (name: 'open-url', handler: (payload: { url?: unknown }) => void) => {
-        expect(name).toBe('open-url')
-        handlers.push(handler)
-        return () => handlers.splice(handlers.indexOf(handler), 1)
-      },
-    }
-    const channel = createDesktopAuthCallbackChannel(app)
-    const openUrl = handlers[0]!
-
-    // The OS opened the app with the callback before the receiver existed
-    // (cold start): Electrobun delivers it as an open-url.
-    openUrl({ url: 'adea://auth/callback?code=abcdefgh&nonce=nnnn&state=ssss' })
-
-    const seen: string[] = []
-    channel.attach((url) => seen.push(url))
-    expect(seen).toEqual(['adea://auth/callback?code=abcdefgh&nonce=nnnn&state=ssss'])
-
-    channel.dispose()
-    openUrl({ url: 'adea://auth/callback?code=later' })
-    expect(seen).toHaveLength(1)
-  })
-
-  test('forwards a warm URL to the attached receiver and ignores empty payloads', () => {
-    let handler: ((payload: { url?: unknown }) => void) | undefined
-    const app = {
-      on: (_name: 'open-url', next: (payload: { url?: unknown }) => void) => {
-        handler = next
-        return () => {
-          handler = undefined
-        }
-      },
-    }
-    const channel = createDesktopAuthCallbackChannel(app)
-    const seen: string[] = []
-    channel.attach((url) => seen.push(url))
-
-    handler!({ url: '' })
-    handler!({})
-    handler!({ url: 'adea://auth/callback?code=warm' })
-    expect(seen).toEqual(['adea://auth/callback?code=warm'])
-  })
-
-  test('accepts a URL at the length bound and drops one byte over it', () => {
-    const { app, emit } = createMockOpenUrlApp()
-    const channel = createDesktopAuthCallbackChannel(app)
-    const seen: string[] = []
-    channel.attach((url) => seen.push(url))
-
-    const atLimit = 'a'.repeat(DESKTOP_AUTH_CALLBACK_MAX_URL_LENGTH)
-    emit(atLimit)
-    emit(`${atLimit}a`)
-    expect(seen).toEqual([atLimit])
-  })
-
-  test('bounds the pre-attach buffer and drops overflow, keeping arrival order', () => {
-    const { app, emit } = createMockOpenUrlApp()
-    const channel = createDesktopAuthCallbackChannel(app)
-    for (let index = 0; index < DESKTOP_AUTH_CALLBACK_MAX_BUFFERED + 3; index += 1) {
-      emit(`adea://auth/callback?code=code-${String(index).padStart(8, '0')}`)
-    }
-
-    const seen: string[] = []
-    channel.attach((url) => seen.push(url))
-    expect(seen).toHaveLength(DESKTOP_AUTH_CALLBACK_MAX_BUFFERED)
-    expect(seen[0]).toBe('adea://auth/callback?code=code-00000000')
-    expect(seen.at(-1)).toBe(
-      `adea://auth/callback?code=code-${String(DESKTOP_AUTH_CALLBACK_MAX_BUFFERED - 1).padStart(8, '0')}`
-    )
-  })
-})
 
 describe('desktop auth callback parsing', () => {
   test('accepts exactly adea://auth/callback with code, nonce, and state', async () => {

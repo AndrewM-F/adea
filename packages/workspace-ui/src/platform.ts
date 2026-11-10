@@ -2,6 +2,7 @@ import type { CortanaAddOnLibraryService, CortanaMemoryProposalService } from '.
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { SyncedSnapshot } from '@adea-ai/api-client/synced-library'
 import type { UpdateChannel } from '@adea-ai/app-framework/release-version'
+import type { UpdateChannelService } from '@adea-ai/app-framework/update-adapter'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import { defaultNotificationPreferences } from '@adea-ai/types/notification-preferences'
 import type {
@@ -601,7 +602,5 @@ export type AppIconService = Readonly<{
 /** The update channel an installation follows, as defined by the shared framework. */
 export type UpdateChannelSetting = UpdateChannel
 
-export type UpdatesService = Readonly<{
-  channel(): Promise<UpdateChannelSetting>
-  setChannel(channel: UpdateChannelSetting): Promise<UpdateChannelSetting>
-}>
+/** Reads and persists the update channel: the framework's channel service shape. */
+export type UpdatesService = UpdateChannelService

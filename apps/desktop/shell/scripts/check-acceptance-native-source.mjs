@@ -1,9 +1,11 @@
 // Read-only provenance gate for the acceptance-only native patch. This does not
 // run a native build or apply the patch; the package/embedding route remains open.
+// The CEF main-frame bridge guard is the framework's
+// (electrobun-cef-main-frame-bridges.patch, applied to the CEF helpers it builds),
+// so this patch and gate cover only the ADEA_ISOLATED_ACCEPTANCE native code.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -14,43 +16,7 @@ export const INPUTS = Object.freeze({
     '81e2067cb5cd762f251f445d6c047a2bd14133e3e8d19419fcfe53127ff89c08',
   'package/src/core/main.zig': '432e75da5da02d4050aefb122a3d5a5d2b065cef052da38cf7245b0c2d316d8f',
   'package/build.ts': '192f5d8e2677e652a3f3fd699f6c8c6f256a21db69ca25c7f48ad6bbd62e0d5d',
-  'package/src/native/macos/cef_process_helper_mac.cc':
-    'b7e7704e41fab57f09c111b42815c70fb4620c5064aa2ef3c58d90642717c2ba',
-  'package/src/native/linux/cef_process_helper_linux.cpp':
-    'f71d78b51da00a5236b922c5d60708ba077857e2d3e4f6230afaae10cf21ccea',
-  'package/src/native/win/cef_process_helper_win.cpp':
-    '50fb1b1126349e4f74dda1266fa039d16a6adfc93ce692ed1a2dd26896dc3366',
-  'package/src/native/linux/nativeWrapper.cpp':
-    'e72cb614165a33514f4798e4703c28a6e2341ba4d36254554f0ba5f1e656ffa4',
 })
-
-// Every CEF render-process OnContextCreated that installs a JS bridge must return
-// early for a subframe, so a cross-origin iframe never gets a bridge (#1834).
-export const BRIDGE_HOOK_FILES = Object.freeze([
-  'package/src/native/macos/cef_process_helper_mac.cc',
-  'package/src/native/linux/cef_process_helper_linux.cpp',
-  'package/src/native/win/cef_process_helper_win.cpp',
-  'package/src/native/linux/nativeWrapper.cpp',
-])
-const SUBFRAME_GUARD = /if \(!frame->IsMain\(\)\) \{\s*return;\s*\}/
-const BRIDGE_INSTALL =
-  /->SetValue\(\s*"(?:__electrobun\w*Bridge|hostBridge|bunBridge|internalBridge)"/
-
-export function assertBridgesInstalledOnlyForMainFrame(patchedText, name) {
-  const hooks = [...patchedText.matchAll(/\bOnContextCreated\(/g)]
-  if (hooks.length !== 1) throw new Error(`expected exactly one OnContextCreated in ${name}`)
-  const start = hooks[0].index
-  if (BRIDGE_INSTALL.test(patchedText.slice(0, start)))
-    throw new Error(`bridge install outside OnContextCreated in ${name}`)
-  const body = patchedText.slice(start)
-  const install = body.search(BRIDGE_INSTALL)
-  if (install < 0) throw new Error(`no bridge install found after OnContextCreated in ${name}`)
-  const guard = body.search(SUBFRAME_GUARD)
-  if (guard < 0 || guard > install)
-    throw new Error(`bridge install without a frame->IsMain() guard in ${name}`)
-  const enter = body.search(/->Enter\(\)/)
-  if (enter >= 0 && guard > enter) throw new Error(`frame->IsMain() guard after Enter() in ${name}`)
-}
 
 export function assertPinnedNativeInputs(commit, dirty, hashes) {
   if (commit !== UPSTREAM_COMMIT) throw new Error('wrong Electrobun source commit')
@@ -73,44 +39,6 @@ export function checkPinnedNativeSource(sourceRoot, patchPath) {
   )
   assertPinnedNativeInputs(git('rev-parse', 'HEAD'), git('status', '--porcelain=v1'), hashes)
   git('apply', '--unidiff-zero', '--check', resolve(patchPath))
-  // No other native source may install a bridge global (a different hook).
-  const sites = git(
-    'grep',
-    '-lE',
-    'SetValue\\(\\s*"(__electrobun[A-Za-z]*Bridge|hostBridge|bunBridge|internalBridge)"',
-    'HEAD',
-    '--',
-    'package/src'
-  )
-    .split('\n')
-    .map((line) => line.replace(/^HEAD:/, ''))
-    .filter(Boolean)
-    .toSorted()
-  if (JSON.stringify(sites) !== JSON.stringify(BRIDGE_HOOK_FILES.toSorted()))
-    throw new Error(`unexpected bridge install sites: ${sites.join(', ')}`)
-  // Apply the patch to scratch copies of the bridge files (the checkout is never
-  // written) and check the patched text.
-  const scratch = mkdtempSync(join(tmpdir(), 'adea-bridge-check-'))
-  try {
-    for (const name of BRIDGE_HOOK_FILES) {
-      mkdirSync(dirname(join(scratch, name)), { recursive: true })
-      copyFileSync(join(root, name), join(scratch, name))
-    }
-    execFileSync(
-      'git',
-      [
-        'apply',
-        '--unidiff-zero',
-        ...BRIDGE_HOOK_FILES.map((name) => `--include=${name}`),
-        resolve(patchPath),
-      ],
-      { cwd: scratch }
-    )
-    for (const name of BRIDGE_HOOK_FILES)
-      assertBridgesInstalledOnlyForMainFrame(readFileSync(join(scratch, name), 'utf8'), name)
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
   return {
     commit: UPSTREAM_COMMIT,
     hashes,

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { updatePlatform } from '@adea-ai/app-framework/desktop-updater'
+import { releaseChannelForUpdate } from '@adea-ai/app-framework/update-channel-store'
 import type { InstallerPlatform } from '@adea-ai/app-framework/installer-layout'
 import type { UpdateChannel } from '@adea-ai/app-framework/release-version'
 
@@ -27,12 +28,6 @@ const METADATA_TIMEOUT_MS = 15_000
 const ARTIFACT_TIMEOUT_MS = 600_000
 
 /** Cortana's feed channel for the channel this app updates on. */
-const FEED_CHANNEL: Readonly<Record<UpdateChannel, string>> = {
-  stable: 'stable',
-  'pre-release': 'daily',
-  dev: 'dev',
-}
-
 export type CortanaReleaseFailure =
   | 'platform_unsupported'
   | 'release_unavailable'
@@ -128,7 +123,7 @@ async function readInventory(
   const path =
     'tag' in selector
       ? `${selector.tag}/release.json`
-      : `channels/${FEED_CHANNEL[selector.channel]}.json`
+      : `channels/${releaseChannelForUpdate(selector.channel)}.json`
   let release: unknown
   try {
     const bytes = await readBytes(
