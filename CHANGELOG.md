@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.116.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.0...v0.116.1) (2026-11-10)
+
+
+### Performance
+
+* **dev-view:** stop re-redacting the whole delta streak on every streamed delta ([8078e04](https://gitlab.com/adea-ai/ade/adea/commit/8078e04320402ea547740af0e3688f65fcf8341d))
+
 ## [0.116.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.115.0...v0.116.0) (2026-11-10)
 
 
