@@ -54,7 +54,7 @@ const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
     icon: () => <GitBranch aria-hidden="true" />,
     title: 'This project has no session yet',
     detail:
-      'A terminal runs in a session worktree. Use New session next to the project in the sidebar to start one.',
+      'A session runs in its own worktree. Start one here, or with New session next to the project in the sidebar.',
   },
   'no-worktree': {
     icon: () => <GitBranch aria-hidden="true" />,
@@ -97,12 +97,22 @@ export type DevEmptyViewProps = {
   newTerminalPending?: boolean
   /** Opens the sidebar's add-project panel; omitted when no panel is mounted. */
   onAddProject?: () => void
+  /**
+   * Starts New session for the selected project, as its sidebar row does. A project with no
+   * session leads with it, so the button matches what the copy asks for (#244).
+   */
+  onNewSession?: () => void
 }
 
 export function DevEmptyView(props: DevEmptyViewProps) {
   const copy = () => devEmptyViewCopy[props.circumstance]
-  // One action leads. With a terminal to start, that is the terminal and Add
-  // project steps down; otherwise Add project leads on its own.
+  // One action leads. With a terminal to start, that is the terminal; a project
+  // with no session leads with New session; Add project then steps down, and
+  // otherwise leads on its own.
+  const newSession = () =>
+    props.circumstance === 'no-session' && props.onNewSession
+      ? { label: 'New session', run: () => props.onNewSession?.() }
+      : undefined
   const primary = () =>
     props.onNewTerminal
       ? {
@@ -111,11 +121,12 @@ export function DevEmptyView(props: DevEmptyViewProps) {
             if (!props.newTerminalPending) props.onNewTerminal?.()
           },
         }
-      : props.onAddProject
-        ? { label: 'Add project', run: () => props.onAddProject?.() }
-        : undefined
+      : (newSession() ??
+        (props.onAddProject
+          ? { label: 'Add project', run: () => props.onAddProject?.() }
+          : undefined))
   const secondary = () =>
-    props.onNewTerminal && props.onAddProject
+    (props.onNewTerminal || newSession()) && props.onAddProject
       ? { label: 'Add project', run: () => props.onAddProject?.() }
       : undefined
   return (

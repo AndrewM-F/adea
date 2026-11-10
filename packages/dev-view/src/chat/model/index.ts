@@ -24,6 +24,7 @@ import type {
   ChatConversationStatus,
   ChatProjectProjection,
   ConversationCreateInput,
+  ConversationLaunchInput,
   ConversationModelOptions,
   ConversationRegistryInput,
   ChatDraftValue,
@@ -238,6 +239,13 @@ export function projectChatConversations(
 
 export type ChatConversationModel = Readonly<{
   create(input: ConversationCreateInput): Promise<ChatConversation>
+  /**
+   * Starts an agent in a session that exists but runs none yet, such as one opened from the
+   * sidebar (`dev.session.launchHarness` with an installation, else `dev.session.launchDefault`).
+   * The same model rule as `create` applies: no `modelId` consults `initialModel`, and a blocked
+   * default launches nothing.
+   */
+  launch(runtimeSessionId: string, input: ConversationLaunchInput): Promise<ChatConversation>
   attach(runtimeSessionId: string): Promise<ChatConversation>
   list(options?: {
     projectId?: string
@@ -530,6 +538,50 @@ export function createChatConversationModel(
       if (createRequests.get(idempotencyKey) === request) request.promise = undefined
     }
   }
+  const launch = async (
+    runtimeSessionId: string,
+    input: ConversationLaunchInput
+  ): Promise<ChatConversation> => {
+    if (!sessions.has(runtimeSessionId)) await attach(runtimeSessionId)
+    const current = sessions.get(runtimeSessionId)
+    if (!current)
+      throw new ChatRuntimeError({
+        code: 'not_found',
+        retryable: false,
+        message: `Runtime session ${runtimeSessionId} was not found.`,
+      })
+    let modelId = input.modelId
+    if (modelId === undefined && options.initialModel) {
+      const decision = await options.initialModel()
+      if (decision.kind === 'blocked')
+        throw new ChatRuntimeError({
+          code: 'capability_unavailable',
+          retryable: true,
+          message: decision.message,
+        })
+      if (decision.kind === 'model') modelId = decision.modelId
+    }
+    const launchInput = {
+      ...input,
+      projectId: current.projectId,
+      repoId: current.repoId,
+      worktreeId: current.worktreeId,
+      ...(modelId !== undefined ? { modelId } : {}),
+    }
+    await executeChatCommand(
+      service,
+      buildDevCommand({
+        operation: input.harnessInstallationId
+          ? 'dev.session.launchHarness'
+          : 'dev.session.launchDefault',
+        scope,
+        body: launchBody(current, launchInput),
+        resource: sessionResource(current),
+        idempotencyKey: input.idempotencyKey ?? randomId(),
+      })
+    )
+    return refresh(runtimeSessionId)
+  }
   const attach = async (runtimeSessionId: string): Promise<ChatConversation> => {
     await loadHierarchy()
     let cursor: string | undefined
@@ -750,6 +802,7 @@ export function createChatConversationModel(
 
   return {
     create,
+    launch,
     attach,
     runState,
     async list(listOptions = {}) {

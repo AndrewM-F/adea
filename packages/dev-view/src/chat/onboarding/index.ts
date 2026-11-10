@@ -208,6 +208,11 @@ export type FirstRunLaunchContext = Readonly<{
   harnessInstallationId?: string
   /** False for a harness that runs as its own process (ACP); the default runs in a terminal. */
   attachTerminal?: boolean
+  /**
+   * The model the person picked last for that harness on this device, spelled as the harness lists
+   * it (`<provider>/<model>` for Pi). Absent, the harness's own default model runs.
+   */
+  modelId?: string
 }>
 
 export function managedPiStatusForOnboarding(status: ManagedPiStatus): FirstRunManagedPi {

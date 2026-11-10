@@ -40,6 +40,7 @@ import { retireInstallerArchive } from '../installer-archive'
 import { createMemoryStore } from '../memory/store'
 import { createWorkspaceCleanup, type WorkspaceCleanup } from '../workspace-cleanup'
 import { workspaceLocalData, assertWorkspaceDataPath } from '../workspace-local-data'
+import { createFolderPicker } from '../folder-picker'
 import { browserLaneProfileDirectory } from '../dev-runtime/browser/engine'
 import { deriveLaneProfileId } from '../dev-runtime/browser/lane-registry'
 import {
@@ -368,14 +369,18 @@ const updates = await createDesktopUpdater({
 })
 // Members' sessions waiting for this machine's approval; the app window lists and answers them.
 const relayApprovals = createRelayApprovalQueue()
-// The native open panel: directory-only, single selection.
-const pickFolder = (request: Readonly<{ startingFolder?: string }>) =>
-  Utils.openFileDialog({
-    startingFolder: request.startingFolder ?? '~',
-    canChooseFiles: false,
-    canChooseDirectory: true,
-    allowsMultipleSelection: false,
-  })
+// The native open panel: directory-only, single selection. On macOS it runs outside the bun event
+// loop so the shell keeps serving while it is open (#243).
+const pickFolder = createFolderPicker({
+  platform: process.platform,
+  native: (request) =>
+    Utils.openFileDialog({
+      startingFolder: request.startingFolder ?? '~',
+      canChooseFiles: false,
+      canChooseDirectory: true,
+      allowsMultipleSelection: false,
+    }),
+})
 // Settings › Device sync: the persisted choice (off by default) that the Pi device manager reads
 // on every reconcile; `piDevice` is declared below and only reached once a command or reconcile
 // runs.

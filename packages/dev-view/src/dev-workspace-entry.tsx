@@ -1061,6 +1061,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   /** Registered by the sidebar: ⌘⇧N opens its New worktree popover (no-op with worktrees off). */
   let openNewWorktree: (() => void) | undefined
   const addProjectFromEmptyState = () => openAddProjectPanel?.()
+  let openNewSessionPanel: ((projectId: string) => void) | undefined
 
   // No project or session to run in: the center is the one standard placeholder,
   // not a terminal pane with chrome around an empty state. A runtime that is
@@ -1071,6 +1072,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       <DevEmptyView
         circumstance={selectedProject() ? 'no-session' : 'no-project'}
         onAddProject={addProjectFromEmptyState}
+        onNewSession={
+          selectedProject() ? () => openNewSessionPanel?.(selectedProject()) : undefined
+        }
       />
     )
     // Projects that have no session yet get the host's first run; a workspace with no
@@ -1321,6 +1325,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           }}
           registerNewWorktree={(open) => {
             openNewWorktree = open
+          }}
+          registerNewSession={(open) => {
+            openNewSessionPanel = open
           }}
         />
 

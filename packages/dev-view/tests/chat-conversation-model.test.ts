@@ -1777,9 +1777,13 @@ function launchService(lose: readonly string[] = []) {
     })
     if (lost.delete(command.operation)) throw new Error('transport lost')
     if (command.operation === 'dev.session.create') return ok(command.operation, created)
-    if (command.operation === 'dev.session.launchDefault')
+    if (
+      command.operation === 'dev.session.launchDefault' ||
+      command.operation === 'dev.session.launchHarness'
+    )
       return ok(command.operation, { id: 'run-1', runtimeSessionId: created.id })
     if (command.operation === 'dev.session.get') return ok(command.operation, created)
+    if (command.operation === 'dev.session.list') return ok(command.operation, { items: [created] })
     throw new Error(`unexpected ${command.operation}`)
   })
   return { calls, service }
@@ -1787,3 +1791,61 @@ function launchService(lose: readonly string[] = []) {
 
 const launches = (calls: ReadonlyArray<{ operation: string; body: Record<string, unknown> }>) =>
   calls.filter((call) => call.operation === 'dev.session.launchDefault')
+
+describe('launching an agent in an existing session', () => {
+  const profile = { agentProfileId: 'profile-1', agentProfileVersion: 1 }
+
+  test('launches the named installation in that session, with its model and prompt', async () => {
+    const { calls, service } = launchService()
+    const model = createChatConversationModel(service, SCOPE, {
+      initialModel: () => ({ kind: 'model', modelId: 'stored-default' }),
+    })
+    await model.launch(session().id, {
+      ...profile,
+      harnessInstallationId: 'inst-pi',
+      modelId: 'opencode-go/mimo-v2.6-flash',
+      initialPrompt: 'Fix the login flow',
+      attachTerminal: false,
+      idempotencyKey: 'k-launch',
+    })
+    expect(calls.some((call) => call.operation === 'dev.session.create')).toBe(false)
+    const launch = calls.find((call) => call.operation === 'dev.session.launchHarness')
+    expect(launch?.idempotencyKey).toBe('k-launch')
+    expect(launch?.body).toEqual({
+      runtimeSessionId: session().id,
+      expectedGeneration: 1,
+      ...profile,
+      harnessInstallationId: 'inst-pi',
+      modelId: 'opencode-go/mimo-v2.6-flash',
+      initialPrompt: 'Fix the login flow',
+      attachTerminal: false,
+    })
+  })
+
+  test('with no installation it asks for the device default, on the initial model', async () => {
+    const { calls, service } = launchService()
+    const model = createChatConversationModel(service, SCOPE, {
+      initialModel: () => ({ kind: 'model', modelId: 'stored-default' }),
+    })
+    await model.launch(session().id, { ...profile, initialPrompt: 'Hi' })
+    expect(launches(calls)[0]?.body).toMatchObject({ modelId: 'stored-default' })
+  })
+
+  test('a blocked default launches nothing', async () => {
+    const { calls, service } = launchService()
+    const model = createChatConversationModel(service, SCOPE, {
+      initialModel: () => ({ kind: 'blocked', message: 'Reconnect the provider.' }),
+    })
+    await expect(model.launch(session().id, { ...profile, initialPrompt: 'Hi' })).rejects.toThrow(
+      'Reconnect the provider.'
+    )
+    expect(calls.some((call) => call.operation.startsWith('dev.session.launch'))).toBe(false)
+  })
+
+  test('a session the runtime does not list is not launched', async () => {
+    const { calls, service } = launchService()
+    const model = createChatConversationModel(service, SCOPE)
+    await expect(model.launch('missing-session', profile)).rejects.toThrow('was not found')
+    expect(calls.some((call) => call.operation.startsWith('dev.session.launch'))).toBe(false)
+  })
+})

@@ -90,6 +90,18 @@ export type ConversationCreateInput = Readonly<{
   idempotencyKey?: string
 }>
 
+/** Starting an agent in an existing session: the profile it runs as and what it launches with. */
+export type ConversationLaunchInput = Readonly<{
+  agentProfileId: string
+  agentProfileVersion: number
+  harnessInstallationId?: string
+  modelId?: string
+  effort?: string
+  initialPrompt?: string
+  attachTerminal?: boolean
+  idempotencyKey?: string
+}>
+
 /**
  * Where a NEW launched conversation gets its model when the caller names none. `blocked` stops the
  * create before any session exists; nothing substitutes another model for it.

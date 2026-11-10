@@ -4,7 +4,7 @@ import { createMemo, createSignal, For, Show, type Accessor, type JSX } from 'so
 
 import { AgentStatus } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
-import { agentProfileStateNotice } from './agent-profile-state'
+import { agentProfileIds, agentProfileLabel, agentProfileStateNotice } from './agent-profile-state'
 import { keyedRows } from './keyed-rows'
 import { createClientRequestId } from './request-id'
 import { WorkspaceEmpty } from './workspace-states'
@@ -111,8 +111,8 @@ function AgentRosterCard(props: {
             <p>{agent().roleSummary ?? 'No role summary yet.'}</p>
             <PropertyList>
               <PropertyTerm>Profile</PropertyTerm>
-              <PropertyValue>
-                {agent().profile.id} · {agent().profile.version}
+              <PropertyValue title={agentProfileIds(agent().profile)}>
+                {agentProfileLabel(agent().profile)}
               </PropertyValue>
               <PropertyTerm>Project</PropertyTerm>
               <PropertyValue>

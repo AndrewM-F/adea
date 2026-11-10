@@ -4,6 +4,7 @@ import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import {
   createDevLaunchDecision,
+  deviceLaunchChoice,
   launchCustomization,
   launchSelectionWithEffort,
   preferredInstallation,
@@ -738,4 +739,27 @@ test('a launch sends a Codex level only if the model that starts advertises it',
     ['small', undefined],
     ['small', 'high'],
   ])
+})
+
+test('a device launch starts the remembered harness on its provider-qualified model (#245, #246)', () => {
+  const pi = {
+    id: 'p',
+    family: 'pi',
+    name: 'Pi',
+    acp: true,
+    models: [
+      { id: 'opencode-go/mimo-v2.6-flash', displayName: 'MiMo 2.6 Flash', capabilities: [] },
+    ],
+  }
+  const claude = { id: 'c', family: 'claude-code', name: 'Claude', acp: true, models: [] }
+  expect(
+    deviceLaunchChoice([claude, pi], { harnessId: 'pi', modelId: 'opencode-go/mimo-v2.6-flash' })
+  ).toEqual({ installation: pi, modelId: 'opencode-go/mimo-v2.6-flash' })
+  // A model this machine no longer lists is dropped, and the harness runs its own default.
+  expect(deviceLaunchChoice([pi], { harnessId: 'pi', modelId: 'gone/model' })).toEqual({
+    installation: pi,
+  })
+  // A harness that is no longer here is not substituted by name; the preferred one starts.
+  expect(deviceLaunchChoice([pi], { harnessId: 'codex' })?.installation.id).toBe('p')
+  expect(deviceLaunchChoice([], {})).toBeUndefined()
 })

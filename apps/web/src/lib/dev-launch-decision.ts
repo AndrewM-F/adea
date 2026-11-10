@@ -35,7 +35,7 @@ const CALLER = 'svc_agent-hq'
 const MAX_OBJECTIVE_CHARS = 4096
 const MAX_PROMPT_CHARS = 65536
 
-type LaunchInstallation = Readonly<{
+export type LaunchInstallation = Readonly<{
   id: string
   family: string
   name: string
@@ -212,7 +212,7 @@ function resolveLaunchLocally(request: DecisionResolutionRequest): DecisionLayer
 }
 
 /** Families this machine can launch, preferred first. */
-function launchableFamilies(facts: LaunchFacts): string[] {
+function launchableFamilies(facts: Pick<LaunchFacts, 'installations'>): string[] {
   return preferredFamilies().filter((family) =>
     facts.installations.some((installation) => installation.family === family)
   )
@@ -238,7 +238,7 @@ function opaqueId(prefix: 'req' | 'trc'): string {
 
 /** The harness a Customize pick belongs to: the one chosen, else the first this machine offers. */
 export function effectiveLaunchFamily(
-  facts: LaunchFacts,
+  facts: Pick<LaunchFacts, 'installations'>,
   selection: LaunchSelection
 ): string | undefined {
   return selection.harnessId ?? launchableFamilies(facts)[0]
@@ -289,7 +289,7 @@ export function launchCustomization(
  * dropped rather than substituted.
  */
 export function rememberedLaunchSelection(
-  facts: LaunchFacts,
+  facts: Pick<LaunchFacts, 'installations'>,
   remembered: LaunchSelection
 ): LaunchSelection {
   const harnessId = remembered.harnessId
@@ -322,6 +322,23 @@ export function launchSelectionWithEffort(
   return offeredEffortLevels(family, model).some((level) => level === effort)
     ? { ...selection, effort }
     : selection
+}
+
+/**
+ * What a device launch starts with when the hosted decision is not asked: the harness and model
+ * the person picked (or picked last on this device), else this machine's first launchable family
+ * on the harness's own model. A pick this machine no longer offers is dropped, never substituted.
+ */
+export function deviceLaunchChoice(
+  installations: readonly LaunchInstallation[],
+  selection: LaunchSelection
+): Readonly<{ installation: LaunchInstallation; modelId?: string }> | undefined {
+  const kept = rememberedLaunchSelection({ installations }, selection)
+  const installation = kept.harnessId
+    ? installations.find((candidate) => candidate.family === kept.harnessId)
+    : preferredInstallation(installations)
+  if (!installation) return undefined
+  return { installation, ...(kept.modelId ? { modelId: kept.modelId } : {}) }
 }
 
 type DecisionInput = Readonly<{

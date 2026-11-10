@@ -243,6 +243,8 @@ export type DevWorkspaceSidebarProps = Readonly<{
    * project while worktrees are on, and does nothing while they are off.
    */
   registerNewWorktree?: (open: () => void) => void
+  /** Registers an opener so a project's empty center can start its "New session". */
+  registerNewSession?: (open: (projectId: string) => void) => void
 }>
 
 type DialogState =
@@ -542,6 +544,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   onMount(() => props.registerAddProject?.(() => openNewProject()))
   onMount(() => props.registerNewWorktree?.(() => openNewWorktreeFromShortcut()))
+  onMount(() =>
+    props.registerNewSession?.((projectId) => {
+      const project = source()
+        .tree.workspaces.flatMap((workspace) => workspace.projects ?? [])
+        .find((candidate) => candidate.id === projectId)
+      if (project) createLeaf(project)
+    })
+  )
 
   // ─── Adapter and menus ────────────────────────────────────────────────────
   const baseAdapter = createViewAdapter()
