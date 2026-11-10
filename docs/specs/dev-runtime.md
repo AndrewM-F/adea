@@ -3013,6 +3013,11 @@ The ACP producer maps the harness's own `plan` session update to `plan.observed`
   person, so it is not mapped; the subagent's answer arrives as that call's result.
   No `subagent.observed` is produced, because no harness reports one and a tool's
   name is never read as its kind.
+- Usage: the host passes the launch's own model to the ACP producer when the launch
+  named it provider-qualified (`<provider>/<model>`, split at the first `/`, as Pi and
+  OpenCode name models, e.g. `opencode-go/mimo-v2.6-flash`). The harness's
+  `usage_update` then records `usage.observed` for that model. A bare model name names
+  no provider, so no usage is recorded for it.
 
 ### Context and token usage observations (#1391)
 

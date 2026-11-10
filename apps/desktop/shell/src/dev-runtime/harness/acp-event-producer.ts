@@ -121,6 +121,23 @@ function inlineData(raw: unknown, probe: (data: RuntimeCallData) => boolean) {
   return probe(data) ? data : undefined
 }
 
+/**
+ * The run's model as the launch itself named it, when that name is provider-qualified
+ * (`<provider>/<model>`, as Pi and OpenCode spell a model). A bare model name names no provider,
+ * so it gives none, and usage then stays unrecorded rather than credited to a guessed provider.
+ */
+export function providerQualifiedModel(
+  launchModelId: string | undefined
+): Readonly<{ providerId: string; modelId: string }> | undefined {
+  if (launchModelId === undefined) return undefined
+  const slash = launchModelId.indexOf('/')
+  if (slash <= 0 || slash === launchModelId.length - 1) return undefined
+  const providerId = launchModelId.slice(0, slash)
+  const modelId = launchModelId.slice(slash + 1)
+  if (/\s/.test(providerId) || modelId.trim() !== modelId) return undefined
+  return { providerId, modelId }
+}
+
 export function createAcpEventProducer(input: {
   events: Pick<SessionEventLog, 'append'>
   session: Pick<RuntimeSession, 'id' | 'generation'>

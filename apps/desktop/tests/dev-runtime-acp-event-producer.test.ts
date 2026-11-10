@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { createAcpEventProducer } from '../shell/src/dev-runtime/harness/acp-event-producer'
+import {
+  createAcpEventProducer,
+  providerQualifiedModel,
+} from '../shell/src/dev-runtime/harness/acp-event-producer'
 import { createSessionEventLog } from '../shell/src/dev-runtime/harness/events'
 
 const directories: string[] = []
@@ -405,6 +408,19 @@ describe('ACP structured-update producer', () => {
     })
     const payload = log.events()[0]!.payload as { commands: unknown[] }
     expect(payload.commands).toHaveLength(64)
+  })
+
+  test("the launch's provider-qualified model names usage's provider; a bare name names none", () => {
+    expect(providerQualifiedModel('opencode-go/mimo-v2.6-flash')).toEqual({
+      providerId: 'opencode-go',
+      modelId: 'mimo-v2.6-flash',
+    })
+    expect(providerQualifiedModel('openrouter/anthropic/claude')).toEqual({
+      providerId: 'openrouter',
+      modelId: 'anthropic/claude',
+    })
+    for (const bare of [undefined, 'claude-sonnet', '/model', 'provider/', 'a b/model'])
+      expect(providerQualifiedModel(bare)).toBeUndefined()
   })
 
   test('usage is recorded only with a host-supplied model', () => {
