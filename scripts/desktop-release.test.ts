@@ -7,7 +7,11 @@ const root = resolve(import.meta.dir, '..')
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8')
 
 type Job = {
-  extends?: string
+  extends?: string | string[]
+  tags?: string[]
+  variables?: Record<string, string>
+  image?: { name: string; docker?: { platform?: string; user?: string } }
+  before_script?: string[]
   stage?: string
   needs?: string[]
   rules?: { if?: string }[]
@@ -19,16 +23,19 @@ type Job = {
 describe('GitLab desktop release', () => {
   const ci = Bun.YAML.parse(read('.gitlab-ci.yml')) as { include: ({ local?: string } | object)[] }
   const jobs = Bun.YAML.parse(read('.gitlab/desktop-release.yml')) as Record<string, Job>
-  const base = jobs['.desktop-release']!
+  const base = jobs['.desktop-release-job']!
+  const mac = jobs['.desktop-release']!
   const daily = jobs['desktop-daily:macos-arm64']!
+  const linux = jobs['desktop-daily:linux-x64']!
   const stable = jobs['desktop-stable']!
 
   test('is included from the pipeline', () => {
     expect(ci.include).toContainEqual({ local: '.gitlab/desktop-release.yml' })
   })
 
-  test('runs only in an enabled release tag pipeline, on the Mac, one at a time', () => {
-    expect(base.extends).toBe('.adea-macos')
+  test('runs only in an enabled release tag pipeline, one at a time', () => {
+    expect(mac.extends).toEqual(['.adea-macos', '.desktop-release-job'])
+    expect(linux.extends).toEqual(['.adea-linux', '.desktop-release-job'])
     expect(base.interruptible).toBe(false)
     expect(base.resource_group).toBe('desktop-release')
     for (const job of [base, stable]) {
@@ -40,6 +47,17 @@ describe('GitLab desktop release', () => {
     }
     expect(daily.extends).toBe('.desktop-release')
     expect(daily.rules).toBeUndefined()
+    expect(linux.rules).toBeUndefined()
+  })
+
+  test('builds linux-x64 in an x86-64 container, releasing as the unprivileged user', () => {
+    expect(linux.tags).toEqual(['linux-x64', 'tests'])
+    expect(linux.image?.docker).toEqual({ platform: '$ADEA_RUNNER_PLATFORM', user: 'root' })
+    expect(linux.variables?.ADEA_RUNNER_PLATFORM).toBe('linux/amd64')
+    expect(linux.before_script!.join('\n')).not.toContain('desktop-release.sh')
+    expect(linux.script).toHaveLength(1)
+    expect(linux.script![0]).toStartWith('setpriv --reuid=ci --regid=ci --init-groups ')
+    expect(linux.script![0]).toEndWith("bash scripts/desktop-release.sh daily'")
   })
 
   test('publishes the daily before promoting, and promotion can be held', () => {

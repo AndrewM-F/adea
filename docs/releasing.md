@@ -23,9 +23,13 @@ release mode (`.gitlab/desktop-release.yml`, `scripts/desktop-release.sh`):
   one at a time (`resource_group: desktop-release`). The update key and R2 token are protected,
   masked project variables, so only protected tags see them; the script decodes the key into the
   signing process's environment alone.
-- Linux x64 and Windows x64 have no release runner yet, so a release records them as skipped.
+- `desktop-daily:linux-x64` adds the Linux x64 build to the same release, in an x86-64
+  container on the Docker runner (emulated through Rosetta, so slow). It installs the build's
+  display libraries and the aws CLI as root, then releases as the image's unprivileged user.
+- Windows x64 has no release runner yet, so a release records it as skipped.
   `release-local.sh desktop` (adea-ai/misc/local-release) runs the same steps from a machine by
-  hand and stays the fallback, including for a dev prerelease.
+  hand and stays the fallback, including for a dev prerelease. Off GitHub Actions the script
+  sets its own `RUNNER_TEMP`, which the Linux build's Hutch/Cottontail preflight requires.
 - `apps/desktop/release-config.json` names the app identity, the version source
   (`apps/desktop/package.json`), the 96-hour soak, the asset names, the signed channel
   descriptors, the trust root (`releaseSigningKeys`) and the feed (`releaseFeed`). Its
@@ -81,8 +85,7 @@ carry the `dev.adea.cli` identity, so the desktop updater never accepts one.
 
 ## Build and qualification
 
-The framework assets workflow runs these `apps/desktop` scripts on matching
-GitHub-hosted runners:
+`scripts/desktop-release.sh` runs these `apps/desktop` scripts on each release runner:
 
 - `bun run build:release` (`scripts/build-release.ts`): builds the release client
   for the hosted origin, stages the pinned Herdr Core (every terminal runs on it) and the
@@ -101,22 +104,21 @@ GitHub-hosted runners:
   record (plus the console host files beside it on Windows), the update helper,
   the bundled managed agent archive, the CEF framework and icon on macOS, and no
   Agent Sim payload).
-- `release:qualify` first qualifies the staged CLI archive: the framework extracts
-  it into a clean location with its own home and data directories, requires
-  `adea --version` to print the release version and both `adea status` and `adea sessions` to
-  exit 0 (with `ADEA_SECRET_STORE=file`, since hosted runners have no keychain), then starts
-  `adea serve`, requires it to stay up for five seconds and to exit 0 on SIGTERM
-  (on Windows its process tree is stopped instead). It stages
-  `command-test-cli-<platform>.json`; signing, publication and promotion require
-  all three.
+- `release:qualify` (not run by the GitLab lane or `release-local.sh desktop`; the framework's
+  local release mode leaves installer qualification to a disposable runner) first qualifies the
+  staged CLI archive: the framework extracts it into a clean location with its own home and data
+  directories, requires `adea --version` to print the release version and both `adea status` and
+  `adea sessions` to exit 0 (with `ADEA_SECRET_STORE=file`, since CI runners have no keychain),
+  then starts `adea serve`, requires it to stay up for five seconds and to exit 0 on SIGTERM (on
+  Windows its process tree is stopped instead). It stages `command-test-cli-<platform>.json`;
+  the hosted workflow's signing, publication and promotion required all three.
 - `release:qualify` then runs the framework's installer qualification with the CEF
   renderer: it installs into an isolated profile, launches the installed app
   offline and requires the visible recovery surface (`offlinePolicy`), allowing
   only the reads listed in `offlineExpectedReads`.
 
-Only then are the descriptors signed with `DESKTOP_UPDATE_SIGNING_KEY` and the
-tested bytes published. There is no pull-request installer lane; a change
-reaches installer qualification through the dev release its merge cuts.
+Then the descriptors are signed with the update key (`DESKTOP_UPDATE_SIGNING_KEY_B64`) and the
+inspected bytes are published. There is no merge request installer lane.
 
 macOS remains unsigned/ad-hoc without notarization; Windows remains without
 Authenticode. Ed25519 descriptor signing is mandatory for every channel. Mobile

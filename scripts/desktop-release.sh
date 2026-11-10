@@ -70,6 +70,10 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/desktop-release-$repo-XXXX")
 out="$work/out"
+# The Linux build's Hutch/Cottontail preflight needs a run-owned RUNNER_TEMP, which only GitHub
+# Actions sets.
+export RUNNER_TEMP="${RUNNER_TEMP:-$work/runner-temp}"
+mkdir -p "$RUNNER_TEMP"
 
 # Adea's installer scripts ship beside each daily and stable release, before the pointers.
 add_installers() { # <released sha>
@@ -103,10 +107,6 @@ upload() {
   say "upload plan ($(wc -l < "$work/objects.tsv" | tr -d ' ') objects, in order) to s3://$bucket via R2 S3 API:"
   cut -f1,2 "$work/objects.tsv" | sed 's/^/  /'
   [ -z "$dry" ] || { say "dry run: nothing uploaded"; return 0; }
-  for v in CLOUDFLARE_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
-    [ -n "${!v:-}" ] || { say "missing CI variable $v"; exit 1; }
-  done
-  command -v aws >/dev/null || { say "refusing: aws CLI is not installed on this runner"; exit 1; }
   local endpoint="https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
   s3() { AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
     AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
