@@ -158,8 +158,12 @@ export function DevSessionChat(
         setConversation(attached)
       })
       .catch(() => {
+        // A failed read (the runtime is restarting or unreachable) is not a session without a
+        // transcript: say it could not open, so Retry reads as the way forward.
         if (lifecycle.isCurrent(request))
-          setAttachmentError('This session has no chat transcript. Show it as a terminal instead.')
+          setAttachmentError(
+            'This conversation could not be opened. Retry, or show the session as a terminal.'
+          )
       })
   })
   onCleanup(() => lifecycle.invalidate())

@@ -99,10 +99,15 @@ export function attachFirstRunConversationIfCurrent(
   }>
 ): void {
   if (!input.lifecycle.isCurrent(input.request)) return
-  void input.model.attach(input.created.runtimeSessionId).then((next) => {
-    if (!input.lifecycle.isCurrent(input.request) || input.currentModel() !== input.model) return
-    input.onAttached(next)
-  })
+  void input.model
+    .attach(input.created.runtimeSessionId)
+    .then((next) => {
+      if (!input.lifecycle.isCurrent(input.request) || input.currentModel() !== input.model) return
+      input.onAttached(next)
+    })
+    // The session exists even when this read fails: Dev view lists it from the runtime's own
+    // projection, so a failed attach only skips opening it here, never throws unhandled.
+    .catch(() => undefined)
 }
 
 /**

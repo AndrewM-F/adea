@@ -118,6 +118,37 @@ describe('desktop first-run authority projection', () => {
     })
   })
 
+  test('a failed attach after first run creates the session is dropped, not thrown', async () => {
+    const lifecycle = createDesktopChatLifecycleFence()
+    const created = { runtimeSessionId: 'runtime-session-1' } as ChatConversation
+    const model = {
+      attach: async () => {
+        throw new Error('runtime restarting')
+      },
+    } as unknown as ChatConversationModel
+    const unhandled: unknown[] = []
+    const record = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', record)
+    let attached = 0
+    try {
+      attachFirstRunConversationIfCurrent({
+        created,
+        currentModel: () => model,
+        lifecycle,
+        model,
+        onAttached: () => {
+          attached += 1
+        },
+        request: lifecycle.begin(),
+      })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    } finally {
+      process.off('unhandledRejection', record)
+    }
+    expect(attached).toBe(0)
+    expect(unhandled).toEqual([])
+  })
+
   test('does not attach a deferred onboarding creation from a replaced scope', async () => {
     const lifecycle = createDesktopChatLifecycleFence()
     const created = { runtimeSessionId: 'runtime-session-1' } as ChatConversation
