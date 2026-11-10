@@ -1044,9 +1044,7 @@ test('without a host attachment store there is no picker', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
-test('a text file is stored and the surface does not claim the assistant received it', async ({
-  page,
-}) => {
+test('a text file is stored and the surface says the next message sends it', async ({ page }) => {
   const errors = trackPageErrors(page)
   await openAttachFixture(page, 'ok')
   const picker = page.getByRole('button', { name: 'Attach a text file' })
@@ -1059,7 +1057,7 @@ test('a text file is stored and the surface does not claim the assistant receive
   await expect(list.getByText('notes.txt')).toBeVisible()
   await expect(list.getByText('5 B')).toBeVisible()
   await expect(page.locator('[data-chat-attachments-status]')).toHaveText(
-    'Stored on this device only. The assistant does not receive attachments yet.'
+    'Stored on this device only. Your next message sends these files to the assistant as text.'
   )
   await page.getByRole('button', { name: 'Remove notes.txt' }).click()
   await expect(list).toHaveCount(0)

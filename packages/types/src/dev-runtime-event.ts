@@ -20,6 +20,7 @@ import {
   type FollowUpQueueEventPayload,
 } from './dev-runtime-follow-up-event'
 import { decodeRuntimeUsageObservedPayload } from './dev-runtime-usage'
+import { decodeRuntimeCommandsAvailablePayload } from './dev-runtime-commands'
 import { assertJsonUnicode, assertWellFormedUnicode } from './dev-runtime-unicode'
 import { validateRuntimeResponseReferences } from './dev-runtime-response-references'
 import { validateRuntimeVisibleSummaryEvent } from './dev-runtime-visible-summaries'
@@ -227,6 +228,16 @@ const eventSemantics: EventSemantics = {
       decodeChatAttachmentEventPayload(item.kind, item.payload)
     }
     validateRuntimeVisibleSummaryEvent(item as RuntimeEvent)
+    if (item.kind === 'commands.available') {
+      if (
+        (item.source !== 'acp' && item.source !== 'native') ||
+        item.confidence !== 'authoritative'
+      )
+        fail('event.source', 'available commands require an authoritative harness report')
+      if (item.classification !== 'workspace_metadata')
+        fail('event.classification', 'available commands are workspace_metadata')
+      decodeRuntimeCommandsAvailablePayload(item.payload)
+    }
     if (item.kind === 'usage.observed') {
       if (item.confidence !== 'authoritative')
         fail('event.confidence', 'usage observations require authoritative reported figures')

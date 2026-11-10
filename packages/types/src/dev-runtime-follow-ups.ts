@@ -5,6 +5,7 @@ import {
   literal,
   record,
   stringValue,
+  uuidPattern,
 } from './dev-runtime-validation-internal'
 import { assertWellFormedUnicode } from './dev-runtime-unicode'
 import { decodeDevReply, type DevReply } from './dev-runtime'
@@ -21,11 +22,25 @@ export {
 } from './dev-runtime-follow-up-event'
 export type { FollowUpQueueEventPayload } from './dev-runtime-follow-up-event'
 
+/**
+ * Stored chat attachments (#1392) a queued message carries. The host re-opens each one at
+ * delivery and hands its text to the harness with the message; the queue keeps only the ids.
+ */
+export const FOLLOW_UP_ATTACHMENTS_MAX = 4
+/** The decoded text of every attachment one message carries, together. */
+export const FOLLOW_UP_ATTACHMENT_BYTES_MAX = 262_144
+
 type QueueTarget = Readonly<{ runtimeSessionId: string; expectedGeneration: number }>
 export type FollowUpQueueRequest = QueueTarget &
   (
     | Readonly<{ action: 'read' }>
-    | Readonly<{ action: 'enqueue'; expectedVersion: number; messageId: string; text: string }>
+    | Readonly<{
+        action: 'enqueue'
+        expectedVersion: number
+        messageId: string
+        text: string
+        attachmentIds?: readonly string[]
+      }>
     | Readonly<{ action: 'remove'; expectedVersion: number; messageId: string }>
     | Readonly<{ action: 'reorder'; expectedVersion: number; messageIds: readonly string[] }>
     | Readonly<{ action: 'deliver'; expectedVersion: number }>
@@ -35,6 +50,8 @@ export type FollowUpQueueItem = Readonly<{
   text: string
   bytes: number
   state: 'queued' | 'dispatching' | 'ambiguous'
+  /** Host attachment ids sent with this message, in order. */
+  attachmentIds?: readonly string[]
 }>
 export type FollowUpDeliveryReceipt = Readonly<{
   messageId: string
@@ -81,6 +98,16 @@ function prompt(value: unknown, path: string): number {
   return bytes
 }
 
+function attachmentIds(value: unknown, path: string): readonly string[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > FOLLOW_UP_ATTACHMENTS_MAX)
+    fail(path, `expected 1 to ${FOLLOW_UP_ATTACHMENTS_MAX} attachment ids`)
+  for (const id of value)
+    if (typeof id !== 'string' || !uuidPattern.test(id))
+      fail(`${path}[]`, 'expected lowercase UUID')
+  if (new Set(value).size !== value.length) fail(path, 'duplicate attachment id')
+  return value as string[]
+}
+
 export function decodeFollowUpQueueRequest(value: unknown): FollowUpQueueRequest {
   const item = dataRecord(value, 'followUps')
   literal(item.action, ['read', 'enqueue', 'remove', 'reorder', 'deliver'], 'followUps.action')
@@ -94,13 +121,20 @@ export function decodeFollowUpQueueRequest(value: unknown): FollowUpQueueRequest
           : item.action === 'deliver'
             ? ['expectedVersion']
             : []
-  exactKeys(item, ['runtimeSessionId', 'expectedGeneration', 'action', ...extra], [], 'followUps')
+  exactKeys(
+    item,
+    ['runtimeSessionId', 'expectedGeneration', 'action', ...extra],
+    item.action === 'enqueue' ? ['attachmentIds'] : [],
+    'followUps'
+  )
   identifier(item.runtimeSessionId, 'followUps.runtimeSessionId', 256)
   integerValue(item.expectedGeneration, 'followUps.expectedGeneration', 0)
   if (item.action !== 'read') integerValue(item.expectedVersion, 'followUps.expectedVersion', 0)
   if (item.action === 'enqueue' || item.action === 'remove')
     identifier(item.messageId, 'followUps.messageId')
   if (item.action === 'enqueue') prompt(item.text, 'followUps.text')
+  if (item.action === 'enqueue' && item.attachmentIds !== undefined)
+    attachmentIds(item.attachmentIds, 'followUps.attachmentIds')
   if (item.action === 'reorder') {
     if (!Array.isArray(item.messageIds) || item.messageIds.length > FOLLOW_UP_QUEUE_MAX_ITEMS)
       fail('followUps.messageIds', 'expected bounded array')
@@ -131,7 +165,9 @@ function decodeSnapshot(value: unknown): FollowUpQueueSnapshot {
   let claimed = 0
   for (const entryValue of item.items) {
     const entry = dataRecord(entryValue, 'followUps.items[]')
-    exactKeys(entry, ['id', 'bytes', 'state', 'text'], [], 'followUps.items[]')
+    exactKeys(entry, ['id', 'bytes', 'state', 'text'], ['attachmentIds'], 'followUps.items[]')
+    if (entry.attachmentIds !== undefined)
+      attachmentIds(entry.attachmentIds, 'followUps.items[].attachmentIds')
     const id = identifier(entry.id, 'followUps.items[].id')
     if (ids.has(id)) fail('followUps.items', 'duplicate id')
     ids.add(id)
@@ -151,7 +187,10 @@ function decodeSnapshot(value: unknown): FollowUpQueueSnapshot {
     literal(receipt.status, ['accepted', 'ambiguous'], 'followUps.lastDelivery.status')
   }
   const snapshot = structuredClone(value) as FollowUpQueueSnapshot
-  snapshot.items.forEach(Object.freeze)
+  snapshot.items.forEach((entry) => {
+    if (entry.attachmentIds) Object.freeze(entry.attachmentIds)
+    Object.freeze(entry)
+  })
   Object.freeze(snapshot.items)
   if (snapshot.lastDelivery) Object.freeze(snapshot.lastDelivery)
   return Object.freeze(snapshot)

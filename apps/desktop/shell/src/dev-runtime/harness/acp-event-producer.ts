@@ -17,6 +17,14 @@
 // `turn.assistant_delta` events of one message, and the prompt's own response (`prompt_response`,
 // carrying the harness's stop reason) closes that message with `turn.assistant_message` and
 // `turn.result`. A chunk with no text, and reasoning chunks, produce nothing.
+// `available_commands_update` becomes `commands.available`: the commands the harness says it
+// accepts as `/<name>`, kept only when the name fits the bounded contract (a description that does
+// not fit is left out, never truncated), at most the first 64, and only when the set changed.
+// A `plan` update becomes `plan.observed`: the harness's plan as it sent it. ACP requires each
+// update to carry the whole plan, so it is recorded as complete and replaces the earlier one (one
+// plan per run). Each entry keeps its text and status; the plan's own status stays `unknown`
+// because the harness reports none, and nothing is counted. An entry whose text does not fit, or
+// a status ACP does not define, refuses the update rather than recording part of it.
 import { createHash, randomUUID } from 'node:crypto'
 
 import type {
@@ -27,6 +35,12 @@ import type {
   RuntimeSession,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { decodeRuntimeCallPayload } from '../../../../../../packages/types/src/dev-runtime-call'
+import {
+  decodeRuntimeCommandsAvailablePayload,
+  RUNTIME_COMMANDS_MAX,
+  type RuntimeAvailableCommand,
+} from '../../../../../../packages/types/src/dev-runtime-commands'
+import type { RuntimeWorkItem } from '../../../../../../packages/types/src/dev-runtime-activity'
 import type { SessionEventLog } from './events'
 
 type AcpToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed'
@@ -66,6 +80,15 @@ const TOOL_UPDATE_PHASES: Readonly<Partial<Record<AcpToolStatus, ToolMapping>>> 
 }
 
 const CALL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/
+
+/** ACP plan entry statuses; anything else is not a status ACP defines. */
+const PLAN_ENTRY_STATUS: Readonly<Record<string, RuntimeWorkItem['status']>> = {
+  pending: 'pending',
+  in_progress: 'in_progress',
+  completed: 'completed',
+}
+const PLAN_ENTRIES_MAX = 128
+const PLAN_ENTRY_TEXT_MAX = 512
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -130,17 +153,22 @@ export function createAcpEventProducer(input: {
     payload: unknown,
     sourceEventId: string,
     classification: RuntimeEvent['classification'],
-    occurredAt: string | undefined
+    occurredAt: string | undefined,
+    // Structured activity is admitted only from the producer that owns its kind.
+    ownedActivityKinds?: readonly ['plan.observed']
   ): AcpProducerResult {
     try {
-      const event = input.events.append({
-        ...base,
-        kind,
-        classification,
-        payload,
-        sourceEventId,
-        ...(occurredAt === undefined ? {} : { occurredAt }),
-      })
+      const event = input.events.append(
+        {
+          ...base,
+          kind,
+          classification,
+          payload,
+          sourceEventId,
+          ...(occurredAt === undefined ? {} : { occurredAt }),
+        },
+        ownedActivityKinds ? { source: 'acp', ownedActivityKinds } : undefined
+      )
       return event ? { outcome: 'appended', event } : { outcome: 'duplicate' }
     } catch (error) {
       return {
@@ -290,6 +318,91 @@ export function createAcpEventProducer(input: {
     )
   }
 
+  let lastCommands: string | undefined
+  const fits = (command: RuntimeAvailableCommand): boolean => {
+    try {
+      decodeRuntimeCommandsAvailablePayload({ schemaVersion: 1, commands: [command] })
+      return true
+    } catch {
+      return false
+    }
+  }
+  function commands(update: Record<string, unknown>): AcpProducerResult {
+    const advertised = update['availableCommands']
+    if (!Array.isArray(advertised))
+      return { outcome: 'refused', reason: 'available commands update has no command list' }
+    const kept: RuntimeAvailableCommand[] = []
+    const seen = new Set<string>()
+    for (const entry of advertised) {
+      if (kept.length >= RUNTIME_COMMANDS_MAX) break
+      if (!isRecord(entry) || typeof entry['name'] !== 'string') continue
+      const name = entry['name'].startsWith('/') ? entry['name'].slice(1) : entry['name']
+      if (seen.has(name)) continue
+      // The name is what a chip sends, so a name that does not fit drops the command; a
+      // description that does not fit is only left out, never truncated.
+      const bare: RuntimeAvailableCommand = {
+        name,
+        ...(isRecord(entry['input']) ? { takesInput: true as const } : {}),
+      }
+      if (!fits(bare)) continue
+      const description =
+        typeof entry['description'] === 'string' ? entry['description'].trim() : ''
+      const full = description ? { ...bare, description } : bare
+      seen.add(name)
+      kept.push(fits(full) ? full : bare)
+    }
+    const payload = { schemaVersion: 1 as const, commands: kept }
+    const digest = createHash('sha256').update(canonical(payload)).digest('hex')
+    if (digest === lastCommands) return { outcome: 'duplicate' }
+    const result = append(
+      'commands.available',
+      payload,
+      `commands:${randomUUID()}`,
+      'workspace_metadata',
+      undefined
+    )
+    if (result.outcome === 'appended') lastCommands = digest
+    return result
+  }
+
+  let lastPlan: string | undefined
+  function plan(update: Record<string, unknown>): AcpProducerResult {
+    const entries = update['entries']
+    if (!Array.isArray(entries) || entries.length > PLAN_ENTRIES_MAX)
+      return { outcome: 'refused', reason: 'plan update has no bounded entry list' }
+    const items: RuntimeWorkItem[] = []
+    for (const [index, entry] of entries.entries()) {
+      if (!isRecord(entry)) return { outcome: 'refused', reason: 'plan entry is not an object' }
+      const text = typeof entry['content'] === 'string' ? entry['content'].trim() : ''
+      if (text.length === 0 || text.length > PLAN_ENTRY_TEXT_MAX)
+        return { outcome: 'refused', reason: 'plan entry text is missing or does not fit' }
+      const status =
+        typeof entry['status'] === 'string' ? PLAN_ENTRY_STATUS[entry['status']] : undefined
+      if (!status) return { outcome: 'refused', reason: 'plan entry status is not an ACP status' }
+      items.push({ id: `entry-${index + 1}`, title: text, status })
+    }
+    const payload = {
+      schemaVersion: 1 as const,
+      planId: `acp-plan-${input.harnessRunId}`.slice(0, 256),
+      status: 'unknown' as const,
+      items,
+      complete: true,
+    }
+    const digest = createHash('sha256').update(canonical(payload)).digest('hex')
+    if (digest === lastPlan) return { outcome: 'duplicate' }
+    const result = append(
+      'plan.observed',
+      payload,
+      `plan:${randomUUID()}`,
+      // The plan's text is the harness's account of the person's work.
+      'workspace_private',
+      undefined,
+      ['plan.observed']
+    )
+    if (result.outcome === 'appended') lastPlan = digest
+    return result
+  }
+
   return Object.freeze({
     observe(update: unknown): AcpProducerResult {
       if (!isRecord(update) || typeof update['sessionUpdate'] !== 'string')
@@ -305,6 +418,10 @@ export function createAcpEventProducer(input: {
           return chunk(update)
         case 'prompt_response':
           return promptResponse(update)
+        case 'available_commands_update':
+          return commands(update)
+        case 'plan':
+          return plan(update)
         default:
           return {
             outcome: 'ignored',

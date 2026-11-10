@@ -209,6 +209,22 @@ describe('attachment tray', () => {
     ])
   })
 
+  test('stored files are offered to the next message and leave the tray once it is sent (#1392)', async () => {
+    const { tray, latest } = scripted([stored, new Error('lost')])
+    await tray.add(file('notes.txt', 'hello'))
+    await tray.add(file('other.txt', 'world'))
+    await settle()
+    // Only what the host confirmed goes with a message; an unconfirmed upload never does.
+    expect(tray.stored()).toEqual([ATTACHMENT_ID])
+    tray.sent([ATTACHMENT_ID])
+    expect(latest().items.map((item) => [item.name, item.state])).toEqual([
+      ['other.txt', 'unconfirmed'],
+    ])
+    expect(tray.stored()).toEqual([])
+    tray.sent([])
+    expect(latest().items).toHaveLength(1)
+  })
+
   test('a refused file never reaches the host and is not staged', async () => {
     const { tray, uploads, latest } = scripted([])
     const result = await tray.add(file('photo.png', 'x'))

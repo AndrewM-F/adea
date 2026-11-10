@@ -262,7 +262,15 @@ export type ChatConversationModel = Readonly<{
   cancel(runtimeSessionId: string, harnessRunId?: string): Promise<ChatConversation>
   archive(runtimeSessionId: string, reason?: string): Promise<ChatConversation>
   unarchive(runtimeSessionId: string): Promise<ChatConversation>
-  send(runtimeSessionId: string, text: string): Promise<void>
+  /**
+   * Sends a message. `attachmentIds` names files already stored for this session generation; the
+   * host opens them when it hands the message over and sends their text with it (#1392).
+   */
+  send(
+    runtimeSessionId: string,
+    text: string,
+    options?: Readonly<{ attachmentIds?: readonly string[] }>
+  ): Promise<void>
   /**
    * The state the host holds for the session's active harness run, or undefined when it has none.
    * The session's lifecycle stays `active` while a run waits for the next message; this says which.
@@ -609,7 +617,12 @@ export function createChatConversationModel(
     return refresh(runtimeSessionId)
   }
   const followUps = createFollowUpQueuePort(service, scope, { now, randomId })
-  const send = async (runtimeSessionId: string, text: string): Promise<void> => {
+  const send = async (
+    runtimeSessionId: string,
+    text: string,
+    sendOptions: Readonly<{ attachmentIds?: readonly string[] }> = {}
+  ): Promise<void> => {
+    const attachmentIds = sendOptions.attachmentIds ?? []
     const conversation = requireConversation(runtimeSessionId)
     if (conversation.archived || !['active', 'ready'].includes(conversation.status))
       throw new ChatRuntimeError({
@@ -624,6 +637,13 @@ export function createChatConversationModel(
       now,
     })
     if (options.sendInput) {
+      // The dedicated input transport carries text only; never drop files silently.
+      if (attachmentIds.length > 0)
+        throw new ChatRuntimeError({
+          code: 'capability_unavailable',
+          retryable: false,
+          message: 'This session cannot send attachments with a message.',
+        })
       await options.sendInput(input)
       return
     }
@@ -635,6 +655,7 @@ export function createChatConversationModel(
       expectedVersion: queued.version,
       messageId: `msg-${randomId()}`.replace(/[^\x21-\x7e]/g, '-').slice(0, 128),
       text: input.text,
+      ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
     })
     if (enqueued.delivery === 'ready')
       await followUps.deliver(identity, { expectedVersion: enqueued.version })

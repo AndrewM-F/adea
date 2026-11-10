@@ -64,7 +64,7 @@ async function boot() {
     },
   })
   const events = createSessionEventLog({ dataDir, scope })
-  registerChatAttachmentRuntime({
+  const runtime = registerChatAttachmentRuntime({
     authority,
     dataDir,
     scope,
@@ -129,6 +129,7 @@ async function boot() {
     dataDir,
     events,
     authority,
+    runtime,
     command: buildCommand,
     frame,
     execute,
@@ -139,6 +140,41 @@ async function boot() {
 }
 
 describe('authorized local attachment operations', () => {
+  test('delivery reads the stored text for the bound generation and refuses removed, foreign or stale ids (#1392)', () =>
+    fixture(async (ctx) => {
+      const reply = await ctx.execute(
+        ctx.command('dev.session.attachmentUpload', { upload: payload }, { idempotencyKey: 'u-1' })
+      )
+      if (!reply.ok) throw new Error('upload failed')
+      const { attachmentId } = reply.value as ChatAttachment
+      const binding = { runtimeSessionId: 'session-1', generation: 1 }
+      expect(ctx.runtime.readForDelivery(binding, [attachmentId])).toEqual([
+        { name: 'private-note.txt', text: 'private attachment body' },
+      ])
+      expect(() =>
+        ctx.runtime.readForDelivery(binding, ['99999999-9999-4999-8999-999999999999'])
+      ).toThrow(expect.objectContaining({ code: 'not_found' }))
+      expect(() =>
+        ctx.runtime.readForDelivery({ runtimeSessionId: 'other', generation: 1 }, [attachmentId])
+      ).toThrow(expect.objectContaining({ code: 'not_found' }))
+      ctx.update({ generation: 2 })
+      expect(() => ctx.runtime.readForDelivery(binding, [attachmentId])).toThrow(
+        expect.objectContaining({ code: 'stale_generation' })
+      )
+      ctx.update({ generation: 1, archived: true })
+      expect(() => ctx.runtime.readForDelivery(binding, [attachmentId])).toThrow(
+        expect.objectContaining({ code: 'invalid_state' })
+      )
+      ctx.update({ archived: false })
+      const removed = await ctx.execute(
+        ctx.command('dev.session.attachmentRemove', { attachmentId })
+      )
+      expect(removed.ok).toBe(true)
+      expect(() => ctx.runtime.readForDelivery(binding, [attachmentId])).toThrow(
+        expect.objectContaining({ code: 'not_found' })
+      )
+    }))
+
   test('signed upload/open/remove crosses the real gate and replies decode strictly without egress', () =>
     fixture(async (ctx) => {
       const previous = globalThis.fetch

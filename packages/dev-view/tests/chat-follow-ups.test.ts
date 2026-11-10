@@ -530,6 +530,26 @@ describe('follow-up queue port', () => {
     }
   })
 
+  test('enqueue sends attachment ids only when there are some (#1392)', async () => {
+    const { fake, commands } = service(() => snapshot({ version: 2 }))
+    const port = createFollowUpQueuePort(fake, SCOPE, { randomId: () => 'abc-123' })
+    const ids = ['00000000-0000-4000-8000-0000000000aa']
+    await port.enqueue(IDENTITY, {
+      expectedVersion: 1,
+      messageId: 'm1',
+      text: 'hi',
+      attachmentIds: ids,
+    })
+    await port.enqueue(IDENTITY, {
+      expectedVersion: 2,
+      messageId: 'm2',
+      text: 'hi',
+      attachmentIds: [],
+    })
+    expect(commands[0]!.body).toMatchObject({ action: 'enqueue', attachmentIds: ids })
+    expect(commands[1]!.body).not.toHaveProperty('attachmentIds')
+  })
+
   test('a host refusal surfaces with its code', async () => {
     const { fake } = service(() => reject('stale_version', 'follow-up queue version changed'))
     const port = createFollowUpQueuePort(fake, SCOPE)

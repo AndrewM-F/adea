@@ -23,6 +23,15 @@ export type { RuntimeCallEvent, RuntimeActivityEvent } from './dev-runtime-event
 
 export { decodeRuntimeUsageObservedPayload } from './dev-runtime-usage'
 export type { RuntimeUsageObservedPayload } from './dev-runtime-usage'
+export {
+  decodeRuntimeCommandsAvailablePayload,
+  RUNTIME_COMMANDS_MAX,
+  RUNTIME_COMMAND_DESCRIPTION_MAX,
+} from './dev-runtime-commands'
+export type {
+  RuntimeAvailableCommand,
+  RuntimeCommandsAvailablePayload,
+} from './dev-runtime-commands'
 
 export { decodeRuntimeAssistantPayload, isRuntimeAssistantEventKind } from './dev-runtime-assistant'
 export type {

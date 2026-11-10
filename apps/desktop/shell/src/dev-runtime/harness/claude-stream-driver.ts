@@ -7,7 +7,9 @@
 // transcript, tool and result events come out the same as for any other harness:
 // - streamed text deltas become `agent_message_chunk`, under the message id Claude gave them;
 // - a tool use, its input and its result become `tool_call` and `tool_call_update`;
-// - the `result` message becomes `prompt_response` with Claude's stop reason.
+// - the `result` message becomes `prompt_response` with Claude's stop reason;
+// - the `slash_commands` its `init` message lists become `available_commands_update`, names only,
+//   since Claude reports no description or input hint for them.
 // Claude runs in its default permission mode, which in this non-interactive mode refuses a tool
 // that would need approval, so no tool runs unasked. Only what Claude itself reported is mapped.
 import type { AcpLaneDriver } from './acp-lane'
@@ -98,6 +100,19 @@ export function claudeUpdates(message: unknown): unknown[] {
         rawOutput: (block as Json)['content'],
       }))
   }
+  if (
+    type === 'system' &&
+    message['subtype'] === 'init' &&
+    Array.isArray(message['slash_commands'])
+  )
+    return [
+      {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: message['slash_commands']
+          .filter((name): name is string => typeof name === 'string')
+          .map((name) => ({ name })),
+      },
+    ]
   if (type === 'result')
     return [
       {

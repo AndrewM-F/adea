@@ -61,7 +61,7 @@ export const ATTACHMENT_LIMIT_TEXT = `Text files only (${ATTACHMENT_EXTENSIONS.j
 
 /** What a stored file does and does not mean. Shown whenever the tray has a file in it. */
 export const ATTACHMENT_STORED_TEXT =
-  'Stored on this device only. The assistant does not receive attachments yet.'
+  'Stored on this device only. Your next message sends these files to the assistant as text.'
 
 /** The host envelope key: letters, digits, dot, underscore, colon or hyphen, 1-128 characters. */
 function uploadKey(randomId: () => string): string {
@@ -326,6 +326,13 @@ export type AttachmentTray = Readonly<{
    * unconfirmed upload cannot be dismissed, because that would drop the key that finds the file.
    */
   remove(id: string): Promise<void>
+  /** The host ids of the files that are stored and ready to go with the next message. */
+  stored(): readonly string[]
+  /**
+   * The message carrying these files was accepted by the host: they leave the tray. Their stored
+   * copies stay on the host, which opens them again when it hands the message over.
+   */
+  sent(attachmentIds: readonly string[]): void
   /**
    * What this conversation could not settle, for the next generation of the same session to show
    * as unreconciled: uploads and removals whose outcome is unknown. Nothing definite is included.
@@ -539,6 +546,20 @@ export function createAttachmentTray(input: {
             : UNCONFIRMED_REMOVAL_TEXT,
         }))
       }
+    },
+    stored() {
+      return items.flatMap((item) =>
+        item.state === 'stored' && item.attachmentId !== undefined ? [item.attachmentId] : []
+      )
+    },
+    sent(attachmentIds) {
+      if (disposed || attachmentIds.length === 0) return
+      const ids = new Set(attachmentIds)
+      publish(
+        items.filter(
+          (item) => !(item.state === 'stored' && item.attachmentId && ids.has(item.attachmentId))
+        )
+      )
     },
     unresolved() {
       return items.flatMap((item): UnresolvedAttachment[] => {

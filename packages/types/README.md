@@ -21,6 +21,12 @@ does not load the operation registry. The full contract delegates registry
 decoders to the same implementation, so server reply validation and lazy
 client views keep one validation rule set.
 
+`dev-runtime-wire` also exports `RuntimeCommandsAvailablePayload` and
+`decodeRuntimeCommandsAvailablePayload(value)` for `commands.available`: the
+commands a harness advertised (at most 64 names, optional description, optional
+`takesInput`), admitted only from an authoritative `acp` or `native` source as
+`workspace_metadata`.
+
 `dev-runtime-wire` also exports `RuntimeUsageObservedPayload` and
 `decodeRuntimeUsageObservedPayload(value, expectedGeneration)` for strict
 `usage.observed` production. `RuntimeEvent<'usage.observed'>` types that payload;

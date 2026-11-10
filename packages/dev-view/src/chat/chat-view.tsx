@@ -20,7 +20,7 @@ import {
 } from './chat-composer'
 import { ChatTranscript, ChatTranscriptNotices, type ChatTranscriptProps } from './chat-transcript'
 import { createFollowUpsBinding } from './chat-follow-ups'
-import { createAttachmentsBinding } from './chat-attachments'
+import { createAttachmentsBinding, type AttachmentsBinding } from './chat-attachments'
 import { DirectSessionHandoffControls } from './handoff-controls'
 import {
   deriveDirectSessionHandoff,
@@ -36,6 +36,8 @@ import {
 } from './model/handoff'
 import { createHistoryControl, type HistoryControlState } from './model/history-control'
 import { latestUsageFigures, type ChatUsageModel } from './model/usage'
+import { latestCommandSuggestions } from './model/available-commands'
+import { Suggestion, Suggestions } from '@adea-ai/ui/components/composites/suggestion'
 import { statusLabel } from './presentation'
 import './chat.css'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
@@ -386,9 +388,18 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     streamState() === 'disconnected' ||
     status() === 'resync_required' ||
     status() === 'stale_generation'
+  // The composer's tray for the open session generation; set where the composer is built.
+  let currentAttachments: AttachmentsBinding | undefined
   const send = async (text: string) => {
     if (props.onSend) return props.onSend(text)
-    await props.model?.send(props.conversation.runtimeSessionId, text)
+    const tray = currentAttachments
+    const attachmentIds = tray?.stored() ?? []
+    await props.model?.send(
+      props.conversation.runtimeSessionId,
+      text,
+      attachmentIds.length > 0 ? { attachmentIds } : undefined
+    )
+    tray?.sent(attachmentIds)
   }
   let fallbackPasteBlockId = 0
   const stop = async () => {
@@ -629,38 +640,68 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   },
                 })
               : undefined
+            currentAttachments = attachments
+            onCleanup(() => {
+              if (currentAttachments === attachments) currentAttachments = undefined
+            })
+            const suggestions = () =>
+              latestCommandSuggestions(transcript().events, props.conversation.generation)
+            const canSend = () => props.onSend !== undefined || props.model !== undefined
             return (
-              <ChatComposer
-                followUps={followUps}
-                attachments={attachments}
-                conversation={props.conversation}
-                usage={latestUsageFigures(
-                  transcript().events,
-                  props.conversation.generation,
-                  props.usageModel
-                )}
-                authority={props.authority}
-                connected={connected()}
-                awaitingApproval={props.awaitingApproval}
-                busy={props.conversation.status === 'active'}
-                onSend={props.onSend || props.model ? send : undefined}
-                onSteer={props.onSteer}
-                onStop={props.onStop || props.model ? stop : undefined}
-                onDraftChange={changeDraft}
-                decisionRequest={props.decisionRequest}
-                decisionConsumer={props.decisionConsumer}
-                customization={props.customization}
-                createPasteBlockId={() =>
-                  props.model?.createPasteBlockId?.(
-                    props.conversation.runtimeSessionId,
-                    props.conversation.generation
-                  ) ?? `chat-paste-${++fallbackPasteBlockId}`
-                }
-                draftRevision={
-                  props.draftRevision ??
-                  props.model?.draftRevision?.(props.conversation.runtimeSessionId)
-                }
-              />
+              <>
+                <Show when={suggestions().length > 0}>
+                  <Suggestions
+                    data-chat-command-suggestions=""
+                    label="Commands the assistant offers"
+                    layout="scroll"
+                    onSelect={canSend() ? (text) => void send(text) : undefined}
+                    disabledReason={
+                      !canSend()
+                        ? 'Sending is not connected here.'
+                        : !connected()
+                          ? 'Reconnect to send a command.'
+                          : props.conversation.archived
+                            ? 'This conversation is archived.'
+                            : undefined
+                    }
+                  >
+                    <For each={suggestions()}>
+                      {(suggestion) => <Suggestion text={suggestion.text} />}
+                    </For>
+                  </Suggestions>
+                </Show>
+                <ChatComposer
+                  followUps={followUps}
+                  attachments={attachments}
+                  conversation={props.conversation}
+                  usage={latestUsageFigures(
+                    transcript().events,
+                    props.conversation.generation,
+                    props.usageModel
+                  )}
+                  authority={props.authority}
+                  connected={connected()}
+                  awaitingApproval={props.awaitingApproval}
+                  busy={props.conversation.status === 'active'}
+                  onSend={props.onSend || props.model ? send : undefined}
+                  onSteer={props.onSteer}
+                  onStop={props.onStop || props.model ? stop : undefined}
+                  onDraftChange={changeDraft}
+                  decisionRequest={props.decisionRequest}
+                  decisionConsumer={props.decisionConsumer}
+                  customization={props.customization}
+                  createPasteBlockId={() =>
+                    props.model?.createPasteBlockId?.(
+                      props.conversation.runtimeSessionId,
+                      props.conversation.generation
+                    ) ?? `chat-paste-${++fallbackPasteBlockId}`
+                  }
+                  draftRevision={
+                    props.draftRevision ??
+                    props.model?.draftRevision?.(props.conversation.runtimeSessionId)
+                  }
+                />
+              </>
             )
           }}
         </For>
