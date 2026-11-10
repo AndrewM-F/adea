@@ -559,7 +559,7 @@ export class KeychainAccessError extends Error {
 export type SecurityCommandRunner = (args: string[], input?: Buffer) => Buffer
 
 /** Result of one classified `security` process run. */
-type SecurityRun =
+export type SecurityRun =
   | { ok: true; stdout: Buffer }
   | { ok: false; reason: KeychainFailureReason; message: string; exitCode?: number }
 
@@ -659,6 +659,32 @@ function classifySecurityRun(args: string[], input?: Buffer): SecurityRun {
   return { ok: true, stdout }
 }
 
+/**
+ * Runs a `security` command and classifies the outcome: `/usr/bin/security` itself, or an
+ * injected runner (tests and approved host adapters), whose `KeychainAccessError` keeps its
+ * reason and whose other failures become `process_failure`. The vault key store and the
+ * desktop auth store share it.
+ */
+export function securityCommand(
+  injected?: SecurityCommandRunner
+): (args: string[], input?: Buffer) => SecurityRun {
+  return (args, input) => {
+    if (!injected) return classifySecurityRun(args, input)
+    try {
+      return { ok: true, stdout: injected(args, input) }
+    } catch (error) {
+      if (error instanceof KeychainAccessError) {
+        return { ok: false, reason: error.reason, message: error.message, exitCode: error.exitCode }
+      }
+      return {
+        ok: false,
+        reason: 'process_failure',
+        message: error instanceof Error ? error.message : 'security command failed',
+      }
+    }
+  }
+}
+
 function keychainFailure(error: KeychainAccessError): DevAuthorityError {
   // Fail closed with the contract's auth_required code; the reason text keeps
   // the distinction actionable for diagnostics without leaking secret data.
@@ -685,21 +711,7 @@ export function createSystemVaultKeyStore(options?: {
       'the credential vault requires an OS credential store on this platform'
     )
   }
-  const runClassified = (args: string[], input?: Buffer): SecurityRun => {
-    if (!injectedRunner) return classifySecurityRun(args, input)
-    try {
-      return { ok: true, stdout: injectedRunner(args, input) }
-    } catch (error) {
-      if (error instanceof KeychainAccessError) {
-        return { ok: false, reason: error.reason, message: error.message, exitCode: error.exitCode }
-      }
-      return {
-        ok: false,
-        reason: 'process_failure',
-        message: error instanceof Error ? error.message : 'security command failed',
-      }
-    }
-  }
+  const runClassified = securityCommand(injectedRunner)
   return {
     get(service, account) {
       const run = runClassified(['find-generic-password', '-s', service, '-a', account, '-w'])

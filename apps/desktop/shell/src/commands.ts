@@ -658,7 +658,7 @@ export function createCommandSurface(
       if (!isAcceptableAuthorizationUrl(url)) throw new Error('untrusted authorization url')
       // Open the trusted sign-in page in the system browser; the callback
       // arrives through the URL-scheme handler (release-pipeline registration).
-      Bun.spawn(['open', url])
+      openInSystemBrowser(url)
       return null
     },
     shell_open_external: (args) => {

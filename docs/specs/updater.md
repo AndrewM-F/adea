@@ -126,35 +126,11 @@ The Windows release build (`apps/desktop/scripts/build-release.ts`) preserves
 native drive-letter archive paths. When Git for Windows selects GNU tar, it adds
 `--force-local` through `TAR_OPTIONS` so a path such as `D:` is not interpreted
 as a remote archive host. The archive contents gate
-(`apps/desktop/scripts/verify-release-payload.mjs`) and Adea's installer harness
-apply the same option. The harness's isolated Windows child receives only the fixed `--force-local`
-value, never arbitrary inherited tar options. BSD tar and non-Windows packaging
-are unchanged. Installer and renderer qualification still must pass for the exact
-resulting payload.
-
-Adea's own Windows installer harness (`scripts/test-desktop-release-install.mjs`,
-run by the Windows shortcut qualification) lists and extracts the outer Windows `Setup.zip` with Windows' built-in
-`System32/tar.exe`, verified to identify itself as `bsdtar`, rather than the GNU
-tar selected by Git Bash's PATH. Microsoft documents this built-in tool's
-[ZIP support](https://learn.microsoft.com/en-us/windows/tar/). Missing tools,
-wrong tool identity, invalid archives and unsafe or incomplete member lists fail
-closed before extraction. The separate `.tar.zst` payload keeps its existing
-GNU tar path handling; embedded-byte comparison, runtime preflight and actual
-installer/renderer execution are still required.
-For runtime preflight, the extractor starts in the already-created destination
-directory and uses `-C .`, avoiding GNU tar interpreting a native Windows
-backslash path as its directory argument. The extracted runtime is still
-compared with the published archive before execution.
-The isolated native smoke stages its CI-only preload and worker guard in a
-fresh directory under the installer working directory. It requires an absolute
-native preload path without whitespace so Bun does not parse a file URL or split
-the path. If a safe path cannot be represented, qualification fails closed.
-The exact packaged runtime must still pass the worker-guard preflight
-before the installer runs; missing or rejected preload fails closed.
-On hosted Windows the isolated installer receives the pinned Electrobun
-extractor's supported `ELECTROBUN_INSTALLER_UI_AUTOCLOSE=1` setting. Its normal
-completion dialog otherwise waits for a user before launching the installed app;
-this closes that dialog without skipping installation or renderer qualification.
+(`apps/desktop/scripts/verify-release-payload.mjs`) applies the same option.
+BSD tar and non-Windows packaging are unchanged. Installer and renderer
+qualification, which the framework's installer commands (`adea-release-step
+qualify` and `qualify-upgrade`) own, still must pass for the exact resulting
+payload.
 
 The release archive's `.app` is **ad-hoc signed** (`flags=0x20002`), exactly as
 the release workflow builds it, and the shell expects that. Re-signing the installed

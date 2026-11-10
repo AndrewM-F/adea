@@ -30,6 +30,7 @@ import {
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
+import { updatePlatform, updateTrust } from '@adea-ai/app-framework/desktop-updater'
 import { versionLessThan } from '@adea-ai/app-framework/release-version'
 import type { ReleaseTrust, VerifiedRelease } from '@adea-ai/app-framework/signed-release'
 import { discoverSignedRelease } from '@adea-ai/app-framework/update-discovery'
@@ -46,7 +47,7 @@ export type CliPlatform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
 const RELEASE_ROOT = /^adea-cli-v\d+\.\d+\.\d+(?:-dev\.\d+)?-(macos-arm64|linux-x64|windows-x64)$/
 
-export function parseUpdateChannel(value: string | undefined): CliUpdateChannel | undefined {
+export function parseCliUpdateChannel(value: string | undefined): CliUpdateChannel | undefined {
   if (value === undefined) return undefined
   if ((CLI_UPDATE_CHANNELS as readonly string[]).includes(value)) return value as CliUpdateChannel
   throw new Error('--channel must be stable, daily or dev')
@@ -57,15 +58,15 @@ export function defaultUpdateChannel(version: string): CliUpdateChannel {
   return /-dev\.\d+$/.test(version) ? 'dev' : 'stable'
 }
 
+const CLI_PLATFORMS: readonly string[] = ['macos-arm64', 'linux-x64', 'windows-x64']
+
 /** The CLI release platform of this host, or null where no CLI is published. */
 export function cliPlatform(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch
 ): CliPlatform | null {
-  if (platform === 'darwin' && arch === 'arm64') return 'macos-arm64'
-  if (platform === 'linux' && arch === 'x64') return 'linux-x64'
-  if (platform === 'win32' && arch === 'x64') return 'windows-x64'
-  return null
+  const target = updatePlatform(platform, arch)
+  return target !== null && CLI_PLATFORMS.includes(target) ? (target as CliPlatform) : null
 }
 
 /** What a CLI descriptor must match to be trusted: the release key policy for `dev.adea.cli`. */
@@ -74,22 +75,14 @@ export function cliUpdateTrust(
   channel: CliUpdateChannel,
   keys: Readonly<Record<string, string>> = releaseConfig.releaseSigningKeys
 ): ReleaseTrust {
-  const [os, arch] = (
-    {
-      'macos-arm64': ['darwin', 'arm64'],
-      'linux-x64': ['linux', 'x64'],
-      'windows-x64': ['win32', 'x64'],
-    } as const
-  )[platform]
-  return {
+  const trust = updateTrust(platform, {
     appId: releaseConfig.commandArtifacts.cli.appId,
     repository: CLI_UPDATE_REPOSITORY,
-    channel,
-    platform: os,
-    arch,
     feed: `${releaseConfig.releaseFeed.base}${releaseConfig.releaseFeed.app}/`,
-    keys: new Map(Object.entries(keys)),
-  }
+    keys,
+  })
+  if (!trust) throw new Error('No release signing keys are configured')
+  return { ...trust, channel }
 }
 
 /** The signed descriptor the release workflow publishes for this channel and platform. */

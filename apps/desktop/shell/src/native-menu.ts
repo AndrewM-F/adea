@@ -10,6 +10,7 @@
 // menu and the fail-open behaviour without an Electrobun runtime.
 import {
   createApplicationMenu,
+  createApplicationMenuHandler,
   type ApplicationMenuItem as NativeMenuItem,
 } from '@adea-ai/app-framework/application-menu'
 
@@ -46,7 +47,7 @@ export function standardApplicationMenu(
   variant: MenuVariant = 'roles-only'
 ): readonly NativeMenuItem[] | undefined {
   if (platform !== 'darwin' || variant === 'none') return undefined
-  const menu = createApplicationMenu({
+  return createApplicationMenu({
     name,
     platform,
     settings: variant !== 'roles-only',
@@ -57,13 +58,6 @@ export function standardApplicationMenu(
       settingsAction: OPEN_SETTINGS_MENU_ACTION,
     },
   })
-  // Older framework packages ignore the macOS options. Never install their
-  // action-based About/Help menu as the roles-only production menu.
-  const application = menu[0]
-  const about = application && 'submenu' in application ? application.submenu?.[0] : undefined
-  if (!about || !('role' in about) || about.role !== 'about')
-    throw new Error('The framework does not support the native macOS menu')
-  return menu
 }
 
 /**
@@ -86,13 +80,18 @@ export function installStandardApplicationMenu(options: {
     if (!menu) return false
     if (!options.applicationMenu) throw new Error('this Electrobun build has no application menu')
     options.applicationMenu.setApplicationMenu([...menu])
-    options.applicationMenu.on?.('application-menu-clicked', (event) => {
-      const action = (event as { data?: { action?: unknown } } | null)?.data?.action
-      if (typeof action === 'string' && action) {
-        options.log(`application menu action: ${action}`)
-        options.onAction?.(action)
-      }
-    })
+    options.applicationMenu.on?.(
+      'application-menu-clicked',
+      // The menu carries no shared commands or help links; only app actions reach the shell.
+      createApplicationMenuHandler({
+        command: () => undefined,
+        openExternal: () => false,
+        action: (action) => {
+          options.log(`application menu action: ${action}`)
+          options.onAction?.(action)
+        },
+      })
+    )
     return true
   } catch (error) {
     options.log(`application menu unavailable: ${String(error)}`)
