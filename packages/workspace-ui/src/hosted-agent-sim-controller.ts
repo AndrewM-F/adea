@@ -71,6 +71,8 @@ export type HostedSimSaveRequest = Readonly<{
   /** The launch attempt's channel nonce. */
   bridgeId: string
   attempt: number
+  /** The frame's save revision, when it sends one; already checked against committed saves. */
+  revision?: number
 }>
 
 export type HostedSimControllerOptions = Readonly<{
@@ -106,6 +108,8 @@ export type HostedSimControllerOptions = Readonly<{
    * canonical state holds it. `false` answers `refused` and a rejection answers `failed`; absent
    * answers `refused`. Nothing is answered after the attempt ends. Only one save runs at a time:
    * a new one is refused until the previous callback has settled, even if it already timed out.
+   * A save whose `revision` is lower than one this attempt already committed is refused without
+   * calling this (compare-and-set), so an older save can never overwrite a newer one.
    */
   onCharacterSave?(character: string, request: HostedSimSaveRequest): Promise<boolean> | boolean
   onChange(snapshot: HostedSimSnapshot): void
@@ -197,6 +201,8 @@ export function createHostedSimController(
   let cancelSave: (() => void) | null = null
   // The callback still running for this attempt, which outlives a timed-out answer.
   let runningSave: object | null = null
+  // The newest revision this attempt's frame has had committed; a new attempt starts over.
+  let committedRevision: { attempt: number; revision: number } | null = null
   let current: HostedSimSnapshot = build()
 
   function build(): HostedSimSnapshot {
@@ -406,9 +412,15 @@ export function createHostedSimController(
     }
   }
 
-  function handleSave(character: string, requestId: string) {
+  function handleSave(character: string, requestId: string, revision?: number) {
     const attempt = state.attempt
-    if (pendingSave || runningSave || !options.onCharacterSave) {
+    const committed = committedRevision?.attempt === attempt ? committedRevision.revision : 0
+    if (
+      pendingSave ||
+      runningSave ||
+      !options.onCharacterSave ||
+      (revision !== undefined && revision < committed)
+    ) {
       answerSave(attempt, requestId, { saved: false, reason: 'refused' })
       return
     }
@@ -439,6 +451,7 @@ export function createHostedSimController(
           surface: options.surface,
           bridgeId,
           attempt,
+          ...(revision === undefined ? {} : { revision }),
         })
       )
     } catch {
@@ -447,6 +460,10 @@ export function createHostedSimController(
     void saving.then(
       (saved) => {
         finish()
+        if (saved === true && revision !== undefined && state.attempt === attempt) {
+          const latest = committedRevision?.attempt === attempt ? committedRevision.revision : 0
+          committedRevision = { attempt, revision: Math.max(latest, revision) }
+        }
         settle(saved === true ? { saved: true } : { saved: false, reason: 'refused' }, false)
       },
       () => {
@@ -461,7 +478,7 @@ export function createHostedSimController(
     // Requests are for a frame that was launched and has not been told to leave.
     if (navigated || (phase !== 'launching' && phase !== 'running')) return
     if (message.type === 'frame.navigate') handleNavigate(message.payload)
-    else handleSave(message.payload.character, message.payload.requestId)
+    else handleSave(message.payload.character, message.payload.requestId, message.payload.revision)
   }
 
   return {

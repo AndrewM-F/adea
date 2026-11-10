@@ -611,8 +611,16 @@ const navigateFrom = (w: ReturnType<typeof setup>, target = 'room-designer', req
     payload: { requestId, target: target as 'room-designer' },
   })
 
-const saveFrom = (w: ReturnType<typeof setup>, requestId = 'save1', character = SERIALIZED) =>
-  w.fromFrame({ type: 'frame.character.save', payload: { requestId, character } })
+const saveFrom = (
+  w: ReturnType<typeof setup>,
+  requestId = 'save1',
+  character = SERIALIZED,
+  revision?: number
+) =>
+  w.fromFrame({
+    type: 'frame.character.save',
+    payload: revision === undefined ? { requestId, character } : { requestId, character, revision },
+  })
 
 describe('hosted Agent Sim frame navigation', () => {
   test('a running frame leaves once: dispose, closed attempt, then the app callback', async () => {
@@ -772,6 +780,52 @@ describe('hosted Agent Sim acknowledged character save', () => {
     w.controller.handleMessage(saveFrom(w, 'b'))
     expect(calls).toBe(1)
     expect(answers(w)).toEqual([{ requestId: 'b', saved: false, reason: 'refused' }])
+  })
+
+  test('compare-and-set: a save older than a committed revision is refused without the app', async () => {
+    const seen: (number | undefined)[] = []
+    const w = setup({
+      onCharacterSave: (_character, request) => {
+        seen.push(request.revision)
+        return Promise.resolve(true)
+      },
+    })
+    await launched(w)
+    w.controller.handleMessage(saveFrom(w, 'a', SERIALIZED, 3))
+    await w.flush()
+    // An older save that reaches the host after a newer one was committed never runs.
+    w.controller.handleMessage(saveFrom(w, 'b', SERIALIZED, 2))
+    await w.flush()
+    // The same revision again (a retry of an unconfirmed save) and a newer one are accepted.
+    w.controller.handleMessage(saveFrom(w, 'c', SERIALIZED, 3))
+    await w.flush()
+    w.controller.handleMessage(saveFrom(w, 'd', SERIALIZED, 4))
+    await w.flush()
+    // A frame that sends no revision keeps the old behavior.
+    w.controller.handleMessage(saveFrom(w, 'e'))
+    await w.flush()
+    expect(seen).toEqual([3, 3, 4, undefined])
+    expect(answers(w)).toEqual([
+      { requestId: 'a', saved: true },
+      { requestId: 'b', saved: false, reason: 'refused' },
+      { requestId: 'c', saved: true },
+      { requestId: 'd', saved: true },
+      { requestId: 'e', saved: true },
+    ])
+  })
+
+  test('compare-and-set: a refused save does not advance the committed revision', async () => {
+    const results = [false, true]
+    const w = setup({ onCharacterSave: () => Promise.resolve(results.shift()!) })
+    await launched(w)
+    w.controller.handleMessage(saveFrom(w, 'a', SERIALIZED, 5))
+    await w.flush()
+    w.controller.handleMessage(saveFrom(w, 'b', SERIALIZED, 2))
+    await w.flush()
+    expect(answers(w)).toEqual([
+      { requestId: 'a', saved: false, reason: 'refused' },
+      { requestId: 'b', saved: true },
+    ])
   })
 
   test('a slow save times out and its late commit is never reported', async () => {

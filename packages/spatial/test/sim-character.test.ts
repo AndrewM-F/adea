@@ -176,6 +176,29 @@ describe('frame requests', () => {
       })
   })
 
+  test('frame.character.save carries an optional positive integer revision', () => {
+    const payload = { requestId: 's1', character: 'configurable', revision: 7 }
+    expect(
+      parseFrameMessage(
+        fromFrame(frameEnvelope(BRIDGE, { type: 'frame.character.save', payload })),
+        hostContext
+      )
+    ).toEqual({ ok: true, message: { type: 'frame.character.save', payload } })
+    for (const revision of [0, -1, 1.5, '1', null])
+      expect(
+        parseFrameMessage(
+          fromFrame(
+            envelope('frame.character.save', {
+              requestId: 's1',
+              character: 'configurable',
+              revision,
+            })
+          ),
+          hostContext
+        )
+      ).toMatchObject({ ok: false })
+  })
+
   test('host.character.save.result is closed: success has no reason, failure names one', () => {
     const ok = [
       { requestId: 's1', saved: true },
@@ -244,6 +267,22 @@ describe('character save client', () => {
     instance.receive(answer('save1', true))
     expect(await saved).toBe(true)
     expect(timers[0]!.cancelled).toBe(true)
+  })
+
+  test('sends the save revision when given and refuses an invalid one without posting', async () => {
+    const { instance, posted } = client()
+    const saved = instance.save('configurable', { revision: 2 })
+    expect(posted).toEqual([
+      {
+        type: 'frame.character.save',
+        payload: { requestId: 'save1', character: 'configurable', revision: 2 },
+      },
+    ])
+    instance.receive(answer('save1', true))
+    expect(await saved).toBe(true)
+    for (const revision of [0, 1.5, -3])
+      expect(await instance.save('configurable', { revision })).toBe(false)
+    expect(posted).toHaveLength(1)
   })
 
   test('refusal, timeout, host dispose and client dispose never resolve true', async () => {

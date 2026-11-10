@@ -11,7 +11,8 @@ import type { SimFrameRequestMessage, SimHostMessage } from './messages'
  */
 
 export type CharacterSaveClient = Readonly<{
-  save(character: string): Promise<boolean>
+  /** `revision` (a positive integer that increases per save) lets the host refuse an older save. */
+  save(character: string, options?: Readonly<{ revision?: number }>): Promise<boolean>
   /** Feed every parsed host message in; unrelated ones are ignored. */
   receive(message: SimHostMessage): void
   /** Fails any open save. Call when the frame is torn down. */
@@ -48,8 +49,14 @@ export function createCharacterSaveClient(
   }
 
   return {
-    save(character) {
-      if (disposed || open || parseSimCharacterValue(character) === null)
+    save(character, saveOptions) {
+      const revision = saveOptions?.revision
+      if (
+        disposed ||
+        open ||
+        parseSimCharacterValue(character) === null ||
+        (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1))
+      )
         return Promise.resolve(false)
       const requestId = mint()
       return new Promise<boolean>((resolve) => {
@@ -65,7 +72,13 @@ export function createCharacterSaveClient(
         }
         open = entry
         try {
-          options.post({ type: 'frame.character.save', payload: { requestId, character } })
+          options.post({
+            type: 'frame.character.save',
+            payload:
+              revision === undefined
+                ? { requestId, character }
+                : { requestId, character, revision },
+          })
         } catch {
           entry.settle(false)
         }

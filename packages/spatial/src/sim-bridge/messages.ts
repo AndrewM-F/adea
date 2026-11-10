@@ -57,7 +57,12 @@ export type SimFrameRequestMessage =
     }>
   | Readonly<{
       type: 'frame.character.save'
-      payload: Readonly<{ requestId: string; character: string }>
+      /**
+       * `revision` orders saves from one frame: it increases with every save request the frame
+       * makes, so the host can refuse one older than a save it already committed. Optional so
+       * frames built before it keep working.
+       */
+      payload: Readonly<{ requestId: string; character: string; revision?: number }>
     }>
 
 /** The scene channel's acknowledgements, refusals and measurements (see `scene.ts`). */
@@ -204,11 +209,26 @@ export function parseFrameMessage(
         : fail('invalid_payload')
     }
     case 'frame.character.save': {
-      const body = strictRecord(payload, ['requestId', 'character'])
+      const body = strictRecord(payload, ['requestId', 'character'], ['revision'])
       const requestId = boundedString(body?.requestId, REQUEST_ID)
       const character = parseSimCharacterValue(body?.character)
+      const revision = body?.revision
+      if (
+        revision !== undefined &&
+        (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1)
+      )
+        return fail('invalid_payload')
       return requestId && character
-        ? { ok: true, message: { type, payload: { requestId, character } } }
+        ? {
+            ok: true,
+            message: {
+              type,
+              payload:
+                revision === undefined
+                  ? { requestId, character }
+                  : { requestId, character, revision },
+            },
+          }
         : fail('invalid_payload')
     }
     case 'frame.scene.ack':
