@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.118.5](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.4...v0.118.5) (2026-11-10)
+
+
+### Bug Fixes
+
+* **chat:** let the Start agent panel read the harnesses again ([3141bb4](https://gitlab.com/adea-ai/ade/adea/commit/3141bb4806ecffdff97289256af31ab3330eb9fb))
+* **sim-bridge:** carry a save revision so the host refuses older character saves ([e3ba075](https://gitlab.com/adea-ai/ade/adea/commit/e3ba075003d06dea5d6a4dc12e424b0ab51767d5))
+
+
+### Tests
+
+* **groups,spatial:** close-out evidence for group conversations and scene performance ([7219be6](https://gitlab.com/adea-ai/ade/adea/commit/7219be65e50e9e9454e8ba3b9a638a1e9776e8ff))
+* share duplicated test fixtures; pin onboarding free of Cortana ([d62b53b](https://gitlab.com/adea-ai/ade/adea/commit/d62b53b412ff44dd9267de3ef2f6e94ae0451bbc))
+
+
+### CI
+
+* build the linux-x64 desktop daily in an x86-64 container ([9996e1f](https://gitlab.com/adea-ai/ade/adea/commit/9996e1f6bb9ff528f22471e5004ec96f172482c9))
+
+
+### Maintenance
+
+* split oversized db, api-client and provider registrar modules (move-only) ([31fd4c0](https://gitlab.com/adea-ai/ade/adea/commit/31fd4c00782dc85f0451f0537aaba19b58ae694f))
+
 ## [0.118.4](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.3...v0.118.4) (2026-11-10)
 
 
