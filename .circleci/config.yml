@@ -57,7 +57,7 @@ jobs:
                 sha=$(git rev-list -n1 "v$v"); echo "retrying the unpublished release v$v"
               fi
             fi
-            [ -n "$sha" ] || { echo "nothing to publish"; circleci-agent step halt; }
+            [ -n "$sha" ] || { echo "nothing to publish"; circleci-agent step halt; exit 0; }
             git checkout -q "$sha"
             echo "export RELEASE_SHA=$sha" >> "$BASH_ENV"
       - run:
