@@ -3,8 +3,8 @@
 #
 # release: release-please against GitLab (shared script from adea-ai/misc/ci-templates). On an
 #   ordinary commit it opens or updates the release merge request and sets it to auto-merge. Once a
-#   release merge request has merged, it waits for GitLab's build and unit jobs to pass on that
-#   merge commit itself, then creates the GitLab release and tag.
+#   release merge request has merged, it checks that the release merge request's own GitLab
+#   pipeline passed (merges are fast-forward; main runs no CI), then creates the GitLab release and tag.
 # publish: only after a release; builds the released commit and runs the repo's own publish
 #   script, which skips versions npm already has. npm trusted publishing (OIDC), no provenance.
 #   Publishes @adea-ai/audio and @adea-ai/spatial.
@@ -13,7 +13,7 @@ version: 2.1
 parameters:
   release_tooling_ref:
     type: string
-    default: circleci-4
+    default: v1
 
 jobs:
   release:
