@@ -311,7 +311,8 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
         // load on the runner. The remaining desktop tests still run exactly
         // once and can overlap with coverage.
         tasks['orch:desktop-watcher'] = {
-          command: 'cd apps/desktop && bun test tests/git-status-watcher.test.ts',
+          command:
+            'cd apps/desktop && bun test --timeout=${ADEA_TEST_TIMEOUT_MS:-5000} tests/git-status-watcher.test.ts',
           dependsOn: ['orch:toolchain', ...selfBuild],
           cache: false,
         }
