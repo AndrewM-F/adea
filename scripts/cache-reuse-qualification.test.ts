@@ -48,7 +48,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import {
   ensurePrivateDirectory,
   environmentKey,
@@ -280,11 +280,45 @@ function runCheckout(
   return runWrapper(checkout.path, home, { ...checkout.env, ...extraEnv }, task)
 }
 
+/**
+ * Whether every component of `path`, itself included, would pass the shared cache's ancestor
+ * checks: a directory owned by this user or root, and not writable by group or others unless it is
+ * sticky.
+ */
+function passesAncestorChecks(path: string): boolean {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null
+  for (let current = path; ; current = dirname(current)) {
+    const stats = lstatSync(current)
+    if (!stats.isDirectory()) return false
+    if (uid !== null && stats.uid !== uid && stats.uid !== 0) return false
+    if (stats.mode & 0o022 && !(stats.mode & 0o1000)) return false
+    if (current === dirname(current)) return true
+  }
+}
+
+/**
+ * A disposable cache home (mode 0700) that the shared cache's safety checks accept.
+ *
+ * macOS's temporary directory can start with the /var symlink, and the cache correctly refuses
+ * symlinked ancestors, so the canonical path is used. CI can point TMPDIR inside the checkout
+ * (GitLab's Docker runners use `/builds/.tmp/<job>`, and `/builds` is group-writable), where the
+ * cache rightly refuses every home. The system temporary directory is used when it passes those
+ * checks; otherwise `/tmp`, which is sticky. The checks themselves are not relaxed.
+ */
 function disposableCacheHome(name: string): string {
-  // macOS's temporary directory can start with the /var symlink. The cache correctly refuses
-  // symlinked ancestors, so use the fixture's canonical path to exercise the shared cache.
-  const home = realpathSync(mkdtempSync(join(tmpdir(), `adea-cache-home-${name}-`)))
-  return home
+  for (const candidate of [tmpdir(), '/tmp']) {
+    let base: string
+    try {
+      base = realpathSync(candidate)
+    } catch {
+      continue
+    }
+    if (!passesAncestorChecks(base)) continue
+    const home = mkdtempSync(join(base, `adea-cache-home-${name}-`))
+    chmodSync(home, 0o700)
+    return home
+  }
+  throw new Error('no temporary directory passes the shared cache ancestor checks')
 }
 
 interface CacheScan {

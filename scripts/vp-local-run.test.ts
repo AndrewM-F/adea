@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
@@ -43,8 +43,45 @@ import {
   withLock,
 } from './vp-local-run.mjs'
 
-// The real path of the temporary directory: on macOS it is a symbolic link, and the guard refuses links.
-const scratch = mkdtempSync(join(realpathSync(tmpdir()), 'vp-local-run-'))
+/**
+ * Whether every component of `path`, itself included, would pass the shared cache's ancestor checks: a directory
+ * owned by this user or root, and not writable by group or others unless it is sticky.
+ */
+function passesAncestorChecks(path: string): boolean {
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null
+  for (let current = path; ; current = dirname(current)) {
+    const stats = lstatSync(current)
+    if (!stats.isDirectory()) return false
+    if (uid !== null && stats.uid !== uid && stats.uid !== 0) return false
+    if (stats.mode & 0o022 && !(stats.mode & 0o1000)) return false
+    if (current === dirname(current)) return true
+  }
+}
+
+/**
+ * A private scratch directory (mode 0700) that the shared cache's safety checks accept as an ancestor of a cache home.
+ * The real path is used, because on macOS the temporary directory is a symbolic link and the guard refuses links.
+ * CI can point TMPDIR inside the checkout (GitLab's Docker runners use `/builds/.tmp/<job>`, and `/builds` is
+ * group-writable), where the cache rightly refuses every home. The system temporary directory is used when it passes
+ * those checks; otherwise `/tmp`, which is sticky. The checks themselves are not relaxed.
+ */
+function privateScratch(prefix: string): string {
+  for (const candidate of [tmpdir(), '/tmp']) {
+    let base: string
+    try {
+      base = realpathSync(candidate)
+    } catch {
+      continue
+    }
+    if (!passesAncestorChecks(base)) continue
+    const directory = mkdtempSync(join(base, prefix))
+    chmodSync(directory, 0o700)
+    return directory
+  }
+  throw new Error('no temporary directory passes the shared cache ancestor checks')
+}
+
+const scratch = privateScratch('vp-local-run-')
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
 const MODULE = fileURLToPath(new URL('./vp-local-run.mjs', import.meta.url))
