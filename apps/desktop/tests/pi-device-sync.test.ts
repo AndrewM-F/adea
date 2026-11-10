@@ -1020,8 +1020,9 @@ describe('desktop synced folder', () => {
       ...w.a.logs,
       ...w.b.logs,
     ].join('\n')
+    // Every canary string contains "canary", which random hex ids and digests never spell; a
+    // shorter hex-like token such as 7c21 does appear in them by chance.
     expect(seen).not.toContain('canary')
-    expect(seen).not.toContain('7c21')
   })
 })
 
