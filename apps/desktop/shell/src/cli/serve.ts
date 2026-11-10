@@ -214,7 +214,9 @@ export type ServeHandle = Readonly<{
 /** Composes the Pi device and keeps it reconciled until stopped. */
 export function startServe(options: ServeOptions): ServeHandle {
   const log = options.log ?? ((line: string) => console.error(`adea: ${line}`))
-  const port = options.port ?? PI_HOST_DEFAULT_PORT
+  // Without an explicit port the Pi device takes 3210 when it is free and another loopback port
+  // otherwise, so serve never collides with the desktop app or another serve on this machine.
+  let hostPort = (): number => options.port ?? PI_HOST_DEFAULT_PORT
   const now = options.now ?? Date.now
   const startedAt = new Date(now()).toISOString()
   let lastLine = serveStatusLine('starting')
@@ -234,7 +236,7 @@ export function startServe(options: ServeOptions): ServeHandle {
       pid: process.pid,
       status,
       workspaceId: readCliConfig(options.dataDir).workspaceId ?? null,
-      hostPort: port,
+      hostPort: hostPort(),
       startedAt,
       updatedAt: new Date(now()).toISOString(),
     }
@@ -258,7 +260,7 @@ export function startServe(options: ServeOptions): ServeHandle {
     now,
     platform: `${process.platform}-${process.arch}`,
     softwareVersion: options.softwareVersion,
-    port,
+    ...(options.port === undefined ? {} : { port: options.port }),
     ...(options.runtime ? { runtime: options.runtime } : {}),
     onStatus: report,
     onEnrollment: (enrollment) =>
@@ -278,6 +280,7 @@ export function startServe(options: ServeOptions): ServeHandle {
       }),
     },
   })
+  hostPort = manager.hostPort
 
   const refreshSession = async () => {
     const result = await refreshCliSession({

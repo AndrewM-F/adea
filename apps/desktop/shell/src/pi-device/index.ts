@@ -186,6 +186,8 @@ export function createPiDeviceManager(
   reconcile(): Promise<PiDeviceStatus>
   /** The Pi host running for the current workspace, for the keys entered on this machine. */
   localHost(): PiDeviceLocalHost | undefined
+  /** The loopback port this machine's Pi host runs on, or will start on. */
+  hostPort(): number
   /** The synced folder running with the relay, with the folder it syncs. */
   deviceSync(): Readonly<{ root: string; handle: PiDeviceSyncHandle }> | undefined
   /** The latest time the running host reported its spend reaching the alert line, if it has. */
@@ -619,6 +621,7 @@ export function createPiDeviceManager(
       return queue
     },
     localHost: () => running?.local,
+    hostPort: () => port,
     deviceSync: () => running?.sync,
     spendAlert: () => spendAlert,
     stop() {
