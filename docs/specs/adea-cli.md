@@ -90,7 +90,8 @@ whether the signed-in account may manage the workspace (`GET .../invitations`). 
 fresh pairing (`update_required` is reported as "run adea update"). The key is read from a
 terminal with echo off, or the first line of piped standard input; it is never an argument or an
 environment value and is never printed or logged. Rotation lists first to get the revision, then
-sends `expectedRevision`. Only the providers the pinned host can use (`openai`) are accepted.
+sends `expectedRevision`. Only the providers the pinned host can use are accepted: the API-key catalog in
+`packages/types/src/model-providers.ts` (`PI_DEVICE_CREDENTIAL_PROVIDERS`).
 Tests: `tests/cli-provider.test.ts`.
 
 ## Secret storage

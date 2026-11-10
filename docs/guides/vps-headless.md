@@ -102,14 +102,16 @@ it as an argument or reads it from the environment. Adea is asked only whether y
 account may manage this workspace's keys (owners and admins), never for the key.
 
 ```sh
-adea provider add openai            # type the key; nothing is shown
-printf '%s\n' "$KEY" | adea provider add openai   # or pipe it from a secret manager
+adea provider add opencode-go       # type the key; nothing is shown
+printf '%s\n' "$KEY" | adea provider add opencode-go   # or pipe it from a secret manager
 adea provider list                  # id, provider, status and revision; never a secret
 adea provider rotate <id>           # replace a key's secret the same way
 adea provider revoke <id>           # the Pi agent can no longer use it
 ```
 
-Only OpenAI keys are accepted today; any other provider is refused before anything is read.
+Any API-key provider in Adea's catalog is accepted (`openai`, `anthropic`, `google`, `openrouter`,
+`opencode-go` and the rest); an unknown provider is refused before anything is read. With no
+provider named, `add` uses `openai`.
 
 ## 7. Drive it from a browser or phone
 
