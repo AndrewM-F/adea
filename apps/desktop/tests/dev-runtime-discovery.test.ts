@@ -188,7 +188,7 @@ describe('harness family registry', () => {
       expect(spec.versionArgv.length).toBeGreaterThan(0)
       expect(spec.requiredCapabilities.length).toBeGreaterThan(0)
     }
-    expect(harnessFamilySpec('pi')?.authMarkers).toEqual([])
+    expect(harnessFamilySpec('pi')?.authMarkers).toEqual(['.pi/agent/auth.json'])
     expect(harnessFamilySpec('claude-code')?.displayName).toBe('Claude Code')
   })
 
@@ -564,31 +564,37 @@ describe('local harness discovery', () => {
     }
   })
 
-  test('user-managed Pi reports unknown auth and stays launch-blocked until verified', async () => {
-    const home = tempDirectory()
-    const dataDir = tempDirectory()
-    try {
-      fakeDevice(home, ['pi'])
-      const { clock } = fixedClock()
-      const inventory = createRuntimeConnectionInventory({
-        dataDir,
-        sources: [
-          localSource({
-            env: { HOME: home, PATH: `${home}/bin` },
-            versionProbe: fakeVersionProbe({ [identityOf(join(home, 'bin', 'pi'))]: '1.2.3' }),
-          }),
-        ],
-        clock,
-      })
-      const snapshot = await inventory.discover(scope)
-      const entry = snapshot.connections[0]!
-      expect(entry.family).toBe('pi')
-      expect(entry.auth).toBe('unknown')
-      expect(entry.eligibility.eligible).toBe(false)
-      expect(entry.entitlementHints).toContain('user_managed')
-    } finally {
-      rmSync(home, { recursive: true, force: true })
-      rmSync(dataDir, { recursive: true, force: true })
+  test('user-managed Pi is launch-ready once its own sign-in file exists, and blocked without it (#254)', async () => {
+    for (const signedIn of [false, true]) {
+      const home = tempDirectory()
+      const dataDir = tempDirectory()
+      try {
+        fakeDevice(home, ['pi'])
+        if (signedIn) {
+          mkdirSync(join(home, '.pi', 'agent'), { recursive: true })
+          writeFileSync(join(home, '.pi', 'agent', 'auth.json'), '{}')
+        }
+        const { clock } = fixedClock()
+        const inventory = createRuntimeConnectionInventory({
+          dataDir,
+          sources: [
+            localSource({
+              env: { HOME: home, PATH: `${home}/bin` },
+              versionProbe: fakeVersionProbe({ [identityOf(join(home, 'bin', 'pi'))]: '1.2.3' }),
+            }),
+          ],
+          clock,
+        })
+        const snapshot = await inventory.discover(scope)
+        const entry = snapshot.connections[0]!
+        expect(entry.family).toBe('pi')
+        expect(entry.auth).toBe(signedIn ? 'ready' : 'required')
+        expect(entry.eligibility.eligible).toBe(signedIn)
+        expect(entry.entitlementHints).toContain('user_managed')
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+        rmSync(dataDir, { recursive: true, force: true })
+      }
     }
   })
 })
