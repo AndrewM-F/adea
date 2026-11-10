@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.116.4](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.3...v0.116.4) (2026-11-10)
+
+
+### Performance
+
+* **workspace:** index synced projections and transcript backfill ([867bac6](https://gitlab.com/adea-ai/ade/adea/commit/867bac6e0e65d547170695adfbe3a7687aebd439))
+
 ## [0.116.3](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.2...v0.116.3) (2026-11-10)
 
 
