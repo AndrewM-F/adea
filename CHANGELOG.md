@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.8](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.7...v0.118.8) (2026-11-10)
+
+
+### Bug Fixes
+
+* **dev:** run Pi over ACP through pi-acp; refuse launches that never start ([#256](https://gitlab.com/adea-ai/ade/adea/issues/256)) ([21c6c36](https://gitlab.com/adea-ai/ade/adea/commit/21c6c36a67e1e672cf4e01b1e055c5e4ce152ba1))
+
 ## [0.118.7](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.6...v0.118.7) (2026-11-10)
 
 
