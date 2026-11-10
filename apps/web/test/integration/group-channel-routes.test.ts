@@ -18,7 +18,7 @@
 
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import {
   addWorkspaceMembership,
@@ -39,7 +39,7 @@ import {
   type UserPrincipalRef,
 } from '@adea-ai/db'
 
-import { sealedBody, sealedMessage, textOf } from '../fixtures/sealed-body'
+import { ciphertextOf, sealedBody, sealedMessage, textOf } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -698,6 +698,41 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
     const write = await postText(f, channelId, f.outsider, 'intruder write')
     expect(write.status).toBe(404)
     expect(await countMessages(channelId, 'intruder write')).toBe(0)
+  })
+
+  test('a group body is stored only sealed: a plain-text post is refused with zero writes (#19)', async () => {
+    const f = await fixture()
+    const { channelId } = await createGroup(f, { audience: [f.plain] })
+    const plain = 'plain group canary'
+    // A granted member cannot store a plain-text body, alone or beside a seal.
+    for (const body of [{ bodyText: plain }, { bodyText: plain, ...sealedBody(plain) }]) {
+      const refused = await call(
+        messagesRoute,
+        'POST',
+        messagesUrl(f, channelId),
+        { workspaceId: f.workspace.id, channelId },
+        { as: f.plain, idempotencyKey: randomUUID(), body }
+      )
+      expect(refused.status).toBe(400)
+    }
+    expect(await countMessages(channelId, plain)).toBe(0)
+    // A sealed body is stored as the seal the sender made, and the row holds no plain text.
+    expect((await postText(f, channelId, f.plain, plain)).status).toBe(201)
+    const rows = await connection.db.execute<{ row: string }>(
+      sql`select to_jsonb(m)::text as row from app.messages m where m.channel_id = ${channelId}`
+    )
+    const stored = [...rows].map((entry) => entry.row)
+    expect(stored).toHaveLength(1)
+    expect(stored[0]).toContain(ciphertextOf(plain))
+    expect(stored[0]).not.toContain(plain)
+    // There is nowhere at rest to put one: the message table has no plain-text body column.
+    const columns = await connection.db.execute<{ column_name: string }>(
+      sql`select column_name from information_schema.columns
+          where table_schema = 'app' and table_name = 'messages'`
+    )
+    const names = [...columns].map((entry) => entry.column_name)
+    expect(names).toContain('body_sealed')
+    expect(names).not.toContain('body_text')
   })
 
   test('group message by id: a held pre-join message is refused, a granted one is served', async () => {
