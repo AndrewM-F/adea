@@ -112,6 +112,42 @@ describe('ACP structured-update producer', () => {
     })
   })
 
+  test('a turn the harness ended with an error is a failed result with its own reason (#255)', () => {
+    const { log, producer } = setup()
+    // No reply at all: the failure is still recorded, so the turn does not read as finished.
+    expect(
+      producer.observe({
+        sessionUpdate: 'prompt_response',
+        stopReason: 'error',
+        errorMessage: 'Insufficient\n balance',
+      })
+    ).toMatchObject({ outcome: 'appended' })
+    const [first] = log.events()
+    expect(first!.kind).toBe('turn.result')
+    expect(first!.payload).toMatchObject({ summary: 'Insufficient balance', isError: true })
+    // A reply followed by an error marks that reply's result failed; no reason gets a fallback.
+    producer.observe({
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'msg_9',
+      content: { type: 'text', text: 'partial' },
+    })
+    producer.observe({ sessionUpdate: 'prompt_response', stopReason: 'error' })
+    const result = log.events().at(-1)!
+    expect(result.kind).toBe('turn.result')
+    expect(result.payload).toEqual({
+      messageId: 'msg_9',
+      summary: 'The harness ended this turn with an error.',
+      isError: true,
+    })
+    // Two failed turns without replies get distinct identities.
+    producer.observe({ sessionUpdate: 'prompt_response', stopReason: 'error' })
+    const ids = log
+      .events()
+      .filter((event) => event.kind === 'turn.result')
+      .map((event) => (event.payload as { messageId: string }).messageId)
+    expect(new Set(ids).size).toBe(3)
+  })
+
   test('an update never claims a start the harness did not announce', () => {
     const { log, producer } = setup()
     producer.observe({

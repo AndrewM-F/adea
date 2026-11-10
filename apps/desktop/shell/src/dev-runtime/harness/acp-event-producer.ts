@@ -158,6 +158,8 @@ export function createAcpEventProducer(input: {
   // The assistant message being streamed: its identity, the next delta index and the text so far.
   let message: { id: string; next: number; text: string } | undefined
   let lastMessageId: string | undefined
+  // Turns the harness ended with an error before any reply, numbered for their result identity.
+  let failedTurns = 0
 
   const probe = (data: RuntimeCallData): boolean => {
     try {
@@ -361,17 +363,29 @@ export function createAcpEventProducer(input: {
 
   function promptResponse(update: Record<string, unknown>): AcpProducerResult {
     const finished = finishMessage()
-    if (!lastMessageId) return finished ?? { outcome: 'ignored', reason: 'the turn had no reply' }
     const stop = update['stopReason']
-    const messageId = lastMessageId
+    // A turn the harness ended with an error is a failed result, never a finished one, with
+    // or without a reply before it (#255). Its own words say why, when it gave any.
+    const failed = stop === 'error'
+    if (!lastMessageId && !failed)
+      return finished ?? { outcome: 'ignored', reason: 'the turn had no reply' }
+    let messageId = lastMessageId
     lastMessageId = undefined
+    if (messageId === undefined) {
+      failedTurns += 1
+      messageId = `acp-error-${input.harnessRunId ?? 'run'}-${failedTurns}`
+    }
+    const summary = failed
+      ? harnessErrorText(update['errorMessage'])
+      : typeof stop === 'string' && stop.length > 0 && stop.length <= 256
+        ? stop
+        : undefined
     return append(
       'turn.result',
       {
         messageId,
-        ...(typeof stop === 'string' && stop.length > 0 && stop.length <= 256
-          ? { summary: stop }
-          : {}),
+        ...(summary !== undefined ? { summary } : {}),
+        ...(failed ? { isError: true } : {}),
       },
       `${messageId}:result`,
       'workspace_private',
@@ -518,4 +532,17 @@ export function createAcpEventProducer(input: {
       }
     },
   })
+}
+
+const HARNESS_ERROR_FALLBACK = 'The harness ended this turn with an error.'
+
+/** The harness's own error text for a failed turn, bounded and single-line; a fallback without one. */
+function harnessErrorText(value: unknown): string {
+  if (typeof value !== 'string') return HARNESS_ERROR_FALLBACK
+  const text = value
+    .replace(/[\p{Cc}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (text.length === 0) return HARNESS_ERROR_FALLBACK
+  return text.length > 1024 ? `${text.slice(0, 1023)}…` : text
 }

@@ -236,9 +236,14 @@ export function createStdioAcpDriver(
         prompt: [{ type: 'text', text: input.prompt }],
       }).then((response) => {
         const result = (response['result'] ?? {}) as Json
+        const error = response['error'] as Json | undefined
         emit(connection, {
           sessionUpdate: 'prompt_response',
-          stopReason: response['error'] ? 'error' : (result['stopReason'] ?? 'end_turn'),
+          stopReason: error ? 'error' : (result['stopReason'] ?? 'end_turn'),
+          // The harness's own reason, so a failed turn says why (#255).
+          ...(error && typeof error['message'] === 'string'
+            ? { errorMessage: error['message'] }
+            : {}),
         })
       })
       return {

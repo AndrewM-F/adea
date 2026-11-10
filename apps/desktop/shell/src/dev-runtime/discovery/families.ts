@@ -145,10 +145,10 @@ export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
     homeRelativePaths: ['.local/bin'],
     absolutePaths: ['/opt/homebrew/bin', '/usr/local/bin'],
     versionArgv: ['--version'],
-    // Adea-managed Pi lifecycle (M10 #31) owns managed-installation
-    // provenance and managed auth markers; user-managed detection here stays
-    // marker-free so it never claims a native auth state it did not observe.
-    authMarkers: [],
+    // Pi keeps its provider sign-ins in its own agent directory. Like the other
+    // families, only the file's existence is observed (#254); without a marker a
+    // user-managed Pi always read as unverified and was never offered.
+    authMarkers: ['.pi/agent/auth.json'],
     capabilities: ['native', 'models', 'resume'],
     sessionOperations: [...NATIVE_SESSION_OPERATIONS],
     entitlementHints: ['user_managed'],
