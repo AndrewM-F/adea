@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.116.5](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.4...v0.116.5) (2026-11-10)
+
+
+### CI
+
+* publish desktop releases from GitLab release tag pipelines ([12201e4](https://gitlab.com/adea-ai/ade/adea/commit/12201e46823278e0f13edfe3a180ff940f3a3da1))
+
 ## [0.116.4](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.3...v0.116.4) (2026-11-10)
 
 
