@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -30,6 +31,31 @@ function workspaceManifests() {
 // bundler was rejected on every surface. These assertions keep a second,
 // dormant build path from reappearing next to the shipping one.
 describe('build and bundler boundary', () => {
+  test('loads the shared Vite configuration from the repository root', async () => {
+    const config = await import('./solid-library-vite-config.mts')
+    expect(typeof config.solidLibraryConfig).toBe('function')
+  })
+
+  test('loads each shared library config with the native Vite loader', () => {
+    const script = `
+      import { loadConfigFromFile } from 'vite'
+      for (const name of ['audio', 'data', 'ui', 'workspace-nav', 'workspace-ui']) {
+        const loaded = await loadConfigFromFile(
+          { command: 'build', mode: 'production' },
+          'packages/' + name + '/vite.config.ts',
+          process.cwd(), 'silent', undefined, 'native'
+        )
+        if (!loaded?.config) throw new Error('Failed to load ' + name)
+      }
+    `
+    const result = spawnSync('node', ['--input-type=module', '--eval', script], {
+      cwd: root,
+      encoding: 'utf8',
+    })
+    expect(result.error).toBeUndefined()
+    expect(result.status, result.stderr).toBe(0)
+  })
+
   test('compiles the Solid library packages with Vite and declares them with tsc', () => {
     for (const name of ['ui', 'workspace-ui', 'workspace-nav', 'audio', 'data', 'dev-view']) {
       const pkg = manifest(`packages/${name}/package.json`)
@@ -39,9 +65,14 @@ describe('build and bundler boundary', () => {
       expect(pkg.devDependencies?.['vite-plugin-solid']).toBeDefined()
 
       const viteConfig = readFileSync(resolve(root, `packages/${name}/vite.config.ts`), 'utf8')
-      expect(viteConfig).toContain("from 'vite-plugin-solid'")
+      const buildConfig =
+        name === 'dev-view'
+          ? viteConfig
+          : readFileSync(resolve(root, 'scripts/solid-library-vite-config.mts'), 'utf8')
+      if (name !== 'dev-view') expect(viteConfig).toContain('solidLibraryConfig(import.meta.url)')
+      expect(buildConfig).toContain("from 'vite-plugin-solid'")
       // The published tree mirrors `src`; a chunking bundler cannot express it.
-      expect(viteConfig).toContain('preserveModules: true')
+      expect(buildConfig).toContain('preserveModules: true')
     }
   })
 

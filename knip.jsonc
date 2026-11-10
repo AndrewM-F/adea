@@ -6,13 +6,13 @@
   "workspaces": {
     ".": {
       "entry": [
-        "scripts/**/*.{ts,mjs,js}",
+        "scripts/**/*.{ts,mts,mjs,js}",
         "!scripts/unit-gate-fixtures/**",
         ".railway/*.js",
         "fixtures/**/*.js",
         "*.config.ts",
       ],
-      "project": ["scripts/**/*.{ts,mjs,js}", "!scripts/unit-gate-fixtures/**", "*.config.ts"],
+      "project": ["scripts/**/*.{ts,mts,mjs,js}", "!scripts/unit-gate-fixtures/**", "*.config.ts"],
       "ignoreDependencies": [
         // Code Foundry is the CI runtime, invoked by the workflows.
         "code-foundry",
@@ -82,7 +82,33 @@
       "project": ["src/**/*.{ts,tsx}"],
     },
     "packages/app-core": { "project": ["src/**/*.{ts,tsx}"] },
-    "packages/audio": { "project": ["src/**/*.{ts,tsx}"] },
+    // These library packages build through scripts/solid-library-vite-config.mts,
+    // which imports vite-plugin-solid on their behalf, so knip cannot see their
+    // declared dependency on it.
+    "packages/audio": {
+      "project": ["src/**/*.{ts,tsx}"],
+      "ignoreDependencies": ["vite-plugin-solid"],
+    },
+    "packages/data": {
+      "entry": ["tests/**/*.{ts,tsx,mjs}"],
+      "project": ["src/**/*.{ts,tsx}"],
+      "ignoreDependencies": ["vite-plugin-solid"],
+    },
+    "packages/ui": {
+      "entry": ["tests/**/*.{ts,tsx,mjs}"],
+      "project": ["src/**/*.{ts,tsx}"],
+      "ignoreDependencies": ["vite-plugin-solid"],
+    },
+    "packages/workspace-nav": {
+      "entry": ["tests/**/*.{ts,tsx,mjs}"],
+      "project": ["src/**/*.{ts,tsx}"],
+      "ignoreDependencies": ["vite-plugin-solid"],
+    },
+    "packages/workspace-ui": {
+      "entry": ["tests/**/*.{ts,tsx,mjs}"],
+      "project": ["src/**/*.{ts,tsx}"],
+      "ignoreDependencies": ["vite-plugin-solid"],
+    },
     "packages/spatial": { "project": ["src/**/*.{ts,tsx}"] },
     "packages/config": {},
     "packages/*": {
