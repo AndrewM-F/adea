@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.117.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.5...v0.117.0) (2026-11-10)
+
+
+### Features
+
+* **cli:** keep a folder in encrypted sync from a headless machine ([58a6415](https://gitlab.com/adea-ai/ade/adea/commit/58a641519e4bde100b7629af1a01126067a8a8d8))
+
 ## [0.116.5](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.4...v0.116.5) (2026-11-10)
 
 
