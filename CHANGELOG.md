@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.1...v0.118.2) (2026-11-10)
+
+
+### Maintenance
+
+* **deps:** update @adea-ai/app-framework to 0.32.0 and @adea-ai/ui to 0.151.13 ([ebbf6eb](https://gitlab.com/adea-ai/ade/adea/commit/ebbf6ebf636ef16485a06a4c93497f84079f147d))
+
 ## [0.118.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.0...v0.118.1) (2026-11-10)
 
 
