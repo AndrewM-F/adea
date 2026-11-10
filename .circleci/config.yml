@@ -50,7 +50,8 @@ jobs:
           # earlier), so a failed publish is retried by the next run on main.
           command: |
             git fetch -q --tags origin
-            sha=$(node -e 'const r=JSON.parse(require("fs").readFileSync("/tmp/release/release-out/released.json","utf8")).released;if(r.length)console.log(r[0].sha)')
+            # The newest version this run released; older pending releases are tagged but not published.
+            sha=$(node -e 'const n=(v)=>v.split(".").map(Number),r=JSON.parse(require("fs").readFileSync("/tmp/release/release-out/released.json","utf8")).released.sort((a,b)=>{const x=n(a.version),y=n(b.version);return y[0]-x[0]||y[1]-x[1]||y[2]-x[2]});if(r.length)console.log(r[0].sha)')
             if [ -z "$sha" ]; then
               v=$(node -p 'require("./package.json").version')
               if git rev-parse -q --verify "refs/tags/v$v" >/dev/null && ! npm view "@adea-ai/audio@$v" version >/dev/null 2>&1; then
@@ -59,6 +60,12 @@ jobs:
             fi
             [ -n "$sha" ] || { echo "nothing to publish"; circleci-agent step halt; exit 0; }
             git checkout -q "$sha"
+            # Never move npm's latest backwards: skip a version that is not newer than latest.
+            v=$(node -p 'require("./package.json").version')
+            latest=$(npm view "@adea-ai/audio" dist-tags.latest 2>/dev/null || true)
+            if [ -n "$latest" ] && ! node -e 'const n=(v)=>v.split(".").map(Number),[a,b]=[n(process.argv[1]),n(process.argv[2])];process.exit((a[0]-b[0]||a[1]-b[1]||a[2]-b[2])>0?0:1)' "$v" "$latest"; then
+              echo "skipping $v: npm latest is already $latest"; circleci-agent step halt; exit 0
+            fi
             echo "export RELEASE_SHA=$sha" >> "$BASH_ENV"
       - run:
           name: Install bun and npm 12.2.0
