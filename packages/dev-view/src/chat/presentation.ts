@@ -849,34 +849,99 @@ export function redactAssistantDeltaFragments(
     const currentRaw = fragment.slice(0, BODY_SCAN_WINDOW)
     const { leftRaw, rightRaw } = neighbours(index)
     const continuesCr = splitCrlf(index)
-    const current = normalize(continuesCr ? currentRaw.slice(1) : currentRaw)
-
-    // Measure the budget against raw wire units before CRLF normalization.
-    // Otherwise 5,000 raw chars of CRLF whitespace shrink below the fail-closed
-    // threshold and can hide an unbounded Bearer separator's discarded prefix.
-    const left = normalize(leftRaw)
-    const right = normalize(splitCrlf(index + 1) ? rightRaw.slice(1) : rightRaw)
-    const context = left + current + right
-    const currentStart = left.length
-    const currentEnd = currentStart + current.length
-    if (ambiguous(leftRaw, rightRaw, context)) return { truncated: true }
-
-    const value = redactTextRange(context, currentStart, currentEnd, redactionSpans(context))
-    const body = redact(value, MAX_BODY_TEXT, { window: BODY_SCAN_WINDOW, layout: true })
-    return {
-      body,
-      truncated:
-        fragment.length > BODY_SCAN_WINDOW ||
-        item.bodyTruncated === true ||
-        body.length >= MAX_BODY_TEXT,
-      // The whole fragment was the LF of a CRLF whose CR ended the previous one:
-      // it is empty but still part of the prose run, not an empty event.
-      ...(continuesCr && current.length === 0 ? { continuation: true } : {}),
-    }
+    const continuesNext = splitCrlf(index + 1)
+    // The result below is a pure function of these inputs. A streamed delta only
+    // changes the context of the fragments within reach of the new text, so every
+    // other fragment of the streak reuses its earlier answer instead of being
+    // scanned for secrets again. Rows are rebuilt on every projection, so the
+    // cache is keyed by the retained runtime event they were projected from; the
+    // fragment and truncation flag are still compared, so a different row for
+    // the same event never reuses a stale answer.
+    const cacheKey: object = item.event ?? item
+    const cached = deltaRedactions.get(cacheKey)
+    if (
+      cached !== undefined &&
+      cached.fragment === fragment &&
+      cached.bodyTruncated === item.bodyTruncated &&
+      cached.leftRaw === leftRaw &&
+      cached.rightRaw === rightRaw &&
+      cached.continuesCr === continuesCr &&
+      cached.continuesNext === continuesNext
+    )
+      return cached.result
+    const result = redactAssistantDeltaFragment(
+      item,
+      fragment,
+      currentRaw,
+      leftRaw,
+      rightRaw,
+      continuesCr,
+      continuesNext
+    )
+    deltaRedactions.set(cacheKey, {
+      fragment,
+      bodyTruncated: item.bodyTruncated,
+      leftRaw,
+      rightRaw,
+      continuesCr,
+      continuesNext,
+      result,
+    })
+    return result
   })
 }
 
-const assistantKeys = new WeakMap<ChatTranscriptItem, string | null>()
+type DeltaRedaction = { body?: string; truncated: boolean; continuation?: boolean }
+
+const deltaRedactions = new WeakMap<
+  object,
+  Readonly<{
+    fragment: string
+    bodyTruncated: boolean | undefined
+    leftRaw: string
+    rightRaw: string
+    continuesCr: boolean
+    continuesNext: boolean
+    result: DeltaRedaction
+  }>
+>()
+
+function redactAssistantDeltaFragment(
+  item: ChatTranscriptItem,
+  fragment: string,
+  currentRaw: string,
+  leftRaw: string,
+  rightRaw: string,
+  continuesCr: boolean,
+  continuesNext: boolean
+): DeltaRedaction {
+  const current = normalize(continuesCr ? currentRaw.slice(1) : currentRaw)
+
+  // Measure the budget against raw wire units before CRLF normalization.
+  // Otherwise 5,000 raw chars of CRLF whitespace shrink below the fail-closed
+  // threshold and can hide an unbounded Bearer separator's discarded prefix.
+  const left = normalize(leftRaw)
+  const right = normalize(continuesNext ? rightRaw.slice(1) : rightRaw)
+  const context = left + current + right
+  const currentStart = left.length
+  const currentEnd = currentStart + current.length
+  if (ambiguous(leftRaw, rightRaw, context)) return { truncated: true }
+
+  const value = redactTextRange(context, currentStart, currentEnd, redactionSpans(context))
+  const body = redact(value, MAX_BODY_TEXT, { window: BODY_SCAN_WINDOW, layout: true })
+  return {
+    body,
+    truncated:
+      fragment.length > BODY_SCAN_WINDOW ||
+      item.bodyTruncated === true ||
+      body.length >= MAX_BODY_TEXT,
+    // The whole fragment was the LF of a CRLF whose CR ended the previous one:
+    // it is empty but still part of the prose run, not an empty event.
+    ...(continuesCr && current.length === 0 ? { continuation: true } : {}),
+  }
+}
+
+const assistantKeys = new WeakMap<object, string | null>()
 
 /**
  * The identity of the assistant message a row belongs to, scoped to its session,
@@ -890,10 +955,14 @@ const assistantKeys = new WeakMap<ChatTranscriptItem, string | null>()
  * never gains an identity, so a malformed event cannot replace or join valid text.
  */
 export function assistantMessageKey(item: ChatTranscriptItem): string | undefined {
-  const cached = assistantKeys.get(item)
+  // The key is a function of the runtime event alone. Rows are rebuilt on every
+  // projection while the retained events stay the same objects, so cache by the
+  // event: a streamed delta then decodes only the new event, not the whole window.
+  const event = item.event
+  const cacheKey: object = event ?? item
+  const cached = assistantKeys.get(cacheKey)
   if (cached !== undefined) return cached ?? undefined
   let key: string | undefined
-  const event = item.event
   if (
     event !== undefined &&
     (event.kind === 'turn.assistant_delta' ||
@@ -916,7 +985,7 @@ export function assistantMessageKey(item: ChatTranscriptItem): string | undefine
       key = undefined
     }
   }
-  assistantKeys.set(item, key ?? null)
+  assistantKeys.set(cacheKey, key ?? null)
   return key
 }
 
