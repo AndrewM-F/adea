@@ -20,28 +20,15 @@
 // Exit code 0 only when every read decoded (or refused with a typed error
 // where anonymous access is not allowed).
 import { execFileSync } from 'node:child_process'
-import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import {
-  devCommandProofMessage,
-  devOperationDecoders,
-  devOperationDefinitions,
-  type DevCommand,
-  type DevOperation,
-  type DevReply,
-  type Scope,
-} from '../../../../packages/types/src/dev-runtime'
+import { type Scope } from '../../../../packages/types/src/dev-runtime'
 
 import { createChannelAuthority } from '../../shell/src/dev-runtime/channel/authority'
 import { registerGitlabRuntime, type GlabRunner } from '../../shell/src/dev-runtime/gitlab/register'
-
-function argOf(name: string): string | undefined {
-  const index = process.argv.indexOf(name)
-  return index >= 0 ? process.argv[index + 1] : undefined
-}
+import { argOf, liveRunner } from './live-channel'
 
 const PROJECT = argOf('--project') ?? 'gitlab-org/gitlab-runner'
 const ANONYMOUS = process.argv.includes('--anonymous')
@@ -90,70 +77,7 @@ registerGitlabRuntime({
   ...(ANONYMOUS ? { runGlab: anonymousGlab } : {}),
 })
 
-const bootstrap = authority.issueLaunchBootstrap()
-const handshake = authority.handshake(
-  {
-    schemaVersion: 1,
-    method: 'dev.runtime.handshake.v1',
-    requestId: randomUUID(),
-    bootstrap,
-    supportedProtocolVersions: ['1'],
-    nonce: Buffer.from(randomBytes(16)).toString('base64url'),
-    issuedAt: new Date(Date.now() - 1000).toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-  },
-  { trusted: true }
-)
-if (!handshake.ok) throw new Error('handshake refused')
-const secret = Buffer.from(handshake.clientSecret, 'base64url')
-
-async function run<T>(operation: DevOperation, body: Record<string, unknown>): Promise<T> {
-  const definition = devOperationDefinitions[operation]
-  const idField = definition.resource?.idField
-  const command: DevCommand = {
-    schemaVersion: 1,
-    operation,
-    requestId: randomUUID(),
-    nonce: Buffer.from(randomBytes(16)).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    scope,
-    capabilities: [...definition.capabilities],
-    ...(definition.resource
-      ? { resource: { kind: definition.resource.kind, id: String(body[idField!]), generation: 0 } }
-      : {}),
-    body,
-  }
-  const proof = createHmac('sha256', secret)
-    .update(
-      devCommandProofMessage({
-        channelId: handshake.channelId,
-        clientCredentialId: handshake.clientCredentialId,
-        command,
-      }),
-      'utf8'
-    )
-    .digest('base64url')
-  const reply = (await authority.execute(
-    {
-      channelId: handshake.channelId,
-      clientCredentialId: handshake.clientCredentialId,
-      command,
-      proof,
-    },
-    { trusted: true }
-  )) as DevReply
-  if (!reply.ok) throw new Error(`${operation}: ${reply.error.code}: ${reply.error.message}`)
-  devOperationDecoders[operation].reply({
-    schemaVersion: 1,
-    operation,
-    requestId: command.requestId,
-    ok: true,
-    value: reply.value,
-    observedAt: new Date().toISOString(),
-  })
-  return reply.value as T
-}
+const run = liveRunner(authority, scope)
 
 type Summary = {
   id: string

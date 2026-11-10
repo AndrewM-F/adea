@@ -26,11 +26,11 @@ import {
   leadTurnIntents,
   messages,
   workspaceMemberships,
-  workspaces,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 import { sealedAnswer } from '../fixtures/sealed-answer'
 import { sealedBody } from '../fixtures/sealed-body'
+import { crockford, leadTurnRuntimePin } from './lead-turn-runtime-pin'
 
 const databaseUrl = process.env.DATABASE_URL
 
@@ -39,10 +39,6 @@ const grant = async () => {}
 /** Asserts a denied call and that it fails with the single unavailable answer, not which path fired. */
 async function denied(call: Promise<unknown>) {
   await expect(call).rejects.toThrow('unavailable')
-}
-
-function crockford() {
-  return crypto.randomUUID().replaceAll('-', '').slice(0, 26).toUpperCase()
 }
 
 // Historical reads and reconciliation through the canonical lead-turn APIs (REQ 045, REQ 154).
@@ -77,28 +73,11 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
       ...sealedBody('Canonical question', 'prompt'),
       idempotencyKey: crypto.randomUUID(),
     })
-    const execution = crockford()
-    const [canonicalWorkspace] = await connection.db
-      .select()
-      .from(workspaces)
-      .where(eq(workspaces.id, workspace.id))
-    const pin = {
-      workspaceId: canonicalWorkspace!.controlPlaneWorkspaceId,
-      intentId: admitted.leadTurn.intentId,
-      executionId: `exe_${execution}`,
-      attemptId: `att_${execution}`,
-      selectionRef: `msel_${crypto.randomUUID().replaceAll('-', '')}`,
-      selectionRevision: 1,
-      preparationRef: `prep_${crypto.randomUUID().replaceAll('-', '')}`,
-      expiresAt: new Date(Date.now() + 300_000).toISOString(),
-    }
-    const binding = {
-      intentId: pin.intentId,
-      executionId: pin.executionId,
-      attemptId: pin.attemptId,
-      dispatchId: `dispatch_${crypto.randomUUID().replaceAll('-', '')}`,
-      runtimeSessionId: `ses_${crockford()}`,
-    }
+    const { pin, binding } = await leadTurnRuntimePin(
+      connection.db,
+      workspace.id,
+      admitted.leadTurn.intentId
+    )
     return { owner, workspace, lead, topic, admitted, pin, binding }
   }
 

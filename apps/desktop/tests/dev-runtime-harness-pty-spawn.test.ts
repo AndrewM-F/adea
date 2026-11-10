@@ -25,7 +25,6 @@ import { join } from 'node:path'
 
 import {
   devCommandProofMessage,
-  devOperationDefinitions,
   type DevCommand,
   type DevOperation,
   type DevReply,
@@ -49,6 +48,7 @@ import type {
 import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
 import { startTestCore, type TestCore } from './fixtures/real-core'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
+import { commandFor, errorOf, okValue } from './fixtures/dev-runtime-commands'
 
 const SHELL_HOST = '127.0.0.1'
 const SHELL_PORT = 4803
@@ -231,38 +231,8 @@ async function boot(options: { withCore?: boolean } = {}): Promise<{
   }
 }
 
-function commandFor(
-  operation: DevOperation,
-  scope: Scope,
-  body: Record<string, unknown> = {},
-  overrides: Partial<DevCommand> = {}
-): DevCommand {
-  return {
-    schemaVersion: 1,
-    operation,
-    requestId: randomUUID(),
-    nonce: randomBytes(24).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    scope,
-    capabilities: [...devOperationDefinitions[operation].capabilities].toSorted(),
-    body,
-    ...overrides,
-  } as DevCommand
-}
-
 function sessionResource(session: { id: string; generation: number }) {
   return { kind: 'runtime_session', id: session.id, generation: session.generation }
-}
-
-function okValue(reply: DevReply): Record<string, unknown> {
-  if (!reply.ok) throw new Error(`expected ok reply: ${JSON.stringify(reply.error)}`)
-  return reply.value as Record<string, unknown>
-}
-
-function errorOf(reply: DevReply): { code: string; message: string } {
-  if (reply.ok) throw new Error('expected error reply')
-  return reply.error as { code: string; message: string }
 }
 
 async function sessionReady(

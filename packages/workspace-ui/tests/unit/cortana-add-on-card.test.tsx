@@ -85,7 +85,7 @@ const mount = async (service: Service) => {
   await settle()
 }
 
-test('until the release key is published, Install is unavailable and says why', async () => {
+test('when the shell reports no published release key, Install is unavailable and says why', async () => {
   const { service, calls } = fakeService({
     availability: 'not_installed',
     releaseKeyPublished: false,

@@ -91,15 +91,16 @@ test('a manifest signed by the trusted key installs only with its artifact', asy
   })
 })
 
-test('the shipped trust set has the release key id and refuses everything until its key is published', async () => {
+test('the shipped trust set is the published release key and refuses any other signer', async () => {
   expect(cortanaAddOnTrustedKey.keyId).toBe('cortana-addon-2026')
+  expect(cortanaAddOnTrustedKey.publicKey).not.toBe('')
   expect(Object.isFrozen(cortanaAddOnTrustedKey)).toBe(true)
   const { privateKey } = await throwawayKey()
   const selfSigned = await sign(manifest({ artifact_digest: await sha256(artifact) }), privateKey)
-  const result = await verifyCortanaAddOn(selfSigned, artifact)
-  if (cortanaAddOnTrustedKey.publicKey === '')
-    expect(result).toEqual({ status: 'refused', reason: 'untrusted-key' })
-  else expect(result).toEqual({ status: 'refused', reason: 'signature-invalid' })
+  expect(await verifyCortanaAddOn(selfSigned, artifact)).toEqual({
+    status: 'refused',
+    reason: 'signature-invalid',
+  })
 })
 
 test('a wrong key, an unknown key id, or a malformed trusted key never verifies', async () => {

@@ -178,3 +178,51 @@ describe('first-run onboarding', () => {
     expect(state.actions).toEqual([{ kind: 'add_project', label: 'Add a project' }])
   })
 })
+
+describe('first-run onboarding never mentions or prompts for Cortana', () => {
+  // Cortana is an optional add-on the owner installs from the App Library. No first-run
+  // stage may name it, offer it, or make it a step, whatever the machine's state.
+  const identities = ['choice', 'loading', 'guest', 'signed_in', 'auth_required'] as const
+  const modelAccess = ['unknown', 'none', 'byok', 'provisioned', 'free-tier'] as const
+  const managedPi: FirstRunFacts['managedPi'][] = [
+    { state: 'absent' },
+    { state: 'resolving' },
+    { state: 'installing' },
+    { state: 'ready' },
+    { state: 'failed', code: 'unavailable', detail: 'cortana add-on missing' },
+    { state: 'failed', code: 'incompatible' },
+  ]
+
+  test('no projection of any first-run state names Cortana or offers an add-on action', () => {
+    let projections = 0
+    for (const identity of identities)
+      for (const access of modelAccess)
+        for (const pi of managedPi)
+          for (const projectReady of [false, true])
+            for (const agentProfileReady of [false, true]) {
+              const state = projectFirstRun({
+                identity,
+                modelAccess: access,
+                managedPi: pi,
+                projectReady,
+                agentProfileReady,
+              })
+              projections++
+              const shown = [
+                state.heading,
+                state.message,
+                state.installStatus,
+                ...state.actions.flatMap((action) => [action.kind, action.label]),
+              ].join('\n')
+              expect(shown).not.toMatch(/cortana|add-on|add on/i)
+            }
+    expect(projections).toBe(identities.length * modelAccess.length * managedPi.length * 4)
+  })
+
+  test('the onboarding sources never reference Cortana', async () => {
+    for (const file of ['index.ts', 'first-run-onboarding.tsx'])
+      expect(
+        await Bun.file(new URL(`../src/chat/onboarding/${file}`, import.meta.url)).text()
+      ).not.toMatch(/cortana/i)
+  })
+})
