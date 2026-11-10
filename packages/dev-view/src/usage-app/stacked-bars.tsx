@@ -3,7 +3,7 @@
  * attributes (the resources sheet's approach), so it needs no charting library and follows the
  * theme's `--chart-*` tokens. The legend and an accessible summary sit beside it.
  */
-import { For } from 'solid-js'
+import { For, createMemo } from 'solid-js'
 
 export type StackedSeries = Readonly<{ label: string; data: readonly number[]; color: string }>
 
@@ -25,11 +25,13 @@ export function StackedBars(props: {
   summary: string
 }) {
   const width = () => Math.max(props.labels.length, 1) * 40
-  const totals = () =>
+  // One pass per report: every bar, tick and title reads these instead of re-adding the stacks.
+  const totals = createMemo(() =>
     props.labels.map((_, index) =>
       props.series.reduce((sum, entry) => sum + (entry.data[index] ?? 0), 0)
     )
-  const max = () => niceMax(Math.max(0, ...totals()))
+  )
+  const max = createMemo(() => niceMax(Math.max(0, ...totals())))
   const y = (value: number) => HEIGHT - (value / max()) * HEIGHT
   const band = () => width() / Math.max(props.labels.length, 1)
   const barWidth = () => band() * 0.7

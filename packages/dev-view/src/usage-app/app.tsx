@@ -68,6 +68,7 @@ import {
   formatTokens,
   localDay,
   rangeFor,
+  reportMatches,
   share,
   todayTotals,
   type UsagePeriod,
@@ -155,7 +156,8 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
   const [enabling, setEnabling] = createSignal(false)
   const [statusError, setStatusError] = createSignal<string>()
 
-  const [status, { mutate: setStatus }] = createResource(async () => {
+  const [status, { mutate: setStatus, refetch: refetchStatus }] = createResource(async () => {
+    setStatusError(undefined)
     try {
       return await props.client.status()
     } catch (error) {
@@ -189,6 +191,21 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     const current = query()
     return current ? { ...current, granularity: 'daily' as const } : undefined
   }, fetcher())
+  // A resource read throws once it has failed, so the view reads these instead: the value only
+  // when it loaded and still answers the current query (a new period or range shows the scanning
+  // state rather than the previous report under the new labels).
+  const shown = (resource: typeof report, granularity?: 'daily') => {
+    if (resource.state !== 'ready' && resource.state !== 'refreshing') return undefined
+    const current = query()
+    const value = resource()
+    if (!current || !value) return undefined
+    return reportMatches(value, { ...current, granularity: granularity ?? current.granularity })
+      ? value
+      : undefined
+  }
+  const shownReport = createMemo(() => shown(report))
+  const shownDaily = createMemo(() => shown(daily, 'daily'))
+  const reportError = () => report.error ?? daily.error
 
   const [enableError, setEnableError] = createSignal<string>()
   async function turnOn() {
@@ -224,6 +241,8 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               announceAs="alert"
               title="Usage is unavailable"
               detail={statusError() ?? ''}
+              action={() => void refetchStatus()}
+              actionLabel="Try again"
             />
           </div>
         </Match>
@@ -282,7 +301,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               >
                 <RefreshCw aria-hidden="true" />
                 <Show when={!report.loading} fallback="Reading transcripts…">
-                  <Show when={report()} fallback="Refresh">
+                  <Show when={shownReport()} fallback="Refresh">
                     {(current) => <>Updated {relative(current().generatedAt, now())}</>}
                   </Show>
                 </Show>
@@ -300,20 +319,20 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
           </header>
 
           <Branch>
-            <Match when={report.error}>
+            <Match when={reportError()}>
               <ReportError
-                error={report.error}
+                error={reportError()}
                 onRetry={() => setRefreshToken((token) => token + 1)}
               />
             </Match>
-            <Match when={!report() && report.loading}>
+            <Match when={!shownReport() || !shownDaily()}>
               <Callout variant="info" size="sm" role="status">
                 <CalloutTitle>Reading transcripts from your agents</CalloutTitle>
                 The first scan can take up to a minute on a busy machine. Later refreshes are
                 quicker.
               </Callout>
             </Match>
-            <Match when={report() && daily() && daily()!.agents.length === 0}>
+            <Match when={shownDaily()?.agents.length === 0}>
               <div class="dev-usage--center">
                 <EmptyState
                   icon={<ChartColumn aria-hidden="true" />}
@@ -324,10 +343,10 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
                 />
               </div>
             </Match>
-            <Match when={report() && daily()}>
+            <Match when={shownReport() && shownDaily()}>
               <UsageBody
-                report={report()!}
-                daily={daily()!}
+                report={shownReport()!}
+                daily={shownDaily()!}
                 period={period()}
                 measure={props_measure(preferences().showCost, measure())}
                 setMeasure={setMeasure}
@@ -538,7 +557,8 @@ function UsageBody(props: {
   rangeLabel: string
 }) {
   const totals = () => props.daily.totals
-  const today = () => todayTotals(props.daily, props.today)
+  const today = createMemo(() => todayTotals(props.daily, props.today))
+  const series = createMemo(() => chartSeries(props.report, props.measure))
   return (
     <>
       <div class="dev-usage__kpis">
@@ -620,7 +640,8 @@ function UsageBody(props: {
                 </Show>
               </div>
               <StackedBars
-                {...chartSeries(props.report, props.measure)}
+                labels={series().labels}
+                series={series().series}
                 format={(value) =>
                   props.measure === 'cost'
                     ? formatCost(String(Math.round(value * 1_000_000)))
@@ -667,9 +688,13 @@ function SourcesCard(props: { daily: UsageReport }) {
 
 function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: string }) {
   const [open, setOpen] = createSignal<string>()
-  const order = () => agentOrder(props.daily, props.showCost ? 'cost' : 'tokens')
-  const rows = () =>
-    agentTotals(props.daily).toSorted((a, b) => order().indexOf(a.agent) - order().indexOf(b.agent))
+  // Totals and order are worked out once per report, not again for every row.
+  const order = createMemo(() => agentOrder(props.daily, props.showCost ? 'cost' : 'tokens'))
+  const rows = createMemo(() =>
+    agentTotals(props.daily)
+      .toSorted((a, b) => order().indexOf(a.agent) - order().indexOf(b.agent))
+      .map((row) => ({ ...row, share: share(row.costMicros, props.daily.totals.costMicros) }))
+  )
   return (
     <section class="dev-usage__card" aria-labelledby="usage-agents-title">
       <div class="dev-usage__card-head">
@@ -741,12 +766,10 @@ function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: 
                       <TableCell>
                         <Bar
                           class="dev-usage__share"
-                          percent={share(row.costMicros, props.daily.totals.costMicros)}
+                          percent={row.share}
                           color={agentColor(row.agent, order())}
                         />
-                        <span class="dev-usage__muted dev-usage__small">
-                          {share(row.costMicros, props.daily.totals.costMicros)}%
-                        </span>
+                        <span class="dev-usage__muted dev-usage__small">{row.share}%</span>
                       </TableCell>
                     </Show>
                   </TableRow>
@@ -783,8 +806,8 @@ function AgentTable(props: { daily: UsageReport; showCost: boolean; rangeLabel: 
 }
 
 function SessionTable(props: { report: UsageReport; showCost: boolean }) {
-  const order = () => agentOrder(props.report, 'tokens')
-  const rows = () => props.report.rows.toReversed()
+  const order = createMemo(() => agentOrder(props.report, 'tokens'))
+  const rows = createMemo(() => props.report.rows.toReversed())
   return (
     <section class="dev-usage__card" aria-labelledby="usage-sessions-title">
       <div class="dev-usage__card-head">
@@ -846,7 +869,9 @@ function SessionTable(props: { report: UsageReport; showCost: boolean }) {
 }
 
 function BlocksList(props: { report: UsageReport; showCost: boolean }) {
-  const blocks = () => (props.report.blocks ?? []).filter((block) => !block.gap).toReversed()
+  const blocks = createMemo(() =>
+    (props.report.blocks ?? []).filter((block) => !block.gap).toReversed()
+  )
   const active = () => blocks().find((block) => block.active)
   return (
     <>

@@ -10,6 +10,7 @@ import {
   formatCost,
   formatTokens,
   rangeFor,
+  reportMatches,
   todayTotals,
 } from '../src/usage-app/model'
 
@@ -106,5 +107,17 @@ describe('Usage model', () => {
     expect(cacheReadShare(report.totals)).toBe(26)
     expect(todayTotals(report, '2026-11-10')?.costMicros).toBe('4000000')
     expect(todayTotals(report, '2026-11-11')).toBeUndefined()
+  })
+})
+
+describe('a report shows only for the query it answers (#251)', () => {
+  const query = { granularity: 'daily' as const, onlinePrices: false }
+  test('the same grouping, range and prices match', () => {
+    expect(reportMatches(report, query)).toBe(true)
+  })
+  test('a new period, range or price source does not show the previous report', () => {
+    expect(reportMatches(report, { ...query, granularity: 'weekly' })).toBe(false)
+    expect(reportMatches(report, { ...query, since: '2026-11-01' })).toBe(false)
+    expect(reportMatches(report, { ...query, onlinePrices: true })).toBe(false)
   })
 })

@@ -198,3 +198,24 @@ export function todayTotals(report: UsageReport, today: string): UsageTokenCount
   const last = report.rows.at(-1)
   return last && last.period === today ? last : undefined
 }
+
+/**
+ * Whether a report answers this query: same grouping, date range and price source. While a new
+ * period or range is being read, the previous report must not show under the new labels.
+ */
+export function reportMatches(
+  report: UsageReport,
+  query: Readonly<{
+    granularity: UsageReportGranularity
+    since?: string
+    until?: string
+    onlinePrices?: boolean
+  }>
+): boolean {
+  return (
+    report.granularity === query.granularity &&
+    report.since === query.since &&
+    report.until === query.until &&
+    report.offlinePrices === (query.onlinePrices !== true)
+  )
+}
