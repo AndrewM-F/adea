@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.3](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.2...v0.118.3) (2026-11-10)
+
+
+### Bug Fixes
+
+* **usage:** keep the Usage view working when a report fails or the period changes ([ede4d42](https://gitlab.com/adea-ai/ade/adea/commit/ede4d42276ab814105cf0043f076b19421950d28))
+
 ## [0.118.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.1...v0.118.2) (2026-11-10)
 
 
