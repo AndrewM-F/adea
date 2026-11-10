@@ -7,7 +7,11 @@ include:
       - templates/bun.yml
 
 # Several of adea's unit tests assert on timing and fail while the Mac is under heavy load.
+# The test scripts pass --timeout=$ADEA_TEST_TIMEOUT_MS (5 seconds when unset, as locally). A preload
+# calling setDefaultTimeout only reaches some test directories in bun 1.4, so it is set here.
 unit:
+  variables:
+    ADEA_TEST_TIMEOUT_MS: '30000'
   retry:
     max: 1
     when: [script_failure, runner_system_failure]
