@@ -1,0 +1,347 @@
+// Conversation internals shared by channels and messages: row types, stable hashing, and the
+// membership, project, agent and group-admission checks both sides enforce.
+import { createHash } from 'node:crypto'
+
+import type {
+  ConversationParticipantRef,
+  MessageSenderRef,
+  MessageSummary,
+  UserPrincipalRef,
+} from '@adea-ai/types'
+import { and, eq } from 'drizzle-orm'
+
+import type { AgentHqDatabase, AgentHqTransaction } from '../connection'
+import { decideGroupTurn, evaluateGroupGrantWindow } from '../group-participation-policy'
+import { loadGroupAdmission } from '../group-participation-store'
+import {
+  agents,
+  channels,
+  groupAdmissions,
+  groupAudienceGrants,
+  groupEnlistmentGrants,
+  groupSharingGrants,
+  messages,
+  projects,
+  workspaceMemberships,
+} from '../schema'
+
+export type Database = AgentHqDatabase | AgentHqTransaction
+export type ChannelRow = typeof channels.$inferSelect
+export type MessageRow = typeof messages.$inferSelect
+export type MessagePageOptions = Readonly<{
+  afterSequence?: number
+  authorizationRecordLimit?: number
+  /** Read the page immediately before this sequence (exclusive), newest-first, returned ascending. */
+  beforeSequence?: number
+  limit?: number
+  now?: string
+  /** Read the newest page (the conversation's tail), returned ascending. */
+  tail?: boolean
+  threadRootMessageId?: string
+}>
+
+export type PortableExportMessagePage = Readonly<{
+  bodyByteBudget: number
+  bodyJsonBytes: number
+  bodyWithinByteBudget: boolean
+  bodyWithheldRows: number
+  messages: readonly MessageSummary[]
+  nextAfterSequence?: number
+}>
+
+export type PortableExportMessageProofPage = Readonly<{
+  bodyByteBudget: number
+  bodyJsonBytes: number
+  bodyWithinByteBudget: boolean
+  bodyWithheldRows: number
+  messages: readonly MessageSummary[]
+}>
+
+function stableValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableValue)
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([, entry]) => entry !== undefined)
+        .toSorted(([left], [right]) => left.localeCompare(right))
+        .map(([key, entry]) => [key, stableValue(entry)])
+    )
+  return value
+}
+
+export function hashPayload(value: unknown) {
+  return createHash('sha256')
+    .update(JSON.stringify(stableValue(value)))
+    .digest('hex')
+}
+
+/**
+ * Canonical key for a structurally-identical value. `JSON.stringify` alone is
+ * key-ORDER dependent, so two equal mentions written `{ kind, userId }` and
+ * `{ userId, kind }` produced different strings: the participant/mention
+ * de-duplication below would keep both, and the sorts would order them by
+ * spelling rather than by value. `stableValue` sorts keys first, so equal
+ * values always produce one key.
+ */
+export function stableKey(value: unknown): string {
+  return JSON.stringify(stableValue(value))
+}
+
+export function compareByStableKey(left: unknown, right: unknown): number {
+  return stableKey(left).localeCompare(stableKey(right))
+}
+
+export async function requireMembership(
+  database: Database,
+  workspaceId: string,
+  principal: UserPrincipalRef
+) {
+  const [membership] = await database
+    .select({ id: workspaceMemberships.id })
+    .from(workspaceMemberships)
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, principal.userId)
+      )
+    )
+    .limit(1)
+  if (!membership) throw new Error('Channel unavailable')
+}
+
+export async function requireActiveProject(
+  database: Database,
+  workspaceId: string,
+  projectId: string
+) {
+  const [project] = await database
+    .select()
+    .from(projects)
+    .where(
+      and(
+        eq(projects.id, projectId),
+        eq(projects.workspaceId, workspaceId),
+        eq(projects.lifecycleState, 'active')
+      )
+    )
+    .limit(1)
+  if (!project) throw new Error('Project unavailable')
+  return project
+}
+
+export async function requireActiveAgent(database: Database, workspaceId: string, agentId: string) {
+  const [agent] = await database
+    .select({ id: agents.id })
+    .from(agents)
+    .where(
+      and(
+        eq(agents.id, agentId),
+        eq(agents.workspaceId, workspaceId),
+        eq(agents.lifecycleState, 'active')
+      )
+    )
+    .limit(1)
+  if (!agent) throw new Error('Agent unavailable')
+}
+
+/**
+ * Agent sender standing for group channels (M15.01 scope reconciliation).
+ * The host workspace never vouches for foreign Agents: the sender must be
+ * active in its own home workspace AND hold an effective enlistment in this
+ * group. Unenlisted or inactive senders fail like a missing channel. The
+ * enlistment row is locked, so a concurrent revocation serializes with this
+ * check the same way a user's admission does (see requireGroupUserAdmission).
+ */
+export async function requireGroupAgentSender(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  agentId: string
+) {
+  const [agent] = await database
+    .select({ id: agents.id })
+    .from(agents)
+    .where(and(eq(agents.id, agentId), eq(agents.lifecycleState, 'active')))
+    .limit(1)
+  if (!agent) throw new Error('Agent unavailable')
+  const admission = await loadGroupAdmission(
+    database,
+    workspaceId,
+    channelId,
+    { agentId, kind: 'agent' },
+    { forUpdate: true }
+  )
+  if (
+    !admission ||
+    evaluateGroupGrantWindow(admission.grant, new Date().toISOString()) !== 'effective'
+  )
+    throw new Error('Channel unavailable')
+}
+
+/**
+ * Group senders on the generic boundary clear the same live admission the
+ * fenced group post checks (`decideGroupTurn`), so a caller that skips
+ * postGroupChannelMessage cannot write as a withheld participant. Runs under
+ * the channel row lock the caller already holds (channel before admission, the
+ * fence's order) and never calls the group post back, so there is no
+ * recursion. A fenced caller has proven user admission at trusted time in this
+ * transaction, so it skips only that re-check; membership and Agent standing
+ * still apply to it. System senders are not group participants and keep their
+ * existing validation: no admission applies to them.
+ */
+export async function requireGroupSender(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  sender: MessageSenderRef,
+  fenced: boolean
+) {
+  if (sender.kind === 'agent') {
+    await requireGroupAgentSender(database, workspaceId, channelId, sender.agentId)
+    return
+  }
+  if (sender.kind !== 'user') return validateSender(database, workspaceId, sender)
+  await requireWorkspaceUser(database, workspaceId, sender.userId)
+  if (!fenced) await requireGroupUserAdmission(database, workspaceId, channelId, sender.userId)
+}
+
+/**
+ * A group user's live admission, decided on trusted time read under the
+ * channel lock, with the same rule the fenced group post applies. Used before
+ * the writes and again after them, so a lapse during a wait denies.
+ */
+export async function requireGroupUserAdmission(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  userId: string
+) {
+  const admission = await loadGroupAdmission(
+    database,
+    workspaceId,
+    channelId,
+    { kind: 'user', userId },
+    { forUpdate: true }
+  )
+  if (
+    decideGroupTurn({
+      admission,
+      groupId: channelId,
+      now: new Date().toISOString(),
+    }).action !== 'allow'
+  )
+    throw new Error('Channel unavailable')
+}
+
+async function requireWorkspaceUser(database: Database, workspaceId: string, userId: string) {
+  const [membership] = await database
+    .select({ id: workspaceMemberships.id })
+    .from(workspaceMemberships)
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, userId)
+      )
+    )
+    .limit(1)
+  if (!membership) throw new Error('Conversation participant unavailable')
+}
+
+export async function validateParticipant(
+  database: Database,
+  workspaceId: string,
+  participant: ConversationParticipantRef
+) {
+  if (participant.kind === 'user')
+    await requireWorkspaceUser(database, workspaceId, participant.userId)
+  else await requireActiveAgent(database, workspaceId, participant.agentId)
+}
+
+export class ChannelParticipantOverflowError extends Error {
+  constructor() {
+    super('Channel participants exceed the portable export bound')
+    this.name = 'ChannelParticipantOverflowError'
+  }
+}
+
+export async function validateSender(
+  database: Database,
+  workspaceId: string,
+  sender: MessageSenderRef
+) {
+  if (sender.kind === 'user') await requireWorkspaceUser(database, workspaceId, sender.userId)
+  else if (sender.kind === 'agent') await requireActiveAgent(database, workspaceId, sender.agentId)
+  else if (!sender.systemId.trim()) throw new Error('Message sender invalid')
+}
+
+/**
+ * Refuse a group whose authorization records exceed `limit` per family, before the roster and
+ * sharing history are materialized. The records are never truncated: an authorization decision
+ * made from part of them could allow what the whole forbids.
+ */
+export async function assertGroupAuthorizationBound(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  limit: number
+): Promise<void> {
+  for (const table of [
+    groupAdmissions,
+    groupAudienceGrants,
+    groupEnlistmentGrants,
+    groupSharingGrants,
+  ]) {
+    const rows = await database
+      .select({ id: table.id })
+      .from(table)
+      .where(and(eq(table.workspaceId, workspaceId), eq(table.channelId, channelId)))
+      .limit(limit + 1)
+    if (rows.length > limit) throw new ChannelParticipantOverflowError()
+  }
+}
+
+/**
+ * A group mutation locks the channel before its admission and grant, matching
+ * the group write fence so mutation and grant revocation serialize together.
+ */
+export async function requireGroupMutationStanding(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef
+) {
+  await database
+    .select({ id: channels.id })
+    .from(channels)
+    .where(and(eq(channels.id, channelId), eq(channels.workspaceId, workspaceId)))
+    .limit(1)
+    .for('update')
+  await requireGroupTurn(database, workspaceId, { id: channelId, kind: 'group' }, principal)
+}
+
+/**
+ * Group message writes are turns: editing, deleting or otherwise mutating
+ * requires a live participation grant, not just a participant row. Non-group
+ * channels skip this entirely; a denied turn answers like a missing channel.
+ */
+async function requireGroupTurn(
+  database: Database,
+  workspaceId: string,
+  channel: Pick<ChannelRow, 'id' | 'kind'>,
+  principal: UserPrincipalRef
+) {
+  if (channel.kind !== 'group') return
+  const admission = await loadGroupAdmission(
+    database,
+    workspaceId,
+    channel.id,
+    { kind: 'user', userId: principal.userId },
+    { forUpdate: true }
+  )
+  const decision = decideGroupTurn({
+    admission,
+    groupId: channel.id,
+    now: new Date().toISOString(),
+  })
+  if (decision.action !== 'allow') throw new Error('Channel unavailable')
+}

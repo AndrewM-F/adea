@@ -104,7 +104,7 @@ test('the offline marker and bootstrap path are the ones the client really uses'
   expect(desktopWorkspaceFailureMessage(new Error('offline'))).toContain(
     releaseConfig.offlinePolicy.marker
   )
-  const client = readFileSync(resolve(root, 'packages/api-client/src/index.ts'), 'utf8')
+  const client = readFileSync(resolve(root, 'packages/api-client/src/client/client.ts'), 'utf8')
   expect(client).toContain("options.baseUrl ?? '/api'")
   expect(client).toContain("'/workspaces/bootstrap', { method: 'POST' }")
   expect(releaseConfig.offlinePolicy.path).toBe('/api/workspaces/bootstrap')
