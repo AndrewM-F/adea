@@ -9,9 +9,10 @@
 // commit delegates the side effect to the supervision engine's public API —
 // which re-proves identity immediately before any signal — and failures fail
 // closed.
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { DevCommand, DevOperation, Scope } from '../../../packages/types/src/dev-runtime'
@@ -935,6 +936,11 @@ describe('usage adapters and cache', () => {
 
 describe('cleanup policies', () => {
   const PREDICATES = [{ kind: 'clean' }, { kind: 'pushed' }, { kind: 'no_active_leases' }] as const
+  // Each boot gets its own folder under the job's temp folder; all are removed when the suite ends.
+  const dataDirs: string[] = []
+  afterAll(() => {
+    for (const dir of dataDirs) rmSync(dir, { recursive: true, force: true })
+  })
 
   function boot(options: {
     approvalVerifier?: Parameters<typeof createCleanupPolicyAuthority>[0]['approvalVerifier']
@@ -942,7 +948,8 @@ describe('cleanup policies', () => {
     now?: () => number
     dataDir?: string
   }) {
-    const dataDir = options.dataDir ?? `/tmp/adea-resources-test-${randomUUID()}`
+    const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'adea-resources-test-'))
+    if (!options.dataDir) dataDirs.push(dataDir)
     const authority = stubAuthority()
     const created = createCleanupPolicyAuthority({
       authority: authority as never,

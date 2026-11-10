@@ -68,6 +68,16 @@ export async function startTestSshd(): Promise<TestSshd> {
   const binary = sshdBinary()
   if (!binary) throw new Error('sshd is not installed')
   const root = mkdtempSync(join(socketSafeTempBase() as string, 'sshd-'))
+  try {
+    return await startInRoot(binary, root)
+  } catch (error) {
+    // A fixture that fails to start leaves nothing behind under the shared /tmp base.
+    rmSync(root, { recursive: true, force: true })
+    throw error
+  }
+}
+
+async function startInRoot(binary: string, root: string): Promise<TestSshd> {
   chmodSync(root, 0o755)
   const remoteHome = join(root, 'home')
   mkdirSync(join(remoteHome, 'run'), { recursive: true, mode: 0o700 })
