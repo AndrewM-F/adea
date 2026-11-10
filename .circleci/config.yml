@@ -13,7 +13,7 @@ version: 2.1
 parameters:
   release_tooling_ref:
     type: string
-    default: circleci-3
+    default: circleci-4
 
 jobs:
   release:
@@ -43,17 +43,23 @@ jobs:
     steps:
       - attach_workspace:
           at: /tmp/release
-      - run:
-          name: Stop unless this commit released something
-          command: |
-            node -e 'process.exit(JSON.parse(require("fs").readFileSync("/tmp/release/release-out/released.json","utf8")).released.length?0:1)' ||
-              { echo "no release"; circleci-agent step halt; }
       - checkout
       - run:
-          name: Check out the released commit
+          name: Decide what to publish
+          # This run's release, or else a tagged release npm still lacks (a publish that failed
+          # earlier), so a failed publish is retried by the next run on main.
           command: |
-            sha=$(node -p 'JSON.parse(require("fs").readFileSync("/tmp/release/release-out/released.json","utf8")).released[0].sha')
+            git fetch -q --tags origin
+            sha=$(node -e 'const r=JSON.parse(require("fs").readFileSync("/tmp/release/release-out/released.json","utf8")).released;if(r.length)console.log(r[0].sha)')
+            if [ -z "$sha" ]; then
+              v=$(node -p 'require("./package.json").version')
+              if git rev-parse -q --verify "refs/tags/v$v" >/dev/null && ! npm view "@adea-ai/audio@$v" version >/dev/null 2>&1; then
+                sha=$(git rev-list -n1 "v$v"); echo "retrying the unpublished release v$v"
+              fi
+            fi
+            [ -n "$sha" ] || { echo "nothing to publish"; circleci-agent step halt; }
             git checkout -q "$sha"
+            echo "export RELEASE_SHA=$sha" >> "$BASH_ENV"
       - run:
           name: Install bun and npm 12.2.0
           command: |
@@ -73,6 +79,17 @@ jobs:
                   fs.writeFileSync(f, JSON.stringify(m, null, 2) + "\n")
                   console.log("provenance off: " + f)
                 }' "$f"
+            done
+      - run:
+          name: Check that npm accepts this job's OIDC login
+          # Prints npm's answer for each package (never the token), so a mismatch with the npm
+          # Trusted Publisher entry shows up as its reason rather than a bare ENEEDAUTH.
+          command: |
+            id_token=$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')
+            for name in @adea-ai/audio @adea-ai/spatial; do
+              code=$(curl -sS -o /tmp/exchange.json -w '%{http_code}' -X POST -H "Authorization: Bearer $id_token" \
+                -H 'Content-Type: application/json' -d '{}' "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${name/\//%2f}")
+              echo "$name: npm answered $code $(node -e 'const r=JSON.parse(require("fs").readFileSync("/tmp/exchange.json","utf8"));delete r.token;console.log(JSON.stringify(r))')"
             done
       - run:
           name: Publish with npm trusted publishing
