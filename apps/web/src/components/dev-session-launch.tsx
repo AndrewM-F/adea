@@ -49,7 +49,7 @@ export function DevSessionLaunch(
   const [error, setError] = createSignal('')
   // The workspace's own model rule applies at launch (the model's `initialModel`); the panel only
   // needs this machine's harnesses and which profile the session runs as.
-  const [facts] = createResource(
+  const [facts, { refetch: rereadFacts }] = createResource(
     () => props.conversation.runtimeSessionId,
     (): Promise<LaunchFacts> =>
       readLaunchFacts({
@@ -130,11 +130,16 @@ export function DevSessionLaunch(
         <Show
           when={choice()}
           fallback={
-            <p role="alert" class="text-sm">
-              {facts.state === 'errored'
-                ? 'This machine’s harnesses could not be read. Try again.'
-                : 'No harness on this machine can start a session. Install one in Settings › Agents.'}
-            </p>
+            <div role="alert" class="flex flex-wrap items-center gap-2 text-sm">
+              <p>
+                {facts.state === 'errored'
+                  ? 'This machine’s harnesses could not be read.'
+                  : 'No harness on this machine can start a session. Install one in Settings › Agents.'}
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void rereadFacts()}>
+                {facts.state === 'errored' ? 'Try again' : 'Check again'}
+              </Button>
+            </div>
           }
         >
           {(chosen) => (
