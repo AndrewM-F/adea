@@ -38,7 +38,7 @@ const tasks = buildTasks(root, toolchain) as Record<
   {
     command: string
     dependsOn?: string[]
-    cache: false | { input: unknown[]; output?: string[]; env?: string[] }
+    cache: false | { input: unknown[]; output?: string[]; env?: string[]; untrackedEnv?: string[] }
   }
 >
 const workspaces = discoverWorkspaces(root)
@@ -335,6 +335,20 @@ describe('a package test task lists what its tests read outside the package', ()
     const inputs = inputsOf('orch:ui:test')
     for (const path of PACKAGE_RULES['packages/ui']!.test!) expect(inputs).toContain(path)
   })
+})
+
+test('cached test tasks receive the CI test timeout', () => {
+  // Vite Task gives a cached task only declared and default variables, so without this the package test scripts'
+  // --timeout=${ADEA_TEST_TIMEOUT_MS:-5000} fall back to 5 seconds in CI.
+  const cachedTests = Object.entries(tasks).filter(
+    ([name, definition]) => name.endsWith(':test') && definition.cache !== false
+  )
+  expect(cachedTests.length).toBeGreaterThan(0)
+  for (const [name, definition] of cachedTests) {
+    if (definition.cache === false) continue
+    expect(definition.cache.untrackedEnv ?? [], name).toContain('ADEA_TEST_TIMEOUT_MS')
+    expect(definition.cache.env ?? [], name).not.toContain('ADEA_TEST_TIMEOUT_MS')
+  }
 })
 
 describe('the web build declares everything it reads that no glob can see', () => {

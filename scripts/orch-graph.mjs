@@ -342,7 +342,9 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
               ...(rule.test ?? []),
               ...TEST_INPUTS,
             ],
-            rest: {},
+            // Vite Task passes a cached task only its declared and default variables. The test scripts read
+            // ADEA_TEST_TIMEOUT_MS (CI sets 30s); it changes how long a test may run, not what a pass means.
+            rest: { untrackedEnv: ['ADEA_TEST_TIMEOUT_MS'] },
           })
       all.test.push(name)
     }
