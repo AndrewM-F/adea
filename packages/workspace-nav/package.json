@@ -1,6 +1,6 @@
 {
   "name": "@adea-ai/workspace-nav",
-  "version": "0.118.4",
+  "version": "0.118.5",
   "private": true,
   "type": "module",
   "sideEffects": false,
