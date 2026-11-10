@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.7](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.6...v0.118.7) (2026-11-10)
+
+
+### Bug Fixes
+
+* **cli:** let adea serve take a free Pi host port ([dec882e](https://gitlab.com/adea-ai/ade/adea/commit/dec882e361459d4ee148d1378fbc42fa7e1b6123))
+
 ## [0.118.6](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.5...v0.118.6) (2026-11-10)
 
 
