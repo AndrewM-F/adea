@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.116.3](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.2...v0.116.3) (2026-11-10)
+
+
+### Documentation
+
+* require design canvas sync for UI changes ([0efb715](https://gitlab.com/adea-ai/ade/adea/commit/0efb7154de1d7279719dd67e6f67bcd76097d5d4))
+
+
+### CI
+
+* CircleCI release tooling follows ci-templates v1 ([b50bcd5](https://gitlab.com/adea-ai/ade/adea/commit/b50bcd53097bb5eaaf986201988d0532ff004bfd))
+* **circleci:** publish only the newest release and never move npm latest backwards ([a2829db](https://gitlab.com/adea-ai/ade/adea/commit/a2829db971471c709174ddca3516d140c58aa83e))
+
 ## [0.116.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.1...v0.116.2) (2026-11-10)
 
 
