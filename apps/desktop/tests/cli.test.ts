@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -28,6 +29,7 @@ import {
   piRelayKeyFingerprint,
 } from '../../../packages/types/src/pi-device-relay'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
+import { PI_HOST_DEFAULT_PORT } from '../shell/src/pi-device'
 import {
   PI_DEVICE_SEED_ACCOUNT,
   PI_DEVICE_SEED_SERVICE,
@@ -587,6 +589,44 @@ describe('adea serve', () => {
     expect(stops).toBe(1)
   })
 
+  test('serves on another loopback port when 3210 is taken, and records the port it uses', async () => {
+    const dataDir = scratch()
+    const bundle = join(dataDir, 'pi-host.js')
+    writeFileSync(bundle, 'export {}')
+    const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+    // Another Adea on this machine (the desktop app or a second serve) already holds 3210.
+    const other = createServer()
+    const held = await new Promise<boolean>((resolve) => {
+      other.once('error', () => resolve(false))
+      other.listen(PI_HOST_DEFAULT_PORT, '127.0.0.1', () => resolve(true))
+    })
+    const ports: number[] = []
+    const handle = startServe({
+      dataDir,
+      cloudOrigin: 'https://adea.example',
+      store: createInMemoryVaultKeyStore(),
+      bundle: { path: bundle, sha256 },
+      softwareVersion: CLI_VERSION,
+      log: () => {},
+      start: {
+        host: (input) => {
+          ports.push(input.port)
+          return { stop: () => {}, ready: () => true, recheck: () => undefined }
+        },
+      },
+    })
+    try {
+      expect(await handle.reconcile()).toBe('running')
+      expect(ports).toHaveLength(1)
+      if (held) expect(ports[0]).not.toBe(PI_HOST_DEFAULT_PORT)
+      // `adea status` and `adea provider` reach the host on the port serve recorded.
+      expect(readServeStatus(dataDir)?.hostPort).toBe(ports[0]!)
+    } finally {
+      handle.stop()
+      other.close()
+    }
+  })
+
   test('refuses a cloud that is not https before pairing', async () => {
     const dataDir = scratch()
     const store = createInMemoryVaultKeyStore()
@@ -1027,6 +1067,8 @@ describe('adea commands', () => {
     })
     expect(await runCli(['serve'], terminal)).toBe(0)
     expect(seen?.runtime).toBe(runtime)
+    // Without --port, serve leaves the port to the Pi device, which skips a busy 3210.
+    expect(seen?.port).toBeUndefined()
   })
 })
 

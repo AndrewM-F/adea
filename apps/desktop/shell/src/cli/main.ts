@@ -15,7 +15,7 @@ import {
 } from '../../../scripts/cloud-config.mjs'
 import { createCloudIdentityVerifier } from '../dev-runtime/channel/identity'
 import type { VaultKeyStore } from '../dev-runtime/vault'
-import { resolvePiHostBundle, PI_HOST_DEFAULT_PORT } from '../pi-device'
+import { resolvePiHostBundle } from '../pi-device'
 import {
   CliSecretStoreError,
   openCliSecretStore,
@@ -166,9 +166,11 @@ export function parseArguments(argv: readonly string[]): Parsed {
 
 class UsageError extends Error {}
 
-function portOption(flags: Parsed['flags']): number {
+/** `--port`, or undefined: serve then prefers 3210 and takes another loopback port when it is busy. */
+function portOption(flags: Parsed['flags']): number | undefined {
   const portFlag = flags.get('port')
-  const port = typeof portFlag === 'string' ? Number(portFlag) : PI_HOST_DEFAULT_PORT
+  if (portFlag === undefined) return undefined
+  const port = typeof portFlag === 'string' ? Number(portFlag) : Number.NaN
   if (!Number.isInteger(port) || port < 1024 || port > 65_535)
     throw new UsageError('--port must be a port from 1024 to 65535')
   return port
@@ -533,7 +535,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           command: [
             ...(io.selfCommand ?? selfCommand)(),
             'serve',
-            ...(port === PI_HOST_DEFAULT_PORT ? [] : ['--port', String(port)]),
+            ...(port === undefined ? [] : ['--port', String(port)]),
             ...(typeof name === 'string' ? ['--name', name] : []),
           ],
           dataDir,
