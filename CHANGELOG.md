@@ -1,6 +1,17 @@
 # Changelog
 
-## [0.116.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.0...v0.116.1) (2026-11-10)
+## [0.117.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.0...v0.117.0) (2026-11-10)
+
+
+### Features
+
+* **agent-view:** record context usage for provider-qualified launch models ([d5cc6fc](https://gitlab.com/adea-ai/ade/adea/commit/d5cc6fc0ef2fd4df6b4ed26fee3b5f6d121dfe84))
+* **agent-view:** show files the harness changed and nest Claude subagent calls ([19ead82](https://gitlab.com/adea-ai/ade/adea/commit/19ead823642d9ebfa7c0426dd0857fe234115620))
+
+
+### Bug Fixes
+
+* **circleci:** stop pack cleanly when there is nothing to publish ([06d44ee](https://gitlab.com/adea-ai/ade/adea/commit/06d44ee829e00d15b77f4386707ffcfb4db8bbdb))
 
 
 ### Performance
