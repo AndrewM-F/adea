@@ -37,7 +37,7 @@ export function startSimFrame(options: {
     scene: 'home' | 'work',
     close: () => void,
     actions: {
-      saveCharacter(character: string): Promise<boolean>
+      saveCharacter(character: string, request?: Readonly<{ revision?: number }>): Promise<boolean>
       navigate(target: SimNavigateTarget): void
       /** The engine's scene answers: ack, refusal and measurements. */
       scene(message: SimFrameSceneMessage): void
@@ -141,7 +141,8 @@ export function startSimFrame(options: {
         fragment.get('scene') === 'work' ? 'work' : 'home',
         () => post({ type: 'frame.close', payload: {} }),
         {
-          saveCharacter: (character) => saves.save(character),
+          saveCharacter: (character, request) =>
+            saves.save(character, request?.revision === undefined ? undefined : request),
           navigate: (target) =>
             post({
               type: 'frame.navigate',

@@ -10,7 +10,11 @@ type Runtime = {
     scene: 'home' | 'work'
     character?: string
     onClose: () => void
-    onCharacterSave: (character: string) => Promise<boolean>
+    /** The engine passes the save's `revision` so the host can refuse an older save. */
+    onCharacterSave: (
+      character: string,
+      request?: Readonly<{ revision?: number }>
+    ) => Promise<boolean>
     onOpenRoomDesigner: () => void
     onOpenCharacterDesigner: () => void
     onSceneMessage: (message: SimFrameSceneMessage) => void
