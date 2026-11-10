@@ -6,6 +6,10 @@ round trip (release checklist step L32, issue #1226), one runnable procedure aga
 installed macOS dev build. Each procedure says what to run, what you should see, what to
 save, and what counts as pass or fail.
 
+**Model for live rows:** every row that needs a real model call uses **OpenCode Go**
+(provider `opencode-go`) with **MiMo 2.6 Flash** (`mimo-v2.6-flash`), the key already set
+up on the test Mac. Record the provider and model id in evidence, never the key.
+
 It uses only what exists on adea `main`. Where a part of a row cannot be shown with what
 is on `main`, the row says **GAP** and names the missing piece. A row with a GAP can pass
 only the parts it lists; the GAP stays open on the manifest row.
@@ -81,7 +85,7 @@ The app's supervisor restarts it, after verifying the bundle digest first.
 
 ### REQ-059: provider keys stay on the device
 
-**Needs:** the installed build, an OpenAI key, and the Mac signed in to the macOS keychain.
+**Needs:** the installed build, an OpenCode Go key, and the Mac signed in to the macOS keychain.
 
 **Steps:**
 
@@ -94,11 +98,11 @@ The app's supervisor restarts it, after verifying the bundle digest first.
    ```
 
 2. Run the manager journey in the app, in one pass:
-   1. Settings, Provider keys, **Add a provider key**: provider `openai`, paste the key.
+   1. Settings, Provider keys, **Add a provider key**: provider `opencode-go`, paste the key.
    2. Add a label if the form offers one.
    3. Quit the app (`Cmd-Q`), relaunch it, and confirm the key is still listed (it was
       reconnected from the keychain).
-   4. **Revoke the openai key**, then **Revoke**.
+   4. **Revoke the opencode-go key**, then **Revoke**. Add the key back afterwards.
 3. Confirm the key never left the device:
 
    ```sh
@@ -110,7 +114,7 @@ The app's supervisor restarts it, after verifying the bundle digest first.
 **Expect:**
 
 - The lane exits 0.
-- "openai key revoked." appears.
+- "opencode-go key revoked." appears.
 - The vault keychain item exists, and no key text appears in any screenshot or log.
 
 **Save:** `packaged-vault.json`, `packaged-vault.log`, and screenshots before and after
@@ -119,8 +123,9 @@ the relaunch and after the revoke.
 **Pass:** all of the above. **Fail:** the lane fails, or the key is missing after the
 relaunch, or the key still works after the revoke.
 
-**GAP:** only `openai` keys go to the local pi-host. Other providers are refused in
-Provider keys, so the row cannot be shown for them.
+Every API-key provider in Settings, Connections reaches the local pi-host
+(`PI_DEVICE_CREDENTIAL_PROVIDERS` is the full provider catalog), so the earlier
+`openai`-only gap is closed.
 
 ### REQ-134: reconnect, several tabs and a slow client converge
 
@@ -304,7 +309,7 @@ lost draft.
 
 ### A16: crash at admission, child send, outcome and publication
 
-**Needs:** an OpenAI key added (runbook steps 3 and 4) and the process commands from
+**Needs:** the OpenCode Go key added and MiMo 2.6 Flash selected (runbook steps 3 and 4) and the process commands from
 "Find the pi-host process".
 
 **Steps:** run four delegating turns (runbook step 5 prompt). In each one, kill pi-host at
