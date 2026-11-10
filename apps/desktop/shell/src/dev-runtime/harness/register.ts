@@ -1300,8 +1300,16 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ...(cwd ? { cwd } : {}),
           ...options,
         })
-      } catch {
-        // The lane records why it refused; the launch carries on without it.
+      } catch (error) {
+        // The lane records why it refused. Nothing else would run this harness, so the launch is
+        // refused with that reason: a run with no process must not read as ready (#256).
+        const reason =
+          typeof error === 'object' &&
+          error !== null &&
+          typeof (error as { message?: unknown }).message === 'string'
+            ? (error as { message: string }).message
+            : 'the harness did not start'
+        throw devError('spawn_failed', `the harness did not start: ${reason}`)
       }
       try {
         revalidateLaunch(params.session, installation, false, account)

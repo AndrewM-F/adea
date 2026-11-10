@@ -164,6 +164,57 @@ test('a machine that never scanned its harnesses scans once before saying none c
   ])
 })
 
+test('a stale harness is rescanned before launch instead of silently dropped (#256)', async () => {
+  const seen: string[] = []
+  let scanned = false
+  const runtime = {
+    execute: async (command: DevCommand) => {
+      seen.push(command.operation)
+      if (command.operation === 'dev.harness.inventoryRefresh') scanned = true
+      // Before the scan Pi is stale and held back; Claude Code is fresh. After it, both are fresh.
+      const items = [entry('claude', 'claude-code'), entry('pi', 'pi', scanned)]
+      return {
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: true,
+        observedAt: '2026-11-01T00:00:00.000Z',
+        value: {
+          scope,
+          items,
+          freshness: scanned ? ['fresh', 'fresh'] : ['fresh', 'stale'],
+          observedAt: '2026-11-01T00:00:00.000Z',
+        },
+      } as unknown as DevReply
+    },
+  } as unknown as DevRuntimeService
+  const result = await readLaunchFacts({
+    client: workspaceClient([agent('3')]),
+    runtime,
+    scope,
+    workspaceId: scope.workspaceId,
+    readDefaultModel: async () => ({ kind: 'harness_default' }),
+  })
+  expect(result.installations.map((item) => item.id)).toEqual(['claude', 'pi'])
+  expect(seen).toEqual([
+    'dev.harness.inventory',
+    'dev.harness.inventoryRefresh',
+    'dev.harness.inventory',
+  ])
+})
+
+test('a fresh inventory is not rescanned', async () => {
+  const seen: string[] = []
+  await readLaunchFacts({
+    client: workspaceClient([agent('3')]),
+    runtime: runtimeWith([entry('claude', 'claude-code')], seen),
+    scope,
+    workspaceId: scope.workspaceId,
+    readDefaultModel: async () => ({ kind: 'harness_default' }),
+  })
+  expect(seen).toEqual(['dev.harness.inventory'])
+})
+
 const decide = (
   overrides: Partial<Parameters<typeof createDevLaunchDecision>[0]> = {},
   loads: string[] = []

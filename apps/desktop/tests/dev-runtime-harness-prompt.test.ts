@@ -919,6 +919,34 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
+
+  test('an ACP harness whose process never starts refuses the launch instead of reading ready (#256)', async () => {
+    const installationId = randomUUID()
+    const driver: AcpLaneDriver = {
+      driverId: 'scripted-acp-dead',
+      driverVersion: '1',
+      async spawn() {
+        return { ok: false, code: 'spawn_failed', message: 'the harness did not open a session' }
+      },
+      async close() {},
+    }
+    const shell = await boot({ acpDriver: driver })
+    try {
+      await seedAcpInstallation(shell, installationId)
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      const reply = await channel.execute(launchCommand(session, installationId, 'lost prompt'))
+      expect(reply).toMatchObject({ ok: false, error: { code: 'spawn_failed' } })
+      expect(JSON.stringify(reply)).toContain('did not open a session')
+      // No run was made, so nothing reads as started or finished.
+      const runs = okValue(await channel.execute(commandFor('dev.harness.runs', SCOPE_A, {})))
+      expect(runs.items).toEqual([])
+      expect(promptEventsOf(shell, session.id)).toEqual([])
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
 })
 
 describe('prompt delivery fences the terminal input authority (#400 residue)', () => {
