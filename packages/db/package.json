@@ -1,6 +1,6 @@
 {
   "name": "@adea-ai/db",
-  "version": "0.118.7",
+  "version": "0.118.8",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
