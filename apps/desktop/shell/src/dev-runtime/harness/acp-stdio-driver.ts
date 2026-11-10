@@ -11,17 +11,70 @@
 //   otherwise: a tool never runs because nobody was asked.
 // - Anything else the harness asks of the client (file or terminal access) is refused as an
 //   unknown method; the client advertises no such capability.
+import { dirname } from 'node:path'
+
+import { resolveAcpAdapter } from '../discovery/acp-adapter'
+import { harnessFamilySpec } from '../discovery/families'
+import { defaultPathProbe } from '../discovery/source'
 import type { AcpLaneDriver, ResolvedHarnessInstallation } from './acp-lane'
 
 type JsonRpcId = number | string
 type Json = Record<string, unknown>
+type Environment = Record<string, string | undefined>
 
-/** The argv a family's ACP server runs with, or undefined when this host has no ACP path for it. */
-export function acpArgvFor(
-  installation: Pick<ResolvedHarnessInstallation, 'family' | 'executableIdentity'>
-): string[] | undefined {
-  if (installation.family === 'opencode') return [installation.executableIdentity, 'acp']
-  return undefined
+/** How a family's ACP server starts: its argv and the environment it runs with. */
+export type AcpLaunch = Readonly<{ argv: string[]; env: Environment }>
+
+/**
+ * The ACP server a family runs as, or undefined when this host has no ACP path for it. OpenCode
+ * serves ACP itself; a harness with an adapter (Pi's `pi-acp`) runs behind it, told which harness
+ * executable to run, with that executable's directory first on PATH for anything it starts by name.
+ */
+export function acpLaunchFor(
+  installation: Pick<ResolvedHarnessInstallation, 'family' | 'executableIdentity'>,
+  env: Environment,
+  options: Readonly<{
+    runtime?: string
+    probe?: Parameters<typeof resolveAcpAdapter>[0]['probe']
+  }> = {}
+): AcpLaunch | undefined {
+  if (installation.family === 'opencode')
+    return { argv: [installation.executableIdentity, 'acp'], env }
+  const adapter = installation.family
+    ? harnessFamilySpec(installation.family)?.acpAdapter
+    : undefined
+  if (!adapter) return undefined
+  const runtime = options.runtime ?? process.execPath
+  const resolved = resolveAcpAdapter({
+    adapter,
+    env,
+    probe: options.probe ?? defaultPathProbe(),
+    runtime,
+  })
+  if (!resolved.found) return undefined
+  const path = [dirname(installation.executableIdentity), dirname(runtime), env['PATH']]
+    .filter((part): part is string => typeof part === 'string' && part.length > 0)
+    .join(':')
+  return {
+    argv: [...resolved.argv],
+    env: {
+      ...env,
+      PATH: path,
+      ...(adapter.harnessCommandEnv
+        ? { [adapter.harnessCommandEnv]: installation.executableIdentity }
+        : {}),
+    },
+  }
+}
+
+/** The ACP config option a harness offers for a category (`model`, `thought_level`), if any. */
+function configOptionId(created: Json, category: string): string | undefined {
+  const options = ((created['result'] ?? {}) as Json)['configOptions']
+  if (!Array.isArray(options)) return undefined
+  const found = (options as Json[]).find(
+    (option) => option?.['category'] === category && typeof option['id'] === 'string'
+  )
+  return found?.['id'] as string | undefined
 }
 
 type Connection = {
@@ -37,11 +90,14 @@ const HANDSHAKE_TIMEOUT_MS = 30_000
 
 export function createStdioAcpDriver(
   options: Readonly<{
-    argvFor?: typeof acpArgvFor
-    environment?: () => Record<string, string | undefined>
+    launchFor?: (
+      installation: Pick<ResolvedHarnessInstallation, 'family' | 'executableIdentity'>,
+      env: Environment
+    ) => AcpLaunch | undefined
+    environment?: () => Environment
   }> = {}
 ): AcpLaneDriver {
-  const argvFor = options.argvFor ?? acpArgvFor
+  const launchFor = options.launchFor ?? acpLaunchFor
   const environment = options.environment ?? (() => process.env)
   const connections = new Map<string, Connection>()
 
@@ -139,8 +195,8 @@ export function createStdioAcpDriver(
     driverId: 'acp-stdio',
     driverVersion: '1',
     async spawn(input) {
-      const argv = argvFor(input.installation)
-      if (!argv)
+      const launch = launchFor(input.installation, environment())
+      if (!launch)
         return {
           ok: false,
           code: 'capability_unavailable',
@@ -154,9 +210,9 @@ export function createStdioAcpDriver(
         }
       let child: ReturnType<typeof Bun.spawn>
       try {
-        child = Bun.spawn(argv, {
+        child = Bun.spawn(launch.argv, {
           cwd: input.cwd,
-          env: environment() as Record<string, string>,
+          env: launch.env as Record<string, string>,
           stdin: 'pipe',
           stdout: 'pipe',
           stderr: 'ignore',
@@ -203,6 +259,25 @@ export function createStdioAcpDriver(
       if (created['error'] || typeof sessionId !== 'string')
         return fail('the harness did not open a session')
       connection.sessionId = sessionId
+      // The launch's model and level go to the session before any prompt; one the harness will not
+      // take fails the start, never a turn on a model nobody chose.
+      const choices: Array<[string, string, string | undefined]> = [
+        ['model', 'model', input.modelId],
+        ['thought_level', 'reasoning level', input.effort],
+      ]
+      for (const [category, label, value] of choices) {
+        if (value === undefined) continue
+        const configId = configOptionId(created, category)
+        const set = await Promise.race([
+          configId
+            ? request(connection, 'session/set_config_option', { sessionId, configId, value })
+            : category === 'model'
+              ? request(connection, 'session/set_model', { sessionId, modelId: value })
+              : Promise.resolve<Json>({ error: { message: 'not offered' } }),
+          timeout,
+        ])
+        if (set['error']) return fail(`the harness did not take the ${label} ${value}`)
+      }
       connections.set(input.connectionId, connection)
       return {
         ok: true,

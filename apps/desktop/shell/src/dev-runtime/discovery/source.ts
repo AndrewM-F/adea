@@ -11,6 +11,7 @@
 // writes nothing outside the caller's own stores.
 import { realpathSync, statSync } from 'node:fs'
 
+import { resolveAcpAdapter } from './acp-adapter'
 import type { HarnessFamilySpec } from './families'
 import { readHarnessModels, type ModelListingRunner } from './models'
 import {
@@ -45,7 +46,7 @@ type AuthClassification =
   | { state: 'ready' | 'required' | 'unknown'; permissionDenied?: false }
   | { state: 'unknown'; permissionDenied: true }
 
-function defaultPathProbe(): PathProbe {
+export function defaultPathProbe(): PathProbe {
   return {
     isRegularFile: (path) => {
       try {
@@ -151,7 +152,7 @@ export function createLocalExecutableDiscoverySource(
         executableIdentity: resolved.identity,
         executableLabel: resolved.label,
         protocol: spec.protocol,
-        acpAvailability: spec.acpServer === true ? 'available' : 'unavailable',
+        acpAvailability: acpAvailabilityOf(spec, env, probe),
         version: probeResult.version,
         auth: auth.state,
         health: 'healthy',
@@ -184,6 +185,26 @@ export function createLocalExecutableDiscoverySource(
     transport: 'direct_local',
     discover: ({ now }) => discover({ now }),
   }
+}
+
+/**
+ * A harness with its own ACP server is available; one served by a separate adapter is available
+ * only while that adapter is installed, and otherwise reads as needing it.
+ */
+function acpAvailabilityOf(
+  spec: HarnessFamilySpec,
+  env: DiscoveryEnv,
+  probe: PathProbe
+): HarnessCandidate['acpAvailability'] {
+  if (spec.acpServer === true) return 'available'
+  if (!spec.acpAdapter) return 'unavailable'
+  const adapter = resolveAcpAdapter({
+    adapter: spec.acpAdapter,
+    env,
+    probe,
+    runtime: process.execPath,
+  })
+  return adapter.found ? 'available' : 'adapter_required'
 }
 
 /**

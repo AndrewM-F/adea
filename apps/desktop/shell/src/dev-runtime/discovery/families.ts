@@ -31,6 +31,22 @@ export type HarnessModelSource =
     }>
   | Readonly<{ kind: 'curated'; models: readonly Readonly<{ id: string; displayName: string }>[] }>
 
+/**
+ * A separate ACP server for a harness that has no ACP mode of its own (Pi's is `pi-acp`, which runs
+ * `pi --mode rpc` and speaks ACP over stdio). Found the way the harness is: an override, then PATH,
+ * then known directories; `scripts` are HOME-relative entry files of an unpacked checkout or a
+ * local install, run with Adea's own Bun so the adapter needs no Node on the app's PATH.
+ */
+export type HarnessAcpAdapterSpec = Readonly<{
+  executableNames: readonly string[]
+  envOverride: string
+  homeRelativePaths: readonly string[]
+  absolutePaths: readonly string[]
+  scripts: readonly string[]
+  /** The adapter's environment variable that names the harness executable it should run. */
+  harnessCommandEnv?: string
+}>
+
 export type HarnessFamilySpec = Readonly<{
   family: HarnessFamilyId
   displayName: string
@@ -62,6 +78,8 @@ export type HarnessFamilySpec = Readonly<{
   requiredCapabilities: readonly string[]
   /** A lane driver can drive this harness (its own ACP server, or its structured stdio stream). */
   acpServer?: boolean
+  /** A separate ACP server that drives this harness, when one is installed. */
+  acpAdapter?: HarnessAcpAdapterSpec
   /** Inclusive minimum supported version; unset accepts every parseable one. */
   minimumVersion?: string
   /** How this family's models are read; unset reports none. */
@@ -154,6 +172,21 @@ export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
     entitlementHints: ['user_managed'],
     limitations: ['history_is_native_not_adea', 'managed_lifecycle_owned_by_m10_31'],
     requiredCapabilities: ['native'],
+    // Pi has no ACP mode of its own; `pi-acp` serves it over `pi --mode rpc`, so a Pi turn streams
+    // its replies, tools and context usage like any ACP harness. Without it Pi runs in a terminal.
+    acpAdapter: {
+      executableNames: ['pi-acp'],
+      envOverride: 'ADEA_HARNESS_PI_ACP_EXECUTABLE',
+      homeRelativePaths: [
+        '.local/bin',
+        '.npm-global/bin',
+        '.pi/pi-acp/node_modules/.bin',
+        '.pi/pi-acp/bin',
+      ],
+      absolutePaths: ['/opt/homebrew/bin', '/usr/local/bin'],
+      scripts: ['.pi/pi-acp/dist/index.js', '.pi/pi-acp/node_modules/pi-acp/dist/index.js'],
+      harnessCommandEnv: 'PI_ACP_PI_COMMAND',
+    },
     // Offline: list what is configured, never refresh from the network.
     modelSource: {
       kind: 'cli',

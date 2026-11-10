@@ -94,16 +94,26 @@ function installationsOf(snapshot: RuntimeConnectionInventorySnapshot): LaunchIn
     }))
 }
 
+/** True when a harness this machine could launch was last observed too long ago to be offered. */
+function hasStaleEntry(snapshot: RuntimeConnectionInventorySnapshot): boolean {
+  return snapshot.items.some(
+    (entry, index) =>
+      snapshot.freshness[index] === 'stale' && FAMILY_ORDER.some((f) => f === entry.family)
+  )
+}
+
 export async function readInstallations(runtime: DevRuntimeService, scope: Scope) {
   const read = () =>
     executeChatCommand<RuntimeConnectionInventorySnapshot>(
       runtime,
       buildDevCommand({ operation: 'dev.harness.inventory', scope, body: {} })
     )
-  const installations = installationsOf(await read())
-  if (installations.length > 0) return installations
-  // The inventory is only filled by a scan. A machine that has never scanned reports nothing even
-  // though its harnesses are installed, so look once before concluding none can start a session.
+  const snapshot = await read()
+  const installations = installationsOf(snapshot)
+  if (installations.length > 0 && !hasStaleEntry(snapshot)) return installations
+  // The inventory is only filled by a scan, and an observation goes stale with time. A machine that
+  // has never scanned reports nothing, and a stale entry is held back from launch, so look again
+  // before concluding a harness cannot start a session: nobody should have to press Rescan.
   await executeChatCommand(
     runtime,
     buildDevCommand({ operation: 'dev.harness.inventoryRefresh', scope, body: {} })

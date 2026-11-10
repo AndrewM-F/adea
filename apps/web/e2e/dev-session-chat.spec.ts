@@ -291,14 +291,17 @@ test('a late attach cannot replace a newer selected session', async ({ page }) =
   await expect(page.getByRole('heading', { name: 'Second canonical session' })).toHaveCount(0)
 })
 
-test('a session without a chat transcript offers retry and its terminal', async ({ page }) => {
+test('a session that cannot be read offers retry and its terminal', async ({ page }) => {
   await mount(page)
   await page.evaluate(() => {
     window.desktopRuntimeChatHarness.refuseAttach(true)
     window.desktopRuntimeChatHarness.selectSecond()
   })
+  // A refused read is not a session without a transcript: it says the conversation could not open.
   await expect(
-    page.getByText('This session has no chat transcript. Show it as a terminal instead.')
+    page.getByText(
+      'This conversation could not be opened. Retry, or show the session as a terminal.'
+    )
   ).toBeVisible()
 
   // The unavailable state is the published Empty surface centred in the chat
