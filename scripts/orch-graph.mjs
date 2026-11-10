@@ -73,6 +73,9 @@ const GENERATED = [
  * package directory glob does not already cover or must not include.
  */
 export const PACKAGE_RULES = {
+  'packages/audio': { build: ['scripts/solid-library-vite-config.mts'] },
+  'packages/workspace-nav': { build: ['scripts/solid-library-vite-config.mts'] },
+  'packages/workspace-ui': { build: ['scripts/solid-library-vite-config.mts'] },
   'apps/desktop': {
     // Its tests spawn children with a scrubbed environment and assert that no loader variable reaches them
     // (supervision-env-contract, worktree-bootstrap-leases-templates). Vite Task tracks a cached task's file reads
@@ -118,6 +121,7 @@ export const PACKAGE_RULES = {
     ],
   },
   'packages/data': {
+    build: ['scripts/solid-library-vite-config.mts'],
     // `controller-audience.test.ts` reads the workspace controller source; `workspace-event-provider.test.ts`
     // reads the workspace navigation and desktop entry that mount the principal query provider.
     test: [
@@ -127,6 +131,7 @@ export const PACKAGE_RULES = {
     ],
   },
   'packages/ui': {
+    build: ['scripts/solid-library-vite-config.mts'],
     // `tests/shared-ui-boundary.test.ts` scans these sources.
     test: ['apps/web/src/**', 'packages/workspace-nav/src/**', 'packages/workspace-ui/src/**'],
   },

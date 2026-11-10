@@ -238,6 +238,15 @@ describe('orch task graph mirrors the package manifests', () => {
     }
   })
 
+  test('each shared Solid library build keys its cache on the shared Vite config', () => {
+    for (const name of ['audio', 'data', 'ui', 'workspace-nav', 'workspace-ui']) {
+      expect(inputsOf(`orch:${name}:build`), name).toContain(
+        'scripts/solid-library-vite-config.mts'
+      )
+    }
+    expect(inputsOf('orch:dev-view:build')).not.toContain('scripts/solid-library-vite-config.mts')
+  })
+
   test('the web build leaves out only the listings of the directories it generates into', () => {
     const inputs = inputsOf('orch:web:build')
     // Exact directory paths only; the `/**` exclusions are the generated files below them.
