@@ -139,12 +139,15 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
    * kept for it. A command kept while the machine was offline goes out only after the machine took
    * the keyring, so a session revoked in the meantime is refused by the machine instead of being
    * checked against the keyring the machine held before. When the machine does not take the
-   * keyring, the commands stay queued for its next connection or until they expire.
+   * keyring, the commands stay queued for its next connection or until they expire. The keyring
+   * hand-over counts as part of the delivery, so a command sent meanwhile waits behind the kept ones.
    */
-  async catchUp(socket: Socket, deviceId: string): Promise<number> {
-    if (!(await this.sendStoredKeyring(socket))) return 0
-    if (this.current(deviceId) !== socket) return 0
-    return this.deliverQueued(deviceId)
+  catchUp(socket: Socket, deviceId: string): Promise<number> {
+    return this.#serial(deviceId, async () => {
+      if (!(await this.sendStoredKeyring(socket))) return 0
+      if (this.current(deviceId) !== socket) return 0
+      return this.#drain(deviceId)
+    })
   }
 
   /**
@@ -373,7 +376,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     if (
       queued.length >= PI_DEVICE_RELAY_QUEUE_LIMIT ||
       bytes + input.frame.envelope.length > PI_DEVICE_RELAY_QUEUE_BYTES ||
-      queued.some(([, entry]) => entry.commandId === commandId) ||
+      (await this.#waiting(commandId)) !== undefined ||
       (await this.#result(commandId)) !== undefined
     )
       return 'RELAY_QUEUE_FULL'
@@ -417,8 +420,13 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
    * kept since, so two quick reconnects never send one command twice or out of order.
    */
   deliverQueued(deviceId: string): Promise<number> {
+    return this.#serial(deviceId, () => this.#drain(deviceId))
+  }
+
+  /** Runs one delivery for a machine after the one before it, and lets `drained` wait for it. */
+  #serial(deviceId: string, deliver: () => Promise<number>): Promise<number> {
     const previous = this.#drains.get(deviceId)
-    const run = (previous ?? Promise.resolve(0)).catch(() => 0).then(() => this.#drain(deviceId))
+    const run = previous ? previous.catch(() => 0).then(deliver) : deliver()
     this.#drains.set(deviceId, run)
     const forget = () => {
       if (this.#drains.get(deviceId) === run) this.#drains.delete(deviceId)

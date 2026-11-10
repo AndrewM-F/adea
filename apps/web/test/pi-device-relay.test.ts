@@ -963,3 +963,72 @@ test('the relay object keeps one sync budget per account for its workspace', asy
     ).status
   ).toBe(400)
 })
+
+test('a command sent while a reconnected machine is still taking the keyring waits behind the queued ones', async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  expect(
+    await hub.enqueue({
+      deviceId: runtimeNodeRefId,
+      principalId: 'user:alice',
+      frame: { type: 'envelope', id: 'q'.repeat(32), envelope: queuedEnvelope('cmd_queued00', at) },
+    })
+  ).toMatchObject({})
+  expect(await hub.publishKeyring(JSON.stringify({ workspaceId, revision: 2 }), 2)).toBeUndefined()
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, at + 3_600_000)
+  const caughtUp = hub.catchUp(socket, runtimeNodeRefId)
+  while (socket.sent.length === 0) await Bun.sleep(0)
+  // The keyring is out and unanswered when the session sends its next command.
+  const live = handleRelayObjectRequest(
+    hub,
+    new Request('https://pi-device-relay.invalid/envelope', {
+      method: 'POST',
+      headers: to(runtimeNodeRefId),
+      body: JSON.stringify({
+        type: 'envelope',
+        id: 'l'.repeat(32),
+        envelope: queuedEnvelope('cmd_live0000', at),
+      }),
+    }),
+    accept
+  )
+  await Bun.sleep(5)
+  expect(socket.sent).toHaveLength(1)
+  await answerFrames(hub, socket, 3, (sent) => (sent.type === 'keyring' ? 204 : 200))
+  expect(await caughtUp).toBe(1)
+  expect((await live).status).toBe(200)
+  expect(socket.sent.map((text) => JSON.parse(text).type)).toEqual([
+    'keyring',
+    'envelope',
+    'envelope',
+  ])
+  expect(
+    socket.sent.slice(1).map((text) => JSON.parse(JSON.parse(text).envelope).commandId as string)
+  ).toEqual(['cmd_queued00', 'cmd_live0000'])
+})
+
+test('a command id already queued for one machine is not queued again for another', async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  const otherDevice = `rnr_${'3'.repeat(26)}`
+  const keep = (deviceId: string, principalId: string, id: string) =>
+    hub.enqueue({
+      deviceId,
+      principalId,
+      frame: { type: 'envelope', id: id.repeat(32), envelope: queuedEnvelope('cmd_shared00', at) },
+    })
+  expect(await keep(runtimeNodeRefId, 'user:alice', 'a')).toMatchObject({})
+  // A second copy under the same id would share the one result slot and hide the first.
+  expect(await keep(otherDevice, 'user:alice', 'b')).toBe('RELAY_QUEUE_FULL')
+  expect(await keep(otherDevice, 'user:bob', 'c')).toBe('RELAY_QUEUE_FULL')
+  expect(await hub.queuedResult('user:alice', 'cmd_shared00')).toMatchObject({
+    state: 'queued',
+    deviceId: runtimeNodeRefId,
+  })
+  // Once withdrawn, the session may queue it for the machine it picks instead.
+  expect(await hub.withdraw('user:alice', 'cmd_shared00')).toBe(true)
+  expect(await keep(otherDevice, 'user:alice', 'd')).toMatchObject({})
+})
