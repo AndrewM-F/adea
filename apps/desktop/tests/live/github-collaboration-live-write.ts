@@ -32,11 +32,7 @@ import {
 
 import { createChannelAuthority } from '../../shell/src/dev-runtime/channel/authority'
 import { registerGithubRuntime } from '../../shell/src/dev-runtime/github/register'
-
-function argOf(name: string): string | undefined {
-  const index = process.argv.indexOf(name)
-  return index >= 0 ? process.argv[index + 1] : undefined
-}
+import { argOf } from './live-channel'
 
 const REPO_NAME = argOf('--repo') ?? `adea-scm-live-${new Date().toISOString().slice(0, 10)}`
 const ROOT = mkdtempSync(join(tmpdir(), 'adea-scm-live-write-'))

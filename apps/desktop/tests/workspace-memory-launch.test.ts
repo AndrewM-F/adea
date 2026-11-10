@@ -17,7 +17,6 @@ import { join } from 'node:path'
 import {
   devCommandProofMessage,
   devOperationDecoders,
-  devOperationDefinitions,
   type DevCommand,
   type DevOperation,
   type DevReply,
@@ -37,6 +36,7 @@ import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { createMemoryStore, type MemoryStore } from '../shell/src/memory/store'
 import { MEMORY_PREAMBLE_HEADER } from '../shell/src/memory/preamble'
+import { commandFor as scopedCommandFor, okValue } from './fixtures/dev-runtime-commands'
 
 const TRACE = {
   harnessId: 'pi',
@@ -198,32 +198,14 @@ async function boot() {
   }
 }
 
-function commandFor(
+const commandFor = (
   operation: DevOperation,
   body: Record<string, unknown> = {},
   overrides: Partial<DevCommand> = {}
-): DevCommand {
-  return {
-    schemaVersion: 1,
-    operation,
-    requestId: randomUUID(),
-    nonce: randomBytes(24).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    scope: SCOPE_A,
-    capabilities: [...devOperationDefinitions[operation].capabilities].toSorted(),
-    body,
-    ...overrides,
-  } as DevCommand
-}
+) => scopedCommandFor(operation, SCOPE_A, body, overrides)
 
 function sessionResource(session: { id: string; generation: number }) {
   return { kind: 'runtime_session', id: session.id, generation: session.generation }
-}
-
-function okValue(reply: DevReply): Record<string, unknown> {
-  if (!reply.ok) throw new Error(`expected ok reply: ${JSON.stringify(reply.error)}`)
-  return reply.value as Record<string, unknown>
 }
 
 function errorOf(reply: DevReply) {

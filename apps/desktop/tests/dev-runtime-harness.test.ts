@@ -55,6 +55,7 @@ import {
 import type { HarnessDiscoverySource } from '../shell/src/dev-runtime/discovery/types'
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
+import { commandFor, okValue } from './fixtures/dev-runtime-commands'
 
 const SHELL_HOST = '127.0.0.1'
 const SHELL_PORT = 4787
@@ -275,26 +276,6 @@ async function boot(options: HarnessBootOptions = {}): Promise<Boot> {
   }
 }
 
-function commandFor(
-  operation: DevOperation,
-  scope: Scope,
-  body: Record<string, unknown> = {},
-  overrides: Partial<DevCommand> = {}
-): DevCommand {
-  return {
-    schemaVersion: 1,
-    operation,
-    requestId: randomUUID(),
-    nonce: randomBytes(24).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    scope,
-    capabilities: [...devOperationDefinitions[operation].capabilities].toSorted(),
-    body,
-    ...overrides,
-  } as DevCommand
-}
-
 /** Creates a canonical session through the gate (generation 1). The durable
  * authority requires the referenced project (and repo binding) to exist, so
  * the project is registered first — production imports projects before any
@@ -343,11 +324,6 @@ function launchCommand(
     },
     { resource: sessionResource(session) }
   )
-}
-
-function okValue(reply: DevReply): Record<string, unknown> {
-  if (!reply.ok) throw new Error(`expected ok reply: ${JSON.stringify(reply.error)}`)
-  return reply.value as Record<string, unknown>
 }
 
 function errorCode(reply: DevReply): string {

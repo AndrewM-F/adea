@@ -12,27 +12,22 @@
 // Spawn refusal, exit mapping and the FIFO argv/state canary live in
 // dev-runtime-harness-pty-spawn.test.ts and dev-runtime-connections-launch.test.ts.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-  devCommandProofMessage,
-  devOperationDefinitions,
   type DevCommand,
   type DevOperation,
-  type DevReply,
   type Scope,
 } from '../../../packages/types/src/dev-runtime'
 import { createOwnerApprovalVerifier, type OwnerApproval } from '../shell/src/dev-runtime/authority'
@@ -47,6 +42,12 @@ import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runt
 import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
 import { startTestCore, writeStdinRecorder, type TestCore } from './fixtures/real-core'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
+import {
+  channelExecutor,
+  commandFor as scopedCommandFor,
+  okValue,
+  persistedTextOf,
+} from './fixtures/dev-runtime-commands'
 
 const SHELL_HOST = '127.0.0.1'
 const SHELL_PORT = 4825
@@ -81,29 +82,11 @@ const fakeWorktreeService = {
   listRepos: () => [],
 } as unknown as WorktreeService
 
-function commandFor(
+const commandFor = (
   operation: DevOperation,
   body: Record<string, unknown> = {},
   overrides: Partial<DevCommand> = {}
-): DevCommand {
-  return {
-    schemaVersion: 1,
-    operation,
-    requestId: randomUUID(),
-    nonce: randomBytes(24).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    scope: SCOPE_A,
-    capabilities: [...devOperationDefinitions[operation].capabilities].toSorted(),
-    body,
-    ...overrides,
-  } as DevCommand
-}
-
-function okValue(reply: DevReply): Record<string, unknown> {
-  if (!reply.ok) throw new Error(`expected ok reply: ${JSON.stringify(reply.error)}`)
-  return reply.value as Record<string, unknown>
-}
+) => scopedCommandFor(operation, SCOPE_A, body, overrides)
 
 async function waitFor(predicate: () => boolean, timeoutMs = 8_000, stepMs = 20): Promise<void> {
   const deadline = Date.now() + timeoutMs
@@ -181,34 +164,7 @@ async function boot(options: { recorder?: boolean } = {}) {
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
 
-  const handshakeReply = authority.handshake(
-    {
-      schemaVersion: 1,
-      method: 'dev.runtime.handshake.v1',
-      requestId: randomUUID(),
-      bootstrap: authority.issueLaunchBootstrap(),
-      supportedProtocolVersions: ['1'],
-      nonce: randomBytes(24).toString('base64url'),
-      issuedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    },
-    { trusted: true }
-  )
-  if (!handshakeReply.ok) throw new Error('handshake failed')
-  const secret = Buffer.from(handshakeReply.clientSecret, 'base64url')
-  const { channelId, clientCredentialId } = handshakeReply
-  const execute = (command: DevCommand) =>
-    authority.execute(
-      {
-        channelId,
-        clientCredentialId,
-        command,
-        proof: createHmac('sha256', secret)
-          .update(devCommandProofMessage({ channelId, clientCredentialId, command }))
-          .digest('base64url'),
-      },
-      { trusted: true }
-    )
+  const execute = channelExecutor(authority)
 
   let consent = 0
   const enroll = (hostName: string, secretValue: string) => {
@@ -230,19 +186,7 @@ async function boot(options: { recorder?: boolean } = {}) {
     })
   }
 
-  const persistedText = () => {
-    const chunks: string[] = []
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const path = join(dir, name)
-        const stats = statSync(path)
-        if (stats.isDirectory()) walk(path)
-        else if (stats.isFile()) chunks.push(readFileSync(path).toString('latin1'))
-      }
-    }
-    walk(dataDir)
-    return chunks.join('\n')
-  }
+  const persistedText = () => persistedTextOf(dataDir)
 
   return {
     host,

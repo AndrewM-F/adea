@@ -45,6 +45,7 @@ import {
   findRunningAppBundle,
   loadPackagedManifestForEntry,
 } from '../shell/scripts/packaged-install'
+import { commandFor } from './fixtures/dev-runtime-commands'
 
 const SHELL_HOST = '127.0.0.1'
 const SHELL_PORT = 4789
@@ -273,26 +274,6 @@ async function boot(
       }
     },
   }
-}
-
-function commandFor(
-  operation: DevOperation,
-  scope: Scope,
-  body: Record<string, unknown> = {},
-  overrides: Partial<DevCommand> = {}
-): DevCommand {
-  return {
-    schemaVersion: 1,
-    operation,
-    requestId: randomUUID(),
-    nonce: randomBytes(24).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    scope,
-    capabilities: [...devOperationDefinitions[operation].capabilities].toSorted(),
-    body,
-    ...overrides,
-  } as DevCommand
 }
 
 /** A minimal packaged .app layout on disk with real (tiny) artifacts, so the

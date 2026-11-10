@@ -10,11 +10,11 @@ import { createWriteStream } from 'node:fs'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { createServer } from 'node:net'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createLoopbackCertificate } from './loopback-tls.mjs'
+import { availablePort, reap } from './fixture-processes.mjs'
 import { writeLocalWorkerConfig } from './local-worker-config.mjs'
 import { findFixtureMarkers } from './auth-fixture-markers.mjs'
 
@@ -78,61 +78,10 @@ for (const signal of ['SIGINT', 'SIGTERM'])
 // even after its leader has exited, because the group may still hold workerd.
 const groupLeaders = []
 const workers = []
-const ports = new Set()
 let outbox
-
-async function availablePort() {
-  while (true) {
-    const server = createServer()
-    await new Promise((ok, fail) => {
-      server.once('error', fail)
-      server.listen(0, '127.0.0.1', ok)
-    })
-    const port = server.address().port
-    await new Promise((ok, fail) => server.close((error) => (error ? fail(error) : ok())))
-    if (!ports.has(port)) {
-      ports.add(port)
-      return port
-    }
-  }
-}
-
-function groupAlive(pid) {
-  try {
-    process.kill(-pid, 0)
-    return true
-  } catch (error) {
-    return error.code !== 'ESRCH'
-  }
-}
-
-function signalGroup(pid, signal) {
-  try {
-    process.kill(-pid, signal)
-  } catch (error) {
-    if (error.code !== 'ESRCH') throw error
-  }
-}
-
-async function waitUntil(predicate, ms) {
-  const deadline = Date.now() + ms
-  while (Date.now() < deadline) {
-    if (predicate()) return true
-    await delay(100)
-  }
-  return predicate()
-}
 
 // SIGTERM the whole process group, allow a bounded grace period, then SIGKILL
 // whatever survives. Failing to kill the group is an error, never a silent leak.
-async function reap(child, { graceMs = 5_000, killMs = 3_000 } = {}) {
-  if (!child.pid || !groupAlive(child.pid)) return
-  signalGroup(child.pid, 'SIGTERM')
-  if (await waitUntil(() => !groupAlive(child.pid), graceMs)) return
-  signalGroup(child.pid, 'SIGKILL')
-  if (!(await waitUntil(() => !groupAlive(child.pid), killMs)))
-    throw new Error(`process group ${child.pid} survived SIGKILL`)
-}
 
 function run(command, args, cwd = root, env = environment) {
   controller.signal.throwIfAborted()

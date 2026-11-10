@@ -20,10 +20,8 @@ import {
   decodeRuntimeCallPayload,
   encodeCbor,
   devCommandProofMessage,
-  devOperationDefinitions,
   devStreamAttachProofMessage,
   type DevCommand,
-  type DevOperation,
   type DevReply,
   type RuntimeEvent,
   type RuntimeEventHistoryPage,
@@ -46,6 +44,7 @@ import { encodeStreamFrame, parseStreamFrame } from '../shell/src/dev-runtime/ch
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
 import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
+import { commandFor, okValue } from './fixtures/dev-runtime-commands'
 
 const SHELL_HOST = '127.0.0.1'
 const SCOPE_A: Scope = {
@@ -164,26 +163,6 @@ afterAll(() => {
   server?.stop(true)
   if (dataDir) rmSync(dataDir, { recursive: true, force: true })
 })
-
-function commandFor(
-  operation: DevOperation,
-  scope: Scope,
-  body: Record<string, unknown> = {},
-  overrides: Partial<DevCommand> = {}
-): DevCommand {
-  return {
-    schemaVersion: 1,
-    operation,
-    requestId: randomUUID(),
-    nonce: randomBytes(24).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    scope,
-    capabilities: [...devOperationDefinitions[operation].capabilities].toSorted(),
-    body,
-    ...overrides,
-  } as DevCommand
-}
 
 function sessionResource(session: { id: string; generation: number }) {
   return { kind: 'runtime_session', id: session.id, generation: session.generation }
@@ -333,11 +312,6 @@ async function openChannel(): Promise<WsChannel> {
       ws.close()
     },
   }
-}
-
-function okValue(reply: DevReply): Record<string, unknown> {
-  if (!reply.ok) throw new Error(`expected ok reply: ${JSON.stringify(reply.error)}`)
-  return reply.value as Record<string, unknown>
 }
 
 describe('runtime-events-v1 over the channel gateway (#400 residue)', () => {

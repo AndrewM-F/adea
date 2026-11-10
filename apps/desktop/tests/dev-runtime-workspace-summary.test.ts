@@ -29,9 +29,7 @@ import { join } from 'node:path'
 import {
   decodeWorkspaceRunSummary,
   devCommandProofMessage,
-  devOperationDefinitions,
   type DevCommand,
-  type DevOperation,
   type DevReply,
   type HarnessRunState,
   type RuntimeSession,
@@ -49,6 +47,7 @@ import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runt
 import { createRunHistoryStore } from '../shell/src/dev-runtime/harness/runs'
 import { summarizeWorkspaceRuns } from '../shell/src/dev-runtime/harness/workspace-summary'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
+import { commandFor } from './fixtures/dev-runtime-commands'
 
 const SHELL_HOST = '127.0.0.1'
 const SHELL_PORT = 4787
@@ -181,26 +180,6 @@ async function boot() {
   }
 
   return { dataDir, host, authority, channel: openChannel() }
-}
-
-function commandFor(
-  operation: DevOperation,
-  scope: Scope,
-  body: Record<string, unknown> = {},
-  overrides: Partial<DevCommand> = {}
-): DevCommand {
-  return {
-    schemaVersion: 1,
-    operation,
-    requestId: randomUUID(),
-    nonce: randomBytes(24).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    scope,
-    capabilities: [...devOperationDefinitions[operation].capabilities].toSorted(),
-    body,
-    ...overrides,
-  } as DevCommand
 }
 
 function registerProject(host: DevRuntimeHost): void {

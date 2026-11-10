@@ -18,10 +18,8 @@ import {
   decodeCbor,
   decodeRuntimeEvent,
   devCommandProofMessage,
-  devOperationDefinitions,
   devStreamAttachProofMessage,
   type DevCommand,
-  type DevOperation,
   type DevReply,
   type DevStreamFrame,
   type DevStreamGrant,
@@ -43,6 +41,7 @@ import {
   MAX_EVENTS_PER_SESSION,
   MAX_TOTAL_EVENTS,
 } from '../shell/src/dev-runtime/harness/events'
+import { commandFor, okValue } from './fixtures/dev-runtime-commands'
 
 const SCOPE_A: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -544,31 +543,6 @@ async function boot(): Promise<Boot> {
       }
     },
   }
-}
-
-function commandFor(
-  operation: DevOperation,
-  scope: Scope,
-  body: Record<string, unknown> = {},
-  overrides: Partial<DevCommand> = {}
-): DevCommand {
-  return {
-    schemaVersion: 1,
-    operation,
-    requestId: randomUUID(),
-    nonce: randomBytes(24).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    scope,
-    capabilities: [...devOperationDefinitions[operation].capabilities].toSorted(),
-    body,
-    ...overrides,
-  } as DevCommand
-}
-
-function okValue(reply: DevReply): Record<string, unknown> {
-  if (!reply.ok) throw new Error(`expected ok reply: ${JSON.stringify(reply.error)}`)
-  return reply.value as Record<string, unknown>
 }
 
 function errorCode(reply: DevReply): string {

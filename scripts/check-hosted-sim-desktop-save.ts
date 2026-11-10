@@ -12,6 +12,12 @@ import {
 import { createSimApi } from '../apps/web/src/server/sim-http'
 import { createSimHost } from '../apps/web/src/server/sim-host'
 import { serveDesktopClient } from '../apps/desktop/shell/src/client-assets'
+import {
+  installDesktopBridgeStub,
+  simTemporaryCredential,
+  simWorkspace,
+  stubWorkspaceApi,
+} from './hosted-sim-desktop-fixture'
 
 const client = fileURLToPath(new URL('../apps/web/dist-desktop/client/', import.meta.url))
 if (!process.env.ADEA_SIM_TEST_EXPORT)
@@ -29,17 +35,8 @@ const simServer = Bun.serve({
   fetch: (request) => simFetch?.(request) ?? new Response(null, { status: 503 }),
 })
 let api: ReturnType<typeof createSimApi> | undefined
-const workspace = {
-  id: '00000000-0000-4000-8000-000000000002',
-  name: 'Local Sim qualification',
-  scene: 'home',
-  accent: null,
-  logo: { kind: 'monogram' },
-  sortOrder: 0,
-  version: 1,
-  updatedAt: '2026-10-17T00:00:00Z',
-}
-const credential = `adea_tmp_${'c'.repeat(43)}`
+const workspace = simWorkspace
+const credential = simTemporaryCredential
 let grants = 0
 const requests: string[] = []
 const server = Bun.serve({
@@ -49,36 +46,12 @@ const server = Bun.serve({
     const path = new URL(request.url).pathname
     requests.push(path)
     expect(request.headers.get('cookie') ?? '').not.toContain('__Host-adea-sim=')
-    if (path === '/api/workspaces/bootstrap')
-      return Response.json({
-        activeWorkspace: workspace,
-        principal: { temporary: true, userId: '00000000-0000-4000-8000-000000000001' },
-        temporaryCredential: credential,
-        workspaces: [workspace],
-      })
-    if (path === '/api/workspaces') return Response.json([workspace])
     if (path === '/api/sim/config') return api!.configuration()
     if (path === '/api/sim/launch') {
       grants++
       return api!.launch(request)
     }
-    if (path === '/api/v1/account/summary') return Response.json({ workspaces: [] })
-    if (path.startsWith('/api/v1/account/agents')) return Response.json({ agents: [] })
-    if (path.startsWith('/api/v1/account/conversations'))
-      return Response.json({ conversations: [] })
-    if (path.endsWith('/events'))
-      return new Response('', { headers: { 'content-type': 'text/event-stream' } })
-    if (path.startsWith('/api/')) {
-      if (path.endsWith('/read-state')) return Response.json({ readState: [] })
-      if (
-        ['/projects', '/agents', '/tasks', '/channels', '/artifacts'].some((suffix) =>
-          path.endsWith(suffix)
-        )
-      )
-        return Response.json([])
-      return Response.json({})
-    }
-    return serveDesktopClient(request, client)
+    return stubWorkspaceApi(path) ?? serveDesktopClient(request, client)
   },
 })
 const origin = `http://localhost:${server.port}`
@@ -154,24 +127,7 @@ await context.route('**/*', (route) =>
     ? route.continue()
     : route.abort()
 )
-await context.addInitScript(() => {
-  const win = window as unknown as { __adeaDesktop: unknown }
-  win.__adeaDesktop = {
-    invoke: async (command: string) => {
-      if (command === 'adea_app_version') return 'local-fixture'
-      if (
-        command === 'desktop_user_session_load' ||
-        command === 'desktop_auth_take_callback' ||
-        command === 'desktop_temporary_workspace_load' ||
-        command === 'desktop_temporary_workspace_save' ||
-        command === 'local_content_authorize_workspace'
-      )
-        return null
-      throw new Error('Local fixture supplies no native authority')
-    },
-    listen: async () => () => {},
-  }
-})
+await installDesktopBridgeStub(context)
 const page = await context.newPage()
 await context.addInitScript(() => {
   // This journey exercises explicitly enabled Sim, independently of fresh defaults.

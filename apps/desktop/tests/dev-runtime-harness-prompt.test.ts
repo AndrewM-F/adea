@@ -18,10 +18,8 @@ import { join } from 'node:path'
 
 import {
   devCommandProofMessage,
-  devOperationDefinitions,
   encodeCbor,
   type DevCommand,
-  type DevOperation,
   type DevReply,
   type DevStreamFrame,
   type DevStreamGrant,
@@ -47,6 +45,7 @@ import type {
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { createMemoryStore } from '../shell/src/memory/store'
 import { projectTranscriptEvents } from '../../../packages/dev-view/src/chat/presentation'
+import { commandFor, okValue } from './fixtures/dev-runtime-commands'
 
 const WORKTREE_ROOT = join(tmpdir(), 'adea-prompt-worktree')
 const SHELL_HOST = '127.0.0.1'
@@ -304,33 +303,8 @@ async function boot(
   }
 }
 
-function commandFor(
-  operation: DevOperation,
-  scope: Scope,
-  body: Record<string, unknown> = {},
-  overrides: Partial<DevCommand> = {}
-): DevCommand {
-  return {
-    schemaVersion: 1,
-    operation,
-    requestId: randomUUID(),
-    nonce: randomBytes(24).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
-    scope,
-    capabilities: [...devOperationDefinitions[operation].capabilities].toSorted(),
-    body,
-    ...overrides,
-  } as DevCommand
-}
-
 function sessionResource(session: { id: string; generation: number }) {
   return { kind: 'runtime_session', id: session.id, generation: session.generation }
-}
-
-function okValue(reply: DevReply): Record<string, unknown> {
-  if (!reply.ok) throw new Error(`expected ok reply: ${JSON.stringify(reply.error)}`)
-  return reply.value as Record<string, unknown>
 }
 
 /** Registers the project, creates a session, installs managed Pi. */
