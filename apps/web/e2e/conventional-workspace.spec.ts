@@ -5494,3 +5494,52 @@ test('the settings chord opens Settings from the keyboard and leaves the page re
   expect(await page.evaluate(() => 1 + 1)).toBe(2)
   expect(errors).toEqual([])
 })
+
+test('workspace search distinguishes encoded punctuation from literal escape-like IDs', async ({
+  page,
+}) => {
+  await mockWorkspace(page)
+  await page.route('**/api/v1/workspaces/**/search*', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      json: {
+        results: [
+          {
+            id: 'report:42',
+            kind: 'artifact',
+            label: 'Collision report one',
+            secondary: 'text/plain',
+            workspaceId: workspace.id,
+          },
+          {
+            id: 'report_3A42',
+            kind: 'artifact',
+            label: 'Collision report two',
+            secondary: 'text/plain',
+            workspaceId: workspace.id,
+          },
+        ],
+      },
+    })
+  )
+  await page.goto('/')
+  await expect(
+    page.locator('#workspace-main').getByRole('heading', { name: 'Product', exact: true })
+  ).toBeVisible({ timeout: 15_000 })
+  await page.keyboard.press('Control+k')
+  const dialog = page.getByRole('dialog', { name: 'Search workspace' })
+  const input = dialog.getByRole('combobox', { name: 'Search workspace' })
+  await input.fill('Collision report')
+  const first = dialog.getByRole('option', { name: 'Collision report one text/plain', exact: true })
+  const second = dialog.getByRole('option', {
+    name: 'Collision report two text/plain',
+    exact: true,
+  })
+  await expect(first).toBeVisible()
+  await expect(second).toBeVisible()
+  await expect(first).toHaveAttribute('aria-selected', 'true')
+  await input.press('ArrowDown')
+  await expect(second).toHaveAttribute('aria-selected', 'true')
+  await expect(first).toHaveAttribute('aria-selected', 'false')
+  expect(await input.getAttribute('aria-activedescendant')).toBe(await second.getAttribute('id'))
+})
