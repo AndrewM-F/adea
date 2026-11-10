@@ -100,6 +100,7 @@ import {
 } from '../native-profile-isolation'
 import { reconcileSupervisionAtBoot } from './boot-supervision'
 import { createAppCoreHost } from '../herdr-core'
+import { shippedCcusageDir } from '../ccusage/install'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
 import { installShellExit } from '../shell-exit'
 import { createDeviceLocalAgent } from '../local-agent'
@@ -654,6 +655,7 @@ function composeHost(scope = identity.currentScope()): {
         credentialStore,
         scope,
         identity,
+        ccusageShippedDir: shippedCcusageDir(import.meta.dir),
         readRemoteChild: createRemoteChildReader({
           cloudOrigin: CLOUD_ORIGIN,
           shellOrigin: SHELL_ORIGIN,

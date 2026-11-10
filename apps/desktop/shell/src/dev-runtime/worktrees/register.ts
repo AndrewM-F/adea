@@ -63,6 +63,11 @@ type WorktreeOperationDto = Readonly<{
 
 type RegistrarInput = {
   authority: ChannelAuthority
+  /** GitButler mode (worktrees OFF): GitButler owns commits and branches in the main checkout, so
+   *  Adea's own commit, checkout (new worktree) and merge-back throw here instead of running. */
+  gitButlerGuard?: (action: 'commit' | 'checkout' | 'merge', repoRoot?: string) => void
+  /** Settings › Source control › "Copy into new worktrees" (`.env`, `.env.local`). */
+  copyEnvFiles?: () => boolean
   dataDir: string
   scope: { accountId: string; workspaceId: string; runtimeNodeId: string }
   runtimeNodeId: string
@@ -283,6 +288,7 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
         .listRepos(input.scope)
         .find((entry) => entry.id === (body.repoId as string))
       if (!repo) throw devError('not_found', 'repository is not registered on this runtime node')
+      input.gitButlerGuard?.('checkout', repo.canonicalRoot)
       const result = await service.createWorktree({
         scope: input.scope,
         repoId: body.repoId as string,
@@ -299,6 +305,7 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
             ? ensureManagedWorktreeBase(input.dataDir, repo.id)
             : worktreeBaseDir(repo.canonicalRoot),
         idempotencyKey: command.idempotencyKey,
+        ...(input.copyEnvFiles?.() ? { copyEnvFiles: true } : {}),
       })
       return worktreeOperation(result, 'ready')
     },
@@ -369,6 +376,7 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
 
     'dev.worktree.mergeCommit': async (command) => {
       const body = devOperationDecoders['dev.worktree.mergeCommit'].request(command.body)
+      input.gitButlerGuard?.('merge')
       const entry = livePlan(mergePlans, body.planId as string)
       // The commit DTO binds to its worktree through the stored plan; its
       // public body intentionally carries only planId and planDigest.

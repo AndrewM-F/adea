@@ -1,0 +1,369 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  ButCliError,
+  compareVersions,
+  createButCli,
+  decodeButBranchList,
+  decodeButCommitResult,
+  decodeButStatus,
+  parseButVersion,
+} from '../shell/src/gitbutler/cli'
+import {
+  classifyChannel,
+  detectGitButler,
+  gitButlerCandidates,
+} from '../shell/src/gitbutler/detect'
+import {
+  assertAllowedUrl,
+  createGitButlerInstaller,
+  decodeInstallerInfo,
+  GitButlerInstallError,
+  installRecordPath,
+  type FetchLike,
+  type RunProcess,
+} from '../shell/src/gitbutler/install'
+import { writeFakeBut } from './gitbutler-fake-but'
+
+const fixtures = join(import.meta.dir, '..', 'shell', 'src', 'gitbutler', 'fixtures')
+const fixture = (name: string) => readFileSync(join(fixtures, `but-0.23.2-${name}`), 'utf8')
+
+const scratch: string[] = []
+const tempDir = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-gitbutler-'))
+  scratch.push(dir)
+  return dir
+}
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const readLog = (log: string) =>
+  readFileSync(log, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as { cwd: string; args: string[] })
+
+describe('GitButler fixtures (but 0.23.2)', () => {
+  test('decode status with two parallel session branches', () => {
+    const status = decodeButStatus(JSON.parse(fixture('status-two-branches.json')))
+    expect(status.stacks.map((s) => s.branches[0]!.name)).toEqual([
+      'feat/session-two',
+      'feat/session-one',
+    ])
+    expect(status.stacks[1]!.branches[0]!.commits[0]!.message).toBe('one')
+    expect(status.uncommittedChanges).toEqual([
+      { cliId: 'symm', filePath: 'new.txt', changeType: 'added' },
+    ])
+  })
+
+  test('decode empty and uncommitted status', () => {
+    expect(decodeButStatus(JSON.parse(fixture('status-empty.json'))).stacks).toEqual([])
+    expect(
+      decodeButStatus(JSON.parse(fixture('status-uncommitted.json'))).uncommittedChanges.map(
+        (c) => c.filePath
+      )
+    ).toEqual(['a.txt', 'new.txt'])
+  })
+
+  test('decode branch list', () => {
+    expect(
+      decodeButBranchList(JSON.parse(fixture('branch-list.json'))).applied.map((h) => h.name)
+    ).toEqual(['feat/session-two', 'feat/session-one'])
+  })
+
+  test('strict decoding rejects drifted shapes with a typed error', () => {
+    const drifted = JSON.parse(fixture('status-two-branches.json')) as {
+      stacks: { branches: unknown }[]
+    }
+    drifted.stacks[0]!.branches = 'nope'
+    expect(() => decodeButStatus(drifted)).toThrow(ButCliError)
+    try {
+      decodeButStatus(drifted)
+    } catch (error) {
+      expect((error as ButCliError).code).toBe('but_bad_json')
+    }
+  })
+
+  test('commit replies with and without the branch name', () => {
+    expect(decodeButCommitResult(JSON.parse(fixture('commit.json')), 'x').branch).toBe(
+      'feat/session-one'
+    )
+    expect(
+      decodeButCommitResult(JSON.parse(fixture('commit-existing-branch.json')), 'adea/x')
+    ).toEqual({
+      commitId: '02ec9e46ae7fa2457ee6745f0275540d154762b9',
+      changeId: 'xmowtkrtonsovmqqoqxqsttksxpvkuxt',
+      branch: 'adea/x',
+    })
+  })
+
+  test('version parsing and comparison', () => {
+    expect(parseButVersion(fixture('version.txt'))).toBe('0.23.2')
+    expect(() => parseButVersion('git version 2.0')).toThrow(ButCliError)
+    expect(compareVersions('0.23.2', '0.23.0')).toBe(1)
+    expect(compareVersions('0.9.0', '0.23.0')).toBe(-1)
+    expect(compareVersions('1.0.0', '1.0.0')).toBe(0)
+  })
+})
+
+describe('createButCli against a fake but', () => {
+  test('argv-only calls with --json first and paths after --', async () => {
+    const dir = tempDir()
+    const { binary, log } = writeFakeBut(dir)
+    const cli = createButCli({ binary })
+    expect(await cli.version()).toBe('0.23.2')
+    const status = await cli.status(dir)
+    expect(status.stacks).toHaveLength(2)
+    const result = await cli.commit(dir, 'adea/fix-login', 'Session: fix login; $(rm -rf /)', [
+      'src/a.ts',
+    ])
+    expect(result.branch).toBe('adea/fix-login')
+    const calls = readLog(log)
+    expect(calls.at(-1)!.args).toEqual([
+      '--json',
+      'commit',
+      '-b',
+      'adea/fix-login',
+      '-m',
+      'Session: fix login; $(rm -rf /)',
+      '--',
+      'src/a.ts',
+    ])
+  })
+
+  test('rejects option-like branches and escaping paths before spawning', async () => {
+    const dir = tempDir()
+    const { binary } = writeFakeBut(dir)
+    const cli = createButCli({ binary })
+    await expect(cli.commit(dir, '--force', 'm', ['a'])).rejects.toMatchObject({
+      code: 'but_invalid_argument',
+    })
+    await expect(cli.commit(dir, 'ok', 'm', ['../etc/passwd'])).rejects.toMatchObject({
+      code: 'but_invalid_argument',
+    })
+    await expect(cli.commit(dir, 'ok', 'm', ['-rf'])).rejects.toMatchObject({
+      code: 'but_invalid_argument',
+    })
+    await expect(cli.commit(dir, 'ok', 'm', [])).rejects.toMatchObject({
+      code: 'but_invalid_argument',
+    })
+  })
+
+  test('not-a-repo stderr maps to but_not_a_repo', async () => {
+    const dir = tempDir()
+    const { binary } = writeFakeBut(dir)
+    process.env.FAKE_BUT_NOT_REPO = '1'
+    try {
+      await expect(createButCli({ binary }).status(dir)).rejects.toMatchObject({
+        code: 'but_not_a_repo',
+      })
+    } finally {
+      delete process.env.FAKE_BUT_NOT_REPO
+    }
+  })
+
+  test('missing binary maps to but_not_found', async () => {
+    await expect(createButCli({ binary: join(tempDir(), 'nope') }).version()).rejects.toMatchObject(
+      {
+        code: 'but_not_found',
+      }
+    )
+  })
+})
+
+describe('detectGitButler', () => {
+  test('finds but on PATH and records the channel', async () => {
+    const dir = tempDir()
+    const { binary } = writeFakeBut(dir)
+    const found = await detectGitButler({ platform: 'darwin', env: { PATH: dir }, home: tempDir() })
+    expect(found).toMatchObject({
+      state: 'installed',
+      path: binary,
+      version: '0.23.2',
+      channel: 'system',
+      supported: true,
+    })
+  })
+
+  test('adea channel comes from the install record', async () => {
+    const dir = tempDir()
+    const { binary } = writeFakeBut(dir)
+    const data = tempDir()
+    writeFileSync(installRecordPath(data), JSON.stringify({ path: binary }))
+    const found = await detectGitButler({
+      platform: 'darwin',
+      env: { PATH: dir },
+      home: tempDir(),
+      installRecordPath: installRecordPath(data),
+    })
+    expect(found).toMatchObject({ state: 'installed', channel: 'adea' })
+  })
+
+  test('missing when nothing is found', async () => {
+    expect(
+      await detectGitButler({
+        platform: 'darwin',
+        env: { PATH: '' },
+        home: tempDir(),
+        exists: () => false,
+      })
+    ).toEqual({ state: 'missing' })
+  })
+
+  test('Windows is unavailable', async () => {
+    expect(await detectGitButler({ platform: 'win32' })).toEqual({
+      state: 'unavailable',
+      reason: 'unsupported_platform',
+    })
+  })
+
+  test('candidates cover PATH, ~/.local/bin, brew, the app and /usr/bin', () => {
+    const list = gitButlerCandidates({ env: { PATH: '/x' }, home: '/h' })
+    expect(list).toEqual([
+      '/x/but',
+      '/h/.local/bin/but',
+      '/opt/homebrew/bin/but',
+      '/usr/local/bin/but',
+      '/home/linuxbrew/.linuxbrew/bin/but',
+      '/Applications/GitButler.app/Contents/MacOS/gitbutler-tauri',
+      '/usr/bin/but',
+    ])
+  })
+
+  test('channel classification', () => {
+    expect(
+      classifyChannel(
+        '/usr/local/bin/but',
+        '/Applications/GitButler.app/Contents/MacOS/gitbutler-tauri',
+        undefined
+      )
+    ).toBe('app')
+    expect(
+      classifyChannel('/opt/homebrew/bin/but', '/opt/homebrew/Caskroom/gitbutler/x/but', undefined)
+    ).toBe('brew')
+    expect(classifyChannel('/usr/bin/but', '/usr/bin/but', undefined)).toBe('system')
+    expect(classifyChannel('/h/.local/bin/but', '/h/.local/bin/but', '/h/.local/bin/but')).toBe(
+      'adea'
+    )
+  })
+})
+
+describe('GitButler installer', () => {
+  const info = {
+    url: 'https://releases.gitbutler.com/installers/latest/macos/aarch64/but-installer',
+    size: 4,
+    os: 'macos',
+    arch: 'aarch64',
+  }
+  const okFetch =
+    (body = new Uint8Array([1, 2, 3, 4])): FetchLike =>
+    async (url) =>
+      url.startsWith('https://app.gitbutler.com/installers/info/macos/aarch64')
+        ? new Response(JSON.stringify(info))
+        : new Response(body)
+
+  test('only GitButler hosts over https are allowed', () => {
+    expect(() => assertAllowedUrl('https://releases.gitbutler.com/x')).not.toThrow()
+    expect(() => assertAllowedUrl('http://releases.gitbutler.com/x')).toThrow(GitButlerInstallError)
+    expect(() => assertAllowedUrl('https://evil.example/x')).toThrow(GitButlerInstallError)
+    expect(() => assertAllowedUrl('https://releases.gitbutler.com.evil.example/x')).toThrow(
+      GitButlerInstallError
+    )
+    expect(() => decodeInstallerInfo({ ...info, url: 'https://github.com/x' })).toThrow(
+      GitButlerInstallError
+    )
+  })
+
+  test('downloads, codesign-verifies and runs non-interactively at the tested version', async () => {
+    const root = tempDir()
+    const calls: {
+      command: string
+      args: readonly string[]
+      env: Record<string, string>
+      timeoutMs: number
+    }[] = []
+    const run: RunProcess = async (command, args, options) => {
+      calls.push({ command, args, env: options.env, timeoutMs: options.timeoutMs })
+      options.onLine?.('Installing GitButler…')
+      return { exitCode: 0, output: '' }
+    }
+    const phases: string[] = []
+    const installer = createGitButlerInstaller({
+      root,
+      fetch: okFetch(),
+      run,
+      platform: 'darwin',
+      arch: 'arm64',
+      locate: async () => '/Users/x/.local/bin/but',
+      env: { PATH: '/usr/bin', HOME: '/Users/x' },
+    })
+    expect(await installer.install({ onProgress: (p) => phases.push(p.phase) })).toBe(
+      '/Users/x/.local/bin/but'
+    )
+    expect(calls[0]!.command).toBe('/usr/bin/codesign')
+    expect(calls[0]!.args).toEqual(['--verify', '--strict', join(root, 'but-installer')])
+    expect(calls[1]!.command).toBe(join(root, 'but-installer'))
+    expect(calls[1]!.args).toEqual([])
+    expect(calls[1]!.env).toEqual({
+      PATH: '/usr/bin',
+      HOME: '/Users/x',
+      GITBUTLER_NONINTERACTIVE: '1',
+      GITBUTLER_VERSION: '0.23.2',
+    })
+    expect(calls[1]!.timeoutMs).toBe(300_000)
+    expect(phases).toContain('installing')
+    expect(phases.at(-1)).toBe('done')
+    expect(JSON.parse(readFileSync(installRecordPath(root), 'utf8')).path).toBe(
+      '/Users/x/.local/bin/but'
+    )
+  })
+
+  test('a failed signature never runs the installer', async () => {
+    const commands: string[] = []
+    const installer = createGitButlerInstaller({
+      root: tempDir(),
+      fetch: okFetch(),
+      run: async (command) => {
+        commands.push(command)
+        return { exitCode: 1, output: 'invalid signature' }
+      },
+      platform: 'darwin',
+      arch: 'arm64',
+      locate: async () => undefined,
+    })
+    await expect(installer.install({})).rejects.toMatchObject({
+      code: 'gitbutler_installer_unverified',
+    })
+    expect(commands).toEqual(['/usr/bin/codesign'])
+  })
+
+  test('size mismatch fails closed', async () => {
+    const installer = createGitButlerInstaller({
+      root: tempDir(),
+      fetch: okFetch(new Uint8Array([1, 2])),
+      run: async () => ({ exitCode: 0, output: '' }),
+      platform: 'darwin',
+      arch: 'arm64',
+      locate: async () => undefined,
+    })
+    await expect(installer.install({})).rejects.toMatchObject({
+      code: 'gitbutler_installer_unverified',
+    })
+  })
+
+  test('non-macOS is unsupported', async () => {
+    const installer = createGitButlerInstaller({
+      root: tempDir(),
+      platform: 'win32',
+      arch: 'x64',
+      locate: async () => undefined,
+    })
+    await expect(installer.install({})).rejects.toMatchObject({
+      code: 'gitbutler_install_unsupported',
+    })
+  })
+})

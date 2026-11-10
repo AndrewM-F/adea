@@ -84,6 +84,12 @@ import { createCleanupWorktreeFacts, type OwnedResourceRef } from './resources/c
 import { createHarnessUsageAdapter, createTypedUnavailableUsageAdapter } from './usage/on-device'
 import { RUN_TERMINAL_STATES } from './harness/status'
 import { createUsageService, type UsageService } from './usage/service'
+import { ccusageStatePath, createCcusageHost } from './usage/ccusage'
+import { registerUsageRuntime } from './usage/register'
+import { createGitButlerHost, readWorktreeCopyEnv, type GitButlerHost } from '../gitbutler/host'
+import { withGitButlerSessions } from '../gitbutler/driver'
+import { registerGitButlerRuntime } from './gitbutler/register'
+import { createCcusageInstaller } from '../ccusage/install'
 import type { Project, RetainedDataRecord } from '../../../../../packages/types/src/dev-runtime'
 import { registerWorktreeRuntime } from './worktrees/register'
 import {
@@ -173,6 +179,11 @@ export type CreateDevRuntimeHostInput = {
   readRemoteChild?: Parameters<typeof registerProjectSessionRuntime>[0]['readRemoteChild']
   /** This machine's running Pi host, whose sessions Dev reads (read-only) for its own workspace. */
   piHost?: () => PiDeviceLocalHost | undefined
+  /** The shipped `resources/ccusage` lockfile folder the Usage app installs ccusage from
+   *  (ccusage/install.ts); defaults to the checkout's. */
+  ccusageShippedDir?: string
+  /** The GitButler host (tests inject one); defaults to the user's own `but`. */
+  gitButlerHost?: GitButlerHost
   /** Required: durable single-use owner-approval authority (M10 #34). */
   approvalVerifier: OwnerApprovalVerifier
   audit?: AuthorityAudit
@@ -395,6 +406,11 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           ...(input.audit ? { audit: input.audit } : {}),
         })
       : undefined)
+  // GitButler (Settings › Source control): the user's own `but`, the consent-gated installer and
+  // the Worktrees switch. With worktrees OFF, sessions share the main checkout on GitButler branches.
+  const gitButler: GitButlerHost =
+    input.gitButlerHost ?? createGitButlerHost({ dataDir: input.dataDir })
+  registerGitButlerRuntime({ authority: input.authority, host: gitButler })
   /** Non-throwing lookup for the resolver seams: an unknown or out-of-scope
    *  worktree is `undefined`; every other failure (corrupt state) surfaces. */
   const lookupWorktree = (worktreeId: string): WorktreeRecord | undefined => {
@@ -623,7 +639,18 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         ...(input.managedPiArchiveResolver
           ? { managedPiArchiveResolver: input.managedPiArchiveResolver }
           : {}),
-        ...(input.acpDriver ? { acpDriver: input.acpDriver } : {}),
+        ...(input.acpDriver
+          ? {
+              acpDriver: withGitButlerSessions(input.acpDriver, {
+                host: gitButler,
+                sessionTitle: (id) => {
+                  const title = (projectSession?.getSession(id) as { title?: unknown } | undefined)
+                    ?.title
+                  return typeof title === 'string' ? title : undefined
+                },
+              }),
+            }
+          : {}),
         resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot,
         checkpointRestoreAdapter: input.checkpointRestoreAdapter,
         checkpointRestoreTimeoutMs: input.checkpointRestoreTimeoutMs,
@@ -695,6 +722,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         vault,
         ...(worktreeService ? { service: worktreeService } : {}),
         ...(gitRemoteEnv ? { resolveFetchEnv: gitRemoteEnv } : {}),
+        gitButlerGuard: gitButler.gitWriteGuard,
+        copyEnvFiles: () => readWorktreeCopyEnv(input.dataDir),
       })
     : undefined
 
@@ -728,6 +757,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     ? registerGitRuntime({
         authority: input.authority,
         scope: input.scope,
+        gitButlerGuard: gitButler.gitWriteGuard,
         ...(gitRemoteEnv ? { resolveRemoteEnv: gitRemoteEnv } : {}),
         resolveWorktree: (worktreeId) => {
           const record = lookupWorktree(worktreeId)
@@ -958,8 +988,21 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     // provable source exists yet: file-stream bytes (the relay keeps sessions
     // in memory only) and provider-billed usage (no reviewed endpoint and no
     // vault credential — the handoff stays open until terms review lands).
+    // The Usage app: ccusage estimates across every agent on the machine, read only after the
+    // user turns Usage on. Its 30-day per-agent rows also appear in Agents & usage.
+    const ccusageHost = createCcusageHost({
+      installer: createCcusageInstaller({
+        shippedDir:
+          input.ccusageShippedDir ?? join(import.meta.dir, '..', '..', 'resources', 'ccusage'),
+        root: join(input.dataDir, 'tools', 'ccusage'),
+        bun: process.execPath,
+      }),
+      statePath: ccusageStatePath(input.dataDir),
+    })
+    registerUsageRuntime({ authority: input.authority, host: ccusageHost })
     const usageAdapters = [
       ...(harness?.history ? [createHarnessUsageAdapter({ runs: harness.history })] : []),
+      ccusageHost.adapter,
       createTypedUnavailableUsageAdapter({
         provider: 'device:file-stream',
         source: 'harness_protocol',

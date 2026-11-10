@@ -73,6 +73,11 @@ export const BASELINED_ORIGINS = [
       'the release store the desktop build downloads the sha256-pinned Herdr Core archive from (build script, never the webview or the running app)',
   },
   {
+    origin: 'https://app.gitbutler.com',
+    reason:
+      "GitButler's installer-info endpoint the shell process reads only after the user consents to installing GitButler (never the webview)",
+  },
+  {
     origin: 'https://adea.dev',
     reason:
       'the release store the desktop build stages the sha256-pinned pi-host bundle from (build script, never the webview)',

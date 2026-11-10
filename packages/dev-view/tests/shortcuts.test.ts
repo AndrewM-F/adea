@@ -40,6 +40,7 @@ describe('shortcut registry', () => {
   test('the Help Center rows read as before: arrow chords collapse to one row', () => {
     expect(shortcutRows(shortcutsForView('dev'), '⌘')).toEqual([
       { id: 'dev.focus-mode', label: 'Toggle focus mode', keys: ['⌘', '⇧', 'F'], conflicts: [] },
+      { id: 'dev.new-worktree', label: 'New worktree', keys: ['⌘', '⇧', 'N'], conflicts: [] },
       {
         id: 'dev.pane-move',
         label: 'Move the focused pane',
@@ -56,6 +57,28 @@ describe('shortcut registry', () => {
       'Move between channels',
     ])
     expect(agent.at(-1)?.keys).toEqual(['Alt', '↑/↓'])
+  })
+
+  test('New worktree is Cmd/Ctrl+Shift+N in the Dev view', () => {
+    const entry = shortcutRegistry.find((candidate) => candidate.id === 'dev.new-worktree')
+    expect(entry).toMatchObject({
+      label: 'New worktree',
+      scope: 'dev',
+      mod: true,
+      shift: true,
+      key: 'n',
+    })
+    expect(entry?.alt).toBeUndefined()
+    expect(matchShortcut({ key: 'N', metaKey: true, shiftKey: true }, 'dev.new-worktree')).toBe(
+      true
+    )
+    expect(matchShortcut({ key: 'n', ctrlKey: true, shiftKey: true }, 'dev.new-worktree')).toBe(
+      true
+    )
+    expect(matchShortcut({ key: 'n', metaKey: true }, 'dev.new-worktree')).toBe(false)
+    expect(matchingShortcut({ key: 'n', metaKey: true, shiftKey: true }, 'dev')?.id).toBe(
+      'dev.new-worktree'
+    )
   })
 
   test('a duplicated chord is reported on both entries', () => {

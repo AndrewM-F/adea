@@ -78,6 +78,18 @@
       "development": "./src/source-control-app/index.ts",
       "import": "./dist/source-control-app/index.js"
     },
+    "./gitbutler": {
+      "types": "./dist/gitbutler/index.d.ts",
+      "solid": "./src/gitbutler/index.ts",
+      "development": "./src/gitbutler/index.ts",
+      "import": "./dist/gitbutler/index.js"
+    },
+    "./usage-app": {
+      "types": "./dist/usage-app/index.d.ts",
+      "solid": "./src/usage-app/index.ts",
+      "development": "./src/usage-app/index.ts",
+      "import": "./dist/usage-app/index.js"
+    },
     "./editor": {
       "types": "./dist/editor/code-editor.d.ts",
       "solid": "./src/editor/code-editor.tsx",

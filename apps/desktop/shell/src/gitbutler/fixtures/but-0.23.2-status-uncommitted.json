@@ -1,0 +1,41 @@
+{
+  "uncommittedChanges": [
+    {
+      "cliId": "nkns",
+      "filePath": "a.txt",
+      "changeType": "modified"
+    },
+    {
+      "cliId": "symm",
+      "filePath": "new.txt",
+      "changeType": "added"
+    }
+  ],
+  "stacks": [],
+  "mergeBase": {
+    "cliId": "",
+    "commitId": "befde61bcad9a8282c1f184c9e108965f7bb2adc",
+    "createdAt": "2026-11-10T08:33:44+00:00",
+    "message": "init\n",
+    "authorName": "T",
+    "authorEmail": "t@e.x",
+    "conflicted": null,
+    "reviewId": null,
+    "changes": null
+  },
+  "upstreamState": {
+    "behind": 0,
+    "latestCommit": {
+      "cliId": "",
+      "commitId": "befde61bcad9a8282c1f184c9e108965f7bb2adc",
+      "createdAt": "2026-11-10T08:33:44+00:00",
+      "message": "init\n",
+      "authorName": "T",
+      "authorEmail": "t@e.x",
+      "conflicted": null,
+      "reviewId": null,
+      "changes": null
+    },
+    "lastFetched": null
+  }
+}

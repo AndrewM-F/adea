@@ -90,6 +90,14 @@ export const shortcutRegistry: readonly ShortcutEntry[] = [
     key: 'f',
   },
   {
+    id: 'dev.new-worktree',
+    label: 'New worktree',
+    scope: 'dev',
+    mod: true,
+    shift: true,
+    key: 'n',
+  },
+  {
     id: 'dev.pane-move-left',
     label: 'Move the focused pane left',
     scope: 'dev',

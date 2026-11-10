@@ -49,6 +49,11 @@ import {
   setDefaultSessionSurface,
 } from '@adea-ai/dev-view/session-surface'
 
+// Lazy: Source control (and the dev-view GitButler client) loads only when its section opens.
+const SourceControlPanel = lazy(() =>
+  import('./source-control-settings').then((module) => ({ default: module.SourceControlPanel }))
+)
+
 // Lazy: the permissions pane (and its dev-view chunk) loads only when the
 // section opens, never with the workspace chrome.
 const PermissionsPane = lazy(() =>
@@ -540,6 +545,15 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             </For>
           </Show>
         </Section>
+      </Show>
+      <Show when={props.section === 'source-control'}>
+        <SourceControlPanel
+          runtime={props.services?.devRuntime}
+          worktrees={preferences().worktrees}
+          worktreeCopyEnv={preferences().worktreeCopyEnv}
+          onWorktreesChange={(worktrees) => save({ ...preferences(), worktrees })}
+          onWorktreeCopyEnvChange={(worktreeCopyEnv) => save({ ...preferences(), worktreeCopyEnv })}
+        />
       </Show>
       <Show when={props.section === 'input-notifications'}>
         <Section title="Composer">

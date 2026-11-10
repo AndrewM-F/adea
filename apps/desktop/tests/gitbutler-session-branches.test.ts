@@ -1,0 +1,212 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { createButCli, decodeButStatus, type ButCli } from '../shell/src/gitbutler/cli'
+import { detectGitButler } from '../shell/src/gitbutler/detect'
+import {
+  createSessionBranchCoordinator,
+  repoRelative,
+  sessionBranchName,
+  sessionBranchRule,
+  toolCallPaths,
+} from '../shell/src/gitbutler/session-branches'
+
+const fixtures = join(import.meta.dir, '..', 'shell', 'src', 'gitbutler', 'fixtures')
+
+const scratch: string[] = []
+const tempDir = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-gitbutler-sessions-'))
+  scratch.push(dir)
+  return dir
+}
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('session branch helpers', () => {
+  test('branch names are slugged, prefixed and unique', () => {
+    expect(sessionBranchName('Fix the login redirect!', 's1', new Set())).toBe(
+      'adea/fix-the-login-redirect'
+    )
+    expect(
+      sessionBranchName('Fix the login redirect!', 's1', new Set(['adea/fix-the-login-redirect']))
+    ).toBe('adea/fix-the-login-redirect-2')
+    expect(sessionBranchName('???', 'AbC123xyz', new Set())).toBe('adea/session-abc123xy')
+    expect(sessionBranchName('Café crème', 's', new Set())).toBe('adea/cafe-creme')
+  })
+
+  test('tool paths come from ACP locations and Claude inputs', () => {
+    expect(
+      toolCallPaths({
+        sessionUpdate: 'tool_call',
+        locations: [{ path: '/r/a.ts' }],
+        rawInput: { file_path: '/r/b.ts' },
+      })
+    ).toEqual(['/r/a.ts', '/r/b.ts'])
+    expect(toolCallPaths({ sessionUpdate: 'agent_message_chunk' })).toEqual([])
+    expect(repoRelative('/r', '/r/src/a.ts')).toBe('src/a.ts')
+    expect(repoRelative('/r', '/elsewhere/a.ts')).toBeUndefined()
+  })
+
+  test('the rule forbids git branch switching and commits', () => {
+    const rule = sessionBranchRule('adea/x')
+    expect(rule).toContain('`adea/x`')
+    expect(rule).toContain('git checkout')
+    expect(rule).toContain('git commit')
+  })
+})
+
+/** A scripted ButCli over the real fixtures, tracking what was committed where. */
+function fakeCli(uncommitted: () => string[]): {
+  cli: ButCli
+  commits: { branch: string; paths: readonly string[] }[]
+} {
+  const commits: { branch: string; paths: readonly string[] }[] = []
+  const base = decodeButStatus(
+    JSON.parse(readFileSync(join(fixtures, 'but-0.23.2-status-empty.json'), 'utf8'))
+  )
+  const cli: ButCli = {
+    binary: 'but',
+    version: async () => '0.23.2',
+    status: async () => ({
+      ...base,
+      uncommittedChanges: uncommitted().map((filePath, i) => ({
+        cliId: `c${i}`,
+        filePath,
+        changeType: 'modified',
+      })),
+    }),
+    branchList: async () => ({ applied: [] }),
+    branchNew: async (_repo, name) => ({ branch: name }),
+    commit: async (_repo, branch, _message, paths) => {
+      commits.push({ branch, paths })
+      return { branch, commitId: 'c0ffee', changeId: null }
+    },
+    openGui: async () => {},
+  }
+  return { cli, commits }
+}
+
+describe('session branch coordinator', () => {
+  test('two parallel sessions commit their own files to their own branches', async () => {
+    let dirty: string[] = []
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    const a = await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Fix login' })
+    const b = await coordinator.begin({ sessionId: 'b', repoRoot: '/repo', title: 'Add docs' })
+    expect(a.branch).toBe('adea/fix-login')
+    expect(b.branch).toBe('adea/add-docs')
+
+    await coordinator.turnStarted('a')
+    await coordinator.turnStarted('b')
+    await coordinator.observe('a', {
+      sessionUpdate: 'tool_call_update',
+      rawInput: { file_path: '/repo/src/login.ts' },
+    })
+    await coordinator.observe('b', {
+      sessionUpdate: 'tool_call',
+      locations: [{ path: '/repo/docs/x.md' }],
+    })
+    dirty = ['src/login.ts', 'docs/x.md', 'unclaimed.txt']
+
+    // b is still mid-turn, so a must not take the unclaimed file.
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'committed',
+      branch: 'adea/fix-login',
+      paths: ['src/login.ts'],
+    })
+    dirty = ['docs/x.md', 'unclaimed.txt']
+    // b is the only one left; it takes its claim and the file its turn created.
+    expect(await coordinator.observe('b', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'committed',
+      branch: 'adea/add-docs',
+      paths: ['docs/x.md', 'unclaimed.txt'],
+    })
+    expect(commits).toEqual([
+      { branch: 'adea/fix-login', paths: ['src/login.ts'] },
+      { branch: 'adea/add-docs', paths: ['docs/x.md', 'unclaimed.txt'] },
+    ])
+  })
+
+  test('files dirty before the turn are not swept in', async () => {
+    let dirty = ['preexisting.txt']
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Solo' })
+    await coordinator.turnStarted('a')
+    dirty = ['preexisting.txt']
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    expect(commits).toEqual([])
+  })
+})
+
+// The acceptance check: with the real GitButler CLI, two sessions in ONE checkout land commits on
+// their own branches. Skipped where `but` isn't installed (CI runners).
+const real = await detectGitButler()
+const git = (cwd: string, ...args: string[]) => {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
+  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout
+}
+describe.skipIf(real.state !== 'installed')('real GitButler', () => {
+  test('two parallel sessions land commits on their own branches in one checkout', async () => {
+    if (real.state !== 'installed') return
+    const root = tempDir()
+    const remote = join(root, 'remote.git')
+    const repo = join(root, 'repo')
+    git(root, 'init', '-q', '--bare', '-b', 'main', remote)
+    git(root, 'init', '-q', '-b', 'main', repo)
+    git(repo, 'config', 'user.name', 'Adea Test')
+    git(repo, 'config', 'user.email', 'test@example.invalid')
+    writeFileSync(join(repo, 'README.md'), 'hi\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-qm', 'init')
+    git(repo, 'remote', 'add', 'origin', remote)
+    git(repo, 'push', '-q', '-u', 'origin', 'main')
+    const setup = spawnSync(real.path, ['config', 'target', 'origin/main'], {
+      cwd: repo,
+      encoding: 'utf8',
+    })
+    expect(setup.status).toBe(0)
+
+    const cli = createButCli({ binary: real.path })
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'one', repoRoot: repo, title: 'Session one' })
+    await coordinator.begin({ sessionId: 'two', repoRoot: repo, title: 'Session two' })
+    await coordinator.turnStarted('one')
+    await coordinator.turnStarted('two')
+    writeFileSync(join(repo, 'one.txt'), 'one\n')
+    writeFileSync(join(repo, 'two.txt'), 'two\n')
+    await coordinator.observe('one', {
+      sessionUpdate: 'tool_call_update',
+      rawInput: { file_path: join(repo, 'one.txt') },
+    })
+    await coordinator.observe('two', {
+      sessionUpdate: 'tool_call_update',
+      rawInput: { file_path: join(repo, 'two.txt') },
+    })
+    const [first, second] = await Promise.all([
+      coordinator.observe('one', { sessionUpdate: 'prompt_response' }),
+      coordinator.observe('two', { sessionUpdate: 'prompt_response' }),
+    ])
+    expect(first).toMatchObject({
+      kind: 'committed',
+      branch: 'adea/session-one',
+      paths: ['one.txt'],
+    })
+    expect(second).toMatchObject({
+      kind: 'committed',
+      branch: 'adea/session-two',
+      paths: ['two.txt'],
+    })
+    expect(git(repo, 'show', '--name-only', '--format=', 'adea/session-one').trim()).toBe('one.txt')
+    expect(git(repo, 'show', '--name-only', '--format=', 'adea/session-two').trim()).toBe('two.txt')
+    // Both sessions stayed in this one checkout: no worktrees were made.
+    expect(git(repo, 'worktree', 'list').trim().split('\n')).toHaveLength(1)
+  }, 60_000)
+})

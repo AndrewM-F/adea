@@ -15,6 +15,7 @@ function recordingActions(): DevShortcutActions & { calls: string[] } {
     calls,
     toggleFocusMode: () => calls.push('focus'),
     moveFocusedPane: ({ step, direction }) => calls.push(`move:${step}:${direction}`),
+    newWorktree: () => calls.push('new-worktree'),
   }
 }
 
@@ -68,6 +69,21 @@ describe('Dev keyboard controller', () => {
     run('ArrowUp')
     run('ArrowDown')
     expect(actions.calls).toEqual(['move:-1:row', 'move:1:row', 'move:-1:column', 'move:1:column'])
+  })
+
+  test('Cmd/Ctrl+Shift+N opens New worktree; plain or unshifted N does not', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions })
+    const chord = keyEvent({ key: 'N', metaKey: true, shiftKey: true })
+    target.dispatchEvent(chord)
+    expect(actions.calls).toEqual(['new-worktree'])
+    expect((chord as KeyboardEvent).defaultPrevented).toBe(true)
+    target.dispatchEvent(keyEvent({ key: 'n', ctrlKey: true, shiftKey: true }))
+    target.dispatchEvent(keyEvent({ key: 'n', metaKey: true }))
+    target.dispatchEvent(keyEvent({ key: 'n' }))
+    expect(actions.calls).toEqual(['new-worktree', 'new-worktree'])
+    controller.dispose()
   })
 
   test('does not treat plain keys or wrong modifiers as shortcuts', () => {

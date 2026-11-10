@@ -1,0 +1,52 @@
+{
+  "blocks": [
+    {
+      "actualEndTime": "2026-11-10T05:59:48.383Z",
+      "burnRate": null,
+      "costUSD": 46.23274,
+      "endTime": "2026-11-10T06:00:00.000Z",
+      "entries": 5748,
+      "id": "2026-11-10T01:00:00.000Z",
+      "isActive": false,
+      "isGap": false,
+      "models": ["claude-opus-5-5"],
+      "projection": null,
+      "startTime": "2026-11-10T01:00:00.000Z",
+      "tokenCounts": {
+        "cacheCreationInputTokens": 1930612,
+        "cacheReadInputTokens": 139444018,
+        "inputTokens": 1072,
+        "outputTokens": 347357
+      },
+      "totalTokens": 141723060
+    },
+    {
+      "actualEndTime": "2026-11-10T07:24:21.734Z",
+      "burnRate": {
+        "costPerHour": 1.802357,
+        "tokensPerMinute": 112951.079598,
+        "tokensPerMinuteForIndicator": 173.317504
+      },
+      "costUSD": 2.532377,
+      "endTime": "2026-11-10T11:00:00.000Z",
+      "entries": 390,
+      "id": "2026-11-10T06:00:00.000Z",
+      "isActive": true,
+      "isGap": false,
+      "models": ["claude-opus-5-5"],
+      "projection": {
+        "remainingMinutes": 215,
+        "totalCost": 8.99124,
+        "totalTokens": 33806504
+      },
+      "startTime": "2026-11-10T06:00:00.000Z",
+      "tokenCounts": {
+        "cacheCreationInputTokens": 43676,
+        "cacheReadInputTokens": 9463734,
+        "inputTokens": 72,
+        "outputTokens": 14538
+      },
+      "totalTokens": 9522022
+    }
+  ]
+}

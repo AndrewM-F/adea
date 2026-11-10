@@ -167,3 +167,30 @@ still use it; older ones are removed.
 
 `scripts/install.test.ts` drives `install.sh`, desktop and CLI, against a local
 release fixture; neither script has run against a real installer in CI.
+
+## Bundled pins
+
+The desktop app bundles two pinned artifacts. Each pin records a version and the checksums of every
+platform's artifact, and the build refuses an artifact that doesn't match.
+
+| Pin            | File                                                | Version source                                                            |
+| -------------- | --------------------------------------------------- | ------------------------------------------------------------------------- |
+| Herdr Core     | `apps/desktop/shell/src/herdr-core/pin.json`        | `https://releases.herdr.dev/core/latest.json`, checked against its sha256 |
+| Device Pi host | `apps/desktop/shell/src/pi-device/pi-host-pin.json` | Control Plane `workspace-v*` tags                                         |
+
+Pins move only through Renovate bump MRs (`renovate.json`, `customManagers`). Renovate edits the
+version, then runs `node apps/desktop/scripts/update-pin.mjs <pin>` as a post-upgrade task to rewrite
+the checksums from the new version's artifacts, so one MR carries both. The `bundled-pins` CI job
+re-downloads every target and fails if a pin's checksums disagree with its version. Herdr Core and the
+Pi host share the `bundled runtimes` group, and a person merges those once the gates pass. To bump one
+by hand, edit the version and run the same command.
+
+ccusage is not bundled. The app ships `apps/desktop/shell/resources/ccusage/{package.json,bun.lock}`
+(the exact version and every platform package's integrity), and the Usage app installs it into the
+data folder with the app's own Bun the first time the user turns Usage on. Renovate bumps those two
+files as an ordinary npm dependency in its own `ccusage` group; the `bundled-pins` job installs them
+frozen and runs the binary.
+
+Managed Pi (`MANAGED_PI_PINNED_VERSION` in `managed-pi-driver.ts` and the archive in
+`apps/desktop/shell/resources/managed-pi`) is still bumped by hand: its archive is a placeholder with no
+release feed yet.

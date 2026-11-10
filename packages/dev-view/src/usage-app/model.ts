@@ -1,0 +1,200 @@
+/*
+ * The Usage app's pure model: labels, number formatting, date ranges and the chart's series. Kept
+ * free of Solid and the runtime so it is tested on its own.
+ */
+import type {
+  UsageAgentRow,
+  UsageReport,
+  UsageReportGranularity,
+  UsageReportRow,
+  UsageTokenCounts,
+} from '@adea-ai/types/dev-runtime'
+
+export type UsagePeriod = 'day' | 'week' | 'month' | 'session' | 'blocks'
+
+export const USAGE_PERIODS: readonly { id: UsagePeriod; label: string }[] = [
+  { id: 'day', label: 'Day' },
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
+  { id: 'session', label: 'Session' },
+  { id: 'blocks', label: '5-hour blocks' },
+]
+
+export const PERIOD_GRANULARITY: Record<UsagePeriod, UsageReportGranularity> = {
+  day: 'daily',
+  week: 'weekly',
+  month: 'monthly',
+  session: 'session',
+  blocks: 'blocks',
+}
+
+export const USAGE_RANGES = [
+  { days: 7, label: 'Last 7 days' },
+  { days: 14, label: 'Last 14 days' },
+  { days: 30, label: 'Last 30 days' },
+  { days: 90, label: 'Last 90 days' },
+] as const
+export type UsageRangeDays = (typeof USAGE_RANGES)[number]['days']
+
+const AGENT_NAMES: Record<string, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  pi: 'Pi',
+  opencode: 'OpenCode',
+  amp: 'Amp',
+  droid: 'Droid',
+  codebuff: 'Codebuff',
+  hermes: 'Hermes',
+  goose: 'Goose',
+  openclaw: 'OpenClaw',
+  kilo: 'Kilo',
+  kimi: 'Kimi',
+  qwen: 'Qwen',
+  copilot: 'Copilot CLI',
+  gemini: 'Gemini CLI',
+  antigravity: 'Antigravity',
+  grok: 'Grok',
+  zcode: 'ZCode',
+}
+
+export function agentName(agent: string): string {
+  return AGENT_NAMES[agent] ?? agent.charAt(0).toUpperCase() + agent.slice(1)
+}
+
+/** A stable chart colour per agent, from the theme's six chart tokens. */
+export function agentColor(agent: string, order: readonly string[]): string {
+  const index = order.indexOf(agent)
+  return `var(--chart-${((index < 0 ? 0 : index) % 6) + 1})`
+}
+
+/** `YYYY-MM-DD` in local time. */
+const pad = (value: number) => String(value).padStart(2, '0')
+
+export function localDay(date: Date): string {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** The inclusive range ending today: 14 days is today and the 13 before it. */
+export function rangeFor(days: number, now: Date): { since: string; until: string } {
+  const start = new Date(now)
+  start.setDate(start.getDate() - (days - 1))
+  return { since: localDay(start), until: localDay(now) }
+}
+
+export function formatTokens(value: string | bigint): string {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return '—'
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
+  if (n >= 1e3) return `${Math.round(n / 1e3)}K`
+  return String(Math.round(n))
+}
+
+export function formatCost(micros: string | bigint): string {
+  const dollars = Number(micros) / 1_000_000
+  if (!Number.isFinite(dollars)) return '—'
+  if (dollars >= 100) return `$${Math.round(dollars).toLocaleString('en-US')}`
+  return `$${dollars.toFixed(2)}`
+}
+
+export function share(part: string, whole: string): number {
+  const total = Number(whole)
+  return total > 0 ? Math.round((Number(part) / total) * 100) : 0
+}
+
+/** Agents ordered by their share of the measure, largest first (the chart and table order). */
+export function agentOrder(report: UsageReport, measure: 'cost' | 'tokens'): string[] {
+  const totals = new Map<string, number>()
+  for (const row of report.rows)
+    for (const agent of row.agents)
+      totals.set(
+        agent.agent,
+        (totals.get(agent.agent) ?? 0) +
+          Number(measure === 'cost' ? agent.costMicros : agent.totalTokens)
+      )
+  return [...totals].toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => id)
+}
+
+/** Per-agent totals across the report, with each agent's models merged. */
+export function agentTotals(report: UsageReport): UsageAgentRow[] {
+  const byAgent = new Map<string, UsageAgentRow[]>()
+  for (const row of report.rows)
+    for (const agent of row.agents)
+      byAgent.set(agent.agent, [...(byAgent.get(agent.agent) ?? []), agent])
+  return [...byAgent].map(([agent, rows]) => {
+    const models = new Map<string, UsageTokenCounts[]>()
+    for (const row of rows)
+      for (const model of row.models)
+        models.set(model.model, [...(models.get(model.model) ?? []), model])
+    return {
+      agent,
+      ...sumCounts(rows),
+      models: [...models]
+        .map(([model, parts]) => ({ model, ...sumCounts(parts) }))
+        .toSorted((a, b) => Number(b.costMicros) - Number(a.costMicros)),
+    }
+  })
+}
+
+const COUNT_KEYS = [
+  'inputTokens',
+  'outputTokens',
+  'cacheCreationTokens',
+  'cacheReadTokens',
+  'totalTokens',
+  'costMicros',
+] as const
+
+function sumCounts(rows: readonly UsageTokenCounts[]): UsageTokenCounts {
+  const totals = Object.fromEntries(COUNT_KEYS.map((key) => [key, 0n])) as Record<
+    (typeof COUNT_KEYS)[number],
+    bigint
+  >
+  for (const row of rows) for (const key of COUNT_KEYS) totals[key] += BigInt(row[key])
+  return Object.fromEntries(
+    COUNT_KEYS.map((key) => [key, totals[key].toString()])
+  ) as UsageTokenCounts
+}
+
+/** The x-axis label for a row: a short day, a week start, or a month. */
+function periodLabel(row: UsageReportRow, granularity: UsageReportGranularity): string {
+  const match = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(row.period)
+  if (!match) return row.period
+  const [, year, month, day] = match
+  const date = new Date(Number(year), Number(month) - 1, Number(day ?? 1))
+  if (granularity === 'monthly')
+    return date.toLocaleDateString(undefined, { month: 'short', year: '2-digit' })
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+/** Stacked series for the chart: one per agent, aligned to the rows. Dollars or millions of tokens. */
+export function chartSeries(
+  report: UsageReport,
+  measure: 'cost' | 'tokens'
+): { labels: string[]; series: { label: string; data: number[]; color: string }[] } {
+  const order = agentOrder(report, measure)
+  const labels = report.rows.map((row) => periodLabel(row, report.granularity))
+  const series = order.map((agent) => ({
+    label: agentName(agent),
+    color: agentColor(agent, order),
+    data: report.rows.map((row) => {
+      const found = row.agents.find((candidate) => candidate.agent === agent)
+      if (!found) return 0
+      return measure === 'cost'
+        ? Number(found.costMicros) / 1_000_000
+        : Number(found.totalTokens) / 1_000_000
+    }),
+  }))
+  return { labels, series }
+}
+
+/** How much of the token total is cache reads (the usual reason totals look huge). */
+export function cacheReadShare(totals: UsageTokenCounts): number {
+  return share(totals.cacheReadTokens, totals.totalTokens)
+}
+
+/** The newest row's totals, when the newest row is today (the "Today" tile). */
+export function todayTotals(report: UsageReport, today: string): UsageTokenCounts | undefined {
+  const last = report.rows.at(-1)
+  return last && last.period === today ? last : undefined
+}

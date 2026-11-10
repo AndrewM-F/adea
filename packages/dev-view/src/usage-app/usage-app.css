@@ -1,0 +1,263 @@
+/* The Usage app. Layout only; colour, type and controls come from the ui library. */
+.dev-usage {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  gap: 20px;
+  overflow: auto;
+  padding: 32px;
+  color: var(--foreground);
+  background: var(--background);
+}
+.dev-usage--center {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
+.dev-usage__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.dev-usage__title {
+  margin: 0;
+  font-size: var(--text-3xl);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+.dev-usage__subtitle {
+  margin: 4px 0 0;
+  color: var(--muted-foreground);
+}
+.dev-usage__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.dev-usage__kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+.dev-usage__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  align-items: stretch;
+  gap: 16px;
+}
+@media (max-width: 960px) {
+  .dev-usage__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.dev-usage__card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
+.dev-usage__card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.dev-usage__card-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.dev-usage__sources {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+.dev-usage__sources li {
+  display: flex;
+  justify-content: space-between;
+}
+.dev-usage__table-scroll {
+  overflow-x: auto;
+}
+.dev-usage__agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.dev-usage__dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+}
+.dev-usage__share {
+  display: inline-block;
+  width: 72px;
+  height: 6px;
+  margin-right: 8px;
+  vertical-align: middle;
+}
+.dev-usage__track {
+  fill: var(--surface-active);
+}
+.dev-usage__muted {
+  color: var(--muted-foreground);
+}
+.dev-usage__small {
+  font-size: var(--text-xs);
+}
+.dev-usage__strong {
+  font-weight: 500;
+}
+.dev-usage__big {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dev-usage__meter {
+  display: block;
+  width: 100%;
+  height: 8px;
+}
+.dev-usage__credit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.dev-usage__mark {
+  flex: none;
+  border-radius: 7px;
+}
+.dev-usage__mark--sm {
+  border-radius: 5px;
+}
+.dev-usage__credit-text {
+  min-width: 0;
+  flex: 1;
+}
+.dev-usage__credit-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.dev-usage a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dev-usage__version {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.dev-usage__consent {
+  display: flex;
+  width: min(520px, 100%);
+  flex-direction: column;
+  gap: 14px;
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  box-shadow: var(--shadow-md);
+}
+.dev-usage__consent p {
+  margin: 0;
+}
+.dev-usage__consent-head,
+.dev-usage__consent-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dev-usage__consent-icon {
+  display: flex;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+}
+.dev-usage__folders {
+  margin: 0;
+  padding: 10px 12px 10px 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.dev-usage__spacer {
+  flex: 1;
+}
+.dev-usage__settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.dev-usage__setting-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dev-usage__figure {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+}
+.dev-usage__bars {
+  width: 100%;
+  flex: 1;
+  min-height: 220px;
+}
+.dev-usage__grid {
+  stroke: var(--border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.dev-usage__tick {
+  fill: var(--muted-foreground);
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+.dev-usage__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.dev-usage__legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}

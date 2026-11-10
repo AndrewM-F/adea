@@ -38,6 +38,10 @@ export type NavLeafTreeProps = {
   portalMount?: HTMLElement
   /** False inside a modal sheet; see `WorkspaceNavProps.tooltips`. */
   tooltips?: boolean
+  /** Replaces a leaf row's leading icon when it returns an element; see `WorkspaceNavProps`. */
+  leafLeading?: (leaf: NavLeaf, project: NavProject) => JSX.Element | undefined
+  /** Extra host actions on a project row, before the create button; see `WorkspaceNavProps`. */
+  projectActions?: (project: NavProject) => JSX.Element
 }
 
 const projectKey = (id: string) => `project:${id}`
@@ -194,7 +198,8 @@ export function NavLeafTree(props: NavLeafTreeProps) {
         onPointerEnter={() => props.onLeafIntent?.(leaf)}
         onFocusIn={() => props.onLeafIntent?.(leaf)}
         leading={
-          isCheckoutRow() ? <House aria-hidden="true" /> : <LeafStatusIcon status={leaf.status} />
+          props.leafLeading?.(leaf, project) ??
+          (isCheckoutRow() ? <House aria-hidden="true" /> : <LeafStatusIcon status={leaf.status} />)
         }
         trailing={
           <>
@@ -221,7 +226,23 @@ export function NavLeafTree(props: NavLeafTreeProps) {
           </>
         }
       >
-        <Text variant={label().mono ? 'code' : 'label'}>{label().text}</Text>
+        <Show
+          when={leaf.secondaryLine}
+          fallback={<Text variant={label().mono ? 'code' : 'label'}>{label().text}</Text>}
+        >
+          {(line) => (
+            <span class="flex min-w-0 flex-col" data-slot="workspace-nav-leaf-lines">
+              <span class="truncate">
+                <Text variant={label().mono ? 'code' : 'label'}>{label().text}</Text>
+              </span>
+              <span class="truncate" data-slot="workspace-nav-leaf-secondary">
+                <Text variant="code" tone="muted">
+                  {line()}
+                </Text>
+              </span>
+            </span>
+          )}
+        </Show>
         <Show when={showProject}>
           <Text variant="caption" tone="muted" class="ms-1.5">
             {props.adapter.projectLabel(project).text}
@@ -286,6 +307,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                         </span>
                       </Show>
                       <span class="workspace-nav-row-actions">
+                        <Show when={!group.project.machine && props.projectActions}>
+                          {(actions) => actions()(group.project)}
+                        </Show>
                         <Show when={props.onCreateLeaf && !group.project.machine}>
                           <ActionButton
                             variant="ghost"
@@ -332,7 +356,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                   <Show when={checkout() && others().length > 0}>
                     <div aria-hidden="true" class="workspace-nav-divider">
                       <span class="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
-                        Worktrees
+                        {group.project.leafDividerLabel ?? 'Worktrees'}
                       </span>
                       <span class="h-px flex-1 bg-sidebar-border" />
                     </div>

@@ -1,0 +1,134 @@
+// GitButler integration wire DTOs (`dev.gitbutler.*`). Adea never bundles GitButler's `but` CLI
+// (FSL-1.1-MIT): it uses the user's own install, or runs GitButler's official installer after the
+// user consents. With GitButler installed, worktrees default OFF and every session works in the main
+// checkout on its own GitButler branch; on Windows worktrees stay on and GitButler is unavailable.
+import {
+  exactKeys,
+  fail,
+  integerValue,
+  literal,
+  record,
+  stringValue,
+} from './dev-runtime-validation-internal'
+
+export const gitButlerChannels = ['adea', 'app', 'brew', 'system'] as const
+export type GitButlerChannel = (typeof gitButlerChannels)[number]
+
+export type GitButlerInstallation =
+  | Readonly<{
+      state: 'installed'
+      version: string
+      path: string
+      channel: GitButlerChannel
+      /** At least the minimum version Adea supports. */
+      supported: boolean
+    }>
+  | Readonly<{ state: 'missing' }>
+  | Readonly<{ state: 'unavailable'; reason: 'unsupported_platform' }>
+
+export const gitButlerInstallPhases = [
+  'resolving',
+  'downloading',
+  'verifying',
+  'installing',
+  'done',
+] as const
+export type GitButlerInstallPhase = (typeof gitButlerInstallPhases)[number]
+
+export type GitButlerInstallProgress =
+  | Readonly<{ state: 'idle' }>
+  | Readonly<{ state: 'installing'; phase: GitButlerInstallPhase; percent: number; line?: string }>
+  | Readonly<{ state: 'failed'; message: string }>
+
+export type GitButlerConsent = 'pending' | 'skipped' | 'accepted'
+
+export type GitButlerSessionBranch = Readonly<{ sessionId: string; branch: string }>
+
+export type GitButlerState = Readonly<{
+  gitbutler: GitButlerInstallation
+  /** The version Adea asks GitButler's installer for. */
+  testedVersion: string
+  /** Approximate download, for the consent caption. */
+  downloadMb: number
+  install: GitButlerInstallProgress
+  /**
+   * Effective Worktrees switch. The choice is the `worktrees` desktop preference ('auto' | 'on' |
+   * 'off'); 'auto' is OFF when GitButler is installed and ON otherwise. Windows is always ON.
+   */
+  worktrees: boolean
+  /** Windows: worktrees cannot be turned off. */
+  worktreesLocked: boolean
+  consent: GitButlerConsent
+  /** The GitButler branch Adea created for each live session (worktrees OFF). */
+  sessionBranches: readonly GitButlerSessionBranch[]
+}>
+
+const BRANCH = /^[A-Za-z0-9._/-]{1,200}$/
+
+function decodeInstallation(value: unknown, path: string): void {
+  const item = record(value, path)
+  literal(item.state, ['installed', 'missing', 'unavailable'], `${path}.state`)
+  if (item.state === 'installed') {
+    exactKeys(item, ['state', 'version', 'path', 'channel', 'supported'], [], path)
+    stringValue(item.version, `${path}.version`, 1, 64)
+    stringValue(item.path, `${path}.path`, 1, 4096)
+    literal(item.channel, gitButlerChannels, `${path}.channel`)
+    literal(item.supported, [true, false], `${path}.supported`)
+  } else if (item.state === 'missing') exactKeys(item, ['state'], [], path)
+  else {
+    exactKeys(item, ['state', 'reason'], [], path)
+    literal(item.reason, ['unsupported_platform'], `${path}.reason`)
+  }
+}
+
+function decodeInstall(value: unknown, path: string): void {
+  const item = record(value, path)
+  literal(item.state, ['idle', 'installing', 'failed'], `${path}.state`)
+  if (item.state === 'idle') exactKeys(item, ['state'], [], path)
+  else if (item.state === 'installing') {
+    exactKeys(item, ['state', 'phase', 'percent'], ['line'], path)
+    literal(item.phase, gitButlerInstallPhases, `${path}.phase`)
+    integerValue(item.percent, `${path}.percent`, 0, 100)
+    if (item.line !== undefined) stringValue(item.line, `${path}.line`, 0, 512)
+  } else {
+    exactKeys(item, ['state', 'message'], [], path)
+    stringValue(item.message, `${path}.message`, 1, 2048)
+  }
+}
+
+export function decodeGitButlerState(value: unknown, path = 'reply.value'): GitButlerState {
+  const item = record(value, path)
+  exactKeys(
+    item,
+    [
+      'gitbutler',
+      'testedVersion',
+      'downloadMb',
+      'install',
+      'worktrees',
+      'worktreesLocked',
+      'consent',
+      'sessionBranches',
+    ],
+    [],
+    path
+  )
+  decodeInstallation(item.gitbutler, `${path}.gitbutler`)
+  stringValue(item.testedVersion, `${path}.testedVersion`, 1, 64)
+  integerValue(item.downloadMb, `${path}.downloadMb`, 0, 10_000)
+  decodeInstall(item.install, `${path}.install`)
+  literal(item.worktrees, [true, false], `${path}.worktrees`)
+  literal(item.worktreesLocked, [true, false], `${path}.worktreesLocked`)
+  literal(item.consent, ['pending', 'skipped', 'accepted'], `${path}.consent`)
+  if (!Array.isArray(item.sessionBranches) || item.sessionBranches.length > 1024)
+    fail(`${path}.sessionBranches`, 'expected an array of at most 1024 items')
+  item.sessionBranches.forEach((entry, index) => {
+    const at = `${path}.sessionBranches[${index}]`
+    const branch = record(entry, at)
+    exactKeys(branch, ['sessionId', 'branch'], [], at)
+    stringValue(branch.sessionId, `${at}.sessionId`, 1, 256)
+    if (typeof branch.branch !== 'string' || !BRANCH.test(branch.branch))
+      fail(`${at}.branch`, 'expected a branch name')
+  })
+  return value as GitButlerState
+}

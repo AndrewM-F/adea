@@ -1,0 +1,8 @@
+{
+  "name": "adea-ccusage",
+  "private": true,
+  "description": "The ccusage version the Usage app installs into Adea's data folder on first enable. Renovate bumps it; bun.lock pins every platform package's integrity.",
+  "dependencies": {
+    "ccusage": "20.0.48"
+  }
+}

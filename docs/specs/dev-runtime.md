@@ -7929,6 +7929,39 @@ unavailable runtime keeps the action inert while its tooltip explains how to
 enable it. Stop and cancel actions use shared destructive and outline button
 variants rather than private control colors, padding, or shape overrides.
 
+### Usage app: estimates across every agent (ccusage)
+
+`dev.usage.status`, `dev.usage.setEnabled` and `dev.usage.report` serve the Usage app, which shows
+tokens and estimated cost from every coding agent on the machine (Claude Code, Codex, Pi, OpenCode
+and the other harnesses ccusage reads). Every figure is a `local_transcript_estimate`: it is read
+from the agents' own transcripts, never billing truth, and the report says so (`basis`).
+
+- **Opt-in.** Nothing reads a transcript until the user turns Usage on. `setEnabled { enabled: true }`
+  first installs the pinned ccusage; a failed install (offline, checksum mismatch) leaves Usage off
+  and returns a typed error the app shows with Retry. The choice persists at
+  `<data>/usage/ccusage.json`. Turning Usage off clears every cached result and deletes the install.
+- **Pinned install, not bundled.** The app ships `apps/desktop/shell/resources/ccusage/package.json`
+  (the exact ccusage version) and `bun.lock` (the sha512 integrity of `ccusage` and all six
+  `@ccusage/ccusage-<os>-<cpu>` platform packages). Enabling copies both into
+  `<data>/tools/ccusage/` and runs the shell's own Bun: `install --frozen-lockfile --production
+  --ignore-scripts`, with a private package cache, a local bunfig (hoisted linker) and a private
+  `HOME`/`XDG_CONFIG_HOME`, so neither a shared cache nor the user's global Bun config can change
+  what is installed. A tampered lockfile or package fails closed. The native binary's sha256 is
+  recorded at install and checked before every run; a changed binary is refused
+  (`digest_mismatch`). When an app update ships a different lockfile, the next run reinstalls.
+- **Runs.** Argv only, never a shell: one `daily --json --by-agent --sections
+  daily,weekly,monthly,session --timezone <zone> [--offline] [--since] [--until]` run loads every
+  unified section at once; `blocks --json` serves Claude's 5-hour windows. `--offline` is passed
+  unless the user opted into online price refresh. A run is bounded (180 s, 32 MiB of stdout);
+  results are cached per range for 5 minutes, concurrent requests share one run, and Refresh
+  rescans. A full scan of a busy machine takes tens of seconds, so the app shows a scanning state.
+- **Parsing.** Strict against the pinned version's unified shape; a drifted field or the legacy
+  `{type,data}` shape is `invalid_state`, never a partial report. Rows are capped at 400 (oldest
+  dropped, counted in `omittedRows`). Token counts and micro-dollar costs travel as decimal strings.
+- **Agents & usage.** While Usage is on, the `dev.resources.usage` listing also carries one
+  `ccusage:<agent>` row per agent for the last 30 days (`estimated`, tokens, `costMicros`); while it
+  is off the adapter reports nothing and reads nothing. A failed run is a typed failure row, never 0.
+
 ## Appearance and App Library
 
 The settings dialog can mount without application providers. Its Appearance
@@ -10152,3 +10185,50 @@ scope fields, including guest scopes. Offline Home explicitly selects the shell'
 device-local guest identity without consulting cloud credentials, and uses the
 returned workspace ID for content authorization and Home. A paired cloud identity
 is not presented as local Home. Superseded opens cannot commit Home UI state.
+
+### GitButler: one checkout, a branch per session
+
+`dev.gitbutler.status`, `dev.gitbutler.install`, `dev.gitbutler.cancelInstall`,
+`dev.gitbutler.setPreferences` and `dev.gitbutler.openApp` serve Settings › Source control, the
+consent card shown when the first git repository is added, and the Dev sidebar. Every reply is a
+`GitButlerState` (`packages/types/src/dev-runtime-gitbutler.ts`).
+
+- **The user's own GitButler, never bundled.** GitButler's `but` CLI is FSL-1.1-MIT licensed, so
+  Adea never ships it. `apps/desktop/shell/src/gitbutler/detect.ts` looks on `PATH`, then
+  `~/.local/bin/but`, the Homebrew prefixes, `/Applications/GitButler.app/Contents/MacOS/gitbutler-tauri`
+  and `/usr/bin/but`, runs `but --version`, and records the channel: `adea` (installed by Adea,
+  per `<data>/tools/gitbutler/adea-install.json`), `app`, `brew` or `system`. Versions below
+  `compat.json`'s minimum report `supported: false` and are not driven.
+- **Consent-gated install.** `dev.gitbutler.install` only runs after the user clicks Install. It
+  reads `https://app.gitbutler.com/installers/info/<os>/<arch>`, accepts installer URLs only on
+  `app.gitbutler.com` and `releases.gitbutler.com` over https (no redirects), checks the byte size
+  against the reply, verifies the download with `codesign --verify --strict`, and runs GitButler's
+  official `but-installer` with no TTY, `GITBUTLER_NONINTERACTIVE=1` and
+  `GITBUTLER_VERSION=<tested>` under a 5-minute timeout. Progress is polled through `status`;
+  `cancelInstall` aborts it. Adea never installs through Homebrew, never runs a global
+  `but agent setup`, and never edits dotfiles. macOS only: elsewhere Install is refused and the user
+  installs from gitbutler.com. Consent (`pending`/`skipped`/`accepted`) persists in
+  `<data>/gitbutler/state.json`.
+- **The Worktrees switch.** The `worktrees` desktop preference (`auto`/`on`/`off`, Settings ›
+  Source control) is read from `desktop-state/preferences.json`. `auto` is OFF when GitButler is
+  installed and ON otherwise. Windows always reports worktrees ON (`worktreesLocked`) and GitButler
+  `unavailable`. `worktreeCopyEnv` (default on) copies `.env` and `.env.local` into new worktrees in
+  addition to `.worktreeinclude`, approving those two secret-like files by the setting itself.
+- **GitButler mode** (worktrees OFF, a supported GitButler installed). Sessions run in the main
+  checkout. On a session's first prompt the host creates a GitButler branch (`but branch new`,
+  `adea/<slug of the session title or first prompt>`) and prefixes the prompt once with a rule:
+  stay on that branch; never run `git commit`, `checkout`, `switch`, `merge`, `rebase`, `stash` or
+  `worktree`. GitButler 0.23.2 no longer ships the `but claude pre-tool`/`post-tool`/`stop` hooks,
+  so Adea does their job from the structured updates it already reads for every harness (Claude's
+  stream driver and ACP drivers alike): tool-call file locations are claimed by the session that
+  made them, and on `prompt_response` the session's claimed files that are still uncommitted are
+  committed to its branch with `but commit -b <branch> -m … -- <paths>`. Files a turn changed
+  without a tool location are assigned only when no other session in that checkout was mid-turn
+  and no other session claimed them. `but` mutations are serialized per checkout. In this mode
+  `dev.git.commit`, `dev.worktree.create` and `dev.worktree.mergeCommit` refuse `invalid_state`:
+  GitButler owns commits and branches there.
+- **Strict CLI contract.** `cli.ts` spawns `but` argv-only (no shell) with `--json` first and paths
+  after `--`, validates branch names and repo-relative paths before spawning, and decodes replies
+  strictly against the 0.23.2 shapes in `apps/desktop/shell/src/gitbutler/fixtures`. A drifted
+  shape is `but_bad_json`; other failures are `but_not_found`, `but_failed`, `but_timeout`,
+  `but_not_a_repo` and `but_invalid_argument`.

@@ -244,6 +244,8 @@ describe('desktop workspace preferences boundary', () => {
       notificationSound: true,
       privateNotificationPreviews: true,
       windowSurface: 'frosted',
+      worktrees: 'auto',
+      worktreeCopyEnv: true,
       version: 1,
     })
   })

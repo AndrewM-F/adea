@@ -1,0 +1,100 @@
+/* The GitButler consent card. Layout and the teal accent only; type, colour roles and controls
+   come from the ui library. The accent is the theme's info role (teal), so it follows light and
+   dark themes. */
+.dev-gitbutler-consent {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+.dev-gitbutler-consent__hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+/* The soft teal glow behind the icon. */
+.dev-gitbutler-consent__hero::before {
+  position: absolute;
+  inset: -8px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, var(--info) 0%, transparent 70%);
+  content: '';
+  opacity: 0.28;
+}
+.dev-gitbutler-consent__mark {
+  position: relative;
+}
+.dev-gitbutler-consent__title {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+}
+.dev-gitbutler-consent__accent {
+  color: var(--info);
+}
+.dev-gitbutler-consent__subtitle {
+  margin: 0;
+  max-width: 340px;
+  font-size: var(--text-sm);
+  color: var(--muted-foreground);
+}
+.dev-gitbutler-consent__body {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 12px;
+  text-align: start;
+}
+.dev-gitbutler-consent__points {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 18px;
+  font-size: var(--text-sm);
+}
+.dev-gitbutler-consent__note {
+  margin: 8px 0 0;
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+.dev-gitbutler-consent__credits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: var(--text-xs);
+}
+.dev-gitbutler-consent__actions {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+}
+.dev-gitbutler-consent__caption {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+.dev-gitbutler-consent__progress {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 6px;
+}
+.dev-gitbutler-consent__line {
+  overflow: hidden;
+  font-family: var(--font-code, ui-monospace, monospace);
+  font-size: var(--text-2xs);
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

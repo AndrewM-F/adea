@@ -130,6 +130,14 @@ export type WorkspacePreferences = Readonly<{
    * value applies on relaunch — Electrobun sets transparency at creation.
    */
   windowSurface: 'theme' | 'frosted' | 'opaque'
+  /**
+   * Settings › Source control › Worktrees. 'auto' follows GitButler: OFF when it is installed (all
+   * work stays in the main checkout, on GitButler branches), ON otherwise. The desktop shell reads
+   * it; Windows always keeps worktrees on.
+   */
+  worktrees: 'auto' | 'on' | 'off'
+  /** Copy `.env`, `.env.local` and what `.worktreeinclude` lists into each new worktree. */
+  worktreeCopyEnv: boolean
   version: 1
 }>
 
@@ -167,6 +175,8 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   ...defaultNotificationPreferences,
   privateNotificationPreviews: false,
   windowSurface: 'theme',
+  worktrees: 'auto',
+  worktreeCopyEnv: true,
   version: 1,
 })
 

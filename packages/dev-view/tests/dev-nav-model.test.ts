@@ -5,7 +5,9 @@ import {
   buildDevNavSource,
   devBindingsFromProjection,
   fixtureRuns,
+  isSessionLeafId,
   leafIdForSession,
+  sessionLeafId,
   sessionForLeaf,
   visibleDiffWorktreeIds,
   type DevNavBinding,
@@ -475,5 +477,95 @@ describe('Dev NavTree builder: machine locations', () => {
     const source = buildDevNavSource(input({ bindings: [binding('p-a')] }))
     expect(activeProjects(source).some((project) => project.machine)).toBe(false)
     expect(source.locationTargets.size).toBe(0)
+  })
+})
+
+describe('Dev NavTree builder: Worktrees switch (GitButler)', () => {
+  const sessions: DevNavBinding['sessions'] = [
+    { id: 's-1', title: 'Fix login', worktreeId: 'wt-main', state: 'active' },
+    { id: 's-2', title: 'Add billing', worktreeId: 'wt-main', state: 'ready' },
+    { id: 's-gone', title: 'Old', worktreeId: 'wt-main', state: 'archived' },
+  ]
+  const records = [
+    worktree('wt-main', 'p', 'primary', { headRef: 'refs/heads/gitbutler/workspace' }),
+    worktree('wt-feature', 'p', 'managed', { branchRef: 'feature/a' }),
+  ]
+  const base = () =>
+    input({
+      bindings: [binding('p', sessions)],
+      worktrees: records,
+      runs: [{ runtimeSessionId: 's-1', state: 'awaiting_input' }],
+      diffs: new Map([['wt-feature', { added: 3, removed: 1 }]]),
+    })
+  const branches = [
+    { sessionId: 's-1', branch: 'adea/fix-login' },
+    { sessionId: 's-2', branch: 'refs/heads/adea/add-billing' },
+  ]
+
+  test('worktrees ON lists exactly what it listed before the switch existed', () => {
+    const today = buildDevNavSource(base())
+    const on = buildDevNavSource({
+      ...base(),
+      sourceControl: { worktrees: true, sessionBranches: branches },
+    })
+    expect(on.tree).toEqual(today.tree)
+    expect([...on.targets.entries()]).toEqual([...today.targets.entries()])
+    expect(activeProjects(on)[0]!.leafDividerLabel).toBeUndefined()
+    expect(activeProjects(on)[0]!.leaves.map((leaf) => leaf.id)).toEqual(['wt-main', 'wt-feature'])
+  })
+
+  test('worktrees OFF lists the main checkout, then one row per live session with its branch', () => {
+    const source = buildDevNavSource({
+      ...base(),
+      sourceControl: { worktrees: false, sessionBranches: branches },
+    })
+    const project = activeProjects(source)[0]!
+    expect(project.leafDividerLabel).toBe('Sessions')
+    expect(
+      project.leaves.map((leaf) => [
+        leaf.id,
+        leaf.kind,
+        leaf.title,
+        leaf.secondaryLine,
+        leaf.status,
+      ])
+    ).toEqual([
+      ['wt-main', 'checkout', 'main', undefined, 'idle'],
+      // Most recent session first; the archived one is not listed.
+      [sessionLeafId('s-2'), 'worktree', 'Add billing', 'adea/add-billing', 'idle'],
+      [sessionLeafId('s-1'), 'worktree', 'Fix login', 'adea/fix-login', 'needs_you'],
+    ])
+    // No worktree rows and no branch label on the checkout row.
+    expect(project.leaves.some((leaf) => leaf.id === 'wt-feature')).toBe(false)
+    expect(project.leaves[0]!.branchRef).toBeUndefined()
+    expect(isSessionLeafId(project.leaves[1]!.id)).toBe(true)
+    expect(isSessionLeafId('wt-main')).toBe(false)
+  })
+
+  test('worktrees OFF: a session selects its own row, and the main row opens the latest session', () => {
+    const source = buildDevNavSource({
+      ...base(),
+      sourceControl: { worktrees: false, sessionBranches: [] },
+    })
+    expect(leafIdForSession(source, 's-1')).toBe(sessionLeafId('s-1'))
+    expect(source.targets.get(sessionLeafId('s-1'))?.worktree?.id).toBe('wt-main')
+    const main = source.targets.get('wt-main')!
+    expect(main.worktree?.kind).toBe('primary')
+    expect(sessionForLeaf(main)).toBe('s-2')
+    // Session rows have no worktree diff to read.
+    expect(visibleDiffWorktreeIds(source, new Set())).toEqual([])
+    // A missing branch leaves no second line.
+    expect(activeProjects(source)[0]!.leaves[1]!.secondaryLine).toBeUndefined()
+  })
+
+  test('worktrees OFF keeps a remote-only project on its worktrees', () => {
+    const remote: DevNavBinding = { ...binding('p', sessions), source: 'remote_only' }
+    const today = buildDevNavSource({ ...base(), bindings: [remote] })
+    const off = buildDevNavSource({
+      ...base(),
+      bindings: [remote],
+      sourceControl: { worktrees: false, sessionBranches: branches },
+    })
+    expect(off.tree).toEqual(today.tree)
   })
 })

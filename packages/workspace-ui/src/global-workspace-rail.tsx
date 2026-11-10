@@ -1,7 +1,17 @@
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/side-rail'
-import { Bot, Code2, Home, LayoutGrid, GitBranch, Map, Plug, SquareKanban } from 'lucide-solid'
+import {
+  Bot,
+  ChartColumn,
+  Code2,
+  Home,
+  LayoutGrid,
+  GitBranch,
+  Map,
+  Plug,
+  SquareKanban,
+} from 'lucide-solid'
 import { createSignal, For, type JSX } from 'solid-js'
 
 import type { WorkspaceView } from './workspace-view-toggle'
@@ -13,6 +23,7 @@ const VIEW_ICONS: Record<string, typeof Home> = {
   dev: Code2,
   kanban: SquareKanban,
   'source-control': GitBranch,
+  usage: ChartColumn,
 }
 
 const VIEW_LABELS: Record<string, string> = {
@@ -21,6 +32,7 @@ const VIEW_LABELS: Record<string, string> = {
   dev: 'Dev view',
   kanban: 'Kanban',
   'source-control': 'Source control',
+  usage: 'Usage',
 }
 
 /**

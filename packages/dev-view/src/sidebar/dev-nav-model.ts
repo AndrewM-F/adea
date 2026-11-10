@@ -21,6 +21,10 @@
  * - Leaf status is observed on the harness runs of the leaf's sessions
  *   (`leafActivity`); an idle leaf linked to a cloud task in review is
  *   `in_review`. Diff counts come from `dev.worktree.diffSummary`.
+ * - With the Worktrees switch OFF (GitButler mode, `sourceControl.worktrees: false`) every session
+ *   of a local repository runs in its main checkout: the project lists a "main" row for the
+ *   checkout, then one row per live session with its GitButler branch as a second line. Worktree
+ *   rows are not listed. With the switch ON (or unknown) the worktree projection is unchanged.
  * - The tree holds the selected workspace alone: the sidebar never lists the
  *   member's other workspaces or their counts (the top bar's switcher does).
  */
@@ -31,7 +35,7 @@ import type {
   WorkspaceAccentId,
   WorkspaceLogo,
 } from '@adea-ai/types'
-import type { HarnessRun, WorktreeKind } from '@adea-ai/types/dev-runtime'
+import type { GitButlerSessionBranch, HarnessRun, WorktreeKind } from '@adea-ai/types/dev-runtime'
 import {
   sortProjectLeaves,
   type LeafStatus,
@@ -178,7 +182,36 @@ export type DevNavInput = Readonly<{
   taskStates?: ReadonlyMap<string, TaskLifecycleState>
   /** SSH machines and their approved folders: listed like projects and their worktrees. */
   locations?: readonly DevNavLocation[]
+  /**
+   * The runtime's source-control mode. Absent, or `worktrees: true`, lists worktrees as today;
+   * `worktrees: false` (GitButler) lists the main checkout and its sessions.
+   */
+  sourceControl?: DevNavSourceControl
 }>
+
+type DevNavSourceControl = Readonly<{
+  /** The effective Worktrees switch. */
+  worktrees: boolean
+  /** The GitButler branch the runtime created for each live session. */
+  sessionBranches: readonly GitButlerSessionBranch[]
+}>
+
+const SESSION_LEAF_PREFIX = 'session:'
+
+/** The leaf id of a session row (Worktrees OFF): distinct from every worktree id. */
+export function sessionLeafId(sessionId: string): string {
+  return `${SESSION_LEAF_PREFIX}${sessionId}`
+}
+
+/** Whether a leaf is a session row of the Worktrees-OFF projection. */
+export function isSessionLeafId(leafId: string): boolean {
+  return leafId.startsWith(SESSION_LEAF_PREFIX)
+}
+
+/** The main checkout row's label with the Worktrees switch OFF. */
+const MAIN_CHECKOUT_LABEL = 'main'
+/** The divider between the main row and the session rows with the Worktrees switch OFF. */
+const SESSIONS_DIVIDER_LABEL = 'Sessions'
 
 /** What selecting a leaf opens: its worktree and the live sessions bound to it. */
 export type DevNavLeafTarget = Readonly<{
@@ -312,6 +345,72 @@ function bindingLeaves(
   return sortProjectLeaves(leaves)
 }
 
+/**
+ * Worktrees OFF: the main checkout row, then one row per live session. Session targets are set
+ * before the checkout's so a session's own row is the one `leafIdForSession` finds; selecting the
+ * main row opens its most recent session (or starts one).
+ */
+function checkoutSessionLeaves(
+  binding: DevNavBinding,
+  projectId: string,
+  records: readonly DevNavWorktreeRecord[],
+  input: DevNavInput,
+  targets: Map<string, DevNavLeafTarget>,
+  sourceControl: DevNavSourceControl
+): NavLeaf[] {
+  const liveSessions = binding.sessions.filter((session) => session.state !== 'archived')
+  const listed = records.filter((record) => !record.archived)
+  const primary = listed.find((record) => record.kind === 'primary')
+  const branches = new Map(
+    sourceControl.sessionBranches.map((entry) => [entry.sessionId, entry.branch])
+  )
+  const leaves: NavLeaf[] = []
+
+  liveSessions.forEach((session, index) => {
+    const id = sessionLeafId(session.id)
+    const worktree =
+      listed.find((record) => record.id === session.worktreeId) ??
+      (session.worktreeId === undefined ? primary : undefined)
+    const branch = branches.get(session.id)
+    targets.set(id, {
+      leafId: id,
+      projectId,
+      ...(worktree ? { worktree } : {}),
+      sessions: [session],
+    })
+    leaves.push({
+      id,
+      kind: 'worktree',
+      projectId,
+      title: session.title || 'Session',
+      ...(branch ? { secondaryLine: displayBranch(branch) } : {}),
+      status: leafStatus(input.runs, [session], undefined, input.taskStates),
+      lastActivityAt: orderTimestamp(index),
+    })
+  })
+
+  if (primary) {
+    targets.set(primary.id, {
+      leafId: primary.id,
+      projectId,
+      worktree: primary,
+      sessions: liveSessions.filter((session) => session.worktreeId === primary.id),
+    })
+    leaves.push({
+      id: primary.id,
+      kind: 'checkout',
+      projectId,
+      worktreeId: primary.id,
+      title: MAIN_CHECKOUT_LABEL,
+      // Each session row carries its own status; the main row never counts it twice.
+      status: 'idle',
+      lastActivityAt: orderTimestamp(0),
+    })
+  }
+
+  return sortProjectLeaves(leaves)
+}
+
 /** Build the Dev sidebar tree and its leaf lookups. */
 export function buildDevNavSource(input: DevNavInput): DevNavSource {
   const targets = new Map<string, DevNavLeafTarget>()
@@ -334,6 +433,15 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
     cloud: DevNavCloudProject | undefined
   ): NavProject => {
     entries.set(id, { ...(cloud ? { cloud } : {}), ...(binding ? { binding } : {}) })
+    // A remote-only project has no checkout to share, so it keeps its worktrees.
+    const control = input.sourceControl
+    const sharedCheckout =
+      control?.worktrees === false &&
+      binding !== undefined &&
+      binding.source !== 'remote_only' &&
+      binding.source !== 'none'
+        ? control
+        : undefined
     return {
       id,
       name,
@@ -341,9 +449,19 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
       ...(cloud?.accent !== undefined ? { accent: cloud.accent } : {}),
       source: binding ? (binding.source ?? 'local_repo') : 'none',
       sortOrder,
-      leaves: binding
-        ? bindingLeaves(binding, id, recordsByProject.get(id) ?? [], input, targets)
-        : [],
+      ...(sharedCheckout ? { leafDividerLabel: SESSIONS_DIVIDER_LABEL } : {}),
+      leaves: !binding
+        ? []
+        : sharedCheckout
+          ? checkoutSessionLeaves(
+              binding,
+              id,
+              recordsByProject.get(id) ?? [],
+              input,
+              targets,
+              sharedCheckout
+            )
+          : bindingLeaves(binding, id, recordsByProject.get(id) ?? [], input, targets),
     }
   }
 

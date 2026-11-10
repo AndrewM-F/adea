@@ -14,6 +14,7 @@ export const settingsSections = [
   'workspace-memory',
   'workspace-connections',
   'agents',
+  'source-control',
   'input-notifications',
   'keyboard',
   'privacy-data',
@@ -49,6 +50,7 @@ export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = 
   'workspace-memory': 'Workspaces',
   'workspace-connections': 'Workspaces',
   agents: 'Workflows',
+  'source-control': 'Workflows',
   'input-notifications': 'Workflows',
   keyboard: 'Workflows',
   'privacy-data': 'Data & access',
@@ -60,6 +62,7 @@ export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = 
 export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = {
   account: 'Account & app',
   agents: 'Agents',
+  'source-control': 'Source control',
   'input-notifications': 'Input & notifications',
   keyboard: 'Keyboard shortcuts',
   integrations: 'Integrations & capabilities',

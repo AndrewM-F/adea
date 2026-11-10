@@ -9,6 +9,11 @@ export type DevShortcutActions = {
   toggleFocusMode(): void
   /** Moves the focused center leaf relative to its reading-order neighbor. */
   moveFocusedPane(input: { step: 1 | -1; direction: 'row' | 'column' }): void
+  /**
+   * Opens the sidebar's New worktree popover for the selected (or first) project. Does nothing
+   * while the Worktrees switch is off (GitButler mode).
+   */
+  newWorktree(): void
 }
 
 export function isEditableTarget(target: EventTarget | null): boolean {
@@ -43,6 +48,14 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
       run: (event) => {
         event.preventDefault()
         actions.toggleFocusMode()
+      },
+    },
+    {
+      id: 'dev.new-worktree',
+      test: (event) => matchShortcut(event, 'dev.new-worktree'),
+      run: (event) => {
+        event.preventDefault()
+        actions.newWorktree()
       },
     },
     move('dev.pane-move-right', 1, 'row'),

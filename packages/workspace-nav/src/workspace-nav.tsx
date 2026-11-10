@@ -81,6 +81,18 @@ export type WorkspaceNavProps = {
   tooltips?: boolean
   /** The navigation landmark's name. */
   label?: string
+  /**
+   * Host content at the top of the Projects section, under its heading and above the projects
+   * (Dev: the "New worktree" row).
+   */
+  projectsLeading?: JSX.Element
+  /**
+   * Replaces a leaf row's leading icon (status, or the checkout's house) when it returns an
+   * element; undefined keeps the default.
+   */
+  leafLeading?: (leaf: NavLeaf, project: NavProject) => JSX.Element | undefined
+  /** Extra host actions on each project row (not machines), shown before the create button. */
+  projectActions?: (project: NavProject) => JSX.Element
 }
 
 /**
@@ -199,6 +211,11 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             </Show>
           </span>
         </div>
+        <Show when={props.projectsLeading}>
+          <div class="flex min-w-0 flex-col" data-slot="workspace-nav-projects-leading">
+            {props.projectsLeading}
+          </div>
+        </Show>
         <Show
           when={projects().length > 0}
           fallback={
@@ -227,6 +244,8 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             onProjectExpandedChange={props.onProjectExpandedChange}
             portalMount={props.portalMount}
             tooltips={props.tooltips}
+            leafLeading={props.leafLeading}
+            projectActions={props.projectActions}
           />
         </Show>
       </section>

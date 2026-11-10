@@ -108,6 +108,31 @@ describe('stabilizeNavTree', () => {
     expect(stabilizeNavTree(first, rebuilt)).toBe(first)
   })
 
+  test('a leaf second line and a project divider label are part of the data', () => {
+    const first = buildTree()
+    const branched = stabilizeNavTree(
+      first,
+      buildTree({ leafOverrides: { 'p-1': { secondaryLine: 'gitbutler/session-1' } } })
+    )
+    expect(projectsOf(branched)[0]!.leaves[1]!.secondaryLine).toBe('gitbutler/session-1')
+    expect(projectsOf(branched)[0]!.leaves[0]).toBe(projectsOf(first)[0]!.leaves[0])
+    expect(projectsOf(branched)[1]).toBe(projectsOf(first)[1])
+
+    const relabelled = buildTree()
+    const [p, q] = projectsOf(relabelled)
+    const divided: NavTree = {
+      ...relabelled,
+      workspaces: [
+        { ...relabelled.workspaces[0]!, projects: [{ ...p!, leafDividerLabel: 'Sessions' }, q!] },
+        relabelled.workspaces[1]!,
+      ],
+    }
+    const next = stabilizeNavTree(first, divided)
+    expect(projectsOf(next)[0]!.leafDividerLabel).toBe('Sessions')
+    // The relabelled project keeps its unchanged rows.
+    expect(projectsOf(next)[0]!.leaves[0]).toBe(projectsOf(first)[0]!.leaves[0])
+  })
+
   test('a reorder is a change, while rows keep their identity', () => {
     const first = buildTree()
     const reordered: NavTree = { ...buildTree(), workspaces: buildTree().workspaces.toReversed() }

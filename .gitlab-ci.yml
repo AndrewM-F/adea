@@ -16,3 +16,29 @@ unit:
   retry:
     max: 1
     when: [script_failure, runner_system_failure]
+
+# Bundled pins (Herdr Core, the Pi host) move only through bump MRs that rewrite their checksums
+# too. When a pin changes, every target is downloaded again and its checksum compared with the pin
+# and with upstream's own (Herdr's release feed): a version whose checksums disagree fails here.
+# ccusage's package.json/bun.lock (installed by the Usage app on first enable) gets a frozen,
+# script-free install and a run of the binary. docs/releasing.md, Bundled pins.
+bundled-pins:
+  extends: .adea-linux
+  stage: static
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - apps/desktop/shell/src/herdr-core/pin.json
+        - apps/desktop/shell/src/pi-device/pi-host-pin.json
+        - apps/desktop/shell/resources/ccusage/*
+        - apps/desktop/scripts/update-pin.mjs
+  script:
+    - node apps/desktop/scripts/update-pin.mjs herdr-core --check
+    - node apps/desktop/scripts/update-pin.mjs pi-host --check
+    - export CCUSAGE_CHECK="$(mktemp -d)"
+    - cp apps/desktop/shell/resources/ccusage/package.json apps/desktop/shell/resources/ccusage/bun.lock "$CCUSAGE_CHECK/"
+    - printf '[install]\nlinker = "hoisted"\n' > "$CCUSAGE_CHECK/bunfig.toml"
+    # The temp folder has no .mise.toml, so resolve the repo's pinned Bun here first.
+    - export CCUSAGE_BUN="$(mise which bun)"
+    - (cd "$CCUSAGE_CHECK" && BUN_INSTALL_CACHE_DIR="$CCUSAGE_CHECK/.cache" "$CCUSAGE_BUN" install --frozen-lockfile --production --ignore-scripts)
+    - '"$CCUSAGE_CHECK"/node_modules/@ccusage/ccusage-linux-arm64/bin/ccusage --version'

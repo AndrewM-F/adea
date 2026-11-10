@@ -32,6 +32,10 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
       candidate.windowSurface === 'frosted' || candidate.windowSurface === 'opaque'
         ? candidate.windowSurface
         : 'theme',
+    worktrees:
+      candidate.worktrees === 'on' || candidate.worktrees === 'off' ? candidate.worktrees : 'auto',
+    worktreeCopyEnv:
+      typeof candidate.worktreeCopyEnv === 'boolean' ? candidate.worktreeCopyEnv : true,
     version: 1,
   })
 }

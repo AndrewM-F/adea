@@ -210,6 +210,8 @@ export type CreateWorktreeInput = {
   updateBase?: boolean
   idempotencyKey?: string
   includeApprovals?: ReadonlyArray<string>
+  /** Copy `.env` / `.env.local` into the new worktree (Settings › Source control). */
+  copyEnvFiles?: boolean
   bootstrapWorkflow?: BootstrapWorkflow
   bootstrapApproval?: BootstrapApproval
   signal?: AbortSignal
@@ -1073,6 +1075,7 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
           sourceRoot: repo.canonicalRoot,
           destinationRoot: created.path,
           approvals: input.includeApprovals,
+          ...(input.copyEnvFiles ? { copyEnvFiles: true } : {}),
         })
         if ('ran' in plan) {
           includeCopy = undefined

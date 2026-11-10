@@ -1,0 +1,38 @@
+{
+  "appliedStacks": [
+    {
+      "id": "54e33461-fad3-4756-ae01-4760b745655e",
+      "heads": [
+        {
+          "name": "feat/session-two",
+          "reviews": [],
+          "lastCommitAt": 1794299626000,
+          "commitsAhead": null,
+          "lastAuthor": {
+            "name": "T",
+            "email": "t@e.x"
+          },
+          "mergesCleanly": true
+        }
+      ]
+    },
+    {
+      "id": "b50b42bc-ca89-4e96-80bd-46bd49abb827",
+      "heads": [
+        {
+          "name": "feat/session-one",
+          "reviews": [],
+          "lastCommitAt": 1794299626000,
+          "commitsAhead": null,
+          "lastAuthor": {
+            "name": "T",
+            "email": "t@e.x"
+          },
+          "mergesCleanly": true
+        }
+      ]
+    }
+  ],
+  "branches": [],
+  "hasMoreBranches": false
+}

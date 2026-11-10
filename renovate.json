@@ -27,7 +27,7 @@
     },
     {
       "minimumReleaseAge": "7 days",
-      "description": "Major external bumps share one draft PR per cycle instead of one per package — a grouped major PR reads as one upgrade decision.",
+      "description": "Major external bumps share one draft PR per cycle instead of one per package \u2014 a grouped major PR reads as one upgrade decision.",
       "matchUpdateTypes": ["major"],
       "groupName": "external major dependencies",
       "labels": ["dependencies", "major"],
@@ -38,6 +38,68 @@
       "description": "The exact app-framework npm version, its bun.lock entry and the reusable-workflow commit pins must name one release, so a bot must not move any of them alone. Update all three with `bunx adea-update-app-framework [version]`, which takes only a version npm serves with a verified tarball and needs a frozen install to pass.",
       "matchPackageNames": ["@adea-ai/app-framework", "adea-ai/app-framework"],
       "enabled": false
+    },
+    {
+      "description": "ccusage, which the Usage app installs on first enable from this pinned package.json and bun.lock (apps/desktop/shell/src/ccusage/install.ts). Its own group so a bump reads as one decision; the bundled-pins job installs it frozen and runs it.",
+      "matchFileNames": ["apps/desktop/shell/resources/ccusage/**"],
+      "groupName": "ccusage",
+      "labels": ["dependencies", "ccusage"],
+      "minimumReleaseAge": "7 days"
+    },
+    {
+      "description": "Herdr Core and the Pi host are core runtime: their own group, no auto-merge; a human merges once the gates pass.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["herdrdev/herdr-core", "adea-ai/ade/control-plane"],
+      "groupName": "bundled runtimes",
+      "labels": ["dependencies", "bundled-runtimes"],
+      "automerge": false
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["herdrdev/herdr-core"],
+      "postUpgradeTasks": {
+        "commands": ["node apps/desktop/scripts/update-pin.mjs herdr-core"],
+        "fileFilters": ["apps/desktop/shell/src/herdr-core/pin.json"],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["adea-ai/ade/control-plane"],
+      "minimumReleaseAge": null,
+      "postUpgradeTasks": {
+        "commands": ["node apps/desktop/scripts/update-pin.mjs pi-host"],
+        "fileFilters": ["apps/desktop/shell/src/pi-device/pi-host-pin.json"],
+        "executionMode": "branch"
+      }
     }
-  ]
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Herdr Core, the bundled terminal backend: the version its release feed (latest.json) names.",
+      "managerFilePatterns": ["/^apps/desktop/shell/src/herdr-core/pin\\.json$/"],
+      "matchStrings": ["\"version\": \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "herdrdev/herdr-core",
+      "datasourceTemplate": "custom.herdr-core"
+    },
+    {
+      "customType": "regex",
+      "description": "The device Pi host bundled from a Control Plane workspace release.",
+      "managerFilePatterns": ["/^apps/desktop/shell/src/pi-device/pi-host-pin\\.json$/"],
+      "matchStrings": ["\"release\": \"workspace-v(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "adea-ai/ade/control-plane",
+      "packageNameTemplate": "adea-ai/ade/control-plane",
+      "datasourceTemplate": "gitlab-tags",
+      "extractVersionTemplate": "^workspace-v(?<version>\\d+\\.\\d+\\.\\d+)$"
+    }
+  ],
+  "customDatasources": {
+    "herdr-core": {
+      "description": "Herdr Core's release feed; it publishes the latest version with every target's sha256.",
+      "defaultRegistryUrlTemplate": "https://releases.herdr.dev/core/latest.json",
+      "format": "json",
+      "transformTemplates": ["{\"releases\": [{\"version\": $.version}]}"]
+    }
+  }
 }

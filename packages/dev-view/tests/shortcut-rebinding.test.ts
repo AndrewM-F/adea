@@ -41,6 +41,7 @@ describe('rebinding shortcuts', () => {
       'agent.mark-unread',
       'agent.focus-composer',
       'dev.focus-mode',
+      'dev.new-worktree',
     ])
     expect(setShortcutChord('app.search', { mod: true, key: 'j' })).toMatchObject({ ok: false })
     expect(

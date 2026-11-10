@@ -94,6 +94,10 @@ import {
   decodeDeviceGesture,
 } from './dev-runtime-terminal'
 import { decodeDevStreamGrant } from './dev-runtime-stream'
+import { decodeUsageAppState, decodeUsageReport } from './dev-runtime-usage-report'
+export * from './dev-runtime-usage-report'
+import { decodeGitButlerState } from './dev-runtime-gitbutler'
+export * from './dev-runtime-gitbutler'
 export { decodeTerminalRecord } from './dev-runtime-terminal'
 export {
   decodeDevStreamGrant,
@@ -5302,6 +5306,16 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
       value,
       'reply.value'
     ),
+  // The Usage app (ccusage-backed estimates across every agent on the machine).
+  'dev.usage.report': (value) => decodeUsageReport(value),
+  'dev.usage.status': (value) => decodeUsageAppState(value),
+  'dev.usage.setEnabled': (value) => decodeUsageAppState(value),
+  // GitButler: the user's own `but`, the consent-gated installer, and the worktrees switch.
+  'dev.gitbutler.status': (value) => decodeGitButlerState(value),
+  'dev.gitbutler.install': (value) => decodeGitButlerState(value),
+  'dev.gitbutler.cancelInstall': (value) => decodeGitButlerState(value),
+  'dev.gitbutler.setPreferences': (value) => decodeGitButlerState(value),
+  'dev.gitbutler.openApp': (value) => decodeGitButlerState(value),
   'dev.resources.stopPlan': (value) => namedType('MutationPlan', value, 'reply.value'),
   'dev.resources.stopCommit': (value) => namedType('ProcessRecord', value, 'reply.value'),
   'dev.resources.foreignStopPlan': (value) => namedType('MutationPlan', value, 'reply.value'),

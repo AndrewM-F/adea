@@ -6,7 +6,7 @@ import {
 } from './rail-preferences'
 import type { WorkspaceView } from './workspace-view-toggle'
 
-export type WorkspaceAppId = WorkspaceView | 'kanban' | 'source-control'
+export type WorkspaceAppId = WorkspaceView | 'kanban' | 'source-control' | 'usage'
 export type WorkspaceApp = Readonly<{
   id: WorkspaceAppId
   name: string
@@ -46,6 +46,13 @@ export const workspaceApps: readonly WorkspaceApp[] = Object.freeze([
     id: 'source-control',
     name: 'Source control',
     description: 'Pull requests, reviews, checks and merges across your GitHub projects.',
+    view: 'dev',
+  },
+  {
+    id: 'usage',
+    name: 'Usage',
+    description:
+      'Tokens and estimated cost from every coding agent on this Mac, powered by ccusage.',
     view: 'dev',
   },
 ])

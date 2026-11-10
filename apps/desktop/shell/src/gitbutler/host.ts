@@ -1,0 +1,303 @@
+// The GitButler host behind `dev.gitbutler.*`: what GitButler install the user has, the
+// consent-gated install, the effective Worktrees switch, and the per-session branches.
+//
+// The Worktrees switch is the `worktrees` desktop preference ('auto' | 'on' | 'off'), written by
+// Settings › Source control and read here (like the app icon). 'auto' is OFF when GitButler is
+// installed and ON otherwise; Windows is always ON. With worktrees OFF and GitButler installed,
+// Adea is in "GitButler mode": sessions share the main checkout on their own GitButler branches,
+// and Adea's own commit, checkout and merge-back are refused (gitWriteGuard).
+import { spawn } from 'node:child_process'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+import type {
+  GitButlerConsent,
+  GitButlerInstallation,
+  GitButlerInstallProgress,
+  GitButlerState,
+} from '../../../../../packages/types/src/dev-runtime-gitbutler'
+import { createButCli, type ButCli } from './cli'
+import compat from './compat.json'
+import { detectGitButler, type GitButlerDetection } from './detect'
+import { createGitButlerInstaller, installRecordPath, type GitButlerInstaller } from './install'
+import { createSessionBranchCoordinator, type SessionBranchCoordinator } from './session-branches'
+
+export type WorktreesPreference = 'auto' | 'on' | 'off'
+
+export class GitButlerHostError extends Error {
+  constructor(
+    readonly code: 'invalid_state' | 'capability_unavailable' | 'unavailable',
+    message: string
+  ) {
+    super(message)
+    this.name = 'GitButlerHostError'
+  }
+}
+
+/** The effective switch. Windows forces worktrees on. */
+export function effectiveWorktrees(
+  preference: WorktreesPreference,
+  installation: GitButlerInstallation,
+  platform: NodeJS.Platform
+): boolean {
+  if (platform === 'win32') return true
+  if (preference === 'on') return true
+  if (preference === 'off') return false
+  return installation.state !== 'installed'
+}
+
+export function readWorktreesPreference(dataDir: string): WorktreesPreference {
+  try {
+    const raw = JSON.parse(
+      readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8')
+    ) as {
+      worktrees?: unknown
+    }
+    return raw.worktrees === 'on' || raw.worktrees === 'off' ? raw.worktrees : 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+
+/** Settings › Source control › "Copy into new worktrees"; on unless turned off. */
+export function readWorktreeCopyEnv(dataDir: string): boolean {
+  try {
+    const raw = JSON.parse(
+      readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8')
+    ) as {
+      worktreeCopyEnv?: unknown
+    }
+    return raw.worktreeCopyEnv !== false
+  } catch {
+    return true
+  }
+}
+
+const toInstallation = (detection: GitButlerDetection): GitButlerInstallation =>
+  detection.state === 'installed'
+    ? {
+        state: 'installed',
+        version: detection.version,
+        path: detection.path,
+        channel: detection.channel,
+        supported: detection.supported,
+      }
+    : detection
+
+export type GitButlerHost = Readonly<{
+  status(options?: Readonly<{ refresh?: boolean }>): Promise<GitButlerState>
+  install(): Promise<GitButlerState>
+  cancelInstall(): Promise<GitButlerState>
+  setConsent(consent: 'skipped' | 'accepted'): Promise<GitButlerState>
+  openApp(): Promise<GitButlerState>
+  /** True when sessions should share the main checkout on GitButler branches. */
+  gitButlerMode(): boolean
+  /** Throws in GitButler mode: Adea never commits, checks out or merges back there. */
+  gitWriteGuard(action: 'commit' | 'checkout' | 'merge', repoRoot?: string): void
+  cli(): ButCli | undefined
+  sessions: SessionBranchCoordinator
+}>
+
+export type GitButlerHostInput = Readonly<{
+  dataDir: string
+  platform?: NodeJS.Platform
+  detect?: () => Promise<GitButlerDetection>
+  installer?: GitButlerInstaller
+  readPreference?: () => WorktreesPreference
+  /** Opens GitButler.app (macOS `open -a`). */
+  launchApp?: () => Promise<void>
+  /** How long a detection result is reused. */
+  detectTtlMs?: number
+  now?: () => number
+}>
+
+type Persisted = { consent: GitButlerConsent }
+
+export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
+  const platform = input.platform ?? process.platform
+  const root = join(input.dataDir, 'tools', 'gitbutler')
+  const statePath = join(input.dataDir, 'gitbutler', 'state.json')
+  const now = input.now ?? Date.now
+  const ttl = input.detectTtlMs ?? 15_000
+  const detect =
+    input.detect ??
+    (() => detectGitButler({ platform, installRecordPath: installRecordPath(root) }))
+  const readPreference = input.readPreference ?? (() => readWorktreesPreference(input.dataDir))
+  const installer =
+    input.installer ??
+    createGitButlerInstaller({
+      root,
+      locate: async () => {
+        const found = await detect()
+        return found.state === 'installed' ? found.path : undefined
+      },
+    })
+  const launchApp =
+    input.launchApp ??
+    (() =>
+      new Promise<void>((resolve, reject) => {
+        if (platform !== 'darwin') {
+          reject(
+            new GitButlerHostError(
+              'capability_unavailable',
+              'Open GitButler from your applications'
+            )
+          )
+          return
+        }
+        const child = spawn('/usr/bin/open', ['-a', 'GitButler'], { stdio: 'ignore' })
+        child.on('error', reject)
+        child.on('close', (code) =>
+          code === 0
+            ? resolve()
+            : reject(new GitButlerHostError('unavailable', 'GitButler.app did not open'))
+        )
+      }))
+
+  let detection: GitButlerDetection | undefined =
+    platform === 'win32' ? { state: 'unavailable', reason: 'unsupported_platform' } : undefined
+  let detectedAt = 0
+  let detecting: Promise<GitButlerDetection> | undefined
+  let progress: GitButlerInstallProgress = { state: 'idle' }
+  let abort: AbortController | undefined
+  let cli: ButCli | undefined
+
+  function readPersisted(): Persisted {
+    try {
+      const raw = JSON.parse(readFileSync(statePath, 'utf8')) as { consent?: unknown }
+      return {
+        consent: raw.consent === 'skipped' || raw.consent === 'accepted' ? raw.consent : 'pending',
+      }
+    } catch {
+      return { consent: 'pending' }
+    }
+  }
+  function writePersisted(value: Persisted) {
+    mkdirSync(dirname(statePath), { recursive: true, mode: 0o700 })
+    const temp = `${statePath}.${process.pid}.tmp`
+    writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 })
+    renameSync(temp, statePath)
+  }
+
+  async function refreshDetection(force: boolean): Promise<GitButlerDetection> {
+    if (platform === 'win32') return detection!
+    if (!force && detection && now() - detectedAt < ttl) return detection
+    detecting ??= detect()
+      .then((found) => {
+        detection = found
+        detectedAt = now()
+        cli =
+          found.state === 'installed' && found.supported
+            ? createButCli({ binary: found.path })
+            : undefined
+        return found
+      })
+      .finally(() => {
+        detecting = undefined
+      })
+    return detecting
+  }
+
+  const sessions = createSessionBranchCoordinator({ cli: () => cli })
+  // Detect once up front so GitButler mode is known before the first session starts.
+  if (platform !== 'win32') void refreshDetection(false).catch(() => undefined)
+
+  function snapshot(): GitButlerState {
+    const installation = toInstallation(detection ?? { state: 'missing' })
+    return {
+      gitbutler: installation,
+      testedVersion: compat.tested,
+      downloadMb: compat.installer.approxDownloadMb,
+      install: progress,
+      worktrees: effectiveWorktrees(readPreference(), installation, platform),
+      worktreesLocked: platform === 'win32',
+      consent: readPersisted().consent,
+      sessionBranches: sessions.list().map((r) => ({ sessionId: r.sessionId, branch: r.branch })),
+    }
+  }
+
+  function gitButlerMode(): boolean {
+    if (platform === 'win32' || !cli || detection?.state !== 'installed') return false
+    return !effectiveWorktrees(readPreference(), toInstallation(detection), platform)
+  }
+
+  return {
+    async status(options) {
+      await refreshDetection(options?.refresh === true)
+      return snapshot()
+    },
+    async install() {
+      if (platform === 'win32')
+        throw new GitButlerHostError(
+          'capability_unavailable',
+          'GitButler is not available on Windows'
+        )
+      if (progress.state === 'installing') return snapshot()
+      const found = await refreshDetection(true)
+      if (found.state === 'installed' && found.supported) return snapshot()
+      abort = new AbortController()
+      progress = { state: 'installing', phase: 'resolving', percent: 0 }
+      writePersisted({ consent: 'accepted' })
+      void installer
+        .install({
+          signal: abort.signal,
+          onProgress: (p) => {
+            progress = {
+              state: 'installing',
+              phase: p.phase,
+              percent: Math.round(Math.max(0, Math.min(1, p.fraction ?? 0)) * 100),
+              ...(p.line ? { line: p.line.slice(0, 512) } : {}),
+            }
+          },
+        })
+        .then(async () => {
+          await refreshDetection(true)
+          progress = { state: 'idle' }
+        })
+        .catch((error: unknown) => {
+          const code = (error as { code?: string }).code
+          progress =
+            code === 'gitbutler_install_cancelled'
+              ? { state: 'idle' }
+              : {
+                  state: 'failed',
+                  message:
+                    (error instanceof Error ? error.message : String(error)).slice(0, 2048) ||
+                    'install failed',
+                }
+        })
+        .finally(() => {
+          abort = undefined
+        })
+      return snapshot()
+    },
+    async cancelInstall() {
+      abort?.abort()
+      return snapshot()
+    },
+    async setConsent(consent) {
+      writePersisted({ consent })
+      if (consent === 'skipped' && progress.state === 'failed') progress = { state: 'idle' }
+      return snapshot()
+    },
+    async openApp() {
+      await refreshDetection(false)
+      if (detection?.state !== 'installed')
+        throw new GitButlerHostError('invalid_state', 'GitButler is not installed')
+      await launchApp()
+      return snapshot()
+    },
+    gitButlerMode,
+    gitWriteGuard(action) {
+      if (!gitButlerMode()) return
+      const what =
+        action === 'commit' ? 'commits' : action === 'checkout' ? 'new worktrees' : 'merge-back'
+      throw new GitButlerHostError(
+        'invalid_state',
+        `GitButler manages this checkout, so Adea doesn't make ${what} here. Turn Worktrees on in Settings › Source control to use them.`
+      )
+    },
+    cli: () => cli,
+    sessions,
+  }
+}

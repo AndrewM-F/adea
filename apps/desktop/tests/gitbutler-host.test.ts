@@ -1,0 +1,287 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { decodeGitButlerState } from '../../../packages/types/src/dev-runtime'
+import { withGitButlerSessions } from '../shell/src/gitbutler/driver'
+import {
+  createGitButlerHost,
+  effectiveWorktrees,
+  GitButlerHostError,
+  readWorktreeCopyEnv,
+  readWorktreesPreference,
+  type WorktreesPreference,
+} from '../shell/src/gitbutler/host'
+import type { GitButlerInstaller } from '../shell/src/gitbutler/install'
+import { planIncludeCopy } from '../shell/src/dev-runtime/worktrees/include-copy'
+import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
+import { writeFakeBut } from './gitbutler-fake-but'
+import { git, initRepo } from './worktree-fixtures'
+
+const scratch: string[] = []
+const tempDir = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-gitbutler-host-'))
+  scratch.push(dir)
+  return dir
+}
+afterEach(() => {
+  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const installed = {
+  state: 'installed',
+  version: '0.23.2',
+  path: '/x/but',
+  channel: 'app',
+  supported: true,
+} as const
+
+function host(
+  options: {
+    platform?: NodeJS.Platform
+    preference?: WorktreesPreference
+    found?: boolean
+    installer?: GitButlerInstaller
+  } = {}
+) {
+  const dir = tempDir()
+  const { binary } = writeFakeBut(dir)
+  let preference = options.preference ?? 'auto'
+  const h = createGitButlerHost({
+    dataDir: dir,
+    platform: options.platform ?? 'darwin',
+    readPreference: () => preference,
+    detect: async () =>
+      options.found === false
+        ? { state: 'missing' }
+        : {
+            state: 'installed',
+            path: binary,
+            realPath: binary,
+            version: '0.23.2',
+            channel: 'app',
+            supported: true,
+          },
+    ...(options.installer ? { installer: options.installer } : {}),
+    launchApp: async () => {},
+  })
+  return { h, dir, setPreference: (p: WorktreesPreference) => (preference = p) }
+}
+
+describe('Worktrees switch', () => {
+  test('auto: OFF with GitButler installed, ON without it', () => {
+    expect(effectiveWorktrees('auto', installed, 'darwin')).toBe(false)
+    expect(effectiveWorktrees('auto', { state: 'missing' }, 'darwin')).toBe(true)
+    expect(effectiveWorktrees('on', installed, 'darwin')).toBe(true)
+    expect(effectiveWorktrees('off', { state: 'missing' }, 'linux')).toBe(false)
+  })
+
+  test('Windows forces worktrees on, whatever the preference', async () => {
+    for (const preference of ['auto', 'on', 'off'] as const)
+      expect(
+        effectiveWorktrees(
+          preference,
+          { state: 'unavailable', reason: 'unsupported_platform' },
+          'win32'
+        )
+      ).toBe(true)
+    const { h } = host({ platform: 'win32', preference: 'off' })
+    const state = decodeGitButlerState(await h.status())
+    expect(state.worktrees).toBe(true)
+    expect(state.worktreesLocked).toBe(true)
+    expect(state.gitbutler).toEqual({ state: 'unavailable', reason: 'unsupported_platform' })
+    expect(h.gitButlerMode()).toBe(false)
+    await expect(h.install()).rejects.toBeInstanceOf(GitButlerHostError)
+  })
+
+  test('the preference is read from the desktop preferences file', () => {
+    const dir = tempDir()
+    expect(readWorktreesPreference(dir)).toBe('auto')
+    expect(readWorktreeCopyEnv(dir)).toBe(true)
+    mkdirSync(join(dir, 'desktop-state'))
+    writeFileSync(
+      join(dir, 'desktop-state', 'preferences.json'),
+      JSON.stringify({ worktrees: 'off', worktreeCopyEnv: false })
+    )
+    expect(readWorktreesPreference(dir)).toBe('off')
+    expect(readWorktreeCopyEnv(dir)).toBe(false)
+  })
+})
+
+describe('GitButler host', () => {
+  test('status decodes; GitButler mode guards Adea git writes', async () => {
+    const { h, setPreference } = host()
+    const state = decodeGitButlerState(await h.status({ refresh: true }))
+    expect(state).toMatchObject({
+      worktrees: false,
+      worktreesLocked: false,
+      consent: 'pending',
+      testedVersion: '0.23.2',
+    })
+    expect(h.gitButlerMode()).toBe(true)
+    for (const action of ['commit', 'checkout', 'merge'] as const)
+      expect(() => h.gitWriteGuard(action, '/repo')).toThrow(GitButlerHostError)
+    setPreference('on')
+    expect(h.gitButlerMode()).toBe(false)
+    expect(() => h.gitWriteGuard('commit', '/repo')).not.toThrow()
+  })
+
+  test('worktree-mode regression: without GitButler nothing is guarded or wrapped', async () => {
+    const { h } = host({ found: false })
+    const state = await h.status({ refresh: true })
+    expect(state.worktrees).toBe(true)
+    expect(h.gitButlerMode()).toBe(false)
+    expect(() => h.gitWriteGuard('checkout', '/repo')).not.toThrow()
+  })
+
+  test('consent is persisted', async () => {
+    const { h, dir } = host({ found: false })
+    expect((await h.setConsent('skipped')).consent).toBe('skipped')
+    expect(JSON.parse(readFileSync(join(dir, 'gitbutler', 'state.json'), 'utf8'))).toEqual({
+      consent: 'skipped',
+    })
+  })
+
+  test('install runs in the background and reports progress, then failure', async () => {
+    let fail: (error: Error) => void = () => {}
+    const installer: GitButlerInstaller = {
+      info: async () => ({ version: '0.23.2', downloadMb: 47 }),
+      install: ({ onProgress }) =>
+        new Promise((_, reject) => {
+          onProgress?.({ phase: 'downloading', fraction: 0.5 })
+          fail = reject
+        }),
+    }
+    const { h } = host({ found: false, installer })
+    const started = await h.install()
+    expect(started.consent).toBe('accepted')
+    expect((await h.status()).install).toEqual({
+      state: 'installing',
+      phase: 'downloading',
+      percent: 50,
+    })
+    fail(new Error('network down'))
+    await new Promise((r) => setTimeout(r, 5))
+    expect((await h.status()).install).toEqual({ state: 'failed', message: 'network down' })
+  })
+})
+
+describe('GitButler driver wrapper', () => {
+  function scriptedDriver() {
+    const prompts: string[] = []
+    let push: (update: unknown) => void = () => {}
+    const driver: AcpLaneDriver = {
+      driverId: 'test',
+      driverVersion: '1',
+      spawn: async () => ({ ok: true }) as never,
+      close: async () => {},
+      deliverPrompt: async ({ prompt }) => {
+        prompts.push(prompt)
+        return { ok: true } as never
+      },
+      subscribeUpdates: ({ onUpdate }) => {
+        push = onUpdate
+        return { close() {} }
+      },
+    }
+    return { driver, prompts, emit: (u: unknown) => push(u) }
+  }
+
+  test('GitButler mode: branch per session, rule on the first prompt, commit at turn end', async () => {
+    const { h, dir } = host()
+    await h.status({ refresh: true })
+    const { driver, prompts, emit } = scriptedDriver()
+    const outcomes: unknown[] = []
+    const wrapped = withGitButlerSessions(driver, {
+      host: h,
+      sessionTitle: () => 'Fix login',
+      onOutcome: (_, o) => outcomes.push(o),
+    })
+    await wrapped.spawn({
+      connectionId: 'c1',
+      runtimeSessionId: 's1',
+      cwd: dir,
+      installation: {} as never,
+    })
+    const seen: unknown[] = []
+    wrapped.subscribeUpdates!({
+      connectionId: 'c1',
+      processIdentity: 'p',
+      harnessRunId: 'r',
+      onUpdate: (u) => seen.push(u),
+    })
+    await wrapped.deliverPrompt!({
+      connectionId: 'c1',
+      processIdentity: 'p',
+      harnessRunId: 'r',
+      prompt: 'do it',
+    })
+    await wrapped.deliverPrompt!({
+      connectionId: 'c1',
+      processIdentity: 'p',
+      harnessRunId: 'r',
+      prompt: 'again',
+    })
+    expect(prompts[0]).toContain('`adea/fix-login`')
+    expect(prompts[0]!.endsWith('do it')).toBe(true)
+    expect(prompts[1]).toBe('again')
+    expect(h.sessions.branchOf('s1')?.branch).toBe('adea/fix-login')
+    emit({ sessionUpdate: 'tool_call_update', rawInput: { file_path: join(dir, 'new.txt') } })
+    emit({ sessionUpdate: 'prompt_response' })
+    await new Promise((r) => setTimeout(r, 300))
+    expect(seen).toHaveLength(2)
+    // The fake `but` reports `new.txt` uncommitted (real 0.23.2 fixture), so it lands on the branch.
+    expect(outcomes).toContainEqual(
+      expect.objectContaining({ kind: 'committed', branch: 'adea/fix-login', paths: ['new.txt'] })
+    )
+    expect((await h.status()).sessionBranches).toEqual([
+      { sessionId: 's1', branch: 'adea/fix-login' },
+    ])
+  })
+
+  test('worktree mode: the driver is passed through untouched', async () => {
+    const { h } = host({ preference: 'on' })
+    await h.status({ refresh: true })
+    const { driver, prompts } = scriptedDriver()
+    const wrapped = withGitButlerSessions(driver, { host: h })
+    await wrapped.spawn({
+      connectionId: 'c1',
+      runtimeSessionId: 's1',
+      cwd: '/repo',
+      installation: {} as never,
+    })
+    await wrapped.deliverPrompt!({
+      connectionId: 'c1',
+      processIdentity: 'p',
+      harnessRunId: 'r',
+      prompt: 'do it',
+    })
+    expect(prompts).toEqual(['do it'])
+    expect(h.sessions.list()).toEqual([])
+  })
+})
+
+describe('Copy into new worktrees', () => {
+  test('.env and .env.local are copied (and approved) when the setting is on', async () => {
+    const dir = tempDir()
+    const repo = initRepo(join(dir, 'repo'))
+    writeFileSync(join(repo, '.gitignore'), '.env*\n')
+    git(repo, ['add', '.gitignore'])
+    git(repo, ['commit', '-qm', 'ignore env'])
+    writeFileSync(join(repo, '.env'), 'A=1\n')
+    writeFileSync(join(repo, '.env.local'), 'B=2\n')
+    const worktree = join(dir, 'wt')
+    git(repo, ['worktree', 'add', '-q', worktree, '-b', 'feature'])
+    expect(await planIncludeCopy({ sourceRoot: repo, destinationRoot: worktree })).toEqual({
+      ran: false,
+    })
+    const plan = await planIncludeCopy({
+      sourceRoot: repo,
+      destinationRoot: worktree,
+      copyEnvFiles: true,
+    })
+    if ('ran' in plan) throw new Error('expected a plan')
+    expect(plan.items.map((i) => i.relativePath).toSorted()).toEqual(['.env', '.env.local'])
+  })
+})

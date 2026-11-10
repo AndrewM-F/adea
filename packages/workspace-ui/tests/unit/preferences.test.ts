@@ -24,6 +24,8 @@ describe('workspace preferences boundary', () => {
       notificationSound: true,
       privateNotificationPreviews: true,
       windowSurface: 'frosted',
+      worktrees: 'auto',
+      worktreeCopyEnv: true,
       version: 1,
     })
   })
@@ -44,6 +46,8 @@ describe('workspace preferences boundary', () => {
       notificationSound: false,
       privateNotificationPreviews: false,
       windowSurface: 'opaque',
+      worktrees: 'off',
+      worktreeCopyEnv: false,
       version: 1,
     })
     expect(await provider.load()).toEqual(saved)

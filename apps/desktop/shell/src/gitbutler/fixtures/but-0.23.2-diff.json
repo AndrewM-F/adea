@@ -1,0 +1,38 @@
+{
+  "changes": [
+    {
+      "id": "nkns:4ed4",
+      "path": "a.txt",
+      "status": "modified",
+      "diff": {
+        "type": "patch",
+        "hunks": [
+          {
+            "oldStart": 1,
+            "oldLines": 1,
+            "newStart": 1,
+            "newLines": 2,
+            "diff": "@@ -1,1 +1,2 @@\n a\n+x\n"
+          }
+        ]
+      }
+    },
+    {
+      "id": "symm:24aa",
+      "path": "new.txt",
+      "status": "added",
+      "diff": {
+        "type": "patch",
+        "hunks": [
+          {
+            "oldStart": 1,
+            "oldLines": 0,
+            "newStart": 1,
+            "newLines": 1,
+            "diff": "@@ -1,0 +1,1 @@\n+n\n"
+          }
+        ]
+      }
+    }
+  ]
+}

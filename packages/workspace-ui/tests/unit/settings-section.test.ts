@@ -32,6 +32,7 @@ describe('Adea settings sections', () => {
       'workspace-memory',
       'workspace-connections',
       'agents',
+      'source-control',
       'input-notifications',
       'keyboard',
       'privacy-data',
@@ -61,6 +62,12 @@ describe('Adea settings sections', () => {
     expect(settingsSections.indexOf('device-sync')).toBe(
       settingsSections.indexOf('privacy-data') + 1
     )
+  })
+
+  test('Source control sits in Workflows, after Agents', () => {
+    expect(settingsSectionGroups['source-control']).toBe('Workflows')
+    expect(settingsSectionLabels['source-control']).toBe('Source control')
+    expect(settingsSections.indexOf('source-control')).toBe(settingsSections.indexOf('agents') + 1)
   })
 
   test('groups the sections in their listed order', () => {

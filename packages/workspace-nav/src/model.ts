@@ -39,6 +39,11 @@ export type NavLeaf = Readonly<{
   title?: string
   /** The branch as actually checked out. */
   branchRef?: string
+  /**
+   * A small muted monospace line under the label (Dev: the branch a session works on when the
+   * session, not its branch, is the row's name).
+   */
+  secondaryLine?: string
   status: LeafStatus
   diff?: Readonly<{ added: number; removed: number }>
   pullRequest?: Readonly<{ number: number }>
@@ -67,6 +72,11 @@ export type NavProject = Readonly<{
   source: ProjectSource
   sortOrder: number
   leaves: readonly NavLeaf[]
+  /**
+   * The divider between the checkout row and the other leaves; "Worktrees" when absent (Dev:
+   * "Sessions" when sessions share the checkout).
+   */
+  leafDividerLabel?: string
   /**
    * Set when the project row stands for an SSH machine: its leaves are the folders a person
    * approved on it. The project actions (settings, new session) do not apply to it.

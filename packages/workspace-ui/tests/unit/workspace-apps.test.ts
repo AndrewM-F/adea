@@ -42,11 +42,20 @@ test('App Library order shares rail placements and retains filtered, hidden, and
     'dev',
     'kanban',
     'source-control',
+    'usage',
   ])
 
   const moved = reorderWorkspaceAppsRelativeTo(source, 'source-control', 'dev', 'before')
-  expect(moved.order).toEqual(['virtual', 'app:future', 'agent', 'source-control', 'dev', 'kanban'])
-  expect(moved.hidden).toEqual(['agent', 'app:future', 'kanban', 'source-control'])
+  expect(moved.order).toEqual([
+    'virtual',
+    'app:future',
+    'agent',
+    'source-control',
+    'dev',
+    'kanban',
+    'usage',
+  ])
+  expect(moved.hidden).toEqual(['agent', 'app:future', 'kanban', 'source-control', 'usage'])
   expect(enabledWorkspaceApps(moved).map((app) => app.id)).toEqual(['virtual', 'dev'])
 
   const enabled = setWorkspaceAppEnabled(moved, 'source-control', true)

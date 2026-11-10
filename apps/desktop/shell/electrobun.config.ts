@@ -53,6 +53,10 @@ export default {
       // so a fresh install works offline and without a release endpoint.
       // Bump this file with MANAGED_PI_PINNED_VERSION and its digest.
       'resources/managed-pi': 'managed-pi',
+      // ccusage's pinned version and lockfile (not the binary): the Usage app installs it into
+      // the data folder with this app's Bun the first time the user turns Usage on
+      // (src/ccusage/install.ts). Renovate bumps both files like any npm dependency.
+      'resources/ccusage': 'ccusage',
       // The three Dock icon colourways the user can pick in Settings. The
       // bundle's own icon is the white one (`icon.iconset`).
       'resources/app-icons': 'app-icons',

@@ -79,6 +79,9 @@ type GitWorktreeContext = Readonly<{
 
 export type GitRegistrarInput = {
   authority: ChannelAuthority
+  /** GitButler mode (worktrees OFF): GitButler owns commits and branches in the main checkout, so
+   *  Adea's own commit, checkout (new worktree) and merge-back throw here instead of running. */
+  gitButlerGuard?: (action: 'commit' | 'checkout' | 'merge', repoRoot?: string) => void
   scope: Scope
   /** Fail-closed resolution of the live worktree record. */
   resolveWorktree(worktreeId: string): GitWorktreeContext | undefined
@@ -1205,6 +1208,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
     'dev.git.commit': async (command) => {
       const body = devOperationDecoders['dev.git.commit'].request(command.body)
       const { worktreeId, canonicalRoot } = requireLiveWorktree(command)
+      input.gitButlerGuard?.('commit', canonicalRoot)
       const message = String(body.message)
       if (message.length === 0 || message.length > COMMIT_MESSAGE_MAX)
         throw devError('invalid_state', 'commit message must be 1..10000 characters')

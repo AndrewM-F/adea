@@ -536,6 +536,36 @@
       "body": "{ worktreeId: string; paths: WorkspacePath[]<=1000 }",
       "reply": "GitStatus"
     },
+    "dev.gitbutler.cancelInstall": {
+      "capabilities": ["dev.resources.configure"],
+      "resource": null,
+      "body": "{}",
+      "reply": "GitButlerState"
+    },
+    "dev.gitbutler.install": {
+      "capabilities": ["dev.resources.configure"],
+      "resource": null,
+      "body": "{}",
+      "reply": "GitButlerState"
+    },
+    "dev.gitbutler.openApp": {
+      "capabilities": ["dev.resources.configure"],
+      "resource": null,
+      "body": "{}",
+      "reply": "GitButlerState"
+    },
+    "dev.gitbutler.setPreferences": {
+      "capabilities": ["dev.resources.configure"],
+      "resource": null,
+      "body": "{ consent: 'skipped'|'accepted' }",
+      "reply": "GitButlerState"
+    },
+    "dev.gitbutler.status": {
+      "capabilities": ["dev.resources.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "GitButlerState"
+    },
     "dev.github.account": {
       "capabilities": ["dev.github.read"],
       "resource": null,
@@ -1561,6 +1591,24 @@
       "resource": "terminal:required",
       "body": "{ terminalId: string; expectedGeneration: integer; confirmationId: string }",
       "reply": "TerminalRecord"
+    },
+    "dev.usage.report": {
+      "capabilities": ["dev.resources.read"],
+      "resource": null,
+      "body": "{ granularity: 'daily'|'weekly'|'monthly'|'session'|'blocks'; since?: string(10..10); until?: string(10..10); agents?: string[]<=32; timezone?: string(1..64); onlinePrices?: boolean; refresh?: boolean }",
+      "reply": "UsageReport"
+    },
+    "dev.usage.setEnabled": {
+      "capabilities": ["dev.resources.configure"],
+      "resource": null,
+      "body": "{ enabled: boolean }",
+      "reply": "UsageAppState"
+    },
+    "dev.usage.status": {
+      "capabilities": ["dev.resources.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "UsageAppState"
     },
     "dev.worktree.archive": {
       "capabilities": ["dev.worktree.manage"],

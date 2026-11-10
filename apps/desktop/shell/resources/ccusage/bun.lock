@@ -1,0 +1,27 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "adea-ccusage",
+      "dependencies": {
+        "ccusage": "20.0.48",
+      },
+    },
+  },
+  "packages": {
+    "@ccusage/ccusage-darwin-arm64": ["@ccusage/ccusage-darwin-arm64@20.0.48", "", { "os": "darwin", "cpu": "arm64" }, "sha512-5nF3wIFO6IfJsVI3mc0/8iZtcfN8TEN4Dw1JyhToPQVBLVoaxbnBpNR16RWLQvS1yNcVVQfjeCDblmHe/Wt6/A=="],
+
+    "@ccusage/ccusage-darwin-x64": ["@ccusage/ccusage-darwin-x64@20.0.48", "", { "os": "darwin", "cpu": "x64" }, "sha512-7P4dV2jPb3jyzfRncDyAyEnix50trmXYBnHxzhNzao69Rw4MEPGwlU5mkjwYX3/kTACQ5MDoomxHhFQ9Y8+Avg=="],
+
+    "@ccusage/ccusage-linux-arm64": ["@ccusage/ccusage-linux-arm64@20.0.48", "", { "os": "linux", "cpu": "arm64" }, "sha512-dSh53ih6BEZrHsk/Cywu7TEK2xF+NT266Dy+iarcqX/GF4/rhuNnukV4UZR+JgYZTbf1LGHGO8VDrELC//AP9w=="],
+
+    "@ccusage/ccusage-linux-x64": ["@ccusage/ccusage-linux-x64@20.0.48", "", { "os": "linux", "cpu": "x64" }, "sha512-ThF2FNVmn8TnzTl94ns980AM2kcMUKBp0zS3LybXlPTV7qeIEhG5U9WbqrpuWvnSOOMM6fEV2Mw1dFoDRLyE9w=="],
+
+    "@ccusage/ccusage-win32-arm64": ["@ccusage/ccusage-win32-arm64@20.0.48", "", { "os": "win32", "cpu": "arm64" }, "sha512-zwvHE6W/IelXp0/P2fNnZhH8FVJRicyOJJk/Q0XDqrIkzGlNPjStq316Nxz8ITVPGi2lpPVTi6Hn4mmP6OmEuA=="],
+
+    "@ccusage/ccusage-win32-x64": ["@ccusage/ccusage-win32-x64@20.0.48", "", { "os": "win32", "cpu": "x64" }, "sha512-4PCIs0BWmy3Mj8J93r0pX6XVAZpXQOYO4FxtgXrJnB0NJJ2jgGlsKEzwYPxZEc62Qq+ZKyyGB6c/6QnGw30LjQ=="],
+
+    "ccusage": ["ccusage@20.0.48", "", { "optionalDependencies": { "@ccusage/ccusage-darwin-arm64": "20.0.48", "@ccusage/ccusage-darwin-x64": "20.0.48", "@ccusage/ccusage-linux-arm64": "20.0.48", "@ccusage/ccusage-linux-x64": "20.0.48", "@ccusage/ccusage-win32-arm64": "20.0.48", "@ccusage/ccusage-win32-x64": "20.0.48" }, "bin": { "ccusage": "./src/cli.js" } }, "sha512-8SKmBGOwebYahMHINWaSxhEI1cy/nmYd1mus4/CMOwaLh3hJlyUdZsiS6raBn3NmAVRGEmyBIOEfNZo75kwiCg=="],
+  }
+}

@@ -119,6 +119,19 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Harnesses and accounts', ['claude code', 'codex', 'gemini', 'default harness']],
     ['Your agents', ['agent list', 'roster']],
   ],
+  'source-control': [
+    [
+      'GitButler',
+      ['branch manager', 'branches', 'git', 'but', 'install gitbutler', 'source control', 'vcs'],
+    ],
+    ['Worktrees', ['worktree', 'git worktree', 'checkout', 'isolation', 'branches']],
+    ['New worktree', ['create worktree', 'add worktree', 'shortcut']],
+    ['Worktree folder', ['worktree location', 'worktree path', 'directory', 'adea-worktrees']],
+    [
+      'Copy into new worktrees',
+      ['.env', 'env', 'dotenv', 'environment variables', 'worktreeinclude', 'secrets'],
+    ],
+  ],
   'input-notifications': [
     ['Composer', ['message box', 'chat input']],
     ['Send messages with', ['enter', 'ctrl enter', 'cmd enter', 'newline', 'send key', 'return']],

@@ -132,7 +132,9 @@ describe('Dev Runtime operation registry', () => {
     // #1121 adds the read-only remote child attachment command.
     // Herdr Core migration adds the seven dev.machine.* SSH machine operations.
     // Settings › Providers adds dev.harness.signIn: the harness CLI sign-in Adea runs.
-    expect(devOperations).toHaveLength(262)
+    // The Usage app adds dev.usage.status, dev.usage.setEnabled and dev.usage.report.
+    // GitButler adds dev.gitbutler.status, install, cancelInstall, setPreferences and openApp.
+    expect(devOperations).toHaveLength(270)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

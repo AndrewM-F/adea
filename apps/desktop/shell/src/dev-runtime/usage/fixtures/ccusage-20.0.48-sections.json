@@ -1,0 +1,630 @@
+{
+  "daily": [
+    {
+      "agent": "all",
+      "agents": [
+        {
+          "agent": "claude",
+          "cacheCreationTokens": 473832,
+          "cacheReadTokens": 16588248,
+          "inputTokens": 197,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 459767,
+              "cacheReadTokens": 16565931,
+              "cost": 7.970769,
+              "inputTokens": 197,
+              "modelName": "claude-opus-5-5",
+              "outputTokens": 49789
+            },
+            {
+              "cacheCreationTokens": 14065,
+              "cacheReadTokens": 22317,
+              "cost": 0.059042,
+              "inputTokens": 0,
+              "modelName": "claude-sonnet-5-5",
+              "outputTokens": 54
+            }
+          ],
+          "modelsUsed": ["claude-opus-5-5", "claude-sonnet-5-5"],
+          "outputTokens": 49844,
+          "totalCost": 8.029811,
+          "totalTokens": 17112122
+        },
+        {
+          "agent": "codex",
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 224730092,
+          "inputTokens": 2751769,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 101583843,
+              "cost": 8.667435,
+              "inputTokens": 172393,
+              "modelName": "gpt-6.1-terra",
+              "outputTokens": 28910
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 123146249,
+              "cost": 1.845061,
+              "inputTokens": 2579376,
+              "modelName": "gpt-6-luna",
+              "outputTokens": 532509
+            }
+          ],
+          "modelsUsed": ["gpt-6-luna", "gpt-6.1-terra"],
+          "outputTokens": 561419,
+          "totalCost": 10.512495,
+          "totalTokens": 228043281
+        },
+        {
+          "agent": "opencode",
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 5874,
+          "inputTokens": 1250,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 5874,
+              "cost": 0.000256,
+              "inputTokens": 1250,
+              "modelName": "mimo-v2.6-flash-free",
+              "outputTokens": 217
+            }
+          ],
+          "modelsUsed": ["mimo-v2.6-flash-free"],
+          "outputTokens": 217,
+          "totalCost": 0.000256,
+          "totalTokens": 7354
+        }
+      ],
+      "cacheCreationTokens": 473832,
+      "cacheReadTokens": 241324215,
+      "inputTokens": 2753218,
+      "metadata": {
+        "agents": ["claude", "codex", "opencode"]
+      },
+      "modelBreakdowns": [
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 101583843,
+          "cost": 8.667435,
+          "inputTokens": 172393,
+          "modelName": "gpt-6.1-terra",
+          "outputTokens": 28910
+        },
+        {
+          "cacheCreationTokens": 459767,
+          "cacheReadTokens": 16565931,
+          "cost": 7.970769,
+          "inputTokens": 197,
+          "modelName": "claude-opus-5-5",
+          "outputTokens": 49789
+        },
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 123146249,
+          "cost": 1.845061,
+          "inputTokens": 2579376,
+          "modelName": "gpt-6-luna",
+          "outputTokens": 532509
+        },
+        {
+          "cacheCreationTokens": 14065,
+          "cacheReadTokens": 22317,
+          "cost": 0.059042,
+          "inputTokens": 0,
+          "modelName": "claude-sonnet-5-5",
+          "outputTokens": 54
+        },
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 5874,
+          "cost": 0.000256,
+          "inputTokens": 1250,
+          "modelName": "mimo-v2.6-flash-free",
+          "outputTokens": 217
+        }
+      ],
+      "modelsUsed": [
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+        "mimo-v2.6-flash-free"
+      ],
+      "outputTokens": 611481,
+      "period": "2026-11-08",
+      "totalCost": 18.542561,
+      "totalTokens": 245162758
+    },
+    {
+      "agent": "all",
+      "agents": [
+        {
+          "agent": "claude",
+          "cacheCreationTokens": 852963,
+          "cacheReadTokens": 60631879,
+          "inputTokens": 407,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 852963,
+              "cacheReadTokens": 60631879,
+              "cost": 21.888263,
+              "inputTokens": 407,
+              "modelName": "claude-opus-5-5",
+              "outputTokens": 155840
+            }
+          ],
+          "modelsUsed": ["claude-opus-5-5"],
+          "outputTokens": 155840,
+          "totalCost": 21.888263,
+          "totalTokens": 61641091
+        },
+        {
+          "agent": "codex",
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 197530714,
+          "inputTokens": 2164682,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 166229932,
+              "cost": 15.517834,
+              "inputTokens": 482593,
+              "modelName": "gpt-6.1-terra",
+              "outputTokens": 127700
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 31300782,
+              "cost": 0.654352,
+              "inputTokens": 1682088,
+              "modelName": "gpt-6-luna",
+              "outputTokens": 198220
+            }
+          ],
+          "modelsUsed": ["gpt-6-luna", "gpt-6.1-terra"],
+          "outputTokens": 325921,
+          "totalCost": 16.172187,
+          "totalTokens": 200021318
+        },
+        {
+          "agent": "opencode",
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 2273,
+          "inputTokens": 1870,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 2273,
+              "cost": 0.000287,
+              "inputTokens": 1870,
+              "modelName": "mimo-v2.6-flash-free",
+              "outputTokens": 23
+            }
+          ],
+          "modelsUsed": ["mimo-v2.6-flash-free"],
+          "outputTokens": 23,
+          "totalCost": 0.000287,
+          "totalTokens": 4210
+        }
+      ],
+      "cacheCreationTokens": 852963,
+      "cacheReadTokens": 258164867,
+      "inputTokens": 2166961,
+      "metadata": {
+        "agents": ["claude", "codex", "opencode"]
+      },
+      "modelBreakdowns": [
+        {
+          "cacheCreationTokens": 852963,
+          "cacheReadTokens": 60631879,
+          "cost": 21.888263,
+          "inputTokens": 407,
+          "modelName": "claude-opus-5-5",
+          "outputTokens": 155840
+        },
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 166229932,
+          "cost": 15.517834,
+          "inputTokens": 482593,
+          "modelName": "gpt-6.1-terra",
+          "outputTokens": 127700
+        },
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 31300782,
+          "cost": 0.654352,
+          "inputTokens": 1682088,
+          "modelName": "gpt-6-luna",
+          "outputTokens": 198220
+        },
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 2273,
+          "cost": 0.000287,
+          "inputTokens": 1870,
+          "modelName": "mimo-v2.6-flash-free",
+          "outputTokens": 23
+        }
+      ],
+      "modelsUsed": ["claude-opus-5-5", "gpt-6-luna", "gpt-6.1-terra", "mimo-v2.6-flash-free"],
+      "outputTokens": 481785,
+      "period": "2026-11-09",
+      "totalCost": 38.060736,
+      "totalTokens": 261666619
+    }
+  ],
+  "weekly": [
+    {
+      "agent": "all",
+      "agents": [
+        {
+          "agent": "claude",
+          "cacheCreationTokens": 473832,
+          "cacheReadTokens": 16588248,
+          "inputTokens": 197,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 459767,
+              "cacheReadTokens": 16565931,
+              "cost": 7.970769,
+              "inputTokens": 197,
+              "modelName": "claude-opus-5-5",
+              "outputTokens": 49789
+            },
+            {
+              "cacheCreationTokens": 14065,
+              "cacheReadTokens": 22317,
+              "cost": 0.059042,
+              "inputTokens": 0,
+              "modelName": "claude-sonnet-5-5",
+              "outputTokens": 54
+            }
+          ],
+          "modelsUsed": ["claude-opus-5-5", "claude-sonnet-5-5"],
+          "outputTokens": 49844,
+          "totalCost": 8.029811,
+          "totalTokens": 17112122
+        },
+        {
+          "agent": "codex",
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 224730092,
+          "inputTokens": 2751769,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 101583843,
+              "cost": 8.667435,
+              "inputTokens": 172393,
+              "modelName": "gpt-6.1-terra",
+              "outputTokens": 28910
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 123146249,
+              "cost": 1.845061,
+              "inputTokens": 2579376,
+              "modelName": "gpt-6-luna",
+              "outputTokens": 532509
+            }
+          ],
+          "modelsUsed": ["gpt-6-luna", "gpt-6.1-terra"],
+          "outputTokens": 561419,
+          "totalCost": 10.512495,
+          "totalTokens": 228043281
+        },
+        {
+          "agent": "opencode",
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 5874,
+          "inputTokens": 1250,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 5874,
+              "cost": 0.000256,
+              "inputTokens": 1250,
+              "modelName": "mimo-v2.6-flash-free",
+              "outputTokens": 217
+            }
+          ],
+          "modelsUsed": ["mimo-v2.6-flash-free"],
+          "outputTokens": 217,
+          "totalCost": 0.000256,
+          "totalTokens": 7354
+        }
+      ],
+      "cacheCreationTokens": 473832,
+      "cacheReadTokens": 241324215,
+      "inputTokens": 2753218,
+      "metadata": {
+        "agents": ["claude", "codex", "opencode"]
+      },
+      "modelBreakdowns": [
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 101583843,
+          "cost": 8.667435,
+          "inputTokens": 172393,
+          "modelName": "gpt-6.1-terra",
+          "outputTokens": 28910
+        },
+        {
+          "cacheCreationTokens": 459767,
+          "cacheReadTokens": 16565931,
+          "cost": 7.970769,
+          "inputTokens": 197,
+          "modelName": "claude-opus-5-5",
+          "outputTokens": 49789
+        },
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 123146249,
+          "cost": 1.845061,
+          "inputTokens": 2579376,
+          "modelName": "gpt-6-luna",
+          "outputTokens": 532509
+        },
+        {
+          "cacheCreationTokens": 14065,
+          "cacheReadTokens": 22317,
+          "cost": 0.059042,
+          "inputTokens": 0,
+          "modelName": "claude-sonnet-5-5",
+          "outputTokens": 54
+        },
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 5874,
+          "cost": 0.000256,
+          "inputTokens": 1250,
+          "modelName": "mimo-v2.6-flash-free",
+          "outputTokens": 217
+        }
+      ],
+      "modelsUsed": [
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+        "mimo-v2.6-flash-free"
+      ],
+      "outputTokens": 611481,
+      "period": "2026-11-02",
+      "totalCost": 18.542561,
+      "totalTokens": 245162758
+    }
+  ],
+  "monthly": [
+    {
+      "agent": "all",
+      "agents": [
+        {
+          "agent": "claude",
+          "cacheCreationTokens": 3402757,
+          "cacheReadTokens": 238881306,
+          "inputTokens": 1820,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 3388692,
+              "cacheReadTokens": 238858989,
+              "cost": 82.404632,
+              "inputTokens": 1819,
+              "modelName": "claude-opus-5-5",
+              "outputTokens": 588332
+            },
+            {
+              "cacheCreationTokens": 14065,
+              "cacheReadTokens": 22317,
+              "cost": 0.059042,
+              "inputTokens": 0,
+              "modelName": "claude-sonnet-5-5",
+              "outputTokens": 54
+            }
+          ],
+          "modelsUsed": ["claude-opus-5-5", "claude-sonnet-5-5"],
+          "outputTokens": 588387,
+          "totalCost": 82.463674,
+          "totalTokens": 242874272
+        },
+        {
+          "agent": "codex",
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 453593170,
+          "inputTokens": 5124865,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 298019211,
+              "cost": 27.05055,
+              "inputTokens": 792393,
+              "modelName": "gpt-6.1-terra",
+              "outputTokens": 180766
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 155573959,
+              "cost": 2.521098,
+              "inputTokens": 4332471,
+              "modelName": "gpt-6-luna",
+              "outputTokens": 737359
+            }
+          ],
+          "modelsUsed": ["gpt-6-luna", "gpt-6.1-terra"],
+          "outputTokens": 918126,
+          "totalCost": 29.571648,
+          "totalTokens": 459636162
+        },
+        {
+          "agent": "opencode",
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 375583,
+          "inputTokens": 21162,
+          "modelBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 375583,
+              "cost": 0.005487,
+              "inputTokens": 21162,
+              "modelName": "mimo-v2.6-flash-free",
+              "outputTokens": 1642
+            }
+          ],
+          "modelsUsed": ["mimo-v2.6-flash-free"],
+          "outputTokens": 1642,
+          "totalCost": 0.005487,
+          "totalTokens": 402006
+        }
+      ],
+      "cacheCreationTokens": 3402757,
+      "cacheReadTokens": 692850060,
+      "inputTokens": 5147847,
+      "metadata": {
+        "agents": ["claude", "codex", "opencode"]
+      },
+      "modelBreakdowns": [
+        {
+          "cacheCreationTokens": 3388692,
+          "cacheReadTokens": 238858989,
+          "cost": 82.404632,
+          "inputTokens": 1819,
+          "modelName": "claude-opus-5-5",
+          "outputTokens": 588332
+        },
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 298019211,
+          "cost": 27.05055,
+          "inputTokens": 792393,
+          "modelName": "gpt-6.1-terra",
+          "outputTokens": 180766
+        },
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 155573959,
+          "cost": 2.521098,
+          "inputTokens": 4332471,
+          "modelName": "gpt-6-luna",
+          "outputTokens": 737359
+        },
+        {
+          "cacheCreationTokens": 14065,
+          "cacheReadTokens": 22317,
+          "cost": 0.059042,
+          "inputTokens": 0,
+          "modelName": "claude-sonnet-5-5",
+          "outputTokens": 54
+        },
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 375583,
+          "cost": 0.005487,
+          "inputTokens": 21162,
+          "modelName": "mimo-v2.6-flash-free",
+          "outputTokens": 1642
+        }
+      ],
+      "modelsUsed": [
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+        "mimo-v2.6-flash-free"
+      ],
+      "outputTokens": 1508157,
+      "period": "2026-11",
+      "totalCost": 112.040809,
+      "totalTokens": 702912441
+    }
+  ],
+  "session": [
+    {
+      "agent": "codex",
+      "cacheCreationTokens": 0,
+      "cacheReadTokens": 298019211,
+      "inputTokens": 792393,
+      "metadata": {
+        "lastActivity": "2026-11-10T06:22:52.879Z",
+        "reasoningOutputTokens": 48886
+      },
+      "modelBreakdowns": [
+        {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 298019211,
+          "cost": 27.05055,
+          "inputTokens": 792393,
+          "modelName": "gpt-6.1-terra",
+          "outputTokens": 180766
+        }
+      ],
+      "modelsUsed": ["gpt-6.1-terra"],
+      "outputTokens": 180766,
+      "period": "session-0001",
+      "totalCost": 27.05055,
+      "totalTokens": 298992371
+    },
+    {
+      "agent": "claude",
+      "cacheCreationTokens": 677924,
+      "cacheReadTokens": 38020236,
+      "inputTokens": 291,
+      "metadata": {
+        "lastActivity": "2026-11-10T05:38:51.003Z"
+      },
+      "modelBreakdowns": [
+        {
+          "cacheCreationTokens": 677924,
+          "cacheReadTokens": 38020236,
+          "cost": 13.049647,
+          "inputTokens": 291,
+          "modelName": "claude-opus-5-5",
+          "outputTokens": 99695
+        }
+      ],
+      "modelsUsed": ["claude-opus-5-5"],
+      "outputTokens": 99695,
+      "period": "session-0002",
+      "totalCost": 13.049647,
+      "totalTokens": 38798147
+    },
+    {
+      "agent": "claude",
+      "cacheCreationTokens": 133104,
+      "cacheReadTokens": 38380614,
+      "inputTokens": 167,
+      "metadata": {
+        "lastActivity": "2026-11-10T05:22:18.806Z"
+      },
+      "modelBreakdowns": [
+        {
+          "cacheCreationTokens": 133104,
+          "cacheReadTokens": 38380614,
+          "cost": 9.921816,
+          "inputTokens": 167,
+          "modelName": "claude-opus-5-5",
+          "outputTokens": 62085
+        }
+      ],
+      "modelsUsed": ["claude-opus-5-5"],
+      "outputTokens": 62085,
+      "period": "session-0003",
+      "totalCost": 9.921816,
+      "totalTokens": 38575972
+    }
+  ],
+  "totals": {
+    "cacheCreationTokens": 3402757,
+    "cacheReadTokens": 692850060,
+    "inputTokens": 5147847,
+    "outputTokens": 1508157,
+    "totalCost": 112.040809,
+    "totalTokens": 702912441,
+    "unpricedModels": ["example-free-model"]
+  }
+}

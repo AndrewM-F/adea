@@ -12,7 +12,7 @@ import '../globals.css'
  * deep links survive a view or scene switch.
  */
 export type WorkspaceSearch = {
-  app?: 'kanban' | 'source-control' | 'library'
+  app?: 'kanban' | 'source-control' | 'usage' | 'library'
   channel?: string
   characterDesigner?: string
   character?: string

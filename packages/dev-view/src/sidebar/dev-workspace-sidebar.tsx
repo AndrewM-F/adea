@@ -13,6 +13,12 @@
  * worktree rows on screen (≤50 ids), refreshed when that set changes, when a
  * watched worktree reports a status invalidation, or on visibility — never
  * per keystroke. Mutations load on first use.
+ *
+ * Source control: one `dev.gitbutler.status` read per refresh says whether the Worktrees switch is
+ * on. OFF (GitButler mode) lists each project's main checkout and its sessions, each on its own
+ * GitButler branch, and "New session" starts a session in the main checkout; ON lists worktrees
+ * and offers the New worktree popover (also on ⌘⇧N). Adding the first git repository offers the
+ * GitButler consent card (loaded on demand) when GitButler is missing.
  */
 import { displayBranch } from '../branch-name'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -21,6 +27,13 @@ import type { Scope } from '@adea-ai/types/dev-runtime'
 import { ContextualSidebar } from '@adea-ai/ui/components/layout/contextual-sidebar'
 import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import { PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
+import { toast } from '@adea-ai/ui/components/ui/toast'
+import type { GitButlerState } from '@adea-ai/types/dev-runtime'
+import { GitBranchPlus } from 'lucide-solid'
 import {
   createViewAdapter,
   type NavMenuItem,
@@ -37,6 +50,7 @@ import {
 } from '@adea-ai/workspace-nav/sidebar-width'
 import { WorkspaceNav } from '@adea-ai/workspace-nav/workspace-nav'
 import {
+  For,
   Show,
   Suspense,
   children,
@@ -51,11 +65,15 @@ import {
   type JSX,
 } from 'solid-js'
 
+import type { GitButlerClient } from '../gitbutler/client'
+import { GitButlerMark } from '../gitbutler/mark'
 import type { DevProjectNames, DevRuntimeService } from '../platform'
+import { effectiveShortcuts, shortcutRows } from '../shortcuts'
 import type { DevCleanupPlan } from './dev-nav-actions'
 import {
   buildDevNavSource,
   fixtureRuns,
+  isSessionLeafId,
   leafIdForSession,
   machineProjectId,
   sessionForLeaf,
@@ -75,6 +93,8 @@ import {
   readDevDiffSummaries,
 } from './dev-nav-runtime'
 import type { TaskLifecycleState, WorkspaceAccentId } from '@adea-ai/types'
+import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popover'
+import { suggestWorktreeName } from './worktree-name'
 
 const DevNameDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
@@ -91,7 +111,49 @@ const DevNewProjectDialog = lazy(() =>
 const DevProjectSettingsDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevProjectSettingsDialog }))
 )
+const GitButlerConsentCard = lazy(() =>
+  import('../gitbutler/consent-card').then((module) => ({ default: module.GitButlerConsentCard }))
+)
 const loadActions = () => import('./dev-nav-actions')
+// The GitButler client decodes with the runtime type module; it loads on the first status read so
+// the eager sidebar does not carry it.
+const loadGitButlerClient = () => import('../gitbutler/client')
+
+/** Set once "Using your GitButler" has been shown on this device. */
+const USING_GITBUTLER_TOAST_KEY = 'adea:gitbutler:using-toast-shown'
+let usingGitButlerToastShown = false
+
+function claimUsingGitButlerToast(): boolean {
+  if (usingGitButlerToastShown) return false
+  usingGitButlerToastShown = true
+  try {
+    if (globalThis.localStorage?.getItem(USING_GITBUTLER_TOAST_KEY)) return false
+    globalThis.localStorage?.setItem(USING_GITBUTLER_TOAST_KEY, '1')
+  } catch {
+    // Storage may be unavailable; the module flag still keeps it to once per page.
+  }
+  return true
+}
+
+/** The New worktree chord as the person has it bound (⌘⇧N by default). */
+function newWorktreeChord() {
+  return effectiveShortcuts().filter((entry) => entry.id === 'dev.new-worktree')
+}
+
+function newWorktreeKeys(): readonly string[] {
+  return shortcutRows(newWorktreeChord(), platformModifierKey()).at(0)?.keys ?? []
+}
+
+function newWorktreeAriaKeys(): string | undefined {
+  const chord = newWorktreeChord().at(0)
+  if (!chord) return undefined
+  const modifiers = [
+    ...(chord.mod ? ['Meta'] : []),
+    ...(chord.shift ? ['Shift'] : []),
+    ...(chord.alt ? ['Alt'] : []),
+  ]
+  return [...modifiers, chord.key.toUpperCase()].join('+')
+}
 
 /** Leaf status follows harness runs; the poll stops while the window is hidden. */
 const DEV_NAV_POLL_MS = 30_000
@@ -176,10 +238,22 @@ export type DevWorkspaceSidebarProps = Readonly<{
   pickFolder?: () => Promise<string | null | undefined>
   /** Registers an opener so center-pane empty states can start "New project". */
   registerAddProject?: (open: () => void) => void
+  /**
+   * Registers the ⌘⇧N handler: it opens the New worktree popover for the selected (or first)
+   * project while worktrees are on, and does nothing while they are off.
+   */
+  registerNewWorktree?: (open: () => void) => void
 }>
 
 type DialogState =
-  | Readonly<{ kind: 'new-worktree'; project: NavProject; repoId: string; baseRef: string }>
+  | Readonly<{
+      kind: 'new-worktree'
+      project: NavProject
+      repoId: string
+      baseRef: string
+      /** Other bases the popover offers after `baseRef`. */
+      baseRefs?: readonly string[]
+    }>
   | Readonly<{ kind: 'rename-worktree'; record: DevNavWorktreeRecord; label: string }>
   | Readonly<{ kind: 'archive-worktree'; record: DevNavWorktreeRecord; label: string }>
   | Readonly<{
@@ -229,6 +303,24 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const [dialog, setDialog] = createSignal<DialogState>()
   const [pendingLeafId, setPendingLeafId] = createSignal<string>()
   const [diffTick, setDiffTick] = createSignal(0)
+  // The runtime's source-control state; undefined (fixtures, a runtime without GitButler support,
+  // or before the first read) keeps today's worktree mode.
+  const [gitButler, setGitButler] = createSignal<GitButlerState>()
+  const [consentCard, setConsentCard] = createSignal<GitButlerState>()
+  let gitButlerClient: GitButlerClient | undefined
+  let gitButlerRuntime: DevRuntimeService | undefined
+  const loadGitButler = async (): Promise<GitButlerClient> => {
+    const runtime = props.runtime
+    if (!gitButlerClient || gitButlerRuntime !== runtime) {
+      const { createGitButlerClient } = await loadGitButlerClient()
+      gitButlerClient = createGitButlerClient(runtime, () => props.scope)
+      gitButlerRuntime = runtime
+    }
+    return gitButlerClient
+  }
+  const [consentClient, setConsentClient] = createSignal<GitButlerClient>()
+  /** Worktrees OFF: sessions share the main checkout, each on its own GitButler branch. */
+  const worktreesOff = () => gitButler()?.worktrees === false
 
   const production = () => !props.fixture && Boolean(props.scope)
   const activeWorkspaceId = () =>
@@ -243,8 +335,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // Fixture statuses come from the session badges; production reads runs.
   const effectiveRuns = () => (props.fixture ? fixtureRuns(props.bindings) : runs())
 
-  const built = createMemo(() =>
-    buildDevNavSource({
+  const built = createMemo(() => {
+    const control = gitButler()
+    return buildDevNavSource({
       activeWorkspaceId: activeWorkspaceId(),
       activeWorkspaceName: props.host?.activeWorkspaceName,
       workspaces: props.host?.workspaces ?? [],
@@ -256,8 +349,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       diffs: diffs(),
       taskStates: props.host?.taskStates,
       locations: props.fixture ? [] : locations(),
+      ...(control
+        ? {
+            sourceControl: {
+              worktrees: control.worktrees,
+              sessionBranches: control.sessionBranches,
+            },
+          }
+        : {}),
     })
-  )
+  })
   // Rebuilds that change nothing keep the rendered rows (and their focus).
   const source = createMemo<ReturnType<typeof buildDevNavSource>>((previous) => {
     const next = built()
@@ -325,7 +426,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         ? {
             projectId: project.id,
             projectName: project.name,
-            ...(leaf?.branchRef ? { branch: leaf.branchRef } : {}),
+            // A session row (Worktrees OFF) names its GitButler branch on its second line.
+            ...(leaf?.branchRef || leaf?.secondaryLine
+              ? { branch: leaf.branchRef ?? leaf.secondaryLine }
+              : {}),
           }
         : undefined
     )
@@ -333,10 +437,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   onCleanup(() => props.onSelectedLeafChange?.(undefined))
 
   // ─── Runtime reads ────────────────────────────────────────────────────────
+  let gitButlerGeneration = 0
+  const readGitButler = async (): Promise<GitButlerState | undefined> => {
+    if (!production() || !props.scope) return undefined
+    const generation = ++gitButlerGeneration
+    try {
+      const next = await (await loadGitButler()).status()
+      if (generation === gitButlerGeneration) setGitButler(next)
+      return next
+    } catch {
+      // A runtime without GitButler support keeps worktree mode.
+      return undefined
+    }
+  }
+
   let refreshGeneration = 0
   const refresh = async () => {
     const scope = props.scope
     if (!production() || !scope) return
+    void readGitButler()
     const generation = ++refreshGeneration
     const [nextWorktrees, nextRuns, nextLocations] = await Promise.all([
       listDevWorktrees(props.runtime, scope),
@@ -360,6 +479,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           setRuns([])
           setLocations([])
           setDiffs(new Map())
+          setGitButler(undefined)
           return
         }
         void refresh()
@@ -421,6 +541,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   })
 
   onMount(() => props.registerAddProject?.(() => openNewProject()))
+  onMount(() => props.registerNewWorktree?.(() => openNewWorktreeFromShortcut()))
 
   // ─── Adapter and menus ────────────────────────────────────────────────────
   const baseAdapter = createViewAdapter()
@@ -436,6 +557,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
   // Leaf sharing ships separately; until then Share stays out of the menu.
   const leafMenu = (leaf: NavLeaf): readonly NavMenuItem[] => {
+    // A session row (Worktrees OFF) is not a worktree: no rename, archive, merge or cleanup.
+    if (isSessionLeafId(leaf.id)) return [{ id: 'copy-link', label: 'Copy link' }]
     const editor = props.openInEditor?.()
     const terminal = props.openInTerminal?.()
     return baseAdapter
@@ -455,7 +578,9 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           : [item]
       )
   }
-  const adapter: ViewAdapter = { ...baseAdapter, projectMenu, leafMenu }
+  const leafNoun = (leaf: NavLeaf) =>
+    isSessionLeafId(leaf.id) ? 'Session' : baseAdapter.leafNoun(leaf)
+  const adapter: ViewAdapter = { ...baseAdapter, projectMenu, leafMenu, leafNoun }
 
   let copyGeneration = 0
   const fail = (text: string) => {
@@ -564,29 +689,217 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       })
   }
 
+  const primaryCheckout = (projectId: string) =>
+    [...source().targets.values()].find(
+      (target) => target.projectId === projectId && target.worktree?.kind === 'primary'
+    )?.worktree
+
+  /** What a new worktree in `project` branches from, or why it cannot be made. */
+  const newWorktreeFor = (
+    project: NavProject
+  ): Extract<DialogState, { kind: 'new-worktree' }> | Readonly<{ error: string }> | undefined => {
+    const binding = source().projects.get(project.id)?.binding
+    if (!binding || binding.source === 'none') return undefined
+    const checkout = primaryCheckout(project.id)
+    const repoId = checkout?.repoId ?? binding.repoIds?.[0] ?? binding.repository
+    // New worktrees branch from the project's default base, else the
+    // checkout's current branch.
+    const baseRef = binding.branch || checkout?.headRef || checkout?.branchRef || 'HEAD'
+    if (!repoId) return { error: `${project.name} has no registered repository to branch from.` }
+    const baseRefs = [
+      ...new Set(
+        [baseRef, checkout?.headRef, checkout?.branchRef].filter(
+          (ref): ref is string => typeof ref === 'string' && ref !== ''
+        )
+      ),
+    ]
+    return { kind: 'new-worktree', project, repoId, baseRef, baseRefs }
+  }
+
   const createLeaf = (project: NavProject) => {
     setActionError(undefined)
-    const binding = source().projects.get(project.id)?.binding
-    if (!binding || binding.source === 'none') {
-      // A session runs in a worktree, so a project needs a repository first.
+    const next = newWorktreeFor(project)
+    if (!next) {
+      // A session runs in a checkout, so a project needs a repository first.
       if (production())
         setDialog({ kind: 'add-repository', projectId: project.id, name: project.name })
       else fail(`${project.name} has no local repository on this device.`)
       return
     }
-    const checkout = [...source().targets.values()].find(
-      (target) => target.projectId === project.id && target.worktree?.kind === 'primary'
-    )?.worktree
-    const repoId = checkout?.repoId ?? binding.repoIds?.[0] ?? binding.repository
-    // New worktrees branch from the project's default base, else the
-    // checkout's current branch.
-    const baseRef = binding.branch || checkout?.headRef || checkout?.branchRef || 'HEAD'
-    if (!repoId) {
-      fail(`${project.name} has no registered repository to branch from.`)
+    if ('error' in next) {
+      fail(next.error)
       return
     }
-    setDialog({ kind: 'new-worktree', project, repoId, baseRef })
+    // A remote-only project has no checkout to share; it keeps its worktrees.
+    if (worktreesOff() && source().projects.get(project.id)?.binding?.source !== 'remote_only') {
+      startSessionInCheckout(project)
+      return
+    }
+    setDialog(next)
   }
+
+  /** Worktrees OFF: "New session" starts a session in the main checkout; the runtime branches it. */
+  const startSessionInCheckout = (project: NavProject) => {
+    const checkout = primaryCheckout(project.id)
+    if (!checkout) {
+      fail(`${project.name}'s main checkout is not listed by the runtime yet.`)
+      return
+    }
+    props.announce(`Starting a session in ${project.name}…`)
+    void runAction(async (actions, scope) => {
+      const created = await actions.createSessionOn(props.runtime, scope, project.id, checkout)
+      if (!created.ok) {
+        fail(`A session could not start in ${project.name}: ${created.message}`)
+        return
+      }
+      await props.onBindingsChanged()
+      void readGitButler()
+      props.onSelectSession(project.id, created.value)
+    })
+  }
+
+  // ─── New worktree popover (Worktrees ON) ──────────────────────────────────
+  /** Which popover is open: the "New worktree" row's, or a project row's. */
+  const [worktreePopover, setWorktreePopover] =
+    createSignal<Readonly<{ anchor: 'row' | 'project'; projectId: string }>>()
+
+  const activeProjects = () =>
+    source()
+      .tree.workspaces.find((workspace) => workspace.id === activeWorkspaceId())
+      ?.projects?.filter((project) => !project.machine) ?? []
+
+  /** The selected project when it has a repository, else the first one that does. */
+  const defaultWorktreeProject = (): NavProject | undefined => {
+    const candidates = activeProjects()
+      .filter((project) => {
+        const next = newWorktreeFor(project)
+        return next !== undefined && !('error' in next)
+      })
+      .toSorted((left, right) => left.sortOrder - right.sortOrder)
+    return candidates.find((project) => project.id === props.selectedProjectId) ?? candidates.at(0)
+  }
+
+  const openWorktreePopover = (anchor: 'row' | 'project', project: NavProject | undefined) => {
+    setActionError(undefined)
+    if (!project) {
+      fail('Add a project with a git repository first.')
+      return
+    }
+    const next = newWorktreeFor(project)
+    if (!next) {
+      if (production())
+        setDialog({ kind: 'add-repository', projectId: project.id, name: project.name })
+      return
+    }
+    if ('error' in next) {
+      fail(next.error)
+      return
+    }
+    setWorktreeNeedsRoot(false)
+    setWorktreePopover({ anchor, projectId: project.id })
+  }
+
+  const openNewWorktreeFromShortcut = () => {
+    if (!production() || worktreesOff()) return
+    openWorktreePopover('row', defaultWorktreeProject())
+  }
+
+  const popoverState = () => {
+    const open = worktreePopover()
+    const project = open
+      ? activeProjects().find((candidate) => candidate.id === open.projectId)
+      : undefined
+    const next = project ? newWorktreeFor(project) : undefined
+    return next && !('error' in next) ? next : undefined
+  }
+
+  const popoverTarget = () => {
+    const state = popoverState()
+    if (!state) return undefined
+    const taken = worktrees()
+      .filter((record) => record.projectId === state.project.id)
+      .flatMap((record) => [record.branchRef, record.headRef])
+      .filter((ref): ref is string => typeof ref === 'string')
+    return {
+      projectName: state.project.name,
+      baseRefs: state.baseRefs ?? [state.baseRef],
+      suggestedName: suggestWorktreeName(taken),
+    }
+  }
+
+  const submitPopover = (request: NewWorktreeRequest, authorize = false) => {
+    const state = popoverState()
+    if (!state) return Promise.resolve('This project is no longer listed.')
+    const chosen = { ...state, baseRef: request.baseRef }
+    return authorize
+      ? authorizeWorktreeRoot(chosen, request.branchName, request.startSession)
+      : submitNewWorktree(chosen, request.branchName, request.startSession)
+  }
+
+  const worktreePopoverProps = (anchor: 'row' | 'project', projectId?: string) => ({
+    open:
+      worktreePopover()?.anchor === anchor &&
+      (projectId === undefined || worktreePopover()?.projectId === projectId),
+    target: popoverTarget,
+    onSubmit: (request: NewWorktreeRequest) => submitPopover(request),
+    recovery: () =>
+      worktreeNeedsRoot()
+        ? {
+            label: 'Choose the folder…',
+            run: (request: NewWorktreeRequest) => submitPopover(request, true),
+          }
+        : undefined,
+  })
+
+  /** Worktrees ON: the highlighted "New worktree" row at the top of the projects. */
+  const newWorktreeRow = () => (
+    <NewWorktreePopover
+      {...worktreePopoverProps('row')}
+      onOpenChange={(open) =>
+        open ? openWorktreePopover('row', defaultWorktreeProject()) : setWorktreePopover(undefined)
+      }
+    >
+      <PopoverTrigger
+        as={Button}
+        type="button"
+        variant="subtle"
+        size="sm"
+        class="w-full justify-start"
+        data-slot="dev-new-worktree-row"
+        aria-keyshortcuts={newWorktreeAriaKeys()}
+      >
+        <GitBranchPlus aria-hidden="true" />
+        <span class="min-w-0 flex-1 truncate text-start">New worktree</span>
+        <KbdGroup size="compact" aria-hidden="true">
+          <For each={newWorktreeKeys()}>{(key) => <Kbd size="compact">{key}</Kbd>}</For>
+        </KbdGroup>
+      </PopoverTrigger>
+    </NewWorktreePopover>
+  )
+
+  /** Worktrees ON: each repository project's "New worktree" button. */
+  const projectNewWorktree = (project: NavProject) => (
+    <Show when={newWorktreeFor(project)}>
+      <NewWorktreePopover
+        {...worktreePopoverProps('project', project.id)}
+        placement="right-start"
+        onOpenChange={(open) =>
+          open ? openWorktreePopover('project', project) : setWorktreePopover(undefined)
+        }
+      >
+        <PopoverTrigger
+          as={ActionButton}
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          tooltip="New worktree"
+          aria-label={`New worktree in ${project.name}`}
+        >
+          <GitBranchPlus aria-hidden="true" />
+        </PopoverTrigger>
+      </NewWorktreePopover>
+    </Show>
+  )
 
   const openNewProject = () => {
     if (!production()) return
@@ -647,7 +960,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   const submitNewWorktree = async (
     state: Extract<DialogState, { kind: 'new-worktree' }>,
-    branchName: string
+    branchName: string,
+    startSession = true
   ): Promise<string | undefined> => {
     const scope = props.scope
     if (!scope) return 'Dev Runtime is unavailable.'
@@ -670,7 +984,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     // "New session" is how a person asks for a terminal: start the session on the worktree just
     // made instead of leaving a session-less worktree to find and click.
     const worktreeId = (result.value as { worktree?: { id?: unknown } } | undefined)?.worktree?.id
-    if (typeof worktreeId === 'string') {
+    if (startSession && typeof worktreeId === 'string') {
       props.announce(`Starting a session on ${branchName}…`)
       const created = await actions.createSessionOn(props.runtime, scope, state.project.id, {
         id: worktreeId,
@@ -693,7 +1007,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const [worktreeNeedsRoot, setWorktreeNeedsRoot] = createSignal(false)
   const authorizeWorktreeRoot = async (
     state: Extract<DialogState, { kind: 'new-worktree' }>,
-    branchName: string
+    branchName: string,
+    startSession = true
   ): Promise<string | undefined> => {
     const scope = props.scope
     if (!scope) return 'Dev Runtime is unavailable.'
@@ -703,7 +1018,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const authorized = await actions.authorizeRoot(props.runtime, scope, folder)
     if (!authorized.ok) return authorized.message
     props.announce(`Authorized ${folder}. Creating the worktree…`)
-    return submitNewWorktree(state, branchName)
+    return submitNewWorktree(state, branchName, startSession)
   }
 
   const confirmProject = async (
@@ -748,8 +1063,36 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   })
 
   const onRepositoryImported = async (projectId: string | undefined) => {
+    // Whether this is the device's first repository is read before the projection reloads.
+    const first = !props.bindings.some(
+      (binding) => binding.id !== projectId && (binding.source ?? 'local_repo') !== 'none'
+    )
     if (projectId) await props.host?.onSetProjectSource?.(projectId, 'repository').catch(() => {})
     await props.onBindingsChanged()
+    if (first) await offerGitButler()
+  }
+
+  /**
+   * The first git repository on this device: offer GitButler once. A person who already has it
+   * is told Adea uses it; Windows (unavailable) is never asked.
+   */
+  const offerGitButler = async () => {
+    const state = await readGitButler()
+    if (!state || state.consent !== 'pending') return
+    if (state.gitbutler.state === 'installed') {
+      if (claimUsingGitButlerToast())
+        toast.show({ title: `Using your GitButler ${state.gitbutler.version}`, tone: 'info' })
+      return
+    }
+    if (state.gitbutler.state === 'missing') {
+      setConsentClient(await loadGitButler())
+      setConsentCard(state)
+    }
+  }
+
+  const closeConsentCard = () => {
+    setConsentCard(undefined)
+    void readGitButler()
   }
 
   const workspaceName = () =>
@@ -796,6 +1139,21 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 onOpenProjectSettings={openProjectSettings}
                 onCreateLeaf={createLeaf}
                 onLeafMenuAction={leafAction}
+                projectsLeading={
+                  production() && !worktreesOff() && activeProjects().length > 0
+                    ? newWorktreeRow()
+                    : undefined
+                }
+                projectActions={
+                  production() && !worktreesOff()
+                    ? (project) => projectNewWorktree(project)
+                    : undefined
+                }
+                leafLeading={(leaf) =>
+                  worktreesOff() && leaf.kind === 'checkout' ? (
+                    <GitButlerMark size={14} decorative />
+                  ) : undefined
+                }
                 collapsedProjectIds={collapsed()}
                 onProjectExpandedChange={(projectId, expanded) => {
                   if (expanded === collapsed().has(projectId))
@@ -825,6 +1183,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           onWidthCommit={sidebarWidth.onWidthCommit}
         />
       </div>
+      <Suspense fallback={null}>
+        <Show when={consentCard()} keyed>
+          {(state) => (
+            <Show when={consentClient()}>
+              {(client) => (
+                <GitButlerConsentCard client={client()} state={state} onClose={closeConsentCard} />
+              )}
+            </Show>
+          )}
+        </Show>
+      </Suspense>
       <Suspense fallback={null}>
         <Show when={dialog()} keyed>
           {(state) => {

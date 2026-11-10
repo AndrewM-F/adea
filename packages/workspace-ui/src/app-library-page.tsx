@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bot,
+  ChartColumn,
   Check,
   Code2,
   GitBranch,
@@ -38,6 +39,7 @@ const APP_ICONS = {
   dev: Code2,
   kanban: SquareKanban,
   'source-control': GitBranch,
+  usage: ChartColumn,
 }
 
 /**

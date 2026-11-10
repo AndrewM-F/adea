@@ -4,6 +4,7 @@ import {
   Boxes,
   Brain,
   EyeOff,
+  GitBranch,
   Keyboard,
   Link2,
   LockKeyhole,
@@ -29,6 +30,7 @@ import type { WorkspaceSettingsSection } from './workspace-settings-section'
 const sectionIcons = {
   account: UserRound,
   agents: Bot,
+  'source-control': GitBranch,
   'input-notifications': Mic,
   keyboard: Keyboard,
   'privacy-data': EyeOff,
@@ -47,6 +49,7 @@ const sectionDescriptions: Record<
 > = {
   account: 'Session and installed product information.',
   agents: 'How agent sessions open on this device, and your agents.',
+  'source-control': 'GitButler branches for every agent, and when sessions get worktrees.',
   'input-notifications': 'Dictation, background music and notification preferences.',
   keyboard: 'Every chord Adea binds, and where it works.',
   'privacy-data': 'What this device can read, and what never leaves it.',

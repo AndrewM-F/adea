@@ -51,6 +51,7 @@ const specs = [
   'apps/web/e2e/workspace-navigation-presentation.spec.ts',
   'apps/web/e2e/source-control-app.spec.ts',
   'apps/web/e2e/source-control-shell.spec.ts',
+  'apps/web/e2e/usage-app.spec.ts',
   'apps/web/e2e/workspace-updates.spec.ts',
   'apps/web/e2e/workspace-platform-boundary.spec.ts',
   // Synthetic auth-route verification recovery: pending, rate-limit and

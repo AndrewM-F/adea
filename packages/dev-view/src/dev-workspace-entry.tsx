@@ -1028,6 +1028,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           focusPaneElement(state.focusedLeafId)
           setAnnouncement('Pane moved')
         },
+        newWorktree: () => openNewWorktree?.(),
       },
     })
     onCleanup(() => controller.dispose())
@@ -1057,6 +1058,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     props.onSelectionChange?.({ projectId, sessionId })
   }
   let openAddProjectPanel: (() => void) | undefined
+  /** Registered by the sidebar: ⌘⇧N opens its New worktree popover (no-op with worktrees off). */
+  let openNewWorktree: (() => void) | undefined
   const addProjectFromEmptyState = () => openAddProjectPanel?.()
 
   // No project or session to run in: the center is the one standard placeholder,
@@ -1315,6 +1318,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           announce={setAnnouncement}
           registerAddProject={(open) => {
             openAddProjectPanel = open
+          }}
+          registerNewWorktree={(open) => {
+            openNewWorktree = open
           }}
         />
 

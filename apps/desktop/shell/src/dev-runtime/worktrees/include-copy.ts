@@ -131,25 +131,38 @@ async function listTrackedFiles(root: string): Promise<ReadonlySet<string>> {
 
 /** Build the include-copy plan for one fresh worktree. Fails closed on any
  *  candidate the spec refuses; nothing has been copied when this returns. */
+/** Settings › Source control › "Copy into new worktrees": copied when present and untracked. */
+const ENV_COPY_FILES = ['.env', '.env.local'] as const
+
 export async function planIncludeCopy(input: {
   sourceRoot: string
   destinationRoot: string
   approvals?: ReadonlyArray<string>
+  /** Also copy `.env` and `.env.local` (the user turned the setting on, which approves them). */
+  copyEnvFiles?: boolean
 }): Promise<IncludeCopyPlan | { ran: false }> {
   const contents = await readIncludePatterns(input.sourceRoot)
-  if (contents === null || !hasActivePattern(contents)) {
+  const patterns = contents !== null && hasActivePattern(contents)
+  const envFiles = input.copyEnvFiles
+    ? ENV_COPY_FILES.filter((name) =>
+        lstatSync(join(input.sourceRoot, name), { throwIfNoEntry: false })?.isFile()
+      )
+    : []
+  if (!patterns && envFiles.length === 0) {
     return { ran: false }
   }
 
-  const [candidates, destinationTracked] = await Promise.all([
-    listIgnoredByInclude(input.sourceRoot),
+  const [included, destinationTracked] = await Promise.all([
+    patterns ? listIgnoredByInclude(input.sourceRoot) : Promise.resolve([] as string[]),
     listTrackedFiles(input.destinationRoot),
   ])
+  const envUntracked = envFiles.filter((name) => !destinationTracked.has(name))
+  const candidates = [...new Set([...included, ...envUntracked])]
 
   const destinationRootIdentity = identityOfPath(input.destinationRoot)
   const realSourceRoot = realpathSync(input.sourceRoot)
   const sourceRootIdentity = identityOfPath(realSourceRoot)
-  const approved = new Set(input.approvals ?? [])
+  const approved = new Set([...(input.approvals ?? []), ...envUntracked])
   const items: IncludeCopyCandidate[] = []
   const excluded: Array<{ relativePath: string; reason: 'tracked' }> = []
 
