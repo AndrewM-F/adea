@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.0...v0.118.1) (2026-11-10)
+
+
+### Tests
+
+* **device-sync:** stop the plaintext canary check matching random hex ([4837e40](https://gitlab.com/adea-ai/ade/adea/commit/4837e40cce69eba21c47feb847b1255a47c72eb6))
+
 ## [0.118.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.117.0...v0.118.0) (2026-11-10)
 
 
