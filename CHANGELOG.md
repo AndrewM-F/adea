@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.118.4](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.3...v0.118.4) (2026-11-10)
+
+
+### Bug Fixes
+
+* **dev:** offer a signed-in Pi and show harness turn errors ([d08c424](https://gitlab.com/adea-ai/ade/adea/commit/d08c424de7b8ba5c6dce796df381d9e536d80814))
+* **dev:** start agents in Chat sessions that have none ([9f624ea](https://gitlab.com/adea-ai/ade/adea/commit/9f624ea48a55bb1db4aa1817fe1c663bdb66f043))
+* **relay:** hold live commands behind the keyring hand-over and keep command ids unique ([f5339e2](https://gitlab.com/adea-ai/ade/adea/commit/f5339e2cadf49f7b322e4d25e999d8bcc9951aaa))
+
+
+### Tests
+
+* **e2e:** serve module-only harnesses from one build and rebalance shards on GitLab timings ([935ea45](https://gitlab.com/adea-ai/ade/adea/commit/935ea45ed0f8a9d289ebfb12eb1d93b512eb216b))
+
+
+### CI
+
+* run integration, E2E, Sim host and preview guard in GitLab MRs ([1853faa](https://gitlab.com/adea-ai/ade/adea/commit/1853faa7168edfa2382929cfe6260a2423a9814c))
+
+
+### Maintenance
+
+* **desktop:** adopt framework helpers and drop the orphaned installer harness ([56ff344](https://gitlab.com/adea-ai/ade/adea/commit/56ff3442ed9e2722173cedb02109109dd2b2f70f))
+
 ## [0.118.3](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.2...v0.118.3) (2026-11-10)
 
 
