@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.6](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.5...v0.118.6) (2026-11-10)
+
+
+### Tests
+
+* **e2e:** load dev-server harnesses from a per-worker bundled build ([6e1886d](https://gitlab.com/adea-ai/ade/adea/commit/6e1886dc7e884359e2fa8d7307312d547cdd3c29))
+
 ## [0.118.5](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.4...v0.118.5) (2026-11-10)
 
 
