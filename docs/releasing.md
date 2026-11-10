@@ -7,33 +7,33 @@ publication is deferred so source version updates cannot bypass platform qualifi
 
 ## Desktop release lane
 
-The desktop app releases through the shared app-framework release workflows,
-called from four files in this repository and pinned to one framework commit:
+The desktop app releases from GitLab release tag pipelines, with the app-framework's local
+release mode (`.gitlab/desktop-release.yml`, `scripts/desktop-release.sh`):
 
-- `.github/workflows/desktop-release-control.yml` cuts and promotes. Every push to
-  main cuts a dev prerelease `v<version>-dev.N`, where `<version>` is the current
-  Release Please version and N counts from 1 for each version (`v0.112.0-dev.15`
-  is followed by `v0.113.0-dev.1`). Each scheduled run (12:23 UTC today; the cron
-  is the cadence and can be any interval) builds the newest Release Please release
-  `v<version>` as the daily prerelease and then promotes the newest qualified
-  daily once 96 hours have passed since the last stable, so stable moves about
-  every four days. This is the schedule every
-  framework app shares; the framework workflow plans it. A manual dispatch picks
-  one operation (`dev`, `daily` or `stable`). While the `CI_BILLING_PAUSED`
-  repository variable is `true`, the push and schedule cuts are skipped; a
-  dispatch still runs. `STABLE_PROMOTION_HELD=true` holds promotion.
-- `.github/workflows/desktop-release-assets.yml` (dispatched by each cut, run
-  name `framework-release-assets:<tag>`) builds, qualifies, signs and publishes
-  one tag's assets for macOS ARM64, Windows x64 and Linux x64. For a daily it
-  then dispatches `.github/workflows/desktop-release-finalize.yml`, which turns
-  the qualified Release Please draft into a published prerelease.
-- `apps/desktop/release-config.json` names both workflows, the app identity, the
-  version source (`apps/desktop/package.json`), the 96-hour soak, the asset names, the signed channel
-  descriptors and the trust root (`releaseSigningKeys`).
+- Release Please (CircleCI) tags each release `v<version>` on main. That tag's pipeline runs
+  `desktop-daily:macos-arm64` on the Mac shell runner: it cuts the daily for the tag's commit,
+  builds the macOS ARM64 installer, update archive and CLI archive (ad-hoc signed; there is no
+  Developer ID), signs the channel descriptors with the update key, uploads the staged tree to
+  the release feed (Cloudflare R2, served at `https://adea.dev/releases/adea/`) in plan order with
+  the channel pointers last, verifies the feed and links every file on the GitLab release.
+- `desktop-stable` then promotes the newest qualified daily once 96 hours have passed since the
+  last stable, so stable moves about every four days. It signs nothing: each daily already
+  carries its stable descriptors. `STABLE_PROMOTION_HELD=true` holds promotion.
+- Both jobs run only when the protected project variable `DESKTOP_RELEASE_ENABLED` is `true`,
+  one at a time (`resource_group: desktop-release`). The update key and R2 token are protected,
+  masked project variables, so only protected tags see them; the script decodes the key into the
+  signing process's environment alone.
+- Linux x64 and Windows x64 have no release runner yet, so a release records them as skipped.
+  `release-local.sh desktop` (adea-ai/misc/local-release) runs the same steps from a machine by
+  hand and stays the fallback, including for a dev prerelease.
+- `apps/desktop/release-config.json` names the app identity, the version source
+  (`apps/desktop/package.json`), the 96-hour soak, the asset names, the signed channel
+  descriptors, the trust root (`releaseSigningKeys`) and the feed (`releaseFeed`). Its
+  `releaseWorkflows` still names the GitHub workflows, which have not run since GitHub Actions
+  was turned off on the mirror (October 31); the local release mode does not use them.
 
 Release Please maintains the lockstep source package versions and the canonical
-root CHANGELOG.md (`release.yml`), and its draft release `v<version>` is what the
-schedule builds as the daily. The tag's version is stamped into the build
+root CHANGELOG.md, and its tag `v<version>` is what the tag pipeline builds as the daily. The tag's version is stamped into the build
 (`ADEA_APP_RELEASE_VERSION`).
 
 When the Release Please workflow is unavailable, prepare its source version
@@ -51,8 +51,8 @@ gates.
 
 Promotion takes the batch of qualified dailies published since the last stable;
 once its oldest member has soaked for 96 hours, the newest qualified member is
-marked stable and GitHub Latest. Setting the `STABLE_PROMOTION_HELD` repository
-variable to `true` holds promotion. There is no soak bypass.
+marked stable. Setting the `STABLE_PROMOTION_HELD` project variable to `true`
+holds promotion. There is no soak bypass.
 
 Updates follow the channel the user picked in the app; see
 [the updater spec](specs/updater.md). Installs of the old dated builds need one
