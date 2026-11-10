@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.117.0...v0.118.0) (2026-11-10)
+
+
+### Features
+
+* Usage app (ccusage) and GitButler integration ([4af91ec](https://gitlab.com/adea-ai/ade/adea/commit/4af91ec65f5f6d7558d1bdc4ca6fcbe0831d5055))
+
 ## [0.117.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.5...v0.117.0) (2026-11-10)
 
 
