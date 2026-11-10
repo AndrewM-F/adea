@@ -12,58 +12,28 @@
 // and the controls meet keyboard/focus/zoom/reduced-motion acceptance in
 // a real browser. The harness serves the production ChatView against the
 // REAL resolver fed by a scripted port backend; no backend, database, or
-// shared service is touched. The vite server binds an ephemeral loopback
-// port and closes after the file.
+// shared service is touched. The harness is built once per file and served
+// on an ephemeral loopback port that closes after the file.
 import axe from 'axe-core'
 import { expect, test, type Page } from '@playwright/test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { createServer, type ViteDevServer } from 'vite'
-import solid from 'vite-plugin-solid'
 
-let server: ViteDevServer | undefined
-let cacheDir = ''
+import {
+  startBundledHarnessServer,
+  type BundledHarnessServer,
+} from './helpers/bundled-harness-server'
+
+let harness: BundledHarnessServer | undefined
 let url = ''
+// One development build of the harness, served as files: a fresh browser context per test then
+// loads a few bundled modules instead of the dev server's unbundled module graph.
 test.beforeAll(async () => {
-  const root = resolve(process.cwd(), 'apps/web')
-  const harness = '/@fs' + resolve(root, 'e2e/helpers/direct-session-handoff-harness-app.tsx')
-  // A private optimizer cache. The managed dev server owns node_modules/.vite; this instance must
-  // not rewrite the dependency hashes that a running app has already requested, or later harness
-  // pages on that server fail with 504 Outdated Optimize Dep.
-  cacheDir = mkdtempSync(join(tmpdir(), 'adea-direct-handoff-vite-'))
-  server = await createServer({
-    configFile: false,
-    root,
-    cacheDir,
-    logLevel: 'error',
-    plugins: [
-      solid(),
-      {
-        name: 'direct-handoff-mounted-fixture',
-        configureServer(fixture) {
-          // The page has no icon of its own; without one the browser asks for /favicon.ico,
-          // this server answers 404, and Chromium reports that as a console error.
-          fixture.middlewares.use('/__direct-handoff', (_request, response) => {
-            response.setHeader('Content-Type', 'text/html')
-            response.end(
-              `<html><head><link rel="icon" href="data:,"></head><body><div id="harness-root"></div><script type="module" src="${harness}"></script></body></html>`
-            )
-          })
-        },
-      },
-    ],
-    resolve: { dedupe: ['solid-js'], conditions: ['solid', 'browser', 'development'] },
-    server: { host: '127.0.0.1', port: 0, strictPort: true },
+  harness = await startBundledHarnessServer({
+    '/__direct-handoff': 'e2e/helpers/direct-session-handoff-harness-app.tsx',
   })
-  await server.listen()
-  const address = server.httpServer?.address()
-  if (!address || typeof address === 'string') throw new Error('Handoff fixture did not bind')
-  url = `http://127.0.0.1:${address.port}/__direct-handoff`
+  url = `${harness.origin}/__direct-handoff`
 })
 test.afterAll(async () => {
-  await server?.close()
-  rmSync(cacheDir, { recursive: true, force: true })
+  await harness?.close()
 })
 
 function trackPageErrors(page: Page): string[] {

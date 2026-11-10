@@ -1,59 +1,23 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { createServer, type ViteDevServer } from 'vite'
-import solid from 'vite-plugin-solid'
 
-let server: ViteDevServer | undefined
-let cacheDir = ''
+import {
+  startBundledHarnessServer,
+  type BundledHarnessServer,
+} from './helpers/bundled-harness-server'
+
+let harness: BundledHarnessServer | undefined
 let url = ''
+// One development build of the harness, served as files: a fresh browser context per test then
+// loads a few bundled modules instead of the dev server's unbundled module graph.
 test.beforeAll(async () => {
-  const root = resolve(process.cwd(), 'apps/web')
-  const harness = '/@fs' + resolve(root, 'e2e/helpers/lead-role-choices-harness-app.tsx')
-  const swapHarness = '/@fs' + resolve(root, 'e2e/helpers/lead-role-client-swap-harness-app.tsx')
-  // A private optimizer cache. The managed dev server owns node_modules/.vite; this instance must
-  // not rewrite the dependency hashes that a running app has already requested.
-  cacheDir = mkdtempSync(join(tmpdir(), 'adea-lead-roles-vite-'))
-  server = await createServer({
-    configFile: false,
-    root,
-    cacheDir,
-    // This module-only fixture serves no public assets. Preserve unrelated sync copies.
-    publicDir: false,
-    // Serve this ESM fixture graph directly; do not scan unrelated application HTML/assets.
-    optimizeDeps: { noDiscovery: true, include: [] },
-    logLevel: 'error',
-    plugins: [
-      solid(),
-      {
-        name: 'lead-payer-mounted-fixture',
-        configureServer(fixture) {
-          for (const [path, script] of [
-            ['/__lead-roles', harness],
-            ['/__lead-client-swap', swapHarness],
-          ])
-            fixture.middlewares.use(path, (_request, response) => {
-              response.setHeader('Content-Type', 'text/html')
-              response.end(
-                `<html><body><div id="harness-root"></div><script type="module" src="${script}"></script></body></html>`
-              )
-            })
-        },
-      },
-    ],
-    resolve: { dedupe: ['solid-js'], conditions: ['solid', 'browser', 'development'] },
-    // The fixture modules are static; no HMR or repository-wide asset watcher is needed.
-    server: { watch: null, host: '127.0.0.1', port: 0, strictPort: true },
+  harness = await startBundledHarnessServer({
+    '/__lead-roles': 'e2e/helpers/lead-role-choices-harness-app.tsx',
+    '/__lead-client-swap': 'e2e/helpers/lead-role-client-swap-harness-app.tsx',
   })
-  await server.listen()
-  const address = server.httpServer?.address()
-  if (!address || typeof address === 'string') throw new Error('Lead fixture did not bind')
-  url = `http://127.0.0.1:${address.port}/__lead-roles`
+  url = `${harness.origin}/__lead-roles`
 })
 test.afterAll(async () => {
-  await server?.close()
-  rmSync(cacheDir, { recursive: true, force: true })
+  await harness?.close()
 })
 
 async function customize(page: Page) {

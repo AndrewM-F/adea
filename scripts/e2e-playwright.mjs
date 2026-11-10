@@ -137,71 +137,72 @@ if (!Number.isInteger(index) || index < 1 || (total > 1 && index > total)) {
   console.error(`Unsupported E2E_SHARD_INDEX ${process.env.E2E_SHARD_INDEX} for ${total} shard(s)`)
   process.exit(1)
 }
-// Whole-file wall seconds: the median over the eight-shard hosted runs
-// 41189710640, 41189927569, 41190096310, 41191597940, 41193589506, 41195107695,
-// 41195379592, 41196094549, 41199076285, 41200899445, 41200960848, 41203351987,
-// 41203354740, 41203377097, 41204956576 and 41205024412. Each value is the gap
-// between consecutive test completions in the list reporter's timestamped log,
-// so it includes retries, hooks and the pauses between tests, rounded up per
-// file. A new spec gets a conservative estimate until a later run supplies
-// data; weights affect placement only, never which specs execute.
+// Whole-file wall seconds on the GitLab tests runners (Docker linux-arm64 on the Mac), from the
+// four-shard run in pipeline 3049661125. Each value is the gap between consecutive test
+// completions in the list reporter's timestamped log, so it includes retries, hooks and the
+// pauses between tests, rounded up per file; the first file of each shard also carries the web
+// server start. direct-session-handoff, lead-role-choices and lead-payer-journey are estimates
+// for their bundled harness (helpers/bundled-harness-server.ts), which replaced a per-test
+// dev-server page load of several seconds. A new spec gets a conservative estimate until a later
+// run supplies data; weights affect placement only, never which specs execute.
 const measuredSeconds = {
-  'account-directory-auth.spec.ts': 21,
-  'agent-dev-same-session.spec.ts': 20,
-  'agent-edit-revision.spec.ts': 24,
-  'agent-topics.spec.ts': 5,
-  'app-library-folder-picker-mount.spec.ts': 13,
-  'app-library-history.spec.ts': 22,
-  'app-library-navigation-mount.spec.ts': 6,
-  'appearance-theme-import.spec.ts': 7,
-  'appearance.spec.ts': 96,
-  'auth-verification-resend.spec.ts': 5,
-  'chat-continuity.spec.ts': 7,
-  'chat-transcript-composition.spec.ts': 5,
+  'account-directory-auth.spec.ts': 31,
+  'agent-dev-same-session.spec.ts': 11,
+  'agent-edit-revision.spec.ts': 30,
+  'agent-topics.spec.ts': 14,
+  'app-library-folder-picker-mount.spec.ts': 21,
+  'app-library-history.spec.ts': 27,
+  'app-library-navigation-mount.spec.ts': 7,
+  'appearance-theme-import.spec.ts': 11,
+  'appearance.spec.ts': 130,
+  'auth-verification-resend.spec.ts': 7,
+  'chat-continuity.spec.ts': 8,
+  'chat-transcript-composition.spec.ts': 13,
   'cursor-check.spec.ts': 13,
   'desktop-chat-presentation.spec.ts': 1,
-  'desktop-first-run-chat.spec.ts': 6,
-  'dev-add-project-bridge-fallback.spec.ts': 8,
-  'dev-add-project.spec.ts': 17,
-  'dev-browser-pane.spec.ts': 71,
-  'dev-child-cancel.spec.ts': 10,
-  'dev-session-chat.spec.ts': 8,
-  'dev-view-files-tree.spec.ts': 7,
-  'dev-view-permissions.spec.ts': 19,
-  'dev-view-runtime-terminal.spec.ts': 29,
-  'dev-view-terminal.spec.ts': 11,
-  'dev-view.spec.ts': 109,
-  'direct-session-handoff.spec.ts': 135,
-  'group-addressing.spec.ts': 33,
-  'history-pane.spec.ts': 42,
-  'home-readiness-real.spec.ts': 45,
-  'hosted-agent-sim.spec.ts': 50,
-  'lead-model-pane.spec.ts': 12,
-  'lead-payer-journey.spec.ts': 24,
-  'lead-readiness-machine.spec.ts': 30,
-  'lead-role-choices.spec.ts': 22,
-  'plugins-loading.spec.ts': 2,
-  'private-message.spec.ts': 6,
-  'runtime-inventory.spec.ts': 56,
-  'sidebar-resize.spec.ts': 11,
-  'source-control-app.spec.ts': 100,
-  'source-control-shell.spec.ts': 123,
-  'workspace-archive-lifecycle.spec.ts': 22,
-  'workspace-archive-settings.spec.ts': 35,
-  'workspace-creation-owner.spec.ts': 12,
-  'workspace-deeplink-real.spec.ts': 9,
-  'workspace-form.spec.ts': 11,
-  'workspace-guest.spec.ts': 18,
-  'workspace-lead-entry.spec.ts': 40,
-  'workspace-loading.spec.ts': 1,
+  'desktop-first-run-chat.spec.ts': 7,
+  'dev-add-project-bridge-fallback.spec.ts': 7,
+  'dev-add-project.spec.ts': 55,
+  'dev-browser-pane.spec.ts': 125,
+  'dev-child-cancel.spec.ts': 6,
+  'dev-session-chat.spec.ts': 54,
+  'dev-view-files-tree.spec.ts': 20,
+  'dev-view-permissions.spec.ts': 25,
+  'dev-view-runtime-terminal.spec.ts': 44,
+  'dev-view-terminal.spec.ts': 10,
+  'dev-view.spec.ts': 154,
+  'direct-session-handoff.spec.ts': 75,
+  'group-addressing.spec.ts': 62,
+  'history-pane.spec.ts': 86,
+  'home-readiness-real.spec.ts': 43,
+  'hosted-agent-sim.spec.ts': 134,
+  'lead-model-pane.spec.ts': 17,
+  'lead-payer-journey.spec.ts': 20,
+  'lead-readiness-machine.spec.ts': 13,
+  'lead-role-choices.spec.ts': 25,
+  'plugins-loading.spec.ts': 4,
+  'private-message.spec.ts': 9,
+  'runtime-inventory.spec.ts': 98,
+  'sidebar-resize.spec.ts': 8,
+  'source-control-app.spec.ts': 159,
+  'source-control-shell.spec.ts': 63,
+  'transcript-day-divider.spec.ts': 3,
+  'workspace-archive-lifecycle.spec.ts': 39,
+  'workspace-archive-settings.spec.ts': 64,
+  'workspace-creation-owner.spec.ts': 21,
+  'workspace-deeplink-real.spec.ts': 15,
+  'workspace-form.spec.ts': 17,
+  'workspace-guest.spec.ts': 23,
+  'workspace-lead-entry.spec.ts': 50,
+  'workspace-loading.spec.ts': 2,
   'workspace-menu.spec.ts': 2,
-  'workspace-nav.spec.ts': 12,
-  'workspace-navigation-presentation.spec.ts': 17,
-  'workspace-platform-boundary.spec.ts': 2,
-  'workspace-project-placement.spec.ts': 5,
-  'workspace-settings.spec.ts': 40,
-  'workspace-tooltip.spec.ts': 8,
-  'workspace-updates.spec.ts': 30,
+  'workspace-nav.spec.ts': 18,
+  'workspace-navigation-presentation.spec.ts': 40,
+  'workspace-platform-boundary.spec.ts': 4,
+  'workspace-project-placement.spec.ts': 8,
+  'workspace-settings.spec.ts': 145,
+  'workspace-tooltip.spec.ts': 11,
+  'workspace-updates.spec.ts': 49,
 }
 
 let selectedSpecs = specs
@@ -211,8 +212,8 @@ let selectedSpecs = specs
 if (total > 1) {
   if (new Set(specs).size !== specs.length) throw new Error('Duplicate E2E spec in inventory')
   // Shard 1 also runs the event-listener probe below as a second Playwright
-  // invocation; its measured median cost, server restart included, is 41s.
-  const bins = Array.from({ length: total }, (_, i) => ({ seconds: i === 0 ? 41 : 0, specs: [] }))
+  // invocation; its measured cost on the GitLab runners, server restart included, is 54s.
+  const bins = Array.from({ length: total }, (_, i) => ({ seconds: i === 0 ? 54 : 0, specs: [] }))
   const weight = (spec) => measuredSeconds[spec.slice('apps/web/e2e/'.length)] ?? 30
   const ordered = specs.toSorted((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0))
   for (const spec of ordered) {

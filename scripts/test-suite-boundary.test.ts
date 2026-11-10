@@ -8,6 +8,13 @@ const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8
   scripts: Record<string, string>
 }
 
+// A Vite instance that writes its optimizer cache into a private temporary directory.
+function expectPrivateViteCache(source: string) {
+  expect(source).toContain('    cacheDir,\n')
+  expect(source).toMatch(/cacheDir = mkdtempSync\(join\(tmpdir\(\), /)
+  expect(source).toContain('rmSync(cacheDir, { recursive: true, force: true })')
+}
+
 describe('test suite boundaries', () => {
   test('builds the data consumer state dependency before integration route-flow tests', () => {
     const runner = readFileSync(resolve(root, 'scripts/test-integration.mjs'), 'utf8')
@@ -394,17 +401,19 @@ describe('test suite boundaries', () => {
   test('keeps the lead E2E fixture servers off the managed dev server cache', () => {
     // A second Vite instance that shares node_modules/.vite rewrites the dependency hashes the
     // running app already requested, and the app then fails with a 504 Outdated Optimize Dep.
-    for (const spec of [
-      'lead-role-choices',
-      'lead-payer-journey',
-      'lead-turn-controls',
-      'message-composer',
-    ]) {
-      const source = readFileSync(resolve(root, `apps/web/e2e/${spec}.spec.ts`), 'utf8')
-      expect(source).toContain('    cacheDir,\n')
-      expect(source).toContain('cacheDir = mkdtempSync(join(tmpdir(), ')
-      expect(source).toContain('rmSync(cacheDir, { recursive: true, force: true })')
+    for (const spec of ['lead-turn-controls', 'message-composer']) {
+      expectPrivateViteCache(readFileSync(resolve(root, `apps/web/e2e/${spec}.spec.ts`), 'utf8'))
     }
+    // These fixtures are built once per file by the bundled harness server, which keeps its own
+    // private cache directory.
+    for (const spec of ['lead-role-choices', 'lead-payer-journey', 'direct-session-handoff']) {
+      const source = readFileSync(resolve(root, `apps/web/e2e/${spec}.spec.ts`), 'utf8')
+      expect(source).toContain('await startBundledHarnessServer({')
+      expect(source).not.toContain("from 'vite'")
+    }
+    expectPrivateViteCache(
+      readFileSync(resolve(root, 'apps/web/e2e/helpers/bundled-harness-server.ts'), 'utf8')
+    )
   })
 
   test('pins the named M12 evidence lanes (#426) to durable harnesses', () => {
