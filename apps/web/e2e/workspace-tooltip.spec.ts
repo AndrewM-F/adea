@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+
+import { test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 test('production status tooltip uses shared content without intercepting pointer actions', async ({

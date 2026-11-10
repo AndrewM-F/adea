@@ -1,5 +1,7 @@
 import { retainOptionalWorkspaceViews } from './helpers/workspace-view-preferences'
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+
+import { test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 test('the rail carries a static product mark and the global shortcut dispatches once', async ({

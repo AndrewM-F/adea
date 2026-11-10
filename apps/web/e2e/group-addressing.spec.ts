@@ -1,4 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+
+import { test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 // The group conversation over an in-page stand-in for the addressed-turn routes: what the browser shows

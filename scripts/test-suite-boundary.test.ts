@@ -416,6 +416,41 @@ describe('test suite boundaries', () => {
     )
   })
 
+  test('E2E lane specs load their dev-server harnesses from the bundled build', () => {
+    // A harness served by the app's dev server costs thousands of module requests per page load;
+    // app-harness-test.ts answers that request with a harness built once per worker instead.
+    // These keep the dev server: dev-add-project and workspace-updates count the dev server's own
+    // module requests, and the other four still fail on the bundled build (font loads, a duplicate
+    // Source control region, a missing branch tree item) until each is looked at on its own.
+    const devServerOnly = new Set([
+      'apps/web/e2e/dev-add-project.spec.ts',
+      'apps/web/e2e/workspace-updates.spec.ts',
+      'apps/web/e2e/chat-transcript-composition.spec.ts',
+      'apps/web/e2e/source-control-app.spec.ts',
+      'apps/web/e2e/source-control-shell.spec.ts',
+      'apps/web/e2e/workspace-navigation-presentation.spec.ts',
+    ])
+    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8')
+    const laneSpecs = [...runner.matchAll(/^ {2}'(apps\/web\/e2e\/[\w.-]+\.spec\.ts)',$/gm)].map(
+      (match) => match[1]!
+    )
+    const devServerHarness = laneSpecs.filter((spec) => {
+      const source = readFileSync(resolve(root, spec), 'utf8')
+      return source.includes("'/@fs") && source.includes('-app.tsx')
+    })
+    expect(devServerHarness.length).toBeGreaterThan(20)
+    for (const spec of devServerHarness) {
+      const source = readFileSync(resolve(root, spec), 'utf8')
+      const bundled = /import \{[^}]*\btest\b[^}]*\} from '\.\/helpers\/app-harness-test'/.test(
+        source
+      )
+      expect({ spec, bundled }).toEqual({
+        spec,
+        bundled: !devServerOnly.has(spec),
+      })
+    }
+  })
+
   test('pins the named M12 evidence lanes (#426) to durable harnesses', () => {
     // #426 requires named packaged/perf/security/soak evidence commands; the
     // release report cites these exact entry points, so package.json cannot

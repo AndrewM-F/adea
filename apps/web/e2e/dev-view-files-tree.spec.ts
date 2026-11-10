@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+
+import { test } from './helpers/app-harness-test'
 import axe from 'axe-core'
 import { resolve } from 'node:path'
 

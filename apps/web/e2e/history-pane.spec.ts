@@ -2,7 +2,9 @@
 // accessible names that tell result buttons apart. Every result belongs to one
 // session, so the session title alone would name each jump button identically;
 // the matched event kind and preview have to reach the accessible name.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+
+import { test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 const HARNESS_PATH = '/__history-pane'
