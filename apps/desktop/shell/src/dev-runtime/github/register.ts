@@ -24,7 +24,7 @@
 // raw `--force` in this universe: the only force path is the explicit
 // `--force-with-lease=<ref>:<expectedSha>` flow, which refuses protected and
 // default branches outright.
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { chmodSync, closeSync, mkdirSync, openSync, readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -37,27 +37,17 @@ import type {
   GitHubAheadBehind,
   GitHubCheck,
   GitHubIssue,
-  GitHubMilestone,
   GitHubPullRequest,
   GitHubRepository,
   GitHubRepositorySummary,
   GitPushResult,
   GitUpdateBranchResult,
   MutationPlan,
-  Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
-import type { ChannelAuthority } from '../channel/authority'
-import type { ConnectionsRuntime } from '../connections/register'
 import { createGitRemoteEnvResolver, ghTokenEnv, hostnameArg } from '../connections/transport-env'
 import { createDurableJsonStore } from '../host-store'
-import {
-  GIT_CHILD_TIMEOUT_MS,
-  gitChildEnv,
-  resolveCliExecutable,
-  runGit,
-} from '../worktrees/git-run'
-import type { FileIdentityValue } from '../worktrees/identity'
+import { GIT_CHILD_TIMEOUT_MS, runGit } from '../worktrees/git-run'
 import {
   applyDraftState,
   createCollaborationHandlers,
@@ -65,11 +55,9 @@ import {
 } from './collaboration'
 import { VIEWER_REPOSITORIES_QUERY, graphqlData } from './graphql'
 import {
-  UntrustedError,
   arr,
   bool,
   gitSha,
-  isoTimestamp,
   literal,
   num,
   obj,
@@ -78,352 +66,50 @@ import {
   str,
   untrusted,
 } from './untrusted'
-
-const PLAN_TTL_MS = 10 * 60_000
-const CACHE_TTL_MS = 30_000
-const PAGE_MAX = 100
-/** The `dev.github.repositories` ceiling: one bounded `gh repo list` page. */
-const REPO_LIST_MAX = 200
-const GH_READ_BUDGET = 2 * 1024 * 1024
-const TITLE_MAX = 256
-const BODY_MAX = 65_536
-const DEFAULT_HOST = 'github.com'
-const GH_EXIT_AUTH = 4
-const NUL = '\u0000'
-
-function devError(code: DevError['code'], message: string, retryable = false): DevError {
-  return { code, retryable, message }
-}
-
-/** Remote URLs and any embedded user-info are redacted before an error
- *  message, log, or DTO ever sees them (shared convention with the git lane). */
-export function redactCredentials(text: string): string {
-  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/gi, '$1<redacted>@')
-}
-
-function sha256Text(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex')
-}
-
-function iso(at: number): string {
-  return new Date(at).toISOString()
-}
-
-// ─── gh transport ───────────────────────────────────────────────────────────
-
-export type GhRunResult = Readonly<{
-  stdout: string
-  stderr: string
-  exitCode: number
-  /** Spawn-level failure (gh binary absent) — typed before any command runs. */
-  spawnCode?: 'capability_unavailable'
-}>
-
-export type GhRunner = (
-  args: readonly string[],
-  options?: {
-    timeoutMs?: number
-    maxOutputBytes?: number
-    /** A JSON request body for `gh api --input -`; never credential material. */
-    stdin?: string
-    /** Workspace-connection token env for this one child (ADR 0012). */
-    env?: Readonly<Record<string, string>>
-  }
-) => Promise<GhRunResult>
-
-/** Default bounded, argv-only gh runner. The environment is the worktree
- *  service's minimal git child env plus `GH_PROMPT_DISABLED`: gh resolves its
- *  credentials from its own host-scoped configuration under HOME, so token
- *  values never pass through this process's argv or env. stdin is ignored
- *  unless the caller supplies a request body, so an interactive gh prompt
- *  fails typed instead of hanging the pipeline. The executable goes through
- *  the shared CLI resolver: launchd's PATH hides Homebrew installs from a
- *  Dock-launched app. */
-const defaultRunGh: GhRunner = async (args, options) => {
-  let proc: Bun.Subprocess<'ignore' | Uint8Array, 'pipe', 'pipe'>
-  try {
-    proc = Bun.spawn([resolveCliExecutable('gh') ?? 'gh', ...args], {
-      env: { ...gitChildEnv(), GH_PROMPT_DISABLED: '1', ...options?.env },
-      stdin: options?.stdin !== undefined ? new TextEncoder().encode(options.stdin) : 'ignore',
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return {
-      stdout: '',
-      stderr: /ENOENT|not found/i.test(message)
-        ? 'the gh CLI is not installed on this machine'
-        : message,
-      exitCode: 127,
-      spawnCode: 'capability_unavailable',
-    }
-  }
-  const timeoutMs = options?.timeoutMs ?? GIT_CHILD_TIMEOUT_MS
-  const timer = setTimeout(() => {
-    try {
-      proc.kill()
-    } catch {
-      // Already exited.
-    }
-  }, timeoutMs)
-  timer.unref?.()
-  const read = async (stream: ReadableStream<Uint8Array>, what: string): Promise<string> => {
-    const decoder = new TextDecoder('utf-8', { fatal: false })
-    let total = 0
-    let text = ''
-    for await (const chunk of stream) {
-      total += chunk.byteLength
-      if (total > (options?.maxOutputBytes ?? GH_READ_BUDGET)) {
-        try {
-          proc.kill()
-        } catch {
-          // Already exiting.
-        }
-        throw devError('limit_exceeded', `gh ${String(args[0])} ${what} exceeded its output budget`)
-      }
-      text += decoder.decode(chunk, { stream: true })
-    }
-    return text + decoder.decode()
-  }
-  const [stdout, stderr, exitCode] = await Promise.all([
-    read(proc.stdout, 'stdout'),
-    read(proc.stderr, 'stderr'),
-    proc.exited,
-  ])
-  clearTimeout(timer)
-  return { stdout, stderr, exitCode }
-}
-
-// ─── Remote URL parsing ─────────────────────────────────────────────────────
-
-export type ParsedRemote = Readonly<{
-  host: string
-  owner: string
-  repo: string
-}>
-
-/** Parse a git remote URL into a GitHub host/owner/repo triple. Accepts
- *  https, ssh, and scp-like syntaxes; rejects anything with whitespace,
- *  control characters, dot segments, or absurd lengths. Hosts outside the
- *  explicit trust list are refused, so github.com credentials (handled by gh
- *  per host) are never sent elsewhere. */
-export function parseGitHubRemote(rawUrl: string, trustedHosts: readonly string[]): ParsedRemote {
-  const url = rawUrl.trim()
-  if (url.length === 0 || url.length > 2048)
-    throw devError('invalid_state', 'remote URL is malformed')
-  // oxlint-disable-next-line no-control-regex -- remote validation intentionally rejects control characters
-  if (/[\s\u0000-\u001f]/.test(url))
-    throw devError('invalid_state', 'remote URL contains whitespace or control characters')
-  let host: string | undefined
-  let path: string | undefined
-  const https = url.match(/^https?:\/\/(?:[^/@]+@)?([^/?#]+)\/([^?#]*?)(?:\.git)?\/?$/i)
-  const ssh = url.match(/^ssh:\/\/(?:[^@/]+@)?([^/:]+)[/:]\/?(.+?)(?:\.git)?\/?$/i)
-  const scp = url.match(/^[^@/]+@([^:]+):(.+?)(?:\.git)?$/)
-  if (https) {
-    host = (https[1] ?? '').toLowerCase()
-    path = https[2]
-  } else if (ssh) {
-    host = (ssh[1] ?? '').toLowerCase()
-    path = ssh[2]
-  } else if (scp) {
-    host = (scp[1] ?? '').toLowerCase()
-    path = scp[2]
-  }
-  if (!host || !path)
-    throw devError('unsupported_capability', 'remote is not a recognized GitHub URL')
-  const segments = path.split('/').filter((segment) => segment.length > 0)
-  if (segments.length !== 2 || segments.some((segment) => segment === '.' || segment === '..'))
-    throw devError('invalid_state', 'remote path is not an owner/repository pair')
-  const [owner, repo] = segments as [string, string]
-  if (!/^[A-Za-z0-9-]{1,100}$/.test(owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(repo))
-    throw devError('invalid_state', 'remote owner/repository is malformed')
-  if (!trustedHosts.includes(host))
-    throw devError(
-      'remote_host_untrusted',
-      `host ${host} is not trusted for GitHub operations; trust it explicitly before use`
-    )
-  return { host, owner, repo }
-}
-
-// ─── Registrar ──────────────────────────────────────────────────────────────
-
-export type GithubRepoContext = Readonly<{
-  repoId: string
-  canonicalRoot: string
-  remote?: string
-  defaultBranch?: string
-}>
-
-type GithubWorktreeContext = Readonly<{
-  canonicalRoot: string
-  rootIdentity: FileIdentityValue
-  generation: number
-  lifecycle: string
-  repoId: string
-}>
-
-export type GithubRegistrarInput = {
-  authority: ChannelAuthority
-  scope: Scope
-  /** Owner-only runtime data directory for crash-safe PR-create reconciliation. */
-  dataDir: string
-  /** Fail-closed resolution of the registered repository record. */
-  resolveRepo(repoId: string): GithubRepoContext | undefined
-  /** Registered repository records, for binding a remote PR to a local repo. */
-  listRepos(): readonly GithubRepoContext[]
-  /** Fail-closed resolution of the live worktree record (with its repoId). */
-  resolveWorktree(worktreeId: string): GithubWorktreeContext | undefined
-  /** Test seam: inject a scripted gh transport (no network in tests). */
-  runGh?: GhRunner
-  /** Workspace connections (ADR 0012): the active workspace's git hosting
-   *  resolution. Absent keeps gh/git on the device's own credentials. */
-  resolveGitHosting?: ConnectionsRuntime['resolveGitHosting']
-  now?: () => number
-  cacheTtlMs?: number
-  /** Hosts trusted for GitHub operations; github.com is always implied. */
-  trustedHosts?: readonly string[]
-  /** Extra refs the force-with-lease flow must always refuse. */
-  protectedRefs?: readonly string[]
-}
-
-type PlanEntry =
-  | {
-      kind: 'push'
-      kindOfPush: 'normal' | 'force'
-      repoId: string
-      worktreeId: string
-      generation: number
-      ref: string
-      localSha: string
-      remoteSha?: string
-      host: string
-      owner: string
-      repo: string
-      expiresAt: number
-      digest: string
-    }
-  | {
-      kind: 'pr-update'
-      pullRequestId: string
-      expectedUpdatedAt: string
-      patch: Record<string, unknown>
-      expiresAt: number
-      digest: string
-    }
-  | {
-      kind: 'pr-merge'
-      pullRequestId: string
-      headSha: string
-      method: 'merge' | 'squash' | 'rebase'
-      deleteBranch: boolean
-      expiresAt: number
-      digest: string
-    }
-  | {
-      kind: 'update-branch'
-      pullRequestId: string
-      worktreeId: string
-      generation: number
-      strategy: 'merge'
-      headSha: string
-      baseSha: string
-      expiresAt: number
-      digest: string
-    }
-
-type CacheEntry = Readonly<{ value: unknown; observedAt: number }>
-type PrCreateRecord = Readonly<{ startedAt: string }>
-
-const PR_ID_PATTERN = /^gh:([A-Za-z0-9-]{1,100})\/([A-Za-z0-9._-]{1,100})#(\d{1,9})$/
-const SHA_PATTERN = /^[0-9a-f]{40}$/
-const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
-
-function pullRequestIdOf(owner: string, repo: string, number: number): string {
-  return `gh:${owner}/${repo}#${number}`
-}
-
-function mapCheck(payload: unknown): GitHubCheck {
-  const item = obj(payload, 'check')
-  const status = literal(
-    item.status,
-    ['queued', 'in_progress', 'completed'] as const,
-    'check.status'
-  )
-  const conclusion =
-    item.conclusion === undefined || item.conclusion === null
-      ? undefined
-      : literal(
-          item.conclusion,
-          [
-            'success',
-            'failure',
-            'neutral',
-            'cancelled',
-            'skipped',
-            'timed_out',
-            'action_required',
-            'stale',
-          ] as const,
-          'check.conclusion'
-        )
-  const detailsUrl = optStr(item.details_url, 'check.details_url', 512)
-  const output =
-    item.output === undefined || item.output === null ? undefined : obj(item.output, 'check.output')
-  const title = output ? optStr(output.title, 'check.output.title', 4096) : undefined
-  const startedAt = isoTimestamp(item.started_at, 'check.started_at')
-  const completedAt = isoTimestamp(item.completed_at, 'check.completed_at')
-  return {
-    id: String(num(item.id, 'check.id')),
-    name: str(item.name, 'check.name', 256),
-    status,
-    ...(conclusion !== undefined ? { conclusion } : {}),
-    // oxlint-disable-next-line no-control-regex -- stripping provider control characters is intentional
-    ...(title ? { title: title.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 256) } : {}),
-    ...(detailsUrl !== undefined ? { detailsUrl } : {}),
-    ...(startedAt !== undefined ? { startedAt } : {}),
-    ...(completedAt !== undefined ? { completedAt } : {}),
-  }
-}
-
-function mapMilestone(payload: unknown, owner: string, repo: string): GitHubMilestone {
-  const item = obj(payload, 'milestone')
-  const number = num(item.number, 'milestone.number')
-  const dueOn = isoTimestamp(item.due_on, 'milestone.due_on')
-  return {
-    id: `ghm:${owner}/${repo}#${number}`,
-    number,
-    title: str(item.title ?? '', 'milestone.title', 512),
-    state: literal(item.state, ['open', 'closed'] as const, 'milestone.state'),
-    ...(dueOn !== undefined ? { dueOn } : {}),
-    openIssues: num(item.open_issues, 'milestone.open_issues'),
-    closedIssues: num(item.closed_issues, 'milestone.closed_issues'),
-    url: str(item.html_url, 'milestone.html_url', 512),
-  }
-}
-
-/** Endpoints either return a bare array or `{ total_count, <key>: [...] }`. */
-function decodeJsonList(payload: unknown, key: string): readonly unknown[] {
-  if (Array.isArray(payload)) return payload
-  return arr(obj(payload, key)[key], key)
-}
-
-function reviewDecisionOf(reviews: readonly unknown[]): GitHubPullRequest['reviewDecision'] {
-  const latest = new Map<string, string>()
-  for (const review of reviews) {
-    const item = obj(review, 'review')
-    const user =
-      item.user === undefined || item.user === null ? undefined : obj(item.user, 'review.user')
-    const login = user !== undefined ? str(user.login, 'review.user.login', 100) : ''
-    const state = str(item.state, 'review.state', 32)
-    if (login.length > 0) latest.set(login, state)
-  }
-  const states = [...latest.values()]
-  if (states.includes('CHANGES_REQUESTED')) return 'changes_requested'
-  if (states.includes('APPROVED')) return 'approved'
-  if (states.length > 0) return 'review_required'
-  return undefined
-}
+import {
+  BODY_MAX,
+  CACHE_TTL_MS,
+  DEFAULT_HOST,
+  GH_EXIT_AUTH,
+  NUL,
+  PAGE_MAX,
+  PLAN_TTL_MS,
+  PR_ID_PATTERN,
+  REF_PATTERN,
+  REPO_LIST_MAX,
+  SHA_PATTERN,
+  TITLE_MAX,
+  decodeJsonList,
+  defaultRunGh,
+  devError,
+  iso,
+  mapCheck,
+  mapGithubError,
+  mapMilestone,
+  parseGitHubRemote,
+  pullRequestIdOf,
+  redactCredentials,
+  reviewDecisionOf,
+  sha256Text,
+} from './register-support'
+import type {
+  CacheEntry,
+  GhRunResult,
+  GhRunner,
+  GithubRegistrarInput,
+  GithubRepoContext,
+  ParsedRemote,
+  PlanEntry,
+  PrCreateRecord,
+} from './register-support'
+export { redactCredentials, parseGitHubRemote } from './register-support'
+export type {
+  GhRunResult,
+  GhRunner,
+  ParsedRemote,
+  GithubRepoContext,
+  GithubRegistrarInput,
+} from './register-support'
 
 export function registerGithubRuntime(input: GithubRegistrarInput): {
   commands: readonly DevOperation[]
@@ -2066,26 +1752,4 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     registeredCommands += 1
   }
   return { commands: Object.keys(handlers) as DevOperation[], registeredCommands }
-}
-
-function mapGithubError(error: unknown): unknown {
-  const candidate = error as { code?: unknown; message?: unknown; retryable?: unknown }
-  if (
-    candidate &&
-    typeof candidate.code === 'string' &&
-    typeof candidate.message === 'string' &&
-    (candidate.retryable === undefined || typeof candidate.retryable === 'boolean')
-  ) {
-    if (candidate.retryable === undefined)
-      return devError(candidate.code as DevError['code'], redactCredentials(candidate.message))
-    return { ...candidate, message: redactCredentials(candidate.message) }
-  }
-  if (error instanceof UntrustedError)
-    return devError(
-      'corrupt_state',
-      `provider output did not decode: ${redactCredentials(error.message)}`
-    )
-  return error instanceof Error
-    ? devError('invalid_state', redactCredentials(error.message))
-    : devError('invalid_state', 'github operation failed')
 }

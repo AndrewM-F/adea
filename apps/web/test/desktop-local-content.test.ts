@@ -40,7 +40,7 @@ describe('desktop local content boundary', () => {
       new URL('apps/web/src/start/routes/index.tsx', root),
       'utf8'
     )
-    const client = await readFile(new URL('packages/api-client/src/index.ts', root), 'utf8')
+    const client = await readFile(new URL('packages/api-client/src/client/client.ts', root), 'utf8')
     expect(browserRoute).not.toContain('local-content')
     expect(client).not.toMatch(/rusqlite|master-key|local-content\.sqlite/i)
   })
