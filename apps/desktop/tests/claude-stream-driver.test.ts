@@ -36,6 +36,77 @@ describe('Claude stream mapping', () => {
     expect(claudeUpdates({ type: 'system', subtype: 'init' })).toEqual([])
   })
 
+  test("a subagent's tool calls name the tool use that started it, and its text is not the reply", () => {
+    const parent_tool_use_id = 'toolu_task'
+    expect(
+      claudeUpdates({
+        type: 'stream_event',
+        parent_tool_use_id,
+        event: {
+          type: 'content_block_start',
+          content_block: { type: 'tool_use', id: 'toolu_inner', name: 'Grep' },
+        },
+      })
+    ).toEqual([
+      {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'toolu_inner',
+        title: 'Grep',
+        status: 'pending',
+        parentToolCallId: 'toolu_task',
+      },
+    ])
+    expect(
+      claudeUpdates({
+        type: 'assistant',
+        parent_tool_use_id,
+        message: { content: [{ type: 'tool_use', id: 'toolu_inner', input: { q: 'x' } }] },
+      })
+    ).toEqual([
+      {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'toolu_inner',
+        status: 'in_progress',
+        rawInput: { q: 'x' },
+        parentToolCallId: 'toolu_task',
+      },
+    ])
+    expect(
+      claudeUpdates({
+        type: 'user',
+        parent_tool_use_id,
+        message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_inner', content: 'ok' }] },
+      })
+    ).toEqual([
+      {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'toolu_inner',
+        status: 'completed',
+        rawOutput: 'ok',
+        parentToolCallId: 'toolu_task',
+      },
+    ])
+    // The subagent's own streamed words are not the assistant's reply to the person.
+    expect(
+      claudeUpdates({
+        type: 'stream_event',
+        parent_tool_use_id,
+        event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'inner' } },
+      })
+    ).toEqual([])
+    // A top-level message (null parent) names no parent.
+    expect(
+      claudeUpdates({
+        type: 'stream_event',
+        parent_tool_use_id: null,
+        event: {
+          type: 'content_block_start',
+          content_block: { type: 'tool_use', id: 't0', name: 'Task' },
+        },
+      })[0]
+    ).not.toHaveProperty('parentToolCallId')
+  })
+
   test('text deltas, tool calls and the result become the updates the producer reads', () => {
     expect(
       claudeUpdates({

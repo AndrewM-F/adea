@@ -2996,6 +2996,24 @@ The ACP producer maps the harness's own `plan` session update to `plan.observed`
 - Claude Code's stream sends no plan update. Its to-do tool is a tool call, and a
   tool call is never turned into a plan.
 
+### Harness diffs and subagent nesting (2026-11-10)
+
+- A tool call's ACP `diff` content (`{ type: 'diff', path, oldText?, newText }`)
+  becomes one `files.changed` set per call (`changeSetId: 'acp-diff-<toolCallId>'`),
+  appended with ownership of that kind, `acp`, `authoritative`, `workspace_private`.
+  Each absolute path is made relative to the session's worktree root, which the host
+  supplies from `resolveWorktreeRoot`. A diff with no old text is `added`, otherwise
+  `modified`. Line counts are never computed.
+- A path outside the worktree, a relative path, or one the contract refuses (such as
+  under `.git`) is left out, and the set is then `complete: false`. Without a
+  worktree root, diffs record nothing. An identical set is recorded once.
+- Claude Code marks a subagent's messages with `parent_tool_use_id`. Its tool calls
+  carry that id as `parentToolCallId`, so they are recorded and drawn inside the call
+  that started the subagent. Its streamed text is not the assistant's reply to the
+  person, so it is not mapped; the subagent's answer arrives as that call's result.
+  No `subagent.observed` is produced, because no harness reports one and a tool's
+  name is never read as its kind.
+
 ### Context and token usage observations (#1391)
 
 `usage.observed` has a strict, versioned `RuntimeUsageObservedPayload`. The

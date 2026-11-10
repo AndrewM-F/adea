@@ -913,10 +913,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           }
         }
       }
+      const worktreeRoot = input.resolveWorktreeRoot?.(params.session.worktreeId)
       const producer = createAcpEventProducer({
         events,
         session: params.session,
         harnessRunId: params.run.id,
+        ...(worktreeRoot ? { worktreeRoot } : {}),
       })
       const updates = lane.subscribeUpdates({
         acpConnectionId: liveLane.id,

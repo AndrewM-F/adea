@@ -9,7 +9,11 @@
 // - a tool use, its input and its result become `tool_call` and `tool_call_update`;
 // - the `result` message becomes `prompt_response` with Claude's stop reason;
 // - the `slash_commands` its `init` message lists become `available_commands_update`, names only,
-//   since Claude reports no description or input hint for them.
+//   since Claude reports no description or input hint for them;
+// - a message Claude marks with `parent_tool_use_id` came from the subagent that tool use started:
+//   its tool calls carry that id as their parent, so they are drawn inside it, and its streamed
+//   text is not the reply to the person, so it is not mapped (the subagent's answer arrives as the
+//   parent tool's result).
 // Claude runs in its default permission mode, which in this non-interactive mode refuses a tool
 // that would need approval, so no tool runs unasked. Only what Claude itself reported is mapped.
 import type { AcpLaneDriver } from './acp-lane'
@@ -45,13 +49,17 @@ function isRecord(value: unknown): value is Json {
 export function claudeUpdates(message: unknown): unknown[] {
   if (!isRecord(message)) return []
   const type = message['type']
+  const parent =
+    typeof message['parent_tool_use_id'] === 'string' && message['parent_tool_use_id'].length > 0
+      ? { parentToolCallId: message['parent_tool_use_id'] }
+      : undefined
   if (type === 'stream_event' && isRecord(message['event'])) {
     const event = message['event']
     const messageId =
       typeof message['api_message_id'] === 'string' ? message['api_message_id'] : undefined
     if (event['type'] === 'content_block_delta' && isRecord(event['delta'])) {
       const delta = event['delta']
-      if (delta['type'] === 'text_delta' && typeof delta['text'] === 'string')
+      if (delta['type'] === 'text_delta' && typeof delta['text'] === 'string' && !parent)
         return [
           {
             sessionUpdate: 'agent_message_chunk',
@@ -70,6 +78,7 @@ export function claudeUpdates(message: unknown): unknown[] {
             toolCallId: block['id'],
             title: typeof block['name'] === 'string' ? block['name'] : undefined,
             status: 'pending',
+            ...parent,
           },
         ]
     }
@@ -86,6 +95,7 @@ export function claudeUpdates(message: unknown): unknown[] {
         toolCallId: (block as Json)['id'],
         status: 'in_progress',
         rawInput: (block as Json)['input'],
+        ...parent,
       }))
   }
   if (type === 'user' && isRecord(message['message'])) {
@@ -98,6 +108,7 @@ export function claudeUpdates(message: unknown): unknown[] {
         toolCallId: (block as Json)['tool_use_id'],
         status: (block as Json)['is_error'] === true ? 'failed' : 'completed',
         rawOutput: (block as Json)['content'],
+        ...parent,
       }))
   }
   if (

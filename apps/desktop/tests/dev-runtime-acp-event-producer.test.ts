@@ -12,7 +12,7 @@ afterEach(() => {
 })
 const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
 
-function setup(model?: { providerId: string; modelId: string }) {
+function setup(model?: { providerId: string; modelId: string }, worktreeRoot?: string) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-acp-producer-'))
   directories.push(dataDir)
   const log = createSessionEventLog({ dataDir, scope })
@@ -21,6 +21,7 @@ function setup(model?: { providerId: string; modelId: string }) {
     session: { id: 'session-1', generation: 1 },
     harnessRunId: 'run-1',
     ...(model ? { model } : {}),
+    ...(worktreeRoot ? { worktreeRoot } : {}),
   })
   return { log, producer }
 }
@@ -300,6 +301,100 @@ describe('ACP structured-update producer', () => {
       })
     expect(producer.observe({ sessionUpdate: 'plan' })).toMatchObject({ outcome: 'refused' })
     expect(log.events()).toHaveLength(0)
+  })
+
+  test("a tool call's diffs become one changed-file set, relative to the worktree, with no counts", () => {
+    const { log, producer } = setup(undefined, '/work/tree')
+    producer.observe({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'edit-1',
+      status: 'completed',
+      content: [
+        { type: 'diff', path: '/work/tree/src/a.ts', oldText: 'a', newText: 'b' },
+        { type: 'diff', path: '/work/tree/docs/new.md', newText: 'hello' },
+        { type: 'content', content: { type: 'text', text: 'done' } },
+      ],
+    })
+    const files = log.events().filter((event) => event.kind === 'files.changed')
+    expect(files).toHaveLength(1)
+    expect(files[0]!.payload).toEqual({
+      schemaVersion: 1,
+      changeSetId: 'acp-diff-edit-1',
+      files: [
+        { path: 'src/a.ts', change: 'modified' },
+        { path: 'docs/new.md', change: 'added' },
+      ],
+    })
+    expect(files[0]!.classification).toBe('workspace_private')
+    // The same diffs again on a later update record nothing new.
+    producer.observe({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'edit-1',
+      status: 'completed',
+      content: [
+        { type: 'diff', path: '/work/tree/src/a.ts', oldText: 'a', newText: 'b' },
+        { type: 'diff', path: '/work/tree/docs/new.md', newText: 'hello' },
+      ],
+    })
+    expect(log.events().filter((event) => event.kind === 'files.changed')).toHaveLength(1)
+  })
+
+  test('a diff outside the worktree is left out and the set says it is incomplete', () => {
+    const { log, producer } = setup(undefined, '/work/tree')
+    producer.observe({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'edit-2',
+      content: [
+        { type: 'diff', path: '/etc/hosts', oldText: 'a', newText: 'b' },
+        { type: 'diff', path: 'relative/path.ts', newText: 'x' },
+        { type: 'diff', path: '/work/tree/.git/config', oldText: 'a', newText: 'b' },
+        { type: 'diff', path: '/work/tree/ok.ts', oldText: 'a', newText: 'b' },
+      ],
+    })
+    const [files] = log.events().filter((event) => event.kind === 'files.changed')
+    expect(files!.payload).toEqual({
+      schemaVersion: 1,
+      changeSetId: 'acp-diff-edit-2',
+      files: [{ path: 'ok.ts', change: 'modified' }],
+      complete: false,
+    })
+  })
+
+  test('without a worktree root from the host, diffs record nothing', () => {
+    const { log, producer } = setup()
+    producer.observe({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'edit-3',
+      content: [{ type: 'diff', path: '/work/tree/a.ts', oldText: 'a', newText: 'b' }],
+    })
+    expect(log.events().map((event) => event.kind)).toEqual(['tool.requested'])
+  })
+
+  test("a Claude subagent's calls are recorded inside the call that started it", () => {
+    const { log, producer } = setup()
+    producer.observe({ sessionUpdate: 'tool_call', toolCallId: 'toolu_task', title: 'Task' })
+    producer.observe({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'toolu_inner',
+      title: 'Grep',
+      status: 'pending',
+      parentToolCallId: 'toolu_task',
+    })
+    producer.observe({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'toolu_inner',
+      status: 'completed',
+      parentToolCallId: 'toolu_task',
+    })
+    const inner = log
+      .events()
+      .filter((event) => (event.payload as { callId?: string }).callId === 'toolu_inner')
+    expect(inner).toHaveLength(2)
+    expect(
+      inner.every(
+        (event) => (event.payload as { parentCallId?: string }).parentCallId === 'toolu_task'
+      )
+    ).toBe(true)
   })
 
   test('at most 64 advertised commands are kept', () => {

@@ -25,7 +25,13 @@
 // plan per run). Each entry keeps its text and status; the plan's own status stays `unknown`
 // because the harness reports none, and nothing is counted. An entry whose text does not fit, or
 // a status ACP does not define, refuses the update rather than recording part of it.
+// A tool call's `diff` content (ACP `{ type: 'diff', path, oldText?, newText }`) also becomes one
+// `files.changed` set for that call: each path made relative to the session's worktree, `added`
+// when the harness sent no old text and `modified` otherwise. Line counts are never computed. A
+// path outside the worktree, or one the contract does not admit, is left out and the set is then
+// marked incomplete; with no worktree root from the host, diffs record nothing.
 import { createHash, randomUUID } from 'node:crypto'
+import { isAbsolute, relative, sep } from 'node:path'
 
 import type {
   RuntimeCallData,
@@ -40,7 +46,11 @@ import {
   RUNTIME_COMMANDS_MAX,
   type RuntimeAvailableCommand,
 } from '../../../../../../packages/types/src/dev-runtime-commands'
-import type { RuntimeWorkItem } from '../../../../../../packages/types/src/dev-runtime-activity'
+import {
+  decodeRuntimeActivityPayload,
+  type RuntimeFileChange,
+  type RuntimeWorkItem,
+} from '../../../../../../packages/types/src/dev-runtime-activity'
 import type { SessionEventLog } from './events'
 
 type AcpToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed'
@@ -117,6 +127,8 @@ export function createAcpEventProducer(input: {
   harnessRunId: string
   /** The run's model, from the host. Without it usage updates are ignored. */
   model?: Readonly<{ providerId: string; modelId: string }>
+  /** The session's worktree root, from the host. Without it diff content records nothing. */
+  worktreeRoot?: string
 }): AcpEventProducer {
   const base = {
     runtimeSessionId: input.session.id,
@@ -155,7 +167,7 @@ export function createAcpEventProducer(input: {
     classification: RuntimeEvent['classification'],
     occurredAt: string | undefined,
     // Structured activity is admitted only from the producer that owns its kind.
-    ownedActivityKinds?: readonly ['plan.observed']
+    ownedActivityKinds?: readonly ['plan.observed'] | readonly ['files.changed']
   ): AcpProducerResult {
     try {
       const event = input.events.append(
@@ -217,13 +229,72 @@ export function createAcpEventProducer(input: {
         : {}),
     }
     const digest = createHash('sha256').update(canonical(payload)).digest('hex').slice(0, 24)
-    return append(
+    const result = append(
       mapping.kind,
       payload,
       `${toolCallId}:${mapping.phase}:${digest}`,
       // Tool input and output are user content, kept on the machine.
       'restricted_local',
       typeof update['occurredAt'] === 'string' ? update['occurredAt'] : undefined
+    )
+    if (result.outcome !== 'refused') files(toolCallId, update['content'])
+    return result
+  }
+
+  /** The worktree-relative path the contract admits, or nothing. */
+  function worktreePath(raw: unknown): string | undefined {
+    if (!input.worktreeRoot || typeof raw !== 'string' || !isAbsolute(raw)) return undefined
+    const local = relative(input.worktreeRoot, raw).split(sep).join('/')
+    if (!local || local.startsWith('../') || local === '..' || isAbsolute(local)) return undefined
+    try {
+      decodeRuntimeActivityPayload(
+        { schemaVersion: 1, changeSetId: 'probe', files: [{ path: local, change: 'modified' }] },
+        'files.changed'
+      )
+      return local
+    } catch {
+      return undefined
+    }
+  }
+
+  /** One `files.changed` set for the diffs a tool call carried; nothing when it carried none. */
+  function files(toolCallId: string, content: unknown): void {
+    if (!Array.isArray(content) || !input.worktreeRoot) return
+    const diffs = content.filter((block) => isRecord(block) && block['type'] === 'diff')
+    if (diffs.length === 0) return
+    const changeSetId = `acp-diff-${toolCallId}`
+    if (changeSetId.length > 256) return
+    const changed: RuntimeFileChange[] = []
+    let leftOut = false
+    for (const diff of diffs as Record<string, unknown>[]) {
+      const local = worktreePath(diff['path'])
+      if (!local || changed.length >= 256) {
+        leftOut = true
+        continue
+      }
+      const change: RuntimeFileChange['change'] =
+        typeof diff['oldText'] === 'string' ? 'modified' : 'added'
+      const prior = changed.findIndex((file) => file.path === local)
+      // A path the call changed twice keeps one row; an addition stays an addition.
+      if (prior >= 0) continue
+      changed.push({ path: local, change })
+    }
+    if (changed.length === 0 && !leftOut) return
+    const payload = {
+      schemaVersion: 1 as const,
+      changeSetId,
+      files: changed,
+      ...(leftOut ? { complete: false } : {}),
+    }
+    const digest = createHash('sha256').update(canonical(payload)).digest('hex').slice(0, 24)
+    append(
+      'files.changed',
+      payload,
+      `${changeSetId}:${digest}`,
+      // Paths in the person's worktree.
+      'workspace_private',
+      undefined,
+      ['files.changed']
     )
   }
 
