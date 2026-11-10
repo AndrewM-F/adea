@@ -1,4 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+
+import { test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 // Mounted acceptance for the fresh-install race around the desktop folder picker. The shell's bridge is

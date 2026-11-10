@@ -1,4 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+
+import { test } from './helpers/app-harness-test'
 import { resolve } from 'node:path'
 
 // Browser-mounted checks of the Add repository folder picker. The real dialog and form mount in the page;

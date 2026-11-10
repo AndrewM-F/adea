@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './helpers/app-harness-test'
 
 import {
   BROWSER_PANE_HARNESS_PATH,
