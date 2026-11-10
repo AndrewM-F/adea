@@ -87,6 +87,42 @@ resource disposal; real relay replay and cursor resync against a server; message
 deletions and replies inside a transcript (Virtual view has no transcript of its own: it opens the
 conversation in Agent view, so there is one Message timeline by construction).
 
+### Integrated scene measurements (2026-11-10, #27)
+
+The real HQ engine (Agent Sim engine pack 0.16.0, agent-sim `f577b566`) driven by
+`agent-sim/scripts/workspace-scene-bench.ts`: 200 conversations / 60 agents (731 scene entities),
+20 one-entity diffs, then 10 workspace switches. Headless Chromium 153, 1440x900, on the reference
+Mac (Mac14,5, Apple M2 Max, 30-core GPU through ANGLE Metal, 64 GB, macOS 27.2, 60 Hz display).
+Three runs per row; the "settled" rows are fresh windows taken 6 s and 12 s after the last switch.
+
+| Measure (budget from `docs/specs/sim-bridge-scene.md`)   | Reference Mac (Metal)              | Lower-end proxy: same GPU, CPU 4x slower   |
+| -------------------------------------------------------- | ---------------------------------- | ------------------------------------------ |
+| `loadMs`, first snapshot (≤ 2 s reference)               | 79–100 ms                          | 361–440 ms                                 |
+| `loadMs`, after a workspace switch                       | 309–321 ms                         | 1.15–1.35 s                                |
+| `applyMs`, one-entity diff (≤ 4 ms)                      | 0.2–0.3 ms                         | 0.6–1.0 ms                                 |
+| Frame p50 / p95 after diffs (p95 ≤ 16.7 / ≤ 33 ms)       | 16.7–17.0 / 18.1–19.5 ms, 0 long   | 79–85 / 84–129 ms, nearly every frame long |
+| Frame p50 / p95, settled after switches                  | 16.6–16.8 / 17.9–19.1 ms, 0–1 long | 71–82 / 77–102 ms, every frame long        |
+| Window spanning the switch burst                         | 10 frames, p50 ≈ 553 ms            | 0 frames for 13–15 s                       |
+| GPU estimate (`gpuBytes`) after load / after 10 switches | 40.8 MB / 40.8 MB (no growth)      | 40.8 MB / 40.8 MB                          |
+| JS heap after 10 switches (CDP `JSHeapUsedSize`)         | 41–43 MB                           | 41–42 MB                                   |
+| Refused revisions                                        | 0                                  | 0                                          |
+
+Reading the numbers:
+
+- On the reference Mac the scene holds vsync (p50 16.7 ms, no long frames once settled). The p95
+  budget of 16.7 ms is measured as the interval between drawn frames, so vsync jitter alone puts it
+  at 18–19 ms; treat "p50 at the refresh interval with no long frames" as the pass condition until
+  the budget is restated.
+- A workspace switch is a full re-snapshot: about 300 ms with no frames on the reference Mac.
+- Resources stay flat: GPU estimate and heap after 10 switches equal the first scene's.
+- The lower-end budget (p95 ≤ 33 ms) is **not met**: with the CPU slowed 4x the 731-entity scene
+  draws at about 12 fps and a switch takes 1.2–1.35 s. The scene is CPU-bound, not GPU-bound
+  (same GPU as the reference run). Follow-up: adea-ai/3d/agent-sim#5 (per-frame CPU cost and
+  switch re-snapshot cost).
+- Software rendering (SwiftShader, no GPU) drew 0–3 frames per 5 s window and is not a usable
+  target; Virtual view needs a hardware GPU.
+- A real lower-end device has not been measured; the 4x CPU throttle is the stand-in.
+
 ### Diagnostics
 
 `createSceneProfiler` (`@adea-ai/app-core/scene-graph`) ranks hot spots by phase across four
