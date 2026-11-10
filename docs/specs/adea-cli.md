@@ -38,6 +38,7 @@ digest. The CLI never edits or forks it.
 | `adea workspace use <id>`                  | Chooses the workspace this machine serves, only if the listing includes it.   |
 | `adea serve [--port <n>] [--name <label>]` | Runs this machine's Pi agent until SIGINT or SIGTERM.                         |
 | `adea status [--json]`                     | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list. |
+| `adea sync use <dir>\|off`                 | Chooses (or drops) the folder kept in encrypted sync (see "Synced folder").   |
 | `adea sessions`                            | Lists relay sessions waiting for approval, and the approved ones.             |
 | `adea sessions approve\|deny <code>`       | Answers one waiting session by its exact code.                                |
 | `adea sessions revoke <code>`              | Revokes one approved session or machine key at once (see below).              |
@@ -180,6 +181,17 @@ A repo run has no pinned Pi host bundle and reports `no_bundle` unless `ADEA_PI_
 `ADEA_PI_HOST_BUNDLE_SHA256` name one. A packaged install keeps the bundle at
 `pi-host/pi-host.js` and the build target record (`adea-desktop-target.json`) beside the entry;
 only a `release` record makes it a release build, which ignores the bundle override.
+
+## Synced folder
+
+`adea sync use <dir>` makes this machine a device-sync client like a second desktop: `adea serve`
+hands the folder to the desktop's own sync engine (`pi-device/sync`), which sends files, the Pi
+host's session history and artifacts only as ciphertext and reads what the workspace's other
+machines synced. The folder is stored as an absolute path in `cli/config.json` (owner-only), is
+created owner-only when missing, and cannot hold or sit inside the data directory. A running serve
+picks a change up on its next 30-second reconcile. `adea sync off` stops syncing and leaves the
+folder's files in place. A new machine's first sync asks the workspace's main machine to approve
+it, as for a second desktop. `adea status` shows the folder, or `none`.
 
 ## Artifact
 

@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, normalize } from 'node:path'
 
 import type { CliSecretStoreKind } from './secret-store'
 import type { CliUpdateChannel } from './update'
@@ -51,6 +51,11 @@ export type CliConfig = Readonly<{
   workspaceId?: string
   /** The release channel `adea update` follows, once the operator chose one with --channel. */
   updateChannel?: CliUpdateChannel
+  /**
+   * The folder this machine keeps in encrypted sync with the workspace's other machines, once
+   * `adea sync use <dir>` chose one. An absolute path; absent means no synced folder.
+   */
+  syncFolder?: string
 }>
 
 function cliConfigPath(dataDir: string): string {
@@ -63,6 +68,7 @@ export function readCliConfig(dataDir: string): CliConfig {
     secretStore?: CliSecretStoreKind
     workspaceId?: string
     updateChannel?: CliUpdateChannel
+    syncFolder?: string
   } = {}
   if (value?.secretStore === 'keychain' || value?.secretStore === 'file')
     config.secretStore = value.secretStore
@@ -74,7 +80,14 @@ export function readCliConfig(dataDir: string): CliConfig {
     value?.updateChannel === 'dev'
   )
     config.updateChannel = value.updateChannel
+  if (typeof value?.syncFolder === 'string' && isCliSyncFolder(value.syncFolder))
+    config.syncFolder = value.syncFolder
   return config
+}
+
+/** A synced folder is an absolute, normalized path that is not the filesystem root. */
+export function isCliSyncFolder(path: string): boolean {
+  return isAbsolute(path) && normalize(path) === path && dirname(path) !== path
 }
 
 export function writeCliConfig(dataDir: string, config: CliConfig): void {

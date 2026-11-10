@@ -43,6 +43,7 @@ import {
   type SecretToolRun,
 } from '../shell/src/cli/secret-store'
 import {
+  cliDeviceSync,
   createOperatorApproval,
   keepRelaySessions,
   serveStatusLine,
@@ -873,6 +874,49 @@ describe('adea commands', () => {
     expect(JSON.parse(readFileSync(join(dataDir, 'cli', 'config.json'), 'utf8'))).toEqual({
       secretStore: 'file',
     })
+  })
+
+  test('sync use keeps an owner-only folder choice that serve hands to the sync engine', async () => {
+    const dataDir = scratch()
+    const terminal = io(dataDir)
+    expect(cliDeviceSync(dataDir)).toBeUndefined()
+    expect(await runCli(['sync'], terminal)).toBe(0)
+    expect(terminal.stdout.at(-1)).toBe('none (adea sync use <dir>)')
+
+    const folder = join(scratch(), 'Synced', 'nested')
+    expect(await runCli(['sync', 'use', folder], terminal)).toBe(0)
+    expect(lstatSync(folder).isDirectory()).toBe(true)
+    expect(lstatSync(folder).mode & 0o777).toBe(0o700)
+    expect(readCliConfig(dataDir).syncFolder).toBe(folder)
+    expect(cliDeviceSync(dataDir)).toEqual({ root: folder })
+    expect(lstatSync(join(dataDir, 'cli', 'config.json')).mode & 0o777).toBe(0o600)
+
+    expect(await runCli(['status', '--json'], terminal)).toBe(0)
+    expect(JSON.parse(terminal.stdout.at(-1)!).syncFolder).toBe(folder)
+    expect(await runCli(['status'], terminal)).toBe(0)
+    expect(terminal.stdout).toContain(`synced folder:   ${folder}`)
+
+    // The data directory and anything around it are refused; so are a file and the root.
+    expect(await runCli(['sync', 'use', dataDir], terminal)).toBe(1)
+    expect(await runCli(['sync', 'use', join(dataDir, 'cli')], terminal)).toBe(1)
+    expect(await runCli(['sync', 'use', join(dataDir, '..')], terminal)).toBe(1)
+    const file = join(scratch(), 'file.txt')
+    writeFileSync(file, 'x')
+    expect(await runCli(['sync', 'use', file], terminal)).toBe(1)
+    expect(await runCli(['sync', 'use', '/'], terminal)).toBe(2)
+    expect(await runCli(['sync', 'start'], terminal)).toBe(2)
+    expect(readCliConfig(dataDir).syncFolder).toBe(folder)
+
+    // A hand-edited relative path is ignored rather than synced from the working directory.
+    writeCliConfig(dataDir, { ...readCliConfig(dataDir), syncFolder: 'relative/dir' })
+    expect(cliDeviceSync(dataDir)).toBeUndefined()
+
+    expect(await runCli(['sync', 'use', folder], terminal)).toBe(0)
+    expect(await runCli(['sync', 'off'], terminal)).toBe(0)
+    expect(readCliConfig(dataDir).syncFolder).toBeUndefined()
+    expect(cliDeviceSync(dataDir)).toBeUndefined()
+    // Turning sync off leaves the folder and its files alone.
+    expect(lstatSync(folder).isDirectory()).toBe(true)
   })
 
   test('sessions approve answers only a waiting request', async () => {

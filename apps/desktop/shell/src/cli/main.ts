@@ -3,8 +3,8 @@
 // It runs this machine's durable Pi agent without a desktop session, using the desktop app's own
 // pi-device, vault and auth code, and pairs the machine with the person's Adea account. Web and
 // mobile drive it through the end-to-end encrypted relay; nothing here listens beyond loopback.
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve as resolvePath, sep } from 'node:path'
 
 import desktopPackage from '../../../package.json'
 import {
@@ -49,6 +49,7 @@ import {
 import {
   cliDataDir,
   decideRelaySession,
+  isCliSyncFolder,
   processAlive,
   readApprovedRelaySessions,
   readCliConfig,
@@ -88,7 +89,10 @@ Usage:
   adea workspace use <id>     serve this workspace from this machine
   adea serve [--port <n>] [--name <label>]
                               run this machine's Pi agent until stopped
-  adea status [--json]        show sign-in, workspace and serve state
+  adea status [--json]        show sign-in, workspace, synced folder and serve state
+  adea sync use <dir>         keep <dir> in encrypted sync with the workspace's other machines
+  adea sync off               stop syncing (the folder and its files stay)
+  adea sync                   show the synced folder
   adea sessions               list sessions waiting for approval, and those approved
   adea sessions approve <code> | deny <code>
   adea sessions revoke <code> take back an approved session or machine at once
@@ -329,6 +333,41 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         io.out(`This machine will serve workspace ${id}. Start it with adea serve.`)
         return 0
       }
+      case 'sync': {
+        const [action, folder] = rest
+        const current = readCliConfig(dataDir)
+        if (action === undefined) {
+          io.out(current.syncFolder ?? 'none (adea sync use <dir>)')
+          return 0
+        }
+        if (action === 'off') {
+          const { syncFolder: _dropped, ...kept } = current
+          writeCliConfig(dataDir, kept)
+          io.out('This machine no longer syncs a folder. Its files stay where they are.')
+          return 0
+        }
+        if (action !== 'use' || !folder) throw new UsageError('adea sync use <dir>|off')
+        const root = resolvePath(folder)
+        if (!isCliSyncFolder(root)) throw new UsageError('adea sync use needs a folder, not /')
+        // The data directory holds keys and sessions; syncing it, or a folder inside it, would
+        // upload them (sealed, but still off this machine).
+        const data = resolvePath(dataDir)
+        if (root === data || root.startsWith(`${data}${sep}`) || data.startsWith(`${root}${sep}`)) {
+          io.err('the synced folder cannot hold, or sit inside, the adea data directory')
+          return 1
+        }
+        if (existsSync(root)) {
+          if (!statSync(root).isDirectory()) {
+            io.err(`${root} is not a folder`)
+            return 1
+          }
+        } else mkdirSync(root, { recursive: true, mode: 0o700 })
+        writeCliConfig(dataDir, { ...current, syncFolder: root })
+        io.out(
+          `This machine will keep ${root} in encrypted sync. A running adea serve picks it up on its next check.`
+        )
+        return 0
+      }
       case 'serve': {
         const store = openStore()
         const { cloudOrigin, release } = origin()
@@ -392,6 +431,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
               secretStore: storeKind,
               signedIn,
               workspaceId: current.workspaceId ?? null,
+              syncFolder: current.syncFolder ?? null,
               serve: serving,
               pendingSessions: pending,
               unavailable: HEADLESS_UNAVAILABLE_FEATURES,
@@ -404,6 +444,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         io.out(`secret store:    ${storeKind}`)
         io.out(`signed in:       ${signedIn}`)
         io.out(`workspace:       ${current.workspaceId ?? 'none (adea workspace use <id>)'}`)
+        io.out(`synced folder:   ${current.syncFolder ?? 'none (adea sync use <dir>)'}`)
         io.out(`serve:           ${serving}`)
         io.out(`waiting sessions: ${pending}`)
         io.out(`unavailable here: ${HEADLESS_UNAVAILABLE_FEATURES.join(', ')}`)

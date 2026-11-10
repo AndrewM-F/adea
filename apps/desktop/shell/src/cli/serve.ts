@@ -253,6 +253,8 @@ export function startServe(options: ServeOptions): ServeHandle {
     displayName: options.displayName ?? hostname(),
     // A headless machine is a VPS to the decision layer, whatever its operating system.
     machine: 'vps',
+    // Read on each reconcile, so `adea sync use` or `adea sync off` takes effect without a restart.
+    deviceSync: () => cliDeviceSync(options.dataDir),
     now,
     platform: `${process.platform}-${process.arch}`,
     softwareVersion: options.softwareVersion,
@@ -349,4 +351,10 @@ export function serveStatusLine(status: string, reach: ServeReach = 'relay'): st
         ? `not serving: pairing failed (${status.slice('pairing_'.length)}); retrying`
         : status
   }
+}
+
+/** The synced folder `adea sync use` chose for this machine, or none. */
+export function cliDeviceSync(dataDir: string): Readonly<{ root: string }> | undefined {
+  const root = readCliConfig(dataDir).syncFolder
+  return root === undefined ? undefined : { root }
 }
