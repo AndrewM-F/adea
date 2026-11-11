@@ -24,7 +24,12 @@ export const BUNDLE_PREFIX = '/__adea-harness-bundle/'
 const HARNESS_ENTRY = /^\/@fs(\/.+\/apps\/web\/e2e\/helpers\/[\w.-]+-app\.tsx)$/
 
 type HarnessBuilds = {
-  /** The build for one harness entry, made the first time a page asks for it. */
+  /**
+   * Builds a spec's harnesses before its test body. The worker's first call builds, in one
+   * compile, every harness its run names (runHarnessEntries); later calls find theirs built.
+   */
+  prepare(specFile: string): Promise<void>
+  /** The build for one harness entry, made the first time a page asks for it if not prepared. */
   get(entry: string): Promise<{ id: number; built: BuiltHarnesses }>
   /** The build that serves a BUNDLE_PREFIX path. */
   byId(id: number): BuiltHarnesses | undefined
@@ -38,6 +43,20 @@ function specHarnessEntries(specFile: string): string[] {
     .filter((entry) => existsSync(entry))
 }
 
+// Every harness the specs of this run name. scripts/e2e-playwright.mjs passes the run's spec
+// files in ADEA_E2E_SPECS; without it (a spec run by hand) the set is the requesting spec's own.
+// One compile of all of them costs about two single-harness compiles, because the harnesses share
+// the app's module graph: 21 harnesses build in about 11 s, against 5 to 6 s each one by one.
+function runHarnessEntries(specFile: string): string[] {
+  const specs = (process.env.ADEA_E2E_SPECS ?? '')
+    .split('\n')
+    .filter(Boolean)
+    .map((spec) => resolve(process.cwd(), spec))
+    .filter((spec) => existsSync(spec) && readFileSync(spec, 'utf8').includes('app-harness-test'))
+  if (!specs.includes(specFile)) specs.push(specFile)
+  return [...new Set(specs.flatMap(specHarnessEntries))]
+}
+
 export const test = base.extend<
   { bundledAppHarness: void; prebuiltAppHarness: void },
   { harnessBuilds: HarnessBuilds }
@@ -47,22 +66,36 @@ export const test = base.extend<
     async ({}, use) => {
       const pending = new Map<string, Promise<{ id: number; built: BuiltHarnesses }>>()
       const done = new Map<number, BuiltHarnesses>()
+      let builds = 0
+      const buildAll = (entries: string[]) => {
+        const id = builds++
+        const build = buildHarnesses(Object.fromEntries(entries.map((entry) => [entry, entry])), {
+          app: true,
+          base: `${BUNDLE_PREFIX}${id}/`,
+        }).then((built) => {
+          done.set(id, built)
+          return { id, built }
+        })
+        for (const entry of entries) pending.set(entry, build)
+        return build
+      }
+      const get = (entry: string) => pending.get(entry) ?? buildAll([entry])
+      let batched = false
       await use({
-        get(entry) {
-          let build = pending.get(entry)
-          if (!build) {
-            const id = pending.size
-            build = buildHarnesses(
-              { [entry]: entry },
-              { app: true, base: `${BUNDLE_PREFIX}${id}/` }
-            ).then((built) => {
-              done.set(id, built)
-              return { id, built }
-            })
-            pending.set(entry, build)
+        async prepare(specFile) {
+          if (!batched) {
+            batched = true
+            const missing = runHarnessEntries(specFile).filter((entry) => !pending.has(entry))
+            // A harness that fails to compile fails the shared compile, so each entry then
+            // builds on its own and only the specs that name the broken harness fail.
+            if (missing.length)
+              await buildAll(missing).catch(() => {
+                for (const entry of missing) pending.delete(entry)
+              })
           }
-          return build
+          await Promise.all(specHarnessEntries(specFile).map(get))
         },
+        get,
         byId: (id) => done.get(id),
       })
       for (const built of done.values()) built.dispose()
@@ -113,7 +146,7 @@ export const test = base.extend<
   // under this fixture's own time budget, leaves the test's expectations to the page alone.
   prebuiltAppHarness: [
     async ({ harnessBuilds }, use, testInfo) => {
-      await Promise.all(specHarnessEntries(testInfo.file).map((entry) => harnessBuilds.get(entry)))
+      await harnessBuilds.prepare(testInfo.file)
       await use()
     },
     { auto: true, timeout: 180_000 },

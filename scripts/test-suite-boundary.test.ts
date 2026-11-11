@@ -8,6 +8,16 @@ const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8
   scripts: Record<string, string>
 }
 
+// scripts/e2e-playwright.mjs as a script for runInNewContext: its imports become context values
+// (spawnSync is the test's own; readFileSync reads from the repository root, as the runner does).
+function e2eRunnerScript() {
+  return readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8')
+    .replace("import { spawnSync } from 'node:child_process'", '')
+    .replace("import { readFileSync } from 'node:fs'", '')
+}
+const runnerReadFileSync = (path: string, encoding: BufferEncoding) =>
+  readFileSync(resolve(root, path), encoding)
+
 // A Vite instance that writes its optimizer cache into a private temporary directory.
 function expectPrivateViteCache(source: string) {
   expect(source).toContain('    cacheDir,\n')
@@ -185,12 +195,10 @@ describe('test suite boundaries', () => {
   })
 
   test('retains GitHub annotations and emits per-test E2E timing in CI', () => {
-    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
-      "import { spawnSync } from 'node:child_process'",
-      ''
-    )
+    const runner = e2eRunnerScript()
     const calls: { command: string; args: string[] }[] = []
     runInNewContext(runner, {
+      readFileSync: runnerReadFileSync,
       spawnSync: (command: string, args: string[]) => {
         calls.push({ command, args })
         return { status: 0 }
@@ -203,13 +211,11 @@ describe('test suite boundaries', () => {
   })
 
   test('executes inventory and settings product coverage in the normal E2E shard', () => {
-    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
-      "import { spawnSync } from 'node:child_process'",
-      ''
-    )
+    const runner = e2eRunnerScript()
     const callsFor = (index: number, total: number) => {
       const calls: { command: string; args: string[] }[] = []
       runInNewContext(runner, {
+        readFileSync: runnerReadFileSync,
         spawnSync: (command: string, args: string[]) => {
           calls.push({ command, args })
           return { status: 0 }
@@ -220,6 +226,21 @@ describe('test suite boundaries', () => {
       return calls
     }
     const unsharded = callsFor(1, 1)[0].args.filter((arg) => arg.startsWith('apps/web/e2e/'))
+    // conventional-workspace.spec.ts:<line> of the listener test, and no other test of that spec.
+    const listenerProbe = 'apps/web/e2e/conventional-workspace.spec.ts:'
+    const probeLine = readFileSync(
+      resolve(root, 'apps/web/e2e/conventional-workspace.spec.ts'),
+      'utf8'
+    )
+      .split('\n')
+      .findIndex((line) =>
+        line.includes(
+          "test('repeated Chat and Library transitions release workspace event listeners'"
+        )
+      )
+    expect(unsharded.filter((arg) => arg.startsWith(listenerProbe))).toEqual([
+      `${listenerProbe}${probeLine + 1}`,
+    ])
     expect(unsharded).toContain('apps/web/e2e/runtime-inventory.spec.ts')
     expect(unsharded).toContain('apps/web/e2e/workspace-settings.spec.ts')
     for (let total = 2; total <= 8; total++) {
@@ -231,11 +252,9 @@ describe('test suite boundaries', () => {
         const slice = calls[0].args.filter((arg) => arg.startsWith('apps/web/e2e/'))
         expect(slice.length).toBeGreaterThan(0)
         selected.push(...slice)
-        listenerCalls += calls
-          .slice(1)
-          .filter(({ args }) =>
-            args.includes('repeated Chat and Library transitions release workspace event listeners')
-          ).length
+        // The event-listener probe rides in the shard's one Playwright run, selected by line.
+        expect(calls).toHaveLength(1)
+        listenerCalls += slice.filter((arg) => arg.startsWith(listenerProbe)).length
       }
       expect(selected.toSorted()).toEqual(unsharded.toSorted())
       expect(new Set(selected).size).toBe(unsharded.length)
@@ -244,12 +263,10 @@ describe('test suite boundaries', () => {
   })
 
   test('keeps the direct-session handoff journey (#1177) in the normal E2E shard', () => {
-    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
-      "import { spawnSync } from 'node:child_process'",
-      ''
-    )
+    const runner = e2eRunnerScript()
     const calls: { command: string; args: string[] }[] = []
     runInNewContext(runner, {
+      readFileSync: runnerReadFileSync,
       spawnSync: (command: string, args: string[]) => {
         calls.push({ command, args })
         return { status: 0 }
@@ -265,12 +282,10 @@ describe('test suite boundaries', () => {
   })
 
   test('keeps the cross-product session journeys (#1223) in the normal E2E shard', () => {
-    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
-      "import { spawnSync } from 'node:child_process'",
-      ''
-    )
+    const runner = e2eRunnerScript()
     const calls: { command: string; args: string[] }[] = []
     runInNewContext(runner, {
+      readFileSync: runnerReadFileSync,
       spawnSync: (command: string, args: string[]) => {
         calls.push({ command, args })
         return { status: 0 }
@@ -287,12 +302,10 @@ describe('test suite boundaries', () => {
   })
 
   test('keeps the archive lifecycle coverage (#1175) in the normal E2E shard', () => {
-    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
-      "import { spawnSync } from 'node:child_process'",
-      ''
-    )
+    const runner = e2eRunnerScript()
     const calls: { command: string; args: string[] }[] = []
     runInNewContext(runner, {
+      readFileSync: runnerReadFileSync,
       spawnSync: (command: string, args: string[]) => {
         calls.push({ command, args })
         return { status: 0 }
@@ -310,12 +323,10 @@ describe('test suite boundaries', () => {
   })
 
   test('keeps the Home readiness, lead readiness and same-session specs (#1214, #1211, #1173) in the normal E2E shard', () => {
-    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
-      "import { spawnSync } from 'node:child_process'",
-      ''
-    )
+    const runner = e2eRunnerScript()
     const calls: { command: string; args: string[] }[] = []
     runInNewContext(runner, {
+      readFileSync: runnerReadFileSync,
       spawnSync: (command: string, args: string[]) => {
         calls.push({ command, args })
         return { status: 0 }
@@ -341,12 +352,10 @@ describe('test suite boundaries', () => {
   })
 
   test('keeps the workspace creation-draft browser specs in the normal E2E shard exactly once', () => {
-    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
-      "import { spawnSync } from 'node:child_process'",
-      ''
-    )
+    const runner = e2eRunnerScript()
     const calls: { command: string; args: string[] }[] = []
     runInNewContext(runner, {
+      readFileSync: runnerReadFileSync,
       spawnSync: (command: string, args: string[]) => {
         calls.push({ command, args })
         return { status: 0 }
@@ -368,10 +377,7 @@ describe('test suite boundaries', () => {
   })
 
   test('requires the lead role and payer specs in the normal E2E selection, connected proof opt-in', () => {
-    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
-      "import { spawnSync } from 'node:child_process'",
-      ''
-    )
+    const runner = e2eRunnerScript()
     // The main suite is the first Playwright call of each shard; across all
     // shards of a run it must select both lead specs.
     for (const total of [1, 2, 4]) {
@@ -379,6 +385,7 @@ describe('test suite boundaries', () => {
       for (let index = 1; index <= total; index++) {
         const calls: { command: string; args: string[] }[] = []
         runInNewContext(runner, {
+          readFileSync: runnerReadFileSync,
           spawnSync: (command: string, args: string[]) => {
             calls.push({ command, args })
             return { status: 0 }

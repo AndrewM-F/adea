@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 
 // Runs the Playwright half of the E2E lane after scripts/e2e-run.mjs has
 // prepared the database, browser, and web build. When the Code Foundry E2E lane
@@ -211,9 +212,8 @@ let selectedSpecs = specs
 // by test count and leaves one shard carrying the slow files.
 if (total > 1) {
   if (new Set(specs).size !== specs.length) throw new Error('Duplicate E2E spec in inventory')
-  // Shard 1 also runs the event-listener probe below as a second Playwright
-  // invocation; its measured cost on the GitLab runners, server restart included, is 54s.
-  const bins = Array.from({ length: total }, (_, i) => ({ seconds: i === 0 ? 54 : 0, specs: [] }))
+  // Shard 1 also runs the event-listener probe below, in the same Playwright run.
+  const bins = Array.from({ length: total }, (_, i) => ({ seconds: i === 0 ? 15 : 0, specs: [] }))
   const weight = (spec) => measuredSeconds[spec.slice('apps/web/e2e/'.length)] ?? 30
   const ordered = specs.toSorted((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0))
   for (const spec of ordered) {
@@ -230,25 +230,31 @@ if (total > 1) {
 // future shard assignments can be based on measured work, including retries.
 const reporterArgs = process.env.CI ? ['--reporter=github,list'] : []
 
-function run(command, args) {
-  const result = spawnSync(command, args, { stdio: 'inherit' })
+// The event-listener regression probe is one test in conventional-workspace.spec.ts. It runs once
+// (on shard 1 when sharded), in the same Playwright run as the slice, selected by its line so the
+// rest of that spec stays out. A second run would start the web server again for one test.
+const probeSpec = 'apps/web/e2e/conventional-workspace.spec.ts'
+const probeTitle = 'repeated Chat and Library transitions release workspace event listeners'
+function probeLocation() {
+  const lines = readFileSync(probeSpec, 'utf8').split('\n')
+  const line = lines.findIndex((text) => text.includes(`test('${probeTitle}'`))
+  if (line < 0) throw new Error(`${probeSpec} has no test named "${probeTitle}"`)
+  return `${probeSpec}:${line + 1}`
+}
+const probe = total === 1 || index === 1 ? [probeLocation()] : []
+
+function run(command, args, env) {
+  const result = spawnSync(command, args, { stdio: 'inherit', env })
   if (result.error) throw result.error
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(' ')} failed with exit code ${result.status}`)
   }
 }
 
-run('playwright', ['test', '--config=playwright.config.ts', ...reporterArgs, ...selectedSpecs])
-
-// The event-listener regression probe is a single test. Running it once (on
-// shard 1 when sharded) keeps today's semantics exactly; it never depended on
-// the main spec slice.
-if (total === 1 || index === 1) {
-  run('playwright', [
-    'test',
-    '--config=playwright.config.ts',
-    'apps/web/e2e/conventional-workspace.spec.ts',
-    '--grep',
-    'repeated Chat and Library transitions release workspace event listeners',
-  ])
-}
+// ADEA_E2E_SPECS names this run's specs, so a Playwright worker can build every app harness they
+// use in one compile (apps/web/e2e/helpers/app-harness-test.ts).
+run(
+  'playwright',
+  ['test', '--config=playwright.config.ts', ...reporterArgs, ...selectedSpecs, ...probe],
+  { ...process.env, ADEA_E2E_SPECS: selectedSpecs.join('\n') }
+)
