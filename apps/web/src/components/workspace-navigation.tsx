@@ -1423,11 +1423,18 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // While Settings is open the address names its section on the canonical
   // `#settings/<section>` link (a retired link is rewritten). Re-writing an
   // already-current hash makes the router re-resolve the route, so only a
-  // changed link is written.
+  // changed link is written, and each link at most once per open: a write that does not take
+  // (a host that drops history calls) must not re-run the router into the same write forever.
+  let writtenSettingsHash: string | undefined
   createEffect(() => {
-    if (!settingsOpen()) return
+    if (!settingsOpen()) {
+      writtenSettingsHash = undefined
+      return
+    }
     const canonical = settingsSectionHash(settingsSection())
-    if (window.location.hash !== canonical) window.history.replaceState(null, '', canonical)
+    if (window.location.hash === canonical || writtenSettingsHash === canonical) return
+    writtenSettingsHash = canonical
+    window.history.replaceState(null, '', canonical)
   })
   // Leaving the settings link (history back) closes a link-opened dialog.
   createEffect(() => {
