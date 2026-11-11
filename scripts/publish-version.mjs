@@ -1,3 +1,8 @@
+// The packages scripts/publish-packages.mjs publishes, in order. Never add an engine package.
+// .circleci/config.yml decides through scripts/publish-pending.mjs whether any of them still
+// needs a version, so every list consumer reads this one.
+export const PUBLISH_PACKAGES = ['packages/audio', 'packages/spatial']
+
 // Release Please publishes stable x.y.z versions; fail closed on other formats.
 function parseStableVersion(version) {
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version)
@@ -7,7 +12,7 @@ function parseStableVersion(version) {
   return match.slice(1).map(BigInt)
 }
 
-function compareStableVersions(left, right) {
+export function compareStableVersions(left, right) {
   const leftParts = parseStableVersion(left)
   const rightParts = parseStableVersion(right)
   for (let index = 0; index < leftParts.length; index++) {

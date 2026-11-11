@@ -4,9 +4,16 @@
 //
 // Every file is owner-only JSON, written atomically.
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, normalize } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 
 import type { CliSecretStoreKind } from './secret-store'
 import type { CliUpdateChannel } from './update'
@@ -88,6 +95,49 @@ export function readCliConfig(dataDir: string): CliConfig {
 /** A synced folder is an absolute, normalized path that is not the filesystem root. */
 export function isCliSyncFolder(path: string): boolean {
   return isAbsolute(path) && normalize(path) === path && dirname(path) !== path
+}
+
+/**
+ * Where a path really is: its nearest existing ancestor resolved through every link, with the
+ * part that does not exist yet appended. Two paths that alias one folder canonicalize the same.
+ */
+function canonicalCliPath(path: string): string {
+  let existing = resolve(path)
+  const missing: string[] = []
+  for (;;) {
+    try {
+      lstatSync(existing)
+      break
+    } catch {
+      const parent = dirname(existing)
+      if (parent === existing) break
+      missing.unshift(basename(existing))
+      existing = parent
+    }
+  }
+  // A dangling link exists for lstat but not for realpath; it is then a path we cannot vouch for.
+  return join(realpathSync.native(existing), ...missing)
+}
+
+function overlaps(left: string, right: string): boolean {
+  return left === right || left.startsWith(`${right}${sep}`) || right.startsWith(`${left}${sep}`)
+}
+
+/**
+ * Why a folder cannot be synced, or undefined when it can. The data directory holds keys and
+ * sessions, so the folder may neither hold it nor sit inside it, compared both as written and
+ * through every link (a symlink, or a symlinked ancestor, aliasing the data directory or `/`).
+ * Throws when the folder cannot be resolved (for example a dangling link).
+ */
+export function cliSyncFolderConflict(
+  folder: string,
+  dataDir: string
+): 'root' | 'data_dir' | undefined {
+  const real = canonicalCliPath(folder)
+  if (dirname(real) === real) return 'root'
+  if (overlaps(resolve(folder), resolve(dataDir))) return 'data_dir'
+  if (overlaps(real, canonicalCliPath(dataDir))) return 'data_dir'
+  return undefined
 }
 
 export function writeCliConfig(dataDir: string, config: CliConfig): void {

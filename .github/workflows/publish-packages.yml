@@ -11,7 +11,7 @@ name: Publish shared packages
 # `paths` filter below would make this workflow fire on every release of the app-local kit —
 # and since the publisher only skips a version when `latest` already matches, a release here
 # would move `latest` back onto the older component kit. The removal is therefore in both
-# places: `PUBLISH_PACKAGES` in scripts/publish-packages.mjs, and this filter. Dropping only
+# places: `PUBLISH_PACKAGES` in scripts/publish-version.mjs, and this filter. Dropping only
 # one leaves the workflow running for nothing; dropping only the other leaves it able to
 # republish the name.
 #

@@ -29,6 +29,9 @@ b64d() { printf '%s' "$1" | base64 -d 2>/dev/null || printf '%s' "$1" | base64 -
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
+# upload, feed_fetch_manifest and the feed's other R2 steps.
+# shellcheck source=scripts/desktop-release-feed.sh
+source "$root/scripts/desktop-release-feed.sh"
 sha=${CI_COMMIT_SHA:-$(git rev-parse HEAD)}
 [ "$sha" = "$(git rev-parse HEAD)" ] || { say "refusing: checkout is not at $sha"; exit 1; }
 # Provenance is checked against origin/main with a credential-free origin (the framework records
@@ -97,38 +100,12 @@ add_installers() { # <released sha>
     fs.writeFileSync(path, JSON.stringify(plan, null, 2) + "\n")' "$out"
 }
 
-# Uploads the staged plan in order: immutable files first (an existing one must already hold the
-# same bytes), channel pointers last, each verified by size after the upload.
-upload() {
-  local plan="$out/upload-plan.json"
-  bun -e '
-    const plan = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
-    for (const o of plan.objects) console.log([o.key, o.size, o.sha256, o.contentType, o.cacheControl].join("\t"))' "$plan" > "$work/objects.tsv"
-  say "upload plan ($(wc -l < "$work/objects.tsv" | tr -d ' ') objects, in order) to s3://$bucket via R2 S3 API:"
-  cut -f1,2 "$work/objects.tsv" | sed 's/^/  /'
-  [ -z "$dry" ] || { say "dry run: nothing uploaded"; return 0; }
-  local endpoint="https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com"
-  s3() { AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
-    AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \
-    aws s3api "$@" --bucket "$bucket" --endpoint-url "$endpoint" --output text; }
-  while IFS=$'\t' read -r key size digest type cache; do
-    file="$out/$key"
-    [ "$(wc -c < "$file" | tr -d ' ')" = "$size" ] && [ "$(sha256 "$file")" = "$digest" ] ||
-      { say "refusing: $key changed after staging"; exit 1; }
-    if [ "$cache" != no-cache ] && existing=$(s3 head-object --key "$key" --query ContentLength 2>/dev/null); then
-      [ "$existing" = "$size" ] || { say "refusing: immutable $key exists with other bytes"; exit 1; }
-      say "  exists $key"; continue
-    fi
-    s3 put-object --key "$key" --body "$file" --content-type "$type" --cache-control "$cache" >/dev/null
-    [ "$(s3 head-object --key "$key" --query ContentLength)" = "$size" ] || { say "upload of $key did not verify"; exit 1; }
-    say "  uploaded $key"
-  done < "$work/objects.tsv"
-}
-
 # Links every published file of <tag> on its GitLab release (creating the release when release
 # tooling has not), pointing at the feed. Links that already exist are kept.
 link_release() { # <tag>
   [ -z "$dry" ] && [ -n "${CI_JOB_TOKEN:-}" ] && [ -n "${CI_API_V4_URL:-}" ] || { say "GitLab release links skipped"; return 0; }
+  # An already-published daily retried in a fresh process staged nothing: read what was published.
+  [ -f "$out/$repo/$1/release.json" ] || feed_fetch_manifest "$repo" "$1" || exit 1
   bun -e '
     const [api, project, token, tag, base, app, outDir] = process.argv.slice(1)
     const fs = require("node:fs")

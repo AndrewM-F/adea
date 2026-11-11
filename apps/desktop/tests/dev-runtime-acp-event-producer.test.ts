@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { decodeRuntimeAssistantPayload } from '@adea-ai/types/dev-runtime'
+
 import {
   createAcpEventProducer,
   providerQualifiedModel,
@@ -146,6 +148,29 @@ describe('ACP structured-update producer', () => {
       .filter((event) => event.kind === 'turn.result')
       .map((event) => (event.payload as { messageId: string }).messageId)
     expect(new Set(ids).size).toBe(3)
+  })
+
+  test('a long harness error is cut on a code-point boundary, never inside a surrogate pair', () => {
+    const { log, producer } = setup()
+    // The pair straddles the 1023-unit cut, and a lone surrogate from the harness is replaced.
+    const errorMessage = `${'a'.repeat(1022)}\u{1F600}${'b'.repeat(64)}\uD800`
+    expect(
+      producer.observe({ sessionUpdate: 'prompt_response', stopReason: 'error', errorMessage })
+    ).toMatchObject({ outcome: 'appended' })
+    const result = log.events().at(-1)!
+    expect(result.kind).toBe('turn.result')
+    const payload = decodeRuntimeAssistantPayload('turn.result', result.payload)
+    const summary = payload.summary!
+    expect(summary.isWellFormed()).toBe(true)
+    expect(summary).toBe(`${'a'.repeat(1022)}…`)
+    // One unit later the whole pair fits before the cut.
+    producer.observe({
+      sessionUpdate: 'prompt_response',
+      stopReason: 'error',
+      errorMessage: `${'a'.repeat(1021)}\u{1F600}${'b'.repeat(64)}`,
+    })
+    const next = decodeRuntimeAssistantPayload('turn.result', log.events().at(-1)!.payload)
+    expect(next.summary).toBe(`${'a'.repeat(1021)}\u{1F600}…`)
   })
 
   test('an update never claims a start the harness did not announce', () => {

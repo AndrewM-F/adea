@@ -536,13 +536,22 @@ export function createAcpEventProducer(input: {
 
 const HARNESS_ERROR_FALLBACK = 'The harness ended this turn with an error.'
 
-/** The harness's own error text for a failed turn, bounded and single-line; a fallback without one. */
+/**
+ * The harness's own error text for a failed turn, bounded and single-line; a fallback without one.
+ * The result is well-formed UTF-16: the run-event decoder rejects unpaired surrogates, so a lone
+ * surrogate from the harness is replaced and the cut never splits a surrogate pair.
+ */
 function harnessErrorText(value: unknown): string {
   if (typeof value !== 'string') return HARNESS_ERROR_FALLBACK
   const text = value
+    .toWellFormed()
     .replace(/[\p{Cc}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   if (text.length === 0) return HARNESS_ERROR_FALLBACK
-  return text.length > 1024 ? `${text.slice(0, 1023)}…` : text
+  if (text.length <= 1024) return text
+  // Back off one code unit when the cut would leave the high half of a pair.
+  const high = text.charCodeAt(1022)
+  const cut = high >= 0xd800 && high <= 0xdbff ? 1022 : 1023
+  return `${text.slice(0, cut)}…`
 }

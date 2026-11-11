@@ -113,10 +113,22 @@
 
 ## [0.117.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.5...v0.117.0) (2026-11-10)
 
+0.117.0 was released twice. The `v0.117.0` tag and its GitLab release are the first one
+([8cb54c6](https://gitlab.com/adea-ai/ade/adea/commit/8cb54c6db)); a later release reused the
+version for the CLI sync change. Both sets of changes are listed here. The first one's
+performance fix is listed under 0.116.1.
+
 
 ### Features
 
+* **agent-view:** record context usage for provider-qualified launch models ([d5cc6fc](https://gitlab.com/adea-ai/ade/adea/commit/d5cc6fc0ef2fd4df6b4ed26fee3b5f6d121dfe84))
+* **agent-view:** show files the harness changed and nest Claude subagent calls ([19ead82](https://gitlab.com/adea-ai/ade/adea/commit/19ead823642d9ebfa7c0426dd0857fe234115620))
 * **cli:** keep a folder in encrypted sync from a headless machine ([58a6415](https://gitlab.com/adea-ai/ade/adea/commit/58a641519e4bde100b7629af1a01126067a8a8d8))
+
+
+### Bug Fixes
+
+* **circleci:** stop pack cleanly when there is nothing to publish ([06d44ee](https://gitlab.com/adea-ai/ade/adea/commit/06d44ee829e00d15b77f4386707ffcfb4db8bbdb))
 
 ## [0.116.5](https://gitlab.com/adea-ai/ade/adea/compare/v0.116.4...v0.116.5) (2026-11-10)
 

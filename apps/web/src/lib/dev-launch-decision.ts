@@ -10,7 +10,11 @@ import {
   type DecisionPins,
   type DecisionResolutionRequest,
 } from '@adea-ai/dev-view/chat/composer'
-import type { ChatConversation, ChatConversationModel } from '@adea-ai/dev-view/chat/model'
+import type {
+  ChatConversation,
+  ChatConversationModel,
+  ConversationLaunchInput,
+} from '@adea-ai/dev-view/chat/model'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
@@ -337,7 +341,8 @@ export function launchSelectionWithEffort(
 /**
  * What a device launch starts with when the hosted decision is not asked: the harness and model
  * the person picked (or picked last on this device), else this machine's first launchable family
- * on the harness's own model. A pick this machine no longer offers is dropped, never substituted.
+ * with no model named, so the workspace default applies at launch (see `deviceLaunchInput`). A
+ * pick this machine no longer offers is dropped, never substituted.
  */
 export function deviceLaunchChoice(
   installations: readonly LaunchInstallation[],
@@ -349,6 +354,43 @@ export function deviceLaunchChoice(
     : preferredInstallation(installations)
   if (!installation) return undefined
   return { installation, ...(kept.modelId ? { modelId: kept.modelId } : {}) }
+}
+
+/**
+ * The device launch panel's model choices. The empty choice names no model, and a launch without
+ * `modelId` takes the conversation model's `initialModel`: the workspace's stored default (or a
+ * block when it cannot be read), not the harness's own default. So it is labelled that way.
+ */
+const WORKSPACE_DEFAULT_MODEL_LABEL = 'Workspace default'
+export function deviceLaunchModelOptions(
+  models: LaunchInstallation['models']
+): Array<Readonly<{ value: string; label: string }>> {
+  return [
+    { value: '', label: WORKSPACE_DEFAULT_MODEL_LABEL },
+    ...models.map((model) => ({ value: model.id, label: model.displayName })),
+  ]
+}
+
+/** The launch the device panel asks the conversation model for, from the panel's choice. */
+export function deviceLaunchInput(
+  facts: Pick<LaunchFacts, 'agent'>,
+  chosen: NonNullable<ReturnType<typeof deviceLaunchChoice>>,
+  initialPrompt: string,
+  idempotencyKey: string
+): ConversationLaunchInput {
+  return {
+    agentProfileId: facts.agent.profileId,
+    agentProfileVersion: facts.agent.profileVersion,
+    harnessInstallationId: chosen.installation.id,
+    // Pi and OpenCode name a model `<provider>/<model>`; the listing already spells it so,
+    // which is what lets the host credit usage and show Context (#246). No model named means
+    // the workspace default, which the conversation model resolves at launch.
+    ...(chosen.modelId ? { modelId: chosen.modelId } : {}),
+    ...(initialPrompt ? { initialPrompt } : {}),
+    // An ACP harness runs as its own process; any other runs in the session's terminal.
+    attachTerminal: !chosen.installation.acp,
+    idempotencyKey,
+  }
 }
 
 type DecisionInput = Readonly<{

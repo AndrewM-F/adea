@@ -5,13 +5,16 @@
 // GitButler's old Claude Code hooks (`but claude pre-tool` / `post-tool` / `stop`) are gone from
 // the CLI Adea is tested against (0.23.2), so Adea does their job itself from the events it already
 // reads for every harness:
-// - pre/post-tool: each tool call's file locations (ACP `locations[].path`, or `file_path` /
-//   `path` / `notebook_path` in its input) are claimed by the session that edited them;
+// - pre/post-tool: the file locations (ACP `locations[].path`, or `file_path` / `path` /
+//   `notebook_path` in its input) of each tool call that changes files (ACP kind edit, delete or
+//   move; without a kind, an input that carries new content) are claimed by the session once the
+//   call completes. A read, a search, or a call that failed claims nothing;
 // - stop: when the turn ends (`prompt_response`), the session's claimed files that are still
 //   uncommitted are committed to its branch with `but commit -b <branch> -- <paths>`.
 // Files a turn changed without a tool location (a shell command, a hookless harness) are assigned
-// at turn end too, but only when no other session in the same checkout was mid-turn and no other
-// session claimed them, so one session's work never lands on another's branch.
+// at turn end too, but only when the turn's starting state was read, no other session in the same
+// checkout had a turn open at any point during this one, and no other session claimed them, so
+// one session's work never lands on another's branch.
 // Each session also gets a short rule in its prompt: stay on your branch, don't run git commit,
 // checkout, switch, merge or rebase; Adea commits for you.
 import { isAbsolute, relative, sep } from 'node:path'
@@ -84,6 +87,38 @@ export function toolCallPaths(update: unknown): string[] {
   return paths
 }
 
+/** ACP tool kinds that change files. */
+const MUTATING_KINDS = new Set(['edit', 'delete', 'move'])
+/** Input fields that carry new file content, for a harness that does not report a kind. */
+const WRITE_INPUT_KEYS = ['content', 'new_string', 'edits', 'new_source']
+
+type ToolCallFacts = Readonly<{
+  toolCallId?: string
+  kind?: string
+  status?: string
+  paths: readonly string[]
+  writesInput: boolean
+}>
+
+/** What one ACP-shaped `tool_call` / `tool_call_update` says about its call, or undefined. */
+function toolCallFacts(update: unknown): ToolCallFacts | undefined {
+  if (typeof update !== 'object' || update === null) return undefined
+  const u = update as Record<string, unknown>
+  if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return undefined
+  const input = u.rawInput
+  const writesInput =
+    typeof input === 'object' &&
+    input !== null &&
+    WRITE_INPUT_KEYS.some((key) => (input as Record<string, unknown>)[key] !== undefined)
+  return {
+    ...(typeof u.toolCallId === 'string' ? { toolCallId: u.toolCallId } : {}),
+    ...(typeof u.kind === 'string' ? { kind: u.kind } : {}),
+    ...(typeof u.status === 'string' ? { status: u.status } : {}),
+    paths: toolCallPaths(update),
+    writesInput,
+  }
+}
+
 /** Absolute or relative → repo-relative with `/`, or undefined when outside the repo. */
 export function repoRelative(repoRoot: string, path: string): string | undefined {
   const rel = isAbsolute(path) ? relative(repoRoot, path) : path
@@ -110,12 +145,18 @@ export type SessionBranchCoordinator = Readonly<{
   end(sessionId: string): void
 }>
 
+type PendingCall = { kind?: string; writesInput: boolean; paths: Set<string> }
+
 type Live = {
   record: SessionBranchRecord
   claimed: Set<string>
+  /** Tool calls seen this turn that have not completed or failed yet, by `toolCallId`. */
+  calls: Map<string, PendingCall>
   turnOpen: boolean
-  /** Uncommitted paths present when the turn started. */
-  before: Set<string>
+  /** Another session's turn in this checkout was open at some point during this turn. */
+  overlapped: boolean
+  /** Uncommitted paths present when the turn started; undefined when they could not be read. */
+  before: Set<string> | undefined
 }
 
 export function createSessionBranchCoordinator(
@@ -147,17 +188,20 @@ export function createSessionBranchCoordinator(
 
   async function finishTurn(sessionId: string, entry: Live): Promise<TurnOutcome> {
     entry.turnOpen = false
+    entry.calls.clear()
     const repo = entry.record.repoRoot
     return serial(repo, async () => {
       try {
         const now = await uncommitted(repo)
         const others = peers(entry)
         const claimedByOthers = new Set(others.flatMap((o) => [...o.claimed]))
-        const othersMidTurn = others.some((o) => o.turnOpen)
+        // A change no tool call claimed is this session's only when nothing else could have made
+        // it: the starting state is known, and no other session's turn overlapped this one.
+        const before = entry.before
+        const ownsUnclaimed = before !== undefined && !entry.overlapped
         const paths = [...now].filter(
           (p) =>
-            !claimedByOthers.has(p) &&
-            (entry.claimed.has(p) || (!othersMidTurn && !entry.before.has(p)))
+            !claimedByOthers.has(p) && (entry.claimed.has(p) || (ownsUnclaimed && !before.has(p)))
         )
         if (paths.length === 0) return { kind: 'nothing' } as const
         const result = await cli().commit(
@@ -195,7 +239,14 @@ export function createSessionBranchCoordinator(
         const branch = sessionBranchName(title, sessionId, taken)
         await cli().branchNew(repoRoot, branch)
         const record = { sessionId, repoRoot, branch }
-        live.set(sessionId, { record, claimed: new Set(), turnOpen: false, before: new Set() })
+        live.set(sessionId, {
+          record,
+          claimed: new Set(),
+          calls: new Map(),
+          turnOpen: false,
+          overlapped: false,
+          before: undefined,
+        })
         return record
       })
     },
@@ -205,18 +256,41 @@ export function createSessionBranchCoordinator(
       const entry = live.get(sessionId)
       if (!entry) return
       entry.turnOpen = true
+      entry.calls.clear()
+      // Overlap is history, not a snapshot: it stays set for both turns even after one ends.
+      entry.overlapped = false
+      for (const peer of peers(entry))
+        if (peer.turnOpen) {
+          peer.overlapped = true
+          entry.overlapped = true
+        }
+      entry.before = undefined
       try {
         entry.before = await serial(entry.record.repoRoot, () => uncommitted(entry.record.repoRoot))
       } catch {
-        entry.before = new Set()
+        // Fail closed: without the starting state, no unclaimed change can be attributed.
+        entry.before = undefined
       }
     },
     async observe(sessionId, update) {
       const entry = live.get(sessionId)
       if (!entry) return undefined
-      for (const path of toolCallPaths(update)) {
-        const rel = repoRelative(entry.record.repoRoot, path)
-        if (rel) entry.claimed.add(rel)
+      const facts = toolCallFacts(update)
+      if (facts) {
+        const pending = facts.toolCallId ? entry.calls.get(facts.toolCallId) : undefined
+        const call: PendingCall = pending ?? { writesInput: false, paths: new Set() }
+        if (facts.kind !== undefined) call.kind = facts.kind
+        if (facts.writesInput) call.writesInput = true
+        for (const path of facts.paths) {
+          const rel = repoRelative(entry.record.repoRoot, path)
+          if (rel) call.paths.add(rel)
+        }
+        if (facts.status === 'completed' || facts.status === 'failed') {
+          if (facts.toolCallId) entry.calls.delete(facts.toolCallId)
+          const mutates = call.kind !== undefined ? MUTATING_KINDS.has(call.kind) : call.writesInput
+          if (facts.status === 'completed' && mutates)
+            for (const rel of call.paths) entry.claimed.add(rel)
+        } else if (facts.toolCallId) entry.calls.set(facts.toolCallId, call)
       }
       if (
         typeof update === 'object' &&

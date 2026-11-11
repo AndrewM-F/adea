@@ -959,6 +959,41 @@ describe('adea commands', () => {
     expect(lstatSync(folder).isDirectory()).toBe(true)
   })
 
+  test('sync use and serve refuse a folder that aliases the data directory through a link', async () => {
+    const dataDir = scratch()
+    const terminal = io(dataDir)
+    const links = scratch()
+    // A link to the data directory, a folder under a linked ancestor, and a link to /.
+    symlinkSync(dataDir, join(links, 'data-link'))
+    expect(await runCli(['sync', 'use', join(links, 'data-link')], terminal)).toBe(1)
+    expect(await runCli(['sync', 'use', join(links, 'data-link', 'cli', 'new')], terminal)).toBe(1)
+    symlinkSync('/', join(links, 'root-link'))
+    expect(await runCli(['sync', 'use', join(links, 'root-link')], terminal)).toBe(2)
+    // A link to a parent of the data directory holds it.
+    symlinkSync(join(dataDir, '..'), join(links, 'parent-link'))
+    expect(await runCli(['sync', 'use', join(links, 'parent-link')], terminal)).toBe(1)
+    // A dangling link cannot be vouched for.
+    symlinkSync(join(links, 'nowhere'), join(links, 'dangling'))
+    expect(await runCli(['sync', 'use', join(links, 'dangling')], terminal)).toBe(1)
+    expect(readCliConfig(dataDir).syncFolder).toBeUndefined()
+
+    // The data directory reached through a link is refused for an ordinary folder too.
+    const aliasedData = join(links, 'aliased-data')
+    symlinkSync(dataDir, aliasedData)
+    expect(await runCli(['sync', 'use', join(dataDir, 'inside')], io(aliasedData))).toBe(1)
+
+    // A folder accepted earlier and later swapped for a link to the data directory is not served.
+    const folder = join(scratch(), 'Synced')
+    expect(await runCli(['sync', 'use', folder], terminal)).toBe(0)
+    expect(cliDeviceSync(dataDir)).toEqual({ root: folder })
+    rmSync(folder, { recursive: true })
+    symlinkSync(dataDir, folder)
+    expect(cliDeviceSync(dataDir)).toBeUndefined()
+    rmSync(folder)
+    symlinkSync('/', folder)
+    expect(cliDeviceSync(dataDir)).toBeUndefined()
+  })
+
   test('sessions approve answers only a waiting request', async () => {
     const dataDir = scratch()
     const terminal = io(dataDir)
