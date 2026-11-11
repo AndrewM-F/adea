@@ -1,0 +1,821 @@
+/*
+ * The project picker: T3 Code's add-project command palette, ported to Solid
+ * and Adea's component library.
+ *
+ * Ported from T3 Code (https://github.com/pingdotgg/t3code):
+ *   apps/web/src/components/CommandPalette.tsx (the add-project sources, folder
+ *     browsing, Tab completion, Enter / ⌘Enter, Backspace to go back)
+ *   apps/web/src/components/CommandPalette.logic.ts (buildBrowseGroups)
+ *   apps/web/src/components/CommandPaletteAddProject.tsx (the submit button)
+ * MIT License, Copyright (c) 2026 T3 Tools Inc. The path logic it shares lives
+ * in ./t3-browse-path.ts with the full license text.
+ *
+ * Changes from upstream: Solid and @adea-ai/ui Command / Button / Kbd in place
+ * of React and Base UI; one device (no environment picker); sources are New
+ * project, Local folder, GitHub repository and Git URL; and every call goes
+ * through the Dev Runtime: `dev.project.browse` lists folder names,
+ * `dev.project.authorizeRoot` + `dev.project.import` add a folder, and
+ * `dev.github.repositories` + `dev.project.clone` add a repository, and
+ * `dev.project.createNew` starts New project's Git repository on the host. Folders
+ * this device already authorized are offered first, so a search finds them.
+ *
+ * The project is named after what was picked: a folder by its last path
+ * segment, a repository by its name. Without a workspace service (or when it
+ * cannot be reached) the project is added on this device under a client id.
+ */
+import type { DevCommand, DevOperation, DevReply, Scope } from '@adea-ai/types/dev-runtime'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  CommandDialog,
+  CommandGroup,
+  CommandHint,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandStatus,
+} from '@adea-ai/ui/components/ui/command'
+import { Kbd } from '@adea-ai/ui/components/ui/kbd'
+import {
+  ArrowLeft,
+  CornerLeftUp,
+  Folder,
+  FolderGit2,
+  FolderOpen,
+  FolderPlus,
+  Link,
+  Plus,
+} from 'lucide-solid'
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+  type JSX,
+} from 'solid-js'
+
+import { buildDevCommand } from '../browser/command'
+import {
+  filterRepositories,
+  managedCloneBodyFor,
+  repositoryRows,
+  type GitHubImportRow,
+} from './github-import-model'
+import {
+  clampProjectName,
+  filterFolders,
+  parseGitRemote,
+  projectNameFromRemote,
+  projectNameFromRepository,
+  type PickerRemote,
+} from './project-picker-model'
+import { bookmarkRows, importBodyFor, type ScanBookmarkRow } from './scan-preview-model'
+import {
+  appendBrowsePathSegment,
+  filterFilesystemBrowseEntries,
+  getBrowseDirectoryPath,
+  getFilesystemBrowsePath,
+  getFilesystemBrowseTabCompletion,
+  hasTrailingPathSeparator,
+  inferProjectTitleFromPath,
+  normalizePastedCloneUrl,
+  type FilesystemBrowseEntry,
+} from './t3-browse-path'
+
+export type ProjectPickerProps = Readonly<{
+  scope: Scope
+  execute(command: DevCommand): Promise<DevReply>
+  announce(message: string): void
+  /** The host's native folder picker ("Open in Finder"); omitted where there is none. */
+  pickFolder?: () => Promise<string | null | undefined>
+  /**
+   * The project to bind, when the picker adds code to a project that already
+   * exists. Without it the picker creates the project, named after the pick.
+   */
+  project?: Readonly<{ id: string; name: string }>
+  /** Creates the workspace project with the client-minted id and answers its id. */
+  onCreateProject?: (name: string) => Promise<string>
+  /** A path to start in (a directory typed in project settings). */
+  initialQuery?: string
+  /** Code was bound to the project; its id when the picker knows it. */
+  onImported(projectId: string | undefined): void
+  /** A project was created without code. */
+  onCreated?: (projectId: string) => void
+  onClose(): void
+}>
+
+type View = 'sources' | 'new' | 'github' | 'url'
+
+type Listing<T> =
+  | Readonly<{ status: 'loading' }>
+  | Readonly<{ status: 'failed'; message: string }>
+  | Readonly<{ status: 'ready'; rows: readonly T[] }>
+
+const VIEW_TITLES: Readonly<Record<Exclude<View, 'sources'>, string>> = {
+  new: 'New project',
+  github: 'GitHub repository',
+  url: 'Git URL',
+}
+
+/** T3's add-project starting point: the home directory. */
+const INITIAL_BROWSE_QUERY = '~/'
+
+const ITEM_ICON = 'size-4 shrink-0 text-muted-foreground'
+
+const isMac = () => typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+
+const unavailable = (
+  operation: DevOperation,
+  message = 'The runtime is unavailable.'
+): DevReply => ({
+  schemaVersion: 1,
+  operation,
+  requestId: '',
+  ok: false,
+  error: { code: 'unavailable', retryable: true, message },
+})
+
+function PickerItem(props: {
+  value: string
+  icon: JSX.Element
+  title: JSX.Element
+  description?: JSX.Element
+  disabled?: boolean
+  onSelect(): void
+}) {
+  return (
+    <CommandItem
+      value={props.value}
+      disabled={props.disabled}
+      onSelect={() => props.onSelect()}
+      // T3: a row keeps focus in the input, so typing and Backspace carry on after a click.
+      onMouseDown={(event: MouseEvent) => event.preventDefault()}
+    >
+      {props.icon}
+      <span class="flex min-w-0 flex-1 flex-col">
+        <span class="truncate text-sm text-foreground">{props.title}</span>
+        <Show when={props.description}>
+          <span class="truncate text-xs text-muted-foreground">{props.description}</span>
+        </Show>
+      </span>
+    </CommandItem>
+  )
+}
+
+export function ProjectPicker(props: ProjectPickerProps) {
+  const [view, setView] = createSignal<View>('sources')
+  const [query, setQuery] = createSignal(props.initialQuery ?? '')
+  const [highlighted, setHighlighted] = createSignal('')
+  const [folders, setFolders] = createSignal<Listing<ScanBookmarkRow>>({ status: 'loading' })
+  const [repositories, setRepositories] = createSignal<Listing<GitHubImportRow>>()
+  /** Folder listings by directory path, as `dev.project.browse` answered them. */
+  const [browseCache, setBrowseCache] = createSignal<
+    ReadonlyMap<string, Listing<FilesystemBrowseEntry> & { parentPath?: string }>
+  >(new Map())
+  const [busy, setBusy] = createSignal<string>()
+  const [picking, setPicking] = createSignal(false)
+  const [error, setError] = createSignal('')
+  /**
+   * cmdk always highlights the first row; T3 treats a browse row as chosen only
+   * once the person moves to it. Until then Enter adds the typed path.
+   */
+  const [moved, setMoved] = createSignal(false)
+  /** A native folder pick that answers after the picker closed must add nothing. */
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+  /**
+   * The project this picker created, kept when its source failed to bind, so a retry binds
+   * the same project instead of creating a duplicate.
+   */
+  let createdProjectId: string | undefined
+
+  let input: HTMLInputElement | undefined
+  /** Replace the query from code and keep the caret at its end, as T3 does across browse steps. */
+  const replaceQuery = (next: string) => {
+    setQuery(next)
+    queueMicrotask(() => {
+      if (!input) return
+      input.focus()
+      input.setSelectionRange(next.length, next.length)
+    })
+  }
+
+  const run = (operation: DevOperation, body: Record<string, unknown>): Promise<DevReply> =>
+    props
+      .execute(buildDevCommand({ operation, scope: props.scope, body }))
+      .catch(() => unavailable(operation))
+
+  const loadFolders = async () => {
+    const reply = await run('dev.project.bookmarks', {})
+    if (!reply.ok) {
+      setFolders({ status: 'failed', message: reply.error.message })
+      return
+    }
+    const page = reply.value as { items: readonly Record<string, unknown>[] }
+    setFolders({
+      status: 'ready',
+      rows: bookmarkRows(page.items).filter((row) => row.state === 'active'),
+    })
+  }
+
+  const loadRepositories = async () => {
+    const state = repositories()
+    if (state?.status === 'ready' || state?.status === 'loading') return
+    setRepositories({ status: 'loading' })
+    const reply = await run('dev.github.repositories', {})
+    if (!reply.ok) {
+      setRepositories({ status: 'failed', message: reply.error.message })
+      return
+    }
+    setRepositories({ status: 'ready', rows: repositoryRows(reply.value as readonly unknown[]) })
+  }
+
+  /** List one directory once; later keystrokes in it filter the cached names. */
+  const loadDirectory = async (directoryPath: string) => {
+    if (directoryPath === '' || browseCache().has(directoryPath)) return
+    const put = (entry: Listing<FilesystemBrowseEntry> & { parentPath?: string }) =>
+      setBrowseCache((current) => new Map(current).set(directoryPath, entry))
+    put({ status: 'loading' })
+    const reply = await run('dev.project.browse', { partialPath: directoryPath })
+    if (!reply.ok) {
+      put({ status: 'failed', message: reply.error.message })
+      return
+    }
+    const value = reply.value as { parentPath: string; entries: readonly FilesystemBrowseEntry[] }
+    put({ status: 'ready', rows: value.entries, parentPath: value.parentPath })
+  }
+
+  onMount(() => void loadFolders())
+
+  // ── Browse state (T3's getFilesystemBrowsePath over the current query) ──────
+  const browsePath = createMemo(() => getFilesystemBrowsePath(query(), navigator.platform))
+  const isBrowsing = () => view() === 'sources' && browsePath().isBrowsing
+  const browseListing = createMemo(() =>
+    isBrowsing() ? browseCache().get(browsePath().directoryPath) : undefined
+  )
+  const browse = createMemo(() => {
+    const listing = browseListing()
+    const rows = listing?.status === 'ready' ? listing.rows : []
+    return filterFilesystemBrowseEntries(rows, browsePath().filterQuery)
+  })
+  // Fetch whenever the directory part of the query changes.
+  createEffect(() => {
+    if (isBrowsing()) void loadDirectory(browsePath().directoryPath)
+  })
+
+  /**
+   * The absolute folder the typed path names: the listed directory itself for
+   * a trailing separator, else the listed entry that matches the last segment.
+   * A folder that does not exist yet resolves to nothing (T3 creates it; Adea
+   * adds existing folders only).
+   */
+  const resolvedBrowseFolder = (): string | undefined => {
+    const listing = browseListing()
+    if (listing?.status !== 'ready') return undefined
+    if (hasTrailingPathSeparator(query())) return listing.parentPath
+    return browse().exactEntry?.fullPath
+  }
+
+  const browseTo = (name: string) => {
+    setHighlighted('')
+    setMoved(false)
+    replaceQuery(appendBrowsePathSegment(query(), name))
+  }
+  const browseUp = () => {
+    const parentPath = browsePath().parentPath
+    if (parentPath === null) return
+    setHighlighted('')
+    setMoved(false)
+    replaceQuery(parentPath)
+  }
+
+  const open = (next: View) => {
+    setError('')
+    replaceQuery('')
+    setHighlighted('')
+    setView(next)
+    if (next === 'github') void loadRepositories()
+  }
+  const back = () => {
+    setError('')
+    replaceQuery('')
+    setHighlighted('')
+    setView('sources')
+  }
+
+  /**
+   * Create the project (unless one is being bound), then bind the source to
+   * it. The workspace service is not a precondition for local work: when it
+   * cannot create the project the source is still added on this device.
+   */
+  const add = async (
+    name: string,
+    bind: (projectId: string) => Promise<DevReply>,
+    done: string | ((value: unknown) => string)
+  ): Promise<void> => {
+    if (busy()) return
+    const projectName = clampProjectName(name)
+    if (projectName === '') {
+      setError('That source has no name to give the project.')
+      return
+    }
+    setBusy(projectName)
+    setError('')
+    let projectId = props.project?.id ?? createdProjectId
+    let created = false
+    if (!projectId && props.onCreateProject) {
+      projectId = await props.onCreateProject(projectName).then(
+        (id) => {
+          created = true
+          createdProjectId = id
+          return id
+        },
+        () => undefined
+      )
+    }
+    // A reply the runtime shaped wrong is a failed add, never an unhandled rejection.
+    const reply = await bind(projectId ?? crypto.randomUUID()).catch(() =>
+      unavailable('dev.project.import', 'The runtime answered with something unexpected.')
+    )
+    setBusy(undefined)
+    if (!reply.ok) {
+      // A created project stays, without code; the picker stays open for another source.
+      if (created && projectId) props.onCreated?.(projectId)
+      setError(`Could not add ${projectName}: ${reply.error.message}`)
+      props.announce(`Could not add ${projectName}: ${reply.error.message}`)
+      return
+    }
+    props.announce(typeof done === 'string' ? done : done(reply.value))
+    props.onImported(projectId)
+    props.onClose()
+  }
+
+  const addFolder = (absolutePath: string) => {
+    const name = inferProjectTitleFromPath(absolutePath)
+    return add(
+      name,
+      async (projectId) => {
+        const authorized = await run('dev.project.authorizeRoot', { absolutePath })
+        if (!authorized.ok) return authorized
+        const record = authorized.value as { id?: unknown } | undefined
+        if (typeof record?.id !== 'string') return unavailable('dev.project.authorizeRoot')
+        return run('dev.project.import', importBodyFor(record.id, projectId))
+      },
+      `Added ${name}.`
+    )
+  }
+
+  const addAuthorizedFolder = (folder: ScanBookmarkRow) =>
+    add(
+      inferProjectTitleFromPath(folder.canonicalRoot) || folder.label,
+      (projectId) => run('dev.project.import', importBodyFor(folder.id, projectId)),
+      `Added ${folder.label}.`
+    )
+
+  const submitBrowsePath = () => {
+    const folder = resolvedBrowseFolder()
+    if (folder) void addFolder(folder)
+    else
+      setError(
+        browseListing()?.status === 'ready'
+          ? 'No folder by that name here. Pick one from the list.'
+          : 'Wait for the folder to load.'
+      )
+  }
+
+  const cloneRepository = (row: GitHubImportRow) =>
+    add(
+      projectNameFromRepository(row.nameWithOwner),
+      async (projectId) => {
+        const body = managedCloneBodyFor(row, projectId)
+        return body ? run('dev.project.clone', { ...body }) : unavailable('dev.project.clone')
+      },
+      `Cloned ${row.nameWithOwner}.`
+    )
+
+  const cloneRemote = (remote: PickerRemote) =>
+    add(
+      projectNameFromRemote(remote),
+      (projectId) =>
+        run('dev.project.clone', { projectId, mode: 'managed', remote: { ...remote } }),
+      `Cloned ${remote.ownerPath}/${remote.repository}.`
+    )
+
+  /** T3's New project: the host starts a Git repository named after it under ~/Adea/Projects. */
+  const createNewProject = (name: string) => {
+    const projectName = clampProjectName(name)
+    return add(
+      projectName,
+      (projectId) => run('dev.project.createNew', { projectId, name: projectName }),
+      (value) => {
+        const created = value as { workspaceRoot?: string; commitError?: string }
+        return created.commitError
+          ? `Created ${projectName} without a first commit: ${created.commitError}`
+          : `Created ${projectName} in ${created.workspaceRoot ?? 'your projects folder'}.`
+      }
+    )
+  }
+
+  /** T3's "Open in Finder" footer action: the host's native panel. */
+  const openInFileManager = async () => {
+    if (!props.pickFolder || picking()) return
+    setPicking(true)
+    let picked: string | null | undefined
+    try {
+      picked = await props.pickFolder()
+    } catch {
+      picked = undefined
+    }
+    if (disposed) return
+    setPicking(false)
+    if (picked) await addFolder(picked)
+  }
+
+  const typedRemote = createMemo(() =>
+    view() === 'sources' && isBrowsing()
+      ? undefined
+      : parseGitRemote(normalizePastedCloneUrl(query()))
+  )
+  const matchingFolders = createMemo(() => {
+    const state = folders()
+    return state.status === 'ready' && !isBrowsing() ? filterFolders(state.rows, query()) : []
+  })
+  const matchingRepositories = createMemo(() => {
+    const state = repositories()
+    return state?.status === 'ready' ? filterRepositories(state.rows, query()) : []
+  })
+
+  const canCreateNamed = () => !props.project
+
+  const sources = createMemo(() => {
+    if (isBrowsing() || typedRemote()) return []
+    const needle = query().trim().toLowerCase()
+    const all = [
+      ...(canCreateNamed()
+        ? [
+            {
+              value: 'source:new',
+              terms: 'new project create empty repository git init',
+              icon: <FolderGit2 class={ITEM_ICON} aria-hidden="true" />,
+              title: 'New project',
+              description: 'Start a new Git repository from a name',
+              run: () => open('new'),
+            },
+          ]
+        : []),
+      {
+        value: 'source:local',
+        terms: 'local folder directory browse',
+        icon: <FolderPlus class={ITEM_ICON} aria-hidden="true" />,
+        title: 'Local folder',
+        description: 'Browse a folder on disk',
+        run: () => {
+          setError('')
+          setHighlighted('')
+          replaceQuery(INITIAL_BROWSE_QUERY)
+        },
+      },
+      {
+        value: 'source:github',
+        terms: 'github repository repo clone remote git',
+        icon: <FolderGit2 class={ITEM_ICON} aria-hidden="true" />,
+        title: 'GitHub repository',
+        description: 'Clone owner/repo from GitHub',
+        run: () => open('github'),
+      },
+      {
+        value: 'source:url',
+        terms: 'git url clone remote repository repo gitlab ssh https',
+        icon: <Link class={ITEM_ICON} aria-hidden="true" />,
+        title: 'Git URL',
+        description: 'Clone from a remote URL',
+        run: () => open('url'),
+      },
+    ]
+    if (needle === '') return all
+    return all.filter(
+      (source) => source.title.toLowerCase().includes(needle) || source.terms.includes(needle)
+    )
+  })
+
+  const placeholder = () => {
+    if (isBrowsing()) return 'Enter project path (e.g. ~/projects/my-app)'
+    switch (view()) {
+      case 'new':
+        return 'Project name'
+      case 'github':
+        return 'Search your GitHub repositories…'
+      case 'url':
+        return 'https://github.com/owner/repo.git'
+      default:
+        return 'Search sources and folders, or type a path…'
+    }
+  }
+
+  const status = () => {
+    const name = busy()
+    if (name) return { role: 'status' as const, text: `Adding ${name}…` }
+    if (error()) return { role: 'alert' as const, text: error() }
+    return undefined
+  }
+
+  const highlightedIsBrowseRow = () => moved() && highlighted().startsWith('browse:')
+  const modLabel = () => (isMac() ? '⌘' : 'Ctrl')
+  const addShortcutLabel = () => (highlightedIsBrowseRow() ? `${modLabel()} Enter` : 'Enter')
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') setMoved(true)
+    if (isBrowsing()) {
+      // T3: Enter adds the typed path unless a row is highlighted; ⌘/Ctrl Enter always adds.
+      if (event.key === 'Enter' && (!highlightedIsBrowseRow() || event.metaKey || event.ctrlKey)) {
+        event.preventDefault()
+        event.stopPropagation()
+        submitBrowsePath()
+        return
+      }
+      if (event.key === 'Tab' && !event.shiftKey && !event.altKey) {
+        event.preventDefault()
+        const chosen = moved() ? highlighted() : ''
+        if (chosen === 'browse:up') {
+          browseUp()
+          return
+        }
+        const highlightedEntry = browse().visibleEntries.find(
+          (entry) => `browse:${entry.fullPath}` === chosen
+        )
+        const completion = highlightedEntry
+          ? { name: highlightedEntry.name, isComplete: true }
+          : getFilesystemBrowseTabCompletion(browse().visibleEntries, browsePath().filterQuery)
+        if (completion?.isComplete) browseTo(completion.name)
+        else if (completion) {
+          setHighlighted('')
+          replaceQuery(`${getBrowseDirectoryPath(query())}${completion.name}`)
+        }
+        return
+      }
+    }
+    if (event.key === 'Backspace' && query() === '' && view() !== 'sources') {
+      event.preventDefault()
+      back()
+    }
+  }
+
+  return (
+    <CommandDialog
+      open
+      onOpenChange={(next: boolean) => {
+        if (!next && !busy()) props.onClose()
+      }}
+      label={props.project ? `Add code to ${props.project.name}` : 'Add project'}
+      shouldFilter={false}
+      vimBindings={false}
+      loop
+      value={highlighted()}
+      onValueChange={setHighlighted}
+      contentClassName="max-w-xl"
+    >
+      <Show when={view() !== 'sources'}>
+        <div class="flex items-center gap-1 border-b border-border px-1.5 py-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            aria-label="Back to sources"
+            onClick={back}
+            disabled={Boolean(busy())}
+          >
+            <ArrowLeft aria-hidden="true" />
+            Add project
+          </Button>
+          <span class="text-xs text-muted-foreground">/</span>
+          <span class="text-xs font-medium text-foreground">
+            {VIEW_TITLES[view() as Exclude<View, 'sources'>]}
+          </span>
+        </div>
+      </Show>
+      <CommandInput
+        value={query()}
+        onValueChange={(value) => {
+          setQuery(value)
+          setMoved(false)
+          setError('')
+        }}
+        placeholder={placeholder()}
+        aria-label={placeholder()}
+        disabled={Boolean(busy())}
+        autofocus
+        ref={(element: HTMLInputElement) => (input = element)}
+        onKeyDown={onKeyDown}
+      />
+      <CommandList class="max-h-96" label="Add project">
+        {/* T3's Directories group: ".." then the folders matching the typed segment. */}
+        <Show when={isBrowsing()}>
+          <CommandGroup heading="Directories">
+            <Show when={browsePath().canBrowseUp}>
+              <PickerItem
+                value="browse:up"
+                icon={<CornerLeftUp class={ITEM_ICON} aria-hidden="true" />}
+                title=".."
+                onSelect={browseUp}
+              />
+            </Show>
+            <For each={browse().visibleEntries}>
+              {(entry) => (
+                <PickerItem
+                  value={`browse:${entry.fullPath}`}
+                  icon={<Folder class={ITEM_ICON} aria-hidden="true" />}
+                  title={entry.name}
+                  onSelect={() => browseTo(entry.name)}
+                />
+              )}
+            </For>
+          </CommandGroup>
+        </Show>
+
+        <Show when={view() === 'sources' && !isBrowsing()}>
+          <Show when={typedRemote()}>
+            {(remote) => (
+              <CommandGroup heading="Repository">
+                <PickerItem
+                  value="remote:typed"
+                  icon={<Link class={ITEM_ICON} aria-hidden="true" />}
+                  title={projectNameFromRemote(remote())}
+                  description={`Clone ${remote().ownerPath}/${remote().repository}`}
+                  onSelect={() => void cloneRemote(remote())}
+                />
+              </CommandGroup>
+            )}
+          </Show>
+          <Show when={sources().length > 0}>
+            <CommandGroup heading="Sources">
+              <For each={sources()}>
+                {(source) => (
+                  <PickerItem
+                    value={source.value}
+                    icon={source.icon}
+                    title={source.title}
+                    description={source.description}
+                    onSelect={source.run}
+                  />
+                )}
+              </For>
+            </CommandGroup>
+          </Show>
+          <Show when={matchingFolders().length > 0}>
+            <CommandGroup heading="Recent folders">
+              <For each={matchingFolders()}>
+                {(folder) => (
+                  <PickerItem
+                    value={`folder:${folder.id}`}
+                    icon={<Folder class={ITEM_ICON} aria-hidden="true" />}
+                    title={inferProjectTitleFromPath(folder.canonicalRoot) || folder.label}
+                    description={folder.canonicalRoot}
+                    onSelect={() => void addAuthorizedFolder(folder)}
+                  />
+                )}
+              </For>
+            </CommandGroup>
+          </Show>
+        </Show>
+
+        <Show when={view() === 'new' && query().trim() !== ''}>
+          <CommandGroup heading="New project">
+            <PickerItem
+              value="new:create"
+              icon={<Plus class={ITEM_ICON} aria-hidden="true" />}
+              title={clampProjectName(query())}
+              description="Start a new Git repository in ~/Adea/Projects"
+              onSelect={() => void createNewProject(query())}
+            />
+          </CommandGroup>
+        </Show>
+
+        <Show when={view() === 'github'}>
+          <CommandGroup heading="Repositories">
+            <For each={matchingRepositories()}>
+              {(row) => (
+                <PickerItem
+                  value={`github:${row.nameWithOwner}`}
+                  icon={<FolderGit2 class={ITEM_ICON} aria-hidden="true" />}
+                  title={projectNameFromRepository(row.nameWithOwner)}
+                  description={`${row.nameWithOwner} · ${row.visibility}${row.isFork ? ' · fork' : ''}`}
+                  onSelect={() => void cloneRepository(row)}
+                />
+              )}
+            </For>
+          </CommandGroup>
+        </Show>
+
+        <Show when={view() === 'url' && typedRemote()}>
+          {(remote) => (
+            <CommandGroup heading="Repository">
+              <PickerItem
+                value="remote:typed"
+                icon={<Link class={ITEM_ICON} aria-hidden="true" />}
+                title={projectNameFromRemote(remote())}
+                description={`Clone ${remote().ownerPath}/${remote().repository}`}
+                onSelect={() => void cloneRemote(remote())}
+              />
+            </CommandGroup>
+          )}
+        </Show>
+      </CommandList>
+
+      <Show
+        when={status()}
+        fallback={
+          <>
+            <Show when={isBrowsing() && browseListing()?.status === 'loading'}>
+              <CommandStatus role="status">Loading folders…</CommandStatus>
+            </Show>
+            <Show when={isBrowsing() && browseListing()?.status === 'failed'}>
+              <CommandStatus role="status">
+                {(browseListing() as { message: string }).message}
+              </CommandStatus>
+            </Show>
+            <Show
+              when={
+                view() === 'sources' &&
+                !isBrowsing() &&
+                query().trim() !== '' &&
+                !typedRemote() &&
+                sources().length === 0 &&
+                matchingFolders().length === 0
+              }
+            >
+              <CommandStatus role="status">
+                Nothing matches “{query().trim()}”. Type a path like ~/projects/app.
+              </CommandStatus>
+            </Show>
+            <Show when={view() === 'github'}>
+              <Show when={repositories()?.status === 'loading'}>
+                <CommandStatus role="status">Loading your repositories…</CommandStatus>
+              </Show>
+              <Show when={repositories()?.status === 'failed'}>
+                <CommandStatus role="alert">
+                  {(repositories() as { message: string }).message}
+                </CommandStatus>
+              </Show>
+              <Show
+                when={repositories()?.status === 'ready' && matchingRepositories().length === 0}
+              >
+                <CommandStatus role="status">
+                  {query().trim() === ''
+                    ? 'This GitHub account has no repositories to clone.'
+                    : `No repository matches “${query().trim()}”.`}
+                </CommandStatus>
+              </Show>
+            </Show>
+            <Show when={view() === 'url' && query().trim() !== '' && !typedRemote()}>
+              <CommandStatus role="status">
+                Paste an https or ssh Git URL, or owner/repo for GitHub.
+              </CommandStatus>
+            </Show>
+          </>
+        }
+      >
+        {(line) => <CommandStatus role={line().role}>{line().text}</CommandStatus>}
+      </Show>
+      <div class="flex items-center justify-between gap-2 border-t border-border px-2 py-1.5">
+        <CommandHint class="me-auto">
+          {isBrowsing()
+            ? '↑↓ move · Tab complete · Enter add · Esc close'
+            : `↑↓ move · Enter select${view() === 'sources' ? '' : ' · ⌫ back'} · Esc close`}
+        </CommandHint>
+        <Show when={props.pickFolder && view() === 'sources'}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={picking() || Boolean(busy())}
+            onClick={() => void openInFileManager()}
+          >
+            <FolderOpen aria-hidden="true" />
+            {isMac() ? 'Open in Finder' : 'Open folder…'}
+          </Button>
+        </Show>
+        {/* T3's input submit button: adds the folder the typed path names. */}
+        <Show when={isBrowsing()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            aria-label={`Add (${addShortcutLabel()})`}
+            title={`Add (${addShortcutLabel()})`}
+            disabled={Boolean(busy()) || resolvedBrowseFolder() === undefined}
+            onMouseDown={(event: MouseEvent) => event.preventDefault()}
+            onClick={submitBrowsePath}
+          >
+            <span>Add</span>
+            <Kbd>{addShortcutLabel()}</Kbd>
+          </Button>
+        </Show>
+      </div>
+    </CommandDialog>
+  )
+}

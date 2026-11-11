@@ -386,7 +386,7 @@ test('a workspace with no selected project asks for one instead of reporting a r
   await expect(page.getByText('Select a project to browse files.')).toBeVisible()
   const addProject = page.getByRole('button', { name: 'Add project' })
   await expect(addProject.first()).toBeVisible()
-  // The action expands the sidebar's authorize panel rather than dying quietly.
+  // The action opens the project picker rather than dying quietly.
   await addProject.first().click()
-  await expect(page.getByRole('textbox', { name: 'Folder path to authorize' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Add project' })).toBeVisible()
 })

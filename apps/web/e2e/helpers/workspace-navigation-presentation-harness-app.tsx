@@ -271,8 +271,23 @@ const runtime = {
         observedAt: new Date().toISOString(),
       }
     } else if (command.operation === 'dev.project.bookmarks') {
-      // The add surface loads authorized roots as a paged item list.
+      // The project picker loads authorized roots as a paged item list.
       value = { items: [] }
+    } else if (command.operation === 'dev.project.browse') {
+      // The picker's folder typeahead: one fixture folder under every path.
+      const parentPath = String(command.body.partialPath).replace(/^~/, '/srv').replace(/\/$/, '')
+      value = { parentPath, entries: [{ name: 'checkout', fullPath: `${parentPath}/checkout` }] }
+    } else if (command.operation === 'dev.project.authorizeRoot') {
+      const absolutePath = String(command.body.absolutePath)
+      value = {
+        id: `bookmark:${absolutePath}`,
+        label: absolutePath.split('/').at(-1),
+        kind: 'repository',
+        canonicalRoot: absolutePath,
+        state: 'active',
+      }
+    } else if (command.operation === 'dev.project.import') {
+      value = { id: command.body.projectId }
     } else if (command.operation === 'dev.device.capabilities') {
       value = {
         items: [

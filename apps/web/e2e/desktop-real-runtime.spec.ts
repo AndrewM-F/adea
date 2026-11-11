@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import {
   headlessShellUnavailable,
@@ -45,43 +45,46 @@ async function openDev(page: Page) {
   })
 }
 
-/** Adds a project backed by the shell's git repository, authorizing the folder above it first. */
-async function addProjectWithRepository(
-  page: Page,
-  name: string,
-  options: { authorizeParent: boolean } = { authorizeParent: true }
-) {
+/** The project the picker names after the shell's repository folder. */
+const project = () => basename(shell.repository)
+
+/** Adds the shell's git repository through the project picker's typed path. */
+async function addProjectWithRepository(page: Page) {
   await page.getByRole('button', { name: 'Add project' }).first().click()
-  const dialog = page.getByRole('dialog', { name: /New project/ })
-  await dialog.getByRole('textbox', { name: 'Project name' }).fill(name)
-  await dialog.getByRole('button', { name: 'Create project' }).click()
-  const folder = dialog.getByRole('textbox', { name: /folder/i })
-  if (options.authorizeParent) {
-    // Session worktrees live in a folder the owner authorized above the repository.
-    await folder.fill(dirname(shell.repository))
-    await dialog.getByRole('button', { name: 'Authorize folder' }).click()
-    await expect(dialog).toContainText('will be added to this project')
-  }
-  await folder.fill(shell.repository)
-  await dialog.getByRole('button', { name: 'Authorize folder' }).click()
-  await expect(dialog).toContainText('repo will be added')
-  await dialog.getByRole('button', { name: 'Add repository' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add project' })
+  const input = dialog.getByRole('combobox').first()
+  await input.fill(`${shell.repository}/`)
+  await expect(dialog.getByRole('button', { name: /^Add \(/ })).toBeEnabled()
+  await input.press('Enter')
   await expect(dialog).toBeHidden()
+}
+
+/**
+ * Creates the worktree; session worktrees live in a folder the owner authorized above the
+ * repository, so the first one asks for that folder and the shell's picker answers.
+ */
+async function createWorktree(worktree: Locator) {
+  await worktree.getByRole('button', { name: 'Create worktree' }).click()
+  const choose = worktree.getByRole('button', { name: 'Choose the folder…' })
+  await expect
+    .poll(async () => (await choose.isVisible()) || !(await worktree.isVisible()))
+    .toBe(true)
+  if (await choose.isVisible()) await choose.click()
+  await expect(worktree).toBeHidden()
 }
 
 /** Adds the shell's repository as a project and opens a terminal on a new session branch. */
 async function openSessionTerminal(page: Page, branch: string) {
   await openDev(page)
-  await addProjectWithRepository(page, 'Studio')
+  await addProjectWithRepository(page)
   await page
-    .getByRole('treeitem', { name: /Studio/ })
+    .getByRole('treeitem', { name: new RegExp(project()) })
     .first()
     .hover()
-  await page.getByRole('button', { name: 'New session in Studio' }).click()
-  const worktree = page.getByRole('dialog', { name: /New worktree in Studio/ })
+  await page.getByRole('button', { name: `New session in ${project()}` }).click()
+  const worktree = page.getByRole('dialog', { name: new RegExp(`New worktree in ${project()}`) })
   await worktree.getByRole('textbox', { name: 'Branch name' }).fill(branch)
-  await worktree.getByRole('button', { name: 'Create worktree' }).click()
-  await expect(worktree).toBeHidden()
+  await createWorktree(worktree)
   await page.getByRole('button', { name: 'New terminal' }).click()
   await expect(page.locator('.xterm-screen')).toBeVisible()
 }
@@ -102,21 +105,16 @@ for (const window of MAC_WINDOWS) {
     }) => {
       await openDev(page)
       await page.getByRole('button', { name: 'Add project' }).first().click()
-      const dialog = page.getByRole('dialog', { name: /New project/ })
+      const dialog = page.getByRole('dialog', { name: 'Add project' })
       await expectInsideWindow(page, dialog, 8)
-
-      await dialog.getByRole('textbox', { name: 'Project name' }).fill('Studio')
-      await dialog.getByRole('button', { name: 'Create project' }).click()
-
-      await dialog.getByRole('textbox', { name: /folder/i }).fill(shell.repository)
-      await dialog.getByRole('button', { name: 'Authorize folder' }).click()
-      await expect(dialog).toContainText('will be added to this project')
+      const input = dialog.getByRole('combobox').first()
+      await input.fill(`${shell.repository}/`)
       await expectInsideWindow(page, dialog, 8)
-      await dialog.getByRole('button', { name: 'Add repository' }).click()
+      await input.press('Enter')
       await expect(dialog).toBeHidden()
 
       const tree = page.getByRole('tree')
-      await expect(tree.getByText('Studio')).toBeVisible()
+      await expect(tree.getByText(project())).toBeVisible()
       await expect(tree.getByText('main', { exact: true })).toBeVisible()
       await expect(page.locator('body')).not.toContainText('refs/heads/')
       await expect(page.locator('body')).not.toContainText('runtime is not running yet')
@@ -126,14 +124,16 @@ for (const window of MAC_WINDOWS) {
       page,
     }) => {
       await openDev(page)
-      await addProjectWithRepository(page, 'Studio', { authorizeParent: false })
+      await addProjectWithRepository(page)
 
       await page
-        .getByRole('treeitem', { name: /Studio/ })
+        .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: 'New session in Studio' }).click()
-      const worktree = page.getByRole('dialog', { name: /New worktree in Studio/ })
+      await page.getByRole('button', { name: `New session in ${project()}` }).click()
+      const worktree = page.getByRole('dialog', {
+        name: new RegExp(`New worktree in ${project()}`),
+      })
       await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/hello')
       await worktree.getByRole('button', { name: 'Create worktree' }).click()
 
@@ -164,16 +164,17 @@ for (const window of MAC_WINDOWS) {
 
     test('the Devices pane wraps long hints instead of running off the pane', async ({ page }) => {
       await openDev(page)
-      await addProjectWithRepository(page, 'Studio')
+      await addProjectWithRepository(page)
       await page
-        .getByRole('treeitem', { name: /Studio/ })
+        .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: 'New session in Studio' }).click()
-      const worktree = page.getByRole('dialog', { name: /New worktree in Studio/ })
+      await page.getByRole('button', { name: `New session in ${project()}` }).click()
+      const worktree = page.getByRole('dialog', {
+        name: new RegExp(`New worktree in ${project()}`),
+      })
       await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/devices')
-      await worktree.getByRole('button', { name: 'Create worktree' }).click()
-      await expect(worktree).toBeHidden()
+      await createWorktree(worktree)
       await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
       await page.getByRole('button', { name: 'Devices', exact: true }).click()
       const section = page.locator('section.dev-browser[aria-label="Devices"]')
@@ -192,16 +193,17 @@ for (const window of MAC_WINDOWS) {
       page,
     }) => {
       await openDev(page)
-      await addProjectWithRepository(page, 'Studio')
+      await addProjectWithRepository(page)
       await page
-        .getByRole('treeitem', { name: /Studio/ })
+        .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: 'New session in Studio' }).click()
-      const worktree = page.getByRole('dialog', { name: /New worktree in Studio/ })
+      await page.getByRole('button', { name: `New session in ${project()}` }).click()
+      const worktree = page.getByRole('dialog', {
+        name: new RegExp(`New worktree in ${project()}`),
+      })
       await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/panes')
-      await worktree.getByRole('button', { name: 'Create worktree' }).click()
-      await expect(worktree).toBeHidden()
+      await createWorktree(worktree)
 
       // Files lists the project's files, not git's own bookkeeping.
       await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
@@ -295,19 +297,20 @@ for (const window of MAC_WINDOWS) {
       page,
     }) => {
       await openDev(page)
-      await addProjectWithRepository(page, 'Studio')
+      await addProjectWithRepository(page)
 
       await page
-        .getByRole('treeitem', { name: /Studio/ })
+        .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: 'New session in Studio' }).click()
-      const worktree = page.getByRole('dialog', { name: /New worktree in Studio/ })
+      await page.getByRole('button', { name: `New session in ${project()}` }).click()
+      const worktree = page.getByRole('dialog', {
+        name: new RegExp(`New worktree in ${project()}`),
+      })
       await expect(worktree).toContainText('Creates a branch from main')
       await expectInsideWindow(page, worktree, 8)
       await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/hello')
-      await worktree.getByRole('button', { name: 'Create worktree' }).click()
-      await expect(worktree).toBeHidden()
+      await createWorktree(worktree)
       await expect(page.getByRole('tree').getByText('feature/hello')).toBeVisible()
 
       await page.getByRole('button', { name: 'New terminal' }).click()

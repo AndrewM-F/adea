@@ -6,8 +6,8 @@ import { resolve } from 'node:path'
 // Mounted acceptance for the fresh-install race around the desktop folder picker. The shell's bridge is
 // present, but its first picker call throws synchronously: the state a shell reaches before its command
 // table is ready. Two checks pin it in Chromium:
-// - the production Dev add surface keeps its typed path usable, answers on the next attempt, and raises no
-//   page error (the add form already fails closed, so this guards the user-visible flow);
+// - the production project picker adds nothing on that call, adds the next pick, and raises no page error
+//   (the picker already fails closed, so this guards the user-visible flow);
 // - the real pickDesktopFolder resolves null on that first call instead of rejecting. This is the contract
 //   the fix in apps/web/src/lib/desktop-bridge.ts establishes, and the check that fails if it regresses.
 
@@ -65,26 +65,17 @@ async function mountWithUnreadyPicker(page: Page) {
   return pageErrors
 }
 
-const openNewProjectDialog = async (page: Page) => {
-  await page.getByRole('button', { name: 'Add project' }).first().click()
-  const dialog = page.getByRole('dialog', { name: 'New project in Workspace' })
-  await dialog.getByRole('textbox', { name: 'Project name' }).fill('Cloud project')
-  await dialog.getByRole('button', { name: 'Create project', exact: true }).click()
-  return dialog
-}
-
-test('a shell picker that throws on its first call leaves the typed path usable and raises no page error', async ({
+test('a shell picker that throws on its first call adds nothing, then adds the next pick, with no page error', async ({
   page,
 }) => {
   const pageErrors = await mountWithUnreadyPicker(page)
-  const dialog = await openNewProjectDialog(page)
-  const pathInput = dialog.getByRole('textbox', { name: 'Folder path to authorize' })
-  const choose = dialog.getByRole('button', { name: 'Choose folder…' })
-  await expect(choose).toBeVisible()
+  await page.getByRole('button', { name: 'Add project' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Add project' })
+  const finder = dialog.getByRole('button', { name: /^Open (in Finder|folder…)$/ })
+  await expect(finder).toBeVisible()
 
-  await pathInput.fill('/Users/fixture/typed-checkout')
-  await choose.click()
-  // Wait for the throwing call to happen, so the unchanged path below is checked after the pick settles.
+  await finder.click()
+  // Wait for the throwing call to happen, so the open picker below is checked after the pick settles.
   await expect
     .poll(() =>
       page.evaluate(
@@ -92,11 +83,11 @@ test('a shell picker that throws on its first call leaves the typed path usable 
       )
     )
     .toBe(1)
-  await expect(pathInput).toHaveValue('/Users/fixture/typed-checkout')
-  await expect(choose).toBeEnabled()
+  await expect(dialog).toBeVisible()
+  await expect(finder).toBeEnabled()
 
-  await choose.click()
-  await expect(pathInput).toHaveValue('/srv/checkout')
+  await finder.click()
+  await expect(dialog).toHaveCount(0)
   expect(pageErrors).toEqual([])
 })
 

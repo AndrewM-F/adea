@@ -5172,6 +5172,24 @@ rides the panel's explicit confirm gate on adopted, non-managed rows — the
 confirm copy says the project stays bound and returns to the unregistered
 state — so the owner can undo an adoption the auto-adopt flow chose for
 them; refusals surface as typed non-blocking notices.
+
+Projects are added through the project picker (T3 Code's add-project palette,
+ported). Its folder typeahead uses `dev.project.browse`
+(`{ partialPath }` → `{ parentPath, entries: [{ name, fullPath }] }`): the
+directories directly under one absolute or `~/` path, sorted, at most 1,000
+names, hidden folders only when the typed segment starts with `.` or the path
+ends in a separator. It reads names only and grants nothing; a permission
+error lists nothing and a missing folder answers `not_found`. The folder a
+person picks still goes through `dev.project.authorizeRoot` before
+`dev.project.import`, and a repository through `dev.project.clone`. New
+project uses `dev.project.createNew` (`{ projectId, name }` →
+`{ project, workspaceRoot, commitError? }`, ported from T3 Code's named
+projects): the host claims a free folder named after the project under
+`~/Adea/Projects` (`my-app`, then `my-app-2`…), runs `git init` with the
+owner's default branch, commits a README and `assets/icon.svg`, authorizes the
+projects folder (so session worktrees have a parent) and the new repository,
+and binds it. A failed bind removes the folder; a failed first commit (no git
+identity) keeps the repository and says why in `commitError`.
 `dev.project.archive` passes the same explicit confirmation gate as the
 archive shelf; refusals (live sessions, `stale_version`) surface as typed
 non-blocking notices and the view reloads the authoritative state rather

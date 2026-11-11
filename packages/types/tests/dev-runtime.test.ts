@@ -134,7 +134,9 @@ describe('Dev Runtime operation registry', () => {
     // Settings › Providers adds dev.harness.signIn: the harness CLI sign-in Adea runs.
     // The Usage app adds dev.usage.status, dev.usage.setEnabled and dev.usage.report.
     // GitButler adds dev.gitbutler.status, install, cancelInstall, setPreferences and openApp.
-    expect(devOperations).toHaveLength(270)
+    // The project picker adds dev.project.browse (folder typeahead) and dev.project.createNew (New
+    // project), both ported from T3 Code.
+    expect(devOperations).toHaveLength(272)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

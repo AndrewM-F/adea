@@ -3,8 +3,8 @@ import '@adea-ai/app-ui/dev-view.css'
 /*
  * The Dev sidebar's small dialogs (ADR 0011), loaded on first use: naming a
  * worktree, project or branch, confirming archive and delete with the exact
- * cleanup plan, project settings with the repository registry, and adding a
- * repository to a project. Composed only from published primitives; the
+ * cleanup plan, and project settings with the repository registry. Adding a
+ * project lives in ./project-picker. Composed only from published primitives; the
  * runtime and cloud calls arrive as callbacks.
  */
 import type { WorkspaceAccent } from '@adea-ai/types'
@@ -24,7 +24,6 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
-import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import {
   For,
@@ -44,8 +43,6 @@ import {
 } from '@adea-ai/workspace-nav/project-identity-fields'
 
 import type { DevProjectNames } from '../platform'
-import { AddProjectForm } from './add-project-form'
-import { GitHubImportForm } from './github-import-form'
 import {
   readProjectDefaults,
   sameProjectDefault,
@@ -241,195 +238,14 @@ export function DevConfirmDialog(props: {
   )
 }
 
+/** The runtime the settings dialog's repository registry and defaults talk to. */
 export type DevRepositoryFlowProps = Readonly<{
   scope: Scope
   execute(command: DevCommand): Promise<DevReply>
   knownProjectNames: readonly string[]
   announce(message: string): void
-  /**
-   * The host's native folder picker for the authorize step, when the host has
-   * one; the form's typed path input remains the fallback.
-   */
   pickFolder?: () => Promise<string | null | undefined>
 }>
-
-/**
- * Bind a local repository to one cloud project: authorize a folder, scan it,
- * and import the confirmed entry under the project's own id.
- */
-export function DevAddRepositoryDialog(
-  props: DevRepositoryFlowProps & {
-    projectId: string
-    projectName: string
-    /** A directory typed in project settings, filled in for the member to authorize. */
-    initialPath?: string
-    onImported: () => void
-    onClose: () => void
-  }
-) {
-  return (
-    <ModalDialog
-      open
-      onClose={props.onClose}
-      title={`Add a repository to ${props.projectName}`}
-      description="Link a folder on this Mac to this project."
-      class="flex max-h-full flex-col overflow-hidden"
-    >
-      <div class="dev-fitted-body">
-        <AddProjectForm
-          scope={props.scope}
-          execute={props.execute}
-          knownProjectNames={props.knownProjectNames}
-          announce={props.announce}
-          {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
-          {...(props.initialPath ? { initialPath: props.initialPath } : {})}
-          mintProjectId={() => props.projectId}
-          onCancel={props.onClose}
-          onImported={() => {
-            props.onImported()
-            props.onClose()
-          }}
-        />
-      </div>
-    </ModalDialog>
-  )
-}
-
-/**
- * The workspace header's "New project": name the cloud project first, then
- * bind a repository to it — either a local folder ("On this Mac") or one of
- * the authenticated gh account's repositories ("From GitHub", a managed
- * clone). Without a cloud host the dialog goes straight to the repository
- * step and the import mints the id.
- */
-export function DevNewProjectDialog(
-  props: DevRepositoryFlowProps & {
-    workspaceName: string
-    onCreateProject?: (name: string) => Promise<string>
-    onImported: (projectId: string | undefined) => void
-    onClose: () => void
-  }
-) {
-  const [projectId, setProjectId] = createSignal<string | undefined>()
-  const [name, setName] = createSignal('')
-  const [source, setSource] = createSignal<'local' | 'github'>('local')
-  const [error, setError] = createSignal<string>()
-  const [busy, setBusy] = createSignal(false)
-  // The workspace service could not create the project (unreachable, slow, signed out). A project
-  // is a folder on this machine first, so the dialog goes straight to the repository step and the
-  // import mints the id; the cloud record is not a precondition for local work.
-  const [localOnly, setLocalOnly] = createSignal(false)
-  const inputId = `dev-new-project-${createUniqueId()}`
-  const naming = () => Boolean(props.onCreateProject) && projectId() === undefined && !localOnly()
-  return (
-    <ModalDialog
-      open
-      onClose={props.onClose}
-      title={`New project in ${props.workspaceName}`}
-      description={
-        naming()
-          ? 'Name the project. You can add a repository next, or later from its menu.'
-          : source() === 'github'
-            ? 'Pick one of your GitHub repositories to clone into this project.'
-            : localOnly()
-              ? 'The workspace service could not be reached, so this project is added on this Mac. Choose the folder that holds its repository.'
-              : 'Link a folder on this Mac to the new project.'
-      }
-      class="flex max-h-full flex-col overflow-hidden"
-    >
-      <Show
-        when={naming()}
-        fallback={
-          <div class="dev-fitted-body">
-            <Tabs value={source()} onChange={(value) => setSource(value as 'local' | 'github')}>
-              <TabsList appearance="segmented" aria-label="Repository source">
-                <TabsTrigger appearance="segmented" value="local">
-                  On this Mac
-                </TabsTrigger>
-                <TabsTrigger appearance="segmented" value="github">
-                  From GitHub
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-            <Show
-              when={source() === 'github'}
-              fallback={
-                <AddProjectForm
-                  scope={props.scope}
-                  execute={props.execute}
-                  knownProjectNames={props.knownProjectNames}
-                  announce={props.announce}
-                  {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
-                  {...(projectId() ? { mintProjectId: () => projectId()! } : {})}
-                  onCancel={() => props.onClose()}
-                  cancelLabel={projectId() ? 'Skip for now' : 'Cancel'}
-                  onImported={() => {
-                    props.onImported(projectId())
-                    props.onClose()
-                  }}
-                />
-              }
-            >
-              <GitHubImportForm
-                scope={props.scope}
-                execute={props.execute}
-                announce={props.announce}
-                {...(projectId() ? { mintProjectId: () => projectId()! } : {})}
-                onCancel={() => props.onClose()}
-                cancelLabel={projectId() ? 'Skip for now' : 'Cancel'}
-                onImported={() => {
-                  props.onImported(projectId())
-                  props.onClose()
-                }}
-              />
-            </Show>
-          </div>
-        }
-      >
-        <form
-          class="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            const value = name().trim()
-            if (!value || busy() || !props.onCreateProject) return
-            if (value.length > 80) {
-              setError('Use a project name of 80 characters or fewer.')
-              return
-            }
-            setBusy(true)
-            setError(undefined)
-            props
-              .onCreateProject(value)
-              .then((id) => {
-                setProjectId(id)
-                props.onImported(undefined)
-              })
-              .catch(() => {
-                setError(undefined)
-                setLocalOnly(true)
-              })
-              .finally(() => setBusy(false))
-          }}
-        >
-          <div class="flex flex-col gap-2">
-            <Label for={inputId}>Project name</Label>
-            <Input
-              id={inputId}
-              value={name()}
-              maxLength={80}
-              autofocus
-              onInput={(event) => setName(event.currentTarget.value)}
-            />
-          </div>
-          <ErrorAlert message={error()} />
-          <Button type="submit" disabled={busy() || name().trim() === ''}>
-            {busy() ? 'Creating…' : 'Create project'}
-          </Button>
-        </form>
-      </Show>
-    </ModalDialog>
-  )
-}
 
 /** What the project settings dialog saves to the cloud project. */
 export type DevProjectIdentity = Readonly<{

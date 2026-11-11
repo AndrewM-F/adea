@@ -102,11 +102,8 @@ const DevNameDialog = lazy(() =>
 const DevConfirmDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevConfirmDialog }))
 )
-const DevAddRepositoryDialog = lazy(() =>
-  import('./dev-nav-dialogs').then((module) => ({ default: module.DevAddRepositoryDialog }))
-)
-const DevNewProjectDialog = lazy(() =>
-  import('./dev-nav-dialogs').then((module) => ({ default: module.DevNewProjectDialog }))
+const ProjectPicker = lazy(() =>
+  import('./project-picker').then((module) => ({ default: module.ProjectPicker }))
 )
 const DevProjectSettingsDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevProjectSettingsDialog }))
@@ -1380,23 +1377,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 />
               )
             }
-            if (state.kind === 'add-repository')
-              return (
-                <DevAddRepositoryDialog
-                  {...repositoryFlow()}
-                  projectId={state.projectId}
-                  projectName={state.name}
-                  {...(state.path ? { initialPath: state.path } : {})}
-                  onImported={() => void onRepositoryImported(state.projectId)}
-                  onClose={close}
-                />
-              )
+            // One picker adds a project and binds code to a project that has none (T3 Code's
+            // add-project palette); the pick names a new project.
+            const flow = repositoryFlow()
             return (
-              <DevNewProjectDialog
-                {...repositoryFlow()}
-                workspaceName={workspaceName()}
-                onCreateProject={props.host?.onCreateProject}
+              <ProjectPicker
+                scope={flow.scope}
+                execute={flow.execute}
+                announce={flow.announce}
+                {...(flow.pickFolder ? { pickFolder: flow.pickFolder } : {})}
+                {...(state.kind === 'add-repository'
+                  ? { project: { id: state.projectId, name: state.name } }
+                  : props.host?.onCreateProject
+                    ? { onCreateProject: props.host.onCreateProject }
+                    : {})}
+                {...(state.kind === 'add-repository' && state.path
+                  ? { initialQuery: state.path }
+                  : {})}
                 onImported={(projectId) => void onRepositoryImported(projectId)}
+                onCreated={() => void props.onBindingsChanged()}
                 onClose={close}
               />
             )

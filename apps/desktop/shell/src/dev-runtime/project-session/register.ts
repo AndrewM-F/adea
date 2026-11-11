@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import type {
   ArchiveRecord,
@@ -35,6 +35,7 @@ import {
   transportArgs,
   type CloneRemoteInput,
 } from '../projects/clone-policy'
+import type { NewProjectFolder } from '../projects/create-new'
 
 type ProjectRepoBindingView = Readonly<{
   repoId: string
@@ -492,6 +493,13 @@ export function registerProjectSessionRuntime(input: {
    */
   authorizeRoot?: (absolutePath: string, label: string) => { id: string }
   /**
+   * `dev.project.createNew` (the project picker's New project, ported from T3
+   * Code): the composition creates a named folder under the owner's projects
+   * folder and starts a Git repository in it. Absent, New project refuses
+   * `unavailable`.
+   */
+  createNewProjectFolder?: (name: string) => Promise<NewProjectFolder>
+  /**
    * Test seam: inject the bounded clone runner; production shells out to the
    * real bounded git runner. Returns the child's exit code.
    */
@@ -893,6 +901,39 @@ export function registerProjectSessionRuntime(input: {
       // project id must not produce a second binding.
       requireUnboundProjectId(projectId)
       return importAuthorizedRoot(projectId, minted.id, undefined, targetDir)
+    },
+    'dev.project.createNew': async (command) => {
+      requireScope(command, input.scope)
+      if (command.resource !== undefined)
+        throw new DevAuthorityError(
+          'identity_mismatch',
+          'dev.project.createNew carries no resource binding'
+        )
+      const body = devOperationDecoders['dev.project.createNew'].request(command.body)
+      const projectId = body.projectId as string
+      requireUnboundProjectId(projectId)
+      if (!input.createNewProjectFolder || !input.authorizeRoot || !input.resolveImportRoot)
+        throw new DevAuthorityError('unavailable', 'no project folder authority is available')
+      // The host picks and creates the folder; the command names only the project.
+      const folder = await input.createNewProjectFolder(body.name as string)
+      try {
+        // Session worktrees live under an authorized folder above the repository, so the
+        // projects folder is authorized along with the new repository.
+        input.authorizeRoot(folder.projectsRoot, basename(folder.projectsRoot))
+        const minted = input.authorizeRoot(folder.workspaceRoot, basename(folder.workspaceRoot))
+        // Re-check after the await: a concurrent bind of the same project id must not win twice.
+        requireUnboundProjectId(projectId)
+        const root = input.resolveImportRoot(minted.id)
+        const project = importAuthorizedRoot(projectId, minted.id, undefined, root.canonicalRoot)
+        return {
+          project,
+          workspaceRoot: root.canonicalRoot,
+          ...(folder.commitError !== undefined ? { commitError: folder.commitError } : {}),
+        }
+      } catch (error) {
+        folder.discard()
+        throw error
+      }
     },
     'dev.project.create': (command) => {
       requireScope(command, input.scope)

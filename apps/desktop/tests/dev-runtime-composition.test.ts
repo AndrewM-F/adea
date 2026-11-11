@@ -354,8 +354,12 @@ describe('dev runtime composition', () => {
         'dev.project.archive',
         'dev.project.unbind',
         'dev.project.bookmarks',
+        // The project picker's folder typeahead (ported from T3 Code).
+        'dev.project.browse',
         // Remote-only projects: the managed bare clone (ADR 0011, PR 15).
         'dev.project.clone',
+        // The project picker's New project: a Git repository under ~/Adea/Projects (T3 Code).
+        'dev.project.createNew',
         'dev.repo.list',
         'dev.repo.credentialRefs',
         // #398 repository registry: adopt/authorize/inspect/refresh.
