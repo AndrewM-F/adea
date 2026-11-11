@@ -4,6 +4,7 @@ import type { JSX } from 'solid-js'
 import { ThemeScript } from '@adea-ai/app-framework/appearance-host'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
+import { restoreNativeHistoryScript } from '../../lib/native-history'
 import '../globals.css'
 
 /**
@@ -124,6 +125,8 @@ function Document(props: { children: JSX.Element }) {
           // so it must be captured here, at first script execution.
           innerHTML={`window.__ADEA_INITIAL_HASH__ ??= window.location.hash`}
         />
+        {/* Must run before the router wraps history (see native-history.ts). */}
+        <script innerHTML={restoreNativeHistoryScript} />
       </head>
       <body>
         {props.children}
