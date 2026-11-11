@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.12](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.11...v0.118.12) (2026-11-11)
+
+
+### Bug Fixes
+
+* **desktop:** stop Cmd+, freezing the app ([bdee98f](https://gitlab.com/adea-ai/ade/adea/commit/bdee98f2dc7767e833a11119dc8bdcbf43717f69))
+
 ## [0.118.11](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.10...v0.118.11) (2026-11-11)
 
 
