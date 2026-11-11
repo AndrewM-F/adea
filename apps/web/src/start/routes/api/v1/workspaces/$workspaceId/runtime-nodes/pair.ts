@@ -4,7 +4,6 @@ import {
   findRuntimeNodeChallenge,
   listRuntimeNodesForUser,
   registerRuntimeNode,
-  RuntimeNodeError,
 } from '@adea-ai/db'
 
 import { runtimeNodeServiceIssuer } from '../../../../../../../server/lead-product-service-auth'
@@ -21,49 +20,21 @@ import {
   parseRuntimeNodeRegistration,
 } from '../../../../../../../server/runtime-node-request'
 import { verifyRuntimeNodeProof } from '../../../../../../../server/runtime-node-proof'
-import { authorizeWorkspace } from '../../../../../../../server/workspace-authorization'
-import { resolveWorkspacePrincipal } from '../../../../../../../server/workspace-principal'
 import {
   workspaceInvalidRequestResponse,
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../server/workspace-response'
-
-/**
- * Complete a RuntimeNode pairing.
- *
- * The node signs the challenge the server issued for this workspace and kind, so
- * a captured signature cannot be replayed against a different node, workspace,
- * or purpose. The proof is verified before any state changes.
- */
-async function authorize(request: Request, workspaceId: string) {
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return { refusal: workspaceUnavailableResponse(request, 401) } as const
-  const authorization = await authorizeWorkspace(
-    resolution.principal,
-    'runtime.invoke',
-    workspaceId
-  )
-  if (!authorization.allowed) return { refusal: workspaceUnavailableResponse(request) } as const
-  return { resolution } as const
-}
-
-function runtimeNodeRefusalResponse(request: Request, error: unknown) {
-  if (error instanceof RuntimeNodeError) {
-    const status = error.code === 'not_found' ? 404 : error.code === 'unauthorized' ? 403 : 409
-    return withDesktopWorkspaceCors(
-      Response.json({ code: error.code, message: error.message }, { status }),
-      request
-    )
-  }
-  return workspaceUnavailableResponse(request)
-}
+import {
+  authorizeRuntimeNodeRequest,
+  runtimeNodeRefusalResponse,
+} from '../../../../../../../server/runtime-node-route'
 
 async function post(request: Request, { params }: { params: { workspaceId: string } }) {
   const rejected = guardDesktopWorkspaceRequest(request)
   if (rejected) return rejected
   const { workspaceId } = await params
-  const access = await authorize(request, workspaceId)
+  const access = await authorizeRuntimeNodeRequest(request, workspaceId)
   if ('refusal' in access) return access.refusal
 
   let body: unknown

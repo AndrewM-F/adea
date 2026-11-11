@@ -3,7 +3,6 @@ import { withRequestScope } from '../../../../server/request-scope'
 import {
   guardDesktopWorkspaceRequest,
   handleDesktopWorkspacePreflight,
-  withDesktopWorkspaceCors,
 } from '../../../../server/desktop-workspace'
 import { authorizeWorkspace } from '../../../../server/workspace-authorization'
 import { resolveWorkspacePrincipal } from '../../../../server/workspace-principal'
@@ -14,39 +13,15 @@ import {
 import {
   inboundCorrelation,
   marketplaceCatalogPage,
-  MarketplaceProxyError,
   proxyMarketplaceCatalog,
 } from '../../../../server/marketplace-proxy'
 import { controlPlaneScopeResolver } from '../../../../server/control-plane-scope'
+import {
+  isRecord,
+  marketplaceInvalidRequest,
+  marketplaceProxyErrorResponse,
+} from '../../../../server/marketplace-route'
 
-function invalidRequest(request: Request) {
-  return withDesktopWorkspaceCors(
-    Response.json(
-      { code: 'invalid_request', message: 'Invalid marketplace request' },
-      { status: 400 }
-    ),
-    request
-  )
-}
-
-function proxyError(request: Request, error: unknown) {
-  if (error instanceof MarketplaceProxyError)
-    return withDesktopWorkspaceCors(
-      Response.json({ code: error.code, message: error.message }, { status: error.status }),
-      request
-    )
-  return withDesktopWorkspaceCors(
-    Response.json(
-      { code: 'CONTROL_PLANE_UNAVAILABLE', message: 'Control Plane is unavailable' },
-      { status: 503 }
-    ),
-    request
-  )
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
 async function post(request: Request) {
   const rejected = guardDesktopWorkspaceRequest(request)
   if (rejected) return rejected
@@ -56,12 +31,12 @@ async function post(request: Request) {
   try {
     body = await request.json()
   } catch {
-    return invalidRequest(request)
+    return marketplaceInvalidRequest(request)
   }
-  const workspaceId = isObject(body) && typeof body.workspaceId === 'string' ? body.workspaceId : ''
-  if (!workspaceId || workspaceId.length > 256) return invalidRequest(request)
-  const page = isObject(body) ? marketplaceCatalogPage(body) : null
-  if (!page) return invalidRequest(request)
+  const workspaceId = isRecord(body) && typeof body.workspaceId === 'string' ? body.workspaceId : ''
+  if (!workspaceId || workspaceId.length > 256) return marketplaceInvalidRequest(request)
+  const page = isRecord(body) ? marketplaceCatalogPage(body) : null
+  if (!page) return marketplaceInvalidRequest(request)
   const authorization = await authorizeWorkspace(
     resolution.principal,
     'workspace.read',
@@ -87,18 +62,15 @@ async function post(request: Request) {
       headers: { 'cache-control': 'no-store' },
     })
   } catch (error) {
-    return proxyError(request, error)
+    return marketplaceProxyErrorResponse(request, error)
   }
 }
 
-function options(request: Request) {
-  return handleDesktopWorkspacePreflight(request)
-}
 export const Route = createFileRoute('/api/marketplace/catalog')({
   server: {
     handlers: {
       POST: ({ request }) => withRequestScope(() => post(request)),
-      OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+      OPTIONS: ({ request }) => withRequestScope(() => handleDesktopWorkspacePreflight(request)),
     },
   },
 })
