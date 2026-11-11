@@ -211,7 +211,7 @@ export async function postControlPlane(
     const client = new ControlPlaneClient({
       baseUrl: url,
       credential: credential.token,
-      fetch: dependencies.fetch ?? fetch,
+      fetch: workersServiceFetch(dependencies.fetch ?? fetch),
       timeoutMs: 5_000,
     })
     const envelope = await callControlPlaneOperation(client, path, body)
@@ -242,6 +242,31 @@ export async function postControlPlane(
     )
     throw error
   }
+}
+
+/**
+ * The SDK's fetch, made safe for Workers. Workers refuse `redirect: 'error'` ("Invalid redirect
+ * value") and refuse the global fetch called as a method of the SDK client ("Illegal
+ * invocation"), so every hop failed as CONTROL_PLANE_UNAVAILABLE. The request goes out with
+ * `redirect: 'manual'` and a 3xx is refused here, so a redirect still never carries the credential
+ * anywhere else.
+ */
+function workersServiceFetch(request: typeof fetch): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const refuseRedirect = init?.redirect === undefined || init.redirect === 'error'
+    const response = await request(input, {
+      ...init,
+      redirect: refuseRedirect ? 'manual' : init.redirect,
+    })
+    if (
+      refuseRedirect &&
+      (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400))
+    ) {
+      await response.body?.cancel()
+      throw new TypeError('The Control Plane answered with a redirect')
+    }
+    return response
+  }) as typeof fetch
 }
 
 function rejection(status: number, code: string | undefined): ControlPlaneProxyError {
