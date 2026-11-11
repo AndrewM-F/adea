@@ -69,6 +69,15 @@ export type RelayApprovalService = Readonly<{
 }>
 
 /**
+ * Desktop-only: the app window's own relay session, approved by the main machine it runs on without
+ * a second screen. The window registers its session's fingerprint; once the main machine approved
+ * it, the answer carries the main machine's own fingerprint for the window to pin.
+ */
+export type SelfRelaySessionService = Readonly<{
+  register(sessionFingerprint: string): Promise<Readonly<{ primaryFingerprint: string | null }>>
+}>
+
+/**
  * The desktop's own Pi host reported that what providers charged on this machine reached the alert
  * line. Amounts are whole micro-USD; the host enforces the cap, this only tells the person.
  */
@@ -473,6 +482,8 @@ export type WorkspacePlatformServices = Readonly<{
   privateContent?: PrivateContentResolver
   /** Desktop-only: the main machine's approvals of members' sessions. */
   relayApprovals?: RelayApprovalService
+  /** Desktop-only: lets the signed-in app drive the workspace's other machines over the relay. */
+  selfRelaySession?: SelfRelaySessionService
   /** Desktop-only: this machine's Pi host reporting that spend reached the alert line. */
   spendAlert?: SpendAlertService
   /** Desktop-only, and only while the Cortana add-on is active: memories agents proposed. */

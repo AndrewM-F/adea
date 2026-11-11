@@ -117,6 +117,7 @@ import {
 import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
+import { createSelfRelaySessions } from '../pi-device/self-relay-sessions'
 
 // The client is copied into the bundle (`electrobun.config.ts` build.copy), so
 // the packaged app serves `Resources/app/client`. Running from the repo
@@ -369,6 +370,10 @@ const updates = await createDesktopUpdater({
 })
 // Members' sessions waiting for this machine's approval; the app window lists and answers them.
 const relayApprovals = createRelayApprovalQueue()
+// A session approved before the window pinned the main machine is recognised from the keyring.
+const selfRelaySessions = createSelfRelaySessions({
+  approvedOwnSession: (sessionFingerprint) => piDevice.approvedOwnSession(sessionFingerprint),
+})
 // The native open panel: directory-only, single selection. On macOS it runs outside the bun event
 // loop so the shell keeps serving while it is open (#243).
 const pickFolder = createFolderPicker({
@@ -425,6 +430,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   appVersion: APP_VERSION,
   localAgent,
   relayApprovals,
+  selfRelaySessions,
   piSpend: { alert: () => piDevice.spendAlert() },
   cortana: cortanaAddOn,
   updates,
@@ -957,7 +963,9 @@ const piDevice = createPiDeviceManager({
   },
   // A member's browser or phone session asks for this workspace's keys. Approving adds its key to
   // the keyring this machine signs, so the person compares both fingerprints in the app.
-  confirmRelaySession: (prompt) => relayApprovals.confirm(prompt),
+  // This app window's own session (self-relay-sessions.ts) is approved without asking.
+  confirmRelaySession: (prompt) =>
+    selfRelaySessions.accepts(prompt) ? Promise.resolve(true) : relayApprovals.confirm(prompt),
   // The encrypted synced folder, while the person has it on in Settings › Device sync.
   deviceSync: () => deviceSyncSettings.target(),
   // Its harness sessions (Claude Code, Codex) join the synced session history too.

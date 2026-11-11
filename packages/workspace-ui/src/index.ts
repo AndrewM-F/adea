@@ -85,6 +85,7 @@ export type {
   PrivateContentResolver,
   RelayApprovalRequest,
   RelayApprovalService,
+  SelfRelaySessionService,
   SpendAlertNotice,
   SpendAlertService,
   TranscriptionProvider,

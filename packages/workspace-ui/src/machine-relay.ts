@@ -1,4 +1,5 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { SelfRelaySessionService } from './platform'
 import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay-machines'
 import type {
@@ -24,6 +25,48 @@ export async function machineRelaySession(
     workspaceId,
     store: indexedDbRelaySessionStore(workspaceId),
   })
+}
+
+/**
+ * The desktop app's own session: on the main machine the window and the approver are one app, so
+ * the window registers its key with the desktop, asks for approval, and pins the main machine only
+ * when the keyring's main machine is the one the desktop says it is. Resolves true once approved;
+ * false when this desktop is not the main machine or the approval did not arrive in time (the
+ * caller tries again on its next connect). Nothing here asks the person.
+ */
+export async function approveOwnRelaySession(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  service: SelfRelaySessionService
+  session?: MachineRelaySession
+  /** Waits between checks; replaced in tests. */
+  wait?: (ms: number) => Promise<void>
+  attempts?: number
+}): Promise<boolean> {
+  const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
+  if (await session.pinned()) return (await session.approval()).state === 'approved'
+  const { fingerprint } = await session.identity()
+  await input.service.register(fingerprint)
+  if ((await session.approval()).state === 'pending')
+    await session.requestApproval('This desktop app')
+  const wait = input.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
+  for (let attempt = 0; attempt < (input.attempts ?? 30); attempt += 1) {
+    const state = await session.approval()
+    if (state.state === 'confirm_primary') {
+      const { primaryFingerprint } = await input.service.register(fingerprint)
+      // Only the main machine this window runs on is ever pinned.
+      if (primaryFingerprint === null) {
+        await wait(2_000)
+        continue
+      }
+      if (primaryFingerprint !== state.primaryFingerprint) return false
+      await session.trustPrimary(state.keyring)
+      return (await session.approval()).state === 'approved'
+    }
+    if (state.state !== 'pending') return false
+    await wait(2_000)
+  }
+  return false
 }
 
 /** What the person sees about this browser's relay approval, in plain words. */

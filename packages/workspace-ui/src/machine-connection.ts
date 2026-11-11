@@ -2,7 +2,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createSignal, on, onCleanup } from 'solid-js'
 
-import type { connectMachine, readMachineSelection } from './machine-relay'
+import type { approveOwnRelaySession, connectMachine, readMachineSelection } from './machine-relay'
 import {
   chosenMachine,
   machineSelection,
@@ -10,6 +10,7 @@ import {
   publishMachineSelection,
   publishSyncedLibrary,
 } from './machine-selection'
+import type { SelfRelaySessionService } from './platform'
 
 /** The one machine a local workspace runs on: this one, always the primary and always present. */
 const LOCAL_MACHINE_SELECTION: MachineSelection = {
@@ -54,8 +55,16 @@ export function createMachineConnection(options: {
   client: AgentHqApiClient
   workspaceId: () => string | undefined
   userId: () => string | undefined
+  /**
+   * The desktop app on the workspace's main machine: its window approves its own relay session
+   * (no second screen), lists the workspace's machines, and drives the chosen one over the relay.
+   * A signed-in desktop has no local agent port, so the main machine is driven over the relay too,
+   * the same way a browser drives it.
+   */
+  selfRelaySession?: SelfRelaySessionService
   /** Replaces the relay calls and the timer interval in tests. */
   deps?: {
+    approveOwnRelaySession?: typeof approveOwnRelaySession
     connectMachine: typeof connectMachine
     readMachineSelection: typeof readMachineSelection
     presenceMs: number
@@ -68,6 +77,11 @@ export function createMachineConnection(options: {
     (options.deps?.readMachineSelection ?? (await import('./machine-relay')).readMachineSelection)(
       input
     )
+  const approveOwn: typeof approveOwnRelaySession = async (input) =>
+    (
+      options.deps?.approveOwnRelaySession ??
+      (await import('./machine-relay')).approveOwnRelaySession
+    )(input)
   const presenceMs = options.deps?.presenceMs ?? MACHINE_PRESENCE_MS
   const queryClient = useQueryClient()
   const [route, setRoute] = createSignal(0)
@@ -135,7 +149,20 @@ export function createMachineConnection(options: {
             (await options.client.listWorkspaceMembers(workspaceId)).members,
             userId
           )
-        void connect({ client: options.client, workspaceId, chosenDeviceId, canManage })
+        const service = options.selfRelaySession
+        void (
+          service
+            ? approveOwn({ client: options.client, workspaceId, service }).catch(() => false)
+            : Promise.resolve(false)
+        )
+          .then(() =>
+            connect({
+              client: options.client,
+              workspaceId,
+              chosenDeviceId,
+              canManage,
+            })
+          )
           .then((connection) => {
             publishMachineSelection(workspaceId, {
               machines: connection.machines,

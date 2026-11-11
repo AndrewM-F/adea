@@ -68,3 +68,41 @@ test('a browser asks its main machine, compares codes, and then runs Octy end to
   expect(trusted).toEqual([keyring])
   expect(root.textContent).toContain('This browser can run Octy on your machines.')
 })
+
+test('the desktop app hides the section once it approved itself, and keeps it until then', async () => {
+  let state: 'pending' | 'approved' = 'approved'
+  const session = {
+    identity: async () => ({ keyId: 'k', publicKey: 'p', fingerprint: 'ABCD-EFGH-JKMN-PQRS' }),
+    approval: async () => (state === 'approved' ? { state, keyring: {} as never } : { state }),
+    requestApproval: async () => ({}) as never,
+    trustPrimary: async () => {},
+  }
+  const mount = () => {
+    dispose?.()
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(
+      () => (
+        <RelaySessionPanel
+          client={{} as never}
+          workspaceId="w"
+          hideWhenApproved
+          session={async () => session}
+        />
+      ),
+      root
+    )
+    return root
+  }
+  // The main machine approved this desktop's own session: there is nothing to ask.
+  const approved = mount()
+  await settle()
+  expect(approved.textContent).toBe('')
+
+  // A fresh or revoked session, or a desktop that is not the main machine, can still ask.
+  state = 'pending'
+  const waiting = mount()
+  await settle()
+  expect(waiting.textContent).toContain('This app')
+  expect(button('Ask my main machine')).toBeDefined()
+})

@@ -1,0 +1,78 @@
+import { describe, expect, test } from 'bun:test'
+
+import type { RelaySessionApprovalPrompt } from '../shell/src/pi-device/relay-keyring'
+import {
+  createSelfRelaySessions,
+  SELF_RELAY_SESSION_TTL_MS,
+} from '../shell/src/pi-device/self-relay-sessions'
+
+const prompt = (
+  overrides: Partial<RelaySessionApprovalPrompt> = {}
+): RelaySessionApprovalPrompt => ({
+  requestId: 'req-1',
+  kind: 'session',
+  memberName: 'You',
+  isSelf: true,
+  access: 'commands',
+  label: 'This desktop app',
+  sessionFingerprint: 'SESS-FPRT-0000-0001',
+  deviceFingerprint: 'MAIN-FPRT-0000-0001',
+  requestedAt: '2026-11-10T18:00:00.000Z',
+  ...overrides,
+})
+
+describe('the desktop window approves its own relay session', () => {
+  test('approves only the window session it registered, then answers this machine fingerprint', async () => {
+    const sessions = createSelfRelaySessions()
+    // Unregistered: the person decides, as for any browser.
+    expect(sessions.accepts(prompt())).toBe(false)
+    expect(await sessions.register('SESS-FPRT-0000-0001')).toEqual({ primaryFingerprint: null })
+    expect(sessions.accepts(prompt())).toBe(true)
+    expect(await sessions.register('SESS-FPRT-0000-0001')).toEqual({
+      primaryFingerprint: 'MAIN-FPRT-0000-0001',
+    })
+  })
+
+  test('never approves another member, a machine, read-only access or another key', async () => {
+    const sessions = createSelfRelaySessions()
+    await sessions.register('SESS-FPRT-0000-0001')
+    expect(sessions.accepts(prompt({ isSelf: false }))).toBe(false)
+    expect(sessions.accepts(prompt({ kind: 'device' }))).toBe(false)
+    expect(sessions.accepts(prompt({ access: 'content' }))).toBe(false)
+    expect(sessions.accepts(prompt({ sessionFingerprint: 'SESS-FPRT-0000-0002' }))).toBe(false)
+    await expect(sessions.register('x')).rejects.toThrow('relay_self_session_invalid')
+  })
+
+  test('a registration expires, so a stale window key is not approved later', async () => {
+    let now = 0
+    const sessions = createSelfRelaySessions({ now: () => now })
+    await sessions.register('SESS-FPRT-0000-0001')
+    now = SELF_RELAY_SESSION_TTL_MS + 1
+    expect(sessions.accepts(prompt())).toBe(false)
+  })
+
+  test('after a restart or expiry, an already-approved session is recognised from the keyring', async () => {
+    // The keyring approved this session before the shell exited; the in-memory map is gone and the
+    // keyring loop never asks about a known key again, so only the durable keyring can answer.
+    const asked: string[] = []
+    let now = 0
+    const sessions = createSelfRelaySessions({
+      now: () => now,
+      approvedOwnSession: async (fingerprint) => {
+        asked.push(fingerprint)
+        return fingerprint === 'SESS-FPRT-0000-0001' ? 'MAIN-FPRT-0000-0001' : null
+      },
+    })
+    expect(await sessions.register('SESS-FPRT-0000-0001')).toEqual({
+      primaryFingerprint: 'MAIN-FPRT-0000-0001',
+    })
+    // A session the keyring does not hold stays unanswered.
+    expect(await sessions.register('SESS-FPRT-0000-0002')).toEqual({ primaryFingerprint: null })
+    // Expiry before pinning does not strand the window either.
+    now = SELF_RELAY_SESSION_TTL_MS + 1
+    expect(await sessions.register('SESS-FPRT-0000-0001')).toEqual({
+      primaryFingerprint: 'MAIN-FPRT-0000-0001',
+    })
+    expect(asked).toEqual(['SESS-FPRT-0000-0001', 'SESS-FPRT-0000-0002', 'SESS-FPRT-0000-0001'])
+  })
+})

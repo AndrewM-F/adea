@@ -18,6 +18,7 @@ import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 import { contentKeyStatePath } from '../shell/src/pi-device/relay-content-keys'
 import {
   answerRelaySessionApprovals,
+  approvedOwnSessionPrimary,
   publishPrimaryRelayKeyring,
   revokeDepartedMembers,
   requestRelayDeviceApproval,
@@ -310,6 +311,31 @@ describe('primary device session approvals', () => {
       ])
       expect(sent.some((call) => call.method === 'PUT')).toBe(false)
 
+      // After a restart the desktop window recognises its own approved session from the keyring:
+      // only the person's own live session with command access answers this machine's fingerprint.
+      const keyringInput = {
+        cloudOrigin: 'https://octy.ink',
+        shellOrigin: 'http://127.0.0.1:4789',
+        session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+        workspaceId: WORKSPACE,
+        pairing,
+        identity,
+        statePath,
+        fetchImpl,
+      }
+      const ownSession = async (signing: typeof browser) =>
+        approvedOwnSessionPrimary(keyringInput, await piRelayKeyFingerprint(signing.publicKey))
+      expect(await ownSession(browser)).toBe(await piRelayKeyFingerprint(identity.signingPublicKey))
+      expect(await ownSession(phone)).toBeNull()
+      expect(await ownSession(colleague)).toBeNull()
+      expect(await ownSession(stranger)).toBeNull()
+      expect(
+        await approvedOwnSessionPrimary(
+          { ...keyringInput, pairing: { ...pairing, runtimeNodeRefId: OTHER_NODE } },
+          await piRelayKeyFingerprint(browser.publicKey)
+        )
+      ).toBeNull()
+
       // The colleague leaves the workspace: their key is revoked and the content key rotates.
       sent.length = 0
       const departedFetch = (async (url: string, init: RequestInit) => {
@@ -369,6 +395,8 @@ describe('primary device session approvals', () => {
       expect(removed.entries[1].revokedAt).toBe('2026-10-30T22:06:00.000Z')
       expect(JSON.parse(readFileSync(contentKeyStatePath(statePath), 'utf8')).ckv).toBe(3)
       expect(await revokeBrowser()).toEqual({ revoked: 0 })
+      // A revoked session is never recognised again.
+      expect(await ownSession(browser)).toBeNull()
 
       // Another machine answers nothing.
       expect(
