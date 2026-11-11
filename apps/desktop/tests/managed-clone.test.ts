@@ -703,6 +703,32 @@ describe('hardened transport and cleanup', () => {
     expect((error as GitChildKilledError).exited).toBe(true)
     expect(Date.now() - started).toBeLessThan(5_000)
   })
+
+  test('a kill reaches the helpers git spawned, so none writes after the reap', async () => {
+    // A shell alias stands in for the helpers a clone runs (upload-pack,
+    // index-pack): a grandchild that would write into the clone directory
+    // after git itself has exited.
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'adea-git-group-')))
+    chmodSync(dir, 0o700)
+    const marker = join(dir, 'written-after-reap')
+    let error: unknown
+    try {
+      try {
+        await runGit(['-c', `alias.helper=!(sleep 0.4; touch '${marker}') & sleep 30`, 'helper'], {
+          cwd: dir,
+          timeoutMs: 100,
+        })
+      } catch (caught) {
+        error = caught
+      }
+      expect(error).toBeInstanceOf(GitChildKilledError)
+      expect((error as GitChildKilledError).exited).toBe(true)
+      await Bun.sleep(800)
+      expect(existsSync(marker)).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('the repository registry proves managed clones without a bookmark', () => {

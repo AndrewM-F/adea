@@ -36,6 +36,11 @@ const GIT_CHILD_TERM_GRACE_MS = 1_000
 /** After the SIGKILL, how long the runner waits for the child to be reaped
  *  before it gives up and reports the exit as unconfirmed. */
 const GIT_CHILD_KILL_GRACE_MS = 5_000
+/** How often a kill re-checks that git's process group has emptied. */
+const GIT_GROUP_POLL_MS = 10
+/** POSIX runs each git child as its own process group so a kill reaches
+ *  the helpers it spawned; Windows has no process groups to signal. */
+const PROCESS_GROUPS = process.platform !== 'win32'
 
 /** A git child the runner killed (timeout, cancellation, or output budget).
  *  `exited` is true only when the runner observed the child's exit after
@@ -140,6 +145,9 @@ export async function runGit(
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
+    // Its own process group, so a kill reaches the helpers git spawns
+    // (upload-pack, index-pack, remote helpers) and not just git itself.
+    detached: PROCESS_GROUPS,
   })
 
   /** Stop the child and wait (bounded) until it is reaped, so a caller never
@@ -150,7 +158,21 @@ export async function runGit(
   let killing: Promise<never> | undefined
   function killAndReap(code: WorktreeErrorCode, message: string): Promise<never> {
     killing ??= (async (): Promise<never> => {
+      /** Whether any process of the child's group is still running. A helper
+       *  that outlives git can still write into the directory the caller is
+       *  about to clean up (and recreate it), so the exit only counts once
+       *  the whole group is gone. */
+      const groupAlive = (): boolean => {
+        if (!PROCESS_GROUPS) return false
+        try {
+          process.kill(-proc.pid, 0)
+          return true
+        } catch (error) {
+          return (error as NodeJS.ErrnoException).code !== 'ESRCH'
+        }
+      }
       const exitedWithin = async (ms: number): Promise<boolean> => {
+        const deadline = Date.now() + ms
         let timer: ReturnType<typeof setTimeout> | undefined
         const exited = await Promise.race([
           proc.exited.then(() => true),
@@ -160,9 +182,22 @@ export async function runGit(
           }),
         ])
         if (timer) clearTimeout(timer)
-        return exited
+        if (!exited) return false
+        while (groupAlive()) {
+          if (Date.now() >= deadline) return false
+          await Bun.sleep(GIT_GROUP_POLL_MS)
+        }
+        return true
       }
       const signal = (name: 'SIGTERM' | 'SIGKILL') => {
+        if (PROCESS_GROUPS) {
+          try {
+            process.kill(-proc.pid, name)
+            return
+          } catch {
+            // The group is gone; fall through for git itself.
+          }
+        }
         try {
           proc.kill(name)
         } catch {
