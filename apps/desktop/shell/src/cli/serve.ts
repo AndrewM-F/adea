@@ -29,6 +29,7 @@ import {
   refreshCliSession,
 } from './sign-in'
 import {
+  cliSyncFolderConflict,
   readCliConfig,
   readRelayApprovals,
   readRelayRevocations,
@@ -356,8 +357,18 @@ export function serveStatusLine(status: string, reach: ServeReach = 'relay'): st
   }
 }
 
-/** The synced folder `adea sync use` chose for this machine, or none. */
+/**
+ * The synced folder `adea sync use` chose for this machine, or none. It is checked again here, on
+ * each read: a link created or changed after `adea sync use` could have made the folder an alias
+ * of the data directory (or of /), and such a folder is not synced.
+ */
 export function cliDeviceSync(dataDir: string): Readonly<{ root: string }> | undefined {
   const root = readCliConfig(dataDir).syncFolder
-  return root === undefined ? undefined : { root }
+  if (root === undefined) return undefined
+  try {
+    if (cliSyncFolderConflict(root, dataDir) !== undefined) return undefined
+  } catch {
+    return undefined
+  }
+  return { root }
 }

@@ -227,7 +227,14 @@ describe('GitButler driver wrapper', () => {
     expect(prompts[0]!.endsWith('do it')).toBe(true)
     expect(prompts[1]).toBe('again')
     expect(h.sessions.branchOf('s1')?.branch).toBe('adea/fix-login')
-    emit({ sessionUpdate: 'tool_call_update', rawInput: { file_path: join(dir, 'new.txt') } })
+    // Only a completed edit claims its path (session-branches.ts); a read or failed call does not.
+    emit({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'edit-1',
+      kind: 'edit',
+      status: 'completed',
+      rawInput: { file_path: join(dir, 'new.txt') },
+    })
     emit({ sessionUpdate: 'prompt_response' })
     await new Promise((r) => setTimeout(r, 300))
     expect(seen).toHaveLength(2)

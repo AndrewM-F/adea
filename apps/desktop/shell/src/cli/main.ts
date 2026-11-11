@@ -4,7 +4,7 @@
 // pi-device, vault and auth code, and pairs the machine with the person's Adea account. Web and
 // mobile drive it through the end-to-end encrypted relay; nothing here listens beyond loopback.
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve as resolvePath, sep } from 'node:path'
+import { join, resolve as resolvePath } from 'node:path'
 
 import desktopPackage from '../../../package.json'
 import {
@@ -49,6 +49,7 @@ import {
 import {
   cliDataDir,
   decideRelaySession,
+  cliSyncFolderConflict,
   isCliSyncFolder,
   processAlive,
   readApprovedRelaySessions,
@@ -352,9 +353,17 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         const root = resolvePath(folder)
         if (!isCliSyncFolder(root)) throw new UsageError('adea sync use needs a folder, not /')
         // The data directory holds keys and sessions; syncing it, or a folder inside it, would
-        // upload them (sealed, but still off this machine).
-        const data = resolvePath(dataDir)
-        if (root === data || root.startsWith(`${data}${sep}`) || data.startsWith(`${root}${sep}`)) {
+        // upload them (sealed, but still off this machine). Links count: the sync engine follows
+        // them, so a link to the data directory (or to /) is the data directory.
+        let conflict: ReturnType<typeof cliSyncFolderConflict>
+        try {
+          conflict = cliSyncFolderConflict(root, dataDir)
+        } catch {
+          io.err(`${root} cannot be resolved (is it a broken link?)`)
+          return 1
+        }
+        if (conflict === 'root') throw new UsageError('adea sync use needs a folder, not /')
+        if (conflict === 'data_dir') {
           io.err('the synced folder cannot hold, or sit inside, the adea data directory')
           return 1
         }

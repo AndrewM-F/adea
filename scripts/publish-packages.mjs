@@ -3,7 +3,7 @@ import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { shouldPublishVersion } from './publish-version.mjs'
+import { PUBLISH_PACKAGES, shouldPublishVersion } from './publish-version.mjs'
 
 // Publishes the moat-free shared packages (@adea-ai/audio, @adea-ai/spatial)
 // to the public npm registry so the
@@ -11,7 +11,7 @@ import { shouldPublishVersion } from './publish-version.mjs'
 // without install credentials. These packages have zero @adea-ai/* transitive
 // deps beyond each other and contain no engine, simulation, or binary-asset
 // code; that is what makes public publishing safe. Never add an engine
-// package to PUBLISH_PACKAGES.
+// package to PUBLISH_PACKAGES (scripts/publish-version.mjs).
 //
 // ## `@adea-ai/ui` is no longer published from here
 //
@@ -39,8 +39,6 @@ import { shouldPublishVersion } from './publish-version.mjs'
 // these paths.
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-const PUBLISH_PACKAGES = ['packages/audio', 'packages/spatial']
 
 function sh(args, cwd, extraEnv) {
   const result = spawnSync(args[0], args.slice(1), {

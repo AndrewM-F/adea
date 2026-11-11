@@ -13,6 +13,8 @@ import {
 
 import {
   deviceLaunchChoice,
+  deviceLaunchInput,
+  deviceLaunchModelOptions,
   readLaunchFacts,
   type LaunchFacts,
   type LaunchSelection,
@@ -83,18 +85,10 @@ export function DevSessionLaunch(
     setLaunching(true)
     setError('')
     try {
-      const launched = await props.model.launch(props.conversation.runtimeSessionId, {
-        agentProfileId: current.agent.profileId,
-        agentProfileVersion: current.agent.profileVersion,
-        harnessInstallationId: chosen.installation.id,
-        // Pi and OpenCode name a model `<provider>/<model>`; the listing already spells it so,
-        // which is what lets the host credit usage and show Context (#246).
-        ...(chosen.modelId ? { modelId: chosen.modelId } : {}),
-        ...(text ? { initialPrompt: text } : {}),
-        // An ACP harness runs as its own process; any other runs in the session's terminal.
-        attachTerminal: !chosen.installation.acp,
-        idempotencyKey: crypto.randomUUID(),
-      })
+      const launched = await props.model.launch(
+        props.conversation.runtimeSessionId,
+        deviceLaunchInput(current, chosen, text, crypto.randomUUID())
+      )
       props.onLaunched(launched)
     } catch (caught) {
       setError(
@@ -168,10 +162,7 @@ export function DevSessionLaunch(
                       ...(event.currentTarget.value ? { modelId: event.currentTarget.value } : {}),
                     })
                   }
-                  options={[
-                    { value: '', label: 'Harness default' },
-                    ...models().map((model) => ({ value: model.id, label: model.displayName })),
-                  ]}
+                  options={deviceLaunchModelOptions(models())}
                 />
               </Show>
             </div>

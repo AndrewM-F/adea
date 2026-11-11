@@ -2,9 +2,12 @@ import { expect, test } from 'bun:test'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import { createChatConversationModel } from '@adea-ai/dev-view/chat/model'
 import {
   createDevLaunchDecision,
   deviceLaunchChoice,
+  deviceLaunchInput,
+  deviceLaunchModelOptions,
   launchCustomization,
   launchSelectionWithEffort,
   preferredInstallation,
@@ -813,4 +816,77 @@ test('a device launch starts the remembered harness on its provider-qualified mo
   // A harness that is no longer here is not substituted by name; the preferred one starts.
   expect(deviceLaunchChoice([pi], { harnessId: 'codex' })?.installation.id).toBe('p')
   expect(deviceLaunchChoice([], {})).toBeUndefined()
+})
+
+const reply = (command: DevCommand, value: unknown) =>
+  ({
+    schemaVersion: 1,
+    operation: command.operation,
+    requestId: command.requestId,
+    ok: true,
+    observedAt: '2026-11-01T00:00:00.000Z',
+    value,
+  }) as unknown as DevReply
+
+test('the panel default model is the workspace default, and launching it takes that model (#76)', async () => {
+  const launchFacts = facts()
+  const installation = { ...launchFacts.installations[1]!, acp: true }
+  // The empty choice names no model; the panel says what the model layer then does.
+  const options = deviceLaunchModelOptions(installation.models)
+  expect(options[0]).toEqual({ value: '', label: 'Workspace default' })
+  expect(options.map((option) => option.label)).not.toContain('Harness default')
+  const chosen = deviceLaunchChoice([installation], { harnessId: 'pi' })!
+  expect(chosen).not.toHaveProperty('modelId')
+  const input = deviceLaunchInput(launchFacts, chosen, 'Fix it', 'k-panel')
+  expect(input).not.toHaveProperty('modelId')
+
+  // Through the real conversation model: no model named takes the workspace's stored default.
+  const session = {
+    id: '00000000-0000-4000-8000-000000000010',
+    scope,
+    projectId: 'project-1',
+    repoId: 'repo-1',
+    worktreeId: 'worktree-1',
+    lifecycle: 'ready',
+    archived: false,
+    projection: 'structured',
+    generation: 1,
+    version: 1,
+  }
+  const launches: Array<Record<string, unknown>> = []
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    capabilitySnapshot: async () => ({
+      scope,
+      granted: [],
+      unavailable: [],
+      channelGeneration: 1,
+      observedAt: '',
+    }),
+    execute: async (command: DevCommand) => {
+      if (command.operation === 'dev.project.list')
+        return reply(command, {
+          items: [{ id: 'project-1', scope, repoIds: ['repo-1'], lifecycle: 'ready', version: 1 }],
+          observedAt: '2026-11-01T00:00:00.000Z',
+        })
+      if (command.operation === 'dev.session.get') return reply(command, session)
+      if (command.operation === 'dev.session.list') return reply(command, { items: [session] })
+      if (command.operation === 'dev.session.launchHarness') {
+        launches.push(command.body as Record<string, unknown>)
+        return reply(command, { id: 'run-1', runtimeSessionId: session.id })
+      }
+      throw new Error(`unexpected ${command.operation}`)
+    },
+  } as unknown as DevRuntimeService
+  const model = createChatConversationModel(runtime, scope, {
+    initialModel: async () => ({ kind: 'model', modelId: 'workspace/stored-model' }),
+  })
+  await model.launch(session.id, input)
+  expect(launches).toHaveLength(1)
+  expect(launches[0]).toMatchObject({
+    harnessInstallationId: 'inst-pi',
+    modelId: 'workspace/stored-model',
+    initialPrompt: 'Fix it',
+    attachTerminal: false,
+  })
 })

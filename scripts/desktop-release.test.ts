@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dir, '..')
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8')
@@ -75,5 +77,151 @@ describe('GitLab desktop release', () => {
     const uses = script.split('\n').filter((line) => /\$[A-Z_]+_KEY_B64"/.test(line))
     expect(uses.length).toBeGreaterThan(0)
     for (const line of uses) expect(line).toMatch(/^\s*[A-Z_]+="\$\(b64d "\$[A-Z_]+_KEY_B64"\)" /)
+  })
+})
+
+// The feed steps run against a fake `aws` over a folder standing in for the R2 bucket.
+const FAKE_AWS = `#!/usr/bin/env bash
+set -euo pipefail
+op=$2; shift 2
+key=; body=; target=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --key) key=$2; shift 2 ;;
+    --body) body=$2; shift 2 ;;
+    --query|--bucket|--endpoint-url|--output|--content-type|--cache-control) shift 2 ;;
+    *) target=$1; shift ;;
+  esac
+done
+object="$FAKE_BUCKET/$key"
+if [ -n "\${FAKE_HEAD_ERROR:-}" ] && [ "$op" = head-object ]; then
+  echo "An error occurred ($FAKE_HEAD_ERROR) when calling the HeadObject operation: Forbidden" >&2; exit 254
+fi
+case "$op" in
+  head-object)
+    [ -f "$object" ] || { echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 254; }
+    wc -c < "$object" | tr -d ' ' ;;
+  get-object)
+    [ -f "$object" ] || { echo "An error occurred (NoSuchKey) when calling the GetObject operation" >&2; exit 254; }
+    cp "$object" "$target" ;;
+  put-object) mkdir -p "$(dirname "$object")"; cp "$body" "$object" ;;
+esac
+`
+
+function feedFixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'desktop-release-feed-'))
+  const bin = join(dir, 'bin')
+  const bucket = join(dir, 'bucket')
+  const out = join(dir, 'out')
+  const work = join(dir, 'work')
+  for (const path of [bin, bucket, out, work]) mkdirSync(path, { recursive: true })
+  writeFileSync(join(bin, 'aws'), FAKE_AWS)
+  chmodSync(join(bin, 'aws'), 0o755)
+  const stage = (
+    key: string,
+    bytes: string,
+    cacheControl = 'public, max-age=31536000, immutable'
+  ) => {
+    const file = join(out, key)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, bytes)
+    return {
+      key,
+      size: Buffer.byteLength(bytes),
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      contentType: 'application/octet-stream',
+      cacheControl,
+    }
+  }
+  const publish = (key: string, bytes: string) => {
+    mkdirSync(dirname(join(bucket, key)), { recursive: true })
+    writeFileSync(join(bucket, key), bytes)
+  }
+  const run = (step: string, env: Record<string, string> = {}) => {
+    const script = [
+      'set -euo pipefail',
+      'say() { printf \'%s\\n\' "$*"; }',
+      'sha256() { if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d\' \' -f1; }',
+      `source ${JSON.stringify(resolve(root, 'scripts/desktop-release-feed.sh'))}`,
+      step,
+    ].join('\n')
+    const result = spawnSync('bash', ['-c', script], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        FAKE_BUCKET: bucket,
+        bucket: 'adea-releases',
+        work,
+        out,
+        dry: '',
+        CLOUDFLARE_ACCOUNT_ID: 'account',
+        R2_ACCESS_KEY_ID: 'id',
+        R2_SECRET_ACCESS_KEY: 'secret',
+        ...env,
+      },
+    })
+    return { status: result.status, output: `${result.stdout}${result.stderr}` }
+  }
+  const plan = (objects: unknown[]) =>
+    writeFileSync(join(out, 'upload-plan.json'), JSON.stringify({ objects }))
+  return { bucket, out, stage, publish, run, plan }
+}
+
+describe('desktop release feed upload', () => {
+  test('an existing immutable object of the same size but other bytes is refused', () => {
+    const feed = feedFixture()
+    const staged = feed.stage('adea/v1.0.0/app.zip', 'new-bytes')
+    feed.publish('adea/v1.0.0/app.zip', 'old-bytes')
+    const pointer = feed.stage('adea/channels/daily.json', '{}', 'no-cache')
+    feed.plan([staged, pointer])
+    const result = feed.run('upload')
+    expect(result.status).toBe(1)
+    expect(result.output).toContain(
+      'refusing: immutable adea/v1.0.0/app.zip exists with other bytes'
+    )
+    // Nothing after it, the channel pointer included, was written.
+    expect(readFileSync(join(feed.bucket, 'adea/v1.0.0/app.zip'), 'utf8')).toBe('old-bytes')
+    expect(existsSync(join(feed.bucket, 'adea/channels/daily.json'))).toBe(false)
+  })
+
+  test('an existing object with the staged bytes is kept, and absent ones are uploaded', () => {
+    const feed = feedFixture()
+    const kept = feed.stage('adea/v1.0.0/app.zip', 'same-bytes')
+    feed.publish('adea/v1.0.0/app.zip', 'same-bytes')
+    const fresh = feed.stage('adea/v1.0.0/release.json', '{"tag":"v1.0.0"}')
+    const pointer = feed.stage('adea/channels/daily.json', '{}', 'no-cache')
+    feed.plan([kept, fresh, pointer])
+    const result = feed.run('upload')
+    expect(result.status).toBe(0)
+    expect(result.output).toContain('  exists adea/v1.0.0/app.zip')
+    expect(result.output).toContain('  uploaded adea/v1.0.0/release.json')
+    expect(result.output).toContain('  uploaded adea/channels/daily.json')
+  })
+
+  test('a HEAD failure other than not-found fails instead of counting as absent', () => {
+    const feed = feedFixture()
+    feed.plan([feed.stage('adea/v1.0.0/app.zip', 'bytes')])
+    const result = feed.run('upload', { FAKE_HEAD_ERROR: '403' })
+    expect(result.status).toBe(1)
+    expect(result.output).toContain('refusing: could not tell whether adea/v1.0.0/app.zip exists')
+    expect(existsSync(join(feed.bucket, 'adea/v1.0.0/app.zip'))).toBe(false)
+  })
+
+  test('a retry of an already-published daily reads the published manifest for the release links', () => {
+    const feed = feedFixture()
+    feed.publish('adea/v1.0.0/release.json', '{"tag":"v1.0.0","assets":[]}')
+    expect(feed.run('feed_fetch_manifest adea v1.0.0').status).toBe(0)
+    expect(readFileSync(join(feed.out, 'adea/v1.0.0/release.json'), 'utf8')).toBe(
+      '{"tag":"v1.0.0","assets":[]}'
+    )
+    const missing = feed.run('feed_fetch_manifest adea v9.9.9')
+    expect(missing.status).toBe(1)
+    expect(missing.output).toContain('could not read the published adea/v9.9.9/release.json')
+    // link_release loads it when this process staged nothing, before reading it.
+    const script = read('scripts/desktop-release.sh')
+    const link = script.slice(script.indexOf('link_release() {'))
+    expect(link.indexOf('feed_fetch_manifest "$repo" "$1"')).toBeGreaterThan(-1)
+    expect(link.indexOf('feed_fetch_manifest')).toBeLessThan(link.indexOf('release.json`, "utf8")'))
   })
 })

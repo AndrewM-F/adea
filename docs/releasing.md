@@ -18,7 +18,10 @@ release mode (`.gitlab/desktop-release.yml`, `scripts/desktop-release.sh`):
   the channel pointers last, verifies the feed and links every file on the GitLab release.
 - `desktop-stable` then promotes the newest qualified daily once 96 hours have passed since the
   last stable, so stable moves about every four days. It signs nothing: each daily already
-  carries its stable descriptors. `STABLE_PROMOTION_HELD=true` holds promotion.
+  carries its stable descriptors. `STABLE_PROMOTION_HELD=true` holds promotion. It runs only in
+  a release tag's pipeline: when nothing has soaked yet it promotes nothing and succeeds, and no
+  later attempt is scheduled. After the soak, use Retry on `desktop-stable` in the newest release
+  tag's pipeline (or wait for the next release tag) to promote.
 - Both jobs run only when the protected project variable `DESKTOP_RELEASE_ENABLED` is `true`,
   one at a time (`resource_group: desktop-release`). The update key and R2 token are protected,
   masked project variables, so only protected tags see them; the script decodes the key into the

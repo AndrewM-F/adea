@@ -2,8 +2,9 @@
 # v<version> on main; that tag's pipeline builds the macOS arm64 daily on the Mac shell runner,
 # ad-hoc signed, and the linux-x64 daily in an x86-64 container (emulated through Rosetta on the
 # Mac's Docker runner), publishes each to the release feed (https://adea.dev/releases/) and links the files
-# on the GitLab release, then promotes the newest qualified daily to stable once its soak has
-# passed. Nothing here runs in merge request or main pipelines.
+# on the GitLab release, then promotes the newest qualified daily to stable if its soak has
+# passed (otherwise a later tag's pipeline, or a manual retry, promotes it: see desktop-stable).
+# Nothing here runs in merge request or main pipelines.
 #
 # Project CI variables (Settings > CI/CD > Variables), all protected so only protected tags see them:
 #   DESKTOP_RELEASE_ENABLED=true        turns the jobs on (unset: tag pipelines publish nothing)
@@ -58,6 +59,14 @@ desktop-daily:linux-x64:
   script:
     - setpriv --reuid=ci --regid=ci --init-groups env HOME=/home/ci bash -c 'mise install --yes && eval "$(mise env -s bash)" && bash scripts/desktop-release.sh daily'
 
+# Promotion runs once per release tag, right after that tag's macOS daily. When no daily has
+# soaked yet it promotes nothing and still succeeds, and nothing tries again by itself: a daily
+# stays unpromoted until the next release tag's pipeline. Manual step after the soak (96 h): on the
+# newest release tag's pipeline, use Retry on this job (it promotes the newest qualified daily, not
+# only its own tag's, and still honours STABLE_PROMOTION_HELD), or run `release-local.sh desktop
+# stable` when CI cannot. A scheduled retry is not used: a schedule pipeline on main would also run
+# every template job (ci-templates base.yml lets schedules through and skip-main-push does not
+# exclude them).
 desktop-stable:
   extends: .desktop-release
   stage: test

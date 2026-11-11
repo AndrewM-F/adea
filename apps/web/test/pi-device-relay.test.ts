@@ -1009,6 +1009,61 @@ test('a command sent while a reconnected machine is still taking the keyring wai
   ).toEqual(['cmd_queued00', 'cmd_live0000'])
 })
 
+test('a command waiting on a replaced socket also waits for the new socket to take the keyring and catch up', async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  expect(
+    await hub.enqueue({
+      deviceId: runtimeNodeRefId,
+      principalId: 'user:alice',
+      frame: { type: 'envelope', id: 'q'.repeat(32), envelope: queuedEnvelope('cmd_queued00', at) },
+    })
+  ).toMatchObject({})
+  expect(await hub.publishKeyring(JSON.stringify({ workspaceId, revision: 2 }), 2)).toBeUndefined()
+  // Socket A connects and gets the keyring; it has not answered when the session sends a command.
+  const first = new FakeSocket()
+  hub.connect(first, runtimeNodeRefId, at + 3_600_000)
+  const firstCatchUp = hub.catchUp(first, runtimeNodeRefId)
+  while (first.sent.length === 0) await Bun.sleep(0)
+  const live = handleRelayObjectRequest(
+    hub,
+    new Request('https://pi-device-relay.invalid/envelope', {
+      method: 'POST',
+      headers: to(runtimeNodeRefId),
+      body: JSON.stringify({
+        type: 'envelope',
+        id: 'l'.repeat(32),
+        envelope: queuedEnvelope('cmd_live0000', at),
+      }),
+    }),
+    accept
+  )
+  await Bun.sleep(5)
+  // Socket B replaces A before A answers; B's catch-up is chained behind A's delivery.
+  const second = new FakeSocket()
+  hub.connect(second, runtimeNodeRefId, at + 3_600_000)
+  const secondCatchUp = hub.catchUp(second, runtimeNodeRefId)
+  first.close()
+  hub.closed(first)
+  expect(await firstCatchUp).toBe(0)
+  // A's delivery is over, but B has not taken the keyring: the live command still waits.
+  while (second.sent.length === 0) await Bun.sleep(0)
+  await Bun.sleep(5)
+  expect(second.sent.map((text) => JSON.parse(text).type)).toEqual(['keyring'])
+  await answerFrames(hub, second, 3, (sent) => (sent.type === 'keyring' ? 204 : 200))
+  expect(await secondCatchUp).toBe(1)
+  expect((await live).status).toBe(200)
+  expect(second.sent.map((text) => JSON.parse(text).type)).toEqual([
+    'keyring',
+    'envelope',
+    'envelope',
+  ])
+  expect(
+    second.sent.slice(1).map((text) => JSON.parse(JSON.parse(text).envelope).commandId as string)
+  ).toEqual(['cmd_queued00', 'cmd_live0000'])
+})
+
 test('a command id already queued for one machine is not queued again for another', async () => {
   const stored = new Map<string, unknown>()
   const at = Date.parse('2026-10-31T12:00:00.000Z')

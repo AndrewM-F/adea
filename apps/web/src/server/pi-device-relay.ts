@@ -152,10 +152,18 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
 
   /**
    * Resolves once the machine's queued commands have gone out, so a command sent now cannot pass
-   * one that was kept earlier.
+   * one that was kept earlier. It follows the current delivery, not the one running when it was
+   * called: when a newer socket replaces the machine's connection meanwhile, that socket's keyring
+   * hand-over and catch-up are chained behind the old delivery and must finish first too.
    */
   async drained(deviceId: string): Promise<void> {
-    await this.#drains.get(deviceId)?.catch(() => 0)
+    let current = this.#drains.get(deviceId)
+    while (current) {
+      await current.catch(() => 0)
+      const next = this.#drains.get(deviceId)
+      if (next === current) return
+      current = next
+    }
   }
 
   /**

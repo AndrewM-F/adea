@@ -90,6 +90,25 @@ function fakeCli(uncommitted: () => string[]): {
   return { cli, commits }
 }
 
+/** An ACP edit call from request to its reported outcome, as a harness streams it. */
+async function edit(
+  coordinator: ReturnType<typeof createSessionBranchCoordinator>,
+  sessionId: string,
+  toolCallId: string,
+  path: string,
+  status: 'completed' | 'failed' = 'completed'
+) {
+  await coordinator.observe(sessionId, {
+    sessionUpdate: 'tool_call',
+    toolCallId,
+    kind: 'edit',
+    status: 'pending',
+    locations: [{ path }],
+    rawInput: { file_path: path, old_string: 'a', new_string: 'b' },
+  })
+  await coordinator.observe(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status })
+}
+
 describe('session branch coordinator', () => {
   test('two parallel sessions commit their own files to their own branches', async () => {
     let dirty: string[] = []
@@ -102,12 +121,12 @@ describe('session branch coordinator', () => {
 
     await coordinator.turnStarted('a')
     await coordinator.turnStarted('b')
-    await coordinator.observe('a', {
-      sessionUpdate: 'tool_call_update',
-      rawInput: { file_path: '/repo/src/login.ts' },
-    })
+    await edit(coordinator, 'a', 'a-1', '/repo/src/login.ts')
     await coordinator.observe('b', {
       sessionUpdate: 'tool_call',
+      toolCallId: 'b-1',
+      kind: 'edit',
+      status: 'completed',
       locations: [{ path: '/repo/docs/x.md' }],
     })
     dirty = ['src/login.ts', 'docs/x.md', 'unclaimed.txt']
@@ -119,16 +138,129 @@ describe('session branch coordinator', () => {
       paths: ['src/login.ts'],
     })
     dirty = ['docs/x.md', 'unclaimed.txt']
-    // b is the only one left; it takes its claim and the file its turn created.
+    // b is the only one left, but its turn overlapped a's: the unclaimed file could be either's,
+    // so it takes only its claim and leaves the file uncommitted for the person.
     expect(await coordinator.observe('b', { sessionUpdate: 'prompt_response' })).toMatchObject({
       kind: 'committed',
       branch: 'adea/add-docs',
-      paths: ['docs/x.md', 'unclaimed.txt'],
+      paths: ['docs/x.md'],
     })
     expect(commits).toEqual([
       { branch: 'adea/fix-login', paths: ['src/login.ts'] },
-      { branch: 'adea/add-docs', paths: ['docs/x.md', 'unclaimed.txt'] },
+      { branch: 'adea/add-docs', paths: ['docs/x.md'] },
     ])
+  })
+
+  test('a session alone takes the files its turn created without a tool location', async () => {
+    let dirty: string[] = []
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Solo' })
+    await coordinator.turnStarted('a')
+    dirty = ['made-by-shell.txt']
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'committed',
+      paths: ['made-by-shell.txt'],
+    })
+    expect(commits).toEqual([{ branch: 'adea/solo', paths: ['made-by-shell.txt'] }])
+  })
+
+  test('a read-only turn on a file dirty before it commits nothing', async () => {
+    const dirty = ['preexisting.txt']
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Reader' })
+    await coordinator.turnStarted('a')
+    await coordinator.observe('a', {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'r-1',
+      kind: 'read',
+      status: 'pending',
+      locations: [{ path: '/repo/preexisting.txt' }],
+      rawInput: { file_path: '/repo/preexisting.txt' },
+    })
+    await coordinator.observe('a', {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'r-1',
+      status: 'completed',
+    })
+    // A harness without kinds: an input with no new content is a read too.
+    await coordinator.observe('a', {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'r-2',
+      status: 'completed',
+      rawInput: { path: '/repo/preexisting.txt' },
+    })
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    expect(commits).toEqual([])
+  })
+
+  test('a failed edit claims nothing; the same file edited successfully is committed', async () => {
+    const dirty = ['preexisting.txt']
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Editor' })
+    await coordinator.turnStarted('a')
+    await edit(coordinator, 'a', 'e-1', '/repo/preexisting.txt', 'failed')
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    await coordinator.turnStarted('a')
+    await edit(coordinator, 'a', 'e-2', '/repo/preexisting.txt')
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'committed',
+      paths: ['preexisting.txt'],
+    })
+    expect(commits).toEqual([{ branch: 'adea/editor', paths: ['preexisting.txt'] }])
+  })
+
+  test('overlapping turns leave hookless writes uncommitted, whichever finishes last', async () => {
+    let dirty: string[] = []
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'First' })
+    await coordinator.begin({ sessionId: 'b', repoRoot: '/repo', title: 'Second' })
+    await coordinator.turnStarted('a')
+    await coordinator.turnStarted('b')
+    // b's hookless harness writes a file, then b's turn ends first.
+    dirty = ['written-by-b.txt']
+    expect(await coordinator.observe('b', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    // No other turn is open now, but one was during a's: a must not take b's file.
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    expect(commits).toEqual([])
+    // a's next turn starts with b's file already dirty, so it is not a's either.
+    await coordinator.turnStarted('a')
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    expect(commits).toEqual([])
+  })
+
+  test('a failed baseline read commits only claimed files', async () => {
+    let dirty = ['preexisting.txt']
+    let failStatus = false
+    const { cli, commits } = fakeCli(() => {
+      if (failStatus) throw new Error('but status failed')
+      return dirty
+    })
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Blind' })
+    failStatus = true
+    await coordinator.turnStarted('a')
+    failStatus = false
+    await edit(coordinator, 'a', 'e-1', '/repo/src/claimed.ts')
+    dirty = ['preexisting.txt', 'src/claimed.ts', 'unclaimed.txt']
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'committed',
+      paths: ['src/claimed.ts'],
+    })
+    expect(commits).toEqual([{ branch: 'adea/blind', paths: ['src/claimed.ts'] }])
   })
 
   test('files dirty before the turn are not swept in', async () => {
@@ -182,14 +314,8 @@ describe.skipIf(real.state !== 'installed')('real GitButler', () => {
     await coordinator.turnStarted('two')
     writeFileSync(join(repo, 'one.txt'), 'one\n')
     writeFileSync(join(repo, 'two.txt'), 'two\n')
-    await coordinator.observe('one', {
-      sessionUpdate: 'tool_call_update',
-      rawInput: { file_path: join(repo, 'one.txt') },
-    })
-    await coordinator.observe('two', {
-      sessionUpdate: 'tool_call_update',
-      rawInput: { file_path: join(repo, 'two.txt') },
-    })
+    await edit(coordinator, 'one', 'one-1', join(repo, 'one.txt'))
+    await edit(coordinator, 'two', 'two-1', join(repo, 'two.txt'))
     const [first, second] = await Promise.all([
       coordinator.observe('one', { sessionUpdate: 'prompt_response' }),
       coordinator.observe('two', { sessionUpdate: 'prompt_response' }),
