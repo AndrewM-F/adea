@@ -37,7 +37,7 @@
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
     "@adea-ai/app-core": "workspace:*",
-    "@adea-ai/app-framework": "0.33.0",
+    "@adea-ai/app-framework": "0.36.0",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/auth": "workspace:*",
