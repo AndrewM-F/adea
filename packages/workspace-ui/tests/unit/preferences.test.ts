@@ -26,6 +26,7 @@ describe('workspace preferences boundary', () => {
       windowSurface: 'frosted',
       worktrees: 'auto',
       worktreeCopyEnv: true,
+      worktreeFolder: '',
       version: 1,
     })
   })
@@ -48,6 +49,7 @@ describe('workspace preferences boundary', () => {
       windowSurface: 'opaque',
       worktrees: 'off',
       worktreeCopyEnv: false,
+      worktreeFolder: '/Users/x/Worktrees',
       version: 1,
     })
     expect(await provider.load()).toEqual(saved)

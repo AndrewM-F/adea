@@ -68,6 +68,8 @@ type RegistrarInput = {
   gitButlerGuard?: (action: 'commit' | 'checkout' | 'merge', repoRoot?: string) => void
   /** Settings › Source control › "Copy into new worktrees" (`.env`, `.env.local`). */
   copyEnvFiles?: () => boolean
+  /** Settings › Source control › Worktree folder (empty: the default under the project folder). */
+  worktreeFolder?: () => string
   dataDir: string
   scope: { accountId: string; workspaceId: string; runtimeNodeId: string }
   runtimeNodeId: string
@@ -234,7 +236,13 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
   }
 
   function worktreeBaseDir(repoCanonicalRoot: string): string {
-    return ensureWorktreeBaseDir({ roots: input.roots, scope: input.scope, repoCanonicalRoot })
+    const preferredFolder = input.worktreeFolder?.()
+    return ensureWorktreeBaseDir({
+      roots: input.roots,
+      scope: input.scope,
+      repoCanonicalRoot,
+      ...(preferredFolder ? { preferredFolder } : {}),
+    })
   }
 
   function currentGeneration(worktreeId: string): number {

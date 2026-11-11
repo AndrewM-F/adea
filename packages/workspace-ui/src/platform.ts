@@ -148,6 +148,11 @@ export type WorkspacePreferences = Readonly<{
   worktrees: 'auto' | 'on' | 'off'
   /** Copy `.env`, `.env.local` and what `.worktreeinclude` lists into each new worktree. */
   worktreeCopyEnv: boolean
+  /**
+   * Settings › Source control › Worktree folder: new worktrees go in `<folder>/<repo>/<name>`.
+   * Empty means the default, `<project folder>/adea-worktrees/<repo>/<name>`.
+   */
+  worktreeFolder: string
   version: 1
 }>
 
@@ -187,6 +192,7 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   windowSurface: 'theme',
   worktrees: 'auto',
   worktreeCopyEnv: true,
+  worktreeFolder: '',
   version: 1,
 })
 
@@ -470,6 +476,8 @@ export type WorkspacePlatformServices = Readonly<{
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
   connections?: WorkspaceConnectionsService
   devRuntime?: DevRuntimeService
+  /** Desktop-only native folder picker (one absolute path, or null when cancelled). */
+  pickFolder?: () => Promise<string | null>
   /**
    * Desktop-only encrypted sync of this device's synced folder; omitted on the
    * web, which has no local folder and shows a note instead.

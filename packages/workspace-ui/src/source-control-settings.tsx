@@ -38,7 +38,7 @@ export const GITBUTLER_INSTALL_POLL_MS = 700
 /** The calls this panel makes; `createGitButlerClient(devRuntime)` provides them. */
 export type SourceControlGitButler = Pick<
   GitButlerClient,
-  'status' | 'install' | 'cancelInstall' | 'openApp'
+  'status' | 'install' | 'cancelInstall' | 'openApp' | 'authorizeWorktreeFolder'
 >
 
 export type SourceControlSettingsProps = {
@@ -49,7 +49,14 @@ export type SourceControlSettingsProps = {
   /** Saves the explicit Worktrees choice; the panel re-reads GitButler status once it settles. */
   onWorktreesChange: (value: 'on' | 'off') => Promise<unknown> | void
   onWorktreeCopyEnvChange: (value: boolean) => Promise<unknown> | void
+  /** Where new worktrees go; empty is the default under each project's folder. */
+  worktreeFolder: string
+  onWorktreeFolderChange: (value: string) => Promise<unknown> | void
+  /** The desktop's native folder picker; without it "Change…" is hidden. */
+  pickFolder?: () => Promise<string | null>
 }
+
+export const DEFAULT_WORKTREE_FOLDER = '<project folder>/adea-worktrees/<repo>/<name>'
 
 const errorMessage = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback
@@ -148,6 +155,28 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
       if (!disposed) setSavingWorktrees(false)
     }
     await refresh()
+  }
+
+  const folderLabel = () =>
+    props.worktreeFolder ? `${props.worktreeFolder}/<repo>/<name>` : DEFAULT_WORKTREE_FOLDER
+  const [changingFolder, setChangingFolder] = createSignal(false)
+  const [folderError, setFolderError] = createSignal<string | null>(null)
+  /** Native picker → the runtime authorizes the folder → the canonical path is saved. */
+  const changeFolder = async () => {
+    const gitbutler = props.gitbutler
+    if (!props.pickFolder || !gitbutler || changingFolder()) return
+    setChangingFolder(true)
+    setFolderError(null)
+    try {
+      const picked = await props.pickFolder()
+      if (!picked) return
+      const canonical = await gitbutler.authorizeWorktreeFolder(picked)
+      await props.onWorktreeFolderChange(canonical)
+    } catch (error) {
+      if (!disposed) setFolderError(errorMessage(error, 'That folder could not be used.'))
+    } finally {
+      if (!disposed) setChangingFolder(false)
+    }
   }
 
   const installed = () => {
@@ -351,16 +380,44 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
             >
               <KbdChord keys="⌘⇧N" />
             </SettingsRow>
-            {/* Read-only: the runtime always places worktrees here. A "Change…" button waits on
-                runtime support for relocating the worktree folder. */}
             <SettingsRow label="Worktree folder">
-              <span
-                class="block max-w-full truncate font-mono text-xs text-muted-foreground"
-                data-slot="worktree-folder"
-              >
-                {'<project folder>/adea-worktrees/<repo>/<name>'}
-              </span>
+              <div class="flex min-w-0 items-center gap-2">
+                <span
+                  class="block min-w-0 max-w-full truncate font-mono text-xs text-muted-foreground"
+                  data-slot="worktree-folder"
+                  title={folderLabel()}
+                >
+                  {folderLabel()}
+                </span>
+                <Show when={props.pickFolder && props.gitbutler}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={changingFolder()}
+                    onClick={() => void changeFolder()}
+                  >
+                    Change…
+                  </Button>
+                </Show>
+                <Show when={props.worktreeFolder}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={changingFolder()}
+                    onClick={() => void props.onWorktreeFolderChange('')}
+                  >
+                    Reset
+                  </Button>
+                </Show>
+              </div>
             </SettingsRow>
+            <Show when={folderError()}>
+              {(message) => (
+                <p class="px-4 py-2 text-xs text-destructive" role="alert">
+                  {message()}
+                </p>
+              )}
+            </Show>
             <SettingsRow
               label="Copy into new worktrees"
               description=".env, .env.local and .worktreeinclude"
@@ -393,6 +450,9 @@ export function SourceControlPanel(
       worktreeCopyEnv={props.worktreeCopyEnv}
       onWorktreesChange={props.onWorktreesChange}
       onWorktreeCopyEnvChange={props.onWorktreeCopyEnvChange}
+      worktreeFolder={props.worktreeFolder}
+      onWorktreeFolderChange={props.onWorktreeFolderChange}
+      {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
     />
   )
 }

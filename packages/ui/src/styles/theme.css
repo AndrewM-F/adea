@@ -81,3 +81,11 @@
     cursor: pointer;
   }
 }
+
+/* GitButler's accent, used only where Adea credits GitButler (the consent card's title and glow).
+   It follows the theme's teal info role for now: palette literals live in the published
+   @adea-ai/themes package, which is where GitButler's own #8fe3e0 (dark) and #137a78 (light)
+   will be added. */
+:root {
+  --gitbutler-accent: var(--info);
+}

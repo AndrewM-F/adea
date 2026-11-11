@@ -37,7 +37,10 @@ export function withGitButlerSessions(
       return result
     },
     async close(closeInput) {
+      const bound = connections.get(closeInput.connectionId)
       connections.delete(closeInput.connectionId)
+      // A closed session must not keep claiming files or look mid-turn to the sessions still running.
+      if (bound) input.host.sessions.end(bound.sessionId)
       return driver.close(closeInput)
     },
     ...(driver.deliverPrompt

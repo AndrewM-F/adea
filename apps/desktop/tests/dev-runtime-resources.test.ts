@@ -903,6 +903,42 @@ describe('usage adapters and cache', () => {
     expect(polls).toBeGreaterThanOrEqual(2)
   })
 
+  test('forgetting a provider drops its rows and the result of a poll still running', async () => {
+    let finish: (rows: number) => void = () => {}
+    const service = createUsageService({
+      adapters: [
+        {
+          provider: 'ccusage',
+          source: 'local_transcript_estimate',
+          fetchUsage: () =>
+            new Promise((resolve) => {
+              finish = (rows) =>
+                resolve({
+                  ok: true,
+                  observations: Array.from({ length: rows }, () => ({
+                    ownerId: 'usage:ccusage',
+                    provider: 'ccusage:claude',
+                    quantity: '10',
+                    unit: 'tokens',
+                    confidence: 'estimated' as const,
+                  })),
+                })
+            }),
+        },
+      ],
+      randomId: () => randomUUID(),
+    })
+    const first = service.refreshStale()
+    finish(1)
+    await first
+    expect(service.list('ccusage')).toHaveLength(1)
+    const second = service.manualRefresh('ccusage')
+    service.forget('ccusage')
+    finish(2)
+    await second
+    expect(service.list('ccusage')).toEqual([])
+  })
+
   test('fetch policy refuses non-HTTPS, unlisted hosts, and private DNS results', async () => {
     expect(
       admitUsageEndpoint('http://api.example.com/usage', { allowedHosts: ['api.example.com'] })

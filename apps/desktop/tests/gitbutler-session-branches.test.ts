@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -275,6 +275,83 @@ describe('session branch coordinator', () => {
     })
     expect(commits).toEqual([])
   })
+
+  test('a closed session stops blocking its peers and keeps its branch when resumed', async () => {
+    let dirty: string[] = []
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Fix login' })
+    await coordinator.begin({ sessionId: 'b', repoRoot: '/repo', title: 'Add docs' })
+    await coordinator.turnStarted('a')
+    await coordinator.observe('a', {
+      sessionUpdate: 'tool_call',
+      rawInput: { file_path: '/repo/shared.ts' },
+    })
+    // a closes mid-turn, leaving its claim and an open turn behind.
+    coordinator.end('a')
+    await coordinator.turnStarted('b')
+    await coordinator.observe('b', {
+      sessionUpdate: 'tool_call',
+      rawInput: { file_path: '/repo/shared.ts' },
+    })
+    dirty = ['shared.ts', 'new.txt']
+    expect(await coordinator.observe('b', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'committed',
+      branch: 'adea/add-docs',
+      paths: ['shared.ts', 'new.txt'],
+    })
+    expect(
+      await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Something else' })
+    ).toMatchObject({ branch: 'adea/fix-login' })
+    expect(commits).toEqual([{ branch: 'adea/add-docs', paths: ['shared.ts', 'new.txt'] }])
+  })
+
+  test('closing a session while its turn is finishing never sweeps in pre-existing edits', async () => {
+    let dirty = ['existing.txt']
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Fix login' })
+    await coordinator.turnStarted('a')
+    await coordinator.observe('a', { sessionUpdate: 'tool_call', rawInput: { path: 'mine.ts' } })
+    dirty = ['existing.txt', 'mine.ts']
+    // The turn ends; its `but status` read is still pending when the session closes.
+    const finishing = coordinator.observe('a', { sessionUpdate: 'prompt_response' })
+    coordinator.end('a')
+    expect(await finishing).toMatchObject({ kind: 'committed', paths: ['mine.ts'] })
+    expect(commits).toEqual([{ branch: 'adea/fix-login', paths: ['mine.ts'] }])
+  })
+
+  test('claims on files that are no longer changed are dropped at turn end', async () => {
+    let dirty: string[] = []
+    const { cli, commits } = fakeCli(() => dirty)
+    const coordinator = createSessionBranchCoordinator({ cli: () => cli })
+    await coordinator.begin({ sessionId: 'a', repoRoot: '/repo', title: 'Fix login' })
+    await coordinator.begin({ sessionId: 'b', repoRoot: '/repo', title: 'Add docs' })
+    await coordinator.turnStarted('a')
+    await coordinator.observe('a', { sessionUpdate: 'tool_call', rawInput: { path: 'x.ts' } })
+    // a's edit was reverted before its turn ended.
+    expect(await coordinator.observe('a', { sessionUpdate: 'prompt_response' })).toEqual({
+      kind: 'nothing',
+    })
+    await coordinator.turnStarted('b')
+    await coordinator.observe('b', { sessionUpdate: 'tool_call', rawInput: { path: 'x.ts' } })
+    dirty = ['x.ts']
+    expect(await coordinator.observe('b', { sessionUpdate: 'prompt_response' })).toMatchObject({
+      kind: 'committed',
+      paths: ['x.ts'],
+    })
+    expect(commits).toEqual([{ branch: 'adea/add-docs', paths: ['x.ts'] }])
+  })
+})
+
+describe('repoRelative', () => {
+  test('keeps names that only start with two dots and normalizes relative paths', () => {
+    expect(repoRelative('/repo', '/repo/..config/x')).toBe('..config/x')
+    expect(repoRelative('/repo', './src/../src/a.ts')).toBe('src/a.ts')
+    expect(repoRelative('/repo', '/elsewhere/a.ts')).toBeUndefined()
+    expect(repoRelative('/repo', '../a.ts')).toBeUndefined()
+    expect(repoRelative('/repo', '/repo')).toBeUndefined()
+  })
 })
 
 // The acceptance check: with the real GitButler CLI, two sessions in ONE checkout land commits on
@@ -300,13 +377,18 @@ describe.skipIf(real.state !== 'installed')('real GitButler', () => {
     git(repo, 'commit', '-qm', 'init')
     git(repo, 'remote', 'add', 'origin', remote)
     git(repo, 'push', '-q', '-u', 'origin', 'main')
+    // `but` keeps its project list under $HOME/Library/Application Support; a scratch HOME keeps
+    // this test's repositories out of the user's own GitButler app.
+    const home = join(root, 'home')
+    mkdirSync(home)
     const setup = spawnSync(real.path, ['config', 'target', 'origin/main'], {
       cwd: repo,
       encoding: 'utf8',
+      env: { ...process.env, HOME: home },
     })
     expect(setup.status).toBe(0)
 
-    const cli = createButCli({ binary: real.path })
+    const cli = createButCli({ binary: real.path, env: { HOME: home } })
     const coordinator = createSessionBranchCoordinator({ cli: () => cli })
     await coordinator.begin({ sessionId: 'one', repoRoot: repo, title: 'Session one' })
     await coordinator.begin({ sessionId: 'two', repoRoot: repo, title: 'Session two' })

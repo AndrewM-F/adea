@@ -7950,11 +7950,18 @@ from the agents' own transcripts, never billing truth, and the report says so (`
   recorded at install and checked before every run; a changed binary is refused
   (`digest_mismatch`). When an app update ships a different lockfile, the next run reinstalls.
 - **Runs.** Argv only, never a shell: one `daily --json --by-agent --sections
-  daily,weekly,monthly,session --timezone <zone> [--offline] [--since] [--until]` run loads every
-  unified section at once; `blocks --json` serves Claude's 5-hour windows. `--offline` is passed
-  unless the user opted into online price refresh. A run is bounded (180 s, 32 MiB of stdout);
-  results are cached per range for 5 minutes, concurrent requests share one run, and Refresh
-  rescans. A full scan of a busy machine takes tens of seconds, so the app shows a scanning state.
+  daily,weekly,monthly,session --timezone <zone> [--offline]` run loads every unified section at
+  once; `blocks --json` serves Claude's 5-hour windows. `--offline` is passed unless the user opted
+  into online price refresh. A run is bounded (180 s, 32 MiB of stdout). A range costs ccusage
+  about as much as all history (about a minute on a busy machine), so there is one scan per zone
+  and price mode, never per range (#252): the host slices it. Days, blocks and sessions (by last
+  activity) are filtered to `[since, until]` in the report's zone; weeks (starting Monday) and
+  months are rebuilt from the kept days, per agent and per model, so a range starting mid-week
+  counts only its own days. Results are cached for 5 minutes from when the scan finished (the
+  report's `generatedAt`), expired entries are evicted, a running scan is joined (Refresh too),
+  and a finished one is rescanned on Refresh. Turning Usage off aborts any scan still running:
+  the child is killed and its partial output dropped. `dev.resources.usage` waits at most 2 s for
+  stale sources and then serves the cache.
 - **Parsing.** Strict against the pinned version's unified shape; a drifted field or the legacy
   `{type,data}` shape is `invalid_state`, never a partial report. Rows are capped at 400 (oldest
   dropped, counted in `omittedRows`). Token counts and micro-dollar costs travel as decimal strings.
@@ -10206,12 +10213,14 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
   official `but-installer` with no TTY, `GITBUTLER_NONINTERACTIVE=1` and
   `GITBUTLER_VERSION=<tested>` under a 5-minute timeout. Progress is polled through `status`;
   `cancelInstall` aborts it. Adea never installs through Homebrew, never runs a global
-  `but agent setup`, and never edits dotfiles. macOS only: elsewhere Install is refused and the user
-  installs from gitbutler.com. Consent (`pending`/`skipped`/`accepted`) persists in
+  `but agent setup`, and never edits dotfiles. On Linux (aarch64, x86_64) there is no `codesign`,
+  so the installer runs only when GitButler's installer info publishes a `sha256` that matches the
+  download; GitButler publishes none today, so Install is refused with a pointer to the manual
+  install, and Adea then finds `but` in `~/.local/bin`. Windows is not supported. Consent (`pending`/`skipped`/`accepted`) persists in
   `<data>/gitbutler/state.json`.
 - **The Worktrees switch.** The `worktrees` desktop preference (`auto`/`on`/`off`, Settings ›
-  Source control) is read from `desktop-state/preferences.json`. `auto` is OFF when GitButler is
-  installed and ON otherwise. Windows always reports worktrees ON (`worktreesLocked`) and GitButler
+  Source control) is read from `desktop-state/preferences.json`. `auto` is OFF when a supported GitButler
+  is installed and ON otherwise. Windows always reports worktrees ON (`worktreesLocked`) and GitButler
   `unavailable`. `worktreeCopyEnv` (default on) copies `.env` and `.env.local` into new worktrees in
   addition to `.worktreeinclude`, approving those two secret-like files by the setting itself.
 - **GitButler mode** (worktrees OFF, a supported GitButler installed). Sessions run in the main

@@ -134,16 +134,13 @@ describe('the Usage host', () => {
     expect(report.basis).toBe('local_transcript_estimate')
     expect(report.offlinePrices).toBe(true)
     expect(report.engine).toEqual({ name: 'ccusage', version: '20.0.48' })
+    // One scan per zone: the range is sliced on the host, never passed to ccusage (#252).
     expect(usage.calls[0]).toEqual([
       'daily',
       '--json',
       '--timezone',
       'Europe/London',
       '--offline',
-      '--since',
-      '2026-10-28',
-      '--until',
-      '2026-11-10',
       '--by-agent',
       '--sections',
       'daily,weekly,monthly,session',

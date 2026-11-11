@@ -553,6 +553,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           worktreeCopyEnv={preferences().worktreeCopyEnv}
           onWorktreesChange={(worktrees) => save({ ...preferences(), worktrees })}
           onWorktreeCopyEnvChange={(worktreeCopyEnv) => save({ ...preferences(), worktreeCopyEnv })}
+          worktreeFolder={preferences().worktreeFolder}
+          onWorktreeFolderChange={(worktreeFolder) => save({ ...preferences(), worktreeFolder })}
+          {...(props.services?.pickFolder ? { pickFolder: props.services.pickFolder } : {})}
         />
       </Show>
       <Show when={props.section === 'input-notifications'}>

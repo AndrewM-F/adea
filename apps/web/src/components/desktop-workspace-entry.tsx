@@ -23,7 +23,7 @@ import type {
 } from '@adea-ai/workspace-ui/platform'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { invoke, listen, openExternalUrl } from '../lib/desktop-bridge'
+import { invoke, listen, openExternalUrl, pickDesktopFolder } from '../lib/desktop-bridge'
 import {
   createDesktopAccountDeletion,
   DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE,
@@ -807,6 +807,7 @@ function DesktopWorkspace(props: {
     client: props.client,
     connections,
     devRuntime,
+    pickFolder: pickDesktopFolder,
     deviceSync: desktopDeviceSyncService,
     nativeSessionInventoryDiagnostics: nativeSessionInventoryDiagnostics(),
     memory: desktopMemoryService,

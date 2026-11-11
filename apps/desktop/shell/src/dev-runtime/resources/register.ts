@@ -244,6 +244,21 @@ function processStateFromComponent(state: ComponentState): ProcessRecord['state'
   return 'unknown'
 }
 
+/** How long `dev.resources.usage` waits for stale sources before serving the cache. */
+const USAGE_LISTING_WAIT_MS = 2_000
+
+/** Waits for `job` up to `ms`; never rejects (a failed refresh is recorded by the source). */
+async function settledWithin(job: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    job.catch(() => undefined),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms)
+    }),
+  ])
+  clearTimeout(timer)
+}
+
 export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): {
   commands: readonly DevOperation[]
   registeredCommands: number
@@ -516,7 +531,9 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
 
     'dev.resources.usage': async (command) => {
       const body = devOperationDecoders['dev.resources.usage'].request(command.body)
-      if (input.usage) await input.usage.refreshStale()
+      // A slow source (a ccusage scan takes about a minute) must not hold the listing: wait briefly,
+      // then serve what is cached; the refresh keeps running and the next listing shows it.
+      if (input.usage) await settledWithin(input.usage.refreshStale(), USAGE_LISTING_WAIT_MS)
       const records: readonly UsageRecord[] =
         input.usage?.list(body.provider as string | undefined) ?? []
       const { slice, nextCursor } = paginate(

@@ -1,6 +1,5 @@
 /* The GitButler consent card. Layout and the teal accent only; type, colour roles and controls
-   come from the ui library. The accent is the theme's info role (teal), so it follows light and
-   dark themes. */
+   come from the ui library. The accent is --gitbutler-accent from the app theme. */
 .dev-gitbutler-consent {
   display: flex;
   flex-direction: column;
@@ -20,7 +19,7 @@
   position: absolute;
   inset: -8px;
   border-radius: 9999px;
-  background: radial-gradient(circle, var(--info) 0%, transparent 70%);
+  background: radial-gradient(circle, var(--gitbutler-accent) 0%, transparent 70%);
   content: '';
   opacity: 0.28;
 }
@@ -38,7 +37,7 @@
   color: var(--foreground);
 }
 .dev-gitbutler-consent__accent {
-  color: var(--info);
+  color: var(--gitbutler-accent);
 }
 .dev-gitbutler-consent__subtitle {
   margin: 0;

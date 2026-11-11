@@ -17,6 +17,7 @@ import {
   devOperationMetadataFor_dev_gitbutler_openApp,
   devOperationMetadataFor_dev_gitbutler_setPreferences,
   devOperationMetadataFor_dev_gitbutler_status,
+  devOperationMetadataFor_dev_project_authorizeRoot,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 
 import {
@@ -79,6 +80,32 @@ export function createGitButlerClient(
     cancelInstall: () => execute('cancelInstall'),
     skip: () => execute('setPreferences', { consent: 'skipped' }),
     openApp: () => execute('openApp'),
+    /**
+     * Authorizes a folder the user picked as the worktree folder (Settings › Source control), so
+     * the runtime may create worktrees under it. Resolves the folder's canonical path.
+     */
+    async authorizeWorktreeFolder(absolutePath: string): Promise<string> {
+      const active = scope()
+      if (!active) throw new GitButlerClientError('unauthenticated', 'Adea is not connected yet.')
+      const reply = await runtime.execute(
+        buildDevCommandFromMetadata(devOperationMetadataFor_dev_project_authorizeRoot, {
+          scope: active,
+          body: { absolutePath, label: 'Worktrees' },
+          idempotencyKey: crypto.randomUUID(),
+        })
+      )
+      if (!reply.ok) {
+        const error = reply.error as { code?: DevErrorCode; message?: string } | undefined
+        throw new GitButlerClientError(
+          error?.code ?? 'unavailable',
+          error?.message ?? 'That folder could not be used.'
+        )
+      }
+      const root = (reply.value as { canonicalRoot?: unknown }).canonicalRoot
+      if (typeof root !== 'string' || root.length === 0)
+        throw new GitButlerClientError('unavailable', 'That folder could not be used.')
+      return root
+    },
   }
 }
 
