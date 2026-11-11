@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.10](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.9...v0.118.10) (2026-11-11)
+
+
+### Documentation
+
+* **perf:** record the Virtual view scene after agent-sim !17 ([47e2201](https://gitlab.com/adea-ai/ade/adea/commit/47e220187063f5f3d05746127fde07e367b27286))
+
 ## [0.118.9](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.8...v0.118.9) (2026-11-11)
 
 
