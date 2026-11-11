@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.120.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.119.0...v0.120.0) (2026-11-11)
+
+
+### Features
+
+* **gitbutler:** polish after !53, session-branch fixes, Usage opt-out and worktree folder fixes ([306ae02](https://gitlab.com/adea-ai/ade/adea/commit/306ae02835c191e6c16d99a83d27ca70c30630a6))
+
 ## [0.119.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.13...v0.119.0) (2026-11-11)
 
 
