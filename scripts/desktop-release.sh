@@ -140,7 +140,10 @@ if [ "$channel" = stable ]; then
   tag=$(printf '%s' "$result" | bun -e 'const r=JSON.parse(require("node:fs").readFileSync(0,"utf8"));console.log(r.status==="stable"?r.tag:"")')
   [ -n "$tag" ] || { say "nothing to promote"; exit 0; }
   released=$(bun -e 'const l=require(process.argv[1]);console.log(l.releases.find(r=>r.tag===process.argv[2]).sourceSha)' "$out/$repo/index.json" "$tag")
-  add_installers "$released"
+  # A release cut before the move to GitLab names a source commit this history lacks, or one from
+  # before the installers existed; the feed then keeps the installers the newest daily uploaded.
+  if release_has_installers "$released"; then add_installers "$released"
+  else say "installers: $released does not carry them; keeping the feed's current installers"; fi
   upload
   [ -n "$dry" ] || bun "$cli/release-finalize-cli.js" --local release-config.json "$tag"
   exit 0
