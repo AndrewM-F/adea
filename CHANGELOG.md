@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.9](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.8...v0.118.9) (2026-11-11)
+
+
+### CI
+
+* qualify the linux-x64 desktop installer in the release tag pipeline ([5d6e50e](https://gitlab.com/adea-ai/ade/adea/commit/5d6e50e654885c62169ca8807905cd2e8a3eee66))
+
 ## [0.118.8](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.7...v0.118.8) (2026-11-10)
 
 
