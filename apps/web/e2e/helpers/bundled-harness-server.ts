@@ -175,11 +175,28 @@ export async function buildHarnesses(
   const manifest = JSON.parse(
     readFileSync(join(outDir, '.vite', 'manifest.json'), 'utf8')
   ) as Manifest
+  // With several entries in one build, modules they share move to shared chunks, and a shared
+  // chunk's stylesheet is listed on that chunk, not on the entry. An entry's stylesheets are its
+  // own plus those of every chunk it imports, imported chunks first, as the page would apply them.
+  const stylesheets = (chunkKey: string, seen = new Set<string>()): string[] => {
+    if (seen.has(chunkKey)) return []
+    seen.add(chunkKey)
+    const chunk = manifest[chunkKey]!
+    return [
+      ...(chunk.imports ?? []).flatMap((imported) => stylesheets(imported, seen)),
+      ...(chunk.css ?? []),
+    ]
+  }
   const modules = new Map<string, BuiltHarnessModule>()
   for (const { key, name } of entries) {
-    const chunk = Object.values(manifest).find((item) => item.isEntry && item.name === name)
-    if (!chunk) throw new Error(`The harness build has no entry for ${key}`)
-    modules.set(key, { file: chunk.file, css: chunk.css ?? [] })
+    const chunkKey = Object.keys(manifest).find(
+      (item) => manifest[item]!.isEntry && manifest[item]!.name === name
+    )
+    if (!chunkKey) throw new Error(`The harness build has no entry for ${key}`)
+    modules.set(key, {
+      file: manifest[chunkKey]!.file,
+      css: [...new Set(stylesheets(chunkKey))],
+    })
   }
   return {
     modules,
