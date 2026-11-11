@@ -1,11 +1,12 @@
 import { AccentPicker } from '@adea-ai/ui/components/composites/accent-picker'
-import { IconPicker } from '@adea-ai/ui/components/composites/icon-picker'
+import { IconPickerDropdown } from '@adea-ai/ui/components/composites/icon-picker'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createUniqueId, For, Show } from 'solid-js'
 import type { NavMenuItem, NavMenuItemId } from './adapters'
+import { ProjectGlyph } from './nav-icons'
 
 /** The key a project without a chosen icon wears: the folder every project starts with. */
 export const DEFAULT_PROJECT_ICON_KEY = 'folder'
@@ -14,8 +15,10 @@ export const DEFAULT_PROJECT_ICON_KEY = 'folder'
  * ProjectIdentityFields.
  *
  * The fields every project settings surface shares: the name, the icon from
- * the shell's curated set, and an optional icon colour. A `null` colour keeps
- * the project on the accent of its workspace (and so the app), which is a real
+ * the shell's curated set (the same dropdown workspace settings use), and an
+ * optional icon colour from the shared accent picker's presets (custom
+ * colours wait on the projects accent check). A `null` colour keeps the
+ * project on the accent of its workspace (and so the app), which is a real
  * choice rather than a missing one. Presentational only: the host owns the
  * values and saves them with the rest of its form.
  */
@@ -49,13 +52,18 @@ export function ProjectIdentityFields(props: {
         <Text as="span" variant="label">
           Icon
         </Text>
-        <IconPicker
-          label="Project icon"
-          value={props.iconKey}
-          defaultKey={DEFAULT_PROJECT_ICON_KEY}
-          disabled={props.disabled}
-          onValueChange={props.onIconKeyChange}
-        />
+        <div>
+          <IconPickerDropdown
+            label="Project icon"
+            value={props.iconKey}
+            defaultKey={DEFAULT_PROJECT_ICON_KEY}
+            disabled={props.disabled}
+            trigger={
+              <ProjectGlyph iconKey={props.iconKey} accent={props.accent} class="[&_svg]:size-4" />
+            }
+            onValueChange={props.onIconKeyChange}
+          />
+        </div>
       </div>
       <div class="flex flex-col gap-2">
         <Text as="span" variant="label">
@@ -65,6 +73,7 @@ export function ProjectIdentityFields(props: {
           label="Project icon colour"
           value={props.accent}
           inheritLabel="Inherit the workspace accent"
+          custom={false}
           disabled={props.disabled}
           onValueChange={props.onAccentChange}
         />

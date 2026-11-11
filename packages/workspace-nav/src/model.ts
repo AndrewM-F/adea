@@ -2,7 +2,6 @@ import {
   sidebarGroupModes,
   type SidebarGroupMode,
   type WorkspaceAccent,
-  type WorkspaceAccentId,
   type WorkspaceLogo,
 } from '@adea-ai/types'
 
@@ -67,8 +66,8 @@ export type NavProject = Readonly<{
   id: string
   name: string
   iconKey?: string
-  /** A theme accent painting the project's icon; null or absent inherits the workspace accent. */
-  accent?: WorkspaceAccentId | null
+  /** A theme accent or custom `#rrggbb` painting the project's icon; null or absent inherits the workspace accent. */
+  accent?: WorkspaceAccent | null
   source: ProjectSource
   sortOrder: number
   leaves: readonly NavLeaf[]

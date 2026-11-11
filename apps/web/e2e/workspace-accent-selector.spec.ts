@@ -55,24 +55,24 @@ for (const width of [360, 1280]) {
   })
 }
 
-test('Custom opens the color selector without changing the draft; chosen color saves and Cancel restores it', async ({
+test('Custom opens a picker under the button without changing the draft; applied color saves and Cancel restores it', async ({
   page,
 }) => {
   const popup = await openFixture(page)
   const saved = await page.evaluate(() => localStorage.getItem('appearance'))
-  await page.evaluate(() => {
-    const nativeShowPicker = HTMLInputElement.prototype.showPicker
-    HTMLInputElement.prototype.showPicker = function () {
-      nativeShowPicker.call(this)
-      this.dataset.pickerOpened = 'true'
-    }
-  })
-  await popup.getByRole('button', { name: 'Custom', exact: true }).click()
-  const picker = popup.locator('input[type="color"]')
-  await expect(picker).toHaveAttribute('data-picker-opened', 'true')
+  const custom = popup.getByRole('button', { name: 'Custom', exact: true })
+  await custom.click()
+  const picker = page.getByRole('dialog', { name: 'Custom colour', exact: true })
+  await expect(picker).toBeVisible()
+  const button = (await custom.boundingBox())!
+  const panel = (await picker.boundingBox())!
+  expect(panel.y).toBeGreaterThanOrEqual(button.y + button.height)
+  expect(panel.y).toBeLessThan(button.y + button.height + 16)
+  expect(Math.abs(panel.x + panel.width - (button.x + button.width))).toBeLessThan(16)
   expect(await page.evaluate(() => localStorage.getItem('appearance'))).toBe(saved)
   await expect(popup.getByRole('textbox', { name: 'Custom accent', exact: true })).toHaveCount(0)
-  await picker.fill('#2563eb')
+  await picker.getByRole('textbox', { name: 'Hex colour', exact: true }).fill('#2563eb')
+  await picker.getByRole('button', { name: 'Apply', exact: true }).click()
   const hex = popup.getByRole('textbox', { name: 'Custom accent', exact: true })
   await expect(hex).toBeVisible()
   await hex.fill('invalid')

@@ -3,7 +3,6 @@ import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-iden
 import { AccentPicker } from '@adea-ai/ui/components/composites/accent-picker'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { IconPickerDropdown, isShellIconKey } from '@adea-ai/ui/components/composites/icon-picker'
-import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
@@ -25,26 +24,6 @@ export function WorkspaceIdentitySettings(props: {
   const [name, setName] = createSignal(props.workspace.name)
   const [state, setState] = createSignal<SaveState>('idle')
   createEffect(() => setName(props.workspace.name))
-
-  // A custom accent is stored as lowercase `#rrggbb` beside the six presets. The
-  // preset swatches check nothing while one is set; the Custom button shows it and
-  // opens the native colour selector to take a new one.
-  let colorPicker: HTMLInputElement | undefined
-  const openColorPicker = () => {
-    if (!colorPicker) return
-    if (typeof colorPicker.showPicker === 'function') colorPicker.showPicker()
-    else colorPicker.click()
-  }
-  const customAccent = () => {
-    const accent = props.workspace.accent
-    return accent?.startsWith('#') ? accent : undefined
-  }
-  const commitCustom = (raw: string) => {
-    const value = raw.trim().toLowerCase()
-    // The native color field only yields `#rrggbb`; anything else is ignored rather than saved.
-    if (!value.startsWith('#') || !isWorkspaceAccent(value)) return
-    if (value !== customAccent()) void save({ accent: value })
-  }
 
   const defaultIcon = () => (props.workspace.isPersonal ? ('home' as const) : ('box' as const))
   // The picker shows the stored icon key; an unrecognised key (or an emoji set
@@ -146,42 +125,19 @@ export function WorkspaceIdentitySettings(props: {
         />
       </SettingsRow>
       <SettingsRow label="Accent" help="Colours the app while this workspace is active.">
-        <div class="flex flex-col gap-3">
-          <AccentPicker
-            label="Workspace accent"
-            inheritLabel="Inherit (default)"
-            value={props.workspace.accent ?? null}
-            disabled={!editable()}
-            onValueChange={(value) =>
-              void save({ accent: value && isWorkspaceAccent(value) ? value : null })
-            }
-          />
-          <div class="flex items-center gap-2" data-slot="workspace-custom-accent">
-            <Button
-              type="button"
-              variant={customAccent() ? 'secondary' : 'outline'}
-              size="sm"
-              disabled={!editable()}
-              aria-pressed={customAccent() !== undefined}
-              onClick={openColorPicker}
-            >
-              Custom
-            </Button>
-            <Input
-              ref={(element) => {
-                colorPicker = element
-              }}
-              type="color"
-              // `w-px` beats the Input's own `w-full` so the hidden field never sizes the panel.
-              class="sr-only w-px"
-              tabIndex={-1}
-              aria-label="Custom accent color"
-              value={customAccent() ?? `#${EXAMPLE_ACCENT_DIGITS}`}
-              disabled={!editable()}
-              onChange={(event) => commitCustom(event.currentTarget.value)}
-            />
-          </div>
-        </div>
+        {/* The shared accent picker: presets, a custom colour from the picker
+            anchored under Custom (stored as lowercase `#rrggbb`), or inherit
+            the app accent. */}
+        <AccentPicker
+          label="Workspace accent"
+          inheritLabel="Inherit the app accent"
+          value={props.workspace.accent ?? null}
+          customSeed={`#${EXAMPLE_ACCENT_DIGITS}`}
+          disabled={!editable()}
+          onValueChange={(value) =>
+            void save({ accent: value && isWorkspaceAccent(value) ? value : null })
+          }
+        />
       </SettingsRow>
       <SettingsRow label="Virtual world" help="The world the Virtual view opens in.">
         <ToggleGroup

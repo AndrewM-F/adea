@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import type { Project } from '../../../../../packages/types/src/dev-runtime'
-import { workspaceAccentIds, type ProjectSummary } from '../../../../../packages/types/src/index'
+import { isWorkspaceAccent, type ProjectSummary } from '../../../../../packages/types/src/index'
 import type { DesktopIdentityAuthority } from '../dev-runtime/channel/identity'
 import type { LocalAgentResponse } from './service'
 import type { LocalAgentStore } from './store'
@@ -154,14 +154,7 @@ export async function localProjectRequest(input: {
         Object.assign(patch, { sourceKind: body.sourceKind })
       }
       if ('accent' in body) {
-        if (
-          body.accent !== null &&
-          !(
-            typeof body.accent === 'string' &&
-            (workspaceAccentIds as readonly string[]).includes(body.accent)
-          )
-        )
-          return invalid()
+        if (body.accent !== null && !isWorkspaceAccent(body.accent)) return invalid()
         Object.assign(patch, { accent: body.accent })
       }
       if (Object.keys(patch).length === 0) return invalid()

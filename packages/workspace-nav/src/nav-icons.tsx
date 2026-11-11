@@ -38,11 +38,11 @@ export function LeafStatusIcon(props: { status: LeafStatus; class?: string }) {
 }
 
 /**
- * A project row's icon. The project's own accent, when it has one, paints the
- * glyph; otherwise the glyph keeps the row's muted tone and the workspace
- * accent that surrounds the tree.
+ * A project row's icon, always in the accent: the project's own when it has
+ * one, otherwise the workspace accent the tree is painted with, which itself
+ * falls back to the app accent. Each level can override the one above it.
  */
-export function ProjectGlyph(props: { iconKey?: string; accent?: string | null }) {
+export function ProjectGlyph(props: { iconKey?: string; accent?: string | null; class?: string }) {
   const theme = useOptionalTheme()
   const [host, setHost] = createSignal<HTMLSpanElement>()
   createEffect(() => {
@@ -50,7 +50,7 @@ export function ProjectGlyph(props: { iconKey?: string; accent?: string | null }
     if (element) paintWorkspaceAccent(element, props.accent ?? null, theme)
   })
   return (
-    <span ref={setHost} class={cn('flex', props.accent && 'text-primary')}>
+    <span ref={setHost} class={cn('flex text-primary', props.class)} data-slot="project-glyph">
       <ProjectIcon iconKey={props.iconKey} />
     </span>
   )

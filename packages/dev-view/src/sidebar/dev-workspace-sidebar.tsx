@@ -92,7 +92,7 @@ import {
   listDevWorktrees,
   readDevDiffSummaries,
 } from './dev-nav-runtime'
-import type { TaskLifecycleState, WorkspaceAccentId } from '@adea-ai/types'
+import type { TaskLifecycleState, WorkspaceAccent } from '@adea-ai/types'
 import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popover'
 import { suggestWorktreeName } from './worktree-name'
 
@@ -178,7 +178,7 @@ export type DevWorkspaceNavHost = Readonly<{
   /** Save a project's shared identity: its name, icon and icon colour. */
   onUpdateProject?: (
     projectId: string,
-    update: Readonly<{ name?: string; iconKey?: string; accent?: WorkspaceAccentId | null }>
+    update: Readonly<{ name?: string; iconKey?: string; accent?: WorkspaceAccent | null }>
   ) => Promise<void>
   /** Record on the cloud project whether a repository backs it. */
   onSetProjectSource?: (projectId: string, sourceKind: 'none' | 'repository') => Promise<void>
