@@ -30,6 +30,8 @@ import {
   decodeRegistryDto,
   decodeRepo,
   decodeRepoInspection,
+  decodeFilesystemBrowseResult,
+  decodeNewProjectResult,
   decodeRootBookmark,
   decodeWorkspaceConnections,
   harnessAccountFamilies,
@@ -40,7 +42,9 @@ export { worktreeLifecycles } from './dev-runtime-registry-dto'
 // re-exports them so `@adea-ai/types/dev-runtime` keeps its public surface.
 export {
   decodeCredentialRef,
+  decodeFilesystemBrowseResult,
   decodeHarnessAccountProfile,
+  decodeNewProjectResult,
   decodeProject,
   decodeRepo,
   decodeRepoInspection,
@@ -1209,6 +1213,27 @@ export type RootBookmark = Readonly<{
   state: 'active' | 'stale' | 'revoked'
   generation: number
   version: number
+}>
+
+// The project picker's folder browse (`dev.project.browse`, ported from T3
+// Code's filesystem.browse): the directories directly under one host path, so
+// a person can type their way to a folder before authorizing it. Names only;
+// listing grants nothing, and the picked folder still goes through
+// `dev.project.authorizeRoot`.
+export type FilesystemBrowseEntry = Readonly<{ name: string; fullPath: string }>
+export type FilesystemBrowseResult = Readonly<{
+  parentPath: string
+  entries: readonly FilesystemBrowseEntry[]
+}>
+
+// The project picker's "New project" (`dev.project.createNew`, ported from T3
+// Code's createNamedProject): the project bound to a new Git repository the
+// host created under its projects folder. `commitError` says why the first
+// commit failed (no git identity, say); the repository exists either way.
+export type NewProjectResult = Readonly<{
+  project: Project
+  workspaceRoot: string
+  commitError?: string
 }>
 
 // A CredentialRef identifies vault-held credential material without exposing
@@ -4972,12 +4997,14 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.project.import': (value) => decodeProject(value),
   'dev.project.clone': (value) => decodeProject(value),
   'dev.project.create': (value) => decodeProject(value),
+  'dev.project.createNew': (value) => decodeNewProjectResult(value),
   'dev.project.update': (value) => decodeProject(value),
   'dev.project.archive': (value) => decodeProject(value),
   'dev.project.unbind': (value) => decodeProject(value),
   'dev.project.scan': (value) => decodeProjectScanPage(value),
   'dev.project.bookmarks': (value) => decodeDevRuntimePage(decodeRootBookmark, value),
   'dev.project.authorizeRoot': (value) => decodeRootBookmark(value),
+  'dev.project.browse': (value) => decodeFilesystemBrowseResult(value),
   'dev.session.list': (value) =>
     decodeDevRuntimePage((item, path) => decodeRuntimeSession(item, path), value, 'reply.value'),
   'dev.repo.credentialRefs': (value) => decodeDevRuntimePage(decodeCredentialRef, value),

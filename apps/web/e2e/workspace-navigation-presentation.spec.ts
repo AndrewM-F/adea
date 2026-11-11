@@ -175,28 +175,29 @@ const mountProductionDev = async (page: Page, options?: { noDesktop?: boolean })
   return { report, pageErrors }
 }
 
-/** The workspace header's "New project": names the cloud project, then lands
- *  on the repository step whose authorize pane offers the path input. */
-const openNewProjectDialog = async (page: Page) => {
+/** The workspace header's "Add project" opens the project picker (T3 Code's add-project palette). */
+const openProjectPicker = async (page: Page) => {
   await page.getByRole('button', { name: 'Add project' }).first().click()
-  const dialog = page.getByRole('dialog', { name: 'New project in Workspace' })
-  await dialog.getByRole('textbox', { name: 'Project name' }).fill('Cloud project')
-  await dialog.getByRole('button', { name: 'Create project', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add project' })
+  await expect(dialog).toBeVisible()
   return dialog
 }
 
-test('the Dev add surface fills its path from the desktop host folder picker', async ({ page }) => {
+test('the project picker adds the folder the desktop host picks, named after it', async ({
+  page,
+}) => {
   const { report, pageErrors } = await mountProductionDev(page)
-  const dialog = await openNewProjectDialog(page)
-
-  const pathInput = dialog.getByRole('textbox', { name: 'Folder path to authorize' })
-  await expect(pathInput).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Choose folder…' })).toBeVisible()
-  await dialog.getByRole('button', { name: 'Choose folder…' }).click()
-  // The shell's picker answers through the bridge and the picked folder lands
-  // in the typed input the authorize step still gates.
-  await expect(pathInput).toHaveValue('/srv/checkout')
-  expect((await report()).calls.some((call) => call.command === 'desktop_folder_pick')).toBe(true)
+  const dialog = await openProjectPicker(page)
+  await dialog.getByRole('button', { name: /^Open (in Finder|folder…)$/ }).click()
+  // The shell's picker answers through the bridge; the picked folder still goes through
+  // dev.project.authorizeRoot before it is imported under the new project's id.
+  await expect(dialog).toHaveCount(0)
+  const { calls, devCommands } = await report()
+  expect(calls.some((call) => call.command === 'desktop_folder_pick')).toBe(true)
+  const authorize = devCommands.find((command) => command.operation === 'dev.project.authorizeRoot')
+  expect(authorize?.body).toEqual({ absolutePath: '/srv/checkout' })
+  const imported = devCommands.find((command) => command.operation === 'dev.project.import')
+  expect(imported?.body.rootBookmarkId).toBe('bookmark:/srv/checkout')
   expect(pageErrors).toEqual([])
 })
 
@@ -206,24 +207,26 @@ test('a project is added on this Mac when the workspace service cannot create it
   await page.addInitScript(() => {
     ;(window as unknown as { harnessCreateProjectFails?: boolean }).harnessCreateProjectFails = true
   })
-  const { pageErrors } = await mountProductionDev(page)
-  const dialog = await openNewProjectDialog(page)
-
-  // The failed create no longer ends on an error: the dialog goes to the local folder step.
-  await expect(dialog.getByText('could not be created')).toHaveCount(0)
-  await expect(dialog.getByRole('textbox', { name: 'Folder path to authorize' })).toBeVisible()
-  await expect(dialog.getByText('added on this Mac')).toBeVisible()
+  const { report, pageErrors } = await mountProductionDev(page)
+  const dialog = await openProjectPicker(page)
+  const input = dialog.getByRole('combobox').first()
+  await input.fill('~/checkout/')
+  await input.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  const imported = (await report()).devCommands.find(
+    (command) => command.operation === 'dev.project.import'
+  )
+  expect(imported?.body.rootBookmarkId).toBe('bookmark:/srv/checkout')
   expect(pageErrors).toEqual([])
 })
 
-test('a web host keeps the typed path input as the only way into the add surface', async ({
-  page,
-}) => {
+test('a web host browses by typed path and offers no native folder panel', async ({ page }) => {
   const { report, pageErrors } = await mountProductionDev(page, { noDesktop: true })
-  const dialog = await openNewProjectDialog(page)
+  const dialog = await openProjectPicker(page)
 
-  await expect(dialog.getByRole('textbox', { name: 'Folder path to authorize' })).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Choose folder…' })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: /^Open (in Finder|folder…)$/ })).toHaveCount(0)
+  await dialog.getByRole('option', { name: /^Local folder/ }).click()
+  await expect(dialog.getByRole('option', { name: /^checkout/ })).toBeVisible()
   expect((await report()).calls).toEqual([])
   expect(pageErrors).toEqual([])
 })

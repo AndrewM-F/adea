@@ -32,6 +32,7 @@ import { buildCleanupPreview } from './cleanup-preview'
 import type { MergePlan as ServiceMergePlan } from './merge'
 import { ensureManagedWorktreeBase } from '../repos/managed'
 import { ensureWorktreeBaseDir } from './base-dir'
+import { browseFolders } from '../projects/browse'
 
 const PLAN_TTL_MS = 10 * 60_000
 
@@ -620,6 +621,11 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
         generation: record.generation,
         version: record.version,
       }
+    },
+
+    'dev.project.browse': async (command) => {
+      const body = devOperationDecoders['dev.project.browse'].request(command.body)
+      return browseFolders(body.partialPath as string)
     },
 
     'dev.project.bookmarks': (command) => {

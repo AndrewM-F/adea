@@ -1202,11 +1202,23 @@
       "body": "{ kind?: 'directory'|'repository'; cursor?: string; limit?: integer(1..500) }",
       "reply": "Page<RootBookmark>"
     },
+    "dev.project.browse": {
+      "capabilities": ["dev.project.read"],
+      "resource": null,
+      "body": "{ partialPath: string(1..4096) }",
+      "reply": "FilesystemBrowseResult"
+    },
     "dev.project.clone": {
       "capabilities": ["dev.project.manage", "dev.repo.manage"],
       "resource": null,
       "body": "{ projectId: string; mode?: 'checkout'|'managed'; remote: RedactedRemoteInput; credentialRefId?: string; destinationBookmarkId?: string; defaultBaseRef?: string(1..256) }",
       "reply": "Project"
+    },
+    "dev.project.createNew": {
+      "capabilities": ["dev.project.manage", "dev.repo.manage"],
+      "resource": null,
+      "body": "{ projectId: string; name: string(1..80) }",
+      "reply": "NewProjectResult"
     },
     "dev.project.create": {
       "capabilities": ["dev.project.manage"],

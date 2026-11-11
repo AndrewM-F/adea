@@ -447,7 +447,7 @@ test('cert terminal: the fixture pane keeps the production keyboard contract', a
   await expect(page.getByRole('textbox', { name: 'Compose terminal input' })).toBeFocused()
 })
 
-test('cert 3.3.1/3.3.2: the add-project form is keyboard-operable with labelled controls and announced errors', async ({
+test('cert 3.3.1/3.3.2: the project picker is keyboard-operable with labelled controls and announced errors', async ({
   page,
 }) => {
   test.slow()
@@ -467,45 +467,33 @@ test('cert 3.3.1/3.3.2: the add-project form is keyboard-operable with labelled 
   )
   await expect(page.getByTestId('ready')).toHaveText('ready')
 
-  // 2.5.8: the dialog opener is a full pointer target as well.
-  const opener = page.getByRole('button', { name: 'Add repository…', exact: true })
+  // 2.5.8: the picker opener is a full pointer target as well.
+  const opener = page.getByRole('button', { name: 'New project', exact: true })
   const openerBox = await opener.boundingBox()
   expect(openerBox!.height).toBeGreaterThanOrEqual(24)
 
-  // Keyboard-only open: Enter opens the Add repository dialog.
+  // Keyboard-only open: Enter opens the picker with its search focused.
   await opener.focus()
   await page.keyboard.press('Enter')
-  const path = page.getByRole('textbox', { name: 'Folder path to authorize' })
-  await expect(path).toBeVisible()
+  const input = page.getByRole('combobox').first()
+  await expect(input).toBeFocused()
 
-  // 3.3.1: a refused authorization announces its error (role=alert).
-  await path.fill('/etc/disallowed')
+  // 3.3.2: the search input carries a programmatic label.
+  expect(await input.getAttribute('aria-label')).toBeTruthy()
+
+  // 3.3.1: a refused folder announces its error (role=alert).
+  await input.fill('~/Documents/')
   await page.keyboard.press('Enter')
-  const alert = page.getByRole('alert')
-  await expect(alert).toContainText('/etc/disallowed is not authorized for import')
+  await expect(page.getByRole('alert')).toContainText('is not authorized for import')
 
-  // A valid path authorizes, lists the root, and scans it.
-  await path.fill('/srv/checkout')
+  // Browse and add complete without a pointer.
+  await input.fill('~/Developer/')
+  await expect(page.getByRole('option', { name: /^adea/ })).toBeVisible()
+  await input.pressSequentially('ad')
+  await page.keyboard.press('Tab')
+  await expect(input).toHaveValue('~/Developer/adea/')
   await page.keyboard.press('Enter')
-  await expect(alert).toBeHidden()
-
-  // 3.3.2: every control carries a programmatic label.
-  for (const labelText of ['Folder path to authorize', 'Authorized root to scan']) {
-    expect(
-      (await page.getByRole('combobox', { name: labelText, includeHidden: true }).count()) +
-        (await page.getByRole('textbox', { name: labelText }).count())
-    ).toBeGreaterThan(0)
-  }
-
-  // Scan and add complete without a pointer.
-  await page
-    .getByRole('combobox', { name: 'Authorized root to scan', includeHidden: true })
-    .selectOption('authorized')
-  await expect(page.getByRole('list', { name: 'Detected packages' })).toBeVisible()
-  const add = page.getByRole('button', { name: 'Add repository', exact: true })
-  await add.focus()
-  await page.keyboard.press('Enter')
-  await expect(page.getByTestId('announcement')).toHaveText('Added the repository to this project.')
+  await expect(page.getByTestId('announcement')).toHaveText('Added adea.')
 })
 
 test('cert semantics: surfaces expose structured aria snapshots', async ({ page }) => {

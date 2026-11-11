@@ -97,6 +97,7 @@ import { registerGitButlerRuntime } from './gitbutler/register'
 import { createCcusageInstaller } from '../ccusage/install'
 import type { Project, RetainedDataRecord } from '../../../../../packages/types/src/dev-runtime'
 import { registerWorktreeRuntime } from './worktrees/register'
+import { createNewProjectFolder } from './projects/create-new'
 import {
   createWorktreeService,
   type WorktreeRecord,
@@ -494,6 +495,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           const minted = roots.authorize({ scope: input.scope!, absolutePath, label })
           return { id: minted.id }
         },
+        // `dev.project.createNew`: the picker's New project starts a Git repository under
+        // ~/Adea/Projects (T3 Code's named projects).
+        createNewProjectFolder: (name) => createNewProjectFolder(name),
         ...(managedClones
           ? {
               managedUnbind: managedClones.prepareUnbind,

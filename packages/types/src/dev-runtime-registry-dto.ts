@@ -1,6 +1,8 @@
 import type {
   CredentialRef,
+  FilesystemBrowseResult,
   HarnessAccountProfile,
+  NewProjectResult,
   Project,
   Repo,
   RepoInspection,
@@ -382,6 +384,26 @@ export function decodeRootBookmark(value: unknown): RootBookmark {
   return value as RootBookmark
 }
 
+/** Strict decoder for a `dev.project.browse` reply: directory names under one path. */
+export function decodeFilesystemBrowseResult(
+  value: unknown,
+  path = 'reply.value'
+): FilesystemBrowseResult {
+  const item = record(value, path)
+  exactKeys(item, ['parentPath', 'entries'], [], path)
+  stringValue(item.parentPath, `${path}.parentPath`, 1, 4096)
+  if (!Array.isArray(item.entries)) fail(`${path}.entries`, 'expected array')
+  const entries = item.entries as unknown[]
+  if (entries.length > 1000) fail(`${path}.entries`, 'expected at most 1000 entries')
+  entries.forEach((raw, index) => {
+    const entry = record(raw, `${path}.entries[${index}]`)
+    exactKeys(entry, ['name', 'fullPath'], [], `${path}.entries[${index}]`)
+    stringValue(entry.name, `${path}.entries[${index}].name`, 1, 1024)
+    stringValue(entry.fullPath, `${path}.entries[${index}].fullPath`, 1, 4096)
+  })
+  return value as FilesystemBrowseResult
+}
+
 /** Strict decoder for the vault-held credential reference DTO (never a secret). */
 export function decodeCredentialRef(value: unknown): CredentialRef {
   decodeRegistryDto('CredentialRef', value, 'credentialRef')
@@ -392,6 +414,16 @@ export function decodeCredentialRef(value: unknown): CredentialRef {
 export function decodeProject(value: unknown): Project {
   decodeRegistryDto('Project', value, 'project')
   return value as Project
+}
+
+/** Strict decoder for a `dev.project.createNew` reply: the bound project and its new folder. */
+export function decodeNewProjectResult(value: unknown, path = 'reply.value'): NewProjectResult {
+  const item = record(value, path)
+  exactKeys(item, ['project', 'workspaceRoot'], ['commitError'], path)
+  decodeProject(item.project)
+  stringValue(item.workspaceRoot, `${path}.workspaceRoot`, 1, 4096)
+  if (item.commitError !== undefined) stringValue(item.commitError, `${path}.commitError`, 1, 4096)
+  return value as NewProjectResult
 }
 
 /** Strict decoder for the repository registry record (#398). */

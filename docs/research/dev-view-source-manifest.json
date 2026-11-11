@@ -256,7 +256,7 @@
         "packages/dev-view/src/sidebar/repo-registry-model.ts",
         "packages/dev-view/src/sidebar/repo-registry-panel.tsx",
         "packages/dev-view/src/sidebar/dev-nav-dialogs.tsx",
-        "packages/dev-view/src/sidebar/add-project-form.tsx",
+        "packages/dev-view/src/sidebar/project-picker.tsx",
         "packages/dev-view/src/sidebar/scan-preview-model.ts"
       ],
       "units": [
