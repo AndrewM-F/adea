@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.120.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.120.0...v0.120.1) (2026-11-11)
+
+
+### Bug Fixes
+
+* **desktop:** detect every installed agent harness ([291d2d7](https://gitlab.com/adea-ai/ade/adea/commit/291d2d7f046169ae41b42ced25c3399dfb4771ae))
+* **desktop:** repin the acceptance entry to the current shell source (main is red) ([afcfa7e](https://gitlab.com/adea-ai/ade/adea/commit/afcfa7e54c2837bb21d13162953050cdc335e951))
+* **web:** make the Control Plane hop work on Workers ([0fa84ad](https://gitlab.com/adea-ai/ade/adea/commit/0fa84ad534e9510fa91622c31d7f3dd1f8643fec))
+
+
+### Performance
+
+* **desktop:** stop the attachment quota path re-reading payloads and the outbox ([4b5eb34](https://gitlab.com/adea-ai/ade/adea/commit/4b5eb34f95de520802fe7b56f910568cfae31962))
+
 ## [0.120.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.119.0...v0.120.0) (2026-11-11)
 
 
