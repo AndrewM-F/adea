@@ -4,7 +4,22 @@ import { createSignal } from 'solid-js'
  * The harnesses an order is kept for, in the order Adea prefers them until the person chooses
  * their own: the managed Pi first, then the coding harnesses.
  */
-export const harnessFamilyOrder = ['pi', 'claude-code', 'codex', 'opencode'] as const
+export const harnessFamilyOrder = [
+  'pi',
+  'claude-code',
+  'codex',
+  'opencode',
+  'cursor',
+  'kiro',
+  'devin',
+  'hermes',
+  'kilo',
+  'gemini',
+  'qwen',
+  'goose',
+  'copilot',
+  'auggie',
+] as const
 
 /** Where this device keeps the order the person arranged. */
 export const harnessOrderStorageKey = 'adea:harness-order:v1'

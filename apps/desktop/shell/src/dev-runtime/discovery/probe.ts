@@ -12,6 +12,7 @@
 // absolute path — no shell text — and kills it on timeout or output overflow.
 // Probe output never enters diagnostics; only a classified code does.
 import { spawn } from 'node:child_process'
+import { dirname } from 'node:path'
 
 const VERSION_PROBE_TIMEOUT_MS = 10_000
 const VERSION_PROBE_MAX_BYTES = 1024 * 1024
@@ -24,6 +25,8 @@ export type PathProbe = Readonly<{
   isRegularFile: (path: string) => boolean
   /** Resolved real path, or null when the link is broken or resolution fails. */
   realPath: (path: string) => string | null
+  /** Entry names inside a directory, or none when it is missing or unreadable. Optional. */
+  listDirectory?: (path: string) => readonly string[]
 }>
 
 export type VersionProbeResult =
@@ -56,11 +59,23 @@ function splitPathList(value: string | undefined): string[] {
   return value.split(':').filter((part) => part.length > 0)
 }
 
-/** Node version managers shape PATH in shell init, which a GUI launch never
- *  runs; their fixed bin directories are probed explicitly (Zeron semantics). */
-function nodeVersionManagerBins(env: DiscoveryEnv, home: string | undefined): string[] {
+/**
+ * Install directories that a shell profile puts on PATH and a GUI launch never sees, probed
+ * explicitly (Zeron semantics): language package managers' global bins, Node version managers,
+ * shim-based tool managers, and the usual per-user bins. A version manager that keeps one bin per
+ * installed version (nvm, fnm) is listed newest first when the probe can read directories.
+ */
+export function toolInstallBins(
+  env: DiscoveryEnv,
+  home: string | undefined,
+  probe?: Pick<PathProbe, 'listDirectory'>
+): string[] {
   if (!home) return []
   const dirs: string[] = []
+  const versionBins = (root: string, suffix: string) => {
+    const names = probe?.listDirectory?.(root) ?? []
+    for (const name of names.toSorted(compareVersionNames)) dirs.push(`${root}/${name}${suffix}`)
+  }
   const fnmRoots = [
     env.FNM_DIR,
     `${home}/.local/share/fnm`,
@@ -68,24 +83,65 @@ function nodeVersionManagerBins(env: DiscoveryEnv, home: string | undefined): st
     `${home}/.fnm`,
   ]
   for (const root of fnmRoots) if (root) dirs.push(`${root}/aliases/default/bin`)
+  if (env.NPM_CONFIG_PREFIX) dirs.push(`${env.NPM_CONFIG_PREFIX}/bin`)
   dirs.push(
     `${home}/.volta/bin`,
     `${home}/.bun/bin`,
     `${home}/Library/pnpm`,
-    `${home}/.local/share/pnpm`
+    `${home}/.local/share/pnpm`,
+    `${home}/.npm-global/bin`,
+    `${home}/.npm-packages/bin`,
+    `${home}/.yarn/bin`,
+    `${home}/.config/yarn/global/node_modules/.bin`,
+    `${home}/.local/share/mise/shims`,
+    `${home}/.asdf/shims`,
+    `${home}/.proto/bin`,
+    `${home}/.proto/shims`,
+    `${home}/.deno/bin`,
+    `${home}/.cargo/bin`,
+    `${home}/go/bin`,
+    `${home}/.local/bin`,
+    `${home}/bin`
   )
-  // nvm keeps one bin per installed version; probe them newest-last so the
-  // default alias-style locations above win earlier.
-  const nvmVersions = `${home}/.nvm/versions/node`
-  for (const version of env.NVM_VERSIONS?.split(':') ?? []) {
-    if (version) dirs.push(`${nvmVersions}/${version}/bin`)
-  }
+  // nvm keeps one bin per installed version. NVM_VERSIONS names them explicitly (tests); otherwise
+  // every installed version is probed, newest first.
+  const nvmVersions = `${env.NVM_DIR ?? `${home}/.nvm`}/versions/node`
+  const pinned = env.NVM_VERSIONS?.split(':').filter((version) => version.length > 0)
+  if (pinned && pinned.length > 0)
+    for (const version of pinned) dirs.push(`${nvmVersions}/${version}/bin`)
+  else versionBins(nvmVersions, '/bin')
+  for (const root of fnmRoots) if (root) versionBins(`${root}/node-versions`, '/installation/bin')
+  // mise and asdf keep each installed Node's global npm bins under the version.
+  const mise = env.MISE_DATA_DIR ?? `${home}/.local/share/mise`
+  versionBins(`${mise}/installs/node`, '/bin')
+  versionBins(`${env.ASDF_DATA_DIR ?? `${home}/.asdf`}/installs/nodejs`, '/bin')
+  dirs.push('/opt/homebrew/bin', '/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin')
   return dirs
+}
+
+/** Newest version directory first (`v22.3.0` before `v20.11.1`); non-versions last, by name. */
+function compareVersionNames(left: string, right: string): number {
+  const parse = (name: string) =>
+    name
+      .replace(/^v/, '')
+      .split('.')
+      .map((part) => Number.parseInt(part, 10))
+  const a = parse(left)
+  const b = parse(right)
+  const aValid = a.every(Number.isFinite)
+  const bValid = b.every(Number.isFinite)
+  if (aValid !== bValid) return aValid ? -1 : 1
+  if (!aValid) return left.localeCompare(right)
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const difference = (b[index] ?? 0) - (a[index] ?? 0)
+    if (difference !== 0) return difference
+  }
+  return 0
 }
 
 /**
  * Resolve the first existing regular file for one family spec, in override →
- * PATH → HOME-relative → absolute → version-manager-bin order. The label is
+ * PATH → HOME-relative → absolute → tool-install-bin order. The label is
  * the executable simple name plus a coarse redacted source hint — never a
  * path.
  */
@@ -116,8 +172,8 @@ export function resolveExecutable(options: {
   const pathDirs = splitPathList(env.PATH)
   const homeDirs = home ? spec.homeRelativePaths.map((relative) => `${home}/${relative}`) : []
   const absoluteDirs = [...spec.absolutePaths]
-  const managerDirs = nodeVersionManagerBins(env, home)
-  const searched = [...pathDirs, ...homeDirs, ...absoluteDirs, ...managerDirs]
+  const managerDirs = toolInstallBins(env, home, probe)
+  const searched = [...new Set([...pathDirs, ...homeDirs, ...absoluteDirs, ...managerDirs])]
 
   for (const directory of searched) {
     for (const name of spec.executableNames) {
@@ -131,11 +187,14 @@ export function resolveExecutable(options: {
         continue
       }
       if (!present) continue
-      const identity = probe.realPath(candidate)
+      const real = probe.realPath(candidate)
       // A candidate that exists but cannot be resolved to a real path is a
       // broken install (dangling symlink): skip it rather than adopt an
       // identity we cannot prove.
-      if (identity === null) continue
+      if (real === null) continue
+      // A tool manager's shim is a link to the manager itself, which picks
+      // the tool by the name it was run as: keep the shim's own path.
+      const identity = isShimDispatcher(real) ? candidate : real
       const fromPath = pathDirs.includes(directory)
       return {
         found: true,
@@ -148,6 +207,13 @@ export function resolveExecutable(options: {
   return { found: false }
 }
 
+const SHIM_DISPATCHERS = new Set(['mise', 'rtx', 'asdf', 'proto', 'volta-shim', 'volta'])
+
+/** Whether a resolved executable is a tool manager that dispatches by the name it is run as. */
+function isShimDispatcher(realPath: string): boolean {
+  return SHIM_DISPATCHERS.has(realPath.slice(realPath.lastIndexOf('/') + 1))
+}
+
 /** Coarse redacted source hint for a resolved directory — never a path. */
 function labelScope(
   directory: string,
@@ -157,6 +223,28 @@ function labelScope(
   if (home !== undefined && directory.startsWith(`${home}/`)) return 'home'
   if (absolutePaths.includes(directory)) return 'system'
   return 'version-manager'
+}
+
+/**
+ * The directories a harness needs first on PATH to find its own interpreter. A harness is
+ * identified by its real path, and an npm or bun global install resolves into the package
+ * (`<prefix>/lib/node_modules/<pkg>/dist/index.js`), so the install's own `bin` (where that Node
+ * keeps `node`) is recovered from the path as well as the file's own directory.
+ */
+export function interpreterDirs(identity: string): string[] {
+  const dirs = [dirname(identity)]
+  const npm = identity.indexOf('/lib/node_modules/')
+  if (npm > 0) dirs.push(`${identity.slice(0, npm)}/bin`)
+  const bun = identity.indexOf('/.bun/install/global/node_modules/')
+  if (bun > 0) dirs.push(`${identity.slice(0, bun)}/.bun/bin`)
+  return dirs
+}
+
+/** `dirs` then `path`, as one PATH value. */
+export function prependPath(dirs: readonly string[], path: string | undefined): string {
+  return [...dirs, path]
+    .filter((part): part is string => typeof part === 'string' && part.length > 0)
+    .join(':')
 }
 
 /** Extract the first dotted-numeric version token from probe output. */
@@ -205,9 +293,15 @@ export function spawnVersionProbe(
     try {
       child = spawn(executable, [...argv], {
         stdio: ['ignore', 'pipe', 'ignore'],
-        // The child inherits only what the probe needs: locale-stable output
-        // and its own absolute path needs no PATH lookup.
-        env: { PATH: process.env.PATH ?? '', LANG: 'C' },
+        // The child inherits only what the probe needs: locale-stable output,
+        // PATH for a script's interpreter (`#!/usr/bin/env node`, found first
+        // in the install it came from), and HOME for a wrapper script that
+        // finds its install under it (Hermes).
+        env: {
+          PATH: prependPath(interpreterDirs(executable), process.env.PATH),
+          HOME: process.env.HOME ?? '',
+          LANG: 'C',
+        },
       })
     } catch (error) {
       resolve({

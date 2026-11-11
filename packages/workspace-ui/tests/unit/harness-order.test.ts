@@ -23,6 +23,9 @@ function memoryStorage(initial?: string): Storage {
   }
 }
 
+/** The harnesses after the first four, which these cases never move. */
+const rest = harnessFamilyOrder.slice(4)
+
 describe('harness order', () => {
   test('starts as Adea prefers: managed Pi first', () => {
     expect(createHarnessOrder(memoryStorage()).order()).toEqual([...harnessFamilyOrder])
@@ -34,6 +37,7 @@ describe('harness order', () => {
       'pi',
       'claude-code',
       'opencode',
+      ...rest,
     ])
     expect(normalizeHarnessOrder('garbage')).toEqual([...harnessFamilyOrder])
     expect(createHarnessOrder(memoryStorage('{not json')).order()).toEqual([...harnessFamilyOrder])
@@ -43,13 +47,13 @@ describe('harness order', () => {
     const storage = memoryStorage()
     const store = createHarnessOrder(storage)
     store.makeDefault('codex')
-    expect(store.order()).toEqual(['codex', 'pi', 'claude-code', 'opencode'])
+    expect(store.order()).toEqual(['codex', 'pi', 'claude-code', 'opencode', ...rest])
     store.move('opencode', 'pi')
-    expect(store.order()).toEqual(['codex', 'opencode', 'pi', 'claude-code'])
+    expect(store.order()).toEqual(['codex', 'opencode', 'pi', 'claude-code', ...rest])
     store.move('codex')
-    expect(store.order()).toEqual(['opencode', 'pi', 'claude-code', 'codex'])
+    expect(store.order()).toEqual(['opencode', 'pi', 'claude-code', ...rest, 'codex'])
     store.nudge('claude-code', -1)
-    expect(store.order()).toEqual(['opencode', 'claude-code', 'pi', 'codex'])
+    expect(store.order()).toEqual(['opencode', 'claude-code', 'pi', ...rest, 'codex'])
     store.nudge('opencode', -1)
     expect(store.order()[0]).toBe('opencode')
     expect(JSON.parse(storage.getItem(harnessOrderStorageKey)!)).toEqual(store.order())

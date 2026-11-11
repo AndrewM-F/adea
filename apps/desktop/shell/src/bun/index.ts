@@ -72,6 +72,7 @@ import { createDevRuntimeHost, type DevRuntimeHost } from '../dev-runtime'
 import { createRemoteChildReader } from '../dev-runtime/project-session/remote-child-reader'
 import { harnessFamilySpecs } from '../dev-runtime/discovery/families'
 import { createLocalExecutableDiscoverySource } from '../dev-runtime/discovery/source'
+import { importLoginShellPath } from '../dev-runtime/discovery/login-path'
 import {
   createHarnessRunNotificationPublisher,
   requestNativeChatNotification,
@@ -129,6 +130,9 @@ const CLIENT_ROOT =
     : join(import.meta.dir, '../../../../web/dist-desktop/client'))
 const DATA_DIR =
   process.env.ADEA_DATA_DIR ?? join(process.env.HOME ?? '.', 'Library/Application Support/Adea')
+// A Dock or Finder launch has launchd's bare PATH; add the login shell's so installed harnesses and
+// the runtimes they need (node, bun, python) are found. Discovery waits for it before scanning.
+const loginShellPathImport = importLoginShellPath(process.env)
 const PORT = Number(process.env.ADEA_SHELL_PORT ?? installerQualificationPort() ?? 4789)
 
 /**
@@ -718,7 +722,11 @@ function composeHost(scope = identity.currentScope()): {
         // M10 #30: the harness selector's explicit rescan probes this machine's
         // installed harness executables (fixed-argv version probes, no shell).
         discoverySources: [
-          createLocalExecutableDiscoverySource({ specs: harnessFamilySpecs, env: process.env }),
+          createLocalExecutableDiscoverySource({
+            specs: harnessFamilySpecs,
+            env: process.env,
+            ready: () => loginShellPathImport,
+          }),
         ],
         runLsof: async () => {
           const proc = Bun.spawn(['lsof', '-iTCP', '-sTCP:LISTEN', '-P', '-n', '-F', 'pcn'], {

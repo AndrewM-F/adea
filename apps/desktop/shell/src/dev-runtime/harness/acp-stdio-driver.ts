@@ -15,6 +15,7 @@ import { dirname } from 'node:path'
 
 import { resolveAcpAdapter } from '../discovery/acp-adapter'
 import { harnessFamilySpec } from '../discovery/families'
+import { interpreterDirs, prependPath } from '../discovery/probe'
 import { defaultPathProbe } from '../discovery/source'
 import type { AcpLaneDriver, ResolvedHarnessInstallation } from './acp-lane'
 
@@ -38,11 +39,14 @@ export function acpLaunchFor(
     probe?: Parameters<typeof resolveAcpAdapter>[0]['probe']
   }> = {}
 ): AcpLaunch | undefined {
-  if (installation.family === 'opencode')
-    return { argv: [installation.executableIdentity, 'acp'], env }
-  const adapter = installation.family
-    ? harnessFamilySpec(installation.family)?.acpAdapter
-    : undefined
+  const spec = installation.family ? harnessFamilySpec(installation.family) : undefined
+  if (spec?.acpArgv) {
+    // An npm-installed harness is a `#!/usr/bin/env node` script: the bin of the Node install it
+    // came from goes first on PATH, so it finds that node even on a GUI launch's bare PATH.
+    const path = prependPath(interpreterDirs(installation.executableIdentity), env['PATH'])
+    return { argv: [installation.executableIdentity, ...spec.acpArgv], env: { ...env, PATH: path } }
+  }
+  const adapter = spec?.acpAdapter
   if (!adapter) return undefined
   const runtime = options.runtime ?? process.execPath
   const resolved = resolveAcpAdapter({
@@ -52,9 +56,10 @@ export function acpLaunchFor(
     runtime,
   })
   if (!resolved.found) return undefined
-  const path = [dirname(installation.executableIdentity), dirname(runtime), env['PATH']]
-    .filter((part): part is string => typeof part === 'string' && part.length > 0)
-    .join(':')
+  const path = prependPath(
+    [...interpreterDirs(installation.executableIdentity), dirname(runtime)],
+    env['PATH']
+  )
   return {
     argv: [...resolved.argv],
     env: {
