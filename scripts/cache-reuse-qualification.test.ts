@@ -32,7 +32,7 @@
 // and the repository-wide `info/exclude` and a repository-wide `worktree prune` are never used.
 // Git worktrees are created under `worktreeFixtureRoot()` (`~/Developer/.worktrees/` by default).
 import { afterAll, describe, expect, test } from 'bun:test'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -136,25 +136,33 @@ interface Run {
   total: number
 }
 
-function runWrapper(
+async function runWrapper(
   root: string,
   cacheHome: string,
   extraEnv: Record<string, string> = {},
   task: string = TASK
-): Run {
+): Promise<Run> {
   const env = { ...process.env, ...extraEnv }
   // `CI` is one of the documented bypasses: without it the shared cache is used at all.
   delete (env as Record<string, string | undefined>).CI
   env.ADEA_VP_CACHE_HOME = cacheHome
   // The pinned Node runs the wrapper, so the cached work is produced by the toolchain the
   // repository pins and the key records that Node's version.
-  const child = spawnSync(nodeBinary().path, [join(root, 'scripts', 'vp-local-run.mjs'), task], {
-    cwd: root,
-    encoding: 'utf8',
-    env,
-    timeout: 600_000,
+  // Asynchronous, so the real cases below can run at the same time: each has its own checkout and
+  // cache home, and a blocking spawn would hold every other case's run behind this one.
+  const child = await new Promise<{ status: number | null; output: string }>((settle) => {
+    const run = spawn(nodeBinary().path, [join(root, 'scripts', 'vp-local-run.mjs'), task], {
+      cwd: root,
+      env,
+      timeout: 600_000,
+    })
+    let output = ''
+    run.stdout.setEncoding('utf8').on('data', (chunk: string) => (output += chunk))
+    run.stderr.setEncoding('utf8').on('data', (chunk: string) => (output += chunk))
+    run.on('error', (error) => settle({ status: null, output: `${output}${error.message}` }))
+    run.on('close', (status) => settle({ status, output }))
   })
-  const output = `${child.stdout ?? ''}${child.stderr ?? ''}`
+  const output = child.output
   // A run that failed prints no cache summary, and that is the observation the failed-run case
   // needs: the parse must not throw before the status has been read.
   let hits = -1
@@ -276,7 +284,7 @@ function runCheckout(
   home: string,
   extraEnv: Record<string, string> = {},
   task: string = TASK
-): Run {
+): Promise<Run> {
   return runWrapper(checkout.path, home, { ...checkout.env, ...extraEnv }, task)
 }
 
@@ -623,37 +631,37 @@ function readable(path: string): boolean {
   }
 }
 
-describe.skipIf(!real)('the real client qualifies cache correctness and reuse', () => {
+describe.skipIf(!real).concurrent('the real client qualifies cache correctness and reuse', () => {
   test('cold then warm: the first run misses, the second hits, and a source edit misses again', async () => {
     const home = disposableCacheHome('cold-warm')
     const checkout = disposableCheckout('cold-warm')
     const source = join(checkout.path, 'packages', 'types', 'src', 'account-directory.ts')
     const original = readFileSync(source, 'utf8')
     try {
-      const cold = runCheckout(checkout, home)
+      const cold = await runCheckout(checkout, home)
       expect(cold.status).toBe(0)
       expect(matchesPattern(parseVpOutput(cold.output), 'cold')).toBe(true)
 
-      const warm = runCheckout(checkout, home)
+      const warm = await runCheckout(checkout, home)
       expect(warm.status).toBe(0)
       expect(matchesPattern(parseVpOutput(warm.output), 'warm')).toBe(true)
 
       // A source edit inside the same dirty state keeps the directory, and the entry must still miss: the
       // client fingerprints the task's inputs, so a stale output is never replayed.
       writeFileSync(source, `${original}\n// a source change that the task's inputs must notice\n`)
-      const afterEdit = runCheckout(checkout, home)
+      const afterEdit = await runCheckout(checkout, home)
       expect(afterEdit.status).toBe(0)
       expect(matchesPattern(parseVpOutput(afterEdit.output), 'cold')).toBe(true)
 
       // A second, different edit in the same dirty state also misses. Validity is the client's input
       // fingerprint, not the dirtiness of the checkout, so two different sources never share an entry.
       writeFileSync(source, `${original}\n// a different source change\n`)
-      const afterSecondEdit = runCheckout(checkout, home)
+      const afterSecondEdit = await runCheckout(checkout, home)
       expect(afterSecondEdit.status).toBe(0)
       expect(matchesPattern(parseVpOutput(afterSecondEdit.output), 'cold')).toBe(true)
 
       // The same source again hits: the entry is keyed by the inputs, so it is reusable and stable.
-      const afterSameEdit = runCheckout(checkout, home)
+      const afterSameEdit = await runCheckout(checkout, home)
       expect(afterSameEdit.status).toBe(0)
       expect(matchesPattern(parseVpOutput(afterSameEdit.output), 'warm')).toBe(true)
     } finally {
@@ -667,14 +675,14 @@ describe.skipIf(!real)('the real client qualifies cache correctness and reuse', 
     const checkout = disposableCheckout('failed-run')
     try {
       // A task that cannot run: the wrapper exits non-zero.
-      const failed = runCheckout(checkout, home, {}, MISSING_TASK)
+      const failed = await runCheckout(checkout, home, {}, MISSING_TASK)
       expect(failed.status).not.toBe(0)
       // The same identity, with a task that does run, must miss: a failed output is not an entry.
-      const afterFailure = runCheckout(checkout, home)
+      const afterFailure = await runCheckout(checkout, home)
       expect(afterFailure.status).toBe(0)
       expect(matchesPattern(parseVpOutput(afterFailure.output), 'cold')).toBe(true)
       // And the successful run is reusable, so the miss was the failed run's doing and not a dead cache.
-      const afterSuccess = runCheckout(checkout, home)
+      const afterSuccess = await runCheckout(checkout, home)
       expect(afterSuccess.status).toBe(0)
       expect(matchesPattern(parseVpOutput(afterSuccess.output), 'warm')).toBe(true)
     } finally {
@@ -691,30 +699,38 @@ describe.skipIf(!real)('the real client qualifies cache correctness and reuse', 
     const lockfileOriginal = readFileSync(lockfile, 'utf8')
     const configOriginal = readFileSync(config, 'utf8')
     try {
-      expect(runCheckout(checkout, home).status).toBe(0)
-      expect(matchesPattern(parseVpOutput(runCheckout(checkout, home).output), 'warm')).toBe(true)
+      expect((await runCheckout(checkout, home)).status).toBe(0)
+      expect(
+        matchesPattern(parseVpOutput((await runCheckout(checkout, home)).output), 'warm')
+      ).toBe(true)
 
       // One more build-relevant environment variable, at the same commit and with a clean checkout, so only
       // the environment identity differs: the run must not reuse the entry of the other identity.
-      const other = runCheckout(checkout, home, { VITE_QUALIFICATION_PROBE: 'other-identity' })
+      const other = await runCheckout(checkout, home, {
+        VITE_QUALIFICATION_PROBE: 'other-identity',
+      })
       expect(other.status).toBe(0)
       expect(matchesPattern(parseVpOutput(other.output), 'cold')).toBe(true)
-      expect(matchesPattern(parseVpOutput(runCheckout(checkout, home).output), 'warm')).toBe(true)
+      expect(
+        matchesPattern(parseVpOutput((await runCheckout(checkout, home)).output), 'warm')
+      ).toBe(true)
 
       // A changed lockfile and a changed build configuration each move the run off the previous entry.
       writeFileSync(lockfile, `${lockfileOriginal}\n// a dependency change\n`)
-      const afterLockfile = runCheckout(checkout, home)
+      const afterLockfile = await runCheckout(checkout, home)
       expect(afterLockfile.status).toBe(0)
       expect(matchesPattern(parseVpOutput(afterLockfile.output), 'cold')).toBe(true)
       writeFileSync(lockfile, lockfileOriginal)
 
       writeFileSync(config, `${configOriginal}\n// a build configuration change\n`)
-      const afterConfig = runCheckout(checkout, home)
+      const afterConfig = await runCheckout(checkout, home)
       expect(afterConfig.status).toBe(0)
       expect(matchesPattern(parseVpOutput(afterConfig.output), 'cold')).toBe(true)
       writeFileSync(config, configOriginal)
 
-      expect(matchesPattern(parseVpOutput(runCheckout(checkout, home).output), 'warm')).toBe(true)
+      expect(
+        matchesPattern(parseVpOutput((await runCheckout(checkout, home)).output), 'warm')
+      ).toBe(true)
     } finally {
       checkout.remove()
       rmSync(home, { recursive: true, force: true })
@@ -728,18 +744,18 @@ describe.skipIf(!real)('the real client qualifies cache correctness and reuse', 
     const source = join(first.path, 'packages', 'types', 'src', 'account-directory.ts')
     const original = readFileSync(source, 'utf8')
     try {
-      expect(runCheckout(first, home).status).toBe(0)
+      expect((await runCheckout(first, home)).status).toBe(0)
       // The second checkout is at the same commit of the same repository: it reuses the shared entry.
-      const shared = runCheckout(second, home)
+      const shared = await runCheckout(second, home)
       expect(shared.status).toBe(0)
       expect(matchesPattern(parseVpOutput(shared.output), 'warm')).toBe(true)
 
       // A dirty checkout is isolated: it never sees the shared entry, and the shared entry is untouched.
       writeFileSync(source, `${original}\n// a local change\n`)
-      const dirty = runCheckout(first, home)
+      const dirty = await runCheckout(first, home)
       expect(dirty.status).toBe(0)
       expect(matchesPattern(parseVpOutput(dirty.output), 'cold')).toBe(true)
-      const sharedAgain = runCheckout(second, home)
+      const sharedAgain = await runCheckout(second, home)
       expect(sharedAgain.status).toBe(0)
       expect(matchesPattern(parseVpOutput(sharedAgain.output), 'warm')).toBe(true)
     } finally {
@@ -753,7 +769,7 @@ describe.skipIf(!real)('the real client qualifies cache correctness and reuse', 
     const home = disposableCacheHome('failure')
     const checkout = disposableCheckout('failure')
     try {
-      expect(runCheckout(checkout, home).status).toBe(0)
+      expect((await runCheckout(checkout, home)).status).toBe(0)
       // A symlinked component on the path is refused by the ownership checks, so the shared cache is not used
       // and the run falls back to the plain run instead of failing.
       const repository = spawnSync('git', ['-C', checkout.path, 'rev-parse', '--git-common-dir'], {
@@ -764,7 +780,7 @@ describe.skipIf(!real)('the real client qualifies cache correctness and reuse', 
       const component = join(home, `repo-${hash}`)
       rmSync(component, { recursive: true, force: true })
       symlinkSync(join(home, 'elsewhere'), component, 'dir')
-      const refused = runCheckout(checkout, home)
+      const refused = await runCheckout(checkout, home)
       expect(refused.status).toBe(0)
       expect(refused.output).toContain('no shared cache')
       // The shared cache was refused, so the wrapper created no shared directory: the component is still the
@@ -784,7 +800,7 @@ describe.skipIf(!real)('the real client qualifies cache correctness and reuse', 
     const bunToken = `npm_${token}`
     const npmAuthSrc = `https://adea:${token}@registry.npmjs.org/adea-cache-qualification/`
     try {
-      const run = runCheckout(checkout, home, {
+      const run = await runCheckout(checkout, home, {
         BUN_INSTALL_TOKEN: bunToken,
         NPM_CONFIG_AUTHSRC: npmAuthSrc,
       })
