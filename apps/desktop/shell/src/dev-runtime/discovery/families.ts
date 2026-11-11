@@ -12,7 +12,21 @@
 // reported as a classified diagnostic instead of being silently dropped.
 import type { HarnessProtocol } from './types'
 
-type HarnessFamilyId = 'claude-code' | 'codex' | 'opencode' | 'pi'
+type HarnessFamilyId =
+  | 'claude-code'
+  | 'codex'
+  | 'opencode'
+  | 'pi'
+  | 'cursor'
+  | 'kiro'
+  | 'devin'
+  | 'hermes'
+  | 'kilo'
+  | 'gemini'
+  | 'qwen'
+  | 'goose'
+  | 'copilot'
+  | 'auggie'
 
 /**
  * Where a family's launchable models come from, in order of trust: the CLI's own listing, else a
@@ -68,6 +82,12 @@ export type HarnessFamilySpec = Readonly<{
    * otherwise.
    */
   authMarkers: readonly string[]
+  /**
+   * The harness signs in by itself (in its terminal, or through ACP `authenticate`) and keeps no
+   * marker Adea can observe: it classifies `auth: 'ready'` so it is offered, and its own first run
+   * asks for the sign-in it needs.
+   */
+  selfManagedAuth?: boolean
   /** Declared capabilities implied by protocol and driver support. */
   capabilities: readonly string[]
   /** Session operations the family is known to support once connected. */
@@ -78,6 +98,8 @@ export type HarnessFamilySpec = Readonly<{
   requiredCapabilities: readonly string[]
   /** A lane driver can drive this harness (its own ACP server, or its structured stdio stream). */
   acpServer?: boolean
+  /** The arguments that start the harness's own ACP server over stdio (`opencode acp`). */
+  acpArgv?: readonly string[]
   /** A separate ACP server that drives this harness, when one is installed. */
   acpAdapter?: HarnessAcpAdapterSpec
   /** Inclusive minimum supported version; unset accepts every parseable one. */
@@ -90,7 +112,7 @@ export type HarnessFamilySpec = Readonly<{
 // rechecks everything it depends on. `native`/`acp`/`pty` mirror the protocol.
 const NATIVE_SESSION_OPERATIONS = ['session.new', 'session.resume'] as const
 
-export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
+const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
   {
     family: 'claude-code',
     displayName: 'Claude Code',
@@ -151,6 +173,7 @@ export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
     limitations: ['history_is_native_not_adea'],
     requiredCapabilities: ['native'],
     acpServer: true,
+    acpArgv: ['acp'],
     // No `modelSource`: a launch passes opencode no model flag, so a listed model would be a choice
     // the harness never receives. Its `opencode models` listing is unverified here.
   },
@@ -195,6 +218,115 @@ export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
       format: 'pi-table',
     },
   },
+]
+
+/**
+ * A harness that speaks the Agent Client Protocol itself: found like any other (PATH, the login
+ * shell's PATH, the usual install folders) and driven over stdio by `executable ...acpArgv`. Each
+ * `acpArgv` is the subcommand or flag that harness's own `--help` names for its ACP server.
+ */
+function acpHarness(options: {
+  family: HarnessFamilyId
+  displayName: string
+  executableNames: readonly string[]
+  acpArgv: readonly string[]
+  homeRelativePaths?: readonly string[]
+  absolutePaths?: readonly string[]
+}): HarnessFamilySpec {
+  return {
+    family: options.family,
+    displayName: options.displayName,
+    executableNames: options.executableNames,
+    protocol: 'acp',
+    envOverride: `ADEA_HARNESS_${options.family.toUpperCase().replaceAll('-', '_')}_EXECUTABLE`,
+    homeRelativePaths: options.homeRelativePaths ?? ['.local/bin'],
+    absolutePaths: [...(options.absolutePaths ?? []), '/opt/homebrew/bin', '/usr/local/bin'],
+    versionArgv: ['--version'],
+    authMarkers: [],
+    selfManagedAuth: true,
+    capabilities: ['acp'],
+    sessionOperations: ['session.new'],
+    entitlementHints: ['user_managed', 'native_auth'],
+    limitations: ['history_is_native_not_adea'],
+    requiredCapabilities: ['acp'],
+    acpServer: true,
+    acpArgv: options.acpArgv,
+  }
+}
+
+/**
+ * Harnesses with their own ACP server, after the four above. Cursor, Kiro, Devin and Hermes name
+ * `acp` in their `--help`; Kilo is an OpenCode fork with the same `acp` command; Gemini CLI, Qwen
+ * Code, Goose, Copilot CLI and Auggie are the ACP agents listed by the protocol's own registry.
+ */
+const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
+  acpHarness({
+    family: 'cursor',
+    displayName: 'Cursor',
+    executableNames: ['cursor-agent'],
+    acpArgv: ['acp'],
+  }),
+  acpHarness({
+    family: 'kiro',
+    displayName: 'Kiro',
+    executableNames: ['kiro-cli'],
+    acpArgv: ['acp'],
+    absolutePaths: ['/Applications/Kiro CLI.app/Contents/MacOS'],
+  }),
+  acpHarness({
+    family: 'devin',
+    displayName: 'Devin',
+    executableNames: ['devin'],
+    acpArgv: ['acp'],
+  }),
+  acpHarness({
+    family: 'hermes',
+    displayName: 'Hermes',
+    executableNames: ['hermes'],
+    acpArgv: ['acp'],
+    homeRelativePaths: ['.local/bin', '.hermes/hermes-agent/venv/bin'],
+  }),
+  acpHarness({
+    family: 'kilo',
+    displayName: 'Kilo',
+    executableNames: ['kilo', 'kilocode'],
+    acpArgv: ['acp'],
+  }),
+  acpHarness({
+    family: 'gemini',
+    displayName: 'Gemini CLI',
+    executableNames: ['gemini'],
+    acpArgv: ['--experimental-acp'],
+  }),
+  acpHarness({
+    family: 'qwen',
+    displayName: 'Qwen Code',
+    executableNames: ['qwen'],
+    acpArgv: ['--experimental-acp'],
+  }),
+  acpHarness({
+    family: 'goose',
+    displayName: 'Goose',
+    executableNames: ['goose'],
+    acpArgv: ['acp'],
+  }),
+  acpHarness({
+    family: 'copilot',
+    displayName: 'Copilot CLI',
+    executableNames: ['copilot'],
+    acpArgv: ['--acp'],
+  }),
+  acpHarness({
+    family: 'auggie',
+    displayName: 'Auggie',
+    executableNames: ['auggie'],
+    acpArgv: ['--acp'],
+  }),
+]
+
+export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
+  ...nativeHarnessSpecs,
+  ...acpHarnessSpecs,
 ]
 
 export function harnessFamilySpec(family: string): HarnessFamilySpec | undefined {

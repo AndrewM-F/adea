@@ -55,6 +55,14 @@ export const HARNESS_EXECUTABLES: Readonly<Record<string, readonly string[]>> = 
   Cursor: ['cursor-agent'],
   Aider: ['aider'],
   'Gemini CLI': ['gemini'],
+  Pi: ['pi'],
+  Kiro: ['kiro-cli', 'kiro-cli-chat'],
+  Devin: ['devin'],
+  Kilo: ['kilo', 'kilocode'],
+  'Qwen Code': ['qwen'],
+  Goose: ['goose'],
+  'Copilot CLI': ['copilot'],
+  Auggie: ['auggie'],
 }
 
 /** Executable path prefixes that belong to the operating system. */

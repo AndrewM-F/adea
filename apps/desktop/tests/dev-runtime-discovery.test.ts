@@ -108,9 +108,13 @@ function fixedClock(startMs = 1_758_240_000_000) {
   }
 }
 
+/** The four native families these scenarios were written against; ACP families have their own tests. */
+const NATIVE_FAMILIES = new Set(['claude-code', 'codex', 'opencode', 'pi'])
+const nativeSpecs = harnessFamilySpecs.filter((spec) => NATIVE_FAMILIES.has(spec.family))
+
 function localSource(options: Parameters<typeof createLocalExecutableDiscoverySource>[0] = {}) {
   return createLocalExecutableDiscoverySource({
-    specs: harnessFamilySpecs,
+    specs: nativeSpecs,
     ...options,
   })
 }
@@ -182,6 +186,16 @@ describe('harness family registry', () => {
       'codex',
       'opencode',
       'pi',
+      'cursor',
+      'kiro',
+      'devin',
+      'hermes',
+      'kilo',
+      'gemini',
+      'qwen',
+      'goose',
+      'copilot',
+      'auggie',
     ])
     for (const spec of harnessFamilySpecs) {
       expect(spec.executableNames.length).toBeGreaterThan(0)

@@ -1,0 +1,233 @@
+// Harness detection beyond the four native families: ACP harnesses (Cursor, Kiro, Devin, Hermes,
+// Kilo, ...), install folders a GUI launch never has on PATH (mise, nvm, asdf), tool-manager shims,
+// and the login shell PATH a Dock-launched app imports at boot.
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+import { createRuntimeConnectionInventory } from '../shell/src/dev-runtime/discovery/inventory'
+import { harnessFamilySpec } from '../shell/src/dev-runtime/discovery/families'
+import {
+  importLoginShellPath,
+  mergePathLists,
+  parseLoginShellPath,
+} from '../shell/src/dev-runtime/discovery/login-path'
+import {
+  interpreterDirs,
+  resolveExecutable,
+  spawnVersionProbe,
+  toolInstallBins,
+} from '../shell/src/dev-runtime/discovery/probe'
+import {
+  createLocalExecutableDiscoverySource,
+  defaultPathProbe,
+} from '../shell/src/dev-runtime/discovery/source'
+import { acpLaunchFor } from '../shell/src/dev-runtime/harness/acp-stdio-driver'
+
+const scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+} as const
+
+function withHome(run: (home: string) => void | Promise<void>) {
+  return async () => {
+    const home = mkdtempSync(join(tmpdir(), 'adea-detect-'))
+    try {
+      await run(home)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+}
+
+function executable(path: string): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+}
+
+describe('ACP harness families', () => {
+  test(
+    'an ACP harness in ~/.local/bin is found, offered, and launched with its own acp command',
+    withHome(async (home) => {
+      executable(join(home, '.local', 'bin', 'kiro-cli'))
+      const identity = realpathSync(join(home, '.local', 'bin', 'kiro-cli'))
+      const inventory = createRuntimeConnectionInventory({
+        dataDir: join(home, 'data'),
+        sources: [
+          createLocalExecutableDiscoverySource({
+            specs: [harnessFamilySpec('kiro')!],
+            env: { HOME: home, PATH: '/nowhere' },
+            versionProbe: async () => ({ ok: true, version: '2.21.3' }),
+          }),
+        ],
+      })
+      const snapshot = await inventory.discover(scope)
+      expect(snapshot.connections).toHaveLength(1)
+      const entry = snapshot.connections[0]!
+      expect(entry.family).toBe('kiro')
+      expect(entry.protocol).toBe('acp')
+      expect(entry.acpAvailability).toBe('available')
+      expect(entry.auth).toBe('ready')
+      expect(entry.eligibility.eligible).toBe(true)
+      expect(entry.executableLabel).toBe('kiro-cli (home)')
+
+      const launch = acpLaunchFor(
+        { family: 'kiro', executableIdentity: identity },
+        { PATH: '/usr/bin' }
+      )
+      expect(launch?.argv).toEqual([identity, 'acp'])
+      expect(launch?.env['PATH']).toBe(`${dirname(identity)}:/usr/bin`)
+    })
+  )
+
+  test('each ACP family names the argv its CLI documents', () => {
+    const argv = (family: string) => harnessFamilySpec(family)?.acpArgv
+    expect(argv('cursor')).toEqual(['acp'])
+    expect(argv('kiro')).toEqual(['acp'])
+    expect(argv('devin')).toEqual(['acp'])
+    expect(argv('hermes')).toEqual(['acp'])
+    expect(argv('kilo')).toEqual(['acp'])
+    expect(argv('gemini')).toEqual(['--experimental-acp'])
+    expect(argv('opencode')).toEqual(['acp'])
+    expect(harnessFamilySpec('cursor')?.executableNames).toEqual(['cursor-agent'])
+    expect(harnessFamilySpec('kiro')?.envOverride).toBe('ADEA_HARNESS_KIRO_EXECUTABLE')
+  })
+})
+
+describe('install folders outside a GUI PATH', () => {
+  test(
+    'a Node CLI installed under a mise Node version is found without mise on PATH',
+    withHome((home) => {
+      executable(
+        join(home, '.local', 'share', 'mise', 'installs', 'node', '24.22.2', 'bin', 'gemini')
+      )
+      const found = resolveExecutable({
+        spec: harnessFamilySpec('gemini')!,
+        env: { HOME: home, PATH: '/usr/bin:/bin' },
+        probe: defaultPathProbe(),
+      })
+      expect(found.found && found.identity).toBe(
+        realpathSync(join(home, '.local/share/mise/installs/node/24.22.2/bin/gemini'))
+      )
+    })
+  )
+
+  test(
+    'every installed nvm version is probed, newest first',
+    withHome((home) => {
+      for (const version of ['v18.20.0', 'v22.3.0', 'v20.11.1'])
+        mkdirSync(join(home, '.nvm', 'versions', 'node', version, 'bin'), { recursive: true })
+      const nvmBins = toolInstallBins({}, home, defaultPathProbe()).filter((dir) =>
+        dir.includes('/.nvm/')
+      )
+      expect(nvmBins).toEqual([
+        `${home}/.nvm/versions/node/v22.3.0/bin`,
+        `${home}/.nvm/versions/node/v20.11.1/bin`,
+        `${home}/.nvm/versions/node/v18.20.0/bin`,
+      ])
+    })
+  )
+
+  test(
+    'a tool-manager shim keeps its own path instead of resolving to the manager',
+    withHome((home) => {
+      const mise = join(home, 'brew', 'bin', 'mise')
+      executable(mise)
+      const shims = join(home, '.local', 'share', 'mise', 'shims')
+      mkdirSync(shims, { recursive: true })
+      symlinkSync(mise, join(shims, 'goose'))
+      const found = resolveExecutable({
+        spec: harnessFamilySpec('goose')!,
+        env: { HOME: home, PATH: shims },
+        probe: defaultPathProbe(),
+      })
+      expect(found.found && found.identity).toBe(join(shims, 'goose'))
+    })
+  )
+})
+
+describe('an npm-installed harness on a bare PATH', () => {
+  test(
+    'probes and launches with the node of the install it came from',
+    withHome(async (home) => {
+      // <prefix>/bin/gemini -> ../lib/node_modules/gemini-cli/dist/index.js, with <prefix>/bin/node.
+      const prefix = join(home, '.nvm', 'versions', 'node', 'v22.3.0')
+      const script = join(prefix, 'lib', 'node_modules', 'gemini-cli', 'dist', 'index.js')
+      mkdirSync(dirname(script), { recursive: true })
+      writeFileSync(script, '#!/usr/bin/env node\n', { mode: 0o755 })
+      mkdirSync(join(prefix, 'bin'), { recursive: true })
+      symlinkSync('../lib/node_modules/gemini-cli/dist/index.js', join(prefix, 'bin', 'gemini'))
+      // A stand-in node that answers any script with a version only this install reports.
+      writeFileSync(join(prefix, 'bin', 'node'), '#!/bin/sh\necho 7.7.7\n', { mode: 0o755 })
+
+      const found = resolveExecutable({
+        spec: harnessFamilySpec('gemini')!,
+        env: { HOME: home, PATH: '/usr/bin:/bin' },
+        probe: defaultPathProbe(),
+      })
+      if (!found.found) throw new Error('gemini was not found')
+      expect(found.identity).toBe(realpathSync(script))
+      expect(interpreterDirs(found.identity)).toContain(`${realpathSync(prefix)}/bin`)
+
+      const path = process.env.PATH
+      process.env.PATH = '/usr/bin:/bin'
+      try {
+        expect(await spawnVersionProbe(found.identity, ['--version'])).toEqual({
+          ok: true,
+          version: '7.7.7',
+        })
+      } finally {
+        process.env.PATH = path
+      }
+
+      const launch = acpLaunchFor(
+        { family: 'gemini', executableIdentity: found.identity },
+        { PATH: '/usr/bin:/bin' }
+      )
+      expect(launch?.env['PATH']?.split(':')).toContain(`${realpathSync(prefix)}/bin`)
+    })
+  )
+})
+
+describe('login shell PATH', () => {
+  test('reads only the PATH between the markers, past any profile noise', () => {
+    expect(
+      parseLoginShellPath('welcome!\n__ADEA_LOGIN_PATH_START__/a/bin:/b/bin__ADEA_LOGIN_PATH_END__')
+    ).toBe('/a/bin:/b/bin')
+    expect(parseLoginShellPath('no markers')).toBeUndefined()
+  })
+
+  test('appends new absolute directories after the app PATH, once each', () => {
+    expect(mergePathLists('/usr/bin:/bin', '/opt/homebrew/bin:/usr/bin:relative:/x')).toBe(
+      '/usr/bin:/bin:/opt/homebrew/bin:/x'
+    )
+  })
+
+  test('importing updates the environment discovery reads', async () => {
+    const env: Record<string, string | undefined> = { PATH: '/usr/bin:/bin' }
+    await importLoginShellPath(env, async () => '/Users/me/.local/bin:/usr/bin')
+    expect(env['PATH']).toBe('/usr/bin:/bin:/Users/me/.local/bin')
+    const unchanged: Record<string, string | undefined> = { PATH: '/usr/bin' }
+    await importLoginShellPath(unchanged, async () => undefined)
+    expect(unchanged['PATH']).toBe('/usr/bin')
+  })
+
+  test(
+    'a scan waits for the import before probing',
+    withHome(async (home) => {
+      const bin = join(home, 'login-only', 'bin')
+      executable(join(bin, 'devin'))
+      const env: Record<string, string | undefined> = { HOME: home, PATH: '/nowhere' }
+      const ready = importLoginShellPath(env, async () => bin)
+      const report = await createLocalExecutableDiscoverySource({
+        specs: [harnessFamilySpec('devin')!],
+        env,
+        ready: () => ready,
+        versionProbe: async () => ({ ok: true, version: '3000.12.43' }),
+      }).discover({ scope, now: new Date(0).toISOString() })
+      expect(report.connections.map((entry) => entry.family)).toEqual(['devin'])
+    })
+  )
+})

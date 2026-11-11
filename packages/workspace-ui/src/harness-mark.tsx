@@ -59,6 +59,16 @@ const displayNames: Readonly<Record<string, string>> = {
   codex: 'Codex',
   opencode: 'OpenCode',
   pi: 'Pi',
+  cursor: 'Cursor',
+  kiro: 'Kiro',
+  devin: 'Devin',
+  hermes: 'Hermes',
+  kilo: 'Kilo',
+  gemini: 'Gemini CLI',
+  qwen: 'Qwen Code',
+  goose: 'Goose',
+  copilot: 'Copilot CLI',
+  auggie: 'Auggie',
 }
 
 /** The harness's name as a person says it; an unknown id is shown as it is. */

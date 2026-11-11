@@ -17,7 +17,7 @@ import type {
 } from '@adea-ai/dev-view/chat/model'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
+import { harnessFamilyOrder, harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import type { CostLatencyPreference } from '@adea-ai/workspace-ui/lead-model-ranking'
 import type { RuntimeConnectionInventorySnapshot, Scope } from '@adea-ai/types/dev-runtime'
 import { DEVICE_LEAD_PROFILE_PIN, HARNESS_EFFORT_LABELS, offeredEffortLevels } from '@adea-ai/types'
@@ -26,7 +26,7 @@ import { DEVICE_LEAD_PROFILE_PIN, HARNESS_EFFORT_LABELS, offeredEffortLevels } f
  * The families a machine can launch. Auto prefers them in the order the person arranged in
  * Settings › Connections, which starts as managed Pi first.
  */
-const FAMILY_ORDER = ['pi', 'claude-code', 'codex', 'opencode'] as const
+const FAMILY_ORDER = harnessFamilyOrder
 /** The launchable families in the person's order; any family the order lacks follows in the default. */
 function preferredFamilies(): string[] {
   return harnessOrder.order().filter((family) => FAMILY_ORDER.some((known) => known === family))

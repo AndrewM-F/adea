@@ -9,7 +9,7 @@
 //
 // Observing never mutates: this source reads nothing inside auth markers and
 // writes nothing outside the caller's own stores.
-import { realpathSync, statSync } from 'node:fs'
+import { readdirSync, realpathSync, statSync } from 'node:fs'
 
 import { resolveAcpAdapter } from './acp-adapter'
 import type { HarnessFamilySpec } from './families'
@@ -37,6 +37,11 @@ export type LocalDiscoverySourceOptions = {
   driverVersion?: string
   /** Runs a harness's model listing; tests inject a stub, the default spawns the CLI. */
   modelListing?: ModelListingRunner
+  /**
+   * Settles once `env` is complete; every scan waits for it. The desktop boot passes its login
+   * shell PATH import, so a scan started by a GUI launch sees the PATH a terminal would.
+   */
+  ready?: () => Promise<unknown>
 }
 
 const LOCAL_EXECUTABLE_DRIVER_ID = 'local-executable'
@@ -65,6 +70,13 @@ export function defaultPathProbe(): PathProbe {
         return null
       }
     },
+    listDirectory: (path) => {
+      try {
+        return readdirSync(path)
+      } catch {
+        return []
+      }
+    },
   }
 }
 
@@ -81,6 +93,7 @@ export function createLocalExecutableDiscoverySource(
     // Healthy installs read their models alongside one another, so one slow listing never stacks.
     const candidates: Array<HarnessCandidate | Promise<HarnessCandidate>> = []
     const diagnostics: DiscoveryDiagnostic[] = []
+    await options.ready?.().catch(() => undefined)
 
     for (const spec of specs) {
       const resolved = resolveExecutable({ spec, env, probe })
@@ -217,6 +230,7 @@ function classifyAuth(
   env: DiscoveryEnv,
   probe: PathProbe
 ): AuthClassification {
+  if (spec.selfManagedAuth === true) return { state: 'ready' }
   if (spec.authMarkers.length === 0) return { state: 'unknown' }
   const home = env.HOME
   if (!home) return { state: 'unknown' }
