@@ -125,6 +125,19 @@ export function createChatAttachmentStore(input: {
   // creates a fresh secret Buffer for each operation, so identity separates
   // nested operations even when their secret bytes match.
   const operationAuthenticationKeys = new WeakMap<Buffer, Buffer>()
+  /**
+   * Outbox rows authenticated earlier in the same operation, keyed by the
+   * operation's secret Buffer like the derived key above, and released with it.
+   *
+   * One upload reads the outbox three times (the flush before it, the quota
+   * check, the flush after it), and authenticating every row each time made the
+   * outbox cost grow with the square of the retained events. A row is reused
+   * only when every column now in the database, its MAC included, equals the row
+   * that was authenticated, so the reuse accepts exactly the rows a fresh HMAC
+   * would. Nothing is kept across operations: each operation authenticates the
+   * outbox in full the first time it reads it.
+   */
+  const operationVerifiedOutbox = new WeakMap<Buffer, Map<string, Pending>>()
   const requestedRoot = resolve(input.dataDir)
   let root = requestedRoot
   try {
@@ -320,6 +333,7 @@ export function createChatAttachmentStore(input: {
       }
       operationAuthenticationKeys.get(secret)?.fill(0)
       operationAuthenticationKeys.delete(secret)
+      operationVerifiedOutbox.delete(secret)
       secret.fill(0)
     }
     if (failed)
@@ -446,38 +460,53 @@ export function createChatAttachmentStore(input: {
   }
   function authenticatedOutbox(db: Database, secret: Buffer): Pending[] {
     const rows = db.query<Pending, []>('SELECT * FROM attachment_outbox ORDER BY rowid').all()
+    let verified = operationVerifiedOutbox.get(secret)
+    if (!verified) {
+      verified = new Map()
+      operationVerifiedOutbox.set(secret, verified)
+    }
     // Authenticate selectors before filtering, just as delivery state before skipping.
-    for (const event of rows)
+    for (const event of rows) {
+      const earlier = verified.get(event.id)
+      if (earlier !== undefined && samePending(earlier, event)) continue
       if (![0, 1, 2].includes(event.delivered) || event.mac !== eventMac(event, secret))
         throw new AttachmentError('corrupt_state')
+      verified.set(event.id, event)
+    }
     return rows
   }
+  /** Whether `current` is, column for column, the outbox row authenticated as `verified`. */
+  function samePending(verified: Pending, current: Pending): boolean {
+    return (
+      verified.id === current.id &&
+      verified.binding === current.binding &&
+      verified.generation === current.generation &&
+      verified.session_id === current.session_id &&
+      verified.kind === current.kind &&
+      verified.payload === current.payload &&
+      verified.occurred_at === current.occurred_at &&
+      verified.mac === current.mac &&
+      verified.delivered === current.delivered
+    )
+  }
   /**
-   * Whether `current` is the row the memo authenticated.
+   * Whether `current` has the columns of the row the memo authenticated.
    *
-   * The comparison is exact on every column, and on the sealed payload byte
-   * for byte, so it is a statement about the bytes now in the row and not a
-   * stored claim about them. A row that differs in any column or any payload
-   * byte is authenticated again, and it is the authentication that refuses a
-   * corrupt record. Each column is compared on its own, so no field can be
-   * read as the start of the next one. A byte comparison replaces a digest of
-   * the payload: hashing every retained payload on every upload was quadratic
-   * in the retained bytes and dominated the byte-quota test, while the
-   * comparison is a memory compare and accepts exactly the rows the digest did.
+   * Each column is compared on its own, so no field can be read as the start
+   * of the next one. attachmentUsage pairs this with an exact comparison of
+   * the sealed payload in SQLite, so together they are a statement about the
+   * bytes now in the row and not a stored claim about them: a row that differs
+   * in any column or any payload byte is authenticated again, and it is the
+   * authentication that refuses a corrupt record.
    */
-  function sameRow(verified: Row, current: Row): boolean {
+  function sameColumns(verified: Omit<Row, 'sealed'>, current: Omit<Row, 'sealed'>): boolean {
     return (
       verified.id === current.id &&
       verified.binding === current.binding &&
       verified.state === current.state &&
       verified.byte_length === current.byte_length &&
       verified.upload_key === current.upload_key &&
-      verified.fingerprint === current.fingerprint &&
-      Buffer.from(
-        verified.sealed.buffer,
-        verified.sealed.byteOffset,
-        verified.sealed.byteLength
-      ).equals(current.sealed)
+      verified.fingerprint === current.fingerprint
     )
   }
 
@@ -486,20 +515,37 @@ export function createChatAttachmentStore(input: {
     secret: Buffer,
     options: { readonly authenticateAll?: boolean } = {}
   ): Readonly<{ recordCount: number; liveBytes: number }> {
-    // The whole row is read, payload included: the cache key is a digest of
-    // the payload now in the row, so a payload that changed is authenticated
-    // again instead of keeping an earlier verdict.
-    const rows = db.query<Row, []>('SELECT * FROM attachments').all()
-    const records = new Map<string, { row: Row; attachment: ChatAttachment }>()
+    // A memoised verdict is reused only for a row whose columns all equal the
+    // authenticated row and whose sealed payload SQLite compares byte for byte
+    // with the authenticated payload (sealed=?), inside this transaction. Any
+    // difference reads the full row and authenticates it again. The comparison
+    // runs in SQLite so an unchanged payload is not copied out on every upload,
+    // which made the byte quota cost grow with the square of the stored bytes.
+    const columns = db
+      .query<Omit<Row, 'sealed'>, []>(
+        'SELECT id,binding,upload_key,fingerprint,state,byte_length FROM attachments'
+      )
+      .all()
+    const unchanged = db.query<{ same: number }, [Uint8Array, string]>(
+      'SELECT sealed=? AS same FROM attachments WHERE id=?'
+    )
+    const full = db.query<Row, [string]>('SELECT * FROM attachments WHERE id=?')
+    const records = new Map<string, { row: Omit<Row, 'sealed'>; attachment: ChatAttachment }>()
     let liveBytes = 0
-    for (const row of rows) {
+    for (const row of columns) {
       const verified = options.authenticateAll ? undefined : verifiedRows.get(row.id)
       let attachment: ChatAttachment
-      if (verified !== undefined && sameRow(verified.row, row)) {
+      if (
+        verified !== undefined &&
+        sameColumns(verified.row, row) &&
+        unchanged.get(verified.row.sealed, row.id)?.same === 1
+      ) {
         attachment = verified.attachment
       } else {
-        attachment = record(row, secret).attachment
-        verifiedRows.set(row.id, { row, attachment })
+        const current = full.get(row.id)
+        if (!current) throw new AttachmentError('corrupt_state')
+        attachment = record(current, secret).attachment
+        verifiedRows.set(row.id, { row: current, attachment })
       }
       if (attachment.state === 'available') liveBytes += attachment.byteLength
       records.set(attachment.attachmentId, { row, attachment })
@@ -581,7 +627,7 @@ export function createChatAttachmentStore(input: {
       )
         throw new AttachmentError('corrupt_state')
     }
-    return { recordCount: rows.length, liveBytes }
+    return { recordCount: columns.length, liveBytes }
   }
   function flush(db: Database, binding: AttachmentBinding, secret: Buffer): void {
     const pending = authenticatedOutbox(db, secret).filter(
