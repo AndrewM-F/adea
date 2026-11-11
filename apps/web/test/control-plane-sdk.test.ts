@@ -64,8 +64,39 @@ describe('published SDK administration boundary', () => {
     })
     expect(new Headers(sent?.headers).get('x-correlation-id')).toBe(traceId)
     expect(new Headers(sent?.headers).get('x-request-id')).toBe(requestId)
-    expect(sent?.redirect).toBe('error')
+    // Workers refuse `redirect: 'error'`; the hop asks for 'manual' and refuses a 3xx itself.
+    expect(sent?.redirect).toBe('manual')
     expect(sent?.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  test('refuses a redirect from the Control Plane instead of following it', async () => {
+    for (const status of [301, 302, 307, 308]) {
+      await expect(
+        postControlPlane(
+          credential,
+          path,
+          request(),
+          hop(
+            () =>
+              new Response(null, { status, headers: { location: 'https://elsewhere.example/' } })
+          ),
+          operation
+        )
+      ).rejects.toMatchObject({ code: 'CONTROL_PLANE_UNAVAILABLE', status: 503 })
+    }
+  })
+
+  test('calls the platform fetch as a plain function, never as a method of the SDK client', async () => {
+    const dependencies = hop(() => Response.json(response()))
+    // Like Workers' global fetch: "Illegal invocation" for any receiver but none or globalThis.
+    dependencies.fetch = async function (this: unknown) {
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation')
+      return Response.json(response())
+    } as typeof fetch
+    expect(await postControlPlane(credential, path, request(), dependencies, operation)).toEqual({
+      items: [],
+      page: {},
+    })
   })
 
   test('rejects incompatible, malformed, and miscorrelated success responses', async () => {
