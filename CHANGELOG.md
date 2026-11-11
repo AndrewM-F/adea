@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.119.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.13...v0.119.0) (2026-11-11)
+
+
+### Features
+
+* **desktop:** drive the workspace's other machines from the signed-in app ([bb74338](https://gitlab.com/adea-ai/ade/adea/commit/bb74338a64f3d0fd6a6078cd5253df6a21279817))
+
 ## [0.118.13](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.12...v0.118.13) (2026-11-11)
 
 
