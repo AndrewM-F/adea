@@ -76,7 +76,9 @@ export default defineConfig({
           : 'cd apps/web && bun run dev',
         url: baseURL,
         reuseExistingServer: !process.env.CI && isolatedPort === undefined,
-        timeout: 120_000,
+        // The dev server (asset sync + vite) can take minutes to answer on a loaded
+        // shared CI runner; a slow start is not a test failure, so CI waits longer.
+        timeout: process.env.CI ? 300_000 : 120_000,
         env: {
           ...process.env,
           ...e2eDatabaseEnvironment,

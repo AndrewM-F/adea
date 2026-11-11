@@ -10,6 +10,8 @@
 // The built files are answered on the page's own origin under BUNDLE_PREFIX; loading them from
 // the loopback bundle server instead is refused by Chromium's local network access checks.
 import { test as base } from '@playwright/test'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 import { buildHarnesses, type BuiltHarnesses } from './bundled-harness-server'
 
@@ -28,7 +30,18 @@ type HarnessBuilds = {
   byId(id: number): BuiltHarnesses | undefined
 }
 
-export const test = base.extend<{ bundledAppHarness: void }, { harnessBuilds: HarnessBuilds }>({
+// Harness entries a spec names, as the app's dev server would serve them.
+function specHarnessEntries(specFile: string): string[] {
+  const names = new Set(readFileSync(specFile, 'utf8').match(/[\w.-]+-app\.tsx/g) ?? [])
+  return [...names]
+    .map((name) => resolve(process.cwd(), 'apps/web/e2e/helpers', name))
+    .filter((entry) => existsSync(entry))
+}
+
+export const test = base.extend<
+  { bundledAppHarness: void; prebuiltAppHarness: void },
+  { harnessBuilds: HarnessBuilds }
+>({
   harnessBuilds: [
     // oxlint-disable-next-line no-empty-pattern -- Playwright requires the fixture argument shape.
     async ({}, use) => {
@@ -93,5 +106,16 @@ export const test = base.extend<{ bundledAppHarness: void }, { harnessBuilds: Ha
       await use()
     },
     { auto: true },
+  ],
+  // A worker builds a harness the first time a page asks for it. On a loaded runner that build
+  // can outlast the spec's first 15 s expectation, and a failed test restarts the worker, so its
+  // retry rebuilds and fails the same way. Building the spec's harnesses before the test body,
+  // under this fixture's own time budget, leaves the test's expectations to the page alone.
+  prebuiltAppHarness: [
+    async ({ harnessBuilds }, use, testInfo) => {
+      await Promise.all(specHarnessEntries(testInfo.file).map((entry) => harnessBuilds.get(entry)))
+      await use()
+    },
+    { auto: true, timeout: 180_000 },
   ],
 })
