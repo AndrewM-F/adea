@@ -6,6 +6,7 @@ include:
       - templates/security.yml
       - templates/bun.yml
   - local: .gitlab/desktop-release.yml
+  - local: .gitlab/desktop-qualify.yml
 
 # Several of adea's unit tests assert on timing and fail while the Mac is under heavy load.
 # The test scripts pass --timeout=$ADEA_TEST_TIMEOUT_MS (5 seconds when unset, as locally). A preload

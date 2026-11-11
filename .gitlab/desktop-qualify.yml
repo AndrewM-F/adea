@@ -1,0 +1,53 @@
+# Installer qualification for the linux-x64 desktop daily (adea#36). After the tag pipeline's
+# desktop-daily:linux-x64 job publishes Adea-<tag>-linux-x64-Setup.tar.gz and its archive, this job
+# downloads both from the GitLab release, runs the real installer in a disposable x86-64 container,
+# observes the installed app (installed version, launch, offline reads) with app-framework's
+# `release-step qualify`, and links the receipt on the release. Tag pipelines only.
+
+desktop-qualify:linux-x64:
+  extends: .adea-linux
+  stage: test
+  interruptible: false
+  resource_group: desktop-release
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $DESKTOP_RELEASE_ENABLED == "true"
+  # The emulated x86-64 runner: 2 CPUs, 8 GB, one job at a time, a fresh container per job.
+  tags: [linux-x64, tests]
+  timeout: 60m
+  image:
+    name: registry.gitlab.com/adea-ai/misc/ci-templates/ci-desktop:2026.11.5-7
+    docker:
+      platform: $ADEA_RUNNER_PLATFORM
+  variables:
+    ADEA_RUNNER_PLATFORM: linux/amd64
+    # The qualifier refuses to install into a machine it does not own; a Docker job container is one.
+    FRAMEWORK_DISPOSABLE_RUNNER: 'true'
+    GIT_DEPTH: '0'
+  script:
+    - git fetch -q origin main
+    - bun install --frozen-lockfile
+    - export RELEASE_TAG="$CI_COMMIT_TAG" SOURCE_SHA="$CI_COMMIT_SHA"
+    # Payloads go outside the checkout: local provenance refuses untracked files in it.
+    - payloads="$TMPDIR/payloads" && mkdir -p "$payloads"
+    - |
+      api="$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG/assets/links"
+      curl -fsS --retry 3 -H "JOB-TOKEN: $CI_JOB_TOKEN" "$api" |
+        jq -r '.[] | select(.name | test("linux-x64")) | "\(.name)\t\(.url)"' |
+        while IFS="$(printf '\t')" read -r name url; do
+          echo "downloading $name"
+          curl -fsSL --retry 3 -o "$payloads/$name" "$url"
+        done
+      ls -l "$payloads"
+      [ -n "$(ls -A "$payloads")" ] || { echo "no linux-x64 files on release $CI_COMMIT_TAG"; exit 1; }
+    - cd apps/desktop
+    # The app launches under a virtual display and its own D-Bus session (ci-desktop image).
+    - xvfb-run -a dbus-run-session -- bunx --bun adea-release-step qualify linux-x64 "$payloads"
+  after_script:
+    # Artifacts must be inside the checkout; the receipts are copied there after qualification.
+    - mkdir -p qualification && cp "$CI_BUILDS_DIR/.tmp/$CI_JOB_ID"/payloads/*-test-*.json qualification/ 2>/dev/null || true
+    - rm -rf "$CI_BUILDS_DIR/.tmp/$CI_JOB_ID"
+  artifacts:
+    when: always
+    expire_in: 90 days
+    paths:
+      - qualification/
