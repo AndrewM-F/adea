@@ -503,9 +503,13 @@ export function DesktopWorkspaceEntry(props: {
           </Alert>
         </div>
       </Show>
+      {/* Not keyed on the summary: a device-local Home's summary is rebuilt
+          whenever its look changes (icon, name, accent), and remounting the
+          whole workspace for that dropped Settings and stranded the window on
+          "Opening workspace…". The inner Show below remounts on a real
+          workspace or principal change. */}
       <Show
         when={activeWorkspace()}
-        keyed
         fallback={
           <Show
             when={workspaceState() && workspaceState()!.workspaces.length === 0 && client()}
@@ -537,7 +541,7 @@ export function DesktopWorkspaceEntry(props: {
           // closures just like a workspace switch does.
           <Show
             when={JSON.stringify([
-              workspace.id,
+              workspace().id,
               workspaceState() ? (workspaceState()!.userId ?? null) : undefined,
             ])}
             keyed
@@ -545,10 +549,10 @@ export function DesktopWorkspaceEntry(props: {
             {(_identityKey) => (
               <DesktopWorkspace
                 accountLabel={workspaceState()?.accountLabel ?? undefined}
-                activeWorkspace={workspace}
+                activeWorkspace={workspace()}
                 deviceLocal={workspaceState()?.deviceLocal === true}
                 devScope={devScope}
-                devScopeWorkspaceId={workspace.id}
+                devScopeWorkspaceId={workspace().id}
                 hostedWorkspaceReachable={!workspaceState()?.deviceLocal && status() !== 'offline'}
                 appVersion={appVersion()}
                 busy={busy()}
