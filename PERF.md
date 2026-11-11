@@ -115,10 +115,17 @@ Reading the numbers:
   the budget is restated.
 - A workspace switch is a full re-snapshot: about 300 ms with no frames on the reference Mac.
 - Resources stay flat: GPU estimate and heap after 10 switches equal the first scene's.
-- The lower-end budget (p95 ≤ 33 ms) is **not met**: with the CPU slowed 4x the 731-entity scene
-  draws at about 12 fps and a switch takes 1.2–1.35 s. The scene is CPU-bound, not GPU-bound
-  (same GPU as the reference run). Follow-up: adea-ai/3d/agent-sim#5 (per-frame CPU cost and
-  switch re-snapshot cost).
+- With the CPU slowed 4x the 731-entity scene drew at about 12 fps and a switch took 1.2–1.35 s:
+  it was CPU-bound, not GPU-bound. Fixed in agent-sim !17 (#5), see below.
+
+After agent-sim !17 (characters baked once into static models and cloned per agent; static scene
+objects keep their matrices), same bench, three Metal runs and two 4x-CPU runs:
+
+- Reference Mac: first load 24–27 ms, a workspace switch 5.7–6.8 ms (was about 310 ms, and frames
+  keep drawing through the switch burst), settled p50 / p95 16.7 / 18.3 ms, JS heap about 21 MB.
+- Lower-end proxy (CPU 4x): first load 101–114 ms, a switch 22–31 ms, after diffs 17.6–18.9 /
+  20.6–22.2 ms, settled 17.1–17.7 / 19.7–20.2 ms. The lower-end budget (p95 ≤ 33 ms) is **met**.
+- About 20 agents using the default character were not drawn before !17; they now render.
 - Software rendering (SwiftShader, no GPU) drew 0–3 frames per 5 s window and is not a usable
   target; Virtual view needs a hardware GPU.
 - A real lower-end device has not been measured; the 4x CPU throttle is the stand-in.
