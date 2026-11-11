@@ -3,6 +3,14 @@
 # scripts/desktop-release.test.ts. The caller defines `say` and `sha256` and sets bucket, work,
 # out and dry, plus CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 
+# Whether <sha> is a commit in this repository that carries both installer scripts.
+release_has_installers() { # <sha>
+  local f
+  for f in install.sh install.ps1; do
+    git cat-file -e "$1:scripts/$f" 2>/dev/null || return 1
+  done
+}
+
 feed_s3() {
   AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
     AWS_DEFAULT_REGION=auto AWS_REQUEST_CHECKSUM_CALCULATION=when_required \

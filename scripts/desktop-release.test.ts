@@ -56,6 +56,10 @@ describe('GitLab desktop release', () => {
     expect(linux.tags).toEqual(['linux-x64', 'tests'])
     expect(linux.image?.docker).toEqual({ platform: '$ADEA_RUNNER_PLATFORM', user: 'root' })
     expect(linux.variables?.ADEA_RUNNER_PLATFORM).toBe('linux/amd64')
+    // tsc's process.execve aborts in the emulated container; the launcher then falls back.
+    expect(linux.variables?.NODE_OPTIONS).toBe(
+      '--import=data:text/javascript,delete%20process.execve'
+    )
     expect(linux.before_script!.join('\n')).not.toContain('desktop-release.sh')
     expect(linux.script).toHaveLength(1)
     expect(linux.script![0]).toStartWith('setpriv --reuid=ci --regid=ci --init-groups ')
@@ -167,6 +171,49 @@ function feedFixture() {
     writeFileSync(join(out, 'upload-plan.json'), JSON.stringify({ objects }))
   return { bucket, out, stage, publish, run, plan }
 }
+
+describe('stable promotion installers', () => {
+  // A temporary repository standing in for this one: one commit from before the installers,
+  // and one that carries them.
+  const repo = mkdtempSync(join(tmpdir(), 'desktop-release-installers-'))
+  const git = (...args: string[]) =>
+    spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      encoding: 'utf8',
+    }).stdout.trim()
+  git('init', '-q')
+  writeFileSync(join(repo, 'README'), 'before\n')
+  git('add', '.')
+  git('commit', '-qm', 'before the installers')
+  const before = git('rev-parse', 'HEAD')
+  mkdirSync(join(repo, 'scripts'))
+  for (const name of ['install.sh', 'install.ps1']) writeFileSync(join(repo, 'scripts', name), name)
+  git('add', '.')
+  git('commit', '-qm', 'installers')
+  const after = git('rev-parse', 'HEAD')
+  const has = (sha: string) =>
+    spawnSync(
+      'bash',
+      [
+        '-c',
+        `source ${JSON.stringify(resolve(root, 'scripts/desktop-release-feed.sh'))}; release_has_installers "$1"`,
+        'has',
+        sha,
+      ],
+      { cwd: repo }
+    ).status
+
+  test('a commit that carries both installers ships them', () => {
+    expect(has(after)).toBe(0)
+  })
+
+  test("a commit from before the installers keeps the feed's current ones", () => {
+    expect(has(before)).not.toBe(0)
+  })
+
+  test("a commit missing from this history keeps the feed's current ones", () => {
+    expect(has('5706cc8d77d94f4b5f16c9a5770dc34a6b84e5fd')).not.toBe(0)
+  })
+})
 
 describe('desktop release feed upload', () => {
   test('an existing immutable object of the same size but other bytes is refused', () => {
