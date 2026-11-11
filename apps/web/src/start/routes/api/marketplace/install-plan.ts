@@ -3,7 +3,6 @@ import { withRequestScope } from '../../../../server/request-scope'
 import {
   guardDesktopWorkspaceRequest,
   handleDesktopWorkspacePreflight,
-  withDesktopWorkspaceCors,
 } from '../../../../server/desktop-workspace'
 import { authorizeWorkspace } from '../../../../server/workspace-authorization'
 import { resolveWorkspacePrincipal } from '../../../../server/workspace-principal'
@@ -13,10 +12,14 @@ import {
 } from '../../../../server/workspace-response'
 import {
   inboundCorrelation,
-  MarketplaceProxyError,
   proxyMarketplaceInstallPlan,
 } from '../../../../server/marketplace-proxy'
 import { controlPlaneScopeResolver } from '../../../../server/control-plane-scope'
+import {
+  isRecord,
+  marketplaceInvalidRequest,
+  marketplaceProxyErrorResponse,
+} from '../../../../server/marketplace-route'
 
 function isPlanInput(value: unknown): value is {
   pluginId: string
@@ -39,7 +42,7 @@ function isPlanInput(value: unknown): value is {
     typeof input.requestedHarness === 'string' &&
     input.requestedHarness.length > 0 &&
     input.requestedHarness.length <= 128 &&
-    isObject(identity) &&
+    isRecord(identity) &&
     typeof identity.workspaceId === 'string' &&
     identity.workspaceId.length > 0 &&
     typeof identity.userId === 'string' &&
@@ -47,34 +50,6 @@ function isPlanInput(value: unknown): value is {
   )
 }
 
-function invalidRequest(request: Request) {
-  return withDesktopWorkspaceCors(
-    Response.json(
-      { code: 'invalid_request', message: 'Invalid marketplace plan request' },
-      { status: 400 }
-    ),
-    request
-  )
-}
-
-function proxyError(request: Request, error: unknown) {
-  if (error instanceof MarketplaceProxyError)
-    return withDesktopWorkspaceCors(
-      Response.json({ code: error.code, message: error.message }, { status: error.status }),
-      request
-    )
-  return withDesktopWorkspaceCors(
-    Response.json(
-      { code: 'CONTROL_PLANE_UNAVAILABLE', message: 'Control Plane is unavailable' },
-      { status: 503 }
-    ),
-    request
-  )
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
 async function post(request: Request) {
   const rejected = guardDesktopWorkspaceRequest(request)
   if (rejected) return rejected
@@ -84,9 +59,10 @@ async function post(request: Request) {
   try {
     body = await request.json()
   } catch {
-    return invalidRequest(request)
+    return marketplaceInvalidRequest(request, 'Invalid marketplace plan request')
   }
-  if (!isPlanInput(body)) return invalidRequest(request)
+  if (!isPlanInput(body))
+    return marketplaceInvalidRequest(request, 'Invalid marketplace plan request')
   const workspaceId = body.workspaceIdentity.workspaceId
   const authorization = await authorizeWorkspace(
     resolution.principal,
@@ -107,18 +83,15 @@ async function post(request: Request) {
       headers: { 'cache-control': 'no-store' },
     })
   } catch (error) {
-    return proxyError(request, error)
+    return marketplaceProxyErrorResponse(request, error)
   }
 }
 
-function options(request: Request) {
-  return handleDesktopWorkspacePreflight(request)
-}
 export const Route = createFileRoute('/api/marketplace/install-plan')({
   server: {
     handlers: {
       POST: ({ request }) => withRequestScope(() => post(request)),
-      OPTIONS: ({ request }) => withRequestScope(() => options(request)),
+      OPTIONS: ({ request }) => withRequestScope(() => handleDesktopWorkspacePreflight(request)),
     },
   },
 })

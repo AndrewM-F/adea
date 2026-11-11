@@ -5,14 +5,16 @@
 // through `desktop_app_icon_apply`, and the shell re-applies it at boot.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+// The colourway list, its default and its guard are the app UI's; the shell adds only the
+// persisted pick and the native applier.
+import {
+  appIconVariants as APP_ICON_VARIANTS,
+  defaultAppIcon as DEFAULT_APP_ICON,
+  isAppIconVariant,
+  type AppIconVariant,
+} from '../../../../packages/ui/src/lib/app-icon'
 
-export const APP_ICON_VARIANTS = ['white', 'violet', 'black'] as const
-export type AppIconVariant = (typeof APP_ICON_VARIANTS)[number]
-const DEFAULT_APP_ICON: AppIconVariant = 'white'
-
-export function isAppIconVariant(value: unknown): value is AppIconVariant {
-  return typeof value === 'string' && (APP_ICON_VARIANTS as readonly string[]).includes(value)
-}
+export { APP_ICON_VARIANTS, isAppIconVariant, type AppIconVariant }
 
 /** The persisted pick; anything missing, unreadable or unknown is the default. */
 export function appIconFor(dataDir: string): AppIconVariant {
