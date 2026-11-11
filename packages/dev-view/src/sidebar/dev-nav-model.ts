@@ -29,12 +29,7 @@
  *   member's other workspaces or their counts (the top bar's switcher does).
  */
 import { displayBranch } from '../branch-name'
-import type {
-  TaskLifecycleState,
-  WorkspaceAccent,
-  WorkspaceAccentId,
-  WorkspaceLogo,
-} from '@adea-ai/types'
+import type { TaskLifecycleState, WorkspaceAccent, WorkspaceLogo } from '@adea-ai/types'
 import type { GitButlerSessionBranch, HarnessRun, WorktreeKind } from '@adea-ai/types/dev-runtime'
 import {
   sortProjectLeaves,
@@ -71,7 +66,7 @@ export type DevNavCloudProject = Readonly<{
   name: string
   sortOrder: number
   iconKey?: string
-  accent?: WorkspaceAccentId | null
+  accent?: WorkspaceAccent | null
   sourceKind?: 'none' | 'repository'
 }>
 

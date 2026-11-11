@@ -7,7 +7,7 @@ import '@adea-ai/app-ui/dev-view.css'
  * repository to a project. Composed only from published primitives; the
  * runtime and cloud calls arrive as callbacks.
  */
-import type { WorkspaceAccentId } from '@adea-ai/types'
+import type { WorkspaceAccent } from '@adea-ai/types'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import {
@@ -435,7 +435,7 @@ export function DevNewProjectDialog(
 export type DevProjectIdentity = Readonly<{
   name: string
   iconKey: string
-  accent: WorkspaceAccentId | null
+  accent: WorkspaceAccent | null
 }>
 
 /**
@@ -472,7 +472,7 @@ export function DevProjectSettingsDialog(
 ) {
   const [name, setName] = createSignal(props.identity.name)
   const [iconKey, setIconKey] = createSignal(props.identity.iconKey)
-  const [accent, setAccent] = createSignal<WorkspaceAccentId | null>(props.identity.accent)
+  const [accent, setAccent] = createSignal<WorkspaceAccent | null>(props.identity.accent)
   const [defaults, setDefaults] = createSignal<ProjectDefaults>()
   const [defaultsUnavailable, setDefaultsUnavailable] = createSignal(false)
   const [harnessId, setHarnessId] = createSignal('')
@@ -570,7 +570,7 @@ export function DevProjectSettingsDialog(
           iconKey={iconKey()}
           onIconKeyChange={setIconKey}
           accent={accent()}
-          onAccentChange={(value) => setAccent(value as WorkspaceAccentId | null)}
+          onAccentChange={(value) => setAccent(value as WorkspaceAccent | null)}
           nameDisabled={!props.onSaveIdentity}
           disabled={!props.onSaveIdentity}
         />

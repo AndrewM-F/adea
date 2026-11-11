@@ -92,6 +92,13 @@ test('guest project metadata creates, reopens, edits and restores through the re
     accent: 'blue',
   })
   expect(edited.project.version).toBe(2)
+  // A project takes a custom colour exactly as a workspace does; anything else is refused.
+  const custom = await s.client.updateProject(s.workspaceId, PROJECT, { accent: '#3a7bd5' })
+  expect(custom.project.accent).toBe('#3a7bd5')
+  await expect(
+    s.client.updateProject(s.workspaceId, PROJECT, { accent: 'teal' as never })
+  ).rejects.toThrow()
+  await s.client.updateProject(s.workspaceId, PROJECT, { accent: 'blue' })
   expect((await s.client.getProject(s.workspaceId, PROJECT)).project.name).toBe('Renamed')
   await s.client.archiveProject(s.workspaceId, PROJECT)
   expect(await s.client.listProjects(s.workspaceId)).toEqual([])

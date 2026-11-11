@@ -575,17 +575,17 @@ test('General saves workspace identity changes as they are made', async ({ page 
     )
     .toMatchObject({ name: 'Renamed harness', scene: 'home', version: 3 })
 
-  // The first swatch is "Inherit (default)" and starts checked; a preset
+  // The first swatch is "Inherit the app accent" and starts checked; a preset
   // replaces it and choosing Inherit again clears the override.
   const accent = panel.getByRole('radiogroup', { name: 'Workspace accent' })
-  await expect(accent.getByRole('radio', { name: 'Inherit (default)' })).toBeChecked()
+  await expect(accent.getByRole('radio', { name: 'Inherit the app accent' })).toBeChecked()
   await accent.getByRole('radio', { name: 'Violet' }).press('Space')
   await expect
     .poll(async () =>
       JSON.parse((await page.locator('#harness-root').getAttribute('data-workspace')) ?? '{}')
     )
     .toMatchObject({ accent: 'violet', version: 4 })
-  await accent.getByRole('radio', { name: 'Inherit (default)' }).press('Space')
+  await accent.getByRole('radio', { name: 'Inherit the app accent' }).press('Space')
   await expect
     .poll(async () =>
       JSON.parse((await page.locator('#harness-root').getAttribute('data-workspace')) ?? '{}')

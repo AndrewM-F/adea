@@ -55,7 +55,7 @@ export async function updateProjectRequest(
   }
   if ('accent' in candidate) {
     // A project paints with a theme accent only; null returns it to the
-    // workspace accent. Custom colours are a workspace-level choice.
+    // workspace accent. Custom colours wait on the projects accent check.
     const accent = candidate.accent
     if (
       accent !== null &&

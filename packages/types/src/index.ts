@@ -237,10 +237,10 @@ export type ProjectMemberRole = 'viewer' | 'editor'
 
 export type ProjectSummary = Readonly<{
   /**
-   * The accent the project's icon paints with: a theme accent id, or null to
-   * inherit the workspace (and so the app) accent.
+   * The accent the project's icon paints with: a theme accent id, a custom
+   * lowercase `#rrggbb`, or null to inherit the workspace (and so the app) accent.
    */
-  accent: WorkspaceAccentId | null
+  accent: WorkspaceAccent | null
   createdAt: string
   iconKey: string
   id: string
