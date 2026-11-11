@@ -1160,7 +1160,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     : undefined
                 }
                 leafLeading={(leaf) =>
-                  worktreesOff() && leaf.kind === 'checkout' ? (
+                  // GitButler's mark only when GitButler manages the checkout; worktrees turned
+                  // off by hand without GitButler is a plain main checkout.
+                  worktreesOff() &&
+                  leaf.kind === 'checkout' &&
+                  gitButler()?.gitbutler.state === 'installed' ? (
                     <GitButlerMark size={14} decorative />
                   ) : undefined
                 }

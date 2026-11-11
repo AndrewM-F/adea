@@ -96,6 +96,10 @@ function fakeGitButler(initial: GitButlerState, script: { installSteps?: GitButl
       calls.push('openApp')
       return current
     },
+    async authorizeWorktreeFolder(path: string) {
+      calls.push(`authorize:${path}`)
+      return `${path.replace(/\/$/, '')}`
+    },
   }
   return { gitbutler, calls }
 }
@@ -121,12 +125,14 @@ const ON = 'On. Each session can get its own worktree folder.'
 /** The panel over a fake client, with the preferences held the way the settings panel holds them. */
 function panel(
   gitbutler: SourceControlGitButler | undefined,
-  initial: Partial<Pick<WorkspacePreferences, 'worktrees' | 'worktreeCopyEnv'>> = {}
+  initial: Partial<Pick<WorkspacePreferences, 'worktrees' | 'worktreeCopyEnv'>> = {},
+  pickFolder?: () => Promise<string | null>
 ) {
   const [worktrees, setWorktrees] = createSignal<WorkspacePreferences['worktrees']>(
     initial.worktrees ?? 'auto'
   )
   const [copyEnv, setCopyEnv] = createSignal(initial.worktreeCopyEnv ?? true)
+  const [folder, setFolder] = createSignal('')
   const writes: unknown[] = []
   const container = mount(() => (
     <SourceControlSettings
@@ -141,6 +147,12 @@ function panel(
         writes.push({ worktreeCopyEnv: value })
         setCopyEnv(value)
       }}
+      worktreeFolder={folder()}
+      onWorktreeFolderChange={(value) => {
+        writes.push({ worktreeFolder: value })
+        setFolder(value)
+      }}
+      {...(pickFolder ? { pickFolder } : {})}
     />
   ))
   return { container, writes }
@@ -330,5 +342,34 @@ describe('source control settings', () => {
     await waitFor(() => updates.length === 2, 'the worktrees choice')
     expect(updates[1]).toEqual({ worktrees: 'off' })
     await waitFor(() => text(container).includes(OFF), 'the Off caption')
+  })
+
+  test('Change… picks a folder, has the runtime authorize it, and saves it; Reset restores the default', async () => {
+    const { gitbutler, calls } = fakeGitButler(missingState)
+    const { container, writes } = panel(gitbutler, {}, async () => '/Users/x/Worktrees')
+    await waitFor(() => text(container).includes(ON), 'the On caption')
+    button(container, 'Change…')!.click()
+    await waitFor(() => writes.length > 0, 'the folder saved')
+    expect(calls).toContain('authorize:/Users/x/Worktrees')
+    expect(writes).toEqual([{ worktreeFolder: '/Users/x/Worktrees' }])
+    await waitFor(
+      () =>
+        container.querySelector('[data-slot="worktree-folder"]')?.textContent ===
+        '/Users/x/Worktrees/<repo>/<name>',
+      'the new folder shown'
+    )
+    button(container, 'Reset')!.click()
+    await waitFor(() => writes.length === 2, 'the folder reset')
+    expect(writes[1]).toEqual({ worktreeFolder: '' })
+  })
+
+  test('a cancelled pick saves nothing', async () => {
+    const { gitbutler, calls } = fakeGitButler(missingState)
+    const { container, writes } = panel(gitbutler, {}, async () => null)
+    await waitFor(() => text(container).includes(ON), 'the On caption')
+    button(container, 'Change…')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(writes).toEqual([])
+    expect(calls.some((call) => call.startsWith('authorize:'))).toBe(false)
   })
 })

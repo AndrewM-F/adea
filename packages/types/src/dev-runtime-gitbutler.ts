@@ -53,7 +53,7 @@ export type GitButlerState = Readonly<{
   install: GitButlerInstallProgress
   /**
    * Effective Worktrees switch. The choice is the `worktrees` desktop preference ('auto' | 'on' |
-   * 'off'); 'auto' is OFF when GitButler is installed and ON otherwise. Windows is always ON.
+   * 'off'); 'auto' is OFF when a supported GitButler is installed and ON otherwise. Windows is always ON.
    */
   worktrees: boolean
   /** Windows: worktrees cannot be turned off. */

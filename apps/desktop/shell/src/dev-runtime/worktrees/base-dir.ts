@@ -14,8 +14,32 @@ export function ensureWorktreeBaseDir(
     roots: Pick<RootBookmarkAuthority, 'list'>
     scope: Scope
     repoCanonicalRoot: string
+    /** Settings › Source control › Worktree folder: `<folder>/<repo>` when an active authorized
+     *  root covers the folder; otherwise the default below. */
+    preferredFolder?: string
   }>
 ): string {
+  const preferred = input.preferredFolder ? resolve(input.preferredFolder) : undefined
+  if (preferred) {
+    const authorized = input.roots
+      .list({ scope: input.scope })
+      .items.some(
+        (entry) =>
+          entry.state === 'active' &&
+          (preferred === entry.canonicalRoot || preferred.startsWith(entry.canonicalRoot + sep))
+      )
+    // The base actually used is `<folder>/<repo name>`, so check that path, not only the folder:
+    // choosing the repository's own parent would make the base the repository itself. A base that
+    // is, or is inside, or contains the repository falls back to the default below.
+    const repo = resolve(input.repoCanonicalRoot)
+    const base = join(preferred, basename(repo))
+    const within = (child: string, parent: string) =>
+      child === parent || child.startsWith(parent + sep)
+    if (authorized && !within(base, repo) && !within(repo, base)) {
+      mkdirSync(base, { recursive: true, mode: 0o700 })
+      return base
+    }
+  }
   // Any active authorized folder above the repository covers it: the grant is the owner's, whether
   // the folder is itself a repository or only holds them (a plain parent such as ~/Developer).
   const covering = input.roots

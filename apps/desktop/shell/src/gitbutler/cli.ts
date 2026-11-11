@@ -314,13 +314,24 @@ export type ButCli = Readonly<{
 }>
 
 export function createButCli(
-  input: Readonly<{ binary: string; run?: ButRun; timeoutMs?: number }>
+  input: Readonly<{
+    binary: string
+    run?: ButRun
+    timeoutMs?: number
+    /** Extra environment for every call (tests point `HOME` at a scratch folder so `but` keeps
+     *  its project storage out of the user's GitButler app). */
+    env?: Record<string, string | undefined>
+  }>
 ): ButCli {
   const run = input.run ?? runBut
   const timeoutMs = input.timeoutMs ?? BUT_CALL_TIMEOUT_MS
 
   async function call(cwd: string, args: readonly string[]): Promise<string> {
-    const result = await run(input.binary, args, { cwd, timeoutMs })
+    const result = await run(input.binary, args, {
+      cwd,
+      timeoutMs,
+      ...(input.env ? { env: input.env } : {}),
+    })
     if (result.exitCode !== 0) {
       const stderr = result.stderr.trim()
       if (/No git repository found/i.test(stderr))

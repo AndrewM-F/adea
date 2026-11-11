@@ -8,7 +8,7 @@
 // and Adea's own commit, checkout and merge-back are refused (gitWriteGuard).
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 
 import type {
   GitButlerConsent,
@@ -43,7 +43,8 @@ export function effectiveWorktrees(
   if (platform === 'win32') return true
   if (preference === 'on') return true
   if (preference === 'off') return false
-  return installation.state !== 'installed'
+  // 'auto' turns worktrees off only for a GitButler Adea can drive; an older `but` keeps them on.
+  return !(installation.state === 'installed' && installation.supported)
 }
 
 export function readWorktreesPreference(dataDir: string): WorktreesPreference {
@@ -70,6 +71,20 @@ export function readWorktreeCopyEnv(dataDir: string): boolean {
     return raw.worktreeCopyEnv !== false
   } catch {
     return true
+  }
+}
+
+/** Settings › Source control › Worktree folder; empty means the default location. */
+export function readWorktreeFolder(dataDir: string): string {
+  try {
+    const raw = JSON.parse(
+      readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8')
+    ) as { worktreeFolder?: unknown }
+    return typeof raw.worktreeFolder === 'string' && isAbsolute(raw.worktreeFolder)
+      ? raw.worktreeFolder
+      : ''
+  } catch {
+    return ''
   }
 }
 

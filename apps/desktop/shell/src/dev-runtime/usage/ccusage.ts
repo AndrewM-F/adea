@@ -48,11 +48,26 @@ export class UsageHostError extends Error {
 }
 
 type CcusageRunResult = Readonly<{ exitCode: number; stdout: string; stderr: string }>
-export type CcusageRun = (binary: string, args: readonly string[]) => Promise<CcusageRunResult>
+export type CcusageRun = (
+  binary: string,
+  args: readonly string[],
+  /** Aborted when Usage is turned off: the child is killed and its partial output dropped. */
+  signal?: AbortSignal
+) => Promise<CcusageRunResult>
 
-/** Argv-only, bounded spawn: no shell, a timeout, and a stdout cap. */
-function spawnCcusage(binary: string, args: readonly string[]): Promise<CcusageRunResult> {
+const turnedOff = () => new UsageHostError('unavailable', 'Usage was turned off')
+
+/** Argv-only, bounded spawn: no shell, a timeout, a stdout cap, and an abort. */
+function spawnCcusage(
+  binary: string,
+  args: readonly string[],
+  signal?: AbortSignal
+): Promise<CcusageRunResult> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(turnedOff())
+      return
+    }
     const child = spawn(binary, [...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
@@ -66,6 +81,7 @@ function spawnCcusage(binary: string, args: readonly string[]): Promise<CcusageR
       if (settled) return
       settled = true
       clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
       if (error) reject(error)
       else resolve(result!)
     }
@@ -73,6 +89,12 @@ function spawnCcusage(binary: string, args: readonly string[]): Promise<CcusageR
       child.kill('SIGKILL')
       finish(new UsageHostError('timeout', 'ccusage did not finish within its time limit'))
     }, CCUSAGE_TIMEOUT_MS)
+    const onAbort = () => {
+      child.kill('SIGKILL')
+      out.length = 0
+      finish(turnedOff())
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
     child.stdout.on('data', (chunk: Buffer) => {
       outBytes += chunk.length
       if (outBytes > CCUSAGE_OUTPUT_CAP_BYTES) {
@@ -341,6 +363,8 @@ export type CcusageHostInput = Readonly<{
   defaultTimezone?: () => string
   /** Extra pi-agent session folders (`--pi-path`), e.g. a managed Pi outside ~/.pi. */
   piSessionDirs?: () => readonly string[]
+  /** Called after the opt-in changes, e.g. so Agents & usage drops its cached ccusage rows. */
+  onEnabledChange?: (enabled: boolean) => void
 }>
 
 export type CcusageHost = Readonly<{
@@ -352,10 +376,33 @@ export type CcusageHost = Readonly<{
   adapter: UsageAdapter
 }>
 
-type CacheEntry = { at: number; job: Promise<ParsedSections | UsageBlock[]> }
+/** A scan: `finishedAt` is set when it settles, so the TTL and "Updated" count from the data;
+ *  `abort` kills it when Usage is turned off. */
+type CacheEntry = {
+  job: Promise<ParsedSections | UsageBlock[]>
+  finishedAt?: number
+  abort: AbortController
+}
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const ZONE = /^[A-Za-z0-9_+\-/]{1,64}$/
+/** A zone ccusage accepts: one this runtime's Intl knows (a well-formed but unknown name exits 2). */
+function isKnownZone(zone: string): boolean {
+  try {
+    return Intl.DateTimeFormat('en-US', { timeZone: zone }).resolvedOptions().timeZone.length > 0
+  } catch {
+    return false
+  }
+}
+/** `YYYY-MM-DD` of `at` in `timeZone`. */
+function dayIn(at: number, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at)
+}
 
 function sum(rows: readonly UsageTokenCounts[]): UsageTokenCounts {
   const keys = [
@@ -386,12 +433,85 @@ function installFailure(error: unknown): UsageHostError {
   )
 }
 
+// ---------- slicing one scan into a requested range ----------
+
+const inRange = (day: string, since?: string, until?: string) =>
+  (since === undefined || day >= since) && (until === undefined || day <= until)
+
+/** The Monday that starts `day`'s week (ccusage's weekly periods start on Monday). */
+function mondayOf(day: string): string {
+  const date = new Date(`${day}T00:00:00Z`)
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7))
+  return date.toISOString().slice(0, 10)
+}
+
+/** Several rows of one period merged: per agent, and per model within each agent. */
+function mergeRows(period: string, rows: readonly UsageReportRow[]): UsageReportRow {
+  const byAgent = new Map<string, UsageAgentRow[]>()
+  for (const row of rows)
+    for (const agent of row.agents)
+      byAgent.set(agent.agent, [...(byAgent.get(agent.agent) ?? []), agent])
+  const agents = [...byAgent].map(([agent, parts]): UsageAgentRow => {
+    const byModel = new Map<string, UsageModelBreakdown[]>()
+    for (const part of parts)
+      for (const model of part.models)
+        byModel.set(model.model, [...(byModel.get(model.model) ?? []), model])
+    return {
+      agent,
+      ...sum(parts),
+      models: [...byModel].map(([model, items]) => ({ model, ...sum(items) })),
+    }
+  })
+  return { period, ...sum(agents), agents }
+}
+
+/**
+ * One full-history scan cut to [since, until] (days in the report's zone). Days and sessions are
+ * filtered; weeks and months are rebuilt from the kept days, so a range that starts mid-week
+ * counts only its own days, as ccusage itself does with `--since`.
+ */
+function sliceSections(
+  parsed: ParsedSections,
+  since: string | undefined,
+  until: string | undefined,
+  timezone: string
+): ParsedSections {
+  if (since === undefined && until === undefined) return parsed
+  const days = (parsed.sections.daily ?? []).filter((row) => inRange(row.period, since, until))
+  const group = (key: (day: string) => string) => {
+    const buckets = new Map<string, UsageReportRow[]>()
+    for (const row of days) {
+      const period = key(row.period)
+      buckets.set(period, [...(buckets.get(period) ?? []), row])
+    }
+    return [...buckets].map(([period, rows]) => mergeRows(period, rows))
+  }
+  const sessions = (parsed.sections.session ?? []).filter(
+    (row) =>
+      row.lastActivity !== undefined &&
+      inRange(dayIn(Date.parse(row.lastActivity), timezone), since, until)
+  )
+  return {
+    sections: {
+      daily: days,
+      weekly: group(mondayOf),
+      monthly: group((day) => day.slice(0, 7)),
+      session: sessions,
+    },
+    totals: sum(days),
+    unpricedModels: parsed.unpricedModels,
+  }
+}
+
 export function createCcusageHost(input: CcusageHostInput): CcusageHost {
   const run = input.run ?? spawnCcusage
   const now = input.now ?? Date.now
   const defaultTimezone =
     input.defaultTimezone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const cache = new Map<string, CacheEntry>()
+  // The latest opt-in request: an enable still installing must not overwrite a later choice.
+  let intent = 0
+  let intended: boolean | undefined
 
   const readEnabled = (): boolean => {
     try {
@@ -417,7 +537,7 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     sources: [...CCUSAGE_SOURCE_FOLDERS],
   })
 
-  async function exec(args: readonly string[]): Promise<string> {
+  async function exec(args: readonly string[], signal?: AbortSignal): Promise<string> {
     let binary: string
     try {
       // After an Adea update ships a newer lockfile, the first report reinstalls.
@@ -425,7 +545,14 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     } catch (error) {
       throw installFailure(error)
     }
-    const result = await run(binary, args)
+    if (signal?.aborted) throw turnedOff()
+    let result: CcusageRunResult
+    try {
+      result = await run(binary, args, signal)
+    } catch (error) {
+      throw signal?.aborted ? turnedOff() : error
+    }
+    if (signal?.aborted) throw turnedOff()
     if (result.exitCode !== 0)
       throw new UsageHostError(
         'unavailable',
@@ -434,30 +561,46 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     return result.stdout
   }
 
+  /** One scan per zone and price mode: no `--since`/`--until` (a range costs ccusage about the
+   *  same as all history), so every period and range is sliced from the same result. */
   function common(request: UsageReportRequest, timezone: string): string[] {
     const args = ['--json', '--timezone', timezone]
     if (request.onlinePrices !== true) args.push('--offline')
-    if (request.since) args.push('--since', request.since)
-    if (request.until) args.push('--until', request.until)
     return args
   }
 
-  function cached<T extends ParsedSections | UsageBlock[]>(
+  /** Resolves the scan's value and when it finished (the report's `generatedAt`). */
+  async function cached<T extends ParsedSections | UsageBlock[]>(
     key: string,
     refresh: boolean,
-    load: () => Promise<T>
-  ): Promise<T> {
+    load: (signal: AbortSignal) => Promise<T>
+  ): Promise<{ value: T; finishedAt: number }> {
+    // Results expire and keys carry today's date, so drop old entries rather than keep them all.
+    for (const [stale, entry] of cache)
+      if (entry.finishedAt !== undefined && now() - entry.finishedAt >= CCUSAGE_CACHE_MS)
+        cache.delete(stale)
     const hit = cache.get(key)
-    if (hit && !refresh && now() - hit.at < CCUSAGE_CACHE_MS) return hit.job as Promise<T>
-    // A refresh joins a scan that is already running rather than starting a second one.
-    if (hit && refresh && now() - hit.at < 5_000) return hit.job as Promise<T>
-    const job = load()
-    const entry = { at: now(), job }
-    cache.set(key, entry)
-    job.catch(() => {
-      if (cache.get(key) === entry) cache.delete(key)
-    })
-    return job
+    // A running scan is always joined (a refresh too): scans take about a minute.
+    const fresh = hit && (hit.finishedAt === undefined || !refresh)
+    let entry: CacheEntry
+    if (fresh) entry = hit
+    else {
+      const abort = new AbortController()
+      entry = { job: load(abort.signal), abort }
+    }
+    if (!fresh) {
+      cache.set(key, entry)
+      entry.job.then(
+        () => {
+          entry.finishedAt = now()
+        },
+        () => {
+          if (cache.get(key) === entry) cache.delete(key)
+        }
+      )
+    }
+    const value = (await entry.job) as T
+    return { value, finishedAt: entry.finishedAt ?? now() }
   }
 
   async function report(request: UsageReportRequest): Promise<UsageReport> {
@@ -473,7 +616,7 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
       if (value !== undefined && !DATE.test(value))
         throw new UsageHostError('invalid_state', `${name} must be YYYY-MM-DD`)
     const timezone = request.timezone ?? defaultTimezone()
-    if (!ZONE.test(timezone))
+    if (!ZONE.test(timezone) || !isKnownZone(timezone))
       throw new UsageHostError('invalid_state', 'timezone is not an IANA zone')
     const base = common(request, timezone)
     const key = JSON.stringify([base, request.granularity === 'blocks'])
@@ -489,9 +632,13 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     }
 
     if (request.granularity === 'blocks') {
-      const blocks = await cached(key, refresh, async () =>
-        parseBlocksReport(await exec(['blocks', ...base]))
+      const scanned = await cached(key, refresh, async (signal) =>
+        parseBlocksReport(await exec(['blocks', ...base], signal))
       )
+      const blocks = scanned.value.filter((block) =>
+        inRange(dayIn(Date.parse(block.startTime), timezone), request.since, request.until)
+      )
+      header.generatedAt = new Date(scanned.finishedAt).toISOString()
       const kept = blocks.slice(-USAGE_REPORT_MAX_ROWS)
       const totals = kept.reduce(
         (total, block) => ({
@@ -520,19 +667,24 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     }
 
     const piDirs = input.piSessionDirs?.() ?? []
-    const parsed = await cached(key, refresh, async () =>
+    const scanned = await cached(key, refresh, async (signal) =>
       parseUnifiedReport(
-        await exec([
-          'daily',
-          ...base,
-          '--by-agent',
-          '--sections',
-          'daily,weekly,monthly,session',
-          ...(piDirs.length > 0 ? ['--pi-path', piDirs.join(',')] : []),
-        ]),
+        await exec(
+          [
+            'daily',
+            ...base,
+            '--by-agent',
+            '--sections',
+            'daily,weekly,monthly,session',
+            ...(piDirs.length > 0 ? ['--pi-path', piDirs.join(',')] : []),
+          ],
+          signal
+        ),
         ['daily', 'weekly', 'monthly', 'session']
       )
     )
+    const parsed = sliceSections(scanned.value, request.since, request.until, timezone)
+    header.generatedAt = new Date(scanned.finishedAt).toISOString()
     const wanted = request.agents && request.agents.length > 0 ? new Set(request.agents) : undefined
     let rows = parsed.sections[request.granularity] ?? []
     if (wanted) {
@@ -563,18 +715,38 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
   async function setEnabled(enabled: boolean): Promise<UsageAppState> {
     // Turning Usage off clears every saved result and deletes the download; turning it on
     // installs first, so a failed install (offline, checksum mismatch) leaves Usage off.
+    // Turning off stops any scan still reading transcripts and drops what it read.
+    for (const entry of cache.values()) entry.abort.abort()
     cache.clear()
+    const mine = ++intent
+    intended = enabled
     if (enabled) {
       try {
-        await input.installer.install()
+        // A verified install is kept; only a missing or outdated one is (re)installed.
+        // A tampered or unreadable install throws in verified(): reinstall it.
+        let kept: string | undefined
+        try {
+          kept = input.installer.verified()
+        } catch {
+          kept = undefined
+        }
+        if (!kept) await input.installer.install()
       } catch (error) {
+        if (mine !== intent) return status()
         throw installFailure(error)
+      }
+      // Turned off (or on again) while this install ran: the later choice stands. If it was off,
+      // remove what this install just wrote.
+      if (mine !== intent) {
+        if (intended === false) input.installer.remove()
+        return status()
       }
     } else {
       input.installer.remove()
     }
     mkdirSync(dirname(input.statePath), { recursive: true, mode: 0o700 })
     writeFileSync(input.statePath, `${JSON.stringify({ enabled })}\n`, { mode: 0o600 })
+    input.onEnabledChange?.(enabled)
     return status()
   }
 
@@ -586,10 +758,15 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
       if (!readEnabled()) return { ok: true, observations: [] }
       const until = new Date(now())
       const since = new Date(now() - 29 * 86_400_000)
-      const day = (date: Date) => date.toISOString().slice(0, 10)
+      // Days in the same zone the report groups by, so "the last 30 days" ends today here.
+      const zone = defaultTimezone()
       let monthly: UsageReport
       try {
-        monthly = await report({ granularity: 'daily', since: day(since), until: day(until) })
+        monthly = await report({
+          granularity: 'daily',
+          since: dayIn(since.getTime(), zone),
+          until: dayIn(until.getTime(), zone),
+        })
       } catch (error) {
         return {
           ok: false,

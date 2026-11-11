@@ -36,6 +36,12 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
       candidate.worktrees === 'on' || candidate.worktrees === 'off' ? candidate.worktrees : 'auto',
     worktreeCopyEnv:
       typeof candidate.worktreeCopyEnv === 'boolean' ? candidate.worktreeCopyEnv : true,
+    worktreeFolder:
+      typeof candidate.worktreeFolder === 'string' &&
+      /^(?:\/|[A-Za-z]:[\\/])/.test(candidate.worktreeFolder) &&
+      candidate.worktreeFolder.length <= 4096
+        ? candidate.worktreeFolder
+        : '',
     version: 1,
   })
 }

@@ -114,6 +114,14 @@ export type CcusageInstaller = Readonly<{
   remove(): void
 }>
 
+const passThrough = (names: readonly string[]): Record<string, string> =>
+  Object.fromEntries(
+    names.flatMap((name) => {
+      const value = process.env[name]
+      return value ? [[name, value]] : []
+    })
+  )
+
 export function createCcusageInstaller(input: CcusageInstallerInput): CcusageInstaller {
   const run = input.run ?? runBunInstall
   const target = () => ccusageTarget(input.platform, input.arch)
@@ -172,6 +180,18 @@ export function createCcusageInstaller(input: CcusageInstallerInput): CcusageIns
       XDG_CONFIG_HOME: home,
       BUN_INSTALL_CACHE_DIR: join(input.root, '.cache'),
       NO_COLOR: '1',
+      // Network settings only: a proxy or a private CA must still reach the npm registry.
+      ...passThrough([
+        'HTTP_PROXY',
+        'HTTPS_PROXY',
+        'NO_PROXY',
+        'http_proxy',
+        'https_proxy',
+        'no_proxy',
+        'NODE_EXTRA_CA_CERTS',
+        'SSL_CERT_FILE',
+        'TMPDIR',
+      ]),
     }
     let result: Awaited<ReturnType<RunInstall>>
     try {

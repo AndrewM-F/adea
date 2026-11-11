@@ -4,6 +4,7 @@
 // installer GitButler publishes, checks it, and runs it non-interactively at the version Adea was
 // tested against (compat.json). Only app.gitbutler.com and releases.gitbutler.com are contacted.
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -27,20 +28,35 @@ export class GitButlerInstallError extends Error {
   }
 }
 
-export type InstallerInfo = Readonly<{ url: string; size: number; os: string; arch: string }>
+export type InstallerInfo = Readonly<{
+  url: string
+  size: number
+  os: string
+  arch: string
+  /** The installer's sha256, when GitButler's info publishes one (hex). */
+  sha256?: string
+}>
 
-/** GitButler's installer endpoint names. macOS only for now: the check needs `codesign`. */
+/** Where Linux users install GitButler themselves while no checksum is published. */
+const MANUAL_INSTALL_HINT =
+  'Install GitButler from gitbutler.com; Adea then finds `but` in ~/.local/bin.'
+
+/**
+ * GitButler's installer endpoint names. macOS verifies the download with `codesign`; Linux has
+ * none, so it needs the sha256 GitButler's installer info publishes (and refuses without one).
+ */
 function installerTarget(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch
-): Readonly<{ os: 'macos'; arch: 'aarch64' | 'x86_64' }> {
+): Readonly<{ os: 'macos' | 'linux'; arch: 'aarch64' | 'x86_64' }> {
   const cpu = ({ arm64: 'aarch64', x64: 'x86_64' } as Record<string, 'aarch64' | 'x86_64'>)[arch]
-  if (platform !== 'darwin' || !cpu)
+  const os = platform === 'darwin' ? 'macos' : platform === 'linux' ? 'linux' : undefined
+  if (!os || !cpu)
     throw new GitButlerInstallError(
       'gitbutler_install_unsupported',
-      `Adea can install GitButler on macOS only (this is ${platform}/${arch}); install it from gitbutler.com`
+      `Adea can't install GitButler on ${platform}/${arch}. ${MANUAL_INSTALL_HINT}`
     )
-  return { os: 'macos', arch: cpu }
+  return { os, arch: cpu }
 }
 
 /** Throws unless `url` is https on one of GitButler's two installer hosts. */
@@ -80,7 +96,18 @@ export function decodeInstallerInfo(value: unknown): InstallerInfo {
       'unexpected installer info from GitButler'
     )
   assertAllowedUrl(o.url)
-  return { url: o.url, size: o.size, os: o.os, arch: o.arch }
+  if (o.sha256 !== undefined && (typeof o.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(o.sha256)))
+    throw new GitButlerInstallError(
+      'gitbutler_installer_untrusted',
+      'unexpected installer checksum from GitButler'
+    )
+  return {
+    url: o.url,
+    size: o.size,
+    os: o.os,
+    arch: o.arch,
+    ...(typeof o.sha256 === 'string' ? { sha256: o.sha256.toLowerCase() } : {}),
+  }
 }
 
 type InstallProgress = Readonly<{
@@ -217,6 +244,13 @@ export function createGitButlerInstaller(input: GitButlerInstallerInput): GitBut
     const progress = options.onProgress ?? (() => {})
     progress({ phase: 'resolving', fraction: 0 })
     const meta = await resolveInfo(options.signal)
+    const target = installerTarget(input.platform, input.arch)
+    // Linux has no codesign: without a published checksum there is nothing to verify against.
+    if (target.os === 'linux' && !meta.sha256)
+      throw new GitButlerInstallError(
+        'gitbutler_installer_unverified',
+        `GitButler doesn't publish a checksum for its Linux installer, so Adea won't run it. ${MANUAL_INSTALL_HINT}`
+      )
 
     progress({ phase: 'downloading', fraction: 0.05 })
     const response = await doFetch(assertAllowedUrl(meta.url).toString(), {
@@ -249,10 +283,16 @@ export function createGitButlerInstaller(input: GitButlerInstallerInput): GitBut
         'installer size does not match'
       )
 
+    const bytes = Buffer.concat(chunks)
+    if (meta.sha256 && createHash('sha256').update(bytes).digest('hex') !== meta.sha256)
+      throw new GitButlerInstallError(
+        'gitbutler_installer_unverified',
+        'the GitButler installer checksum does not match'
+      )
     mkdirSync(input.root, { recursive: true })
     const installer = join(input.root, 'but-installer')
     rmSync(installer, { force: true })
-    writeFileSync(installer, Buffer.concat(chunks), { mode: 0o700 })
+    writeFileSync(installer, bytes, { mode: 0o700 })
     chmodSync(installer, 0o700)
 
     progress({ phase: 'verifying', fraction: 0.32 })
@@ -260,11 +300,14 @@ export function createGitButlerInstaller(input: GitButlerInstallerInput): GitBut
       PATH: input.env?.PATH ?? process.env.PATH ?? '/usr/bin:/bin',
       HOME: input.env?.HOME ?? process.env.HOME ?? '',
     }
-    const verify = await run('/usr/bin/codesign', ['--verify', '--strict', installer], {
-      env,
-      timeoutMs: 30_000,
-      signal: options.signal,
-    })
+    const verify =
+      target.os === 'macos'
+        ? await run('/usr/bin/codesign', ['--verify', '--strict', installer], {
+            env,
+            timeoutMs: 30_000,
+            signal: options.signal,
+          })
+        : { exitCode: 0, output: '' } // Linux: the sha256 above is the check.
     if (verify.exitCode !== 0) {
       rmSync(installer, { force: true })
       throw new GitButlerInstallError(

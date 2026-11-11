@@ -246,6 +246,7 @@ describe('desktop workspace preferences boundary', () => {
       windowSurface: 'frosted',
       worktrees: 'auto',
       worktreeCopyEnv: true,
+      worktreeFolder: '',
       version: 1,
     })
   })

@@ -17,7 +17,7 @@
 // one session's work never lands on another's branch.
 // Each session also gets a short rule in its prompt: stay on your branch, don't run git commit,
 // checkout, switch, merge or rebase; Adea commits for you.
-import { isAbsolute, relative, sep } from 'node:path'
+import { isAbsolute, normalize, relative, sep } from 'node:path'
 
 import type { ButCli } from './cli'
 
@@ -121,8 +121,9 @@ function toolCallFacts(update: unknown): ToolCallFacts | undefined {
 
 /** Absolute or relative → repo-relative with `/`, or undefined when outside the repo. */
 export function repoRelative(repoRoot: string, path: string): string | undefined {
-  const rel = isAbsolute(path) ? relative(repoRoot, path) : path
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return undefined
+  const rel = isAbsolute(path) ? relative(repoRoot, path) : normalize(path)
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+    return undefined
   return rel.split(sep).join('/')
 }
 
@@ -142,6 +143,7 @@ export type SessionBranchCoordinator = Readonly<{
   observe(sessionId: string, update: unknown): Promise<TurnOutcome | undefined>
   /** Marks the start of a turn (a prompt sent). */
   turnStarted(sessionId: string): Promise<void>
+  /** The session closed: it stops claiming files and blocking its peers; its branch is kept. */
   end(sessionId: string): void
 }>
 
@@ -157,6 +159,8 @@ type Live = {
   overlapped: boolean
   /** Uncommitted paths present when the turn started; undefined when they could not be read. */
   before: Set<string> | undefined
+  /** Closed: kept only so its branch name stays reserved and a resumed session reuses it. */
+  ended: boolean
 }
 
 export function createSessionBranchCoordinator(
@@ -179,7 +183,9 @@ export function createSessionBranchCoordinator(
     return c
   }
   const peers = (self: Live) =>
-    [...live.values()].filter((l) => l !== self && l.record.repoRoot === self.record.repoRoot)
+    [...live.values()].filter(
+      (l) => l !== self && !l.ended && l.record.repoRoot === self.record.repoRoot
+    )
 
   async function uncommitted(repo: string): Promise<Set<string>> {
     const status = await cli().status(repo)
@@ -190,6 +196,11 @@ export function createSessionBranchCoordinator(
     entry.turnOpen = false
     entry.calls.clear()
     const repo = entry.record.repoRoot
+    // This turn's baseline and claims, captured now: a close (`end`) or the next turn may replace
+    // or clear the live ones while this completion waits for `but status`.
+    const before = entry.before
+    const overlapped = entry.overlapped
+    const claimed = new Set(entry.claimed)
     return serial(repo, async () => {
       try {
         const now = await uncommitted(repo)
@@ -197,13 +208,14 @@ export function createSessionBranchCoordinator(
         const claimedByOthers = new Set(others.flatMap((o) => [...o.claimed]))
         // A change no tool call claimed is this session's only when nothing else could have made
         // it: the starting state is known, and no other session's turn overlapped this one.
-        const before = entry.before
-        const ownsUnclaimed = before !== undefined && !entry.overlapped
+        const ownsUnclaimed = before !== undefined && !overlapped
         const paths = [...now].filter(
-          (p) =>
-            !claimedByOthers.has(p) && (entry.claimed.has(p) || (ownsUnclaimed && !before.has(p)))
+          (p) => !claimedByOthers.has(p) && (claimed.has(p) || (ownsUnclaimed && !before.has(p)))
         )
-        if (paths.length === 0) return { kind: 'nothing' } as const
+        if (paths.length === 0) {
+          for (const p of entry.claimed) if (!now.has(p)) entry.claimed.delete(p)
+          return { kind: 'nothing' } as const
+        }
         const result = await cli().commit(
           repo,
           entry.record.branch,
@@ -211,6 +223,8 @@ export function createSessionBranchCoordinator(
           paths
         )
         for (const p of paths) entry.claimed.delete(p)
+        // A claim on a path that is no longer uncommitted (reverted, or committed elsewhere) is spent.
+        for (const p of entry.claimed) if (!now.has(p)) entry.claimed.delete(p)
         return {
           kind: 'committed',
           branch: result.branch,
@@ -229,7 +243,10 @@ export function createSessionBranchCoordinator(
   return {
     async begin({ sessionId, repoRoot, title }) {
       const existing = live.get(sessionId)
-      if (existing) return existing.record
+      if (existing) {
+        existing.ended = false
+        return existing.record
+      }
       return serial(repoRoot, async () => {
         const status = await cli().status(repoRoot)
         const taken = new Set([
@@ -246,6 +263,7 @@ export function createSessionBranchCoordinator(
           turnOpen: false,
           overlapped: false,
           before: undefined,
+          ended: false,
         })
         return record
       })
@@ -301,7 +319,11 @@ export function createSessionBranchCoordinator(
       return undefined
     },
     end(sessionId) {
-      live.delete(sessionId)
+      const entry = live.get(sessionId)
+      if (!entry) return
+      entry.ended = true
+      entry.turnOpen = false
+      entry.claimed.clear()
     },
   }
 }

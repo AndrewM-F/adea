@@ -26,6 +26,8 @@ type ProviderCache = {
   backoffUntil: number
   backoffAttempt: number
   inFlight: Promise<void> | undefined
+  /** Bumped by `forget`: a poll that started earlier drops its result. */
+  generation: number
 }
 
 export type UsageService = Readonly<{
@@ -37,6 +39,8 @@ export type UsageService = Readonly<{
   refreshStale(): Promise<void>
   /** Manual refresh: immediate for buckets past the 60-second floor. */
   manualRefresh(provider?: string): Promise<void>
+  /** Drops a provider's cached records and any poll still running for it (a user opt-out). */
+  forget(provider: string): void
 }>
 
 export type UsageServiceInput = Readonly<{
@@ -63,6 +67,7 @@ export function createUsageService(input: UsageServiceInput): UsageService {
         backoffUntil: 0,
         backoffAttempt: 0,
         inFlight: undefined,
+        generation: 0,
       }
       buckets.set(provider, bucket)
     }
@@ -128,18 +133,20 @@ export function createUsageService(input: UsageServiceInput): UsageService {
 
   async function poll(adapter: UsageAdapter, bucket: ProviderCache): Promise<void> {
     if (bucket.inFlight) return bucket.inFlight
+    const generation = bucket.generation
     const job = (async () => {
       try {
         const result = await adapter.fetchUsage({ now })
-        applyResult(adapter, bucket, result)
+        if (generation === bucket.generation) applyResult(adapter, bucket, result)
       } catch (error) {
-        applyResult(adapter, bucket, {
-          ok: false,
-          code: 'unavailable',
-          message: error instanceof Error ? error.message : 'usage adapter failed',
-        })
+        if (generation === bucket.generation)
+          applyResult(adapter, bucket, {
+            ok: false,
+            code: 'unavailable',
+            message: error instanceof Error ? error.message : 'usage adapter failed',
+          })
       } finally {
-        bucket.inFlight = undefined
+        if (generation === bucket.generation) bucket.inFlight = undefined
       }
     })()
     bucket.inFlight = job
@@ -187,6 +194,17 @@ export function createUsageService(input: UsageServiceInput): UsageService {
         jobs.push(poll(adapter, bucket))
       }
       await Promise.all(jobs)
+    },
+
+    forget(provider) {
+      const bucket = buckets.get(provider)
+      if (!bucket) return
+      bucket.generation += 1
+      bucket.records = []
+      bucket.lastFetchAt = 0
+      bucket.backoffUntil = 0
+      bucket.backoffAttempt = 0
+      bucket.inFlight = undefined
     },
   }
 }

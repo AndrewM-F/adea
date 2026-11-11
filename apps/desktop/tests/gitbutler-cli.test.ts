@@ -355,7 +355,100 @@ describe('GitButler installer', () => {
     })
   })
 
-  test('non-macOS is unsupported', async () => {
+  describe('Linux', () => {
+    const body = new Uint8Array([9, 8, 7, 6, 5])
+    const sha = new Bun.CryptoHasher('sha256').update(body).digest('hex')
+    const linuxFetch =
+      (extra: Record<string, unknown>, seen: string[] = []): FetchLike =>
+      async (url) => {
+        seen.push(url)
+        return url.startsWith('https://app.gitbutler.com/installers/info/linux/')
+          ? new Response(
+              JSON.stringify({
+                url: 'https://releases.gitbutler.com/installers/latest/linux/x86_64/but-installer',
+                size: body.byteLength,
+                os: 'linux',
+                arch: 'x86_64',
+                ...extra,
+              })
+            )
+          : new Response(body)
+      }
+
+    test('no published checksum: refuses before downloading and points to the manual install', async () => {
+      const seen: string[] = []
+      const commands: string[] = []
+      const installer = createGitButlerInstaller({
+        root: tempDir(),
+        fetch: linuxFetch({}, seen),
+        run: async (command) => {
+          commands.push(command)
+          return { exitCode: 0, output: '' }
+        },
+        platform: 'linux',
+        arch: 'x64',
+        locate: async () => '/home/x/.local/bin/but',
+      })
+      const failure = installer.install({})
+      await expect(failure).rejects.toMatchObject({ code: 'gitbutler_installer_unverified' })
+      await expect(failure).rejects.toThrow('~/.local/bin')
+      expect(seen).toEqual(['https://app.gitbutler.com/installers/info/linux/x86_64'])
+      expect(commands).toEqual([])
+    })
+
+    test('a matching sha256 runs the installer (no codesign) and re-detects ~/.local/bin/but', async () => {
+      const root = tempDir()
+      const calls: { command: string; env: Record<string, string>; timeoutMs: number }[] = []
+      const installer = createGitButlerInstaller({
+        root,
+        fetch: linuxFetch({ sha256: sha.toUpperCase() }),
+        run: async (command, _args, options) => {
+          calls.push({ command, env: options.env, timeoutMs: options.timeoutMs })
+          return { exitCode: 0, output: '' }
+        },
+        platform: 'linux',
+        arch: 'arm64',
+        locate: async () => '/home/x/.local/bin/but',
+        env: { PATH: '/usr/bin', HOME: '/home/x' },
+      })
+      expect(await installer.install({})).toBe('/home/x/.local/bin/but')
+      expect(calls.map((c) => c.command)).toEqual([join(root, 'but-installer')])
+      expect(calls[0]!.env).toEqual({
+        PATH: '/usr/bin',
+        HOME: '/home/x',
+        GITBUTLER_NONINTERACTIVE: '1',
+        GITBUTLER_VERSION: '0.23.2',
+      })
+      expect(calls[0]!.timeoutMs).toBe(300_000)
+    })
+
+    test('a mismatched sha256 never runs the installer', async () => {
+      const commands: string[] = []
+      const installer = createGitButlerInstaller({
+        root: tempDir(),
+        fetch: linuxFetch({ sha256: '0'.repeat(64) }),
+        run: async (command) => {
+          commands.push(command)
+          return { exitCode: 0, output: '' }
+        },
+        platform: 'linux',
+        arch: 'x64',
+        locate: async () => undefined,
+      })
+      await expect(installer.install({})).rejects.toMatchObject({
+        code: 'gitbutler_installer_unverified',
+      })
+      expect(commands).toEqual([])
+    })
+
+    test('a malformed checksum in the info is refused', () => {
+      expect(() => decodeInstallerInfo({ ...info, sha256: 'not-a-sha' })).toThrow(
+        GitButlerInstallError
+      )
+    })
+  })
+
+  test('Windows is unsupported', async () => {
     const installer = createGitButlerInstaller({
       root: tempDir(),
       platform: 'win32',

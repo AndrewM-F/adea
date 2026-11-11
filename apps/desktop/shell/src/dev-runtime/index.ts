@@ -86,7 +86,12 @@ import { RUN_TERMINAL_STATES } from './harness/status'
 import { createUsageService, type UsageService } from './usage/service'
 import { ccusageStatePath, createCcusageHost } from './usage/ccusage'
 import { registerUsageRuntime } from './usage/register'
-import { createGitButlerHost, readWorktreeCopyEnv, type GitButlerHost } from '../gitbutler/host'
+import {
+  createGitButlerHost,
+  readWorktreeCopyEnv,
+  readWorktreeFolder,
+  type GitButlerHost,
+} from '../gitbutler/host'
 import { withGitButlerSessions } from '../gitbutler/driver'
 import { registerGitButlerRuntime } from './gitbutler/register'
 import { createCcusageInstaller } from '../ccusage/install'
@@ -724,6 +729,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         ...(gitRemoteEnv ? { resolveFetchEnv: gitRemoteEnv } : {}),
         gitButlerGuard: gitButler.gitWriteGuard,
         copyEnvFiles: () => readWorktreeCopyEnv(input.dataDir),
+        worktreeFolder: () => readWorktreeFolder(input.dataDir),
       })
     : undefined
 
@@ -998,6 +1004,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         bun: process.execPath,
       }),
       statePath: ccusageStatePath(input.dataDir),
+      // Turning Usage off also drops its rows from Agents & usage, including a poll in flight.
+      onEnabledChange: (enabled) => {
+        if (!enabled) usage?.forget(ccusageHost.adapter.provider)
+      },
     })
     registerUsageRuntime({ authority: input.authority, host: ccusageHost })
     const usageAdapters = [

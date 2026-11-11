@@ -10,11 +10,13 @@ import {
   effectiveWorktrees,
   GitButlerHostError,
   readWorktreeCopyEnv,
+  readWorktreeFolder,
   readWorktreesPreference,
   type WorktreesPreference,
 } from '../shell/src/gitbutler/host'
 import type { GitButlerInstaller } from '../shell/src/gitbutler/install'
 import { planIncludeCopy } from '../shell/src/dev-runtime/worktrees/include-copy'
+import { ensureWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/base-dir'
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import { writeFakeBut } from './gitbutler-fake-but'
 import { git, initRepo } from './worktree-fixtures'
@@ -73,6 +75,8 @@ describe('Worktrees switch', () => {
   test('auto: OFF with GitButler installed, ON without it', () => {
     expect(effectiveWorktrees('auto', installed, 'darwin')).toBe(false)
     expect(effectiveWorktrees('auto', { state: 'missing' }, 'darwin')).toBe(true)
+    // An older, unsupported GitButler can't give sessions branches, so worktrees stay on.
+    expect(effectiveWorktrees('auto', { ...installed, supported: false }, 'darwin')).toBe(true)
     expect(effectiveWorktrees('on', installed, 'darwin')).toBe(true)
     expect(effectiveWorktrees('off', { state: 'missing' }, 'linux')).toBe(false)
   })
@@ -247,6 +251,26 @@ describe('GitButler driver wrapper', () => {
     ])
   })
 
+  test('closing a GitButler-mode connection ends its session', async () => {
+    const ended: string[] = []
+    const { driver } = scriptedDriver()
+    const wrapped = withGitButlerSessions(driver, {
+      host: {
+        gitButlerMode: () => true,
+        sessions: { end: (id: string) => ended.push(id) } as never,
+      },
+    })
+    await wrapped.spawn({
+      connectionId: 'c1',
+      runtimeSessionId: 's1',
+      cwd: '/repo',
+      installation: {} as never,
+    })
+    await wrapped.close({ connectionId: 'c1' } as never)
+    await wrapped.close({ connectionId: 'c1' } as never)
+    expect(ended).toEqual(['s1'])
+  })
+
   test('worktree mode: the driver is passed through untouched', async () => {
     const { h } = host({ preference: 'on' })
     await h.status({ refresh: true })
@@ -290,5 +314,63 @@ describe('Copy into new worktrees', () => {
     })
     if ('ran' in plan) throw new Error('expected a plan')
     expect(plan.items.map((i) => i.relativePath).toSorted()).toEqual(['.env', '.env.local'])
+  })
+})
+
+describe('Worktree folder', () => {
+  const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
+  const roots = (...canonicalRoots: string[]) => ({
+    list: () => ({
+      items: canonicalRoots.map((canonicalRoot) => ({ canonicalRoot, state: 'active' })),
+    }),
+  })
+
+  test('the preference is read from the desktop preferences file', () => {
+    const dir = tempDir()
+    expect(readWorktreeFolder(dir)).toBe('')
+    mkdirSync(join(dir, 'desktop-state'))
+    writeFileSync(
+      join(dir, 'desktop-state', 'preferences.json'),
+      JSON.stringify({ worktreeFolder: 'relative/path' })
+    )
+    expect(readWorktreeFolder(dir)).toBe('')
+    writeFileSync(
+      join(dir, 'desktop-state', 'preferences.json'),
+      JSON.stringify({ worktreeFolder: '/Users/x/Worktrees' })
+    )
+    expect(readWorktreeFolder(dir)).toBe('/Users/x/Worktrees')
+  })
+
+  test('an authorized chosen folder holds <folder>/<repo>; otherwise the default applies', () => {
+    const dir = tempDir()
+    const projects = join(dir, 'projects')
+    const repo = join(projects, 'app')
+    const chosen = join(dir, 'Worktrees')
+    mkdirSync(repo, { recursive: true })
+    mkdirSync(chosen)
+    const input = { scope, repoCanonicalRoot: repo, preferredFolder: chosen }
+    expect(ensureWorktreeBaseDir({ ...input, roots: roots(projects, chosen) as never })).toBe(
+      join(chosen, 'app')
+    )
+    // Not authorized: fall back to the default under the project folder.
+    expect(ensureWorktreeBaseDir({ ...input, roots: roots(projects) as never })).toBe(
+      join(projects, 'adea-worktrees', 'app')
+    )
+    // Never inside the repository itself.
+    expect(
+      ensureWorktreeBaseDir({
+        ...input,
+        preferredFolder: join(repo, 'wt'),
+        roots: roots(projects, repo) as never,
+      })
+    ).toBe(join(projects, 'adea-worktrees', 'app'))
+    // The repository's own parent would make `<folder>/<repo>` the repository itself.
+    expect(
+      ensureWorktreeBaseDir({
+        ...input,
+        preferredFolder: projects,
+        roots: roots(projects) as never,
+      })
+    ).toBe(join(projects, 'adea-worktrees', 'app'))
   })
 })

@@ -218,6 +218,7 @@ export async function startBundledHarnessServer(
     // answers 404, and Chromium reports that as a console error.
     pages.set(
       path,
+      // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- `styles` and `module.file` are file names from this build's own Vite manifest, never request input.
       `<html><head><link rel="icon" href="data:,">${styles.join('')}</head><body><div id="harness-root"></div><script type="module" src="/${module.file}"></script></body></html>`
     )
   }
