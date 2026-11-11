@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.11](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.10...v0.118.11) (2026-11-11)
+
+
+### Bug Fixes
+
+* review-sweep follow-ups for merged MRs (2026-11-10) ([e841bca](https://gitlab.com/adea-ai/ade/adea/commit/e841bca9ad2d9008cb56ba5bfa51aed1e4482079))
+
 ## [0.118.10](https://gitlab.com/adea-ai/ade/adea/compare/v0.118.9...v0.118.10) (2026-11-11)
 
 
