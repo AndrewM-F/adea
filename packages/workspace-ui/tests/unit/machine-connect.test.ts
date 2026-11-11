@@ -231,3 +231,138 @@ test("another machine's sessions are read on that machine, and an offline one is
   ).rejects.toThrow('RELAY_SESSION_NOT_APPROVED')
   expect(posted).toHaveLength(1)
 })
+
+test('the signed-in desktop on the main machine drives its own machine over the relay too', async () => {
+  // A signed-in desktop has no local agent port, so choosing the primary must still leave working
+  // turn, model and event drivers; clearing them would make every turn fail as not connected.
+  const own = client([paired, laptop])
+  const connected = await connectMachine({
+    client: own.client,
+    workspaceId: 'workspace',
+    canManage: async () => true,
+    session: session('approved'),
+  })
+  // Both machines are listed for the picker.
+  expect(connected.machines.map((machine) => machine.deviceId)).toEqual([
+    primaryDeviceId,
+    laptopDeviceId,
+  ])
+  expect(connected.choice).toMatchObject({
+    reason: 'primary',
+    machine: { deviceId: primaryDeviceId },
+  })
+  expect(own.routed).toEqual([
+    'content:workspace',
+    'models:workspace',
+    'leads:workspace',
+    'events:workspace:function:function',
+  ])
+
+  // Switching to another machine and back to the primary keeps the drivers installed each time.
+  const other = client([paired, laptop])
+  const chosen = await connectMachine({
+    client: other.client,
+    workspaceId: 'workspace',
+    canManage: async () => true,
+    chosenDeviceId: laptopDeviceId,
+    session: session('approved'),
+  })
+  expect(chosen.choice).toMatchObject({ reason: 'chosen', machine: { deviceId: laptopDeviceId } })
+  const back = await connectMachine({
+    client: other.client,
+    workspaceId: 'workspace',
+    canManage: async () => true,
+    chosenDeviceId: null,
+    session: session('approved'),
+  })
+  expect(back.choice).toMatchObject({ reason: 'primary', machine: { deviceId: primaryDeviceId } })
+  expect(other.routed.filter((route) => route.endsWith(':adea'))).toEqual([])
+})
+
+function ownSession(primaryFingerprint: string) {
+  const calls: string[] = []
+  let state: 'pending' | 'confirm_primary' | 'approved' = 'pending'
+  let polls = 0
+  const keyring = { workspaceId: `wsp_${'0'.repeat(26)}`, entries: [] }
+  return {
+    calls,
+    approve: () => {
+      state = 'confirm_primary'
+    },
+    session: {
+      pinned: async () => state === 'approved',
+      identity: async () => ({ keyId: 'key-1', fingerprint: 'SESS-FPRT-0000-0001' }),
+      requestApproval: async (label: string) => {
+        calls.push(`request:${label}`)
+        return {}
+      },
+      approval: async () => {
+        polls += 1
+        // The main machine approves after the window asked and checked once.
+        if (state === 'pending' && polls > 2 && calls.includes('request:This desktop app'))
+          state = 'confirm_primary'
+        return state === 'confirm_primary'
+          ? { state, primaryFingerprint, keyring }
+          : state === 'approved'
+            ? { state, keyring }
+            : { state }
+      },
+      trustPrimary: async (trusted: unknown) => {
+        calls.push(`pin:${trusted === keyring}`)
+        state = 'approved'
+      },
+    } as unknown as MachineRelaySession,
+  }
+}
+
+test('the desktop approves its own session and pins only the main machine it runs on', async () => {
+  const { approveOwnRelaySession } = await import('../../src/machine-relay')
+  const registered: string[] = []
+  const desktop = (answer: string | null) => ({
+    register: async (fingerprint: string) => {
+      registered.push(fingerprint)
+      return { primaryFingerprint: registered.length > 1 ? answer : null }
+    },
+  })
+  const own = ownSession('MAIN-FPRT-0000-0001')
+  expect(
+    await approveOwnRelaySession({
+      client: {} as AgentHqApiClient,
+      workspaceId: 'workspace',
+      service: desktop('MAIN-FPRT-0000-0001'),
+      session: own.session,
+      wait: async () => {},
+    })
+  ).toBe(true)
+  expect(own.calls).toEqual(['request:This desktop app', 'pin:true'])
+  expect(registered.every((fingerprint) => fingerprint === 'SESS-FPRT-0000-0001')).toBe(true)
+
+  // A keyring signed by any other main machine is never pinned.
+  registered.length = 0
+  const foreign = ownSession('ELSE-FPRT-0000-0001')
+  expect(
+    await approveOwnRelaySession({
+      client: {} as AgentHqApiClient,
+      workspaceId: 'workspace',
+      service: desktop('MAIN-FPRT-0000-0001'),
+      session: foreign.session,
+      wait: async () => {},
+    })
+  ).toBe(false)
+  expect(foreign.calls).toEqual(['request:This desktop app'])
+
+  // A desktop that is not the main machine never hears back, and gives up without pinning.
+  registered.length = 0
+  const elsewhere = ownSession('ELSE-FPRT-0000-0001')
+  expect(
+    await approveOwnRelaySession({
+      client: {} as AgentHqApiClient,
+      workspaceId: 'workspace',
+      service: desktop(null),
+      session: elsewhere.session,
+      wait: async () => {},
+      attempts: 5,
+    })
+  ).toBe(false)
+  expect(elsewhere.calls).toEqual(['request:This desktop app'])
+})

@@ -296,6 +296,14 @@ export function createCommandSurface(
       answer(requestId: string, approved: boolean): boolean
     }>
     /**
+     * This app window's own relay session (`relay_self_session`): the main machine approves the
+     * key the window registered without asking, and answers its own fingerprint for the window to
+     * pin. Absent, the command is refused.
+     */
+    selfRelaySessions?: Readonly<{
+      register(sessionFingerprint: string): Promise<Readonly<{ primaryFingerprint: string | null }>>
+    }>
+    /**
      * The latest spend alert from this machine's Pi host (`pi_spend_alert`). Absent, or before the
      * host has reported one, the command answers null.
      */
@@ -946,6 +954,13 @@ export function createCommandSurface(
       if (!options?.relayApprovals?.answer(requestId, args.approved))
         throw new Error('relay_approval_not_waiting')
       return null
+    },
+    // The window's own session, so a signed-in desktop can drive the workspace's other machines.
+    relay_self_session: (args) => {
+      const fingerprint = args?.sessionFingerprint
+      if (typeof fingerprint !== 'string') throw new Error('relay_self_session_invalid')
+      if (!options?.selfRelaySessions) throw new Error('relay_self_session_unavailable')
+      return options.selfRelaySessions.register(fingerprint)
     },
     pi_spend_alert: () => options?.piSpend?.alert() ?? null,
     // The personal workspace's conversations, served by this machine (local-agent/service.ts).

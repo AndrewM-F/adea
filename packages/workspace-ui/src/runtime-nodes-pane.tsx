@@ -36,6 +36,11 @@ const HELP = 'Your machines registered to this workspace: desktops and servers r
 export default function RuntimeNodesPane(props: {
   client?: AgentHqApiClient
   nativeSessionInventoryDiagnostics?: NativeSessionInventoryDiagnosticService
+  /**
+   * The desktop app approves its own relay session on the main machine it runs on (the platform's
+   * selfRelaySession), so the approval section stays hidden once that approval holds.
+   */
+  selfApprovesRelaySession?: boolean
   workspaceId: string
 }) {
   const scope = createMemo(() =>
@@ -63,14 +68,22 @@ export default function RuntimeNodesPane(props: {
         }
       >
         {(current) => (
-          <RuntimeNodesContent client={current.client} workspaceId={current.workspaceId} />
+          <RuntimeNodesContent
+            client={current.client}
+            selfApprovesRelaySession={props.selfApprovesRelaySession === true}
+            workspaceId={current.workspaceId}
+          />
         )}
       </Show>
     </div>
   )
 }
 
-function RuntimeNodesContent(props: { client: AgentHqApiClient; workspaceId: string }) {
+function RuntimeNodesContent(props: {
+  client: AgentHqApiClient
+  selfApprovesRelaySession: boolean
+  workspaceId: string
+}) {
   const nodes = useRuntimeNodesQuery(props.client, () => props.workspaceId)
   const [selectedId, setSelectedId] = createSignal<string>()
   const [now, setNow] = createSignal(Date.now())
@@ -83,7 +96,11 @@ function RuntimeNodesContent(props: { client: AgentHqApiClient; workspaceId: str
   const selectedNode = () => inventory()?.nodes.find((node) => node.id === selectedId())
   return (
     <>
-      <RelaySessionPanel client={props.client} workspaceId={props.workspaceId} />
+      <RelaySessionPanel
+        client={props.client}
+        hideWhenApproved={props.selfApprovesRelaySession}
+        workspaceId={props.workspaceId}
+      />
       <SettingsSection
         title="Machines"
         help={HELP}

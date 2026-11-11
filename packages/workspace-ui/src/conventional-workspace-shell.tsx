@@ -156,6 +156,9 @@ export function ConventionalWorkspaceShell(props: {
     client: controller.client,
     workspaceId: () => controller.workspaceId,
     userId: sessionIdentity,
+    ...(props.services?.selfRelaySession
+      ? { selfRelaySession: props.services.selfRelaySession }
+      : {}),
   })
 
   // Exactly the render condition of the fallback mains below: while it holds,

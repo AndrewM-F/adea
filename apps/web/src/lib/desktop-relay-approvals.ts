@@ -3,6 +3,7 @@
 import type {
   RelayApprovalRequest,
   RelayApprovalService,
+  SelfRelaySessionService,
   SpendAlertNotice,
   SpendAlertService,
 } from '@adea-ai/workspace-ui'
@@ -13,6 +14,13 @@ export const desktopRelayApprovals: RelayApprovalService = Object.freeze({
   answer: async (requestId: string, approve: boolean) => {
     await invoke('relay_approval_answer', { requestId, approved: approve })
   },
+})
+
+// The window's own relay session, approved by this main machine without a second screen
+// (apps/desktop/shell/src/pi-device/self-relay-sessions.ts).
+export const desktopSelfRelaySession: SelfRelaySessionService = Object.freeze({
+  register: (sessionFingerprint: string) =>
+    invoke<{ primaryFingerprint: string | null }>('relay_self_session', { sessionFingerprint }),
 })
 
 // The latest time this machine's Pi host reported its spend reaching the alert line.

@@ -19,6 +19,13 @@ export function RelaySessionPanel(props: {
   session?: () => Promise<
     Pick<MachineRelaySession, 'identity' | 'approval' | 'requestApproval' | 'trustPrimary'>
   >
+  /**
+   * The desktop app, which approves its own session on the main machine it runs on: once that
+   * approval holds there is nothing to ask, so the section stays hidden. Until then (a fresh or
+   * revoked session, or a desktop that is not the main machine) it shows, so the person can still
+   * ask the main machine and compare codes.
+   */
+  hideWhenApproved?: boolean
 }) {
   const [state, setState] = createSignal<RelaySessionApprovalState | null>(null)
   const [fingerprint, setFingerprint] = createSignal<string>()
@@ -83,80 +90,84 @@ export function RelaySessionPanel(props: {
         return unreachable() ? 'Unavailable' : 'Checking…'
     }
   }
+  const shown = () =>
+    !props.hideWhenApproved || unreachable() || (state() !== null && state()?.state !== 'approved')
   return (
-    <SettingsSection title="This browser" help={HELP}>
-      <SettingsRow
-        label="Relay approval"
-        description={unreachable() ? undefined : relayApprovalCopy(state()?.state ?? 'unknown')}
-      >
-        <Badge variant={state()?.state === 'approved' ? 'secondary' : 'outline'} role="status">
-          {statusLabel()}
-        </Badge>
-      </SettingsRow>
-      <Show when={notice()}>
-        {(text) => <EmptyDescription role="alert">{text()}</EmptyDescription>}
-      </Show>
-      <Show when={fingerprint()}>
-        {(code) => (
-          <SettingsRow
-            label="This browser's code"
-            help="Your main machine shows the same code when it asks you to approve."
-          >
-            <Badge variant="outline">
-              <span class="font-mono">{code()}</span>
-            </Badge>
-          </SettingsRow>
-        )}
-      </Show>
-      <Show when={state()?.state === 'pending' || state()?.state === 'revoked'}>
+    <Show when={shown()}>
+      <SettingsSection title={props.hideWhenApproved ? 'This app' : 'This browser'} help={HELP}>
         <SettingsRow
-          label="Approval"
-          description={
-            asked()
-              ? 'Approve on your main machine if the codes match. This page updates on its own.'
-              : undefined
-          }
+          label="Relay approval"
+          description={unreachable() ? undefined : relayApprovalCopy(state()?.state ?? 'unknown')}
         >
-          <Button
-            size="sm"
-            disabled={busy()}
-            onClick={() =>
-              void act(async (current) => {
-                await current.requestApproval('Browser')
-                setAsked(true)
-              })
+          <Badge variant={state()?.state === 'approved' ? 'secondary' : 'outline'} role="status">
+            {statusLabel()}
+          </Badge>
+        </SettingsRow>
+        <Show when={notice()}>
+          {(text) => <EmptyDescription role="alert">{text()}</EmptyDescription>}
+        </Show>
+        <Show when={fingerprint()}>
+          {(code) => (
+            <SettingsRow
+              label="This browser's code"
+              help="Your main machine shows the same code when it asks you to approve."
+            >
+              <Badge variant="outline">
+                <span class="font-mono">{code()}</span>
+              </Badge>
+            </SettingsRow>
+          )}
+        </Show>
+        <Show when={state()?.state === 'pending' || state()?.state === 'revoked'}>
+          <SettingsRow
+            label="Approval"
+            description={
+              asked()
+                ? 'Approve on your main machine if the codes match. This page updates on its own.'
+                : undefined
             }
           >
-            {asked() ? 'Ask again' : 'Ask my main machine'}
-          </Button>
-        </SettingsRow>
-      </Show>
-      <Show
-        when={(() => {
-          const current = state()
-          return current?.state === 'confirm_primary' ? current : undefined
-        })()}
-      >
-        {(current) => (
-          <SettingsRow
-            label="Main machine's code"
-            help="Confirm only if this matches the code on your main machine."
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <Badge variant="outline">
-                <span class="font-mono">{current().primaryFingerprint}</span>
-              </Badge>
-              <Button
-                size="sm"
-                disabled={busy()}
-                onClick={() => void act((relay) => relay.trustPrimary(current().keyring))}
-              >
-                The codes match
-              </Button>
-            </div>
+            <Button
+              size="sm"
+              disabled={busy()}
+              onClick={() =>
+                void act(async (current) => {
+                  await current.requestApproval('Browser')
+                  setAsked(true)
+                })
+              }
+            >
+              {asked() ? 'Ask again' : 'Ask my main machine'}
+            </Button>
           </SettingsRow>
-        )}
-      </Show>
-    </SettingsSection>
+        </Show>
+        <Show
+          when={(() => {
+            const current = state()
+            return current?.state === 'confirm_primary' ? current : undefined
+          })()}
+        >
+          {(current) => (
+            <SettingsRow
+              label="Main machine's code"
+              help="Confirm only if this matches the code on your main machine."
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <Badge variant="outline">
+                  <span class="font-mono">{current().primaryFingerprint}</span>
+                </Badge>
+                <Button
+                  size="sm"
+                  disabled={busy()}
+                  onClick={() => void act((relay) => relay.trustPrimary(current().keyring))}
+                >
+                  The codes match
+                </Button>
+              </div>
+            </SettingsRow>
+          )}
+        </Show>
+      </SettingsSection>
+    </Show>
   )
 }

@@ -144,6 +144,7 @@ export function WorkspaceSettingsSectionBody(props: {
           <RuntimeNodesPane
             client={deviceClient()}
             nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
+            selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
             workspaceId={props.workspace.id}
           />
         </Suspense>

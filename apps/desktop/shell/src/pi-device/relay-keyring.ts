@@ -427,6 +427,33 @@ async function vouchesForEncryptionKey(approval: PiRelaySessionApproval): Promis
   }
 }
 
+/**
+ * On the primary device, this machine's fingerprint when the keyring it signed and keeps already
+ * holds the person's own session key with `sessionFingerprint`, live and with command access;
+ * null otherwise, and on any other machine. The desktop window reads it after a restart: its
+ * session may have been approved before the window pinned the main machine, and an approved key
+ * is never asked about again.
+ */
+export async function approvedOwnSessionPrimary(
+  input: KeyringInput,
+  sessionFingerprint: string
+): Promise<string | null> {
+  const current = await primaryKeyring(input)
+  if (typeof current === 'string') return null
+  for (const entry of current.keyring.entries) {
+    if (
+      entry.kind !== 'session' ||
+      entry.principalId !== input.pairing.relay.principalId ||
+      entry.revokedAt !== undefined ||
+      entry.scope === 'content'
+    )
+      continue
+    if ((await piRelayKeyFingerprint(entry.signingPublicKey)) === sessionFingerprint)
+      return piRelayKeyFingerprint(current.primary.publicKey)
+  }
+  return null
+}
+
 /** This primary device's signing key and its stored keyring, made on first use. */
 export async function primaryKeyring(input: KeyringInput) {
   const { pairing, identity } = input

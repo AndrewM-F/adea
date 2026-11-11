@@ -43,7 +43,11 @@ import { createDesktopLocalAgentPort } from '../lib/desktop-local-agent'
 import { desktopCortanaAddOn } from '../lib/desktop-cortana-add-on'
 import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-proposals'
 import { desktopMemoryService } from '../lib/desktop-memory'
-import { desktopRelayApprovals, desktopSpendAlert } from '../lib/desktop-relay-approvals'
+import {
+  desktopRelayApprovals,
+  desktopSelfRelaySession,
+  desktopSpendAlert,
+} from '../lib/desktop-relay-approvals'
 import { desktopDefaultEditorService } from '../lib/desktop-default-editor'
 import { desktopDefaultTerminalService } from '../lib/desktop-default-terminal'
 import { loadDesktopTranscriptionProvider } from '../lib/desktop-dictation'
@@ -809,6 +813,8 @@ function DesktopWorkspace(props: {
     privateContent: localContentAuthority,
     ...(transcription() ? { transcription: transcription()! } : {}),
     relayApprovals: desktopRelayApprovals,
+    // Signed in, the window drives the workspace's other machines (a VPS) over the relay.
+    selfRelaySession: desktopSelfRelaySession,
     spendAlert: desktopSpendAlert,
     cortanaMemoryProposals: cortanaMemoryProposals(),
     cortanaAddOn: desktopCortanaAddOn,

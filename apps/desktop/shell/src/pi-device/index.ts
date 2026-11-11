@@ -35,6 +35,7 @@ import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
 import {
   answerRelaySessionApprovals,
+  approvedOwnSessionPrimary,
   publishPrimaryRelayKeyring,
   relayDeviceEnrolled,
   requestRelayDeviceApproval,
@@ -176,6 +177,7 @@ export function createPiDeviceManager(
       relay?: typeof startPiDeviceRelay
       keyring?: typeof publishPrimaryRelayKeyring
       approvals?: typeof answerRelaySessionApprovals
+      ownSession?: typeof approvedOwnSessionPrimary
       departures?: typeof revokeDepartedMembers
       enrolled?: typeof relayDeviceEnrolled
       requestEnrollment?: typeof requestRelayDeviceApproval
@@ -192,6 +194,12 @@ export function createPiDeviceManager(
   deviceSync(): Readonly<{ root: string; handle: PiDeviceSyncHandle }> | undefined
   /** The latest time the running host reported its spend reaching the alert line, if it has. */
   spendAlert(): PiHostSpendAlert | undefined
+  /**
+   * On the primary device, this machine's fingerprint when its keyring already approved the
+   * person's own session with that fingerprint (relay-keyring.ts approvedOwnSessionPrimary); null
+   * otherwise, or while no relay runs.
+   */
+  approvedOwnSession(sessionFingerprint: string): Promise<string | null>
   stop(): void
 } {
   // The preferred port is taken by something else (another app's dev server, or a host a crashed
@@ -202,6 +210,7 @@ export function createPiDeviceManager(
   const startRelay = options.start?.relay ?? startPiDeviceRelay
   const publishKeyring = options.start?.keyring ?? publishPrimaryRelayKeyring
   const answerApprovals = options.start?.approvals ?? answerRelaySessionApprovals
+  const ownSession = options.start?.ownSession ?? approvedOwnSessionPrimary
   const revokeDepartures = options.start?.departures ?? revokeDepartedMembers
   const isEnrolled = options.start?.enrolled ?? relayDeviceEnrolled
   const requestEnrollment = options.start?.requestEnrollment ?? requestRelayDeviceApproval
@@ -624,6 +633,11 @@ export function createPiDeviceManager(
     hostPort: () => port,
     deviceSync: () => running?.sync,
     spendAlert: () => spendAlert,
+    async approvedOwnSession(sessionFingerprint) {
+      const input = running?.keyringInput
+      if (!input) return null
+      return ownSession(input, sessionFingerprint).catch(() => null)
+    },
     stop() {
       generation += 1
       stopRunning()
