@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.124.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.124.0...v0.124.1) (2026-11-12)
+
+
+### Maintenance
+
+* adopt framework 0.35.0 types, release-version, desktop-build, feed parser, update adapter and createMediaQuery ([d976ffb](https://gitlab.com/adea-ai/ade/adea/commit/d976ffb38f17a43d391633175094d802b07f2c08))
+
 ## [0.124.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.123.0...v0.124.0) (2026-11-12)
 
 
