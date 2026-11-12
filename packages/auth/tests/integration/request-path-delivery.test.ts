@@ -8,6 +8,7 @@ import {
   handleAuthRequest,
 } from '../../src/server'
 import { createRecordingAuthDelivery, type RecordedAuthDelivery } from '../../src/delivery'
+import { createServerAuthDelivery } from '../../src/delivery-server'
 import {
   applicationResponse,
   isTransportLoss,
@@ -522,10 +523,66 @@ describe.skipIf(!databaseUrl)('request-path authentication delivery (PostgreSQL)
     )
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(sessionCookie(response)).toBe('')
-    // Better Auth answers reset requests generically, so a refused transport does
-    // not change the status. It runs the send in the background, the default throws
-    // there, and no deliverable token reaches anyone, so no reset can complete.
-    expect(response.status).toBe(200)
+    // Better Auth swallows the background send's rejection; the request path sees it
+    // and answers with the retryable delivery failure instead of a false success.
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({
+      code: 'EMAIL_DELIVERY_FAILED',
+      message: 'The email could not be sent. Try again in a few minutes.',
+    })
+  }, 60_000)
+
+  test('a provider rejection (401) on reset or verification surfaces as a retryable 503 (#247)', async () => {
+    let attempts = 0
+    const delivery = createServerAuthDelivery({
+      baseUrl: origin,
+      transport: {
+        async send() {
+          attempts += 1
+          // What the Resend transport throws after a 401 from a revoked key.
+          throw new Error('Authentication email delivery failed')
+        },
+      },
+    })
+    const unverified = 'unverified-delivery@example.test'
+    const signup = await handleAuthRequest(
+      'POST',
+      request('sign-up/email', { body: { email: unverified, name: 'No Mail', password } }),
+      'sign-up/email',
+      environment,
+      { delivery }
+    )
+    // The account outcome of sign-up stands; the person asks again from the form.
+    expect(signup.status).toBe(200)
+
+    for (const [path, body] of [
+      ['request-password-reset', { email: unverified, redirectTo: `${origin}/reset` }],
+      ['send-verification-email', { email: unverified, callbackURL: '/' }],
+    ] as const) {
+      const response = await handleAuthRequest('POST', request(path, { body }), path, environment, {
+        delivery,
+      })
+      expect(response.status).toBe(503)
+      expect(response.headers.get('retry-after')).toBe('60')
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      const payload = (await response.json()) as { code: string; message: string }
+      expect(payload.code).toBe('EMAIL_DELIVERY_FAILED')
+      expect(JSON.stringify(payload)).not.toContain(unverified)
+    }
+    expect(attempts).toBe(3)
+
+    // An address with no account never reaches the transport and keeps the generic answer.
+    const unknown = await handleAuthRequest(
+      'POST',
+      request('request-password-reset', {
+        body: { email: 'nobody-here@example.test', redirectTo: `${origin}/reset` },
+      }),
+      'request-password-reset',
+      environment,
+      { delivery }
+    )
+    expect(unknown.status).toBe(200)
+    expect(attempts).toBe(3)
   }, 60_000)
 
   test('a hostile origin is refused before the handler and the response is still no-store', async () => {

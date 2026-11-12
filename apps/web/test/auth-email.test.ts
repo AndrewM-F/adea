@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test'
 import {
+  authEmailDiagnosticNeedsOperator,
   classifyCloudflareAuthEmailFailure,
   createCloudflareAuthTransport,
   createResendAuthTransport,
+  reportAuthEmailDiagnostic,
   selectAuthEmailTransport,
   type AuthEmailDiagnostic,
 } from '../src/server/auth-email'
@@ -332,4 +334,39 @@ test('diagnostic sink failure cannot mask the original transport failure', async
       url: 'https://adea.dev/api/auth/verify?token=synthetic-token',
     })
   ).rejects.toBe(providerFailure)
+})
+
+test('a revoked Resend key (401) fails the send and raises an operator alert (#247)', async () => {
+  const diagnostics: AuthEmailDiagnostic[] = []
+  const transport = createResendAuthTransport(
+    'revoked-synthetic-key',
+    (async () => new Response('{"name":"validation_error"}', { status: 401 })) as typeof fetch,
+    (diagnostic) => diagnostics.push(diagnostic)
+  )
+  const message = {
+    email: 'person@example.invalid',
+    token: 'synthetic',
+    url: 'https://octy.ink/api/auth/verify-email?token=synthetic&callbackURL=%2F',
+  }
+
+  // The rejection is what the auth request path turns into a retryable 503 (packages/auth).
+  await expect(transport.send('verification', message)).rejects.toThrow(
+    'Authentication email delivery failed'
+  )
+  expect(diagnostics).toEqual([{ kind: 'verification', category: 'provider_auth_rejected' }])
+  expect(authEmailDiagnosticNeedsOperator(diagnostics[0]!)).toBe(true)
+
+  const logged: unknown[][] = []
+  const original = console.error
+  console.error = (...args: unknown[]) => void logged.push(args)
+  try {
+    reportAuthEmailDiagnostic(diagnostics[0]!)
+    reportAuthEmailDiagnostic({ kind: 'password-reset', category: 'recipient_suppressed' })
+  } finally {
+    console.error = original
+  }
+  expect(logged.map((entry) => entry[0])).toEqual([
+    '[auth-email] ALERT delivery blocked until configuration is fixed',
+    '[auth-email] delivery failure',
+  ])
 })

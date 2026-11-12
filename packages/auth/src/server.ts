@@ -11,7 +11,12 @@ import {
 } from './better-auth-server'
 import type { AccountDeletionHook } from './better-auth-options'
 import { readBetterAuthConfig, type AuthEnvironment, type BetterAuthConfig } from './config'
-import { createUnconfiguredDelivery, type AuthDelivery } from './delivery'
+import { AUTH_ERROR_CODES } from './errors'
+import {
+  createUnconfiguredDelivery,
+  trackAuthDeliveryFailures,
+  type AuthDelivery,
+} from './delivery'
 
 type RouteMethod = 'DELETE' | 'GET' | 'PATCH' | 'POST' | 'PUT'
 
@@ -102,17 +107,56 @@ export async function handleAuthRequest(
   environment: AuthEnvironment = process.env,
   consumer: AuthServiceConsumer = {}
 ): Promise<Response> {
+  const tracked = trackAuthDeliveryFailures(consumer.delivery ?? createUnconfiguredDelivery())
   const service = createBetterAuthService(
     environment,
-    consumer.delivery,
+    tracked.delivery,
     consumer.databaseConnectionString,
     consumer.accountDeletion
   )
   try {
-    return await handleBetterAuthRequest(service.auth, method, request, service.config)
+    const response = await handleBetterAuthRequest(service.auth, method, request, service.config)
+    return deliveryFailureResponse(request, response, tracked.failure()) ?? response
   } finally {
     await service.close()
   }
+}
+
+// The endpoints whose whole job is to send one email. Anywhere else (sign-up, sign-in) the
+// account outcome stands and the person can ask for the email again from the form.
+const EMAIL_ONLY_PATHS = ['/send-verification-email', '/request-password-reset']
+
+/**
+ * When a send-only endpoint's email could not be handed to the transport, Better Auth either
+ * answers `{status:true}` (password reset sends in the background and swallows the error) or a
+ * bare 500. Neither tells the person to try again, so both become one retryable 503 with a stable
+ * code and no provider detail. An unknown or already-verified address never reaches the
+ * transport and still gets the generic answer.
+ */
+function deliveryFailureResponse(
+  request: Request,
+  response: Response,
+  failure: 'password-reset' | 'verification' | null
+): Response | null {
+  if (!failure) return null
+  if (response.status !== 200 && response.status < 500) return null
+  const path = new URL(request.url).pathname
+  if (!EMAIL_ONLY_PATHS.some((suffix) => path.endsWith(suffix))) return null
+  return Response.json(
+    {
+      code: AUTH_ERROR_CODES.emailDeliveryFailed.toUpperCase(),
+      message: 'The email could not be sent. Try again in a few minutes.',
+    },
+    {
+      status: 503,
+      headers: {
+        'cache-control': 'no-store',
+        expires: '0',
+        pragma: 'no-cache',
+        'retry-after': '60',
+      },
+    }
+  )
 }
 
 export { createAuthAdapter, type AuthAdapter } from './adapter'
@@ -128,6 +172,7 @@ export { readBetterAuthConfig, type AuthEnvironment, type BetterAuthConfig } fro
 export {
   AuthDeliveryUnavailableError,
   createRecordingAuthDelivery,
+  trackAuthDeliveryFailures,
   createUnconfiguredDelivery,
   type AuthDelivery,
   type AuthDeliveryMessage,
