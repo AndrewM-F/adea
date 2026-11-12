@@ -15,8 +15,8 @@ type Job = {
   image?: { name: string; docker?: { platform?: string; user?: string } }
   before_script?: string[]
   stage?: string
-  needs?: string[]
-  rules?: { if?: string }[]
+  needs?: (string | { job: string; optional?: boolean })[]
+  rules?: { if?: string; when?: string }[]
   script?: string[]
   resource_group?: string
   interruptible?: boolean
@@ -68,7 +68,12 @@ describe('GitLab desktop release', () => {
   test('publishes the daily before promoting, and promotion can be held', () => {
     expect(daily.script).toEqual(['bash scripts/desktop-release.sh daily'])
     expect(stable.script).toEqual(['bash scripts/desktop-release.sh stable'])
-    expect(stable.needs).toEqual(['desktop-daily:macos-arm64'])
+    // Stable waits for the Linux daily without depending on its success.
+    expect(stable.needs).toEqual([
+      'desktop-daily:macos-arm64',
+      { job: 'desktop-daily:linux-x64', optional: true },
+    ])
+    expect(stable.rules![0]!.when).toBe('always')
     expect(stable.rules![0]!.if).toContain('$STABLE_PROMOTION_HELD != "true"')
   })
 

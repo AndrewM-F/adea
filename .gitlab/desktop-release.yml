@@ -75,8 +75,16 @@ desktop-stable:
   extends: .desktop-release
   stage: test
   timeout: 20m
-  needs: ['desktop-daily:macos-arm64']
+  # Promotion waits for the linux-x64 daily too: a tag promoted before that daily finishes refuses
+  # it (the cut accepts only an unpromoted tag), and that stable release would never carry Linux.
+  # The need is optional and the rule runs whatever the dailies' outcome, so a broken emulated lane
+  # never holds back stable; the promotion itself still promotes only a qualified daily.
+  needs:
+    - 'desktop-daily:macos-arm64'
+    - job: 'desktop-daily:linux-x64'
+      optional: true
   rules:
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $DESKTOP_RELEASE_ENABLED == "true" && $STABLE_PROMOTION_HELD != "true"
+      when: always
   script:
     - bash scripts/desktop-release.sh stable
