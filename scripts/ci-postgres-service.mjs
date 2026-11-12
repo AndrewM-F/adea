@@ -15,8 +15,11 @@
 //   bun scripts/ci-postgres-service.mjs wait <url>
 //   bun scripts/ci-postgres-service.mjs init <admin-url>
 //   bun scripts/ci-postgres-service.mjs forward <loopback-port> <service-host> [service-port]
+//   bun scripts/ci-postgres-service.mjs certificate <loopback-port> <output.pem>
 import { SQL } from 'bun'
+import { writeFileSync } from 'node:fs'
 import { createConnection, createServer } from 'node:net'
+import { connect as connectTls } from 'node:tls'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
@@ -80,8 +83,46 @@ export function forwardLoopback(port, host, targetPort = 5432) {
   })
 }
 
+/**
+ * Reads the certificate a PostgreSQL server presents: the protocol's SSLRequest, then a TLS
+ * handshake that records the peer certificate without trusting it. A Database Proof job pins what
+ * its own service presents, the way the local lanes pin the certificate they minted.
+ */
+export function serverCertificate(port, host = '127.0.0.1') {
+  return new Promise((resolveCertificate, rejectCertificate) => {
+    const socket = createConnection({ host, port }, () => {
+      const request = Buffer.alloc(8)
+      request.writeInt32BE(8, 0)
+      request.writeInt32BE(80877103, 4)
+      socket.write(request)
+    })
+    socket.once('error', rejectCertificate)
+    socket.once('data', (answer) => {
+      if (answer.toString('latin1', 0, 1) !== 'S') {
+        socket.destroy()
+        rejectCertificate(new Error('the PostgreSQL server refused TLS'))
+        return
+      }
+      const secure = connectTls({ socket, rejectUnauthorized: false }, () => {
+        const raw = secure.getPeerCertificate().raw
+        secure.destroy()
+        if (!raw) {
+          rejectCertificate(new Error('the PostgreSQL server presented no certificate'))
+          return
+        }
+        const body = raw
+          .toString('base64')
+          .match(/.{1,64}/g)
+          .join('\n')
+        resolveCertificate(`-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----\n`)
+      })
+      secure.once('error', rejectCertificate)
+    })
+  })
+}
+
 const usage =
-  'Usage: bun scripts/ci-postgres-service.mjs wait <url> | init <admin-url> | forward <loopback-port> <service-host> [service-port]'
+  'Usage: bun scripts/ci-postgres-service.mjs wait <url> | init <admin-url> | forward <loopback-port> <service-host> [service-port] | certificate <loopback-port> <output.pem>'
 
 if (import.meta.main) {
   const [command, ...args] = process.argv.slice(2)
@@ -90,6 +131,9 @@ if (import.meta.main) {
   } else if (command === 'init' && args[0]) {
     await waitForPostgres(args[0])
     await applyInitFiles(args[0])
+  } else if (command === 'certificate' && args[0] && args[1]) {
+    writeFileSync(args[1], await serverCertificate(Number(args[0])))
+    console.log(`wrote the certificate 127.0.0.1:${args[0]} presents to ${args[1]}`)
   } else if (command === 'forward' && args[0] && args[1]) {
     await forwardLoopback(Number(args[0]), args[1], Number(args[2] ?? 5432))
     console.log(`forwarding 127.0.0.1:${args[0]} to ${args[1]}:${args[2] ?? 5432}`)

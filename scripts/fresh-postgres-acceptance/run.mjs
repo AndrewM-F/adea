@@ -7,6 +7,7 @@ import { classifyEvidence } from './evidence.mjs'
 import { readCheckoutProvenance } from './provenance.mjs'
 import { assertDatabaseProof } from './recovery.mjs'
 import { fixtureEnvironment, memoryEnvironment, resolveLocalDockerEndpoint } from './policy.mjs'
+import { dbProofService } from '../db-proof-service.mjs'
 
 // The checkout this code came from.
 const moduleRoot = fileURLToPath(new URL('../../', import.meta.url))
@@ -110,35 +111,42 @@ if (process.argv.includes('--preflight')) {
   console.log('Fresh-schema source prerequisites present; no database started.')
   process.exit(0)
 }
-const dockerEndpoint = resolveLocalDockerEndpoint(process.env, () => {
-  const result = spawnSync(
-    'docker',
-    ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'],
-    {
-      encoding: 'utf8',
-      timeout: 5_000,
-      killSignal: 'SIGKILL',
-    }
-  )
-  if (result.error || result.status !== 0) throw new Error('Docker context metadata unavailable')
-  return result.stdout.trim()
-})
-// Pin this runner process for its entire lifetime, including cleanup/exit handlers.
-// No persistent Docker context or caller environment is changed.
-process.env.DOCKER_HOST = dockerEndpoint
-delete process.env.DOCKER_CONTEXT
-delete process.env.DOCKER_TLS_VERIFY
-delete process.env.DOCKER_CERT_PATH
-const { startCaptureProvisioning } = await import(
-  repositoryFile('scripts/capture-provisioning.mjs')
-)
+// In GitLab CI the job's own PostgreSQL service stands in for the container this lane starts
+// locally (scripts/db-proof-service.mjs). It is the same exact loopback superuser target the
+// fixture policy accepts, created for this job alone and removed with it.
+const service = dbProofService(process.env)
+let startCaptureProvisioning
+if (!service) {
+  const dockerEndpoint = resolveLocalDockerEndpoint(process.env, () => {
+    const result = spawnSync(
+      'docker',
+      ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'],
+      {
+        encoding: 'utf8',
+        timeout: 5_000,
+        killSignal: 'SIGKILL',
+      }
+    )
+    if (result.error || result.status !== 0) throw new Error('Docker context metadata unavailable')
+    return result.stdout.trim()
+  })
+  // Pin this runner process for its entire lifetime, including cleanup/exit handlers.
+  // No persistent Docker context or caller environment is changed.
+  process.env.DOCKER_HOST = dockerEndpoint
+  delete process.env.DOCKER_CONTEXT
+  delete process.env.DOCKER_TLS_VERIFY
+  delete process.env.DOCKER_CERT_PATH
+  ;({ startCaptureProvisioning } = await import(repositoryFile('scripts/capture-provisioning.mjs')))
+}
 let fixture
 let failed = false
 let passedReceipt
 try {
-  fixture = startCaptureProvisioning((handle) => {
-    fixture = handle
-  })
+  fixture = service
+    ? { databaseUrl: service.plaintextAdminUrl, stop: async () => {} }
+    : startCaptureProvisioning((handle) => {
+        fixture = handle
+      })
   if (!fixture?.databaseUrl)
     throw new Error('disposable loopback PostgreSQL unavailable; acceptance did not run')
   const result = spawnSync(

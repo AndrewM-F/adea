@@ -292,6 +292,17 @@ export type DisposableProofOptions = {
    * proof.
    */
   readonly evidence: 'local-disposable' | 'ci' | 'simulated'
+  /**
+   * The CI job's own PostgreSQL service (scripts/db-proof-service.mjs), used instead of a container
+   * where there is no Docker socket. Its administrative URL is the encrypted loopback superuser URL
+   * the job's forward serves, and its certificate is the one that server presents. When it is set,
+   * no container, Docker command or certificate minting is involved: the service is created for the
+   * job and removed with it.
+   */
+  readonly service?: {
+    readonly adminUrl: string
+    readonly certificatePath: string
+  }
 }
 
 /** How long the instance may take to accept connections. */
@@ -609,6 +620,25 @@ export function attachOwnedContainerCleanup(
   }
 }
 
+/** Waits until the CI service accepts an encrypted connection, and returns its URL. */
+async function waitForService(
+  dependencies: DisposableProofDependencies,
+  adminUrl: string
+): Promise<string> {
+  const deadline = dependencies.now() + READINESS_TIMEOUT_MS
+  for (;;) {
+    try {
+      await dependencies.query(adminUrl, 'select 1')
+      return adminUrl
+    } catch {
+      if (dependencies.now() >= deadline) {
+        throw new Error('the PostgreSQL service never became ready')
+      }
+      await dependencies.sleep(READINESS_INTERVAL_MS)
+    }
+  }
+}
+
 /**
  * Runs the disposable PostgreSQL proof.
  *
@@ -620,12 +650,14 @@ export async function runDisposablePostgresProof(
   dependencies: DisposableProofDependencies,
   options: DisposableProofOptions
 ): Promise<DisposableProofReceipt> {
-  if (!dependencies.dockerAvailable()) {
+  const service = options.service
+  if (service) assertLoopbackTlsUrl(service.adminUrl, 'the service administrative URL')
+  if (!service && !dependencies.dockerAvailable()) {
     throw new Error(
       'Docker is unavailable; the disposable PostgreSQL proof did not run and must not be reported as a pass'
     )
   }
-  if (!dependencies.opensslAvailable()) {
+  if (!service && !dependencies.opensslAvailable()) {
     throw new Error(
       'OpenSSL is unavailable; the disposable PostgreSQL proof cannot enable server-side TLS'
     )
@@ -634,8 +666,8 @@ export async function runDisposablePostgresProof(
   const containerName = `adea-ci-postgres-${randomBytes(6).toString('hex')}`
   const password = randomBytes(24).toString('hex')
   const directory = mkdtempSync(join(tmpdir(), 'adea-ci-postgres-'))
-  const certificatePath = join(directory, 'server.crt')
-  const secrets = [password]
+  const certificatePath = service?.certificatePath ?? join(directory, 'server.crt')
+  const secrets = service ? [password, new URL(service.adminUrl).password] : [password]
   let materialRemoved = false
   const removeTemporaryMaterial = () => {
     if (materialRemoved) return
@@ -647,7 +679,8 @@ export async function runDisposablePostgresProof(
   // tolerates a container that was never created.
   const cleanup = attachOwnedContainerCleanup({
     name: containerName,
-    remove: (name) => dependencies.removeContainer(name),
+    // A service is removed by the CI job, not by the proof.
+    remove: (name) => (service ? undefined : dependencies.removeContainer(name)),
     removeTemporaryMaterial,
     reportFailure: (message) => {
       console.error(`the disposable PostgreSQL cleanup failed: ${message}`)
@@ -656,7 +689,7 @@ export async function runDisposablePostgresProof(
   let bodyError: unknown
   let receipt: DisposableProofReceipt | undefined
 
-  try {
+  async function startOwnedContainer(): Promise<string> {
     dependencies.createCertificate(directory)
     dependencies.createContainer({
       name: containerName,
@@ -704,7 +737,13 @@ export async function runDisposablePostgresProof(
       await dependencies.sleep(READINESS_INTERVAL_MS)
     }
 
-    const adminUrl = `postgresql://postgres:${password}@${LOOPBACK_HOST}:${port}/postgres?sslmode=require&connect_timeout=10`
+    return `postgresql://postgres:${password}@${LOOPBACK_HOST}:${port}/postgres?sslmode=require&connect_timeout=10`
+  }
+
+  try {
+    const adminUrl = service
+      ? await waitForService(dependencies, service.adminUrl)
+      : await startOwnedContainer()
     const provisioned = await dependencies.provision({
       adminUrl,
       authSchema: options.authSchema,

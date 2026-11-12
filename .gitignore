@@ -195,3 +195,6 @@ scripts/soak-browser-devices.ts
 /apps/web/test/fixtures/source-contracts/.runtime/
 # Cloudflare cf CLI build output (Build Output Specification) and generated types
 .cloudflare/
+
+# Database Proof receipts written by the GitLab db-proof jobs
+db-proof-receipts/

@@ -179,9 +179,9 @@ export function main(argv, options = {}) {
       expectedSha,
       artifactFile,
       environment,
-      runId: environment.GITHUB_RUN_ID,
-      workflow: environment.GITHUB_WORKFLOW,
-      repository: environment.GITHUB_REPOSITORY,
+      runId: environment.GITHUB_RUN_ID ?? environment.CI_PIPELINE_ID,
+      workflow: environment.GITHUB_WORKFLOW ?? environment.CI_JOB_NAME,
+      repository: environment.GITHUB_REPOSITORY ?? environment.CI_PROJECT_PATH,
     })
     log(
       'the fresh-account acceptance receipt was gated: ' +

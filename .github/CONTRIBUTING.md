@@ -291,17 +291,17 @@ unknown paths, shared dependencies, selectors, and workflow changes still run
 all proofs. Because two proofs execute the exact PR head rather than the
 merge, database selection also includes the event's base-to-head differences.
 It deliberately runs on a behind-main head whose relevant content differs,
-even when merging would add only docs. `Prove Disposable PostgreSQL` retains
-its name and requires either
-a successful documentation-only selection with all proofs skipped, or all
-three proofs successful. A failed selector or an unexpected skip fails the
-gate. A skipped proof publishes no qualification receipt.
+even when merging would add only docs. On GitLab the three proofs are the
+`db-proof-*` jobs in `.gitlab-ci.yml`: each runs the selection itself and
+exits successfully without a proof only when the change is documentation
+only. A failed selector runs the full proof. A skipped proof publishes no
+qualification receipt.
 
 Changes to this selection policy require the real-Git regression tests and the
 workflow gate tests:
 
 ```sh
-bun test scripts/ci-changed-paths.test.ts scripts/ci-lane-selection.test.ts scripts/desktop-shell-changes.test.ts scripts/database-proof-workflow.test.ts
+bun test scripts/ci-changed-paths.test.ts scripts/ci-lane-selection.test.ts scripts/desktop-shell-changes.test.ts scripts/test-suite-boundary.test.ts
 ```
 
 Keep these checks in addition to the repository-wide validation before marking

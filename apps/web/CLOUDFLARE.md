@@ -262,10 +262,9 @@ required inventory, tests and credential retirement evidence.
   `http://127.0.0.1:4789`; validation rejects non-HTTP origins.
 - No `next/image` usage existed; the workspace uses plain `<img>` elements, so
   no Cloudflare Images loader configuration is needed.
-- Pull-request CI no longer creates a preview external provider branch. The database proof
-  (`.github/workflows/database-proof.yml`) proves a disposable PostgreSQL
-  instance on the loopback interface and gates PRs behind the
-  `Prove Disposable PostgreSQL` check.
+- Pull-request CI no longer creates a preview external provider branch. The Database Proof
+  jobs in `.gitlab-ci.yml` (`db-proof-*`) prove a disposable PostgreSQL
+  service with TLS on the loopback interface in every ready merge request.
 
 ## Request work and local efficiency qualification
 

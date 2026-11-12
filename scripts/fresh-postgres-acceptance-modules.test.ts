@@ -159,6 +159,8 @@ describe('the class of an acceptance result', () => {
     expect(classifyDisposableProofEvidence({})).toBe('local-disposable')
     expect(classifyDisposableProofEvidence({ GITHUB_ACTIONS: 'false' })).toBe('local-disposable')
     expect(classifyDisposableProofEvidence({ GITHUB_ACTIONS: 'true' })).toBe('ci')
+    expect(classifyDisposableProofEvidence({ GITLAB_CI: 'true' })).toBe('ci')
+    expect(classifyDisposableProofEvidence({ GITLAB_CI: 'false' })).toBe('local-disposable')
   })
 
   test('a class has to be one the lane knows', () => {
