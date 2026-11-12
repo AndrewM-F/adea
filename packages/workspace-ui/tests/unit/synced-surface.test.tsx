@@ -272,9 +272,9 @@ describe('Synced section', () => {
     expect(text()).toContain('MacBook Pro')
     expect(text()).toContain('This browser')
     expect(text()).toContain('Conflict copy')
-    expect(text()).toContain('Every machine is offline. Everything below still opens here.')
+    expect(text()).toContain('All machines offline. Items still open.')
     expect(text()).toContain('2.4 GB of 10 GB used')
-    expect(text()).toContain('Adea stores only encrypted copies.')
+    expect(text()).toContain('End-to-end encrypted. Adea can’t read it.')
   })
 
   test('opening a row previews it from the sealed copy, and Download saves the whole item', async () => {
@@ -311,7 +311,7 @@ describe('Synced section', () => {
     )
     await waitFor(() => button('plan.md') !== undefined, 'the rows')
     button('plan.md')!.click()
-    await waitFor(() => text().includes('can’t be previewed'), 'the note')
+    await waitFor(() => text().includes('No preview. Download to open.'), 'the note')
     expect(button('Download')).toBeDefined()
   })
 
@@ -326,7 +326,7 @@ describe('Synced section', () => {
     mount(fake.library)
     await waitFor(() => button('plan.md') !== undefined, 'the rows')
     button('plan.md')!.click()
-    await waitFor(() => text().includes('couldn’t be opened'), 'the failure')
+    await waitFor(() => text().includes('Couldn’t open this item.'), 'the failure')
     failing = false
     button('Try again')!.click()
     await waitFor(() => text().includes('back'), 'the retried preview')
@@ -335,7 +335,7 @@ describe('Synced section', () => {
   test('waiting for a key pauses newer items and keeps the older ones', async () => {
     mount(fakeLibrary(async () => snapshot({ waitingForKey: true })).library, [])
     await waitFor(() => text().includes('Waiting for a key from the main machine'), 'the note')
-    expect(text()).toContain('Items from before it still open.')
+    expect(text()).toContain('Paused until your main machine shares the newest key.')
     expect(text()).toContain('plan.md')
   })
 
@@ -382,7 +382,7 @@ describe('Synced section', () => {
   test('an empty tab says what will appear there', async () => {
     mount(fakeLibrary(async () => snapshot({ items: [] })).library)
     await waitFor(() => text().includes('No files yet'), 'the empty state')
-    expect(text()).toContain('appears on all your devices')
+    expect(text()).toContain('Add a file to your synced folder')
   })
 
   test('the first read shows a loading state and no stale items', async () => {

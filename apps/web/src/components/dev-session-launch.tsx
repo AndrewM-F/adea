@@ -149,10 +149,7 @@ export function DevSessionLaunch(
     const current = facts.state === 'ready' ? facts() : undefined
     const chosen = choice()
     if (!current) throw new Error('This machine’s harnesses are still being read.')
-    if (!chosen)
-      throw new Error(
-        'No harness on this machine can start a session. Install one in Settings › Agents.'
-      )
+    if (!chosen) throw new Error('No harness ready. Check Settings › Agents.')
     const level = effort()
     const text = prompt().trim()
     // The composer keeps the draft and shows a rejection as its own error.
@@ -173,7 +170,7 @@ export function DevSessionLaunch(
         ? 'This machine’s harnesses could not be read.'
         : choice()
           ? undefined
-          : 'No harness on this machine can start a session. Install one in Settings › Agents.'
+          : 'No harness ready. Check Settings › Agents.'
 
   return (
     // ChatView.tsx draft hero: the composer is centered and the headline sits out of flow above it.

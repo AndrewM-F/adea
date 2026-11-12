@@ -16,10 +16,7 @@ export function ComposerSendKeySetting() {
   onCleanup(subscribeComposerSendKey(() => setValue(composerSendKey())))
   const modifier = platformModifierKey()
   return (
-    <SettingsRow
-      label="Send messages with"
-      help="With the second choice Enter starts a new line, so a long message can be written in peace. Applies to every composer on this device."
-    >
+    <SettingsRow label="Send messages with" help="Choose which key sends.">
       <NativeSelect
         aria-label="Send messages with"
         value={value()}

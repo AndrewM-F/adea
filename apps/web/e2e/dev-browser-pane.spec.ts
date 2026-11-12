@@ -434,9 +434,7 @@ test('DevicesPane shows host-reported capability guidance and omits unapplied pr
   await expect(pane).not.toContainText('Android SDK not found.')
   await expect(pane.getByRole('button', { name: 'iPhone 15 Pro' })).toHaveCount(0)
   await expect(pane.getByRole('button', { name: 'Rotate' })).toHaveCount(0)
-  await expect(pane).toContainText(
-    'Configure responsive viewport size and orientation in the Browser pane.'
-  )
+  await expect(pane).toContainText('Set viewport size in the Browser pane.')
 
   const capabilities = await page.evaluate(() =>
     window.browserPaneHarness
@@ -1201,14 +1199,10 @@ test('BrowserPane cookie import renders typed sources, previews the value-free p
   // a row that states why, never an absence that reads as "no browsers".
   await expect(pane.getByText('Google Chrome — Default')).toBeVisible()
   const firefoxRow = pane.locator('.dev-browser__diagnostic', { hasText: 'Firefox — dev' })
-  await expect(
-    firefoxRow.getByText('Locked by the browser. Quit it and reload the sources to import.')
-  ).toBeVisible()
+  await expect(firefoxRow.getByText('Locked by the browser. Quit it, then reload.')).toBeVisible()
   await expect(firefoxRow.getByRole('button', { name: 'Preview import' })).toBeDisabled()
   const safariRow = pane.locator('.dev-browser__diagnostic', { hasText: 'Safari' })
-  await expect(
-    safariRow.getByText('This profile stores cookies in a format this runtime cannot read.')
-  ).toBeVisible()
+  await expect(safariRow.getByText('Cookie format not supported.')).toBeVisible()
   await expect(safariRow.getByRole('button', { name: 'Preview import' })).toBeDisabled()
 
   const previewButton = chromePreviewButton(pane)
@@ -1313,11 +1307,7 @@ test('BrowserPane cookie import renders a failed source read as typed guidance, 
   await pane.getByRole('button', { name: 'Import cookies' }).click()
 
   await expect(pane.getByRole('alert')).toContainText('fixture cookie source read failed')
-  await expect(
-    pane.getByText(
-      'No browser profiles with a readable cookie store were detected on this machine.'
-    )
-  ).toHaveCount(0)
+  await expect(pane.getByText('No browser profiles found.')).toHaveCount(0)
 })
 
 test('BrowserPane cookie import refuses the commit while the plan carries a blocker', async ({

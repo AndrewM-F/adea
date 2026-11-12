@@ -427,17 +427,17 @@ function WorkspaceBootstrapFailure(props: { retry?: () => void }) {
 function workspacePersistenceProblemMessage(problem: WorkspacePersistenceProblem): string {
   switch (problem) {
     case 'storage-unavailable':
-      return 'Adea cannot access local storage. Session-only changes will not survive a reload.'
+      return 'Storage blocked. Changes won’t survive a reload.'
     case 'storage-read-failed':
-      return 'Adea could not read saved drafts. Existing saved records were left untouched.'
+      return 'Couldn’t read saved drafts.'
     case 'session-only':
-      return 'Adea is using session-only mode. Changes will not survive a reload; saved records remain untouched.'
+      return 'Session-only mode. Changes won’t survive a reload.'
     case 'storage-write-failed':
-      return 'A local save is still pending. Adea will retry it before reopening this owner’s workspace.'
+      return 'A save is pending. Adea will retry.'
     case 'storage-cleanup-failed':
-      return 'Adea saved your latest draft, but could not consolidate older local copies.'
+      return 'Draft saved. Older copies weren’t merged.'
     case 'record-limit':
-      return 'Adea paused another local save to protect the saved draft records. Copy your current draft before leaving.'
+      return 'Saving paused. Copy your draft before leaving.'
   }
 }
 
@@ -458,7 +458,7 @@ function WorkspacePersistenceLoading() {
                   problem() === 'storage-write-failed'
                 }
               >
-                <p>Continue without restoring or saving drafts on this device?</p>
+                <p>Continue without saved drafts?</p>
                 <Button onClick={() => continueSessionOnly()()}>
                   Continue in session-only mode
                 </Button>
@@ -830,7 +830,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         setFeedbackError(
           caught instanceof Error
             ? `Could not open the Adea feedback form: ${caught.message}. Please try again.`
-            : 'Could not open the Adea feedback form. Please try again.'
+            : 'Couldn’t open feedback. Try again.'
         )
       }
     )
@@ -1745,7 +1745,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               <SettingsGroup title="Delete account">
                 <SettingsRow
                   label="Delete this account"
-                  description="Signs it out everywhere and removes it from every workspace. Your computers keep their data."
+                  description="Signs out everywhere. Your computers keep their data."
                 >
                   <Button
                     type="button"
@@ -2043,9 +2043,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           <Show when={Object.keys(persistenceStatus().conflicts).length > 0}>
             <Alert role="status">
               <AlertDescription>
-                Draft text was changed in multiple tabs. Adea kept each latest version on this
-                device. The newest version is shown in its composer; copy an older version below if
-                you want to restore it.
+                Draft edited in several tabs. Newest is shown; older copies are below.
                 <div>
                   <For each={Object.entries(persistenceStatus().conflicts)}>
                     {([channelId, candidates]) => (

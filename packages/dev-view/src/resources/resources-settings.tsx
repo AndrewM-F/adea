@@ -88,14 +88,14 @@ export function ResourceSettings(props: {
           disabled={disabled()}
           onChange={(value: boolean) => update({ coverage: value ? 'machine' : 'adea' })}
           label="Whole machine"
-          description="Include servers and apps Adea didn’t start. Off shows only Adea’s own."
+          description="Include servers and apps Adea didn’t start."
         />
         <Toggle
           checked={prefs().includeAutomationApps}
           disabled={disabled() || prefs().coverage !== 'machine'}
           onChange={(value: boolean) => update({ includeAutomationApps: value })}
           label="Apps driven by automation"
-          description="Browsers and simulators started with automation flags, such as Chrome for Testing."
+          description="Browsers and simulators run by automation."
         />
         <fieldset
           class="dev-resources__fieldset"
@@ -103,7 +103,7 @@ export function ResourceSettings(props: {
         >
           <legend class="dev-resources__row-title">Recognise these agent tools</legend>
           <span class="dev-resources__row-detail">
-            Their servers are labelled with the tool that started them.
+            Labels servers by the tool that started them.
           </span>
           <div class="dev-resources__checks">
             <For each={KNOWN_HARNESSES}>
@@ -194,7 +194,7 @@ export function ResourceSettings(props: {
         </Text>
         <FormField
           label="When something qualifies"
-          hint="Automatic clean-up needs an approved clean-up policy runner, which this version does not have."
+          hint="Not available in this version."
           controlId="dev-resources-cleanup-mode"
         >
           <NativeSelect
@@ -235,8 +235,7 @@ export function ResourceSettings(props: {
           Protected processes
         </Text>
         <span class="dev-resources__row-detail">
-          Never offered a stop button. System processes, Adea itself, and other users’ processes are
-          always protected.
+          System, Adea and other users’ processes are never stopped.
         </span>
         <ul class="dev-resources__chips">
           <For each={prefs().protectedExecutables}>

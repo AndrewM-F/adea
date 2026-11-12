@@ -33,9 +33,7 @@ test('Dev view cancels one child job by its own control and never asks twice', a
   await expect(children).toContainText('This job is completed; there is nothing to cancel.')
 
   // The Job cancel row points at the child rows instead of naming a missing contract.
-  await expect(
-    page.getByText('Cancel a job from its own row under Child delegations.')
-  ).toBeVisible()
+  await expect(page.getByText('Cancel a job from its row.')).toBeVisible()
   await expect(page.getByText('durable job cancellation requires')).toHaveCount(0)
 
   await researcher.click()
@@ -48,9 +46,7 @@ test('Dev view cancels one child job by its own control and never asks twice', a
     'Cancellation of researcher is requested. It stays pending until the runtime confirms it.'
   )
   await expect(researcher).toBeDisabled()
-  await expect(children).toContainText(
-    'Cancellation is already requested. It stays pending until the runtime confirms it.'
-  )
+  await expect(children).toContainText('Cancellation requested. Waiting for the runtime.')
   expect(await page.evaluate(() => window.devChildCancel.calls())).toEqual([
     'dlg_01ARZ3NDEKTSV4RRFFQ69G5FA1',
   ])

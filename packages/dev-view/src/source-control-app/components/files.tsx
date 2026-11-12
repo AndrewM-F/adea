@@ -554,8 +554,7 @@ export function FilesChanged(props: {
                 <p class="dev-scm-caption">{copy().status}</p>
                 <Show when={draftStale()}>
                   <p class="dev-scm-caption" role="alert">
-                    The branch moved since these comments were written. Check their lines before
-                    submitting.
+                    Branch moved. Check comment lines.
                   </p>
                 </Show>
                 <Textarea

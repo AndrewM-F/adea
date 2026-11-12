@@ -444,23 +444,23 @@ describe('follow-up wording', () => {
   test('never claims more than the host said', () => {
     expect(followUpDeliveryText(snapshot())).toBe('')
     expect(followUpDeliveryText(snapshot({ delivery: 'busy', items: [item('a')] }))).toContain(
-      'Nothing is sent automatically'
+      'when the agent is waiting'
     )
     expect(followUpDeliveryText(snapshot({ delivery: 'ready', items: [item('a')] }))).toContain(
-      'when you choose'
+      'one at a time'
     )
     expect(
       followUpDeliveryText(snapshot({ delivery: 'unavailable', items: [item('a')] }))
-    ).toContain('not available')
+    ).toContain('Can’t send')
     expect(followUpDeliveryText(snapshot({ items: [item('a', 'ambiguous')] }))).toContain(
-      'not retried automatically'
+      'Remove and queue it again'
     )
     expect(
       followUpLastDeliveryText(snapshot({ lastDelivery: { messageId: 'a', status: 'accepted' } }))
-    ).toContain('does not confirm the agent has read it')
+    ).toBe('Last message delivered to the agent’s input.')
     expect(
       followUpLastDeliveryText(snapshot({ lastDelivery: { messageId: 'a', status: 'ambiguous' } }))
-    ).toContain('may or may not')
+    ).toContain('may not have arrived')
     expect(followUpLastDeliveryText(snapshot())).toBeUndefined()
   })
 })

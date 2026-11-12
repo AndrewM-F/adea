@@ -51,7 +51,7 @@ describe('cookie import sources', () => {
     })
     expect(cookieSourceState(source({ availability: 'unsupported_format' }))).toMatchObject({
       selectable: false,
-      note: expect.stringContaining('cannot read'),
+      note: expect.stringContaining('not supported'),
     })
     expect(cookieSourceState(source({ availability: 'unreadable' }))).toMatchObject({
       selectable: false,
@@ -124,7 +124,7 @@ describe('cookie import preview', () => {
 
   test('reports a rollback as an unchanged profile rather than a partial import', () => {
     expect(importOutcomeMessage({ imported: 12, rolledBack: true, skipped: 0 })).toContain(
-      'rolled back'
+      'Nothing changed'
     )
     expect(importOutcomeMessage({ imported: 1, rolledBack: false, skipped: 0 })).toBe(
       '1 cookie imported.'

@@ -115,8 +115,7 @@ export function AcceptInvitation() {
           This invitation can’t be used
         </Heading>
         <p class="auth-introduction" role="alert">
-          It may have expired, been revoked, already been used, or been sent to a different email
-          address. Ask the person who invited you for a new link.
+          It may be expired or used. Ask for a new link.
         </p>
         <a href="/">Open Adea</a>
       </Match>
@@ -126,7 +125,7 @@ export function AcceptInvitation() {
           This invitation could not be checked
         </Heading>
         <p class="auth-introduction" role="alert">
-          Adea could not reach the invitation just now. Nothing was joined. Try again.
+          Couldn't reach the invitation. Try again.
         </p>
         <Button type="button" onClick={() => void loadPreview()}>
           Try again
@@ -138,8 +137,7 @@ export function AcceptInvitation() {
           Sign in to join
         </Heading>
         <p class="auth-introduction" role="status">
-          Sign in with the email address the invitation was sent to, then you’ll come back here to
-          accept it.
+          Sign in with the invited email to accept.
         </p>
         <a href={`/auth/sign-in?returnTo=${encodeURIComponent('/invite')}`}>Sign in</a>
       </Match>

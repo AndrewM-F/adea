@@ -114,4 +114,4 @@ export function truncateUntrusted(text: string, budget = 200): string {
 /** Shown when GitHub actions are refused because this device has no signed-in GitHub CLI. Local
  *  source control (stage, commit, history) never needs it. */
 export const githubNotConnectedNotice =
-  'GitHub is not connected on this device. Commits and history work without it; to push or open a pull request, sign in with the GitHub CLI (gh auth login) in a terminal.'
+  'GitHub isn’t connected. Run gh auth login to push or open PRs.'

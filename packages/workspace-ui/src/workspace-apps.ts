@@ -27,7 +27,7 @@ export const workspaceApps: readonly WorkspaceApp[] = Object.freeze([
   {
     id: 'agent',
     name: 'Agent',
-    description: 'Conversations with your durable agents, one-on-one or in groups.',
+    description: 'Chat with your agents.',
     view: 'agent',
   },
   {
@@ -45,14 +45,13 @@ export const workspaceApps: readonly WorkspaceApp[] = Object.freeze([
   {
     id: 'source-control',
     name: 'Source control',
-    description: 'Pull requests, reviews, checks and merges across your GitHub projects.',
+    description: 'Pull requests across your projects.',
     view: 'dev',
   },
   {
     id: 'usage',
     name: 'Usage',
-    description:
-      'Tokens and estimated cost from every coding agent on this Mac, powered by ccusage.',
+    description: 'Tokens and cost for agents on this Mac.',
     view: 'dev',
   },
 ])

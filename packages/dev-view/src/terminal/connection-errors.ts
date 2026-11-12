@@ -4,9 +4,9 @@ import type { DevErrorCode } from '@adea-ai/types/dev-runtime'
 export function terminalConnectionErrorMessage(code: DevErrorCode): string {
   switch (code) {
     case 'stale_generation':
-      return 'The terminal restarted. Queued input from the previous generation was discarded.'
+      return 'Terminal restarted. Queued input was dropped.'
     case 'delivery_ambiguous':
-      return 'Input may have reached the terminal and was not retried. Check the terminal before sending it again.'
+      return 'Input may have been sent. Check before resending.'
     case 'permission_denied':
       return 'Terminal access was denied.'
     case 'runtime_node_unavailable':

@@ -22,9 +22,7 @@ for (const window of MAC_WINDOWS) {
       const addProject = page.getByRole('button', { name: 'Add project', exact: true })
       await expect(addProject).toHaveAttribute('aria-disabled', 'true')
       await addProject.hover()
-      await expect(page.getByRole('tooltip')).toHaveText(
-        'Add project is available once this device’s runtime is running.'
-      )
+      await expect(page.getByRole('tooltip')).toHaveText('Start the runtime to add projects.')
 
       await page.getByRole('button', { name: 'Archived sessions', exact: true }).click()
       await expect(page.getByRole('status').filter({ hasText: 'Archived sessions' })).toContainText(

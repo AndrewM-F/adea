@@ -110,11 +110,7 @@ function normalizeFailure(reason: unknown): Pick<DevError, 'code' | 'retryable' 
     const retryable = !nonretryable && typeof reason.retryable === 'boolean' && reason.retryable
     return failure(code, retryable, safeMessage(code))
   }
-  return failure(
-    'runtime_node_unavailable',
-    true,
-    'The terminal runtime could not complete the authenticated connection.'
-  )
+  return failure('runtime_node_unavailable', true, 'Terminal couldn’t connect.')
 }
 
 function safeMessage(code: DevErrorCode): string {
@@ -122,7 +118,7 @@ function safeMessage(code: DevErrorCode): string {
     case 'permission_denied':
     case 'capability_denied':
     case 'capability_unavailable':
-      return 'The terminal connection is not available for this runtime.'
+      return 'Terminal isn’t available here.'
     case 'stale_generation':
       return 'The selected terminal changed generation.'
     case 'sequence_gap':
@@ -131,11 +127,11 @@ function safeMessage(code: DevErrorCode): string {
       return 'The terminal grant did not match the selected terminal.'
     case 'unsupported_version':
     case 'incompatible':
-      return 'The terminal stream did not match the supported protocol.'
+      return 'Terminal protocol mismatch.'
     case 'backpressure':
       return 'The terminal stream exceeded its bounded delivery window.'
     default:
-      return 'The terminal runtime could not complete the authenticated connection.'
+      return 'Terminal couldn’t connect.'
   }
 }
 
@@ -556,11 +552,7 @@ export function createTerminalRuntimeConnection(
           if (isCurrent(attempt)) {
             emitFailure(
               attempt,
-              failure(
-                'runtime_node_unavailable',
-                true,
-                'The terminal stream disconnected before it could be reopened.'
-              )
+              failure('runtime_node_unavailable', true, 'Terminal disconnected.')
             )
           }
         },

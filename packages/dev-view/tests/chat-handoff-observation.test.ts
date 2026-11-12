@@ -157,7 +157,7 @@ describe('target observation binding', () => {
     })
     const result = resolveLeadCoordination(turn, AGENT, { id: 'session-1', generation: 3 })
     expect(result.bound).toBe(false)
-    expect(result.reason).toMatch(/different attempt/i)
+    expect(result.reason).toMatch(/another attempt/i)
   })
 
   test('a claim without a task or an undispatched attempt fails closed', () => {
@@ -193,7 +193,7 @@ describe('coordination only through the authenticated observation', () => {
       live
     )
     expect(result.bound).toBe(false)
-    expect(result.reason).toMatch(/different attempt/i)
+    expect(result.reason).toMatch(/another attempt/i)
   })
 
   test('an independently observed newer generation does not coordinate a stale claim', () => {
@@ -203,7 +203,7 @@ describe('coordination only through the authenticated observation', () => {
       live
     )
     expect(result.bound).toBe(false)
-    expect(result.reason).toMatch(/different generation/i)
+    expect(result.reason).toMatch(/another generation/i)
   })
 })
 
@@ -227,7 +227,7 @@ describe('child-job and descendant controls', () => {
       cancelWired: false,
     })
     expect(rows[0]?.job.available).toBe(false)
-    expect(rows[0]?.job.reason).toMatch(/control-plane issue 935/i)
+    expect(rows[0]?.job.reason).toMatch(/isn’t available yet/i)
     expect(rows[0]?.descendants.available).toBe(false)
   })
 
@@ -239,7 +239,7 @@ describe('child-job and descendant controls', () => {
       cancelWired: true,
     })
     expect(rows[0]?.job.available).toBe(false)
-    expect(rows[0]?.job.reason).toMatch(/authenticated observation/i)
+    expect(rows[0]?.job.reason).toMatch(/runtime confirms this session/i)
   })
 
   test('a job observed under another attempt is never cancellable here', () => {
@@ -250,7 +250,7 @@ describe('child-job and descendant controls', () => {
       cancelWired: true,
     })
     expect(rows[0]?.job.available).toBe(false)
-    expect(rows[0]?.job.reason).toMatch(/different attempt/i)
+    expect(rows[0]?.job.reason).toMatch(/another attempt/i)
   })
 
   test('a pending cancel stays pending and cannot be requested twice', () => {
@@ -261,7 +261,7 @@ describe('child-job and descendant controls', () => {
       cancelWired: true,
     })
     expect(rows[0]?.job.available).toBe(false)
-    expect(rows[0]?.job.reason).toMatch(/pending until the runtime confirms/i)
+    expect(rows[0]?.job.reason).toMatch(/pending runtime confirmation/i)
   })
 
   test('terminal jobs and jobs without descendants name why', () => {
@@ -313,7 +313,7 @@ describe('derived handoff view', () => {
       coordinated({ childJobs: [job()], jobCancelWired: true, connected: false })
     )
     expect(view.controls.job_cancel.available).toBe(false)
-    expect(view.controls.job_cancel.reason).toMatch(/authenticated observation/i)
+    expect(view.controls.job_cancel.reason).toMatch(/runtime confirms this session/i)
   })
 
   test('return-to-user names why the lead let go', () => {
@@ -496,9 +496,7 @@ describe('child jobs need the lead observation itself (review regression)', () =
     )
     expect(view.controls.job_cancel.available).toBe(false)
     expect(view.controls.descendant_cancel.available).toBe(false)
-    expect(view.childJobs[0]?.job.reason).toContain(
-      'Unavailable until an authenticated observation'
-    )
+    expect(view.childJobs[0]?.job.reason).toContain('Unavailable until the runtime confirms')
   })
 
   test.each([

@@ -117,7 +117,7 @@ export function conflictResolution(
 
 /** The conflict banner names the external-writer case a person can act on. */
 export function conflictBannerCopy(): string {
-  return 'The file changed on disk since it was loaded — a terminal or another process may have written it.'
+  return 'Changed on disk since it was opened.'
 }
 
 /** The one-line audit sentence for an overwrite (who consented, to what). */

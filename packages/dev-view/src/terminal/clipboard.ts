@@ -35,7 +35,7 @@ export function clipboardPresentation(state: ClipboardState): ClipboardPresentat
   if (state.last === 'denied') {
     return {
       label: 'Copy blocked',
-      hint: 'Clipboard access was denied. Select the text and use your system copy shortcut.',
+      hint: 'Clipboard blocked. Use your copy shortcut.',
       announcement: 'Copy blocked: clipboard access was denied',
       degraded: true,
     }
@@ -43,7 +43,7 @@ export function clipboardPresentation(state: ClipboardState): ClipboardPresentat
   if (state.last === 'unavailable') {
     return {
       label: 'Copy unavailable',
-      hint: 'No clipboard access in this context. Select the text to copy it manually.',
+      hint: 'No clipboard access here.',
       announcement: 'Copy unavailable in this context',
       degraded: true,
     }

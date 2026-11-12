@@ -259,7 +259,7 @@ export function ChatTranscriptNotices(
         <ChatNotice
           tone="danger"
           live="assertive"
-          title="Transcript gap detected. Reconnect to recover the missing runtime events."
+          title="Transcript has a gap. Reconnect to recover it."
         />
       </Show>
       <Show when={availability()?.status === 'stale_generation'}>
@@ -420,7 +420,7 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
         fallback={
           <ChatEmpty
             title="No runtime events yet."
-            description="Messages and agent activity appear here as the session produces them."
+            description="Messages and activity show up here."
           />
         }
       >
@@ -581,7 +581,7 @@ function TruncationNote(props: { limit?: number; contextUnavailable?: boolean })
       }
       description={
         props.contextUnavailable
-          ? 'This response is hidden because its earlier context is incomplete.'
+          ? 'Hidden: earlier context is incomplete.'
           : 'The rest of this message is not shown.'
       }
     />
@@ -910,7 +910,7 @@ function TextEntry(props: { entry: ChatTurnText; streaming: boolean }): JSX.Elem
             variant="note"
             tone="neutral"
             label={`${unmarked().toLocaleString('en-US')} ${unmarked() === 1 ? 'citation is' : 'citations are'} not marked in the text.`}
-            description="It falls inside code, or redaction or the display limit changed the text it points at."
+            description="The text it points at changed."
           />
         </Show>
       </Show>
@@ -938,8 +938,7 @@ function NoticeEntry(props: { entry: ChatTurnNotice }): JSX.Element {
 
 const NO_ANSWERS: QuestionnaireAnswers = {}
 const QUESTION_NOT_ANSWERABLE = "This question can't be answered here."
-const QUESTION_INCOMPLETE =
-  'This question is too long to show in full here. Answer it through the runtime.'
+const QUESTION_INCOMPLETE = 'Too long to show. Answer in the terminal.'
 const QUESTION_SENT = 'Answer sent. Waiting for the agent.'
 /** The host refuses a text answer longer than this. */
 const MAX_ANSWER_TEXT = 16_384

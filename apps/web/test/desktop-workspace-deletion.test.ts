@@ -55,7 +55,7 @@ test('refused preflight cannot prepare or delete cloud data', async () => {
     },
   }).attach(client)
   await expect(client.deleteWorkspace('workspace', input)).rejects.toThrow(
-    'Stop running workspace sessions'
+    'Stop running sessions first'
   )
   expect(deleted).toBe(false)
 })
@@ -86,9 +86,7 @@ test('partial device failure keeps the cloud root; retry completes from the dura
     },
   })
   deletion.attach(client)
-  await expect(client.deleteWorkspace('workspace', input)).rejects.toThrow(
-    'workspace has been kept'
-  )
+  await expect(client.deleteWorkspace('workspace', input)).rejects.toThrow('Workspace kept')
   expect(deleted).toBe(false)
   expect(pending).toEqual([{ ...receipt, state: 'failed' }])
   fail = false

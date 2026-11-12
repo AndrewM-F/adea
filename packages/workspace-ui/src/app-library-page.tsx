@@ -340,14 +340,11 @@ export function AppLibraryPage(props: {
         </Show>
       </div>
       <footer class="workspace-app-library__footer">
-        <p>Drag an app to reorder it, or use the Move left and Move right buttons.</p>
+        <p>Drag to reorder.</p>
         <p class="visually-hidden" role="status" aria-live="polite">
           {announcement()}
         </p>
-        <p>
-          External plugins, skills and connectors are managed in Plugins. Larger installable apps
-          will appear here when their installation is supported.
-        </p>
+        <p>Plugins, skills and connectors live in Plugins.</p>
       </footer>
     </main>
   )

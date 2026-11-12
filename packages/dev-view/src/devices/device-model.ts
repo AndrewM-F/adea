@@ -14,8 +14,7 @@ export type DeviceInventoryGroup = Readonly<{
 
 const IOS_CAPABILITY_GUIDANCE =
   'Xcode Simulator tools are unavailable. Install full Xcode, open it once, then select it with `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer`.'
-const ANDROID_CAPABILITY_GUIDANCE =
-  'Android SDK not found. Install Android Studio and set ANDROID_HOME.'
+const ANDROID_CAPABILITY_GUIDANCE = 'Android SDK not found.'
 
 /** The responsive host-owned row is identified by kind, not by its opaque ID. */
 export function findResponsiveInventoryItem(

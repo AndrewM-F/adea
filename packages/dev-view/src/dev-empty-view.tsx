@@ -42,24 +42,22 @@ const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
   'no-runtime': {
     icon: () => <Plug aria-hidden="true" />,
     title: 'Terminal unavailable',
-    detail: 'Terminals start as soon as this device’s runtime is ready. Nothing needs an account.',
+    detail: 'Terminals start when this device’s runtime is ready.',
   },
   'no-project': {
     icon: () => <FolderOpen aria-hidden="true" />,
     title: 'Select a project',
-    detail:
-      'Choose a project from the sidebar, or add one, to start a terminal in its session worktree.',
+    detail: 'Pick or add a project to start a terminal.',
   },
   'no-session': {
     icon: () => <GitBranch aria-hidden="true" />,
     title: 'This project has no session yet',
-    detail:
-      'A session runs in its own worktree. Start one here, or with New session next to the project in the sidebar.',
+    detail: 'Start a session to begin.',
   },
   'no-worktree': {
     icon: () => <GitBranch aria-hidden="true" />,
     title: 'This session has no worktree',
-    detail: 'A terminal runs inside a session worktree. Pick another session, or start a new one.',
+    detail: 'Pick a session or start a new one.',
   },
   'no-terminal': {
     icon: () => <TerminalSquare aria-hidden="true" />,
@@ -69,17 +67,17 @@ const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
   'terminal-freed': {
     icon: () => <TerminalSquare aria-hidden="true" />,
     title: 'No terminal open',
-    detail: 'The terminal was closed and its instance ended, so it no longer uses memory.',
+    detail: 'Terminal closed.',
   },
   'terminal-kept': {
     icon: () => <TerminalSquare aria-hidden="true" />,
     title: 'No terminal open',
-    detail: 'The pane is closed, but the runtime kept the terminal running.',
+    detail: 'Pane closed. The terminal is still running.',
   },
   'machine-offline': {
     icon: () => <ServerOff aria-hidden="true" />,
     title: 'Machine not connected',
-    detail: 'Reconnect the machine from the Agents pane to open terminals in this folder.',
+    detail: 'Reconnect the machine from the Agents pane.',
   },
 }
 

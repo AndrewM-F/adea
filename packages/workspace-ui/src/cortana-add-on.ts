@@ -66,12 +66,12 @@ export const cortanaAddOnCompatibility = Object.freeze({
 
 /** What each permission lets the add-on do, for the install consent list. */
 export const addOnPermissionCopy: Readonly<Record<string, string>> = Object.freeze({
-  'context-read': 'Give agents context from your Cortana sources on this machine',
+  'context-read': 'Cortana context for your agents',
   'memory-propose': 'Let agents propose memories for you to approve',
   'memory-write-approved': 'Save memories you approve',
   'loopback-service': 'Run a service reachable only from this machine',
   'supervised-process': 'Start and stop with Adea',
-  'connector-egress': 'Reach the sources you connect, such as GitHub or Google',
+  'connector-egress': 'Connects to sources like GitHub',
 })
 
 export type AddOnActivation =

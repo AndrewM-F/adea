@@ -231,9 +231,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const resolve = async () => {
     const context = decisionContext()
     if (!context) {
-      setResolutionStatus(
-        'Decision layer is unavailable. Retry after the Control Plane is connected.'
-      )
+      setResolutionStatus('Control Plane not connected.')
       return
     }
     if (draft().text.trim().length === 0) {
@@ -561,7 +559,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               )}
             </Show>
             <Show when={decisionReady() && mode() === 'customize'}>
-              <p>Customize pins are submitted to the Control Plane and remain authoritative.</p>
+              <p>Pins save to the Control Plane.</p>
             </Show>
             <Show when={decisionReady() && resolutionStatus()}>
               {(status) => <p role="alert">{status()}</p>}

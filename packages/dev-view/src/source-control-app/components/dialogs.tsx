@@ -164,7 +164,7 @@ export function NewPullRequestDialog(props: {
       }
       props.notify(
         pr.reconciled
-          ? 'An open pull request for this branch already existed; opened it.'
+          ? 'Opened the existing pull request.'
           : followUps.length > 0
             ? `Pull request created, but some settings did not apply: ${followUps.join('; ')}.`
             : 'Pull request created.',
@@ -501,7 +501,7 @@ export function ProvidersDialog(props: {
       open={props.open}
       onClose={() => props.onClose()}
       title="Git providers"
-      description="Checking confirms the CLI sign-in Adea uses for your pull requests. Registered repositories appear in the sidebar grouped by their owner, with your projects underneath."
+      description="Checks the CLI sign-in Adea uses for pull requests."
       class="max-h-full overflow-y-auto"
     >
       <div class="dev-scm-form">
@@ -517,11 +517,7 @@ export function ProvidersDialog(props: {
             />
           )}
         </For>
-        <p class="dev-scm-caption">
-          Projects appear here once their repository is registered on this device and its origin is
-          on GitHub or GitLab. Adoption runs automatically when a project is added; the Dev view's
-          Repositories panel can also adopt or remove repositories.
-        </p>
+        <p class="dev-scm-caption">Projects with a GitHub or GitLab origin show up here.</p>
         <div class="dev-scm-form__footer">
           <span class="flex-1" />
           <Button type="button" variant="secondary" onClick={() => props.onClose()}>

@@ -96,14 +96,13 @@ export type CheckpointRestorer = Readonly<{
 }>
 
 const FAILURE_TEXT: Partial<Record<DevError['code'], string>> = {
-  stale_generation:
-    'This conversation moved on while you were deciding. Reload it and look at the checkpoint again.',
-  resync_required: 'The host no longer holds this checkpoint, so it cannot be restored.',
-  identity_mismatch: 'This checkpoint belongs to another session, so it cannot be restored.',
+  stale_generation: 'This conversation moved on. Reload and check again.',
+  resync_required: 'This checkpoint is gone and can’t be restored.',
+  identity_mismatch: 'This checkpoint is from another session.',
   unsupported_capability: 'This host cannot restore checkpoints.',
   capability_unavailable: 'This host cannot restore checkpoints.',
   capability_denied: 'You are not allowed to restore this conversation.',
-  limit_exceeded: 'The host has reached its limit of recorded restores for this workspace.',
+  limit_exceeded: 'Restore limit reached.',
 }
 
 /** What can be said when the host refused or failed, in its own terms and never as success. */
@@ -116,7 +115,7 @@ export function checkpointRestoreFailureText(
 
 /** The same words the confirmation shows before the restore is asked for. */
 export const CHECKPOINT_RESTORE_CONSEQUENCE =
-  'The host returns this conversation to the checkpoint and continues it as a new generation. Earlier messages stay in the history; anything you type before it finishes may be set aside.'
+  'Returns the conversation to this checkpoint. History is kept.'
 
 const DEFINITE_FAILURES: readonly DevError['code'][] = [
   'stale_generation',

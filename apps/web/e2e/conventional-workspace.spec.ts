@@ -1068,11 +1068,7 @@ test('keeps the project draft and attachments after a failed send, then clears o
   ).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Send message' }).first().click()
 
-  await expect(
-    page.getByText(
-      'Message not sent. Your draft is still here; retry when the connection recovers.'
-    )
-  ).toBeVisible()
+  await expect(page.getByText('Not sent. Your draft is kept.')).toBeVisible()
   await expect(composer).toHaveValue(draft)
   await expect(page.getByLabel('Selected attachments')).toContainText('launch-brief.md')
   await composer.press('Enter')
@@ -2085,7 +2081,7 @@ test('a failed Task panel load reports on the board and a reload recovers', asyn
   await page.goto('/?view=agent&app=kanban')
   const card = page.getByRole('button', { name: 'Launch planning', exact: true })
   await card.click()
-  await expect(page.getByText('Task details could not be loaded.')).toBeVisible()
+  await expect(page.getByText('Couldn’t load task details. Reload.')).toBeVisible()
   // The board stays usable: no panel opened and nothing is left selected.
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Task board', exact: true })).toBeVisible()
@@ -3157,7 +3153,7 @@ for (const { width, fontSize } of [
     await expect(
       settings
         .getByRole('tabpanel', { name: 'Permissions' })
-        .getByText('macOS capabilities this app is granted', { exact: false })
+        .getByText('macOS access granted to Adea', { exact: false })
     ).toBeInViewport({ ratio: 0.99 })
     await expect(page).toHaveURL(/#settings\/permissions$/)
 

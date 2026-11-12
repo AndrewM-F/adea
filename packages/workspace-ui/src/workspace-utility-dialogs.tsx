@@ -330,7 +330,7 @@ export function WorkspaceSearchDialog(props: {
       open={props.open}
       onClose={props.onClose}
       title={props.scopeChannelId ? 'Search this conversation' : 'Search workspace'}
-      description="Search projects, conversations, agents, tasks, artifacts and message text."
+      description="Search everything."
     >
       {/* The host owns ranking across quick destinations, local private hits,
           and remote hits; cmdk only owns selection and keyboard behavior. */}
@@ -390,9 +390,7 @@ export function WorkspaceSearchDialog(props: {
         <CommandStatus role="status">Searching…</CommandStatus>
       </Show>
       <Show when={debouncedQuery().length >= 2}>
-        <CommandStatus role="status">
-          Messages are searched on this device, in conversations you have opened.
-        </CommandStatus>
+        <CommandStatus role="status">Searches messages you've opened on this device.</CommandStatus>
       </Show>
       <Show
         when={!props.online && debouncedQuery().length >= 2}
@@ -404,9 +402,7 @@ export function WorkspaceSearchDialog(props: {
           </Show>
         }
       >
-        <CommandStatus role="status">
-          Offline. Quick navigation remains available; search will retry after reconnecting.
-        </CommandStatus>
+        <CommandStatus role="status">Offline. Search resumes when you reconnect.</CommandStatus>
       </Show>
       <Show when={!remote.isFetching && !localSearching() && !results().length}>
         <CommandStatus>No workspace item matches “{query()}”.</CommandStatus>

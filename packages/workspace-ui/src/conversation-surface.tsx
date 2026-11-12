@@ -645,7 +645,7 @@ export function ConversationSurface(props: {
       fallback={
         <WorkspaceEmpty
           title="Choose a conversation"
-          detail="Each conversation keeps its Agents, threads and history together."
+          detail="Agents, threads and history in one place."
         />
       }
     >
@@ -921,7 +921,7 @@ export function ConversationSurface(props: {
                     ? `Start a direct conversation with ${directAgent()!.name}`
                     : `Start the ${channel().title} conversation`
                 }
-                detail="Messages here are canonical Adea history and remain stable across runtime sessions."
+                detail="Messages stay across sessions."
               />
             </Show>
           </MessageScroller>

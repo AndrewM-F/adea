@@ -75,14 +75,14 @@ export function integrationPresentation(state: IntegrationState): IntegrationPre
     return {
       status: 'active',
       label: 'Shell integration active',
-      detail: 'Command blocks, exit codes, and cwd come from Adea’s authenticated wrapper.',
+      detail: 'Shell integration on.',
     }
   }
   if (state.hostFeatures.length > 0) {
     return {
       status: 'pending',
       label: 'Waiting for shell integration',
-      detail: 'This shell launched with the Adea wrapper; the first prompt will report blocks.',
+      detail: 'Shell integration starting.',
     }
   }
   if (state.streamMarkers || state.streamCwd) {
@@ -92,18 +92,13 @@ export function integrationPresentation(state: IntegrationState): IntegrationPre
     return {
       status: 'unavailable',
       label: 'Shell integration unavailable',
-      detail:
-        `No authenticated Adea wrapper is installed for this shell, so commands run without ` +
-        `block boundaries or exit codes. The stream shows ${evidence}, which Adea does not ` +
-        `trust for command blocks.`,
+      detail: `Commands run without blocks or exit codes. Untrusted ${evidence} ignored.`,
     }
   }
   return {
     status: 'unavailable',
     label: 'Shell integration unavailable',
-    detail:
-      'No authenticated Adea wrapper is installed for this shell, so commands run without ' +
-      'block boundaries, exit codes, or cwd tracking. Everything else keeps working.',
+    detail: 'Commands run without blocks, exit codes or cwd tracking.',
   }
 }
 

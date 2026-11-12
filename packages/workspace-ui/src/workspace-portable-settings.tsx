@@ -26,10 +26,8 @@ import {
   savePortableFile,
 } from './workspace-portable-model'
 
-const EXPORT_DESCRIPTION =
-  'Download a copy of this workspace as one file: what you can see of its conversations, projects, tasks and agents.'
-const RESTORE_DESCRIPTION =
-  'Restore a workspace from an Adea export file. It becomes a new workspace that you own.'
+const EXPORT_DESCRIPTION = 'Download what you can see as one file.'
+const RESTORE_DESCRIPTION = 'Restore an export as a new workspace.'
 
 const INCLUDED = [
   'Projects and the people listed on them',
@@ -42,24 +40,24 @@ const INCLUDED = [
 const NOT_INCLUDED = [
   'Workspace members and roles',
   'Sign-in sessions, keys and other credentials',
-  'File contents and message bodies kept only on a device; their records are included without the body',
+  'Device-only file and message bodies',
   'Device, runtime and execution state',
   'Agents’ private context and memory',
   'Archived conversations and projects',
-  'Private conversations and members-only projects you are not part of',
+  'Private items you’re not part of',
 ] as const
 
 const RESTORE_EFFECTS = [
-  'You become the owner. Members and roles are not restored; invite people afterwards.',
-  'Everyone named in the file needs an account here already.',
-  'Group conversations keep the people who were in them when the file was exported. If you weren’t one of them, you won’t see that history automatically.',
-  'If this workspace already exists here, nothing is restored and nothing changes.',
+  'You become the owner. Invite members after.',
+  'Everyone in the file needs an account here.',
+  'Group chats keep their original members.',
+  'Skipped if it already exists here.',
 ] as const
 
 const NOT_RESTORED = [
   'Members and roles: invite people to the new workspace',
-  'Artifact files and device-only message bodies: their records are restored without the body',
-  'Runtime and execution state, and agents’ private context',
+  'Artifact files and device-only bodies',
+  'Runtime state and agents’ private context',
 ] as const
 
 function PointList(props: { icon: JSX.Element; items: readonly string[]; label: string }) {
@@ -182,9 +180,7 @@ export function WorkspaceExportSettings(props: {
             label="Not included"
           />
         </div>
-        <p class="text-muted-foreground">
-          Exports up to 10,000 records or 8 MB. Larger workspaces can’t be exported yet.
-        </p>
+        <p class="text-muted-foreground">Up to 10,000 records or 8 MB.</p>
         <div class="flex items-center gap-2">
           <Button
             disabled={state().kind === 'preparing'}

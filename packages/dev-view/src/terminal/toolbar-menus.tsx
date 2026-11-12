@@ -106,8 +106,7 @@ export function ShellMenu(props: {
         </DropdownMenuGroup>
         <div class="px-2 py-1.5">
           <Text variant="caption" tone="muted">
-            Saved on this device for every workspace. A terminal that is already running keeps its
-            shell.
+            Applies to new terminals on this device.
           </Text>
         </div>
       </DropdownMenuContent>

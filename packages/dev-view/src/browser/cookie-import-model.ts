@@ -58,12 +58,12 @@ export function cookieSourceState(source: CookieSource): Readonly<{
     case 'locked':
       return {
         selectable: false,
-        note: 'Locked by the browser. Quit it and reload the sources to import.',
+        note: 'Locked by the browser. Quit it, then reload.',
       }
     case 'unsupported_format':
       return {
         selectable: false,
-        note: 'This profile stores cookies in a format this runtime cannot read.',
+        note: 'Cookie format not supported.',
       }
     case 'unreadable':
       return { selectable: false, note: 'The profile exists but could not be read.' }
@@ -129,8 +129,7 @@ export function importOutcomeMessage(result: {
   skipped: number
   rolledBack: boolean
 }): string {
-  if (result.rolledBack)
-    return 'The import failed and was rolled back; the lane profile is unchanged.'
+  if (result.rolledBack) return 'Import failed. Nothing changed.'
   const imported = `${result.imported} ${result.imported === 1 ? 'cookie' : 'cookies'} imported`
   return result.skipped > 0 ? `${imported} · ${result.skipped} skipped.` : `${imported}.`
 }

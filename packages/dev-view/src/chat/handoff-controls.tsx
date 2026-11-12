@@ -207,7 +207,7 @@ function EvidenceStrip(props: { activity: HandoffActivity }): JSX.Element {
         </div>
       </dl>
       <p class="dev-handoff__evidence-note">
-        Counts of raw events in the retained window, not what is open or degraded now.
+        Raw event counts in the retained window.
         <Show when={!a().windowComplete}>
           {' '}
           The window is incomplete, so counts are lower bounds.
@@ -318,12 +318,8 @@ function ChildEvidenceSection(props: {
           </For>
         </ul>
         <p class="dev-handoff__evidence-note">
-          <Show
-            when={props.onCancelChild}
-            fallback="Reported by the control plane for display. It grants no control over a child."
-          >
-            Reported by the control plane. Cancel job stops only that child; the control plane
-            decides whether it takes effect.
+          <Show when={props.onCancelChild} fallback="From the control plane. View only.">
+            From the control plane. Cancel job stops only that child.
           </Show>
         </p>
       </Show>
@@ -427,10 +423,7 @@ export function DirectSessionHandoffControls(
         </Show>
       </p>
       <p class="dev-handoff__description">{props.view.description}</p>
-      <p class="dev-handoff__preserved">
-        One session, transcript, harness, and execution location are preserved; worktree and project
-        authority are unchanged.
-      </p>
+      <p class="dev-handoff__preserved">Session, transcript and harness stay the same.</p>
       <Show when={props.view.notice}>
         <div
           id={noticeId}

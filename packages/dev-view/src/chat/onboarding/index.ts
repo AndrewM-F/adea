@@ -135,9 +135,7 @@ export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
     return projection(
       'managed_pi',
       'Your agent needs attention',
-      updateRequired
-        ? 'This app version cannot install the managed agent. Update Adea and try again.'
-        : 'The managed agent could not install. You can try again.',
+      updateRequired ? 'Update Adea to install the agent.' : 'Agent install failed. Try again.',
       [
         updateRequired
           ? action('update_app', 'Check for app update')
@@ -151,12 +149,9 @@ export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
       action('new_session', 'New session'),
     ])
   if (!facts.projectReady)
-    return projection(
-      'project',
-      'Add a repository to start',
-      'Terminals and conversations run in a repository on this Mac. Add a project, or add a repository to a project you already have.',
-      [action('add_project', 'Add a project')]
-    )
+    return projection('project', 'Add a repository to start', 'Add a project to get started.', [
+      action('add_project', 'Add a project'),
+    ])
   if (!facts.agentProfileReady)
     return projection('agent', 'Agent setup needs attention', 'Set up an agent profile to start.', [
       action('set_up_agent', 'Open agent setup'),

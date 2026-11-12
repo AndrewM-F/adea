@@ -194,7 +194,7 @@ test('held fresh scope admission blocks capture and discards a late old inventor
   await page.evaluate(() => window.desktopEntryAuthRotation.holdNextInventoryRead())
   await capture.click()
   await expect.poll(async () => (await report()).heldInventoryRead).toBe(true)
-  await expect(page.getByText(/Reading the signed desktop runtime/)).toBeVisible()
+  await expect(page.getByText(/Reading the desktop runtime/)).toBeVisible()
   await page.evaluate(() => window.desktopEntryAuthRotation.rotateSession())
   await expect.poll(async () => (await report()).heldWorkspaceSelection).toBe(true)
   const pending = await report()

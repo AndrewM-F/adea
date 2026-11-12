@@ -146,7 +146,7 @@ describe('direct-session handoff modes', () => {
     const view = deriveDirectSessionHandoff(input({ mode: 'attached' }))
     expect(view.controls.lead_stop.available).toBe(false)
     expect(view.controls.lead_stop.reason).toMatch(/no lead turn is claimed/i)
-    expect(view.controls.lead_stop.remediation).toMatch(/control-plane issue 933/i)
+    expect(view.controls.lead_stop.remediation).toMatch(/Lead coordination isn’t available here/)
     expect(view.controls.job_cancel.available).toBe(false)
     expect(view.controls.descendant_cancel.available).toBe(false)
     expect(view.coordination).toBeUndefined()
@@ -163,7 +163,7 @@ describe('direct-session handoff modes', () => {
     })
     // Lead and session cancellation stay distinct authorities.
     expect(view.controls.job_cancel.available).toBe(false)
-    expect(view.controls.job_cancel.reason).toMatch(/control-plane/i)
+    expect(view.controls.job_cancel.reason).toMatch(/isn’t available yet/i)
     expect(view.controls.descendant_cancel.available).toBe(false)
   })
 
@@ -172,7 +172,7 @@ describe('direct-session handoff modes', () => {
       coordinated({ leadTurn: leadTurn({ canCancel: false }) })
     )
     expect(view.controls.lead_stop.available).toBe(false)
-    expect(view.controls.lead_stop.reason).toMatch(/cannot accept cancellation/i)
+    expect(view.controls.lead_stop.reason).toMatch(/can’t be cancelled/i)
     expect(view.controls.session_stop.available).toBe(true)
   })
 
@@ -272,7 +272,7 @@ describe('harness-run binding', () => {
     const view = deriveDirectSessionHandoff(coordinated({ activeHarnessRun: foreign }))
     expect(view.binding).toBe('mismatch')
     expect(view.controls.session_stop.available).toBe(false)
-    expect(view.controls.session_stop.reason).toMatch(/another session or scope/i)
+    expect(view.controls.session_stop.reason).toMatch(/another session/i)
     // The register binding is still preserved, not replaced by the foreign run.
     expect(view.preserves.harnessRunId).toBe('run-1')
     // Lead-stop (bound to the observed turn, not the run) is unaffected.
@@ -370,7 +370,7 @@ describe('session-side handoff availability', () => {
       for (const kind of ['job_cancel', 'descendant_cancel'] as const) {
         const control = view.controls[kind]
         expect(control.available).toBe(false)
-        expect(control.reason ?? '').toMatch(/control-plane/i)
+        expect(control.reason ?? '').toMatch(/isn’t available yet/i)
       }
     }
   })
@@ -761,7 +761,7 @@ describe('lead-agent binding', () => {
     )
     expect(view.controls.lead_stop.available).toBe(false)
     expect(view.coordination).toBeUndefined()
-    expect(view.notice).toMatch(/not bound to the active workspace lead/i)
+    expect(view.notice).toMatch(/isn’t from the workspace lead/i)
   })
 
   test('a non-lead designation never authorizes lead control', () => {
@@ -772,7 +772,7 @@ describe('lead-agent binding', () => {
     )
     expect(view.controls.lead_stop.available).toBe(false)
     expect(view.coordination).toBeUndefined()
-    expect(view.notice).toMatch(/not bound to the active workspace lead/i)
+    expect(view.notice).toMatch(/isn’t from the workspace lead/i)
   })
 
   test('an inactive lead designation fails closed', () => {
@@ -965,8 +965,8 @@ describe('turn-initiation guidance', () => {
   test('an attached channel-linked session without any turn explains requesting', () => {
     const view = deriveDirectSessionHandoff(input({ leadChannelId: 'channel-1' }))
     expect(view.mode).toBe('attached')
-    expect(view.notice).toMatch(/Hand off to request lead coordination/)
-    expect(view.notice).toMatch(/retained request alone never coordinates/)
+    expect(view.notice).toMatch(/Hand off to ask the lead/)
+    expect(view.notice).toMatch(/coordinate this session/)
     expect(view.controls.handoff_to_lead.available).toBe(true)
   })
 
@@ -988,6 +988,6 @@ describe('turn-initiation guidance', () => {
         },
       },
     })
-    expect(deriveDirectSessionHandoff(claimed).notice).toMatch(/requested for this session/)
+    expect(deriveDirectSessionHandoff(claimed).notice).toMatch(/Lead coordination requested/)
   })
 })

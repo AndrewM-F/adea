@@ -157,11 +157,7 @@ export function ComputerUsePane(props: { runtime: DevRuntimeService; runtimeSess
           </Text>
           <Show
             when={props.runtimeSessionId}
-            fallback={
-              <p class="dev-terminal-muted">
-                No active runtime session; lanes bind to a session and die with it.
-              </p>
-            }
+            fallback={<p class="dev-terminal-muted">No active session.</p>}
           >
             <Show
               when={(lanes()?.items ?? []).length > 0}

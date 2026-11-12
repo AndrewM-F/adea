@@ -258,7 +258,7 @@ test('Quick Open keeps fuzzy ordering, keyboard selection, file identity, and fo
   const reopenedInput = reopened.getByRole('textbox', { name: 'Quick open' })
   await reopenedInput.fill('no-loaded-file-matches')
   await expect(reopened.getByRole('status')).toHaveText(
-    'No loaded file matches. Expand more of the tree, then search again.'
+    'No match in loaded files. Expand more folders.'
   )
   await reopenedInput.press('Escape')
   await expect(reopened).toBeHidden()

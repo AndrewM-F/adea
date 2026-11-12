@@ -145,12 +145,11 @@ export function HarnessStatusPane(props: {
                   when={props.defaultSummary?.overriddenDeviceName}
                   fallback="This workspace has its own default."
                 >
-                  {(name) => <>This workspace overrides your device default ({name()}).</>}
+                  {(name) => <>Workspace default overrides this device ({name()}).</>}
                 </Show>
               }
             >
-              This workspace's own default is not installed and ready on this device, so new
-              sessions here cannot start with it.
+              Workspace default isn't installed on this device.
             </Show>
           </span>
           <Button
@@ -166,16 +165,12 @@ export function HarnessStatusPane(props: {
       </Show>
       <Show when={props.defaultSummary?.deviceDefaultMissing}>
         <p role="status" class="text-xs">
-          Your device default is not installed and ready on this device, so{' '}
-          {props.defaultSummary?.source === 'workspace'
-            ? 'workspaces without their own default'
-            : 'new sessions'}{' '}
-          cannot start with it. Rescan, or choose another harness.
+          Device default isn't installed. Rescan or pick another.
         </p>
       </Show>
       <Show when={status().terminalFallback}>
         <p>
-          Structured transport unavailable; showing the terminal transcript projection.
+          Showing the terminal transcript.
           <Show when={props.onJumpToTerminal}>
             <Button
               type="button"
@@ -283,7 +278,7 @@ export function HarnessStatusPane(props: {
         }
       >
         <p role="status" class="text-muted-foreground text-xs">
-          No harnesses found on this device yet. Rescan to look for installed harnesses.
+          No harnesses found. Rescan to look again.
         </p>
       </Show>
       <Show when={props.onRescan}>
@@ -297,9 +292,7 @@ export function HarnessStatusPane(props: {
           >
             Rescan this device
           </Button>
-          <span class="text-muted-foreground text-xs">
-            Detected on this device only; a harness installed elsewhere is not listed.
-          </span>
+          <span class="text-muted-foreground text-xs">Detected on this device only.</span>
         </p>
       </Show>
       <Show when={(props.readErrors?.length ?? 0) > 0}>

@@ -162,7 +162,7 @@ test('the notice says items still open when every machine is off, and when a key
   expect(
     syncedNotice(snapshot, [machine('a', 'A', 'offline'), machine('b', 'B', 'offline')])
   ).toEqual(
-    expect.objectContaining({ tone: 'info', body: expect.stringContaining('still opens here') })
+    expect.objectContaining({ tone: 'info', body: expect.stringContaining('Items still open') })
   )
   expect(syncedNotice(snapshot, machines)).toBeNull()
   expect(syncedNotice(snapshot, [])).toBeNull()

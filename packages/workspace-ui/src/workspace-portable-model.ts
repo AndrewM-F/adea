@@ -151,14 +151,12 @@ export function exportFailure(failure: unknown): PortableFailure {
   switch (code(failure)) {
     case 'too_large':
       return {
-        message:
-          'This workspace is over the export limit of 10,000 records or 8 MB, so nothing was downloaded. Archive or trim old conversations and try again.',
+        message: 'Over the 10,000 record / 8 MB limit. Nothing downloaded.',
         tone: 'warning',
       }
     case 'workspace_unavailable':
       return {
-        message:
-          'This workspace is unavailable. It may have been archived or removed, or you no longer have access to it.',
+        message: 'Workspace unavailable.',
         final: true,
         tone: 'destructive',
       }
@@ -172,42 +170,38 @@ export function restoreFailure(failure: unknown): PortableFailure {
   switch (code(failure)) {
     case 'invalid_document':
       return {
-        message: 'This file isn’t a valid Adea workspace export. Choose a file exported from Adea.',
+        message: 'Not an Adea export.',
         tone: 'destructive',
       }
     case 'digest_mismatch':
       return {
-        message:
-          'This file has changed since it was exported, so it can’t be trusted. Export it again from the original workspace.',
+        message: 'File was modified. Export it again.',
         tone: 'destructive',
       }
     case 'unresolved_users':
       return {
-        message:
-          'Some people in this export don’t have accounts here yet. Ask them to sign in once, then try again.',
+        message: 'Some people need to sign in here first.',
         tone: 'destructive',
       }
     case 'target_exists':
       return {
-        message:
-          'This workspace already exists here, so it can’t be restored over. Nothing was changed.',
+        message: 'Already exists here. Nothing changed.',
         tone: 'warning',
       }
     case 'too_large':
       return {
-        message: 'This file is over the restore limit of 10,000 records or 8 MB.',
+        message: 'Over the 10,000 record / 8 MB limit.',
         tone: 'warning',
       }
     case 'importer_unavailable':
     case 'workspace_unavailable':
       return {
-        message: 'You can’t create workspaces right now, so nothing was restored.',
+        message: 'You can’t create workspaces right now.',
         tone: 'destructive',
       }
     case 'verification_failed':
       return {
-        message:
-          'The restore couldn’t be verified, so nothing was kept. Try again; if it keeps failing, export the workspace again.',
+        message: 'Restore didn’t verify. Nothing kept. Try again.',
         tone: 'destructive',
       }
     default:
@@ -238,8 +232,7 @@ export type RejectedFileReason = 'invalid' | 'too_large' | 'unreadable'
 export function rejectedFileFailure(reason: RejectedFileReason): PortableFailure {
   if (reason === 'unreadable')
     return {
-      message:
-        'This file couldn’t be read. Check that it still exists and isn’t open elsewhere, then choose it again.',
+      message: 'Couldn’t read the file. Choose it again.',
       tone: 'destructive',
     }
   return restoreFailure(
@@ -249,7 +242,6 @@ export function rejectedFileFailure(reason: RejectedFileReason): PortableFailure
 
 /** Shown when the restore worked but the new workspace could not be opened yet. */
 export const OPEN_RESTORED_FAILURE: PortableFailure = {
-  message:
-    'The workspace was restored, but it couldn’t be opened yet. It will appear in your workspace list once the list reloads; try Open workspace again.',
+  message: 'Restored, but couldn’t open yet. Try again.',
   tone: 'warning',
 }

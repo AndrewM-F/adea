@@ -1,5 +1,4 @@
-export const CHAT_RESPONSE_UNAVAILABLE_REASON =
-  'Runtime response controls are unavailable because this host has no authorized response operation.'
+export const CHAT_RESPONSE_UNAVAILABLE_REASON = 'Responding isn’t available here.'
 
 /**
  * Chat only makes an inline response actionable when the host supplies an

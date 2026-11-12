@@ -1171,14 +1171,14 @@ test('outside the desktop app providers say they stay on the workspace machine',
 }) => {
   const errors = await openControlPlaneHarness(page, 'unavailable', 'connections')
   const connections = settingsPanel(page, 'Connections')
-  await expect(connections.getByText(/Providers stay on the workspace's machine/u)).toBeVisible()
+  await expect(connections.getByText('Manage providers in Adea Desktop.')).toBeVisible()
   expect(errors).toEqual([])
 })
 
 test('an unconfigured deployment explains why Skills are unavailable', async ({ page }) => {
   const errors = await openControlPlaneHarness(page, 'unavailable', 'skills')
   const skills = await openSkillsTab(page)
-  await expect(skills.getByText(/The Control Plane is unavailable right now/u)).toHaveCount(2)
+  await expect(skills.getByText('Control Plane unavailable. Try later.')).toHaveCount(2)
   expect(errors).toEqual([])
 })
 
@@ -1203,7 +1203,7 @@ test('settings notes keep the shared palette and sized marks', async ({ page }) 
   // page's `alert` count.
   const panelLocator = settingsPanel(page, 'Input & notifications')
   const noteLocator = panelLocator.getByRole('note').filter({
-    hasText: 'Notifications come from the desktop app',
+    hasText: 'Applies to Adea Desktop',
   })
   await expect(noteLocator).toBeVisible()
   await expect(noteLocator).toHaveAttribute('data-slot', 'alert')

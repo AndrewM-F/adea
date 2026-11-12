@@ -633,10 +633,7 @@ export function DevSessionChat(
                     <p>Read-only view of the existing child session.</p>
                     <p>Session {remoteSession()?.id}</p>
                     <p>Child {remoteSession()?.remote.delegationId}</p>
-                    <p>
-                      Owner was verified when this view opened. Transcript and controls are
-                      unavailable here.
-                    </p>
+                    <p>Transcript isn't available here.</p>
                     <Show when={props.onOpenRemoteDev}>
                       <Button
                         variant="outline"

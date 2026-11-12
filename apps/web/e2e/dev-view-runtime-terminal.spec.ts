@@ -310,7 +310,7 @@ test('closing the last terminal pane ends its runtime instance and offers a fres
     )
   await expect(page.getByText('No terminal open', { exact: true })).toBeVisible()
   // The view says the instance was freed, not merely hidden.
-  await expect(page.getByText(/its instance ended, so it no longer uses memory/)).toBeVisible()
+  await expect(page.getByText(/Terminal closed/)).toBeVisible()
 
   // New terminal creates a fresh instance and binds it — the pane never
   // reattaches the terminated record.
@@ -362,7 +362,7 @@ test('a workspace with no selected project asks for one instead of reporting a r
   // The standardized placeholder view: heading, description and the action that
   // fits the circumstance.
   await expect(page.getByRole('heading', { name: 'Select a project' })).toBeVisible()
-  await expect(page.getByText(/Choose a project from the sidebar/)).toBeVisible()
+  await expect(page.getByText(/Pick or add a project to start a terminal/)).toBeVisible()
   // The placeholder is the whole center: no terminal pane, its title bar or its
   // close control around it, and no second add-project screen from the host's
   // first run (the workspace has no project, so first run has nothing to offer).

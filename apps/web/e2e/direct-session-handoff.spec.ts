@@ -65,8 +65,7 @@ test('turn initiation explains requesting and its limit', async ({ page }) => {
   // Fresh channel-linked session with no turn: the initiation guidance
   // names what requesting does and keeps the unverified-claim limit
   // explicit, beside the enabled request control.
-  await expect(section(page).getByText(/Hand off to request lead coordination/)).toBeVisible()
-  await expect(section(page).getByText(/retained request alone never coordinates/)).toBeVisible()
+  await expect(section(page).getByText(/Hand off to ask the lead/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toBeEnabled()
   expectNoErrors(errors)
 })
@@ -156,7 +155,7 @@ test.describe('evidence and child delegations are shown truthfully', () => {
       name: 'Evidence from the retained transcript',
     })
     await expect(strip.getByText('1 requested, 1 closed')).toBeVisible()
-    await expect(strip.getByText(/not what is open or degraded now/)).toBeVisible()
+    await expect(strip.getByText(/Raw event counts/)).toBeVisible()
     await expect(strip.getByText('approval.resolved #2')).toBeVisible()
     expectNoErrors(errors)
   })
@@ -170,7 +169,7 @@ test.describe('evidence and child delegations are shown truthfully', () => {
   test('with no children read the view says so instead of "no children"', async ({ page }) => {
     const errors = await openApprovalHarness(page, 'approvals=none')
     const children = section(page).getByRole('region', { name: 'Child delegations' })
-    await expect(children.getByText(/not connected to this view/)).toBeVisible()
+    await expect(children.getByText(/aren’t shown here/)).toBeVisible()
     await expect(children.getByText(/no child delegations/)).toHaveCount(0)
     expectNoErrors(errors)
   })
@@ -183,7 +182,7 @@ test.describe('evidence and child delegations are shown truthfully', () => {
     await expect(children.getByText('2 children reported.')).toBeVisible()
     await expect(children.getByText('reviewer')).toBeVisible()
     await expect(children.getByText('stop requested, not confirmed')).toBeVisible()
-    await expect(children.getByText(/grants no control over a child/)).toBeVisible()
+    await expect(children.getByText(/View only/)).toBeVisible()
     await expect(page.getByRole('button', { name: 'Cancel job', exact: true })).toBeDisabled()
     await expect(
       page.getByRole('button', { name: 'Cancel descendants', exact: true })
@@ -200,7 +199,7 @@ test.describe('evidence and child delegations are shown truthfully', () => {
   test('an unavailable read shows no count and no empty list', async ({ page }) => {
     const errors = await openApprovalHarness(page, 'children=unavailable')
     const children = section(page).getByRole('region', { name: 'Child delegations' })
-    await expect(children.getByText(/control plane could not be reached/)).toBeVisible()
+    await expect(children.getByText(/Control plane unreachable/)).toBeVisible()
     await expect(children.getByRole('listitem')).toHaveCount(0)
     expectNoErrors(errors)
   })
@@ -326,12 +325,12 @@ test('explicit handoff admits through the canonical path with server-side recove
   // The admission commits a blocked turn: requested state with a status
   // check, then dispatch, then coordination.
   await page.getByRole('button', { name: 'Resolve admission' }).click()
-  await expect(section(page).getByText(/requested for this session/)).toBeVisible()
+  await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Check lead status', exact: true })).toBeEnabled()
   // The turn dispatches without pushing: the view stays requested until
   // an explicit check re-reads it.
   await page.getByRole('button', { name: 'Advance turn silently' }).click()
-  await expect(section(page).getByText(/requested for this session/)).toBeVisible()
+  await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
   await page.getByRole('button', { name: 'Check lead status', exact: true }).click()
   await page.getByRole('button', { name: 'Observe live lead turn' }).click()
   // Live and effect-shaped, yet still no coordination: no explicit
@@ -356,7 +355,7 @@ test('a stale request names both generations and re-requests cleanly', async ({ 
   const errors = await openHarness(page)
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await page.getByRole('button', { name: 'Resolve admission' }).click()
-  await expect(section(page).getByText(/requested for this session/)).toBeVisible()
+  await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
   // The session advances behind the request: the old context goes stale
   // by name, and a fresh request binds current generation.
   await page.getByRole('button', { name: 'Advance session generation' }).click()
@@ -364,7 +363,7 @@ test('a stale request names both generations and re-requests cleanly', async ({ 
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await expect(page.getByLabel('Admission posts')).toHaveText('2')
   await page.getByRole('button', { name: 'Resolve admission' }).click()
-  await expect(section(page).getByText(/requested for this session/)).toBeVisible()
+  await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
   expectNoErrors(errors)
 })
 
@@ -377,7 +376,7 @@ test('a foreign turn grants nothing and keeps handoff available', async ({ page 
   await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await page.getByRole('button', { name: 'Resolve admission' }).click()
-  await expect(section(page).getByText(/requested for this session/)).toBeVisible()
+  await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
   expectNoErrors(errors)
 })
 
@@ -420,7 +419,7 @@ test('a runtime binding to another session never coordinates', async ({ page }) 
   // First a clean own-session claim tracks as requested...
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await page.getByRole('button', { name: 'Resolve admission' }).click()
-  await expect(section(page).getByText(/requested for this session/)).toBeVisible()
+  await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
   // ...then the runtime reports the execution elsewhere: the binding
   // mismatch is named instead, and nothing coordinates.
   await page.getByRole('button', { name: 'Observe mismatched binding' }).click()
@@ -441,7 +440,7 @@ test('a control-plane-reported observation displays without coordinating', async
   const errors = await openHarness(page)
   await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
   await page.getByRole('button', { name: 'Resolve admission' }).click()
-  await expect(section(page).getByText(/requested for this session/)).toBeVisible()
+  await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
   // The control plane reports execution elsewhere: the reported line
   // appears beside the request, coordination stays unavailable, and the
   // request path stays open for re-checks.
@@ -526,7 +525,7 @@ test('a late completion cannot mark the newly selected session coordinated', asy
   await expect(section(page).getByText('Attached · read-only reference')).toBeVisible()
 
   await page.getByRole('button', { name: 'Show session 1' }).click()
-  await expect(section(page).getByText(/requested for this session/)).toBeVisible()
+  await expect(section(page).getByText(/Lead coordination requested/)).toBeVisible()
   expectNoErrors(errors)
 })
 
@@ -550,7 +549,7 @@ test('ABA: an old completion cannot clear a new action’s busy state', async ({
   // The dropped admission parks no error: the only alert is the expected
   // requested-tracking notice for the newly observed turn.
   await expect(page.getByRole('alert')).toHaveCount(1)
-  await expect(page.getByRole('alert')).toContainText(/requested for this session/)
+  await expect(page.getByRole('alert')).toContainText(/Lead coordination requested/)
   await expect(page.getByLabel('Admission posts')).toHaveText('1')
   await expect(page.getByLabel('Session cancel calls')).toHaveText('1')
 
@@ -640,7 +639,7 @@ test('assistive-technology tree: names, disabled states, and reason linkage', as
   for (const button of [job, descendants]) {
     const describedby = await button.getAttribute('aria-describedby')
     expect(describedby).not.toBeNull()
-    await expect(page.locator(`#${describedby}`)).toContainText('control-plane issue 935')
+    await expect(page.locator(`#${describedby}`)).toContainText('isn’t available yet')
   }
 
   await page.getByRole('button', { name: 'Go offline' }).click()

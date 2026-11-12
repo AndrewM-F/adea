@@ -232,7 +232,7 @@ test.describe('machine-wide janitor', () => {
     await expect(stale.locator('.dev-resources__check-row', { hasText: 'dist' })).toContainText(
       '5 MB'
     )
-    await expect(region.getByText(/nothing in its project has changed for 30 days/)).toBeVisible()
+    await expect(region.getByText('Select items to move to the Trash.')).toBeVisible()
   })
 
   test('flow: clean a stale folder through the same preview and confirmation', async ({ page }) => {
@@ -287,7 +287,7 @@ test.describe('machine-wide janitor', () => {
     await expect(derived.getByText('MyApp-abc123', { exact: true })).toBeVisible()
     await expect(region.locator('section[aria-label="Git worktrees"]')).toHaveCount(0)
     const searching = region.locator('[data-janitor-searching="repositories"]')
-    await expect(searching).toContainText('Still looking for worktrees')
+    await expect(searching).toContainText('Still scanning')
 
     // Selecting and sizing keep working while the search runs.
     await derived.getByText('MyApp-abc123', { exact: true }).click()

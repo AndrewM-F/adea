@@ -63,14 +63,13 @@ export type HandoffObservationExpectation = Readonly<{
 }>
 
 const FAILURE_REASONS: Readonly<Record<HandoffObservationFailure, string>> = {
-  absent:
-    'No authenticated runtime observation binds this session, task, generation, and owning intent/attempt.',
-  unauthenticated: 'The observation is not runtime-authenticated, so it can only be displayed.',
+  absent: 'The runtime hasn’t confirmed this session yet.',
+  unauthenticated: 'Unverified observation. View only.',
   session: 'The observation names a different session.',
-  task: 'The observation names a different task than the retained request.',
-  generation: 'The observation names a different generation than this session.',
+  task: 'Observation is for another task.',
+  generation: 'Observation is for another generation.',
   intent: 'The observation belongs to a different lead-turn intent.',
-  attempt: 'The observation belongs to a different attempt than this turn’s execution.',
+  attempt: 'Observation is for another attempt.',
 }
 
 function failure(code: HandoffObservationFailure): HandoffObservationBinding {
@@ -159,16 +158,13 @@ export function deriveChildJobRows(
 ): readonly HandoffChildJobRow[] {
   return input.jobs.map((job) => {
     const unavailable = ((): string | undefined => {
-      if (!input.coordinationBound)
-        return 'Unavailable until an authenticated observation binds this session, task, generation, and owning intent/attempt.'
+      if (!input.coordinationBound) return 'Unavailable until the runtime confirms this session.'
       const binding = bindTargetObservation(job.observation, input.expected)
       if (!binding.bound) return binding.reason
-      if (job.state === 'cancel_pending')
-        return 'A cancellation is already pending; it stays pending until the runtime confirms it.'
+      if (job.state === 'cancel_pending') return 'Cancellation pending runtime confirmation.'
       if (!CANCELLABLE_JOB_STATES.includes(job.state))
         return `The job is ${job.state.replaceAll('_', ' ')}; there is nothing to cancel.`
-      if (!input.cancelWired)
-        return 'Unavailable: durable job cancellation needs the control-plane cancel-intent contract (control-plane issue 935).'
+      if (!input.cancelWired) return 'Job cancellation isn’t available yet.'
       return undefined
     })()
     const jobControl =
@@ -334,10 +330,10 @@ export type HandoffChildObservations =
   | Readonly<{ availability: 'unavailable'; reasonCode: HandoffChildUnavailableCode }>
 
 const UNAVAILABLE_REASONS: Readonly<Record<HandoffChildUnavailableCode, string>> = {
-  NOT_DISPATCHED: 'The lead turn has not been dispatched, so it has no children to report.',
-  ADMISSION_SERVICE_UNAVAILABLE: 'The control plane could not be reached, so children are unknown.',
-  RUNTIME_UNAVAILABLE: 'The runtime could not be reached, so children are unknown.',
-  RUNTIME_RESPONSE_INVALID: 'The control plane returned a response that was not usable.',
+  NOT_DISPATCHED: 'Lead turn not started. No children yet.',
+  ADMISSION_SERVICE_UNAVAILABLE: 'Control plane unreachable. Children unknown.',
+  RUNTIME_UNAVAILABLE: 'Runtime unreachable. Children unknown.',
+  RUNTIME_RESPONSE_INVALID: 'Control plane sent an unusable response.',
 }
 
 export type HandoffChildEvidenceRow = Readonly<{
@@ -383,7 +379,7 @@ function childCancel(child: HandoffObservedChild): HandoffChildEvidenceRow['canc
   if (child.stopRequested)
     return {
       available: false,
-      reason: 'Cancellation is already requested. It stays pending until the runtime confirms it.',
+      reason: 'Cancellation requested. Waiting for the runtime.',
     }
   return { available: true }
 }
@@ -425,7 +421,7 @@ export function deriveChildEvidence(
   if (observations === undefined)
     return {
       kind: 'not_connected',
-      summary: 'Child delegations are not connected to this view, so they are not shown.',
+      summary: 'Child delegations aren’t shown here.',
     }
   if (observations.availability === 'unavailable')
     return { kind: 'unavailable', summary: UNAVAILABLE_REASONS[observations.reasonCode] }

@@ -176,9 +176,7 @@ if (isServer) {
   describe('error copy stays non-leaking', () => {
     test('maps statuses to generic sentences', () => {
       expect(directoryErrorCopy(new ApiClientError('nope', 401))).toContain('session expired')
-      expect(directoryErrorCopy(new ApiClientError('nope', 403))).toContain(
-        'do not have permission'
-      )
+      expect(directoryErrorCopy(new ApiClientError('nope', 403))).toContain('don’t have access')
       expect(directoryErrorCopy(new ApiClientError('nope', 404))).toContain('no longer available')
       expect(directoryErrorCopy(new ApiClientError('nope', 400))).toContain('was not valid')
       const generic = directoryErrorCopy(new Error('secret-project-x exploded'))

@@ -25,8 +25,8 @@ export function conversationConnection(
 }
 
 const COPY: Record<NonNullable<ConversationConnection>, string> = {
-  reconnecting: 'Reconnecting. New messages will appear once the connection is back.',
-  'refresh-failed': 'This conversation could not be refreshed. Showing the history loaded earlier.',
+  reconnecting: 'Reconnecting…',
+  'refresh-failed': 'Couldn’t refresh. Showing earlier history.',
 }
 
 /** A drop shorter than this (a server drain, a tab coming back) reconnects without a notice. */

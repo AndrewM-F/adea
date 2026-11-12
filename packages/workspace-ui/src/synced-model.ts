@@ -151,14 +151,14 @@ export function syncedNotice(
     return {
       tone: 'warning',
       title: 'Waiting for a key from the main machine',
-      body: 'Paused. Your main machine hasn’t shared the key for newer items yet. Items from before it still open.',
+      body: 'Paused until your main machine shares the newest key.',
     }
   const live = machines.filter(({ state }) => state !== 'revoked')
   if (live.length > 0 && live.every(({ state }) => state === 'offline'))
     return {
       tone: 'info',
       title: 'Every machine is offline',
-      body: 'Every machine is offline. Everything below still opens here.',
+      body: 'All machines offline. Items still open.',
     }
   return null
 }
@@ -168,17 +168,17 @@ export function syncedEmptyCopy(kind: SyncedKind): Readonly<{ title: string; bod
     case 'files':
       return {
         title: 'No files yet',
-        body: 'Put a file in your synced folder on a computer, or add one here, and it appears on all your devices.',
+        body: 'Add a file to your synced folder to see it here.',
       }
     case 'artifacts':
       return {
         title: 'No artifacts yet',
-        body: 'Artifacts your agents make on your machines show up here once they are saved.',
+        body: 'Saved artifacts show up here.',
       }
     case 'sessions':
       return {
         title: 'No session history yet',
-        body: 'Conversations your agents run on your machines show up here once they finish.',
+        body: 'Finished conversations show up here.',
       }
   }
 }
@@ -210,12 +210,12 @@ export function syncedUnavailableCopy(reason: 'off' | 'starting'): SyncedNotice 
     ? {
         tone: 'info',
         title: 'Device sync is off',
-        body: 'Turn on Device sync in Settings to open synced items here. They stay end-to-end encrypted.',
+        body: 'Turn on Device sync in Settings.',
       }
     : {
         tone: 'info',
         title: 'Device sync is starting',
-        body: 'Synced items open here as soon as this machine finishes starting sync. Try again in a moment.',
+        body: 'Sync is starting. Try again in a moment.',
       }
 }
 
@@ -285,24 +285,24 @@ export function syncedFailureCopy(
         return {
           tone: 'warning',
           title: 'Not approved yet',
-          body: 'Approve this device on your main machine to open synced items here. They stay end-to-end encrypted.',
+          body: 'Approve this device on your main machine.',
         }
       if (failure.why === 'signin')
         return {
           tone: 'warning',
           title: 'Sign in again',
-          body: 'Adea couldn’t confirm it’s you. Sign in again to open synced items here.',
+          body: 'Sign in again to open synced items.',
         }
       return {
         tone: 'warning',
         title: 'Access removed',
-        body: 'This device can no longer open synced items. Approve it again on your main machine to get access back.',
+        body: 'Access removed. Approve this device again on your main machine.',
       }
     case 'error':
       return {
         tone: 'warning',
         title: 'Could not read the log',
-        body: `Synced items couldn’t be read. Check your connection and try again.${shown}`,
+        body: `Couldn’t load synced items. Try again.${shown}`,
       }
   }
 }

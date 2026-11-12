@@ -170,8 +170,7 @@ export type FollowUpQueueController = Readonly<{
   dispose(): void
 }>
 
-export const FOLLOW_UP_UNAVAILABLE_TEXT =
-  'Queued messages are not available for this session on this host.'
+export const FOLLOW_UP_UNAVAILABLE_TEXT = 'Queue isn’t available here.'
 
 function errorCode(error: unknown): DevError['code'] | undefined {
   if (error instanceof ChatRuntimeError) return error.code
@@ -432,15 +431,13 @@ export function canDeliverNext(snapshot: FollowUpQueueSnapshot): boolean {
 /** What the queue may and may not be said to be doing, in the host's own terms. */
 export function followUpDeliveryText(snapshot: FollowUpQueueSnapshot): string {
   if (snapshot.items.some((item) => item.state === 'ambiguous'))
-    return 'Delivery of a message could not be confirmed. It is not retried automatically: remove it and queue it again if you still want it sent.'
+    return 'Delivery unconfirmed. Remove and queue it again to resend.'
   if (snapshot.items.some((item) => item.state === 'dispatching'))
     return 'A message is being handed to the agent.'
   if (snapshot.items.length === 0) return ''
-  if (snapshot.delivery === 'ready')
-    return 'The agent is waiting for input. Queued messages are sent one at a time, when you choose.'
-  if (snapshot.delivery === 'busy')
-    return 'Queued messages can be sent when the agent is waiting for input. Nothing is sent automatically.'
-  return 'Sending queued messages is not available for this session right now.'
+  if (snapshot.delivery === 'ready') return 'Agent is waiting. Send queued messages one at a time.'
+  if (snapshot.delivery === 'busy') return 'Send queued messages when the agent is waiting.'
+  return 'Can’t send queued messages right now.'
 }
 
 /** The last hand-off, worded so it never claims the agent read the message. */
@@ -448,8 +445,8 @@ export function followUpLastDeliveryText(snapshot: FollowUpQueueSnapshot): strin
   const last = snapshot.lastDelivery
   if (!last) return undefined
   return last.status === 'accepted'
-    ? 'The last queued message was accepted by the agent’s input. That does not confirm the agent has read it.'
-    : 'The last queued message may or may not have reached the agent.'
+    ? 'Last message delivered to the agent’s input.'
+    : 'Last message may not have arrived.'
 }
 
 /**

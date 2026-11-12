@@ -184,7 +184,7 @@ function mergeControl(
       kind: 'merge_when_ready',
       label: `${verb} when ready`,
       helper: behind
-        ? 'Update the branch; it then merges once approvals and checks are in.'
+        ? 'Update the branch to merge.'
         : 'Merges on its own once approvals and checks are in.',
     }
   return {

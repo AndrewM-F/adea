@@ -78,8 +78,7 @@ const syncKinds = [
   },
 ] as const
 
-const privacyNote =
-  "Adea stores only encrypted copies. It never sees file names, contents or history, and can't open them."
+const privacyNote = "End-to-end encrypted. Adea can't read it."
 
 function PrivacyNote() {
   return (
@@ -97,10 +96,7 @@ export function DeviceSyncSettings(props: { service?: DeviceSyncService }) {
       fallback={
         <div class="flex flex-col gap-4" data-slot="device-sync-web">
           <SettingsSection title="Sync">
-            <SettingsRow
-              label="Sync this device"
-              help="Device sync runs in the Adea desktop app. Turn it on there to keep a folder in step across your computers, and reach its files here even when they are off."
-            >
+            <SettingsRow label="Sync this device" help="Turn on Device sync in Adea Desktop.">
               <span class="text-sm text-muted-foreground">Runs in the desktop app</span>
             </SettingsRow>
             <SettingsRow label="Privacy" help={privacyNote}>
@@ -215,7 +211,7 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
             <SettingsSection title="Sync">
               <SettingsRow
                 label="Sync this device"
-                help="Changes are encrypted here before they leave. Only your approved devices can open them."
+                help="Encrypted before it leaves. Only your devices can read it."
               >
                 <div class="flex items-center gap-2">
                   <Badge variant={badge().variant} data-slot="device-sync-badge">
@@ -343,16 +339,13 @@ function DeviceSyncStateAlert(props: {
     <>
       <Show when={props.status.state === 'unavailable'}>
         <Alert role="note">
-          <AlertDescription>
-            Sync starts once you're signed in and this workspace is set up on this device.
-          </AlertDescription>
+          <AlertDescription>Sign in to start syncing.</AlertDescription>
         </Alert>
       </Show>
       <Show when={props.status.state === 'waiting_for_key'}>
         <Alert role="note" variant="warning">
           <AlertDescription>
-            Your primary device hasn't shared the newest key with this one yet. Open Adea on that
-            device and sync continues on its own.
+            Waiting for the newest key. Open Adea on your primary device.
           </AlertDescription>
         </Alert>
       </Show>
@@ -368,8 +361,8 @@ function DeviceSyncStateAlert(props: {
         <Alert role="note">
           <AlertDescription>
             {props.status.conflicts === 1
-              ? 'A file was changed on two devices at the same time. Both copies are kept next to each other, and the second one has “conflict” in its name.'
-              : 'Some files were changed on two devices at the same time. Both copies of each are kept next to each other, and the second one has “conflict” in its name.'}
+              ? 'Edited on two devices. Both copies kept (“conflict”).'
+              : 'Some files were edited on two devices. Both copies kept (“conflict”).'}
           </AlertDescription>
           {props.revealAction()}
         </Alert>
@@ -377,26 +370,20 @@ function DeviceSyncStateAlert(props: {
       <Show when={props.status.state === 'storage_full'}>
         <Alert role="note" variant="destructive">
           <AlertDescription>
-            Sync storage is full, so new changes stay on this device for now. Remove files from the
-            synced folder, or wait for older versions to expire after 30 days.
+            Storage full. Changes stay local until space frees up.
           </AlertDescription>
           {props.revealAction()}
         </Alert>
       </Show>
       <Show when={props.status.state === 'offline'}>
         <Alert role="note">
-          <AlertDescription>
-            Can't reach Adea. Changes are kept on this device and sync when you're back online.
-          </AlertDescription>
+          <AlertDescription>Offline. Changes sync when you're back.</AlertDescription>
           {props.retryAction()}
         </Alert>
       </Show>
       <Show when={props.status.state === 'failed'}>
         <Alert role="note" variant="destructive">
-          <AlertDescription>
-            Sync stopped because of a problem on this device. Your files are untouched, and sync
-            tries again on its own.
-          </AlertDescription>
+          <AlertDescription>Sync hit a problem. It retries on its own.</AlertDescription>
           {props.retryAction()}
         </Alert>
       </Show>

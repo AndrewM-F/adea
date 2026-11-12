@@ -491,8 +491,8 @@ export function ShortcutInbox(props: {
           </Heading>
           <span class="dev-scm-caption">
             {props.id === 'ready'
-              ? 'Approved, checks passing, up to date, across every project'
-              : 'Reviews requested of you, and your pull requests that are ready or blocked'}
+              ? 'Approved, green and up to date'
+              : 'Reviews for you, and your ready or blocked PRs'}
           </span>
         </div>
       </div>

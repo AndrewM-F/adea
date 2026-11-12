@@ -84,7 +84,7 @@ export function WorkspaceSettingsSectionBody(props: {
           {...(props.workspace.isPersonal
             ? {
                 description: hosted()
-                  ? 'Home can’t be archived or deleted. It stays with your account.'
+                  ? 'Home can’t be archived or deleted.'
                   : 'Home can’t be archived or deleted. It lives on this device.',
               }
             : {})}
@@ -103,7 +103,7 @@ export function WorkspaceSettingsSectionBody(props: {
           <Show when={!props.workspace.isPersonal && props.workspace.canDelete}>
             <SettingsRow
               label="Delete workspace"
-              description={`${props.workspace.deletionPending ? 'Deletion is pending. ' : ''}Permanent deletion is currently unavailable until cleanup is verified. Your workspace and its data will be kept.`}
+              description={`${props.workspace.deletionPending ? 'Deletion is pending. ' : ''}Permanent delete isn't available yet.`}
             >
               <Button variant="destructive" disabled>
                 Delete workspace

@@ -42,7 +42,7 @@ function presentCapability(row: ComputerUseCapabilityRow): CapabilityRowView {
         label,
         tone: 'blocked',
         stateLabel: 'Denied',
-        hint: 'Repair it in System Settings; macOS ignores re-prompts once denied.',
+        hint: 'Fix it in System Settings.',
       }
     case 'not_determined':
       return {
@@ -50,7 +50,7 @@ function presentCapability(row: ComputerUseCapabilityRow): CapabilityRowView {
         label,
         tone: 'attention',
         stateLabel: 'Not requested',
-        hint: 'Answer the macOS consent prompt, then re-check on the permissions page.',
+        hint: 'Answer the macOS prompt, then re-check.',
       }
     case 'unavailable':
       return {
@@ -58,7 +58,7 @@ function presentCapability(row: ComputerUseCapabilityRow): CapabilityRowView {
         label,
         tone: 'unknown',
         stateLabel: 'Cannot check',
-        hint: row.missingPiece ?? 'This lane has no way to provide or prove this capability.',
+        hint: row.missingPiece ?? 'Not supported here.',
       }
   }
 }
@@ -73,7 +73,7 @@ export function capabilityRows(
       label: CAPABILITY_LABELS[id],
       tone: 'unknown' as const,
       stateLabel: 'Cannot check',
-      hint: 'The desktop shell has not reported a capability check yet.',
+      hint: 'Not checked yet.',
     }))
   }
   return report.capabilities.map(presentCapability)

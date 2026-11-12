@@ -170,18 +170,16 @@ function PluginFilterMenu(props: {
 /** The install refusal, in the user's terms, without leaking provider detail. */
 function describeInstallFailure(error: unknown): string {
   const code = (error as { error?: { code?: string } } | null)?.error?.code
-  if (code === 'verification-failure')
-    return 'The catalog could not be verified, so this install was refused.'
+  if (code === 'verification-failure') return 'Couldn’t verify the catalog. Not installed.'
   if (code === 'stale_catalog' || code === 'stale_version')
-    return 'The catalog changed while you were looking. Reopen Plugins and try again.'
+    return 'Catalog changed. Reopen Plugins.'
   return 'The install could not be started.'
 }
 
 /** The uninstall refusal, in the user's terms, without leaking provider detail. */
 function describeUninstallFailure(error: unknown): string {
   const state = (error as { state?: string } | null)?.state
-  if (state === 'verification-failure')
-    return 'The Control Plane returned an unexpected result, so this plugin may still be installed.'
+  if (state === 'verification-failure') return 'Unexpected result. It may still be installed.'
   return 'The uninstall could not be completed.'
 }
 
@@ -202,8 +200,7 @@ function UninstallPlugin(props: { name: string; saving: boolean; onConfirm: () =
         <AlertDialogHeader>
           <AlertDialogTitle>Uninstall {props.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            This removes the plugin from this workspace for everyone in it. Agents stop using it
-            once the Control Plane records the uninstall. You can add it again later.
+            Removes it for everyone in this workspace.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -236,14 +233,10 @@ const ACTIVATION_REJECTION_COPY: Record<
   >,
   string
 > = {
-  'untrusted-entry':
-    'Activation unavailable: this entry id is not in this build’s trusted first-party registry. Only entries compiled into the app can execute interface code.',
-  'integrity-failure':
-    'Activation unavailable: the catalog entry digest does not match the compiled app entry. Refresh the catalog before activating.',
-  'plan-unverified':
-    'Activation unavailable: no verified Control Plane installation plan is bound to this app. Activation needs a verified plan.',
-  stale:
-    'Activation unavailable: the catalog record has no source revision, so its freshness cannot be proven. Refresh the catalog before activating.',
+  'untrusted-entry': 'Can’t activate: not a trusted built-in entry.',
+  'integrity-failure': 'Can’t activate: catalog mismatch. Refresh.',
+  'plan-unverified': 'Can’t activate: no verified install plan.',
+  stale: 'Can’t activate: catalog may be stale. Refresh.',
 }
 
 function activationUnavailableReason(activation: WorkspaceAppActivation): string {
@@ -272,7 +265,7 @@ function AppActivationSection(props: { activation: WorkspaceAppActivation }) {
             <Show when={isPlainReason()} fallback={<span>{copy()}</span>}>
               {copy() === 'not-installed'
                 ? 'Activation unlocks after this app is installed.'
-                : 'Activation unavailable: this catalog entry has no bundled first-party implementation. It can install metadata and connectors, but it cannot execute interface code.'}
+                : 'Can’t activate: metadata and connectors only.'}
             </Show>
           </p>
         }
@@ -297,11 +290,11 @@ function PluginDetail(props: {
   const installationNotice = () => {
     switch (props.plugin.installationStatus) {
       case 'pending-authorization':
-        return 'This install request is waiting for workspace authorization.'
+        return 'Waiting for workspace approval.'
       case 'rejected-by-policy':
         return 'Workspace policy rejected this installation.'
       case 'superseded':
-        return 'This release was superseded. Reopen Plugins to check the current catalog.'
+        return 'Superseded. Reopen Plugins.'
       case 'unavailable':
         return 'This catalog entry is currently unavailable.'
       default:
@@ -385,10 +378,7 @@ function PluginDetail(props: {
               ? 'API credential provider'
               : 'Managed by this workspace'}
         </p>
-        <p class="text-muted-foreground text-sm">
-          Adding enables this provider in Adea. Account authorization and runtime execution stay
-          within the authoritative Control Plane connection.
-        </p>
+        <p class="text-muted-foreground text-sm">Enables this provider for your agents.</p>
       </CatalogDetailSection>
       <CatalogDetailSection title="Bundle">
         <p>{props.plugin.surfaces.map((surface) => surface.toLocaleUpperCase()).join(' · ')}</p>
@@ -441,10 +431,7 @@ function NavigationMissing() {
 function NavigationPanel(props: { navigation: AppLibraryNavigation }) {
   return (
     <div class="plugins-navigation">
-      <p class="plugins-navigation__hint">
-        Order and show the global rail entries. Core views stay recoverable: hiding one is temporary
-        while it is active, and Reset Navigation restores the default rail.
-      </p>
+      <p class="plugins-navigation__hint">Order and show rail items.</p>
       <ul class="plugins-navigation__list">
         <For each={props.navigation.items}>
           {(item) => (
@@ -581,7 +568,7 @@ export function PluginsDialog(props: {
     catalogState() === 'verification-failure'
       ? {
           title: 'Plugin catalog could not be verified',
-          description: 'The catalog was rejected because its signed metadata did not verify.',
+          description: 'Catalog signature didn’t verify.',
           role: 'alert' as const,
         }
       : {
@@ -593,7 +580,7 @@ export function PluginsDialog(props: {
     tab() === 'yours'
       ? {
           title: 'No plugins added yet',
-          description: 'Add a provider or skill from Marketplace and it will appear here.',
+          description: 'Add one from Marketplace.',
         }
       : {
           title: 'No matching plugins',
@@ -607,7 +594,7 @@ export function PluginsDialog(props: {
           {
             id: 'stale-catalog',
             role: 'status' as const,
-            message: 'Showing the last-known-good catalog while the registry is unavailable.',
+            message: 'Registry offline. Showing the last good catalog.',
           },
         ]
       : []),
@@ -616,7 +603,7 @@ export function PluginsDialog(props: {
           {
             id: 'verification-failure',
             role: 'alert' as const,
-            message: 'The latest catalog failed integrity verification and was not accepted.',
+            message: 'Latest catalog failed verification.',
           },
         ]
       : []),
@@ -731,7 +718,7 @@ export function PluginsDialog(props: {
     <ModalDialog
       modal={false}
       class="flex h-full max-h-176 w-full max-w-280 flex-col overflow-hidden"
-      description="Browse and manage apps, providers, and skills available to your agents."
+      description="Apps, providers and skills for your agents."
       onClose={close}
       open={props.open}
       title="Plugins"

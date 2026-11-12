@@ -49,7 +49,7 @@ export async function readRuntimeEventHistory(input: {
     page.generation !== input.generation ||
     (input.beforeSequence !== undefined && page.beforeSequence !== input.beforeSequence)
   )
-    invalid('identity_mismatch', 'Transcript history does not match the requested session window.')
+    invalid('identity_mismatch', 'History doesn’t match this session.')
   return page
 }
 

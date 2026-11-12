@@ -13,12 +13,8 @@ describe('archiveAudienceLine', () => {
   })
 
   test('says no one else is affected for an owner-only workspace', () => {
-    expect(archiveAudienceLine({ state: 'known', total: 1 })).toBe(
-      'Only you have access to it, so no one else is affected.'
-    )
-    expect(archiveAudienceLine({ state: 'known', total: 0 })).toBe(
-      'Only you have access to it, so no one else is affected.'
-    )
+    expect(archiveAudienceLine({ state: 'known', total: 1 })).toBe('Only you are affected.')
+    expect(archiveAudienceLine({ state: 'known', total: 0 })).toBe('Only you are affected.')
   })
 
   test('never guesses a number while the member list is unread or unreadable', () => {
@@ -33,10 +29,8 @@ describe('archiveConsequences', () => {
     const lines = archiveConsequences({ state: 'known', total: 3 })
     expect(lines).toHaveLength(4)
     expect(lines.join(' ')).toContain('Nothing is erased')
-    expect(lines.join(' ')).toContain('history, links, jobs and artifacts are kept')
-    expect(lines.join(' ')).toContain(
-      'Permanent deletion stays unavailable until cleanup is verified'
-    )
-    expect(lines.join(' ')).toContain('not cancelled')
+    expect(lines.join(' ')).toContain('Reopen any time')
+    expect(lines.join(' ')).toContain('Permanent delete isn’t available yet')
+    expect(lines.join(' ')).toContain('Running work continues')
   })
 })

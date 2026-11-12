@@ -208,7 +208,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
         when={context().scope}
         fallback={
           <p class="dev-empty-state" role="status">
-            Device inventory is unavailable until the runtime scope is bound.
+            Devices need a running session.
           </p>
         }
       >
@@ -231,8 +231,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
             <div class="dev-browser__actions">
               <Show when={!hasDevUtilitySession(context())}>
                 <p class="dev-terminal-muted" role="status">
-                  Start and stop actions are unavailable until this view is bound to a canonical
-                  runtime session.
+                  Start and stop need a running session.
                 </p>
               </Show>
               <Show
@@ -263,9 +262,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
                 )}
               </Show>
             </div>
-            <p class="dev-terminal-muted">
-              Configure responsive viewport size and orientation in the Browser pane.
-            </p>
+            <p class="dev-terminal-muted">Set viewport size in the Browser pane.</p>
             <Show
               when={platformAvailability()}
               fallback={

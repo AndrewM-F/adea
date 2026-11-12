@@ -137,9 +137,7 @@ describe('device sync settings', () => {
     expect(text(container)).toContain('2.4 GB of 10 GB used')
     // The retention note sits behind a help icon rather than in the page text.
     expect(container.querySelector('[aria-label="About Storage"]')).not.toBeNull()
-    expect(text(container)).toContain(
-      "Adea stores only encrypted copies. It never sees file names, contents or history, and can't open them."
-    )
+    expect(text(container)).toContain("End-to-end encrypted. Adea can't read it.")
     expect(button(container, 'Change…')).toBeDefined()
     expect(button(container, 'Show in Finder')).toBeDefined()
     // Only files sync today; the other kinds are shown off, disabled and labelled.
@@ -156,28 +154,23 @@ describe('device sync settings', () => {
   })
 
   test.each([
-    [
-      'waiting_for_key',
-      {},
-      'Paused',
-      "Your primary device hasn't shared the newest key with this one yet.",
-    ],
+    ['waiting_for_key', {}, 'Paused', 'Waiting for the newest key.'],
     [
       'waiting_for_approval',
       { approval: { fingerprint: 'ab12-cd34', expiresAt: '2026-10-31T00:10:00.000Z' } },
       'Needs approval',
       'Approve this device on your primary device to start syncing. Open Adea there and check that the request shows ab12-cd34.',
     ],
-    ['synced', { conflicts: 2 }, '2 conflicts', 'has “conflict” in its name'],
+    ['synced', { conflicts: 2 }, '2 conflicts', 'Both copies kept (“conflict”)'],
     [
       'storage_full',
       { usage: { usedBytes: 10 * GB, quotaBytes: 10 * GB } },
       '10 GB of 10 GB',
-      'Sync storage is full, so new changes stay on this device for now.',
+      'Storage full. Changes stay local until space frees up.',
     ],
-    ['offline', {}, 'Offline', "Can't reach Adea. Changes are kept on this device"],
-    ['unavailable', {}, 'Not running', "Sync starts once you're signed in"],
-    ['failed', {}, 'Not synced', 'Sync stopped because of a problem on this device.'],
+    ['offline', {}, 'Offline', "Offline. Changes sync when you're back."],
+    ['unavailable', {}, 'Not running', 'Sign in to start syncing.'],
+    ['failed', {}, 'Not synced', 'Sync hit a problem. It retries on its own.'],
   ] as const)('the %s state shows its badge and note', async (state, extra, label, note) => {
     const { service } = fakeService({ state, ...extra })
     const container = mount(() => <DeviceSyncSettings service={service} />)
@@ -506,7 +499,7 @@ describe('device sync settings', () => {
     button(container, 'Check saved settings')!.click()
 
     await waitFor(
-      () => text(container).includes('Saved settings could not be checked. Reload the app'),
+      () => text(container).includes('Couldn’t check saved settings. Reload.'),
       'the failed check message'
     )
     expect(soundSwitch(container)?.checked).toBe(false)

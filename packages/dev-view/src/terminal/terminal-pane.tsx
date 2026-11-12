@@ -816,7 +816,7 @@ export function TerminalPane(props: TerminalPaneProps) {
             <AlertDialogHeader>
               <AlertDialogTitle>Confirm paste</AlertDialogTitle>
               <AlertDialogDescription>
-                Paste contains multiple lines or control characters. Send anyway?
+                Paste has multiple lines. Send anyway?
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -834,10 +834,7 @@ export function TerminalPane(props: TerminalPaneProps) {
         when={editor().mode === 'compose'}
         fallback={
           <div class="dev-terminal-raw-note">
-            <p>
-              Raw keyboard mode — every key reaches the terminal. Paste with the system shortcut;
-              multiline pastes ask first.
-            </p>
+            <p>Raw keys: every key goes to the terminal.</p>
             <Button
               type="button"
               variant="outline"
@@ -894,7 +891,7 @@ export function TerminalPane(props: TerminalPaneProps) {
               <AlertDialogHeader>
                 <AlertDialogTitle>Confirm paste</AlertDialogTitle>
                 <AlertDialogDescription>
-                  Paste contains multiple lines or control characters. Send anyway?
+                  Paste has multiple lines. Send anyway?
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

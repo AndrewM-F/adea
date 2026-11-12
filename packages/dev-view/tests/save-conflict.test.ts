@@ -125,7 +125,7 @@ describe('editor save conflict (terminal + editor concurrent edit)', () => {
     expect(conflictResolution('reload')).toBeDefined()
     expect(conflictResolution('overwrite')).toBeDefined()
     expect(conflictResolution('save-as')).toBeUndefined()
-    expect(conflictBannerCopy()).toContain('changed on disk')
+    expect(conflictBannerCopy()).toContain('Changed on disk')
     expect(overwriteAuditCopy('src/app.ts')).toContain('src/app.ts')
     expect(overwriteAuditCopy('src/app.ts')).toContain('explicit')
   })

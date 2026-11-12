@@ -35,10 +35,7 @@ export function DefaultEditorSetting(props: { service: DefaultEditorService }) {
   return (
     <Show when={state()}>
       {(current) => (
-        <SettingsRow
-          label="Default editor"
-          help="Worktrees open here from the sidebar menu. Open in Finder stays beside it."
-        >
+        <SettingsRow label="Default editor" help="Used by Open in editor.">
           <Show
             when={current().installed.length > 0}
             fallback={

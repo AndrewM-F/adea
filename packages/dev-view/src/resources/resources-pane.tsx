@@ -356,10 +356,8 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   const foreignNote = () => {
     const snap = current()
     if (!snap) return undefined
-    if (preferences().coverage === 'adea')
-      return 'Showing only what Adea started. Turn on Whole machine in settings to see everything else.'
-    if (snap.foreign === undefined)
-      return 'Processes Adea didn’t start aren’t available on this runtime.'
+    if (preferences().coverage === 'adea') return 'Adea’s processes only.'
+    if (snap.foreign === undefined) return 'Other processes aren’t available here.'
     return undefined
   }
   const detailRow = () => {
@@ -856,7 +854,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
           <span class="dev-resources__row-detail">
             {preferences().cleanup.mode === 'off'
               ? 'Clean-up suggestions are off'
-              : 'Clean-up asks first · processes Adea didn’t start are never stopped automatically'}
+              : 'Clean-up asks first'}
           </span>
         </SheetFooter>
       </Show>

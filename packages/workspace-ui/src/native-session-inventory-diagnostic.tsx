@@ -138,7 +138,7 @@ export function NativeSessionInventoryDiagnostic(props: {
   return (
     <SettingsSection
       title="Native session inventory"
-      description="Capture bounded session identity and lifecycle metadata on this desktop. The redacted JSON is downloaded locally and is never uploaded."
+      description="Download redacted session metadata. Never uploaded."
       bodyLayout="content"
     >
       <Show
@@ -170,14 +170,10 @@ export function NativeSessionInventoryDiagnostic(props: {
           </Show>
         </div>
         <Show when={state().status === 'idle'}>
-          <EmptyDescription role="status">
-            No inventory has been captured. An unavailable source is reported as unknown.
-          </EmptyDescription>
+          <EmptyDescription role="status">No inventory captured yet.</EmptyDescription>
         </Show>
         <Show when={state().status === 'capturing'}>
-          <EmptyDescription role="status">
-            Reading the signed desktop runtime. This action does not start or resume sessions.
-          </EmptyDescription>
+          <EmptyDescription role="status">Reading the desktop runtime…</EmptyDescription>
         </Show>
         <Show when={capturedState()}>
           {(current) => (

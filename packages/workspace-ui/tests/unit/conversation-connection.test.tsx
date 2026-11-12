@@ -61,13 +61,13 @@ test('a short drop never shows; a lasting one shows politely with Retry, and rec
   expect(notice()).toBeNull()
   await wait(30)
   expect(notice()?.getAttribute('role')).toBe('status')
-  expect(notice()?.textContent).toContain('Reconnecting. New messages will appear')
+  expect(notice()?.textContent).toContain('Reconnecting…')
 
   // Moving from one problem to the other keeps the notice up without a second wait.
   setState('refresh-failed')
   await wait(0)
   expect(notice()?.dataset.conversationConnection).toBe('refresh-failed')
-  expect(notice()?.textContent).toContain('Showing the history loaded earlier.')
+  expect(notice()?.textContent).toContain('Showing earlier history.')
   notice()!.querySelector('button')!.click()
   expect(retries).toBe(1)
 

@@ -85,7 +85,7 @@ describe('permissions page model', () => {
     )
     expect(unprobed.tone).toBe('unknown')
     expect(unprobed.label).toBe('Cannot check')
-    expect(unprobed.hint).toContain('cannot check')
+    expect(unprobed.hint).toContain('Check this in System Settings')
 
     expect(
       presentPermission(report('microphone', 'unavailable', 'unsupported_platform')).hint
@@ -128,7 +128,7 @@ describe('permissions page model', () => {
       for (const row of rows) expect(actionsFor(row, hostPlatform)).toEqual([])
     // Nor does an unchecked row send the person to a System Settings that is not there.
     const unchecked = report('screen_recording', 'unavailable', 'capability_unavailable')
-    expect(presentPermission(unchecked, 'macos').hint).toContain('Open System Settings')
+    expect(presentPermission(unchecked, 'macos').hint).toContain('System Settings')
     expect(presentPermission(unchecked, 'other').hint).not.toContain('System Settings')
     expect(presentPermission(unchecked, 'unknown').hint).not.toContain('System Settings')
   })
@@ -174,15 +174,13 @@ describe('permissions page model', () => {
       report('automation_apple_events', 'granted'),
       report('microphone', 'granted'),
     ])
-    expect(snapshotSummary(allGrantedButOne)).toBe(
-      'Nothing needs attention. Some permissions cannot be checked from this lane.'
-    )
+    expect(snapshotSummary(allGrantedButOne)).toBe('All set.')
     expect(snapshotSummary(fullSnapshot())).toBe('2 permissions need your attention.')
     expect(snapshotSummary(snapshotWith([report('accessibility', 'denied')]))).toBe(
       '1 permission needs your attention.'
     )
     expect(snapshotSummary(snapshotWith([], 'other'))).toContain('not macOS')
-    expect(snapshotSummary(snapshotWith([], 'unknown'))).toContain('desktop shell is not connected')
+    expect(snapshotSummary(snapshotWith([], 'unknown'))).toContain('Open Adea Desktop')
   })
 
   test('well-formed snapshots carry every row exactly once', () => {

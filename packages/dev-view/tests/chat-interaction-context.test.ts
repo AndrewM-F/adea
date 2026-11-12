@@ -17,9 +17,7 @@ test('approval beyond 4096 is explicitly incomplete and cannot be approved', () 
   expect(approvalDetails(item.requestContext, item.requestContextIncomplete)?.title).toContain(
     'incomplete'
   )
-  expect(interactionContextDisabledReason(item)).toContain(
-    'Complete request context is unavailable'
-  )
+  expect(interactionContextDisabledReason(item)).toContain('Request too large to show')
 })
 
 test('complete bounded approval details preserve wording after the summary limit', () => {

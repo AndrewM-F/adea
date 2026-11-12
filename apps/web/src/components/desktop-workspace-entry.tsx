@@ -237,11 +237,7 @@ export function DesktopWorkspaceEntry(props: {
         JSON.stringify([activeSession?.sessionId ?? null, null])
       )
       setStatus(startup ? 'guest' : 'offline')
-      setMessage(
-        startup
-          ? 'Working on this Mac.'
-          : 'Working on this Mac. Adea could not reach the workspace service.'
-      )
+      setMessage(startup ? 'Working on this Mac.' : 'Working offline on this Mac.')
       return true
     } catch {
       return false
@@ -325,8 +321,8 @@ export function DesktopWorkspaceEntry(props: {
         activeSession
           ? 'Your workspace is saved to your Adea account.'
           : nextWorkspace.temporaryCredentialPersisted
-            ? 'You can use this workspace now. Sign in whenever you want to save it to an account.'
-            : 'You can use this workspace now. Sign in before closing the app to save it to an account.'
+            ? 'Sign in anytime to save this workspace.'
+            : 'Sign in before closing to save this workspace.'
       )
     } catch (error) {
       if (!requestIsCurrent()) return
@@ -375,8 +371,8 @@ export function DesktopWorkspaceEntry(props: {
         setStatus('failed')
         setMessage(
           error instanceof DesktopAuthorizationDeniedError
-            ? "Adea is in early access. Please reach out on github if you'd like to contribute."
-            : 'The sign-in callback was invalid or expired. Your guest workspace is unchanged.'
+            ? 'Adea is in early access.'
+            : 'Sign-in link expired. Your workspace is unchanged.'
         )
       }
     }
@@ -429,13 +425,11 @@ export function DesktopWorkspaceEntry(props: {
         authorizationUrl: runtime.authorizationUrl(nextAttempt),
       })
       setStatus('waiting')
-      setMessage(
-        'Finish signing in in your browser, then return here. This app will reopen automatically.'
-      )
+      setMessage('Finish signing in in your browser. Adea reopens on its own.')
     } catch {
       await runtime.cancelAuthorization().catch(() => undefined)
       setStatus(workspaceState()?.temporary ? 'guest' : 'failed')
-      setMessage('Adea could not open the trusted sign-in page. Your workspace is unchanged.')
+      setMessage('Couldn’t open sign-in. Nothing changed.')
     }
   }
 
@@ -469,7 +463,7 @@ export function DesktopWorkspaceEntry(props: {
       <Show when={pendingCleanup().length}>
         <Alert>
           <AlertDescription>
-            Workspace device cleanup is pending. Keep this device online and retry cleanup.
+            Device cleanup pending. Stay online and retry.
             <Button variant="outline" disabled={cleanupBusy()} onClick={() => void retryCleanup()}>
               Retry cleanup
             </Button>
@@ -959,9 +953,7 @@ export function DesktopStartSurface(props: {
         <Heading as="h1" size="display" data-auth-title id="desktop-title">
           Your workspace, ready when you are.
         </Heading>
-        <p class="auth-introduction">
-          Start immediately without an account. Sign in later to keep this workspace across devices.
-        </p>
+        <p class="auth-introduction">No account needed. Sign in later to sync devices.</p>
 
         <div class="auth-status" role="status" aria-live="polite">
           <span
@@ -978,11 +970,6 @@ export function DesktopStartSurface(props: {
             </Button>
           </Show>
         </div>
-
-        <p class="auth-note">
-          Your workspace opens without an account. Sign in from Settings whenever you want to save
-          it across devices.
-        </p>
       </section>
     </main>
   )

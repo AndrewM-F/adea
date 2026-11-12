@@ -11,12 +11,10 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 type AuthMode = 'sign-in' | 'sign-up'
 type AuthView = 'form' | 'check-email'
 
-const LOAD_FAILURE_MESSAGE = 'Adea could not load sign-in. Check your connection and try again.'
-const CHECK_EMAIL_MESSAGE =
-  'Check your inbox for a verification link to continue. If you don’t see it, check your spam folder.'
+const LOAD_FAILURE_MESSAGE = 'Couldn’t load sign-in. Check your connection.'
+const CHECK_EMAIL_MESSAGE = 'Check your inbox for a verification link.'
 const RESEND_PENDING_MESSAGE = 'Requesting a verification link…'
-const RESEND_GENERIC_MESSAGE =
-  'If this address needs verification, a link may be on its way. Check your inbox and spam folder.'
+const RESEND_GENERIC_MESSAGE = 'Check your inbox for a verification link.'
 const RESEND_RATE_LIMIT_MESSAGE = 'Too many attempts. Wait a moment, then try again.'
 const RESEND_DELIVERY_FAILED_MESSAGE =
   'Adea could not send the email right now. Try again in a few minutes.'
@@ -31,32 +29,32 @@ function messageForFailure(code: string | null, mode: AuthMode): string {
   switch (code) {
     case 'invalid_credentials':
       return mode === 'sign-up'
-        ? 'That email is already registered. Sign in instead, or use a different address.'
-        : 'That email and password combination did not match. Check both and try again.'
+        ? 'That email has an account. Sign in instead.'
+        : 'Email or password is wrong.'
     case 'user_already_exists':
     case 'user_already_exists_use_another_email':
     case 'email_exists':
-      return 'An account already exists for that email. Sign in instead.'
+      return 'That email has an account. Sign in instead.'
     case 'weak_password':
-      return 'Choose a longer password. Adea requires at least eight characters.'
+      return 'Use at least 8 characters.'
     case 'email_address_invalid':
-      return 'That email address does not look valid. Check it and try again.'
+      return 'Enter a valid email.'
     case 'over_request_rate_limit':
     case 'too_many_requests':
       return 'Too many attempts. Wait a moment, then try again.'
     case 'session_expired':
     case 'session_not_found':
-      return 'Your sign-in session expired before it finished. Try again.'
+      return 'Sign-in expired. Try again.'
     case 'validation_failed':
       // The provider's "already registered" code is normalized to this one, so
       // name the likely cause without asserting it.
       return mode === 'sign-up'
-        ? 'Check the details and try again. If that email is already registered, sign in instead.'
+        ? 'Check the details, or sign in instead.'
         : 'Check the details and try again.'
     default:
       return mode === 'sign-up'
-        ? 'Adea could not create that account. Check the details or sign in instead.'
-        : 'Adea could not sign you in. Check your email and password, then try again.'
+        ? 'Couldn’t create the account.'
+        : 'Couldn’t sign you in. Check your details.'
   }
 }
 

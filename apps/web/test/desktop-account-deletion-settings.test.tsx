@@ -59,8 +59,8 @@ const notice = (container: HTMLElement) =>
 describe('desktop Delete account settings', () => {
   test('says what happens, then opens the hosted page and waits for the outcome', async () => {
     const container = mount()
-    expect(container.textContent).toContain('confirm with your password')
-    expect(container.textContent).toContain('refuses while the account owns a team workspace')
+    expect(container.textContent).toContain('Confirm in your browser')
+    expect(container.textContent).toContain('This computer keeps its data')
     expect(container.textContent).toContain('This computer keeps its data')
     button(container, 'Delete account…')!.click()
     await settle()
@@ -84,11 +84,11 @@ describe('desktop Delete account settings', () => {
     await settle()
     button(container, 'Check account')!.click()
     await settle()
-    expect(notice(container)).toContain('This account still exists')
+    expect(notice(container)).toContain('Not deleted yet')
     checkResult = 'offline'
     button(container, 'Check account')!.click()
     await settle()
-    expect(notice(container)).toContain('could not reach your account')
+    expect(notice(container)).toContain('reach your account')
     expect(calls).toEqual(['open', 'check', 'check'])
   })
 
@@ -109,7 +109,7 @@ describe('desktop Delete account settings', () => {
     await settle()
     button(container, 'Check account')!.click()
     await settle()
-    expect(notice(container)).toBe('This app changed accounts while checking. Nothing was changed.')
+    expect(notice(container)).toBe('Account changed. Nothing was deleted.')
   })
 
   test('cancel returns to the start; busy disables deleting', async () => {

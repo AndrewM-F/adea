@@ -8,7 +8,7 @@ test('the root not-found state renders the standard centred page surface', async
 
   const notFoundHeading = page.getByRole('heading', { name: 'Page not found' })
   await expect(notFoundHeading).toBeVisible()
-  await expect(page.getByText("This address doesn't match a workspace page.")).toBeVisible()
+  await expect(page.getByText('This page doesn’t exist.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Open Adea' })).toHaveAttribute('href', '/')
 
   const surface = await page.evaluate(() => {

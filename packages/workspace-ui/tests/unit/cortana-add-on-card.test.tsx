@@ -288,7 +288,7 @@ test('Check for update offers a newer release with its permissions, then updates
   expect(document.querySelector('[data-step="update"]')?.textContent).toContain(
     'Update Cortana from 1.2.2 to 1.2.3'
   )
-  expect(text()).toContain("Cortana's memory, sources and projects stay.")
+  expect(text()).toContain('Memory and sources are kept.')
   const items = [...document.querySelectorAll('[aria-label="Cortana permissions"] li')].map(
     (item) => item.textContent
   )
@@ -336,11 +336,8 @@ test('Check for update says so when the installed release is the newest; Cancel 
 
 test('a refused or rolled-back update is explained', async () => {
   for (const [code, copy] of [
-    [
-      'update_rolled_back',
-      "The new Cortana didn't start, so the previous version was put back. Its memory and projects are unchanged.",
-    ],
-    ['update_not_newer', 'This Cortana is already as new as the release on your update channel.'],
+    ['update_rolled_back', 'Update failed and was rolled back. Nothing lost.'],
+    ['update_not_newer', 'Cortana is up to date.'],
     ['asset_mismatch', "The download didn't match the signed release. Nothing was installed."],
   ]) {
     const { service } = fakeService(

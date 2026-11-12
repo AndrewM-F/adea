@@ -97,7 +97,7 @@ for (const state of states) {
           await expect(page.locator('#dev-chat-composer-status')).toContainText('approval')
         } else {
           await expect(
-            page.getByRole('alert').filter({ hasText: 'Transcript gap detected' })
+            page.getByRole('alert').filter({ hasText: 'Transcript has a gap' })
           ).toBeVisible()
           await expect(page.getByRole('button', { name: 'Reconnect transcript' })).toBeVisible()
           await expect(page.locator('[data-chat-status]')).toContainText('Disconnected')

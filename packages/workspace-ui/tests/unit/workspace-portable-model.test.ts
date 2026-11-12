@@ -164,7 +164,7 @@ describe('failure copy', () => {
 describe('rejectedFileFailure', () => {
   test('an unreadable file is its own refusal, not a bad export', () => {
     const unreadable = rejectedFileFailure('unreadable')
-    expect(unreadable.message).toContain('couldn’t be read')
+    expect(unreadable.message).toContain('Couldn’t read the file')
     expect(unreadable.message).not.toBe(rejectedFileFailure('invalid').message)
   })
 })

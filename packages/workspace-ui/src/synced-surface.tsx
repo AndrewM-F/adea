@@ -61,8 +61,7 @@ export const SYNCED_REFRESH_MS = 30_000
 /** How often the header re-checks how old the list is, so "Out of date" appears on its own. */
 const STALE_TICK_MS = 15_000
 
-const PRIVACY_NOTE =
-  'Adea stores only encrypted copies. It never sees file names, contents or history, and can’t open them.'
+const PRIVACY_NOTE = 'End-to-end encrypted. Adea can’t read it.'
 
 type Load =
   | Readonly<{ state: 'loading' }>
@@ -173,9 +172,7 @@ function Preview(props: {
             if (current.state === 'failed')
               return (
                 <Alert variant="destructive">
-                  <AlertDescription>
-                    This item couldn’t be opened. Check your connection and try again.
-                  </AlertDescription>
+                  <AlertDescription>Couldn’t open this item. Try again.</AlertDescription>
                   <AlertAction>
                     <Button type="button" variant="secondary" size="sm" onClick={open}>
                       Try again
@@ -194,7 +191,7 @@ function Preview(props: {
                       </pre>
                       <Show when={text().truncated}>
                         <Text variant="caption" tone="muted">
-                          Showing the start of this file. Download it to read the rest.
+                          Preview truncated. Download for the rest.
                         </Text>
                       </Show>
                     </>
@@ -211,7 +208,7 @@ function Preview(props: {
                 </Show>
                 <Show when={content.kind === 'download'}>
                   <Text variant="caption" tone="muted">
-                    This kind of file can’t be previewed. Download it to open it.
+                    No preview. Download to open.
                   </Text>
                 </Show>
                 <div class="flex items-center gap-3">
@@ -547,10 +544,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
           <Heading as="h1" size="title" id="synced-title">
             Synced
           </Heading>
-          <Text tone="muted">
-            Files, artifacts and session history from all your devices. They open here even when
-            every machine is off.
-          </Text>
+          <Text tone="muted">Files and history from all your devices.</Text>
         </div>
         <Show when={props.library}>
           <div class="flex items-center gap-2">
@@ -584,10 +578,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
         fallback={
           <Alert role="note" icon={<LockKeyhole aria-hidden="true" />}>
             <AlertTitle>Browser not approved yet</AlertTitle>
-            <AlertDescription>
-              Approve this browser on your main machine to open synced items here. They stay
-              end-to-end encrypted.
-            </AlertDescription>
+            <AlertDescription>Approve this browser on your main machine.</AlertDescription>
           </Alert>
         }
       >

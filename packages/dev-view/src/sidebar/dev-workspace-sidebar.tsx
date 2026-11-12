@@ -619,7 +619,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   ) => {
     const scope = props.scope
     if (!scope) {
-      fail('Dev Runtime is unavailable until its authenticated command channel is ready.')
+      fail('Dev Runtime isn’t ready yet.')
       return
     }
     setActionError(undefined)
@@ -982,7 +982,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!result.ok) {
       if (result.code === 'unauthorized_root' && props.pickFolder) {
         setWorktreeNeedsRoot(true)
-        return 'Adea keeps each session’s worktree in a folder you authorize above the repository. Choose that folder to continue.'
+        return 'Choose the folder Adea keeps worktrees in.'
       }
       return result.message
     }
@@ -1020,7 +1020,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const scope = props.scope
     if (!scope) return 'Dev Runtime is unavailable.'
     const folder = await props.pickFolder?.().catch(() => null)
-    if (!folder) return 'No folder was chosen. Choose the folder that holds the repository.'
+    if (!folder) return 'Choose the repository folder.'
     const actions = await loadActions()
     const authorized = await actions.authorizeRoot(props.runtime, scope, folder)
     if (!authorized.ok) return authorized.message
@@ -1145,7 +1145,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 onSelectLeaf={(leaf, project) => selectLeaf(leaf, project, closeSheet)}
                 onCreateProject={props.fixture ? undefined : () => openNewProject()}
                 createDisabled={!production()}
-                createDisabledReason="Add project is available once this device’s runtime is running."
+                createDisabledReason="Start the runtime to add projects."
                 onOpenProjectSettings={openProjectSettings}
                 onCreateLeaf={createLeaf}
                 onLeafMenuAction={leafAction}
@@ -1268,7 +1268,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               return (
                 <DevConfirmDialog
                   title={`Archive ${state.label}?`}
-                  description="The worktree leaves the sidebar. Its folder, branch and sessions are kept."
+                  description="Hides the worktree. Folder, branch and sessions stay."
                   confirmLabel="Archive"
                   onConfirm={async () => {
                     const scope = props.scope
@@ -1287,7 +1287,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               return (
                 <DevConfirmDialog
                   title={`Delete ${state.label}?`}
-                  description="This runs the cleanup plan below on this device. It cannot be undone."
+                  description="Runs the cleanup below. Can't be undone."
                   steps={state.plan.steps}
                   blockers={state.plan.blockers}
                   consequences={state.plan.consequences
@@ -1320,8 +1320,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                   title={`${archive ? 'Archive' : 'Delete'} ${state.name}?`}
                   description={
                     archive
-                      ? 'The project leaves the sidebar for everyone; history is kept and settings can restore it. Its local binding is removed; files are never touched.'
-                      : 'The project leaves every list for everyone. This cannot be undone. Its local repository binding on this device is removed; files are never touched.'
+                      ? 'Hidden for everyone. Restore it in Settings. Files aren’t touched.'
+                      : 'Removed for everyone. Can’t be undone. Files aren’t touched.'
                   }
                   confirmLabel={archive ? 'Archive project' : 'Delete project'}
                   destructive={!archive}

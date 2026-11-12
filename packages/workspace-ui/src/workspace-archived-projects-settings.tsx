@@ -59,7 +59,7 @@ export function WorkspaceArchivedProjectsSettings(props: {
   return (
     <SettingsRow
       label="Archived projects"
-      help={`Projects in ${props.workspace.name} that were archived. A project returns to the sidebar only when you restore it here.`}
+      help={`Projects in ${props.workspace.name} that were archived. Restore one to bring it back.`}
     >
       <div class="flex flex-col gap-2">
         <Show when={!archived.isPending} fallback={<p role="status">Loading archived projects…</p>}>

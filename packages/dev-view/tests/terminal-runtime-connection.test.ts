@@ -356,7 +356,7 @@ describe('terminal runtime grant connection', () => {
       error: {
         code: 'permission_denied',
         retryable: false,
-        message: 'The terminal connection is not available for this runtime.',
+        message: 'Terminal isn’t available here.',
       },
     })
   })

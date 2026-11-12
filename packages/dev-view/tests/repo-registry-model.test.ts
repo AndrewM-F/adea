@@ -313,7 +313,7 @@ describe('inspection and lifecycle rendering', () => {
 describe('typed notices', () => {
   test('typed-unavailable names the missing registry provider', () => {
     expect(registryUnavailableNotice('capability_unavailable')).toContain('capability_unavailable')
-    expect(registryUnavailableNotice('capability_denied')).toContain('capability_denied')
+    expect(registryUnavailableNotice('capability_denied')).toContain('can’t manage repositories')
     expect(registryUnavailableNotice('weird_code')).toContain('weird_code')
   })
 
@@ -418,10 +418,14 @@ describe('registry state machine', () => {
   })
 
   test('removal notices explain retries, managed clones, and unavailable runtimes', () => {
-    expect(removeNoticeForError(refusal('stale_version', 'moved on'))).toContain('moved on')
-    expect(removeNoticeForError(refusal('invalid_state', 'managed'))).toContain('unbinding')
+    expect(removeNoticeForError(refusal('stale_version', 'moved on'))).toContain(
+      'repository changed'
+    )
+    expect(removeNoticeForError(refusal('invalid_state', 'managed'))).toContain(
+      'Unbind the project'
+    )
     expect(removeNoticeForError(refusal('capability_unavailable', 'missing'))).toContain(
-      'capability_unavailable'
+      'isn’t available'
     )
     expect(removeNoticeForError(refusal('not_found', 'absent'))).toContain('absent')
   })

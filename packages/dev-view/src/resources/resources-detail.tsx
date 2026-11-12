@@ -153,7 +153,7 @@ export function ServerDetail(props: {
           <AlertDescription>
             {row().kind === 'owned'
               ? 'Restarting usually releases it.'
-              : 'Stopping it releases the memory; Adea did not start it, so it asks first.'}
+              : 'Adea didn’t start this. It asks first.'}
           </AlertDescription>
         </Alert>
       </Show>

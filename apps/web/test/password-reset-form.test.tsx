@@ -98,7 +98,7 @@ describe('asking for a reset link', () => {
     expect(landing.pathname).toBe('/auth/reset-password')
     expect(landing.searchParams.get('returnTo')).toBe('/workspaces/w1')
     expect(container.querySelector('form')).toBeNull()
-    expect(text(container, 'status')).toContain('If an account uses that address')
+    expect(text(container, 'status')).toContain('If that email has an account')
   })
 
   test('a failed request keeps the form and never claims a link was sent', async () => {
@@ -110,8 +110,8 @@ describe('asking for a reset link', () => {
     await settle()
 
     expect(container.querySelector('form')).not.toBeNull()
-    expect(text(container, 'alert')).toContain('could not send the link')
-    expect(container.textContent).not.toContain('If an account uses that address')
+    expect(text(container, 'alert')).toContain('Couldn’t send the link')
+    expect(container.textContent).not.toContain('If that email has an account')
     expect(container.textContent).not.toContain('private detail')
   })
 
@@ -131,7 +131,7 @@ describe('asking for a reset link', () => {
   test('an expired or used link explains itself and offers a new one', async () => {
     const container = mount({ invalidLink: true })
     await settle()
-    expect(text(container, 'alert')).toContain('expired or was already used')
+    expect(text(container, 'alert')).toContain('Link expired or used')
     expect(input(container, 'email')).not.toBeNull()
   })
 })
@@ -147,9 +147,7 @@ describe('choosing a new password', () => {
 
     expect(resets).toEqual([{ newPassword: 'next password 1', token: 'tok-1' }])
     expect(container.querySelector('form')).toBeNull()
-    expect(text(container, 'status')).toContain(
-      'every device that was signed in has been signed out'
-    )
+    expect(text(container, 'status')).toContain('Password changed. Sign in again.')
     const link = container.querySelector<HTMLAnchorElement>('a')!
     expect(link.textContent?.trim()).toBe('Sign in')
     expect(link.getAttribute('href')).toBe('/auth/sign-in?returnTo=%2Fworkspaces%2Fw1')
@@ -176,7 +174,7 @@ describe('choosing a new password', () => {
     submit(container).click()
     await settle()
 
-    expect(text(container, 'alert')).toContain('expired or was already used')
+    expect(text(container, 'alert')).toContain('Link expired or used')
     expect(container.textContent).not.toContain('private detail')
     expect(input(container, 'email')).not.toBeNull()
   })
@@ -192,7 +190,7 @@ describe('choosing a new password', () => {
     submit(container).click()
     await settle()
 
-    expect(text(container, 'alert')).toContain('could not load')
+    expect(text(container, 'alert')).toContain('Couldn’t load')
     expect(submit(container).disabled).toBe(false)
   })
 })

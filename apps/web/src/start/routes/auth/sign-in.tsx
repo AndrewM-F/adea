@@ -33,8 +33,8 @@ function SignInPage() {
         </Heading>
         <p class="auth-introduction">
           {desktopFlow()
-            ? 'Sign in here, then Adea will securely return you to the desktop app.'
-            : 'Create an account or sign in to keep this temporary workspace across devices.'}
+            ? 'Sign in to return to the desktop app.'
+            : 'Sign in to keep this workspace across devices.'}
         </p>
         <SignInForm returnTo={returnTo() ?? '/'} />
         {!desktopFlow() ? (

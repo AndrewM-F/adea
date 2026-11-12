@@ -452,12 +452,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         onNotice={setNotice}
         onRefresh={() => void refresh()}
       />
-      <Show
-        when={worktree()}
-        fallback={
-          <p class="dev-empty-state">No ready worktree context exists on this runtime node yet.</p>
-        }
-      >
+      <Show when={worktree()} fallback={<p class="dev-empty-state">No worktree ready yet.</p>}>
         <div class="dev-sc__commit">
           <Textarea
             variant="code"
@@ -547,7 +542,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
               <>
                 <Show when={rendered().mode === 'main-thread'}>
                   <p class="dev-sc__notice" role="status">
-                    Rendered on the main thread — the off-thread diff renderer is unavailable.
+                    Rendered on the main thread.
                   </p>
                 </Show>
                 <div

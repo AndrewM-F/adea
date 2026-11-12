@@ -109,9 +109,7 @@ export function shellSelectionPresentation(state: ShellSelectionState): ShellSel
     return {
       showChooser: !state.confirmed,
       heading: `Shell not available: ${choice.preferredShell}`,
-      detail:
-        'That shell is not usable on this host. Choose one of the available shells below — ' +
-        'nothing starts until you pick one.',
+      detail: 'Pick another shell; nothing starts until you pick.',
       selectedLabel:
         state.selectedProfileId === choice.profile.id ? choice.profile.label : undefined,
       announcement: `Your shell is not available. Choose a fallback shell.`,
@@ -130,14 +128,12 @@ export function shellSelectionPresentation(state: ShellSelectionState): ShellSel
   return {
     showChooser: !state.confirmed,
     heading: 'Choose a shell',
-    detail: 'Pick the shell for this terminal — nothing starts until you choose one.',
+    detail: 'Pick a shell.',
     selectedLabel: undefined,
   }
 }
 
 /** Whether the chosen profile runs without Adea's shell integration. */
 export function profileIntegrationNote(profile: ShellProfile): string | undefined {
-  return shellKindOf(profile.argv[0] ?? '') === 'unknown'
-    ? 'Runs without Adea shell integration: no command blocks, exit codes, or cwd tracking.'
-    : undefined
+  return shellKindOf(profile.argv[0] ?? '') === 'unknown' ? 'No shell integration.' : undefined
 }

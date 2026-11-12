@@ -35,11 +35,9 @@ import {
 
 describe('terminal connection error feedback', () => {
   test('explains generation drops and ambiguous input without exposing host messages', () => {
-    expect(terminalConnectionErrorMessage('stale_generation')).toContain(
-      'Queued input from the previous generation was discarded'
-    )
+    expect(terminalConnectionErrorMessage('stale_generation')).toContain('Queued input was dropped')
     expect(terminalConnectionErrorMessage('delivery_ambiguous')).toContain(
-      'Input may have reached the terminal and was not retried'
+      'Input may have been sent'
     )
     expect(terminalConnectionErrorMessage('runtime_node_unavailable')).toBe(
       'The terminal runtime is unavailable.'
@@ -67,7 +65,7 @@ describe('permissioned clipboard copy', () => {
     const presentation = clipboardPresentation(state)
     expect(presentation.degraded).toBe(true)
     expect(presentation.label).toBe('Copy blocked')
-    expect(presentation.hint).toContain('system copy shortcut')
+    expect(presentation.hint).toContain('copy shortcut')
     expect(presentation.announcement).toContain('denied')
   })
 
@@ -228,9 +226,7 @@ describe('typed fallback shell selection', () => {
   test('unknown-kind shells are selectable but honestly marked integration-less', () => {
     expect(shellKindOf('/usr/local/bin/elvish')).toBe('unknown')
     expect(shellKindOf('/bin/bash')).toBe('bash')
-    expect(profileIntegrationNote(profilesWithUnknown[2]!)).toContain(
-      'without Adea shell integration'
-    )
+    expect(profileIntegrationNote(profilesWithUnknown[2]!)).toContain('No shell integration')
     expect(profileIntegrationNote(profiles[0]!)).toBeUndefined()
   })
 })

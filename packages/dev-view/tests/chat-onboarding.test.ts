@@ -62,7 +62,7 @@ describe('first-run onboarding', () => {
       managedPi: { state: 'failed', code: 'incompatible' },
     })
     expect(incompatible.actions.map((action) => action.kind)).toEqual(['update_app'])
-    expect(incompatible.message).toContain('version')
+    expect(incompatible.message).toContain('Update Adea')
 
     const missing = projectFirstRun({
       ...ready,
@@ -174,7 +174,7 @@ describe('first-run onboarding', () => {
     const state = projectFirstRun({ ...ready, projectReady: false })
     expect(state.stage).toBe('project')
     expect(state.heading).toBe('Add a repository to start')
-    expect(state.message).toContain('repository')
+    expect(state.message).toContain('Add a project')
     expect(state.actions).toEqual([{ kind: 'add_project', label: 'Add a project' }])
   })
 

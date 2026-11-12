@@ -1133,18 +1133,14 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           </ul>
           <Show when={quickOpenResults().length === 0}>
             <p class="dev-terminal-muted dev-files__quickopen-empty" role="status">
-              No loaded file matches. Expand more of the tree, then search again.
+              No match in loaded files. Expand more folders.
             </p>
           </Show>
         </section>
       </Show>
       <Show
         when={runtimeReady()}
-        fallback={
-          <p class="dev-empty-state">
-            File authority is unavailable until the Dev Runtime connects.
-          </p>
-        }
+        fallback={<p class="dev-empty-state">Waiting for Dev Runtime.</p>}
       >
         <Show
           when={worktree()}

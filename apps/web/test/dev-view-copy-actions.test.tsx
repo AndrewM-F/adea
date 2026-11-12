@@ -152,7 +152,7 @@ test('sidebar copy path announces success, failure, and fallback', async () => {
     await copyPath()
     await selectMenu('open-in-finder')
     await waitFor(() => announcements.length === before + 2)
-    expect(announcements.at(-1)).toContain('Dev Runtime is unavailable')
+    expect(announcements.at(-1)).toContain('Dev Runtime isn’t ready')
     finishBeforeError()
     await tick()
     expect(announcements).toHaveLength(before + 2)

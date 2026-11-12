@@ -11,20 +11,20 @@ class WorkspaceCleanupRefusal extends Error {
   constructor(code?: string) {
     super(
       code === 'workspace_cleanup_completion_unverified'
-        ? 'Adea cannot verify workspace cleanup completion yet. The workspace and its remaining data have been kept.'
+        ? 'Can’t verify cleanup yet. Workspace kept.'
         : code === 'workspace_cleanup_running_work'
-          ? 'Stop running workspace sessions before deleting this workspace. The workspace has been kept.'
+          ? 'Stop running sessions first.'
           : code === 'workspace_cleanup_managed_worktrees_pending'
-            ? 'Finish managed worktree cleanup before deleting this workspace. The workspace has been kept.'
+            ? 'Clean up worktrees first.'
             : code === 'workspace_cleanup_legacy_data_pending'
-              ? 'This workspace has retained legacy device data whose cleanup is not supported yet. The workspace has been kept.'
+              ? 'Legacy device data can’t be cleaned up yet.'
               : [
                     'workspace_cleanup_ambiguous_data',
                     'workspace_cleanup_additional_scope',
                     'memory_unavailable',
                   ].includes(code ?? '')
-                ? 'Device resource ownership could not be verified. Resolve local data recovery before deleting this workspace; the workspace has been kept.'
-                : 'Adea could not verify device cleanup. Keep this device online and retry with an app that supports workspace cleanup. The workspace has been kept.'
+                ? 'Couldn’t verify this device’s data. Workspace kept.'
+                : 'Couldn’t verify device cleanup. Stay online and retry. Workspace kept.'
     )
     this.name = 'WorkspaceCleanupRefusal'
   }
@@ -32,9 +32,7 @@ class WorkspaceCleanupRefusal extends Error {
 
 class WorkspaceCleanupPending extends Error {
   constructor() {
-    super(
-      'Workspace cleanup is pending. The workspace has been kept. Retry deletion after resolving local cleanup.'
-    )
+    super('Cleanup pending. Workspace kept.')
     this.name = 'WorkspaceCleanupPending'
   }
 }

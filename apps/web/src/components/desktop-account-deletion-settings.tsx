@@ -8,11 +8,9 @@ import {
 import type { DesktopAccountDeletion } from '../lib/desktop-account-deletion'
 
 const OPEN_FAILED = 'Adea could not open your browser. Nothing was changed.'
-const STILL_EXISTS =
-  'This account still exists. Finish on the page in your browser, then check again.'
-const STALE = 'This app changed accounts while checking. Nothing was changed.'
-const UNREACHABLE =
-  'Adea could not reach your account right now. Check your connection and try again.'
+const STILL_EXISTS = 'Not deleted yet. Finish in your browser.'
+const STALE = 'Account changed. Nothing was deleted.'
+const UNREACHABLE = 'Couldn’t reach your account. Try again.'
 
 /**
  * Settings › Account › Delete account in the desktop app. The password check and the refusal to
@@ -66,7 +64,7 @@ export function DesktopAccountDeletionSettings(props: {
         fallback={
           <SettingsRow
             label="Delete this account"
-            description="Opens Adea in your browser to confirm with your password. Adea refuses while the account owns a team workspace or shares its personal one. This computer keeps its data, and this app keeps working without an account."
+            description="Confirm in your browser. This computer keeps its data."
           >
             <Button
               type="button"
@@ -81,7 +79,7 @@ export function DesktopAccountDeletionSettings(props: {
       >
         <SettingsRow
           label="Finish in your browser"
-          description="Confirm on the page that opened, then check here. Once the account is gone, this app signs out and keeps your work on this computer."
+          description="Confirm in your browser, then check here."
         >
           <div class="flex flex-wrap gap-2">
             <Button

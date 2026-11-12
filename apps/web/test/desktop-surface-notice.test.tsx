@@ -55,8 +55,7 @@ test('shows a persistent shared error toast with a retry action and dismiss call
   expect(options!.title).toBe("Couldn't confirm window appearance for next launch")
   expect(options!.tone).toBe('destructive')
   expect(options!.persistent).toBe(true)
-  expect(options!.description).toContain('Change the window surface in Appearance settings')
-  expect(options!.description).toContain('try again here')
+  expect(options!.description).toContain('Change it in Appearance settings.')
 
   const container = document.createElement('div')
   document.body.appendChild(container)

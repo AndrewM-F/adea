@@ -84,10 +84,8 @@ export function lastSeenCopy(lastSeenAt: string | null, now: Date = new Date()):
 /** What the person reads about the machine that would run their next turn. */
 export function machineChoiceCopy(choice: RelayMachineChoice | null): string | null {
   if (!choice) return null
-  if (choice.reason === 'no_machine')
-    return 'No machine can run Octy yet. Set up Adea on a computer or your server to start.'
-  if (choice.reason === 'chosen_unavailable')
-    return 'The machine you chose can no longer run Octy. Pick another machine.'
+  if (choice.reason === 'no_machine') return 'No machine can run Octy yet.'
+  if (choice.reason === 'chosen_unavailable') return 'That machine can’t run Octy. Pick another.'
   if (choice.machine.state === 'offline')
     return `Octy on ${choice.machine.name} is offline. Start Adea there, or pick another machine. Nothing moves to another machine on its own.`
   return null

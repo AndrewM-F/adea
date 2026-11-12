@@ -35,10 +35,7 @@ export function DefaultTerminalSetting(props: { service: DefaultTerminalService 
   return (
     <Show when={state()}>
       {(current) => (
-        <SettingsRow
-          label="Default terminal app"
-          help="Worktrees open in this terminal from the sidebar menu, at the worktree folder."
-        >
+        <SettingsRow label="Default terminal app" help="Used by Open in terminal.">
           <Show
             when={current().installed.length > 0}
             fallback={

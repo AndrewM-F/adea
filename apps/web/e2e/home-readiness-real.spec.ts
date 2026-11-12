@@ -182,9 +182,7 @@ test('Home bootstraps, provisions its lead once, and the server refuses to delet
 
   // The settings surface offers no deletion path for Home.
   const details = await openWorkspaceSettings(page, 'general')
-  await expect(details).toContainText(
-    'Home can’t be archived or deleted. It stays with your account'
-  )
+  await expect(details).toContainText('Home can’t be archived or deleted.')
   await expect(details.getByRole('button', { name: 'Delete workspace' })).toHaveCount(0)
   expect(pageErrors).toEqual([])
   await context.close()

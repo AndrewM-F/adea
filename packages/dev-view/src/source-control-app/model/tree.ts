@@ -194,14 +194,14 @@ export function unregisteredNotice(unregistered: number, unregisteredArchived: n
   const sentences: string[] = []
   if (unregistered === 1)
     sentences.push(
-      '1 project is not listed because its repository is not registered. Adoption runs automatically when a project is added; open the Dev view’s Repositories panel to adopt it or remove the repository from the registry.'
+      '1 project is hidden: its repository isn’t registered. Fix it in Dev › Repositories.'
     )
   else if (unregistered > 1)
     sentences.push(
-      `${unregistered} projects are not listed because their repositories are not registered. Adoption runs automatically when a project is added; open the Dev view’s Repositories panel to adopt them or remove repositories from the registry.`
+      `${unregistered} projects are hidden: their repositories aren’t registered. Fix them in Dev › Repositories.`
     )
-  if (unregisteredArchived === 1) sentences.push('1 archived project is also not registered.')
+  if (unregisteredArchived === 1) sentences.push('1 archived project too.')
   else if (unregisteredArchived > 1)
-    sentences.push(`${unregisteredArchived} archived projects are also not registered.`)
+    sentences.push(`${unregisteredArchived} archived projects too.`)
   return sentences.join(' ')
 }

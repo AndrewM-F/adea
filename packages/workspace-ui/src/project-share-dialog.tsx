@@ -152,7 +152,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
       const created = await createInvitation.mutateAsync({ email, role: inviteRole() })
       setInviteLink(new URL(created.acceptPath, window.location.origin).toString())
       setInviteEmail('')
-    }, 'The invitation could not be created. Check the email address and try again.')
+    }, 'Couldn’t create the invite. Check the email.')
   }
 
   const revoke = (invitation: WorkspaceInvitationSummary) =>
@@ -176,11 +176,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
       open={props.open}
       onClose={props.onClose}
       title={`Share ${props.project.name}`}
-      description={
-        canManage()
-          ? 'Choose who can see this project and its conversations, and invite people into the workspace.'
-          : 'Who can see this project. Only workspace owners and admins change sharing.'
-      }
+      description={canManage() ? 'Choose who can see this project.' : 'Who can see this project.'}
     >
       <div class="flex flex-col gap-6">
         <section class="flex flex-col gap-3" aria-labelledby="project-share-visibility">
@@ -197,9 +193,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
             <RadioGroupItem value="members" label="Only people you add" />
           </RadioGroup>
           <Show when={visibility() === 'workspace' && listed().length}>
-            <p class="text-sm text-muted-foreground">
-              Roles below apply once only the people you add can see this project.
-            </p>
+            <p class="text-sm text-muted-foreground">Roles apply when access is limited.</p>
           </Show>
         </section>
 
@@ -211,7 +205,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
             when={listed().length}
             fallback={
               <p class="text-sm text-muted-foreground">
-                No one has been added yet. Workspace owners and admins always have access.
+                No one added. Owners and admins always have access.
               </p>
             }
           >
@@ -357,8 +351,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                     </Button>
                   </div>
                   <p class="text-sm text-muted-foreground">
-                    This link is shown once. It works for seven days, a single time, for an account
-                    signed in with that email address. No email is sent — share it yourself.
+                    Shown once. Single use, valid 7 days. Share it yourself.
                   </p>
                 </div>
               )}

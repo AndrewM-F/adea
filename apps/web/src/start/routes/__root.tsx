@@ -95,7 +95,7 @@ export const Route = createRootRoute({
     <RootStatePage
       eyebrow="Adea"
       title="Page not found"
-      detail="This address doesn't match a workspace page. Open Adea and continue from your workspace."
+      detail="This page doesn't exist."
       actionLabel="Open Adea"
     />
   ),
@@ -104,7 +104,7 @@ export const Route = createRootRoute({
       alert
       eyebrow="Adea"
       title="Unable to open Adea"
-      detail="Something interrupted the app before it could open. Reload, or try again from the start."
+      detail="Adea couldn't open. Reload to try again."
       actionLabel="Try again"
     />
   ),
