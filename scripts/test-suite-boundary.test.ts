@@ -543,60 +543,39 @@ describe('test suite boundaries', () => {
     expect(codeFoundry).toContain('coverage_minimum: 80')
   })
 
-  test('keeps full PostgreSQL integration local and the pull-request proof disposable', () => {
-    const databaseWorkflow = Bun.YAML.parse(
-      readFileSync(resolve(root, '.github/workflows/database-proof.yml'), 'utf8')
-    ) as {
-      jobs: Record<
-        string,
-        {
-          name?: string
-          needs?: string | string[]
-          'timeout-minutes': number
-          permissions?: Record<string, string>
-          strategy?: unknown
-          steps: { name?: string; run?: string }[]
-        }
-      >
+  test('keeps full PostgreSQL integration local and the merge request proof disposable', () => {
+    type Job = {
+      extends?: string | string[]
+      script?: string[]
+      services?: { alias?: string }[]
+      variables?: Record<string, string>
+      rules?: unknown[]
+      parallel?: number
     }
-    const proof = databaseWorkflow.jobs.disposable_postgres_proof!
-    const commands = proof.steps.map((step) => step.run ?? '').join('\n')
+    const pipeline = Bun.YAML.parse(
+      readFileSync(resolve(root, '.gitlab-ci.yml'), 'utf8')
+    ) as Record<string, Job>
+    const proofs = ['db-proof-disposable', 'db-proof-fresh-account', 'db-proof-built-worker']
 
     expect(packageJson.scripts['test:integration']).toBe('bun scripts/integration-shard-entry.mjs')
-    expect(proof.strategy).toBeUndefined()
-    expect(proof['timeout-minutes']).toBe(15)
-    expect(commands).not.toContain('bun run test:integration')
-    expect(commands).not.toContain('ADEA_INTEGRATION_SHARD')
-    // The pull-request lane proves a disposable loopback instance and nothing
-    // else: no hosted branch, no provider API and no secret. The fresh-account
-    // acceptance job is a second disposable loopback proof: it provisions its
-    // own instance and reaches no hosted database.
-    // The extra job only selects applicability with a read-only checkout;
-    // it is not another proof and must not provision a database.
-    const changes = databaseWorkflow.jobs.changes!
-    expect(changes.permissions).toEqual({ contents: 'read' })
-    expect(changes.strategy).toBeUndefined()
-    expect(changes['timeout-minutes']).toBe(5)
-    expect(changes.steps.flatMap((step) => (step.run ? [step.run] : []))).toEqual([
-      'node scripts/ci-lane-selection.mjs database',
-    ])
-    expect(Object.keys(databaseWorkflow.jobs).toSorted()).toEqual([
-      'built_worker_desktop_auth_proof',
-      'changes',
-      'disposable_postgres_gate',
-      'disposable_postgres_proof',
-      'fresh_account_acceptance_proof',
-    ])
-    expect(databaseWorkflow.jobs.disposable_postgres_gate!.name).toBe('Prove Disposable PostgreSQL')
-    // The aggregate covers selection and every disposable proof: the boundary
-    // proof, the fresh-account acceptance proof and the built-Worker desktop
-    // auth proof, which also prove a disposable loopback instance and nothing else.
-    expect(databaseWorkflow.jobs.disposable_postgres_gate!.needs).toEqual([
-      'changes',
-      'disposable_postgres_proof',
-      'fresh_account_acceptance_proof',
-      'built_worker_desktop_auth_proof',
-    ])
+    const base = pipeline['.adea-db-proof']!
+    // Ready merge requests only, and a prose-docs-only change skips the proof.
+    expect(base.rules![0]).toEqual(['.adea-rules', 'skip-main-push'])
+    expect(pipeline['.adea-db-proof-selection']!.script!.join('\n')).toContain(
+      'node scripts/ci-lane-selection.mjs database'
+    )
+    // Every proof gets its own disposable service on loopback and no hosted database or secret.
+    expect(base.services!.map((service) => service.alias)).toEqual(['postgres'])
+    expect(base.variables).toMatchObject({ ADEA_DB_PROOF_SERVICE: '1' })
+    for (const name of proofs) {
+      const job = pipeline[name]!
+      expect(job.extends).toBe('.adea-db-proof')
+      expect(job.parallel).toBeUndefined()
+      const commands = job.script!.join('\n')
+      expect(commands).not.toContain('bun run test:integration')
+      expect(commands).not.toContain('ADEA_INTEGRATION_SHARD')
+      expect(commands).not.toContain('DATABASE_URL')
+    }
   })
 
   test('runs four E2E shards and two integration shards in the GitLab merge request pipeline', () => {

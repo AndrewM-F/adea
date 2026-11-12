@@ -60,6 +60,7 @@ import {
 import { applyAuthSchema } from '../packages/auth/src/schema-init'
 import { classifyDisposableProofEvidence } from './fresh-postgres-acceptance/evidence.mjs'
 import { pinLocalDockerEndpoint } from './fresh-postgres-acceptance/policy.mjs'
+import { dbProofService } from './db-proof-service.mjs'
 import { readCheckoutProvenance } from './fresh-postgres-acceptance/provenance.mjs'
 import {
   assertBuiltWorkerDesktopAuthPassed,
@@ -285,27 +286,34 @@ async function availablePort(): Promise<number> {
 }
 
 async function main(): Promise<void> {
+  // In GitLab CI the job's own TLS PostgreSQL service replaces the container
+  // (scripts/db-proof-service.mjs): no Docker command runs, and the database
+  // connections pin the certificate that service presents. The Worker's own
+  // HTTPS certificate is still minted for the run.
+  const service = dbProofService(process.env)
   // Metadata inspection is local and must precede daemon access, build or
   // provisioning. Keep this process pinned through every exit/cleanup path.
-  pinLocalDockerEndpoint(process.env, () => {
-    const result = spawnSync(
-      'docker',
-      ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 5_000,
-        killSignal: 'SIGKILL',
-      }
-    )
-    if (result.error || result.status !== 0) throw new Error('Docker context metadata unavailable')
-    return result.stdout.trim()
-  })
+  if (!service)
+    pinLocalDockerEndpoint(process.env, () => {
+      const result = spawnSync(
+        'docker',
+        ['context', 'inspect', '--format', '{{json .Endpoints.docker.Host}}'],
+        {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 5_000,
+          killSignal: 'SIGKILL',
+        }
+      )
+      if (result.error || result.status !== 0)
+        throw new Error('Docker context metadata unavailable')
+      return result.stdout.trim()
+    })
 
   // The host capabilities are checked before any resource is created, through
   // the same contract the offline tests pin.
   assertLocalRuntimePrerequisites({
-    hasContainerRuntime: dockerDaemonAvailable(),
+    hasContainerRuntime: service !== null || dockerDaemonAvailable(),
     hasCertificateTool: opensslAvailable(),
     hasLocalRuntime: localRuntimeAvailable(),
   })
@@ -338,7 +346,7 @@ async function main(): Promise<void> {
   }
 
   const containerName = `adea-built-worker-desktop-${randomBytes(6).toString('hex')}`
-  const password = randomBytes(24).toString('hex')
+  const password = service?.password ?? randomBytes(24).toString('hex')
   const directory = mkdtempSync(join(tmpdir(), 'adea-built-worker-desktop-'))
   let worker: RunningBuiltWorker | undefined
   // The Worker runtime may only read files under the Worker's own directory,
@@ -403,29 +411,37 @@ async function main(): Promise<void> {
       },
       teardown: () => cleanup.teardown(),
     })
-    createContainer({
-      name: containerName,
-      password,
-      image: captureProvisioningImage,
-      startScript: disposableStartScript(),
-    })
-    const copied = docker(
-      ['cp', `${directory}/.`, `${containerName}:/tmp/incoming`],
-      'copying the TLS material into the disposable instance'
-    )
-    if (copied.status !== 0) {
-      throw new Error('copying the TLS material into the disposable instance failed')
-    }
-    const started = docker(['start', containerName], 'starting the disposable instance')
-    if (started.status !== 0) {
-      throw new Error('starting the disposable PostgreSQL instance failed')
-    }
-    const mapping = docker(['port', containerName, '5432/tcp'], 'reading the instance port')
-    if (mapping.status !== 0) throw new Error('reading the disposable instance port failed')
-    const port = mapping.stdout.trim().split(/\r?\n/).at(-1)?.split(':').at(-1)
-    if (!port) throw new Error('the disposable instance port mapping was unreadable')
+    // The certificate the database connections pin: the one minted for the
+    // owned container, or the one the CI service presents.
+    const databaseCertificatePath = service?.certificatePath ?? certificate.certificatePath
+    let adminUrl: string
+    if (service) {
+      adminUrl = service.tlsAdminUrl
+    } else {
+      createContainer({
+        name: containerName,
+        password,
+        image: captureProvisioningImage,
+        startScript: disposableStartScript(),
+      })
+      const copied = docker(
+        ['cp', `${directory}/.`, `${containerName}:/tmp/incoming`],
+        'copying the TLS material into the disposable instance'
+      )
+      if (copied.status !== 0) {
+        throw new Error('copying the TLS material into the disposable instance failed')
+      }
+      const started = docker(['start', containerName], 'starting the disposable instance')
+      if (started.status !== 0) {
+        throw new Error('starting the disposable PostgreSQL instance failed')
+      }
+      const mapping = docker(['port', containerName, '5432/tcp'], 'reading the instance port')
+      if (mapping.status !== 0) throw new Error('reading the disposable instance port failed')
+      const port = mapping.stdout.trim().split(/\r?\n/).at(-1)?.split(':').at(-1)
+      if (!port) throw new Error('the disposable instance port mapping was unreadable')
 
-    const adminUrl = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres?sslmode=require&connect_timeout=10`
+      adminUrl = `postgresql://postgres:${password}@127.0.0.1:${port}/postgres?sslmode=require&connect_timeout=10`
+    }
     await waitForDatabase(adminUrl)
     const admin = postgres(adminUrl, { max: 1, onnotice: () => {} })
     try {
@@ -484,7 +500,7 @@ async function main(): Promise<void> {
     // initializer connects with that certificate and the provider schema.
     const authMigrationUrl = authMigrationUrlFor(
       migrationUrl,
-      certificate.certificatePath,
+      databaseCertificatePath,
       PROOF_AUTH_SCHEMA
     )
     const applied = await applyAuthSchema({
@@ -522,7 +538,7 @@ async function main(): Promise<void> {
           url.pathname = `/${PROOF_DATABASE}`
           url.search = ''
           url.searchParams.set('sslmode', 'verify-full')
-          url.searchParams.set('sslrootcert', certificate.certificatePath)
+          url.searchParams.set('sslrootcert', databaseCertificatePath)
           return url.toString()
         })(),
       },
@@ -649,7 +665,8 @@ async function main(): Promise<void> {
   try {
     const teardown = await tearDownAfterWorker({
       worker,
-      removeContainer: () => removeContainer(containerName),
+      // A CI service is removed with the job, not by the qualification.
+      removeContainer: () => (service ? undefined : removeContainer(containerName)),
       removeMaterial: () => {
         rmSync(workerCertificate, { force: true })
         rmSync(directory, { recursive: true, force: true })

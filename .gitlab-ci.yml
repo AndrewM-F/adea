@@ -246,3 +246,111 @@ cloudflare-preview-guard:
         exit 1
       fi
       echo 'The preview build is refused by the isolation guard, as intended.'
+
+# --- Database Proof ---------------------------------------------------------------------------
+#
+# The three Database Proof lanes, formerly .github/workflows/database-proof.yml. Locally each lane
+# starts and removes its own Docker container; the CI containers have no Docker socket, so each job
+# gets its own PostgreSQL 18 service instead (scripts/db-proof-service.mjs). The service makes a
+# one-day self-signed certificate for 127.0.0.1 and starts with TLS on; the job forwards
+# 127.0.0.1:5432 to it, reads the certificate it presents and pins that. The password is a fixed
+# throwaway: the instance is reachable only from this job and is removed with it.
+# A prose-docs-only merge request skips them (ci-lane-selection.mjs database).
+.adea-db-proof-selection:
+  script:
+    - |
+      selection=$(node scripts/ci-lane-selection.mjs database)
+      echo "Lane selection: $selection"
+      case "$selection" in
+        *'"applicable":false'*)
+          echo "Only prose documentation changed; $CI_JOB_NAME does not apply."
+          exit 0
+          ;;
+      esac
+
+.adea-db-proof:
+  extends: .adea-linux-tests
+  stage: test
+  timeout: 30m
+  # Unit first: it takes a test slot before the proofs, and a failing pipeline stops there. build is
+  # listed so the proofs still get its artifacts.
+  needs:
+    - job: build
+      optional: true
+    - job: unit
+      optional: true
+  # The CI image with the PostgreSQL 18 client tools: the backup-and-restore proof runs pg_dump and
+  # pg_restore against the 18 server. Drop this once the v1 templates use it (ci-templates 1.5.9).
+  image:
+    name: registry.gitlab.com/adea-ai/misc/ci-templates/ci:2026.11.5-7
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - when: on_success
+  services:
+    - name: public.ecr.aws/docker/library/postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+      alias: postgres
+      entrypoint: ['sh', '-c']
+      command:
+        - >-
+          mkdir -p /certs &&
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout /certs/server.key -out /certs/server.crt
+          -days 1 -subj /CN=localhost
+          -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+          -addext "basicConstraints=critical,CA:TRUE"
+          -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign" &&
+          chown postgres:postgres /certs/server.key /certs/server.crt &&
+          chmod 600 /certs/server.key &&
+          exec docker-entrypoint.sh postgres -c ssl=on
+          -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key
+      variables:
+        POSTGRES_PASSWORD: adea-ci-db-proof-service
+  variables:
+    ADEA_DB_PROOF_SERVICE: '1'
+    ADEA_DB_PROOF_SERVICE_PORT: '5432'
+    ADEA_DB_PROOF_SERVICE_PASSWORD: adea-ci-db-proof-service
+  before_script:
+    - !reference [.adea-linux, before_script]
+    - !reference [.adea-db-proof-selection, script]
+    - bun install --frozen-lockfile
+    - export ADEA_DB_PROOF_SERVICE_CERTIFICATE="$TMPDIR/db-proof-service.crt"
+    - bun scripts/ci-postgres-service.mjs forward 5432 postgres > "$TMPDIR/postgres-forward.log" 2>&1 &
+    - bun scripts/ci-postgres-service.mjs wait "postgresql://postgres:$ADEA_DB_PROOF_SERVICE_PASSWORD@127.0.0.1:5432/postgres?sslmode=require"
+    - bun scripts/ci-postgres-service.mjs certificate 5432 "$ADEA_DB_PROOF_SERVICE_CERTIFICATE"
+    - pg_dump --version
+
+# The disposable PostgreSQL proof: TLS, the canonical role boundary, the ordered migration checks,
+# runtime DML, the auth schema initializer, the auth lifecycle and backup-and-restore.
+db-proof-disposable:
+  extends: .adea-db-proof
+  script:
+    - bun --no-env-file run scripts/disposable-postgres-cli.ts
+
+# The self-hosted fresh-account acceptance: the provider lifecycle and the desktop principal
+# journey. The receipt must prove this exact head, or the gate refuses it and the job fails.
+db-proof-fresh-account:
+  extends: .adea-db-proof
+  script:
+    - bun run --cwd packages/types build
+    - bun run --cwd packages/auth build
+    - node scripts/fresh-postgres-acceptance/run.mjs > "$TMPDIR/fresh-account-acceptance.out"
+    - mkdir -p db-proof-receipts
+    - node scripts/ci-fresh-account-acceptance.mjs "$TMPDIR/fresh-account-acceptance.out" "$CI_COMMIT_SHA" db-proof-receipts/fresh-account-acceptance-receipt.json
+    - cat db-proof-receipts/fresh-account-acceptance-receipt.json
+  artifacts:
+    paths: [db-proof-receipts/]
+    expire_in: 14 days
+
+# The built-Worker desktop auth qualification: the routes the web build serves, against the job's
+# service. It builds the web application itself.
+db-proof-built-worker:
+  extends: .adea-db-proof
+  timeout: 45m
+  script:
+    - bun run build:web-deps
+    - bun scripts/built-worker-desktop-auth-cli.ts > "$TMPDIR/built-worker-desktop-auth.out"
+    - mkdir -p db-proof-receipts
+    - node scripts/ci-built-worker-desktop-auth.mjs "$TMPDIR/built-worker-desktop-auth.out" "$CI_COMMIT_SHA" db-proof-receipts/built-worker-desktop-auth-receipt.json
+    - cat db-proof-receipts/built-worker-desktop-auth-receipt.json
+  artifacts:
+    paths: [db-proof-receipts/]
+    expire_in: 14 days

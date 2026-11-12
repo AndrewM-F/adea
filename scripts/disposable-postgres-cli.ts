@@ -42,6 +42,7 @@ import { applyAuthSchema } from '../packages/auth/src/schema-init'
 import { classifyDisposableProofEvidence } from './fresh-postgres-acceptance/evidence.mjs'
 import { assertDatabaseProof } from './fresh-postgres-acceptance/recovery.mjs'
 import { readCheckoutProvenance } from './fresh-postgres-acceptance/provenance.mjs'
+import { dbProofService } from './db-proof-service.mjs'
 
 const dbRequire = createRequire(new URL('../packages/db/package.json', import.meta.url))
 type PostgresFactory = typeof import('postgres').default
@@ -329,6 +330,9 @@ const dependencies: DisposableProofDependencies = {
   sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
 }
 
+// In GitLab CI the job's own TLS PostgreSQL service replaces the container (no Docker socket).
+const service = dbProofService(process.env)
+
 const options: DisposableProofOptions = {
   image: captureProvisioningImage,
   authSchema: PROOF_AUTH_SCHEMA,
@@ -345,6 +349,9 @@ const options: DisposableProofOptions = {
   // database, so it is real evidence: `ci` in CI and `local-disposable`
   // everywhere else. It is never `simulated`.
   evidence: classifyDisposableProofEvidence(process.env),
+  ...(service
+    ? { service: { adminUrl: service.tlsAdminUrl, certificatePath: service.certificatePath } }
+    : {}),
 }
 
 try {

@@ -199,7 +199,7 @@ test('database proofs skip only a positively identified documentation-only chang
     'apps/web/src/server/auth.ts',
     'scripts/ci-lane-selection.mjs',
     'scripts/ci-changed-paths.mjs',
-    '.github/workflows/database-proof.yml',
+    '.gitlab-ci.yml',
     'bun.lock',
     'docs/specs/runtime.json',
     'docs/fixture.sql',

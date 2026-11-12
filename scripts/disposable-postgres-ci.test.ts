@@ -197,6 +197,57 @@ describe('the disposable PostgreSQL proof', () => {
     expect(state.removed).toEqual([state.created[0]?.name])
   })
 
+  test('proves against the CI service without Docker, a container or a minted certificate', async () => {
+    let dockerCalls = 0
+    let certificates = 0
+    const { deps, state } = fake({
+      dockerAvailable: () => {
+        throw new Error('the service path must not ask for Docker')
+      },
+      opensslAvailable: () => {
+        throw new Error('the service path must not ask for OpenSSL')
+      },
+      docker: () => {
+        dockerCalls += 1
+        return { status: 1, stdout: '', stderr: '' }
+      },
+      createCertificate: () => {
+        certificates += 1
+      },
+    })
+    const adminUrl =
+      'postgresql://postgres:service-password-0123456789@127.0.0.1:5432/postgres?sslmode=require&connect_timeout=10'
+    const receipt = await runDisposablePostgresProof(deps, {
+      ...options,
+      service: { adminUrl, certificatePath: '/tmp/service.crt' },
+    })
+    expect(receipt.status).toBe('passed')
+    expect(state.created).toEqual([])
+    expect(state.removed).toEqual([])
+    expect(dockerCalls).toBe(0)
+    expect(certificates).toBe(0)
+    expect(state.queries[0]).toEqual({ url: adminUrl, statement: 'select 1' })
+    // The auth initializer pins the certificate the service presented.
+    expect(state.authCalls[0]?.AUTH_MIGRATION_DATABASE_URL).toContain(
+      encodeURIComponent('/tmp/service.crt')
+    )
+  })
+
+  test('refuses a CI service URL that is not encrypted loopback', async () => {
+    const { deps } = fake()
+    for (const adminUrl of [
+      'postgresql://postgres:pw@db.example.test:5432/postgres?sslmode=require',
+      'postgresql://postgres:pw@127.0.0.1:5432/postgres?sslmode=disable',
+    ]) {
+      await expect(
+        runDisposablePostgresProof(deps, {
+          ...options,
+          service: { adminUrl, certificatePath: '/tmp/service.crt' },
+        })
+      ).rejects.toThrow()
+    }
+  })
+
   test('publishes the instance on the loopback interface only', async () => {
     const { deps, state } = fake()
     await runDisposablePostgresProof(deps, options)

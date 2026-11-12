@@ -148,9 +148,10 @@ bun run test:browser:desktop-client
 PLAYWRIGHT_HEADLESS=1 bun run test:e2e
 ```
 
-CI delegates general validation to the shared Code Foundry workflow. The
-separate database-proof workflow proves a disposable PostgreSQL instance on the
-loopback interface, behind one fail-closed `Prove Disposable PostgreSQL` check.
+Merge request CI runs on GitLab (`.gitlab-ci.yml`). Its three Database Proof
+jobs (`db-proof-disposable`, `db-proof-fresh-account`, `db-proof-built-worker`)
+each prove a disposable PostgreSQL 18 service with TLS, reached on the loopback
+interface.
 Package unit tests fan out through Vite+ (`vp run`).
 
 `bun run test:unit` includes an 80% line-and-function coverage gate for the
