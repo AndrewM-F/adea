@@ -56,10 +56,9 @@ describe('GitLab desktop release', () => {
     expect(linux.tags).toEqual(['linux-x64', 'tests'])
     expect(linux.image?.docker).toEqual({ platform: '$ADEA_RUNNER_PLATFORM', user: 'root' })
     expect(linux.variables?.ADEA_RUNNER_PLATFORM).toBe('linux/amd64')
-    // tsc's process.execve aborts in the emulated container; the launcher then falls back.
-    expect(linux.variables?.NODE_OPTIONS).toBe(
-      '--import=data:text/javascript,delete%20process.execve'
-    )
+    // vp's file-access tracker breaks exec of the native tsc under emulation, so tasks run untracked.
+    expect(linux.variables?.ADEA_TASK_CACHE).toBe('off')
+    expect(linux.variables?.NODE_OPTIONS).toBeUndefined()
     expect(linux.before_script!.join('\n')).not.toContain('desktop-release.sh')
     expect(linux.script).toHaveLength(1)
     expect(linux.script![0]).toStartWith('setpriv --reuid=ci --regid=ci --init-groups ')
