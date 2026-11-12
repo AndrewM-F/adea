@@ -79,7 +79,8 @@ export function runtimeInspectionState(
 export function runtimeInventoryLoadNotice(error: unknown): string {
   const status =
     typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined
-  if (status === 401) return 'Sign in to inspect execution hosts.'
+  if (status === 401)
+    return 'Your Octy sign-in has ended, or this app is not signed in. Other machines, like a VPS running adea serve, belong to your account: sign in again to see them. This machine works without one.'
   if (status === 403) return 'Only workspace owners and admins can inspect execution hosts.'
   if (status === 503) return 'Execution host discovery is unavailable. Try again later.'
   return 'Execution hosts could not be loaded. Refresh to try again.'

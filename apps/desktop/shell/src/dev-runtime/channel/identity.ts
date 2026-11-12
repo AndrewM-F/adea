@@ -87,6 +87,8 @@ type DeviceWorkspaceSelection = Readonly<{
   kind: DesktopIdentityKind
 }>
 
+export type CloudWorkspaceEntry = Readonly<{ id: string; name?: string; personal?: true }>
+
 export type DesktopIdentityVerifier = Readonly<{
   /** Owner-only deletion receipt, independent of membership after deletion. */
   workspaceDeletionState?(input: {
@@ -98,6 +100,8 @@ export type DesktopIdentityVerifier = Readonly<{
    * to. A refused credential throws; the shell never binds on a guess.
    */
   verifySession(input: MembershipProof): Promise<readonly string[]>
+  /** The same listing with each workspace's name, for an operator choosing one (adea CLI). */
+  listWorkspaces?(input: MembershipProof): Promise<readonly CloudWorkspaceEntry[]>
   /**
    * Proves the runtime node is paired (not revoked) with a verified signing
    * key in the workspace. Revoked or unknown nodes throw.
@@ -369,6 +373,27 @@ export function createCloudIdentityVerifier(options: {
       throw new ChannelRejection('corrupt_state', 'identity authority response was not JSON', 502)
     }
   }
+  async function listWorkspaces(proof: MembershipProof): Promise<readonly CloudWorkspaceEntry[]> {
+    const body = await cloudJson('/api/workspaces', proof)
+    if (!Array.isArray(body)) {
+      throw new ChannelRejection('corrupt_state', 'workspace listing was malformed', 502)
+    }
+    return body.flatMap((entry) => {
+      const { id, name, isPersonal } = (entry ?? {}) as {
+        id?: unknown
+        name?: unknown
+        isPersonal?: unknown
+      }
+      if (typeof id !== 'string') return []
+      return [
+        {
+          id,
+          ...(typeof name === 'string' ? { name } : {}),
+          ...(isPersonal === true ? { personal: true as const } : {}),
+        },
+      ]
+    })
+  }
   return {
     async workspaceDeletionState(input) {
       const { proof } = assertMembershipCredential(input.credential)
@@ -385,14 +410,9 @@ export function createCloudIdentityVerifier(options: {
       return body.state
     },
     async verifySession(input) {
-      const body = await cloudJson('/api/workspaces', input)
-      if (!Array.isArray(body)) {
-        throw new ChannelRejection('corrupt_state', 'workspace listing was malformed', 502)
-      }
-      return body
-        .map((entry) => (entry as { id?: unknown })?.id)
-        .filter((id): id is string => typeof id === 'string')
+      return (await listWorkspaces(input)).map((entry) => entry.id)
     },
+    listWorkspaces,
     async verifyNodeEligibility(input) {
       const body = await cloudJson(`/api/v1/workspaces/${input.workspaceId}/runtime-nodes`, {
         session: input.session,
