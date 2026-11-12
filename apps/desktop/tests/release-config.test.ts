@@ -29,10 +29,15 @@ test('promotes stable only after a 96-hour soak, from releases built for every p
   expect(releaseConfig.soakHours).toBe(96)
   // Every channel discovers all three desktop platforms and the CLI on each, so
   // a promotion can never select a release missing a platform's signed
-  // descriptor, and stable discovery can never name a dev or daily one.
+  // descriptor, and stable discovery can never name a daily one. There is no dev
+  // channel: development uses the Adea (Dev) developer app.
   const platforms = ['macos-arm64', 'windows-x64', 'linux-x64']
   expect(Object.keys(releaseConfig.platforms)).toEqual(platforms)
-  for (const channel of ['dev', 'daily', 'stable'] as const) {
+  expect('devDiscoveryAssets' in releaseConfig).toBeFalse()
+  expect(
+    Object.values(releaseConfig.descriptors).some((descriptor) => descriptor.channel === 'dev')
+  ).toBeFalse()
+  for (const channel of ['daily', 'stable'] as const) {
     const names = releaseConfig[`${channel}DiscoveryAssets`]
     expect(names.toSorted()).toEqual(
       platforms.flatMap((p) => [`${channel}-${p}.json`, `cli-${channel}-${p}.json`]).toSorted()
@@ -136,12 +141,12 @@ test('qualifies the CLI headless: file secret store, status, sessions, and serve
 
 test('signs separate CLI descriptors per channel and platform under the CLI identity', () => {
   expect(releaseConfig.commandArtifacts.cli.appId).toBe('dev.adea.cli')
-  for (const tag of ['v1.2.3', 'v1.2.3-dev.4']) {
+  for (const tag of ['v1.2.3']) {
     const cli = discoveryPolicies(releaseConfig, tag).filter(
       (policy) => policy.appId === 'dev.adea.cli'
     )
     expect(cli.map((policy) => policy.name).toSorted()).toEqual(
-      (tag.includes('-dev.') ? ['dev'] : ['daily', 'stable'])
+      ['daily', 'stable']
         .flatMap((channel) =>
           ['linux-x64', 'macos-arm64', 'windows-x64'].map((p) => `cli-${channel}-${p}.json`)
         )

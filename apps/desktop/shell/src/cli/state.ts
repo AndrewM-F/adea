@@ -81,11 +81,7 @@ export function readCliConfig(dataDir: string): CliConfig {
     config.secretStore = value.secretStore
   if (typeof value?.workspaceId === 'string' && UUID.test(value.workspaceId))
     config.workspaceId = value.workspaceId
-  if (
-    value?.updateChannel === 'stable' ||
-    value?.updateChannel === 'daily' ||
-    value?.updateChannel === 'dev'
-  )
+  if (value?.updateChannel === 'stable' || value?.updateChannel === 'daily')
     config.updateChannel = value.updateChannel
   if (typeof value?.syncFolder === 'string' && isCliSyncFolder(value.syncFolder))
     config.syncFolder = value.syncFolder

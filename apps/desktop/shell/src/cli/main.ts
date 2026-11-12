@@ -106,7 +106,7 @@ Usage:
   adea service install [--port <n>] [--name <label>]
                               keep adea serve running in the background
   adea service uninstall      stop and remove the background service
-  adea update [--check] [--channel stable|daily|dev]
+  adea update [--check] [--channel stable|daily]
                               install the newest signed release of this CLI
   adea --version
 

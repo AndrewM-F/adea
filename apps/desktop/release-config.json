@@ -71,18 +71,12 @@
     "stable-macos-arm64.json",
     "stable-windows-x64.json",
     "stable-linux-x64.json",
-    "dev-macos-arm64.json",
-    "dev-windows-x64.json",
-    "dev-linux-x64.json",
     "cli-daily-macos-arm64.json",
     "cli-daily-windows-x64.json",
     "cli-daily-linux-x64.json",
     "cli-stable-macos-arm64.json",
     "cli-stable-windows-x64.json",
-    "cli-stable-linux-x64.json",
-    "cli-dev-macos-arm64.json",
-    "cli-dev-windows-x64.json",
-    "cli-dev-linux-x64.json"
+    "cli-stable-linux-x64.json"
   ],
   "dailyDiscoveryAssets": [
     "daily-macos-arm64.json",
@@ -100,36 +94,10 @@
     "cli-stable-windows-x64.json",
     "cli-stable-linux-x64.json"
   ],
-  "devDiscoveryAssets": [
-    "dev-macos-arm64.json",
-    "dev-windows-x64.json",
-    "dev-linux-x64.json",
-    "cli-dev-macos-arm64.json",
-    "cli-dev-windows-x64.json",
-    "cli-dev-linux-x64.json"
-  ],
   "releaseSigningKeys": {
     "adea-desktop-2026b": "9L8aIq9s9/VBAVD9ZJ1or+EGur68NbCcAV/JS0ZoDyU="
   },
   "descriptors": {
-    "dev-macos-arm64.json": {
-      "channel": "dev",
-      "platform": "darwin",
-      "arch": "arm64",
-      "allowedPayloads": ["Adea-{tag}-macos-arm64.app.tar.zst"]
-    },
-    "dev-windows-x64.json": {
-      "channel": "dev",
-      "platform": "win32",
-      "arch": "x64",
-      "allowedPayloads": ["Adea-{tag}-windows-x64.tar.zst"]
-    },
-    "dev-linux-x64.json": {
-      "channel": "dev",
-      "platform": "linux",
-      "arch": "x64",
-      "allowedPayloads": ["Adea-{tag}-linux-x64.tar.zst"]
-    },
     "daily-macos-arm64.json": {
       "channel": "daily",
       "platform": "darwin",
@@ -198,24 +166,6 @@
     },
     "cli-stable-linux-x64.json": {
       "channel": "stable",
-      "platform": "linux",
-      "arch": "x64",
-      "allowedPayloads": ["adea-cli-{tag}-linux-x64.tar.gz"]
-    },
-    "cli-dev-macos-arm64.json": {
-      "channel": "dev",
-      "platform": "darwin",
-      "arch": "arm64",
-      "allowedPayloads": ["adea-cli-{tag}-macos-arm64.tar.gz"]
-    },
-    "cli-dev-windows-x64.json": {
-      "channel": "dev",
-      "platform": "win32",
-      "arch": "x64",
-      "allowedPayloads": ["adea-cli-{tag}-windows-x64.tar.gz"]
-    },
-    "cli-dev-linux-x64.json": {
-      "channel": "dev",
       "platform": "linux",
       "arch": "x64",
       "allowedPayloads": ["adea-cli-{tag}-linux-x64.tar.gz"]

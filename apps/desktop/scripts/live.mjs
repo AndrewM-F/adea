@@ -21,7 +21,12 @@ import {
   desktopBuildTarget,
   serializeDesktopTarget,
 } from './cloud-config.mjs'
-import { createShellRestarter } from './live-restart.mjs'
+import {
+  DEVELOPER_APP_NAME_VARIABLE,
+  DEVELOPER_APP_VARIABLE,
+  createShellRestarter,
+  developerAppIdentity,
+} from '@adea-ai/app-framework/developer-app'
 import { stageShellBuildInputs } from './stage-shell.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -109,7 +114,12 @@ vite.on('exit', (code) => {
 
 const shellEnv = {
   ...process.env,
-  ADEA_DESKTOP_LIVE: '1',
+  // The framework's developer app: its build hook names the bundle "Adea (Dev).app".
+  [DEVELOPER_APP_VARIABLE]: '1',
+  [DEVELOPER_APP_NAME_VARIABLE]: developerAppIdentity({
+    name: 'Adea',
+    identifier: 'dev.adea.desktop',
+  }).name,
   ADEA_CLIENT_ROOT: liveRoot,
   ADEA_CLIENT_DEV_URL: `http://127.0.0.1:${vitePort}`,
   ADEA_SHELL_PORT: String(shellPort),
@@ -135,14 +145,17 @@ watch(
   createShellRestarter({
     currentShell: () => shell,
     log: console.log,
-    restart: (running) => {
-      restarting = true
-      running.once('exit', () => {
-        restarting = false
-        startShell()
-      })
-      stop(running)
-    },
+    // One restart at a time: resolves once the replacement shell has started.
+    restart: (running) =>
+      new Promise((started) => {
+        restarting = true
+        running.once('exit', () => {
+          restarting = false
+          startShell()
+          started()
+        })
+        stop(running)
+      }),
   })
 )
 
