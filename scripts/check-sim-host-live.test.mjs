@@ -61,3 +61,16 @@ test('rejects public asset access and missing cache controls', async () => {
     )
   )
 })
+
+const noRequest = async () => assert.fail('no request is made for a bad origin')
+
+test('rejects a non-HTTPS or non-canonical origin before any request', async () => {
+  await assert.rejects(
+    verifySimHostLive('http://agent-sim.example.test', parent, noRequest),
+    /SIM_ORIGIN/
+  )
+  await assert.rejects(
+    verifySimHostLive(origin, `${parent}/path`, noRequest),
+    /EXPECTED_PARENT_ORIGIN/
+  )
+})
