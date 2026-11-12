@@ -211,7 +211,8 @@ function migrationDigest(bytes: Uint8Array): string {
 
 const EMPTY_SOURCE_DIGEST = migrationDigest(new Uint8Array())
 
-function writeOwnerOnlyAtomic(file: string, value: string): void {
+/** Replaces `file` atomically with owner-only modes (0600 file, 0700 directory). */
+export function writeOwnerOnlyAtomic(file: string, value: string): void {
   const directory = dirname(file)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   chmodSync(directory, 0o700)
