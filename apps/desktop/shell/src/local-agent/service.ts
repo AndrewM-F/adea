@@ -336,6 +336,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     isWorkspaceLead: true,
     id: leadAgentId(),
     name: 'Octy',
+    roleSummary: 'Your default lead. Coordinates work across your agents.',
     lifecycleState: 'active',
     presentationMetadata: {},
     profile: {

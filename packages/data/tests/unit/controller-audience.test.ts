@@ -224,23 +224,6 @@ if (isServer) {
     }
   })
 
-  test('late group result cannot select after audience invalidation', async () => {
-    const mounted = mount([])
-    try {
-      await tick()
-      await tick()
-      const pending = mounted.controller.createGroup('Group')
-      await tick()
-      workspaceStore.getState().invalidateConversationAudience(workspaceId)
-      mounted.complete(channel('late-group'))
-      await pending
-      await tick()
-      expect(workspaceStore.getState().selectedChannelId).toBeNull()
-    } finally {
-      mounted.close()
-    }
-  })
-
   test('same audience direct result selects and keeps its open thread on refresh', async () => {
     const mounted = mount([])
     try {

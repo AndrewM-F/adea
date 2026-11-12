@@ -1,0 +1,68 @@
+import { createSignal } from 'solid-js'
+import type { LeadRequestedChoices } from './lead-model-request'
+import type { ComposerSubmission } from './message-composer'
+
+/** The first message of a conversation started from New conversation. */
+export type PendingOpening = Readonly<{
+  channelId: string
+  requestedChoices?: LeadRequestedChoices
+  submission: ComposerSubmission
+}>
+
+/**
+ * Opening messages kept by the workspace, outside any conversation view, until the server
+ * acknowledges them. A conversation view can unmount mid-send (opening Agents or New conversation),
+ * so the whole submission (text, attachments and idempotency key) lives here, keyed by
+ * conversation: a retry after a lost answer reuses the same key wherever it is sent from.
+ *
+ * - `toSend(channelId)` offers an opening once, to the view that sends it.
+ * - `taken` records that the send started; it is no longer offered.
+ * - `retained(channelId)` is the sent but unacknowledged submission, for the composer's retry.
+ * - `settle` forgets it once acknowledged; `clear` drops all (a workspace switch).
+ */
+export function createPendingOpenings() {
+  const [openings, setOpenings] = createSignal<
+    ReadonlyMap<string, Readonly<{ opening: PendingOpening; sent: boolean }>>
+  >(new Map())
+  const update = (
+    change: (next: Map<string, Readonly<{ opening: PendingOpening; sent: boolean }>>) => void
+  ) =>
+    setOpenings((current) => {
+      const next = new Map(current)
+      change(next)
+      return next
+    })
+  return {
+    start(opening: PendingOpening) {
+      update((next) => next.set(opening.channelId, { opening, sent: false }))
+    },
+    toSend(channelId: string | undefined): PendingOpening | undefined {
+      const entry = channelId ? openings().get(channelId) : undefined
+      return entry && !entry.sent ? entry.opening : undefined
+    },
+    taken(channelId: string) {
+      update((next) => {
+        const entry = next.get(channelId)
+        if (entry) next.set(channelId, { ...entry, sent: true })
+      })
+    },
+    retained(channelId: string | undefined): ComposerSubmission | undefined {
+      const entry = channelId ? openings().get(channelId) : undefined
+      return entry?.sent ? entry.opening.submission : undefined
+    },
+    settle(channelId: string) {
+      update((next) => next.delete(channelId))
+    },
+    clear() {
+      setOpenings(new Map())
+    },
+  }
+}
+
+/**
+ * The retry draft for a conversation whose opening send failed: its text, unless the person has
+ * already written something there since, which is kept.
+ */
+export function openingRetryDraft(currentDraft: string, opening: ComposerSubmission) {
+  return currentDraft.trim() ? undefined : opening.bodyText
+}

@@ -1,5 +1,5 @@
-import type { AgentHqApiClient, ApiGroupSelection } from '@adea-ai/api-client'
-import { settledData, useWorkspaceListQuery, useWorkspaceMembersQuery } from '@adea-ai/data'
+import type { ApiGroupSelection } from '@adea-ai/api-client'
+import { cn } from '@adea-ai/app-ui/lib/utils'
 import type {
   AgentSummary,
   ChannelSummary,
@@ -8,18 +8,27 @@ import type {
   WorkspaceMemberSummary,
   WorkspaceSummary,
 } from '@adea-ai/types'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Avatar, AvatarFallback, initialsFrom } from '@adea-ai/ui/components/ui/avatar'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
-import { Input } from '@adea-ai/ui/components/ui/input'
-import { Label } from '@adea-ai/ui/components/ui/label'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
+import { InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
-import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
+import { Text } from '@adea-ai/ui/components/ui/typography'
+import { Bot, EllipsisVertical, Info, Lock, Search, X } from 'lucide-solid'
 import {
   createEffect,
   createMemo,
   createSignal,
-  createUniqueId,
   For,
   on,
   onCleanup,
@@ -29,53 +38,35 @@ import {
 } from 'solid-js'
 
 import {
+  agentCode,
   applyDraft,
   audienceChoices,
   canManageGroup,
+  concurrentChangeNotice,
   conflictAfterUnclearSave,
   describeAgents,
   describeHumans,
   draftIsEmpty,
   emptyDraft,
-  groupSelection,
+  foreignAgentSummaries,
+  GROUP_SHARE_WINDOW_MS,
   groupAudienceCopy,
-  groupFingerprint,
-  agentKey,
-  humanKey,
-  nextAttempt,
+  groupGrantCopy,
   participantKey,
   participantLabel,
   rebaseDraft,
-  reconcileSelection,
   rosterChange,
-  rosterKeys,
   runGroupSave,
-  foreignAgentSummaries,
-  GROUP_SHARE_WINDOW_MS,
-  groupGrantCopy,
   standingByKey,
   standingDetail,
-  type AudienceAgent,
-  type GroupStandingView,
-  selectedChoices,
   toggleSelection,
+  type AudienceAgent,
   type AudienceChoices,
   type AudienceSelection,
-  type GroupAttempt,
   type GroupFailure,
+  type GroupStandingView,
   type RosterDraft,
 } from './group-audience-model'
-import { createClientRequestId } from './request-id'
-
-export type { AudienceChoices } from './group-audience-model'
-
-/** What the server needs to create a group: the person's choices by identity. The server issues every grant. */
-export type GroupCreateRequest = Readonly<{
-  channelId: string
-  idempotencyKey: string
-  selection: ApiGroupSelection
-  title: string
-}>
 
 /** What the server needs to replace a group's roster: who should be in it, and the version seen. */
 export type GroupRosterSaveRequest = Readonly<{
@@ -84,7 +75,7 @@ export type GroupRosterSaveRequest = Readonly<{
 }>
 
 /**
- * Everything the create and manage surfaces know about the tenant: the lists the server returned for this
+ * Everything the manage surface knows about the tenant: the lists the server returned for this
  * workspace. There is no grant source here: the server issues grants from the selection it is sent.
  */
 export type GroupAudienceContext = Readonly<{
@@ -118,166 +109,236 @@ export type GroupGrantActions = Readonly<{
   share: (participant: ConversationParticipantRef, expiresInMs: number) => Promise<unknown>
 }>
 
-/**
- * Whose group this is and where: the signed-in account, the workspace, and the workspace's audience epoch.
- * It is passed by every host independently of the audience lists, so a draft can never outlive the
- * account or workspace it was written for.
- */
-export type GroupScope = Readonly<{
-  accountId: string | undefined
-  epoch?: number
-  workspaceId: string | undefined
-}>
-
-const scopeKey = (scope: GroupScope) =>
-  `${scope.workspaceId ?? ''}|${scope.accountId ?? ''}|${scope.epoch ?? 0}`
-
-type RosterRowView = Readonly<{
-  detail?: string
+type MemberRowView = Readonly<{
+  /** The short id an Agent row shows beside its kind. */
+  code?: string
   key: string
   kind: 'agent' | 'user'
   label: string
-  note?: string
   problem?: string
-  tone?: 'adding' | 'removing'
+  /** Role and access in a few words, e.g. "Member · access ends Dec 5". */
+  sub: string
+  tag?: 'adding' | 'new' | 'removing'
 }>
 
-/** Who is (or will be) in the group, one row each, with what the server said about any of them. */
-function RosterList(props: {
-  label: string
-  rows: readonly RosterRowView[]
-  children?: (row: RosterRowView) => JSX.Element
-}) {
-  return (
-    <ul class="flex flex-col gap-2" aria-label={props.label} data-group-roster="">
-      <For each={props.rows}>
-        {(row) => (
-          <li
-            class="flex flex-wrap items-center gap-x-3 gap-y-1"
-            data-roster-key={row.key}
-            data-roster-state={row.tone ?? 'current'}
-          >
-            <span class="flex min-w-0 flex-1 flex-col">
-              <Text variant="label">{row.label}</Text>
-              <Show when={row.detail}>
-                <Text variant="micro" tone="muted">
-                  {row.detail}
-                </Text>
-              </Show>
-              <Show when={row.note}>
-                <Text variant="caption" tone="muted">
-                  {row.note}
-                </Text>
-              </Show>
-              <Show when={row.problem}>
-                <Text variant="caption" role="alert" data-roster-problem="">
-                  {row.problem}
-                </Text>
-              </Show>
-            </span>
-            {props.children?.(row)}
-          </li>
-        )}
-      </For>
-    </ul>
-  )
-}
+const tagText = { adding: 'Adding', new: 'New', removing: 'Removing' } as const
 
-function Notices(props: { removal?: boolean }) {
+/** A round initial for a person, a rounded square with a bot for an Agent. Decorative: the row names them. */
+function MemberAvatar(props: { kind: 'agent' | 'user'; label: string; size?: 'xs' | 'md' }) {
   return (
-    <div class="flex flex-col gap-1.5" data-group-notices="">
-      <Text variant="caption" tone="muted">
-        {groupAudienceCopy.joinPointHistory}
-      </Text>
-      <Text variant="caption" tone="muted">
-        {groupAudienceCopy.earlierAccess}
-      </Text>
-      <Show when={props.removal !== false}>
-        <Text variant="caption" tone="muted">
-          {groupAudienceCopy.removal}
-        </Text>
+    <Avatar size={props.size ?? 'md'} aria-hidden="true">
+      <Show
+        when={props.kind === 'agent'}
+        fallback={<AvatarFallback content={initialsFrom(props.label.split(' · ')[0] ?? '')} />}
+      >
+        <span class="bg-primary-subtle text-primary flex size-full items-center justify-center">
+          <Bot aria-hidden="true" class="size-3/5" />
+        </span>
       </Show>
-    </div>
+    </Avatar>
   )
 }
 
-/** Checkboxes for the people and Agents that can be added. Identity decides the row, never the name. */
-function AudiencePicker(props: {
+/** The sub-line under a name: role or kind, then access; an Agent's short id rides at the end. */
+function SubLine(props: { code?: string; text: string }) {
+  return (
+    <span class="text-muted-foreground truncate text-xs">
+      {props.text}
+      <Show when={props.code}>
+        {(code) => (
+          <>
+            {' '}
+            <code class="bg-muted rounded px-1 font-mono text-2xs">{code()}</code>
+          </>
+        )}
+      </Show>
+    </span>
+  )
+}
+
+/**
+ * The people and Agents that can be added: a search field holding the current picks as removable
+ * tokens, and the matches grouped under People and Agents. Identity decides the row, never the name.
+ */
+function MemberPicker(props: {
+  /** Everyone the tenant offers. Labels are told apart across all of them, members included. */
   choices: AudienceChoices
+  /** Keys already in the group: labelled with the rest, but not offered. */
+  present: ReadonlySet<string>
   disabled: boolean
   onToggle: (key: string) => void
   problems: Readonly<Record<string, string>>
   selected: AudienceSelection
 }) {
-  const humans = createMemo(() => describeHumans(props.choices.humans))
-  const agents = createMemo(() => describeAgents(props.choices.agents))
+  const [query, setQuery] = createSignal('')
+  const humans = createMemo(() =>
+    describeHumans(props.choices.humans).filter(({ choice }) => !props.present.has(choice.key))
+  )
+  const agents = createMemo(() =>
+    describeAgents(props.choices.agents).filter(({ choice }) => !props.present.has(choice.key))
+  )
   const chosen = createMemo(() => new Set(props.selected))
+  const matches = (label: string, detail: string) => {
+    const text = query().trim().toLocaleLowerCase()
+    return !text || `${label} ${detail}`.toLocaleLowerCase().includes(text)
+  }
+  const shownHumans = createMemo(() =>
+    humans().filter(({ detail, label }) => matches(label, detail))
+  )
+  const shownAgents = createMemo(() =>
+    agents().filter(({ choice, detail, label }) =>
+      matches(label, `${detail} ${agentCode(choice.agentId)}`)
+    )
+  )
+  const tokens = createMemo(() =>
+    [
+      ...humans().map((item) => ({ ...item, kind: 'user' as const })),
+      ...agents().map((item) => ({ ...item, kind: 'agent' as const })),
+    ].filter(({ choice }) => chosen().has(choice.key))
+  )
   const hasSameNames = createMemo(() => {
-    const labels = agents().map(({ choice }) => `${choice.name}`)
-    return new Set(labels).size !== labels.length
+    const names = agents().map(({ choice }) => choice.name)
+    return new Set(names).size !== names.length
   })
-  const row = (item: { choice: { key: string }; detail: string; label: string }) => (
-    <li class="flex flex-col gap-0.5" data-choice-key={item.choice.key}>
-      <Checkbox
-        checked={chosen().has(item.choice.key)}
-        disabled={props.disabled}
-        onChange={() => props.onToggle(item.choice.key)}
-        label={item.label}
-        description={item.detail}
-        aria-invalid={props.problems[item.choice.key] ? true : undefined}
-      />
-      <Show when={props.problems[item.choice.key]}>
-        {(problem) => (
-          <div class="ps-7">
+  const row = (item: {
+    choice: { key: string }
+    code?: string
+    detail: string
+    kind: 'agent' | 'user'
+    label: string
+  }) => (
+    <li
+      class={cn('flex items-center gap-2.5 rounded-md px-2 py-1.5', {
+        'bg-primary-subtle': chosen().has(item.choice.key),
+      })}
+      data-choice-key={item.choice.key}
+      data-choice-selected={chosen().has(item.choice.key) ? '' : undefined}
+    >
+      <MemberAvatar kind={item.kind} label={item.label} />
+      <div class="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
+        <Checkbox
+          class="items-center"
+          checked={chosen().has(item.choice.key)}
+          disabled={props.disabled}
+          onChange={() => props.onToggle(item.choice.key)}
+          label={item.label}
+          description={
+            <>
+              {item.detail}
+              <Show when={item.code}>
+                {(code) => (
+                  <>
+                    {' '}
+                    <code class="bg-muted rounded px-1 font-mono text-2xs">{code()}</code>
+                  </>
+                )}
+              </Show>
+            </>
+          }
+          aria-invalid={props.problems[item.choice.key] ? true : undefined}
+        />
+        <Show when={props.problems[item.choice.key]}>
+          {(problem) => (
             <Text variant="caption" role="alert">
               {problem()}
             </Text>
-          </div>
-        )}
-      </Show>
+          )}
+        </Show>
+      </div>
     </li>
   )
   return (
-    <div class="flex flex-col gap-4">
-      <fieldset class="flex flex-col gap-2" data-audience-people="">
-        <legend>
-          <Text variant="label">People</Text>
-        </legend>
-        <Show
-          when={humans().length}
-          fallback={
-            <Text variant="caption" tone="muted" role="status">
-              There is nobody else in this workspace to add.
+    <div
+      class="border-input bg-card focus-within:border-ring min-w-0 overflow-hidden rounded-lg border"
+      data-member-picker=""
+    >
+      <div class="border-border flex flex-wrap items-center gap-1.5 border-b px-2.5 py-2">
+        <Search aria-hidden="true" class="text-muted-foreground size-4 shrink-0" />
+        <For each={tokens()}>
+          {(token) => (
+            <span
+              class="bg-primary-subtle inline-flex h-7 max-w-full items-center gap-1.5 rounded-full ps-1 text-xs font-medium"
+              data-member-token={token.choice.key}
+            >
+              <MemberAvatar kind={token.kind} label={token.label} size="xs" />
+              <span class="truncate">{token.label}</span>
+              <ActionButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                tooltip={`Remove ${token.label} from your selection`}
+                aria-label={`Remove ${token.label} from your selection`}
+                disabled={props.disabled}
+                onClick={() => props.onToggle(token.choice.key)}
+              >
+                <X aria-hidden="true" />
+              </ActionButton>
+            </span>
+          )}
+        </For>
+        <InputGroupInput
+          class="h-7 min-w-36"
+          type="search"
+          aria-label="Add people or agents"
+          placeholder="Add people or agents…"
+          disabled={props.disabled}
+          value={query()}
+          onInput={(event) => setQuery(event.currentTarget.value)}
+        />
+      </div>
+      <div class="flex max-h-64 flex-col overflow-y-auto p-1">
+        <section class="flex flex-col" aria-label="People" data-audience-people="">
+          <span class="px-2 pt-2 pb-1">
+            <Text variant="overline" tone="muted">
+              People
             </Text>
-          }
-        >
-          <ul class="flex max-h-48 flex-col gap-2 overflow-y-auto">
-            <For each={humans()}>{row}</For>
-          </ul>
-        </Show>
-      </fieldset>
-      <fieldset class="flex flex-col gap-2" data-audience-agents="">
-        <legend>
-          <Text variant="label">Agents</Text>
-        </legend>
-        <Show
-          when={agents().length}
-          fallback={
-            <Text variant="caption" tone="muted" role="status">
-              There are no active Agents to enlist.
-            </Text>
-          }
-        >
-          <ul class="flex max-h-48 flex-col gap-2 overflow-y-auto">
-            <For each={agents()}>{row}</For>
-          </ul>
-          <Show when={hasSameNames()}>
-            <Text variant="caption" tone="muted">
-              {groupAudienceCopy.sameNameAgents}
-            </Text>
+          </span>
+          <Show
+            when={shownHumans().length}
+            fallback={
+              <span class="px-2 pb-1">
+                <Text variant="caption" tone="muted" role="status">
+                  {humans().length ? 'Nobody matches.' : 'Nobody else in this workspace to add.'}
+                </Text>
+              </span>
+            }
+          >
+            <ul class="flex flex-col">
+              <For each={shownHumans()}>{(item) => row({ ...item, kind: 'user' })}</For>
+            </ul>
           </Show>
-        </Show>
-      </fieldset>
+        </section>
+        <section class="flex flex-col" aria-label="Agents" data-audience-agents="">
+          <span class="px-2 pt-2 pb-1">
+            <Text variant="overline" tone="muted">
+              Agents
+            </Text>
+          </span>
+          <Show
+            when={shownAgents().length}
+            fallback={
+              <span class="px-2 pb-1">
+                <Text variant="caption" tone="muted" role="status">
+                  {agents().length ? 'No Agent matches.' : 'No active Agents to add.'}
+                </Text>
+              </span>
+            }
+          >
+            <ul class="flex flex-col">
+              <For each={shownAgents()}>
+                {(item) => row({ ...item, code: agentCode(item.choice.agentId), kind: 'agent' })}
+              </For>
+            </ul>
+          </Show>
+          <Show when={hasSameNames()}>
+            <span class="px-2 pb-1">
+              <Text variant="caption" tone="muted">
+                {groupAudienceCopy.sameNameAgents}
+              </Text>
+            </span>
+          </Show>
+        </section>
+      </div>
     </div>
   )
 }
@@ -290,368 +351,20 @@ function FailureAlert(props: { failure: GroupFailure }) {
   )
 }
 
-/**
- * The new-group dialog. It lets the person pick the audience and enlist Agents; the server issues and checks
- * every grant. Without audience lists (a legacy host) the group starts with only its creator. The group is
- * shown as created only when the server's answer arrives, and every failure keeps the title and selections
- * for another try.
- */
-export function CreateGroupDialog(props: {
-  audience?: GroupAudienceContext
-  busy: boolean
-  onClose: () => void
-  /** Legacy callers resolve with nothing and the dialog closes; a returned channel is shown as confirmed. */
-  onCreate: (title: string, request?: GroupCreateRequest) => Promise<ChannelSummary | void>
-  onOpen?: (channelId: string) => void
-  open: boolean
-  scope: GroupScope
-  /**
-   * The workspace's existing lead Agent. A conversation started from the
-   * sidebar begins with it already chosen; the person can still remove it or
-   * add anyone else they may reach. Nothing here creates a lead or grants access.
-   */
-  leadAgentId?: string
-}) {
-  const [title, setTitle] = createSignal('')
-  const leadSelection = (): AudienceSelection =>
-    props.leadAgentId && choices().agents.some(({ key }) => key === agentKey(props.leadAgentId!))
-      ? [agentKey(props.leadAgentId)]
-      : []
-  const [selected, setSelected] = createSignal<AudienceSelection>([])
-  const [failure, setFailure] = createSignal<GroupFailure | null>(null)
-  const [pending, setPending] = createSignal(false)
-  const [created, setCreated] = createSignal<ChannelSummary | null>(null)
-  const [notice, setNotice] = createSignal<string | null>(null)
-  let attempt: GroupAttempt | null = null
-  let inFlight = false
-  // Bumped whenever the account or workspace changes, so an answer to a send that began before the change is
-  // dropped even if the person has since come back to where it started.
-  let generation = 0
-  const titleId = createUniqueId()
-  // A memo, so the effects below run when the account or workspace changes, not whenever the tenant's lists reload.
-  const context = createMemo(
-    () =>
-      `${scopeKey(props.scope)}|${props.audience?.workspaceId ?? ''}|${props.audience?.currentUserId ?? ''}`
-  )
-  const token = () => `${context()}#${generation}`
-  // Closing or unmounting the dialog ends any send still waiting: its answer belongs to nobody on screen.
-  const invalidate = () => {
-    generation += 1
-    inFlight = false
-  }
-  onCleanup(invalidate)
-  createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (open) return
-        invalidate()
-        setPending(false)
-      },
-      { defer: true }
-    )
-  )
-  const choices = createMemo(() =>
-    props.audience
-      ? audienceChoices({
-          agents: props.audience.agents,
-          excludeUserId: props.audience.currentUserId,
-          members: props.audience.members ?? [],
-          workspaces: props.audience.workspaces,
-        })
-      : { agents: [], humans: [] }
-  )
-  const canPick = () => Boolean(props.audience)
-  const empty = createMemo(() => title().trim().length === 0)
-  // The lead may arrive after the lists load; seed it once, and only while the
-  // person has not chosen anything of their own.
-  let seeded = false
-  createEffect(() => {
-    if (seeded || untrack(selected).length > 0) return
-    const lead = leadSelection()
-    if (lead.length === 0) return
-    seeded = true
-    setSelected(lead)
-  })
-
-  // A different account or workspace is a different group: nothing typed or selected carries over.
-  createEffect(
-    on(
-      context,
-      () => {
-        generation += 1
-        inFlight = false
-        setPending(false)
-        setTitle('')
-        seeded = false
-        setSelected([])
-        setFailure(null)
-        setCreated(null)
-        setNotice(null)
-        attempt = null
-      },
-      { defer: true }
-    )
-  )
-  // A list that changed under the selection (a member left, an Agent was archived) is reconciled by
-  // identity and the person is told, rather than a selection silently naming someone else.
-  let previousChoices = untrack(choices)
-  createEffect(
-    on(
-      choices,
-      (next) => {
-        const result = reconcileSelection(untrack(selected), previousChoices, next)
-        previousChoices = next
-        if (result.dropped.length === 0) return
-        setSelected(result.kept)
-        setNotice(
-          `No longer available, so removed from your selection: ${result.dropped.join(', ')}.`
-        )
-      },
-      { defer: true }
-    )
-  )
-
-  const edit =
-    <T,>(set: (value: T) => void) =>
-    (value: T) => {
-      setFailure(null)
-      set(value)
-    }
-
-  const submit = async () => {
-    if (inFlight || empty()) return
-    inFlight = true
-    const started = generation
-    setPending(true)
-    setFailure(null)
-    const text = title().trim()
-    const chosen = selectedChoices(selected(), choices())
-    const current = nextAttempt(attempt, groupFingerprint(text, selected()), createClientRequestId)
-    attempt = current
-    const outcome = await runGroupSave({
-      context: token,
-      operation: 'create',
-      send: () =>
-        props.onCreate(text, {
-          channelId: current.channelId,
-          idempotencyKey: current.idempotencyKey,
-          selection: groupSelection(chosen),
-          title: text,
-        }),
-    })
-    if (started !== generation) return
-    inFlight = false
-    setPending(false)
-    if (outcome.status === 'ignored') return
-    if (outcome.status === 'failed') {
-      if (outcome.failure.kind === 'conflict') attempt = null
-      setFailure(outcome.failure)
-      return
-    }
-    if (outcome.value) setCreated(outcome.value)
-    else props.onClose()
-  }
-
-  const creatorRow = (): RosterRowView => ({
-    detail: 'Creator',
-    key: humanKey(props.audience?.currentUserId ?? 'you'),
-    kind: 'user',
-    label: 'You',
-  })
-  const addedRows = createMemo<readonly RosterRowView[]>(() => {
-    const chosen = selectedChoices(selected(), choices())
-    return [
-      ...describeHumans(chosen.humans).map(({ choice, detail, label }) => ({
-        detail,
-        key: choice.key,
-        kind: 'user' as const,
-        label,
-        problem: failure()?.perParticipant[choice.key],
-        tone: 'adding' as const,
-      })),
-      ...describeAgents(chosen.agents).map(({ choice, detail, label }) => ({
-        detail,
-        key: choice.key,
-        kind: 'agent' as const,
-        label,
-        problem: failure()?.perParticipant[choice.key],
-        tone: 'adding' as const,
-      })),
-    ]
-  })
-  const confirmedRows = createMemo<readonly RosterRowView[]>(() => {
-    const channel = created()
-    if (!channel) return []
-    return channel.participants.map((participant) => ({
-      key: participantKey(participant),
-      kind: participant.kind,
-      label: participantLabel(participant, choices(), props.audience?.currentUserId),
-    }))
-  })
-  const mismatch = createMemo(() => {
-    const channel = created()
-    if (!channel) return false
-    const expected = [
-      participantKey({ kind: 'user', userId: props.audience?.currentUserId ?? '' }),
-      ...selected(),
-    ].toSorted()
-    return (
-      canPick() && JSON.stringify(rosterKeys(channel.participants)) !== JSON.stringify(expected)
-    )
-  })
-
+/** One footer line: a short note on the left, the dialog's actions on the right. */
+function Footer(props: { children: JSX.Element; note: JSX.Element }) {
   return (
-    <ModalDialog
-      modal={false}
-      class="max-h-full overflow-y-auto"
-      open={props.open}
-      onClose={props.onClose}
-      title="New conversation"
-      description={
-        props.leadAgentId
-          ? "A durable conversation that starts with this workspace's lead Agent. Add anyone else you can reach."
-          : 'A durable conversation for users and multiple Agents, without requiring a Project.'
-      }
-    >
-      <Show
-        when={!created()}
-        fallback={
-          <div class="grid gap-4" data-group-created="">
-            <Heading
-              as="h3"
-              size="subsection"
-              tabindex="-1"
-              ref={(element: HTMLElement) => queueMicrotask(() => element.focus())}
-            >
-              Group created
-            </Heading>
-            <Show when={mismatch()}>
-              <Alert role="alert">
-                <AlertDescription>
-                  The server created the group with a different roster than you chose. This is who
-                  is in it.
-                </AlertDescription>
-              </Alert>
-            </Show>
-            <RosterList label="Who is in the group" rows={confirmedRows()} />
-            <Notices removal={false} />
-            <div class="flex flex-wrap justify-end gap-2">
-              <Button variant="outline" onClick={() => props.onClose()}>
-                Close
-              </Button>
-              <Show when={props.onOpen}>
-                <Button onClick={() => props.onOpen?.(created()!.id)}>Open conversation</Button>
-              </Show>
-            </div>
-          </div>
-        }
-      >
-        <form
-          class="grid gap-4"
-          aria-busy={pending() || props.busy}
-          onSubmit={(event) => {
-            event.preventDefault()
-            void submit()
-          }}
-        >
-          <div class="flex flex-col gap-2">
-            <Label for={titleId}>Conversation name</Label>
-            <Input
-              id={titleId}
-              name="title"
-              required
-              maxLength={120}
-              autofocus
-              disabled={pending()}
-              value={title()}
-              onInput={(event) => edit(setTitle)(event.currentTarget.value)}
-            />
-          </div>
-          <section
-            class="flex flex-col gap-3"
-            aria-label="Who is in this group"
-            data-group-audience=""
-          >
-            <Heading as="h3" size="subsection">
-              Who is in this group
-            </Heading>
-            <RosterList label="Group audience" rows={[creatorRow(), ...addedRows()]} />
-            <Text variant="caption" tone="muted">
-              {groupAudienceCopy.creatorFounded}
-            </Text>
-            <Show when={canPick()}>
-              <AudiencePicker
-                choices={choices()}
-                disabled={pending()}
-                onToggle={(key) => edit(setSelected)(toggleSelection(selected(), key))}
-                problems={failure()?.perParticipant ?? {}}
-                selected={selected()}
-              />
-            </Show>
-            <Notices removal={false} />
-          </section>
-          <Show when={notice()}>
-            {(text) => (
-              <Alert role="status" data-group-notice="">
-                <AlertDescription>{text()}</AlertDescription>
-              </Alert>
-            )}
-          </Show>
-          <Show when={failure()}>{(value) => <FailureAlert failure={value()} />}</Show>
-          <Button type="submit" disabled={pending() || props.busy || empty()}>
-            {pending() || props.busy
-              ? 'Creating…'
-              : failure()?.retrySame
-                ? 'Try again'
-                : 'Create conversation'}
-          </Button>
-        </form>
-      </Show>
-    </ModalDialog>
+    <div class="border-border flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+      <div class="min-w-0 flex-1">{props.note}</div>
+      <div class="flex shrink-0 gap-2">{props.children}</div>
+    </div>
   )
 }
 
 /**
- * The new-group dialog with the tenant's real lists. It reads the workspace's members and workspaces only
- * while it is open, so a host passes the Agents it already has and never loads audience data for a dialog
- * nobody opened. Agents from other workspaces are offered only when the host's list holds them.
- */
-export function ConnectedCreateGroupDialog(
-  props: Omit<Parameters<typeof CreateGroupDialog>[0], 'audience'> & {
-    agents: readonly AgentSummary[]
-    client: AgentHqApiClient
-    currentUserId: string | undefined
-    workspaceId: string
-  }
-) {
-  const members = useWorkspaceMembersQuery(props.client, () => props.workspaceId)
-  const workspaces = useWorkspaceListQuery(props.client)
-  const audience = createMemo<GroupAudienceContext>(() => ({
-    agents: props.agents,
-    currentUserId: props.currentUserId,
-    members: settledData(members)?.members,
-    workspaceId: props.workspaceId,
-    workspaces: settledData(workspaces) ?? [],
-  }))
-  return (
-    <CreateGroupDialog
-      audience={audience()}
-      busy={props.busy}
-      onClose={props.onClose}
-      onCreate={props.onCreate}
-      onOpen={props.onOpen}
-      open={props.open}
-      scope={props.scope}
-      leadAgentId={props.leadAgentId}
-    />
-  )
-}
-
-/**
- * The manage dialog: the roster the server holds, the changes the person has drafted against it, and the
- * history and removal consequences in plain words. A change is saved against the version it was drafted on;
- * if the group moved under the draft the draft is kept and re-based, and the person reviews before saving.
+ * The manage dialog: the roster the server holds, the changes the person has drafted against it, and a
+ * menu per member for their access. A change is saved against the version it was drafted on; if the
+ * group moved under the draft the draft is kept and re-based, and the person reviews before saving.
  */
 export function GroupManageDialog(props: {
   audience: GroupAudienceContext
@@ -672,7 +385,8 @@ export function GroupManageDialog(props: {
   const [local, setLocal] = createSignal<string | null>(null)
   const [saved, setSaved] = createSignal(false)
   let inFlight = false
-  // See CreateGroupDialog: an answer to a send that began before a switch is dropped even after switching back.
+  // Bumped whenever the account, workspace or group changes, so an answer to a send that began before the
+  // change is dropped even if the person has since come back to where it started.
   let generation = 0
   const [standing, setStanding] = createSignal<ReadonlyMap<string, GroupStandingView> | null>(null)
   const [standingFailed, setStandingFailed] = createSignal(false)
@@ -695,7 +409,7 @@ export function GroupManageDialog(props: {
     () => `${props.audience.workspaceId}|${props.audience.currentUserId ?? ''}|${props.channel.id}`
   )
   const token = () => `${context()}#${generation}`
-  // See CreateGroupDialog: closing or unmounting ends any send still waiting.
+  // Closing or unmounting the dialog ends any send still waiting: its answer belongs to nobody on screen.
   const invalidate = () => {
     generation += 1
     grantGeneration += 1
@@ -814,7 +528,7 @@ export function GroupManageDialog(props: {
       if (started !== grantGeneration) return
       setGrantNote({
         error: true,
-        text: 'That change could not be made. The list below was refreshed; check it and try again.',
+        text: 'That change could not be made. The members were refreshed; check them and try again.',
       })
     } finally {
       if (started === grantGeneration) {
@@ -862,45 +576,52 @@ export function GroupManageDialog(props: {
     )
     return found?.label ?? 'Someone'
   }
+  const roleOf = (userId: string) => {
+    const role = choices().humans.find((human) => human.userId === userId)?.role
+    return role ? role.charAt(0).toUpperCase() + role.slice(1) : 'Member'
+  }
+  const workspaceOf = (agentId: string) =>
+    choices().agents.find((agent) => agent.agentId === agentId)?.workspaceLabel
 
-  const rows = createMemo<readonly RosterRowView[]>(() => {
+  const rows = createMemo<readonly MemberRowView[]>(() => {
     const removing = new Set(draft().remove)
-    const current = props.channel.participants.map((participant): RosterRowView => {
+    const joined = new Set(stale() ? changes().joined : [])
+    const current = props.channel.participants.map((participant): MemberRowView => {
       const key = participantKey(participant)
+      const access = standingDetail(standing()?.get(key))
+      const kind = participant.kind === 'user' ? roleOf(participant.userId) : 'Agent'
       return {
+        code: participant.kind === 'agent' ? agentCode(participant.agentId) : undefined,
         key,
         kind: participant.kind,
-        detail: standingDetail(standing()?.get(key)),
         label: participantLabel(participant, choices(), props.audience.currentUserId),
-        note: removing.has(key) ? 'Will be removed when you save.' : undefined,
         problem: failure()?.perParticipant[key],
-        tone: removing.has(key) ? 'removing' : undefined,
+        sub: [kind, access].filter(Boolean).join(' · '),
+        tag: removing.has(key) ? 'removing' : joined.has(key) ? 'new' : undefined,
       }
     })
     const present = new Set(current.map(({ key }) => key))
     const adding = draft()
       .add.filter((key) => !present.has(key))
-      .map((key): RosterRowView => {
-        const isHuman = key.startsWith('user:')
+      .map((key): MemberRowView => {
+        const human = choices().humans.find((choice) => choice.key === key)
+        const agent = choices().agents.find((choice) => choice.key === key)
         return {
+          code: agent ? agentCode(agent.agentId) : undefined,
           key,
-          kind: isHuman ? 'user' : 'agent',
+          kind: human ? 'user' : 'agent',
           label: labelOf(key),
-          note: 'Will be added when you save. Sees the conversation from the moment they join.',
           problem: failure()?.perParticipant[key],
-          tone: 'adding',
+          sub: human
+            ? roleOf(human.userId)
+            : ['Agent', agent ? workspaceOf(agent.agentId) : undefined].filter(Boolean).join(' · '),
+          tag: 'adding',
         }
       })
     return [...current, ...adding]
   })
 
-  const addable = createMemo<AudienceChoices>(() => {
-    const present = new Set(props.channel.participants.map(participantKey))
-    return {
-      agents: choices().agents.filter(({ key }) => !present.has(key)),
-      humans: choices().humans.filter(({ key }) => !present.has(key)),
-    }
-  })
+  const present = createMemo(() => new Set(props.channel.participants.map(participantKey)))
 
   const toggleRemove = (key: string) =>
     setDraft((value) => ({ ...value, remove: toggleSelection(value.remove, key) }))
@@ -977,15 +698,62 @@ export function GroupManageDialog(props: {
     setSaved(true)
   }
 
+  const adds = () =>
+    draft().add.filter((key) => !props.channel.participants.some((p) => participantKey(p) === key))
+      .length
   const summary = () => {
-    const adds = draft().add.filter(
-      (key) => !props.channel.participants.some((p) => participantKey(p) === key)
-    ).length
     const removes = draft().remove.length
-    if (adds === 0 && removes === 0) return 'No changes yet.'
-    return [adds ? `${adds} to add` : null, removes ? `${removes} to remove` : null]
+    if (adds() === 0 && removes === 0) return groupAudienceCopy.joinPointHistory
+    return [adds() ? `${adds()} to add` : null, removes ? `${removes} to remove` : null]
       .filter(Boolean)
       .join(', ')
+  }
+  const saveLabel = () => {
+    if (pending()) return 'Saving…'
+    if (failure()?.retrySame || failure()?.ambiguous) return 'Try again'
+    return draft().remove.length === 0 && adds() > 0 ? `Add ${adds()}` : 'Save'
+  }
+  const memberCount = () => props.channel.participants.length
+  const headline = () =>
+    `${memberCount()} ${memberCount() === 1 ? 'member' : 'members'}${archived() ? ' · Archived' : ''}`
+
+  /** The options a manager has for one current member, in its own menu. */
+  const memberMenu = (row: MemberRowView) => {
+    const inForce = () => props.grants && standing()?.get(row.key)?.inForce === true
+    return (
+      <DropdownMenu placement="bottom-end">
+        <DropdownMenuTrigger
+          as={ActionButton}
+          variant="ghost"
+          size="icon-sm"
+          tooltip={`Options for ${row.label}`}
+          aria-label={`Options for ${row.label}`}
+          disabled={pending() || grantBusy() !== null}
+        >
+          <EllipsisVertical aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent hideArrow class="w-56">
+          <Show when={inForce() && row.tag !== 'removing'}>
+            <DropdownMenuItem onSelect={() => void shareEarlier(row.key, row.label)}>
+              Share earlier messages
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void stopSharing(row.key, row.label)}>
+              Stop sharing earlier messages
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setConfirmRevoke(row.key)}>
+              Revoke access
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </Show>
+          <DropdownMenuItem
+            variant={row.tag === 'removing' ? undefined : 'destructive'}
+            onSelect={() => toggleRemove(row.key)}
+          >
+            {row.tag === 'removing' ? 'Keep in group' : 'Remove from group'}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
   }
 
   return (
@@ -994,193 +762,154 @@ export function GroupManageDialog(props: {
       class="max-h-full overflow-y-auto"
       open={props.open}
       onClose={props.onClose}
-      title={hidden() ? 'Manage group' : `Manage ${props.channel.title}`}
-      description="Who can read this conversation and take part in it."
+      title={hidden() ? 'Manage group' : props.channel.title}
+      aria-label={hidden() ? 'Manage group' : `Manage ${props.channel.title}`}
+      description={hidden() ? undefined : headline()}
     >
       <Show
         when={!hidden()}
         fallback={
           <div class="grid gap-4" data-group-unavailable="">
-            <Alert role="alert" data-group-failure="unavailable">
-              <AlertDescription>
+            <div class="flex flex-col items-center gap-2.5 py-6 text-center">
+              <Lock aria-hidden="true" class="text-muted-foreground size-5" />
+              <Text variant="body" tone="muted" role="alert" data-group-failure="unavailable">
                 {sameWorkspace()
-                  ? (failure()?.text ??
-                    'This group is not available to you anymore, so nothing about it is shown.')
-                  : 'This group belongs to a different workspace than the one you are in, so nothing about it is shown.'}
-              </AlertDescription>
-            </Alert>
-            <div class="flex justify-end">
+                  ? (failure()?.text ?? 'You no longer have access to this group.')
+                  : 'This group belongs to a different workspace, so nothing about it is shown.'}
+              </Text>
+            </div>
+            <Footer note={null}>
               <Button variant="outline" onClick={() => props.onClose()}>
                 Close
               </Button>
-            </div>
+            </Footer>
           </div>
         }
       >
-        <div class="grid gap-4" aria-busy={pending()} data-group-manage="">
+        <div class="flex min-w-0 flex-col gap-3" aria-busy={pending()} data-group-manage="">
           <Show when={stale()}>
-            <Alert role="alert" data-group-stale="">
-              <AlertDescription>
-                <span class="flex flex-col gap-2">
-                  <span>
-                    This group changed while you were editing (version {reviewed()} to{' '}
-                    {props.channel.version}).
-                    <Show when={changes().joined.length}>
-                      {' '}
-                      Added since: {changes().joined.map(labelOf).join(', ')}.
+            <div
+              class="bg-primary-subtle flex flex-wrap items-center gap-2 rounded-md px-3 py-2"
+              role="alert"
+              data-group-stale=""
+            >
+              <Info aria-hidden="true" class="text-primary size-4 shrink-0" />
+              <Text variant="caption" class="min-w-0 flex-1">
+                {concurrentChangeNotice(changes().joined.map(labelOf), changes().left.map(labelOf))}
+              </Text>
+              <Button size="xs" variant="outline" onClick={review}>
+                Review updated roster
+              </Button>
+            </div>
+          </Show>
+          <Show when={canChange()}>
+            <MemberPicker
+              choices={choices()}
+              present={present()}
+              disabled={pending() || unavailable()}
+              onToggle={toggleAdd}
+              problems={failure()?.perParticipant ?? {}}
+              selected={draft().add}
+            />
+          </Show>
+          <section class="flex flex-col gap-1" aria-label="Members">
+            <h3 class="px-1">
+              <Text variant="overline" tone="muted">
+                Members
+              </Text>
+            </h3>
+            <ul class="flex flex-col" aria-label="Participants" data-group-roster="">
+              <For each={rows()}>
+                {(row) => (
+                  <li
+                    class={cn('flex items-center gap-3 rounded-md px-2 py-1.5', {
+                      'bg-primary-subtle': row.tag === 'adding',
+                    })}
+                    data-roster-key={row.key}
+                    data-roster-state={
+                      row.tag === 'adding'
+                        ? 'adding'
+                        : row.tag === 'removing'
+                          ? 'removing'
+                          : 'current'
+                    }
+                  >
+                    <MemberAvatar kind={row.kind} label={row.label} />
+                    <span class="flex min-w-0 flex-1 flex-col">
+                      <span class="truncate text-sm font-medium">{row.label}</span>
+                      <SubLine code={row.code} text={row.sub} />
+                      <Show when={row.problem}>
+                        <Text variant="caption" role="alert" data-roster-problem="">
+                          {row.problem}
+                        </Text>
+                      </Show>
+                    </span>
+                    <Show when={row.tag}>
+                      {(tag) => (
+                        <Badge
+                          variant={tag() === 'removing' ? 'outline' : 'subtle'}
+                          class="shrink-0"
+                          data-roster-tag={tag()}
+                        >
+                          {tagText[tag()]}
+                        </Badge>
+                      )}
                     </Show>
-                    <Show when={changes().left.length}>
-                      {' '}
-                      Removed since: {changes().left.map(labelOf).join(', ')}.
-                    </Show>{' '}
-                    Your changes are kept. Review the updated roster before saving.
-                  </span>
-                  <span>
-                    <Button size="sm" variant="outline" onClick={review}>
-                      Review updated roster
-                    </Button>
-                  </span>
-                </span>
-              </AlertDescription>
-            </Alert>
-          </Show>
-          <Show when={archived()}>
-            <Text variant="caption" tone="muted" role="status">
-              This conversation is archived, so who is in it cannot change.
-            </Text>
-          </Show>
-          <section class="flex flex-col gap-2" aria-label="Current participants">
-            <Heading as="h3" size="subsection">
-              Who is in this group
-            </Heading>
-            <RosterList label="Participants" rows={rows()}>
-              {(row) => (
-                <Show when={canChange() && row.tone !== 'adding' && !unavailable()}>
-                  <span class="flex flex-wrap gap-1.5" data-roster-actions="">
-                    <Show
-                      when={
-                        props.grants &&
-                        row.tone !== 'removing' &&
-                        standing()?.get(row.key)?.inForce === true
-                      }
-                    >
-                      <Show
-                        when={confirmRevoke() === row.key}
-                        fallback={
-                          <>
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              disabled={pending() || grantBusy() !== null}
-                              aria-label={`Share earlier messages with ${row.label}`}
-                              onClick={() => void shareEarlier(row.key, row.label)}
-                            >
-                              Share earlier
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              disabled={pending() || grantBusy() !== null}
-                              aria-label={`Stop sharing earlier messages with ${row.label}`}
-                              onClick={() => void stopSharing(row.key, row.label)}
-                            >
-                              Stop sharing
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              disabled={pending() || grantBusy() !== null}
-                              aria-label={`Revoke access for ${row.label}`}
-                              onClick={() => setConfirmRevoke(row.key)}
-                            >
-                              Revoke access
-                            </Button>
-                          </>
-                        }
-                      >
-                        <Button
-                          size="xs"
-                          variant="destructive"
-                          disabled={grantBusy() !== null}
-                          aria-label={`Confirm revoking access for ${row.label}`}
-                          onClick={() => void revokeAccess(row.key, row.label)}
-                        >
-                          {grantBusy() === row.key ? 'Revoking…' : 'Revoke now'}
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={grantBusy() !== null}
-                          onClick={() => setConfirmRevoke(null)}
-                        >
-                          Cancel
-                        </Button>
+                    <Show when={canChange() && row.tag !== 'adding' && !unavailable()}>
+                      <Show when={confirmRevoke() === row.key} fallback={memberMenu(row)}>
+                        <span class="flex shrink-0 gap-1.5" data-roster-actions="">
+                          <Button
+                            size="xs"
+                            variant="destructive"
+                            disabled={grantBusy() !== null}
+                            aria-label={`Confirm revoking access for ${row.label}`}
+                            onClick={() => void revokeAccess(row.key, row.label)}
+                          >
+                            {grantBusy() === row.key ? 'Revoking…' : 'Revoke now'}
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={grantBusy() !== null}
+                            onClick={() => setConfirmRevoke(null)}
+                          >
+                            Cancel
+                          </Button>
+                        </span>
                       </Show>
                     </Show>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={pending() || grantBusy() !== null}
-                      aria-pressed={row.tone === 'removing'}
-                      aria-label={`${row.tone === 'removing' ? 'Keep' : 'Remove'} ${row.label}`}
-                      onClick={() => toggleRemove(row.key)}
-                    >
-                      {row.tone === 'removing' ? 'Keep' : 'Remove'}
-                    </Button>
-                  </span>
-                </Show>
-              )}
-            </RosterList>
-            <Show when={confirmRevoke()}>
-              <Text variant="caption" tone="muted" role="status" data-group-revoke-notice="">
-                {groupGrantCopy.revoke}
-              </Text>
-            </Show>
-            <Show when={props.grants && canChange()}>
-              <Text variant="caption" tone="muted" data-group-share-notice="">
-                {groupGrantCopy.share}
-              </Text>
-            </Show>
-            <Show when={standingFailed()}>
-              <Text variant="caption" tone="muted" role="status" data-group-standing-failed="">
-                {groupGrantCopy.standingUnavailable}
-              </Text>
-            </Show>
-            <Show when={grantNote()}>
-              {(note) => (
-                <Text
-                  variant="caption"
-                  tone={note().error ? undefined : 'muted'}
-                  role={note().error ? 'alert' : 'status'}
-                  data-group-grant-note={note().error ? 'error' : 'done'}
-                >
-                  {note().text}
-                </Text>
-              )}
-            </Show>
+                  </li>
+                )}
+              </For>
+            </ul>
           </section>
-          <Show
-            when={canChange()}
-            fallback={
-              <Text variant="caption" tone="muted" role="status" data-group-readonly="">
-                {archived() || canManage() ? '' : groupAudienceCopy.manageNeedsAuthority}
-              </Text>
-            }
-          >
-            <section class="flex flex-col gap-2" aria-label="Add to this group">
-              <Heading as="h3" size="subsection">
-                Add people and Agents
-              </Heading>
-              <AudiencePicker
-                choices={addable()}
-                disabled={pending() || unavailable()}
-                onToggle={toggleAdd}
-                problems={failure()?.perParticipant ?? {}}
-                selected={draft().add}
-              />
-            </section>
+          <Show when={confirmRevoke()}>
+            <Text variant="caption" tone="muted" role="status" data-group-revoke-notice="">
+              {groupGrantCopy.revoke}
+            </Text>
           </Show>
-          <Notices />
+          <Show when={draft().remove.length > 0}>
+            <Text variant="caption" tone="muted" data-group-removal-notice="">
+              {groupAudienceCopy.removal}
+            </Text>
+          </Show>
+          <Show when={standingFailed()}>
+            <Text variant="caption" tone="muted" role="status" data-group-standing-failed="">
+              {groupGrantCopy.standingUnavailable}
+            </Text>
+          </Show>
+          <Show when={grantNote()}>
+            {(note) => (
+              <Text
+                variant="caption"
+                tone={note().error ? undefined : 'muted'}
+                role={note().error ? 'alert' : 'status'}
+                data-group-grant-note={note().error ? 'error' : 'done'}
+              >
+                {note().text}
+              </Text>
+            )}
+          </Show>
           <Show when={local()}>
             {(text) => (
               <Alert role="alert" data-group-local="">
@@ -1191,37 +920,71 @@ export function GroupManageDialog(props: {
           <Show when={failure()}>{(value) => <FailureAlert failure={value()} />}</Show>
           <Show when={saved()}>
             <Text variant="caption" role="status" data-group-saved="">
-              Saved. The roster above is what the server now holds.
+              Saved. The members above are what the server now holds.
             </Text>
           </Show>
-          <Show when={canChange()}>
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <Text variant="caption" tone="muted" role="status" data-group-draft-summary="">
-                {summary()}
-              </Text>
-              <div class="flex gap-2">
+          <Show
+            when={canChange()}
+            fallback={
+              <Footer
+                note={
+                  <span
+                    class="text-muted-foreground flex items-center gap-1.5 text-xs"
+                    role="status"
+                    data-group-readonly=""
+                  >
+                    <Show when={!archived()}>
+                      <Lock aria-hidden="true" class="size-3.5 shrink-0" />
+                    </Show>
+                    {archived()
+                      ? groupAudienceCopy.archived
+                      : groupAudienceCopy.manageNeedsAuthority}
+                  </span>
+                }
+              >
                 <Button variant="outline" onClick={() => props.onClose()}>
                   Close
                 </Button>
-                <Button
-                  disabled={pending() || draftIsEmpty(draft()) || stale() || unavailable()}
-                  onClick={() => void save()}
+              </Footer>
+            }
+          >
+            <Footer
+              note={
+                <span
+                  class="text-muted-foreground block truncate text-xs"
+                  role="status"
+                  data-group-draft-summary=""
                 >
-                  {pending()
-                    ? 'Saving…'
-                    : failure()?.retrySame || failure()?.ambiguous
-                      ? 'Try again'
-                      : 'Save changes'}
+                  {summary()}
+                </span>
+              }
+            >
+              <Show
+                when={!draftIsEmpty(draft())}
+                fallback={
+                  <Button variant="ghost" onClick={() => props.onClose()}>
+                    Done
+                  </Button>
+                }
+              >
+                <Button
+                  variant="ghost"
+                  disabled={pending()}
+                  onClick={() => {
+                    setDraft(emptyDraft)
+                    setLocal(null)
+                  }}
+                >
+                  Cancel
                 </Button>
-              </div>
-            </div>
-          </Show>
-          <Show when={!canChange()}>
-            <div class="flex justify-end">
-              <Button variant="outline" onClick={() => props.onClose()}>
-                Close
+              </Show>
+              <Button
+                disabled={pending() || draftIsEmpty(draft()) || stale() || unavailable()}
+                onClick={() => void save()}
+              >
+                {saveLabel()}
               </Button>
-            </div>
+            </Footer>
           </Show>
         </div>
       </Show>

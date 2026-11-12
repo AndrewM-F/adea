@@ -27,7 +27,7 @@ test('the Agents card names a profile instead of printing catalog ids (#249)', (
       version: 'pfv_01K8Z0CTYEAD0000000000000B',
       state: 'available',
     })
-  ).toBe('Built-in Octy lead')
+  ).toBe('Octy · default')
   const hosted = {
     id: 'prf_01K9ABCDEFGHJKMNPQRSTVWXYZ',
     version: 'pfv_01K9ABCDEFGHJKMNPQRSTVWXYZ',

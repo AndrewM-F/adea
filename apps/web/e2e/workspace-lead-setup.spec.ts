@@ -16,7 +16,9 @@ async function mount(page: Page) {
   await page.addScriptTag({ type: 'module', content: workspaceLeadSetupHarnessModuleSource() })
   // The first load must settle before a test switches workspaces: switching while it is still
   // in flight races a cold dev server and reads the wrong workspace's state.
-  await expect(page.getByTestId('lead-setup-state')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByTestId('lead-setup-state')).toHaveAttribute('data-state', /\w/, {
+    timeout: 30_000,
+  })
   return pageErrors
 }
 
@@ -30,7 +32,8 @@ test('returning entry provisions the structural lead once, and re-entry does not
   await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
     timeout: 30_000,
   })
-  await expect(leadState(page)).toContainText('Choose a ready model')
+  // A lead that only needs a model shows no notice: the pane's Lead row asks for one.
+  await expect(leadState(page)).toHaveText('')
 
   await page.evaluate(() => window.leadHarness.select('ws-b'))
   await expect(leadState(page)).toHaveAttribute('data-state', 'setup_ready')
@@ -133,7 +136,7 @@ test('a failed provisioning shows a retryable error, then retry provisions the l
   const errors = await mount(page)
   await page.evaluate(() => window.leadHarness.select('ws-e'))
   await expect(leadState(page)).toHaveAttribute('data-state', 'provisioning_failed')
-  await expect(leadState(page)).not.toContainText('ready')
+  await expect(leadState(page)).toHaveText('Couldn’t set up the lead.Try again')
 
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked')

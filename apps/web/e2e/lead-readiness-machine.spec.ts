@@ -61,9 +61,9 @@ const machine = (page: Page) =>
     () => JSON.parse(JSON.stringify(window.leadReadinessMachine.state)) as unknown as MachineState
   )
 
-const leadState = (page: Page) =>
-  page.getByRole('region', { name: 'Workspace lead' }).getByTestId('lead-setup-state')
+const leadState = (page: Page) => page.getByTestId('lead-setup-state')
 
+/** The select trigger of one default-model row; its accessible name starts with the row label. */
 const defaultTrigger = (page: Page, label: string) =>
   // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   page.getByRole('button', { name: new RegExp(`^${label}\\b`) })
@@ -85,7 +85,9 @@ async function addKey(page: Page, provider: string, secret: string, notice: stri
 
 async function refreshModels(page: Page) {
   await page.getByRole('button', { name: 'Refresh models' }).click()
-  await expect(page.getByText('Checking model connections…')).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.getByRole('button', { name: 'Refresh models' })).toBeEnabled({
+    timeout: 15_000,
+  })
 }
 
 /**
@@ -106,16 +108,13 @@ test('before any key the lead is blocked with its remedy, no model runs, and a d
   await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
     timeout: 30_000,
   })
-  await expect(leadState(page)).toHaveText(
-    'Choose a ready model for the workspace lead in agent models before it can run.'
-  )
   await expect(
     page.getByText('No provider yet. Add one to give your agents a model.')
   ).toBeVisible()
-  await expect(page.getByText('No models yet. Add a provider above to choose one.')).toBeVisible()
-  for (const label of ['Workspace Lead', 'Workspace Threads', 'Direct Sessions'])
-    await expect(defaultTrigger(page, label)).toContainText('No model selected')
-  await defaultTrigger(page, 'Workspace Lead').click()
+  await expect(page.getByText('No model connections yet', { exact: true })).toBeVisible()
+  for (const label of ['Lead', 'Threads', 'Direct sessions'])
+    await expect(defaultTrigger(page, label)).toContainText('Choose a model')
+  await defaultTrigger(page, 'Lead').click()
   await expect(page.getByRole('option')).toHaveCount(0)
   await page.keyboard.press('Escape')
 
@@ -149,11 +148,7 @@ test('without an approved machine the lead stays blocked and nothing is asked of
   await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
     timeout: 30_000,
   })
-  await expect(
-    page.getByText(
-      'Model setup is unavailable. Your lead customization, drafts and independent direct sessions are preserved.'
-    )
-  ).toBeVisible()
+  await expect(page.getByText('Couldn’t load model settings.', { exact: true })).toBeVisible()
   const snapshot = await machine(page)
   // The client refuses before any request: no envelope, and Adea served no model-connections route.
   expect(snapshot.envelopes).toEqual([])
@@ -172,9 +167,10 @@ test('a key on this machine makes the lead ready on its own provider; revoking t
   // Steps 3-4: the key goes to the machine's vault once, its model connection is registered, and
   // the first provider becomes the lead's model without a visit to Agent models.
   await addKey(page, 'openai', SECRET, 'OpenAI connected. The lead now uses gpt-fixture.')
-  await expect(defaultTrigger(page, 'Workspace Lead')).toContainText('OpenAI · gpt-fixture')
+  await expect(defaultTrigger(page, 'Lead')).toContainText('gpt-fixture')
+  await expect(defaultTrigger(page, 'Lead')).toContainText('OpenAI')
   // The child selection is its own saved default, following the lead's first model.
-  await expect(defaultTrigger(page, 'Workspace Threads')).toContainText('OpenAI · gpt-fixture')
+  await expect(defaultTrigger(page, 'Threads')).toContainText('gpt-fixture')
   await expect(leadState(page)).toHaveAttribute('data-state', 'setup_ready')
 
   // A second provider's key and connection exist on the same machine, ready but never chosen.
@@ -210,11 +206,8 @@ test('a key on this machine makes the lead ready on its own provider; revoking t
   // The lead reads blocked again. It keeps the same saved model, now not ready, and does not move
   // to the other provider's ready model.
   await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked')
-  await expect(leadState(page)).toHaveText(
-    'Choose a ready model for the workspace lead in agent models before it can run.'
-  )
-  await expect(defaultTrigger(page, 'Workspace Lead')).toContainText('OpenAI · gpt-fixture')
-  await expect(defaultTrigger(page, 'Workspace Lead')).not.toContainText('Anthropic')
+  await expect(defaultTrigger(page, 'Lead')).toContainText('gpt-fixture')
+  await expect(defaultTrigger(page, 'Lead')).not.toContainText('Anthropic')
 
   snapshot = await machine(page)
   expect(snapshot.defaults.revision).toBe(defaultsRevision)

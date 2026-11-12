@@ -128,5 +128,5 @@ export function RenameConversationDialog(props: {
   )
 }
 
-// The group dialogs live with the group audience flow; this module is the one place that loads them.
-export { ConnectedCreateGroupDialog, CreateGroupDialog, GroupManageDialog } from './group-audience'
+// The group manage dialog lives with the group audience flow; this module is the one place that loads it.
+export { GroupManageDialog } from './group-audience'

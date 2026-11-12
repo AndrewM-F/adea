@@ -117,6 +117,29 @@ async function openWorkspaceSettings(page: Page, section: 'general' | 'connectio
 }
 
 /**
+ * The lead's setup state, read where it is shown: Settings › Connections › Agent models. The
+ * Agents roster provisions the lead without a visible status block.
+ */
+async function leadSetupState(page: Page) {
+  const settings = await openWorkspaceSettings(page, 'connections')
+  await expect(settings.getByRole('heading', { name: 'Agent models' })).toBeVisible({
+    timeout: 30_000,
+  })
+  return settings.getByTestId('lead-setup-state')
+}
+
+async function closeSettings(page: Page) {
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.press('Escape')
+  await expect(settings).toBeHidden()
+}
+
+/** Waits until the Agents surface has provisioned exactly one lead in the workspace. */
+async function expectOneLead(workspaceId: string) {
+  await expect.poll(async () => (await leadsIn(workspaceId)).length, { timeout: 60_000 }).toBe(1)
+}
+
+/**
  * Execution routes. Anchored to the app's API: a bare `/progress/` segment also names the dev
  * server's own module files (`.../@adea-ai/ui/src/components/ui/progress/index.ts`, requested the
  * first time a context renders a Progress), which are not execution requests.
@@ -142,18 +165,22 @@ test('Home bootstraps, provisions its lead once, and the server refuses to delet
 
   // Agents entry: the structural lead is provisioned because none exists.
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  const status = page.locator('#workspace-main').getByTestId('lead-setup-state')
-  await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
-  await expect(page.getByRole('heading', { name: 'Workspace lead', exact: true })).toBeVisible()
+  await expectOneLead(home.id)
   const leads = await leadsIn(home.id)
-  expect(leads).toHaveLength(1)
   await page.screenshot({ path: testInfo.outputPath('home-lead-provisioned.png') })
+  await expect(await leadSetupState(page)).toHaveAttribute('data-state', 'funding_blocked', {
+    timeout: 60_000,
+  })
+  await closeSettings(page)
 
   // Reload and re-enter: the same lead is read back, and no second provisioning write is sent.
   requests.reset()
   await page.reload()
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
+  await expect(await leadSetupState(page)).toHaveAttribute('data-state', 'funding_blocked', {
+    timeout: 60_000,
+  })
+  await closeSettings(page)
   expect(
     requests.seen.filter((entry) => entry.method === 'POST' && entry.url.endsWith('/agents/lead'))
   ).toEqual([])
@@ -199,11 +226,7 @@ test('a blank optional workspace gets its own lead and copies nothing from Home'
   const boot = await openHome(page)
   const home = boot.activeWorkspace!
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    { timeout: 60_000 }
-  )
+  await expectOneLead(home.id)
   const homeLead = (await leadsIn(home.id))[0]!
 
   // A blank optional workspace, created through the production create route.
@@ -237,8 +260,10 @@ test('a blank optional workspace gets its own lead and copies nothing from Home'
     timeout: 60_000,
   })
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  const status = page.locator('#workspace-main').getByTestId('lead-setup-state')
-  await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
+  await expectOneLead(blankId)
+  await expect(await leadSetupState(page)).toHaveAttribute('data-state', 'funding_blocked', {
+    timeout: 60_000,
+  })
   const blankLeads = await leadsIn(blankId)
   expect(blankLeads).toHaveLength(1)
   expect(blankLeads[0]!.id).not.toBe(homeLead.id)
@@ -269,12 +294,11 @@ test('two entries provision one lead, and a repeated provisioning call returns t
       await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
     })
   )
+  await expectOneLead(home.id)
   for (const page of [first, second]) {
-    await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
-      'data-state',
-      'funding_blocked',
-      { timeout: 60_000 }
-    )
+    await expect(await leadSetupState(page)).toHaveAttribute('data-state', 'funding_blocked', {
+      timeout: 60_000,
+    })
   }
   const [only] = await leadsIn(home.id)
   expect(await leadsIn(home.id)).toHaveLength(1)
@@ -306,11 +330,7 @@ test('browsing makes no model inference or execution request and writes no execu
   const boot = await openHome(page)
   const home = boot.activeWorkspace!
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    { timeout: 60_000 }
-  )
+  await expectOneLead(home.id)
   const before = await executionFootprint(home.id)
 
   requests.reset()
@@ -348,35 +368,19 @@ test('without an approved machine the lead stays blocked before a key, with no h
   const boot = await openHome(page)
   const home = boot.activeWorkspace!
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  const main = page.locator('#workspace-main')
-  const status = main.getByTestId('lead-setup-state')
-  await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
-  // Without a ready model, a provider key on the machine and a bound target, nothing
-  // reads as ready, and placement is never inferred.
-  await expect(main.getByText('setup_ready')).toHaveCount(0)
-  await expect(status).not.toHaveAttribute('data-state', 'setup_ready')
-  await expect(main.getByTestId('lead-placement')).toHaveAttribute('data-state', 'unknown')
-  await expect(
-    main.getByText(/Not chosen yet: no device is set to run this workspace/)
-  ).toBeVisible({
-    timeout: 60_000,
-  })
-  await page.screenshot({ path: testInfo.outputPath('home-lead-setup-blocked.png') })
+  await expectOneLead(home.id)
 
   // Agent models in the workspace's connections: model setup is unavailable here and no default
-  // can be chosen, because the keys and the inventory live on the machine.
-  const settings = await openWorkspaceSettings(page, 'connections')
-  await expect(settings.getByRole('heading', { name: 'Agent models' })).toBeVisible({
+  // can be chosen, because the keys and the inventory live on the machine. Without a ready model,
+  // a provider key on the machine and a bound target, nothing reads as ready.
+  const status = await leadSetupState(page)
+  await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await expect(settings.getByText('Couldn’t load model settings.', { exact: true })).toBeVisible({
     timeout: 30_000,
   })
-  await expect(settings.getByText(/^Model setup is unavailable\./)).toBeVisible({
-    timeout: 30_000,
-  })
-  await expect(settings.getByRole('button', { name: /^Workspace Lead\b/ })).toBeDisabled()
-  await expect(settings.getByTestId('lead-setup-state')).not.toHaveAttribute(
-    'data-state',
-    'setup_ready'
-  )
+  await expect(settings.getByRole('button', { name: /^Lead\b/ })).toBeDisabled()
+  await expect(status).not.toHaveAttribute('data-state', 'setup_ready')
   await page.screenshot({ path: testInfo.outputPath('home-agent-models-blocked.png') })
 
   // The browser never asked Adea for model connections: the client refuses before any request.

@@ -29,7 +29,7 @@ test('late message responses cannot restore a transcript after audience reset or
 
 // Source composition coverage supplements the mounted Chat controller cases;
 // these assertions do not claim browser mounting of the Virtual component.
-test('Virtual uses audience-qualified lists and guards group completion', () => {
+test('Virtual uses audience-qualified lists and opens New conversation in Agent view', () => {
   const virtual = readFileSync(
     new URL('../../src/virtual-room-controls.tsx', import.meta.url),
     'utf8'
@@ -38,7 +38,7 @@ test('Virtual uses audience-qualified lists and guards group completion', () => 
   expect(virtual).toContain('list?.conversationWorkspaceId === workspaceId()')
   expect(virtual).toContain("decision.action === 'clear'")
   expect(virtual).not.toContain('settledData(channels)')
-  expect(virtual).toContain(
-    'if (currentSelectionAuthority(authority)) selectChannel(result.channel.id)'
-  )
+  // New conversation is the Agent view's empty chat: Virtual hands the request over and switches views.
+  expect(virtual).toContain('requestNewConversation()')
+  expect(virtual).not.toContain('CreateGroupDialog')
 })

@@ -1,5 +1,9 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import type { ApiModelChoice, ApiModelRole } from '@adea-ai/api-client/model-connections'
+import type {
+  ApiModelChoice,
+  ApiModelConnection,
+  ApiModelRole,
+} from '@adea-ai/api-client/model-connections'
 import { settledData } from '@adea-ai/data'
 import {
   useModelConnectionsQuery,
@@ -7,9 +11,8 @@ import {
   useSetWorkspaceModelDefaultsMutation,
 } from '@adea-ai/data/model-connections'
 import { providerName } from '@adea-ai/types/model-providers'
-import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { Button } from '@adea-ai/ui/components/ui/button'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import {
   Select,
   SelectContent,
@@ -17,37 +20,40 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@adea-ai/ui/components/ui/select'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { RefreshCw } from 'lucide-solid'
+import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
+import { cn } from '@adea-ai/app-ui/lib/utils'
 import { createClientRequestId } from './request-id'
 import { modelDefaultsChoices, projectModelReadiness } from './lead-model-state'
+import { ModelPaneNotice, type ModelPaneNoticeTone } from './model-pane-notice'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
 import { WorkspaceLeadStatus } from './workspace-lead-status'
 
-const roles: readonly { role: ApiModelRole; label: string; help: string }[] = [
-  {
-    role: 'lead',
-    label: 'Workspace Lead',
-    help: 'The model the workspace lead agent runs on. A saved default does not authorize spending: each lead turn still needs a current payer disclosure.',
-  },
-  {
-    role: 'child',
-    label: 'Workspace Threads',
-    help: 'The model for agents the lead delegates to in workspace threads. Until one is chosen, it follows the first lead model.',
-  },
-  {
-    role: 'direct',
-    label: 'Direct Sessions',
-    help: 'The initial model for new direct sessions. Existing sessions keep their model, and a model chosen for one session overrides this.',
-  },
+const roles: readonly { role: ApiModelRole; label: string; verb: string }[] = [
+  { role: 'lead', label: 'Lead', verb: 'Lead now uses' },
+  { role: 'child', label: 'Threads', verb: 'Threads now use' },
+  { role: 'direct', label: 'Direct sessions', verb: 'Direct sessions now use' },
 ]
+
+const TITLE = 'Agent models'
+const DESCRIPTION = 'Which model each kind of chat uses.'
 
 /** One model a default can be set to: an active connection's ready model. */
 type ModelOption = Readonly<{
   value: string
+  /** The model's name; the provider is its sub-label. */
   label: string
+  provider: string
   choice: ApiModelChoice
   /** A saved default whose connection can no longer be chosen: shown, never offered. */
   disabled?: boolean
+}>
+
+type Notice = Readonly<{
+  tone: ModelPaneNoticeTone
+  text: string
+  action?: { label: string; onClick: () => void }
 }>
 
 const sameChoice = (option: ModelOption, choice: ApiModelChoice) =>
@@ -63,11 +69,24 @@ export default function LeadModelPane(props: { client?: AgentHqApiClient; worksp
       when={scope()}
       keyed
       fallback={
-        <SettingsSection title="Agent models" help="Default models for this workspace.">
-          <EmptyDescription role="status">
-            Model setup is unavailable in this view. Your drafts and direct sessions remain
-            available.
-          </EmptyDescription>
+        <SettingsSection title={TITLE} description={DESCRIPTION} bodyLayout="content">
+          <div class="flex flex-col gap-3">
+            <ModelPaneNotice tone="info" text="Model setup isn’t available here." />
+            <ModelRows>
+              <For each={roles}>
+                {({ label }) => (
+                  <ModelDefaultRow
+                    label={label}
+                    options={[]}
+                    selected={undefined}
+                    placeholder="Unavailable"
+                    disabled
+                    onSelect={() => undefined}
+                  />
+                )}
+              </For>
+            </ModelRows>
+          </div>
         </SettingsSection>
       }
     >
@@ -80,15 +99,32 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   const connections = useModelConnectionsQuery(props.client, () => props.workspaceId)
   const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
   const save = useSetWorkspaceModelDefaultsMutation(props.client, () => props.workspaceId)
-  const [notice, setNotice] = createSignal<string>()
+  const [saved, setSaved] = createSignal<string>()
+  const [failed, setFailed] = createSignal<{ role: ApiModelRole; choice: ApiModelChoice }>()
+  const [savingRole, setSavingRole] = createSignal<ApiModelRole>()
   // A refetch hides its earlier successful result until current metadata settles.
   const inventory = () => (connections.isFetching ? undefined : settledData(connections))
   const configured = () => (defaults.isFetching ? undefined : settledData(defaults))
+  // The connection list keeps its last rows while it refreshes, marked as updating.
+  const listed = () => settledData(connections)
+  const loading = () => !inventory() || !configured()
+  const loadFailed = () =>
+    connections.isError ||
+    defaults.isError ||
+    inventory()?.availability === 'unavailable' ||
+    configured()?.availability === 'unavailable'
   const canManage = () =>
     inventory()?.availability === 'available' &&
     configured()?.availability === 'available' &&
     inventory()?.canManage &&
     configured()?.canManage
+  const refresh = () => {
+    setSaved(undefined)
+    setFailed(undefined)
+    markWorkspaceLeadChanged(props.workspaceId)
+    void connections.refetch()
+    void defaults.refetch()
+  }
   const setDefault = async (role: ApiModelRole, choice: ApiModelChoice) => {
     const page = configured()
     const connection = inventory()?.connections.find(
@@ -103,7 +139,9 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     )
       return
     const workspaceId = props.workspaceId
-    setNotice(undefined)
+    setSaved(undefined)
+    setFailed(undefined)
+    setSavingRole(role)
     try {
       await save.mutateAsync({
         ...modelDefaultsChoices(page?.defaults, role, choice),
@@ -112,21 +150,15 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       })
       // Marked even if this pane was disposed mid-save: the default is persisted.
       markWorkspaceLeadChanged(workspaceId)
-      if (workspaceId === props.workspaceId)
-        setNotice(
-          'Model default saved. Readiness and payer authorization are checked for each turn.'
-        )
+      if (workspaceId === props.workspaceId) {
+        const verb = roles.find((item) => item.role === role)!.verb
+        setSaved(`Saved. ${verb} ${choice.providerModel}.`)
+      }
     } catch {
-      if (workspaceId === props.workspaceId)
-        setNotice('The model default could not be saved. Refresh connections and try again.')
+      if (workspaceId === props.workspaceId) setFailed({ role, choice })
+    } finally {
+      if (workspaceId === props.workspaceId) setSavingRole(undefined)
     }
-  }
-  const defaultLabel = (role: ApiModelRole) => {
-    if (!configured()) return 'Checking model defaults'
-    if (configured()?.availability !== 'available') return 'Model settings unavailable'
-    const choice = configured()?.defaults?.[role]
-    if (!choice) return 'No model selected'
-    return 'Saved model connection unavailable'
   }
   // Only an active connection's ready models can become a default.
   const options = (): ModelOption[] =>
@@ -137,36 +169,43 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
           .filter((model) => projectModelReadiness(model.readiness).ready)
           .map((model) => ({
             value: `${connection.connectionRef}\u0000${model.providerModel}`,
-            label: `${providerName(connection.provider)} · ${model.providerModel}`,
+            label: model.providerModel,
+            provider: providerName(connection.provider),
             choice: {
               connectionRef: connection.connectionRef,
               providerModel: model.providerModel,
             },
           }))
       )
+  const savedConnection = (role: ApiModelRole) => {
+    const choice = configured()?.defaults?.[role]
+    if (!choice) return undefined
+    return inventory()?.connections.find((item) => item.connectionRef === choice.connectionRef)
+  }
   // A saved default keeps naming its model after the connection is revoked or the
   // model stops being ready, so the row still reads it; only a connection missing
   // from the inventory reads as unavailable.
   const savedOption = (role: ApiModelRole): ModelOption | undefined => {
     const choice = configured()?.defaults?.[role]
-    if (!choice) return undefined
-    const connection = inventory()?.connections.find(
-      (item) => item.connectionRef === choice.connectionRef
+    const connection = savedConnection(role)
+    if (
+      !choice ||
+      !connection?.models.some((model) => model.providerModel === choice.providerModel)
     )
-    if (!connection?.models.some((model) => model.providerModel === choice.providerModel))
       return undefined
     return {
       value: `${choice.connectionRef}\u0000${choice.providerModel}`,
-      label: `${providerName(connection.provider)} · ${choice.providerModel}`,
+      label: choice.providerModel,
+      provider: providerName(connection.provider),
       choice,
       disabled: true,
     }
   }
   const rowOptions = (role: ApiModelRole): ModelOption[] => {
-    const saved = savedOption(role)
+    const kept = savedOption(role)
     const eligible = options()
-    return saved && !eligible.some((option) => sameChoice(option, saved.choice))
-      ? [...eligible, saved]
+    return kept && !eligible.some((option) => sameChoice(option, kept.choice))
+      ? [...eligible, kept]
       : eligible
   }
   const selectedOption = (role: ApiModelRole) => {
@@ -174,91 +213,223 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     if (!choice) return undefined
     return rowOptions(role).find((option) => sameChoice(option, choice))
   }
+  const placeholder = (role: ApiModelRole) => {
+    if (loadFailed()) return 'Unavailable'
+    if (configured()?.defaults?.[role]) return 'Saved model unavailable'
+    return 'Choose a model'
+  }
+  /** A saved lead default whose connection was revoked: pick another. */
+  const revokedLead = () => {
+    const connection = savedConnection('lead')
+    return connection?.status === 'revoked' ? connection : undefined
+  }
+  const [leadFailing, setLeadFailing] = createSignal(false)
+  // Exactly one notice: the most pressing fact wins. A failed lead outranks a failed settings
+  // load, because the lead's own retry is the one that can provision or re-read it.
+  const notice = (): Notice | undefined => {
+    if (loadFailed() && leadFailing()) return undefined
+    if (loadFailed())
+      return {
+        tone: 'warn',
+        text: 'Couldn’t load model settings.',
+        action: { label: 'Retry', onClick: refresh },
+      }
+    const lost = failed()
+    if (lost)
+      return {
+        tone: 'bad',
+        text: 'Couldn’t save. Try again.',
+        action: { label: 'Retry', onClick: () => void setDefault(lost.role, lost.choice) },
+      }
+    const message = saved()
+    if (message) return { tone: 'ok', text: message }
+    const revoked = revokedLead()
+    if (revoked)
+      return {
+        tone: 'info',
+        text: `${providerName(revoked.provider)} disconnected. Pick another lead model.`,
+      }
+    if (!loading() && !canManage())
+      return { tone: 'lock', text: 'Only admins can change connections.' }
+    return undefined
+  }
   return (
     <SettingsSection
-      title="Agent models"
-      help="Default models for this workspace, from the providers above."
+      title={TITLE}
+      description={DESCRIPTION}
       bodyLayout="content"
       action={
-        <Button
-          size="sm"
+        <ActionButton
           variant="outline"
+          size="icon-sm"
+          aria-label="Refresh models"
+          tooltip="Refresh models"
           disabled={connections.isFetching || defaults.isFetching}
-          onClick={() => {
-            setNotice(undefined)
-            markWorkspaceLeadChanged(props.workspaceId)
-            void connections.refetch()
-            void defaults.refetch()
-          }}
+          onClick={refresh}
         >
-          Refresh models
-        </Button>
+          <RefreshCw
+            aria-hidden="true"
+            class={
+              connections.isFetching || defaults.isFetching
+                ? 'animate-spin motion-reduce:animate-none'
+                : undefined
+            }
+          />
+        </ActionButton>
       }
     >
-      <WorkspaceLeadStatus client={props.client} workspaceId={props.workspaceId} layout="rows" />
-      <div class="divide-y divide-border rounded-xl border border-border [&>[data-slot=empty-description]]:p-4">
-        <Show when={connections.isFetching || defaults.isFetching}>
-          <EmptyDescription role="status">Checking model connections…</EmptyDescription>
-        </Show>
-        <Show
-          when={
-            connections.isError ||
-            defaults.isError ||
-            inventory()?.availability === 'unavailable' ||
-            configured()?.availability === 'unavailable'
-          }
-        >
-          <EmptyDescription role="status">
-            Model setup is unavailable. Your lead customization, drafts and independent direct
-            sessions are preserved.
-          </EmptyDescription>
-        </Show>
+      <div class="flex flex-col gap-3" aria-busy={loading() || undefined}>
         <Show when={notice()}>
-          {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
-        </Show>
-        <For each={roles}>
-          {({ role, label, help }) => (
-            <ModelDefaultRow
-              label={label}
-              help={help}
-              options={rowOptions(role)}
-              selected={selectedOption(role)}
-              placeholder={defaultLabel(role)}
-              // Not disabled while a save is in flight: the trigger keeps focus, so Escape
-              // still reaches the dialog. setDefault ignores a second choice until it settles.
-              disabled={!canManage()}
-              onSelect={(option) => void setDefault(role, option.choice)}
-            />
+          {(shown) => (
+            <ModelPaneNotice tone={shown().tone} text={shown().text} action={shown().action} />
           )}
-        </For>
-        <Show
-          when={inventory()?.availability === 'available' && inventory()?.connections.length === 0}
-        >
-          <EmptyDescription role="status">
-            No models yet. Add a provider above to choose one.
-          </EmptyDescription>
+        </Show>
+        <WorkspaceLeadStatus
+          client={props.client}
+          workspaceId={props.workspaceId}
+          suppressNotice={Boolean(notice())}
+          onFailingChange={setLeadFailing}
+        />
+        <ModelRows>
+          <For each={roles}>
+            {({ role, label }) => (
+              <ModelDefaultRow
+                label={label}
+                options={rowOptions(role)}
+                selected={selectedOption(role)}
+                placeholder={placeholder(role)}
+                loading={loading() && !loadFailed()}
+                saving={savingRole() === role}
+                // Not disabled while a save is in flight: the trigger keeps focus, so Escape
+                // still reaches the dialog. setDefault ignores a second choice until it settles.
+                disabled={!canManage()}
+                onSelect={(option) => void setDefault(role, option.choice)}
+              />
+            )}
+          </For>
+        </ModelRows>
+        <Show when={!loadFailed()}>
+          <h3 class="mt-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            Connections
+          </h3>
+          <Show
+            when={listed()?.availability === 'available' ? listed() : undefined}
+            fallback={
+              <div class="flex min-h-13 items-center gap-3 rounded-lg border border-border px-3">
+                <Skeleton class="size-7.5" />
+                <Skeleton class="h-2.5 w-44" />
+              </div>
+            }
+          >
+            {(page) => (
+              <Show
+                when={page().connections.length}
+                fallback={
+                  <p
+                    role="status"
+                    class="rounded-lg border border-dashed border-border px-3.5 py-3 text-sm text-muted-foreground"
+                  >
+                    No model connections yet
+                  </p>
+                }
+              >
+                <ul aria-label="Model connections" class="flex flex-col gap-2">
+                  <For each={page().connections}>
+                    {(connection) => (
+                      <ConnectionRow connection={connection} updating={connections.isFetching} />
+                    )}
+                  </For>
+                </ul>
+              </Show>
+            )}
+          </Show>
         </Show>
       </div>
     </SettingsSection>
   )
 }
 
+function ModelRows(props: { children: JSX.Element }) {
+  return (
+    <div class="flex flex-col overflow-hidden rounded-lg border border-border divide-y divide-border">
+      {props.children}
+    </div>
+  )
+}
+
+/** One connection: provider initial, name, "account · N models", and a status tag. */
+function ConnectionRow(props: { connection: ApiModelConnection; updating: boolean }) {
+  const name = () => providerName(props.connection.provider)
+  const notReady = () =>
+    props.connection.models.filter((model) => !projectModelReadiness(model.readiness).ready).length
+  const models = () =>
+    props.connection.models.length === 1
+      ? props.connection.models[0]!.providerModel
+      : `${props.connection.models.length} models`
+  const tag = (): { text: string; class: string } =>
+    props.connection.status === 'revoked'
+      ? { text: 'Revoked', class: 'bg-destructive/14 text-destructive' }
+      : notReady()
+        ? { text: `${notReady()} needs setup`, class: 'bg-warning/14 text-warning' }
+        : { text: 'Ready', class: 'bg-success/14 text-success' }
+  return (
+    <li
+      class={cn(
+        'flex min-h-13 items-center gap-3 rounded-lg border border-border py-1.5 ps-3 pe-2',
+        {
+          'opacity-75': props.updating,
+        }
+      )}
+      aria-busy={props.updating || undefined}
+    >
+      <span
+        aria-hidden="true"
+        class="grid size-7.5 shrink-0 place-items-center rounded-lg bg-foreground/8 text-sm font-bold"
+      >
+        {name().charAt(0).toUpperCase()}
+      </span>
+      <span class="flex min-w-0 flex-1 flex-col">
+        <span class="text-sm font-medium">{name()}</span>
+        <span class="truncate text-xs text-muted-foreground">
+          {props.connection.accountRef} · {models()}
+        </span>
+      </span>
+      <Show
+        when={!props.updating}
+        fallback={<span class="shrink-0 text-xs text-muted-foreground">Updating</span>}
+      >
+        <span
+          class={`h-5.5 shrink-0 rounded-full px-2.5 text-xs leading-5.5 font-medium ${tag().class}`}
+        >
+          {tag().text}
+        </span>
+      </Show>
+    </li>
+  )
+}
+
 /**
  * One default-model row: a labelled Select over the eligible models. The shared
- * Select does not read the row's field context, so the visible label names the
- * trigger through `aria-labelledby`.
+ * Select does not read the row's field context, so the trigger is named by its label.
  */
 function ModelDefaultRow(props: {
   label: string
-  help: string
   options: readonly ModelOption[]
   selected: ModelOption | undefined
   placeholder: string
+  loading?: boolean
+  saving?: boolean
   disabled: boolean
   onSelect: (option: ModelOption) => void
 }) {
   return (
-    <SettingsRow label={props.label} help={props.help} data-slot="model-default-row">
+    <div class="flex min-h-12 items-center gap-3 py-1.5 ps-3.5 pe-2" data-slot="model-default-row">
+      <span class="flex-1 text-sm font-medium">{props.label}</span>
+      <Show when={props.saving}>
+        <span role="status" class="text-xs text-muted-foreground">
+          Saving
+        </span>
+      </Show>
       <Select<ModelOption>
         options={[...props.options]}
         value={props.selected}
@@ -271,17 +442,34 @@ function ModelDefaultRow(props: {
         optionValue="value"
         optionTextValue="label"
         optionDisabled="disabled"
-        placeholder={props.placeholder}
+        placeholder={props.loading ? <Skeleton class="h-2.5 w-30" /> : props.placeholder}
         disabled={props.disabled}
         itemComponent={(item) => (
-          <SelectItem item={item.item}>{item.item.rawValue.label}</SelectItem>
+          <SelectItem item={item.item}>
+            <span class="flex min-w-0 flex-col">
+              <span class="truncate">{item.item.rawValue.label}</span>
+              <span class="truncate text-xs text-muted-foreground">
+                {item.item.rawValue.provider}
+              </span>
+            </span>
+          </SelectItem>
         )}
       >
-        <SelectTrigger class="w-64 max-w-full" aria-label={props.label}>
-          <SelectValue />
+        <SelectTrigger class="w-58 max-w-full" aria-label={props.label}>
+          <SelectValue>
+            {(state) => {
+              const option = () => state.selectedOption() as ModelOption | undefined
+              return (
+                <span class="flex min-w-0 items-baseline gap-2">
+                  <span class="truncate font-medium">{option()?.label}</span>
+                  <span class="shrink-0 text-xs text-muted-foreground">{option()?.provider}</span>
+                </span>
+              )
+            }}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent />
       </Select>
-    </SettingsRow>
+    </div>
   )
 }

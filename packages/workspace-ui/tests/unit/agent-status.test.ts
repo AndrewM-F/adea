@@ -18,9 +18,9 @@ describe('truthful Agent status model', () => {
   test('never infers runtime or working state from persisted existence', () => {
     const status = agentStatusModel(agent)
     expect(status.configuration.label).toBe('Configured')
-    expect(status.runtime.label).toBe('Runtime unknown')
-    expect(status.execution.label).toBe('Activity unknown')
-    expect(JSON.stringify(status)).not.toMatch(/online|working/i)
+    expect(status.configuration.short).toBe('Ready')
+    expect(Object.keys(status)).toEqual(['configuration'])
+    expect(JSON.stringify(status)).not.toMatch(/online|working|runtime/i)
   })
 
   test('keeps profile problems on the configuration axis', () => {
@@ -28,6 +28,10 @@ describe('truthful Agent status model', () => {
       agentStatusModel({ ...agent, profile: { ...agent.profile, state: 'missing' } }).configuration
         .label
     ).toBe('Needs configuration')
+    expect(
+      agentStatusModel({ ...agent, profile: { ...agent.profile, state: 'missing' } }).configuration
+        .short
+    ).toBe('Needs setup')
   })
 
   test('a configured profile never masks an archived or invalid Agent lifecycle', () => {
@@ -58,6 +62,5 @@ describe('truthful Agent status model', () => {
     })
     expect(unavailable.configuration.label).toBe('Profile unavailable')
     expect(unavailable.configuration.detail).toContain('selected version is unchanged')
-    expect(unavailable.runtime.label).toBe('Runtime unknown')
   })
 })

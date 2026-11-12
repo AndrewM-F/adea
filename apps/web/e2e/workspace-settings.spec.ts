@@ -800,7 +800,10 @@ test('Providers replaces and removes a key, then adds one picked from the list w
   await form.getByRole('button', { name: 'Connect' }).click()
   await expect(panel.getByRole('status').filter({ hasText: 'Anthropic connected.' })).toBeVisible()
   await expect(page.getByRole('dialog', { name: 'Add an API key' })).toHaveCount(0)
-  await expect(panel.getByText('Anthropic', { exact: true })).toBeVisible()
+  // The provider's own row; Agent models also lists the connection by provider name.
+  await expect(
+    panel.locator('[data-slot="settings-row-label"]').getByText('Anthropic', { exact: true })
+  ).toBeVisible()
 
   const created = (await recordedRequests(page)).find(
     ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys')
@@ -935,8 +938,12 @@ test('replacing a key leaves roles on other providers as they were', async ({ pa
   })
   const panel = settingsPanel(page, 'Connections')
   // Put the lead on Anthropic first, in Agent models, as a person would.
-  await panel.getByRole('button', { name: /^Workspace Lead\b/u }).click()
-  await page.getByRole('option', { name: 'Anthropic · claude-sonnet-5-5', exact: true }).click()
+  await panel.getByRole('button', { name: /^Lead\b/u }).click()
+  await page
+    .getByRole('option')
+    .filter({ hasText: 'claude-sonnet-5-5' })
+    .filter({ hasText: 'Anthropic' })
+    .click()
   await expect
     .poll(async () => (await modelState(page)).defaults.lead?.connectionRef)
     .toBe('mconn_seed_anthropic')

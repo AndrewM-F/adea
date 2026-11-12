@@ -1,0 +1,77 @@
+import { describe, expect, test } from 'bun:test'
+import type { AgentSummary } from '@adea-ai/types'
+
+import { createRoot } from 'solid-js'
+
+import {
+  modelChoiceId,
+  newConversationAgents,
+  newConversationTitle,
+  payerLabel,
+} from '../../src/new-conversation-model'
+import {
+  newConversationRequests,
+  requestNewConversation,
+  takeNewConversationRequest,
+} from '../../src/new-conversation-intent'
+
+const agent = (id: string, overrides: Partial<AgentSummary> = {}) =>
+  ({ id, lifecycleState: 'active', name: id, ...overrides }) as AgentSummary
+
+describe('new conversation title', () => {
+  test('is the first non-empty line of the first message, with spaces collapsed', () => {
+    expect(newConversationTitle('\n  Plan   the next milestone \nwith details')).toBe(
+      'Plan the next milestone'
+    )
+  })
+
+  test('a long first line is shortened on a word boundary', () => {
+    const title = newConversationTitle(
+      'Review every open pull request in the adea repository and summarize what is blocked'
+    )
+    expect(title.length).toBeLessThanOrEqual(60)
+    expect(title.endsWith('…')).toBe(true)
+    expect(title).not.toContain('  ')
+  })
+
+  test('a blank message still gets a name', () => {
+    expect(newConversationTitle('   ')).toBe('New conversation')
+  })
+})
+
+describe('who a new conversation can be with', () => {
+  test('active Agents only, the workspace lead first', () => {
+    const list = newConversationAgents([
+      agent('claude'),
+      agent('archived', { lifecycleState: 'archived' }),
+      agent('octy', { isWorkspaceLead: true }),
+    ])
+    expect(list.map(({ id }) => id)).toEqual(['octy', 'claude'])
+  })
+})
+
+describe('model and payer pills', () => {
+  test('a model choice is one stable id', () => {
+    expect(modelChoiceId({ connectionRef: 'mc_1', providerModel: 'sonnet' })).toBe('mc_1::sonnet')
+  })
+
+  test('who pays follows the chosen model, and the default when none is chosen', () => {
+    expect(payerLabel(undefined)).toBe('Workspace default')
+    expect(payerLabel('hq_managed')).toBe('Adea managed')
+    expect(payerLabel('byo_api')).toBe('Your API key')
+  })
+})
+
+describe('a New conversation asked for from Virtual view', () => {
+  test('is taken once, and announces itself to whoever tracks requests', () => {
+    expect(takeNewConversationRequest()).toBe(false)
+    createRoot((dispose) => {
+      const before = newConversationRequests()
+      requestNewConversation()
+      expect(newConversationRequests()).toBe(before + 1)
+      dispose()
+    })
+    expect(takeNewConversationRequest()).toBe(true)
+    expect(takeNewConversationRequest()).toBe(false)
+  })
+})

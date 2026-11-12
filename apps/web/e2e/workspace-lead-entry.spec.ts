@@ -132,6 +132,33 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
     if (/^\/api\/.*\/model-connections(\/|$)/.test(new URL(request.url()).pathname))
       state.modelConnectionRequests.push(request.url())
   })
+  // The Profile dropdown offers the workspace's approved profiles (a Control Plane route).
+  await page.route('**/api/workspaces/*/skills/profiles', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      json: {
+        canManage: true,
+        items: [
+          {
+            createdAt: '2026-10-01T00:00:00.000Z',
+            displayName: 'Lead approved',
+            id: 'prf_lead_approved',
+            kind: 'profile',
+            latestVersion: {
+              contentDigest: 'sha256:lead-approved',
+              createdAt: '2026-10-01T00:00:00.000Z',
+              lifecycle: 'published',
+              revision: 1,
+              version: '1',
+              versionId: 'pfv_lead_v1',
+            },
+            owner: 'workspace',
+            readOnly: false,
+          },
+        ],
+      },
+    })
+  )
   await page.route('**/api/v1/workspaces/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -227,8 +254,6 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
   return state
 }
 
-const leadStatus = (page: Page) => page.getByRole('region', { name: 'Workspace lead' })
-
 async function openAgents(page: Page) {
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
 }
@@ -239,24 +264,42 @@ async function openWorkspaceSettings(page: Page) {
   await page.getByRole('menuitem', { name: 'Workspace settings…' }).click()
 }
 
+/**
+ * The lead's setup status now lives only in Settings › Connections › Agent models; the Agents
+ * roster provisions the lead without a visible status block.
+ */
+async function openAgentModels(page: Page) {
+  await openWorkspaceSettings(page)
+  const details = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await expect(details).toBeVisible()
+  await details.getByRole('tab', { name: 'Connections', exact: true }).click()
+  await expect(details.getByRole('heading', { name: 'Agent models' })).toBeVisible()
+  return details
+}
+
+const leadState = (page: Page) =>
+  page.getByRole('dialog', { name: 'Settings', exact: true }).getByTestId('lead-setup-state')
+
+async function closeSettings(page: Page) {
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(0)
+}
+
 test('the Agents entry provisions the structural lead once and keeps the roster usable', async ({
   page,
 }) => {
   const state = await mountShell(page)
   await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    { timeout: 30_000 }
-  )
-  // The available roster agent is not the lead: setup never reads as ready. The blocked copy
-  // itself says "Choose a ready model", so the proof is the state and the ready-state sentence.
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).not.toHaveAttribute(
-    'data-state',
-    'setup_ready'
-  )
-  await expect(leadStatus(page)).not.toContainText('A ready model is selected for the lead')
+  await expect.poll(() => state.posts, { timeout: 30_000 }).toBe(1)
   await expect(page.getByText('Research Agent').first()).toBeVisible()
+  // The roster shows no lead status block: setup status is in Agent models.
+  await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveCount(0)
+  await openAgentModels(page)
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
+    timeout: 30_000,
+  })
+  // The available roster agent is not the lead: setup never reads as ready.
+  await expect(leadState(page)).not.toHaveAttribute('data-state', 'setup_ready')
   expect(state.posts).toBe(1)
   expect(state.modelConnectionRequests).toEqual([])
 })
@@ -264,40 +307,34 @@ test('the Agents entry provisions the structural lead once and keeps the roster 
 test('re-entering Agents after a reload does not provision the lead again', async ({ page }) => {
   const state = await mountShell(page)
   await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    { timeout: 30_000 }
-  )
+  await expect.poll(() => state.posts, { timeout: 30_000 }).toBe(1)
   await page.reload()
   await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    { timeout: 30_000 }
-  )
+  await openAgentModels(page)
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
+    timeout: 30_000,
+  })
   expect(state.posts).toBe(1)
   expect(state.gets).toBeGreaterThanOrEqual(2)
 })
 
-test('a failed lead provisioning shows a retryable error while the roster stays usable', async ({
+test('a failed lead provisioning shows a retryable error in Agent models while the roster stays usable', async ({
   page,
 }) => {
   const state = await mountShell(page)
-  state.postsFail = 1
+  // The Agents surface's attempt and the pane's own attempt both fail.
+  state.postsFail = 2
   await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'provisioning_failed',
-    { timeout: 30_000 }
-  )
+  await expect.poll(() => state.posts, { timeout: 30_000 }).toBe(1)
   await expect(page.getByText('Research Agent').first()).toBeVisible()
-  await leadStatus(page).getByRole('button', { name: 'Try again' }).click()
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked'
-  )
-  expect(state.posts).toBe(2)
+  const details = await openAgentModels(page)
+  await expect(leadState(page)).toHaveAttribute('data-state', 'provisioning_failed', {
+    timeout: 30_000,
+  })
+  await expect(leadState(page)).toContainText('Couldn’t set up the lead.')
+  await details.getByRole('button', { name: 'Try again' }).click()
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked')
+  expect(state.posts).toBe(3)
 })
 
 test('a non-member lead read is unavailable, never provisions, and offers no success state', async ({
@@ -305,13 +342,10 @@ test('a non-member lead read is unavailable, never provisions, and offers no suc
 }) => {
   const state = await mountShell(page, { nonMember: true })
   await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'unavailable',
-    { timeout: 30_000 }
-  )
-  await expect(leadStatus(page)).toContainText('could not be read')
-  await expect(leadStatus(page)).not.toContainText('ready')
+  await openAgentModels(page)
+  await expect(leadState(page)).toHaveAttribute('data-state', 'unavailable', { timeout: 30_000 })
+  await expect(leadState(page)).toContainText('Couldn’t read the lead’s status.')
+  await expect(leadState(page)).not.toContainText('ready')
   expect(state.posts).toBe(0)
   expect(state.gets).toBeGreaterThanOrEqual(1)
 })
@@ -329,66 +363,35 @@ test('a workspace switch while the lead write is parked never applies it to the 
   await page.getByRole('menuitemradio', { name: /^Home( |$)/ }).click()
   await expect(page.getByRole('button', { name: 'Switch workspace, current: Home' })).toBeVisible()
   await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    { timeout: 30_000 }
-  )
+  await openAgentModels(page)
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
+    timeout: 30_000,
+  })
 
   releaseWrite()
   // The Work write completes server-side, but Home's status must stay Home's own.
   await expect.poll(() => state.lead).not.toBeNull()
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked'
-  )
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked')
   // Home already has its lead (approved profile, no eligible model): the switch must not provision there, and Work's result must not show here.
   expect(state.home.posts).toBe(0)
   expect(state.posts).toBe(1)
 })
 
-test('refreshing agent models in workspace settings reloads the Agents lead status behind it', async ({
-  page,
-}) => {
+test('refreshing agent models in workspace settings reloads the lead status', async ({ page }) => {
   const state = await mountShell(page)
   await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    { timeout: 30_000 }
-  )
+  await expect.poll(() => state.posts, { timeout: 30_000 }).toBe(1)
 
-  await openWorkspaceSettings(page)
-  const details = page.getByRole('dialog', { name: 'Settings', exact: true })
-  await expect(details).toBeVisible()
-  await details.getByRole('tab', { name: 'Connections', exact: true }).click()
-  await expect(details.getByRole('heading', { name: 'Agent models' })).toBeVisible()
-  // Both lead statuses (the pane's and the Agents surface's) have settled.
-  await expect(details.getByTestId('lead-setup-state')).toBeVisible()
+  const details = await openAgentModels(page)
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
+    timeout: 30_000,
+  })
   const before = state.gets
 
   await details.getByRole('button', { name: 'Refresh models', exact: true }).click()
   await expect.poll(() => state.gets).toBeGreaterThan(before)
-  await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked'
-  )
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked')
   expect(state.posts).toBe(1)
-})
-
-test('the lead status sits inside the roster padding, under the header', async ({ page }) => {
-  await mountShell(page)
-  await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toBeVisible({ timeout: 30_000 })
-  const directory = await page.locator('section.conventional-directory').boundingBox()
-  const header = await page.locator('.conventional-surface-header').boundingBox()
-  const status = await leadStatus(page).boundingBox()
-  expect(directory).not.toBeNull()
-  expect(header).not.toBeNull()
-  expect(status).not.toBeNull()
-  // Inside the directory's left padding, and below the header rather than flush to the top.
-  expect(status!.x).toBeGreaterThanOrEqual(directory!.x + 16)
-  expect(status!.y).toBeGreaterThanOrEqual(header!.y + header!.height)
 })
 
 test('an auto-provisioned lead reaches Customize, and its profile save updates the mounted status without a reload', async ({
@@ -396,12 +399,7 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
 }) => {
   const state = await mountShell(page)
   await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    { timeout: 30_000 }
-  )
-  expect(state.posts).toBe(1)
+  await expect.poll(() => state.posts, { timeout: 30_000 }).toBe(1)
   // The provisioned lead is a roster row, so Customize reaches the same agent.
   const leadCard = page
     .locator('article')
@@ -415,21 +413,21 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
   await page.evaluate(() => {
     ;(window as unknown as { journeyDocument: string }).journeyDocument = 'same'
   })
-  await leadCard.getByRole('button', { name: 'Customize', exact: true }).click()
+  await leadCard.getByRole('button', { name: /^Customize / }).click()
   const form = page.locator('form.conventional-agent-customization')
-  await form.getByLabel('Profile ID').fill('prf_lead_approved')
-  await form.getByLabel('Profile version ID').fill('pfv_lead_v1')
+  await form.getByRole('button', { name: 'Profile' }).click()
+  await page.getByRole('option', { name: /^Lead approved/ }).click()
   await form.getByRole('button', { name: 'Save changes' }).click()
 
   // The roster refetch and the status both settle on the saved profile, which no machine runs.
   await expect.poll(() => state.profileSaves).toBe(1)
   expect(state.profileSaveAgentId).toBe(state.lead?.id)
-  await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'profile_not_on_device',
-    { timeout: 30_000 }
-  )
-  await expect(page.getByText('prf_lead_approved').first()).toBeVisible()
+  await expect(page.getByText('prf_lead_approved').first()).toBeVisible({ timeout: 30_000 })
+  await openAgentModels(page)
+  await expect(leadState(page)).toHaveAttribute('data-state', 'profile_not_on_device', {
+    timeout: 30_000,
+  })
+  await closeSettings(page)
   // Setup stayed idempotent and the document was never reloaded.
   expect(state.posts).toBe(1)
   expect(
@@ -437,31 +435,16 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
   ).toBe('same')
 })
 
-test('without an approved machine the lead stays blocked before a key, with unknown placement', async ({
-  page,
-}) => {
+test('without an approved machine the lead stays blocked before a key', async ({ page }) => {
   const state = await mountShell(page, { availableLead: true })
   await openAgents(page)
-  const main = page.locator('#workspace-main')
-  await expect(main.getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    {
-      timeout: 30_000,
-    }
-  )
-  await expect(main.getByTestId('lead-placement')).toHaveAttribute('data-state', 'unknown')
-  await expect(main.getByTestId('lead-placement')).toContainText('no device is set to run')
-  await expect(main.getByTestId('lead-audience')).toContainText('Visible to workspace members')
-
   // Agent models in workspace settings are unavailable here, and no lead model can be chosen.
-  await openWorkspaceSettings(page)
-  const details = page.getByRole('dialog', { name: 'Settings', exact: true })
-  await expect(details).toBeVisible()
-  await details.getByRole('tab', { name: 'Connections', exact: true }).click()
-  await expect(details.getByRole('heading', { name: 'Agent models' })).toBeVisible()
-  await expect(details.getByText(/^Model setup is unavailable\./)).toBeVisible()
-  await expect(details.getByRole('button', { name: /^Workspace Lead\b/ })).toBeDisabled()
+  const details = await openAgentModels(page)
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
+    timeout: 30_000,
+  })
+  await expect(details.getByText('Couldn’t load model settings.', { exact: true })).toBeVisible()
+  await expect(details.getByRole('button', { name: /^Lead\b/ })).toBeDisabled()
   // The client refuses before sending: Adea is never asked for model connections.
   expect(state.modelConnectionRequests).toEqual([])
   expect(state.posts).toBe(0)

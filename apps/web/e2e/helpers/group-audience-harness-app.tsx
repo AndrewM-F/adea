@@ -11,21 +11,17 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { createMemo, createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import {
-  CreateGroupDialog,
   GroupManageDialog,
   type GroupAudienceContext,
-  type GroupCreateRequest,
   type GroupGrantActions,
   type GroupRosterSaveRequest,
 } from '../../../../packages/workspace-ui/src/group-audience'
 
 /**
- * The group-management dialogs over an in-page stand-in for the server.
- * Every identity here is synthetic. The stand-in keeps the rules the UI depends on: a repeated idempotency
- * key with the same payload answers the stored group, a different payload is refused, a roster write needs
- * the version it was drafted on, and the request carries a selection of identities, never a grant (the
- * server issues those). It exposes switches the
- * browser test pulls: a lost response, a refusal, revoked access, a slow answer and a concurrent edit.
+ * The manage-group dialog over an in-page stand-in for the server. Every identity here is synthetic. The
+ * stand-in keeps the rules the UI depends on: a roster write needs the version it was drafted on, and the
+ * request carries a selection of identities, never a grant (the server issues those). It exposes switches
+ * the browser test pulls: a lost response, revoked access, a slow answer and a concurrent edit.
  */
 export const harnessIds = {
   acme: '11111111-0000-4000-8000-0000000000a1',
@@ -65,17 +61,10 @@ const members = (role: WorkspaceMemberSummary['role'] = 'owner'): WorkspaceMembe
   { displayName: 'Morgan', role, userId: ids.me },
 ]
 
-type CreateMode = 'hold' | 'lost' | 'ok' | 'rejected' | 'unavailable'
 type SaveMode = 'forbidden' | 'hold' | 'lost' | 'lost-before' | 'ok' | 'unauthorized' | 'unknown'
 
 export type AudienceHarness = {
   calls: {
-    created: {
-      channelId: string
-      idempotencyKey: string
-      selection: ApiGroupSelection
-      title: string
-    }[]
     saves: { expectedVersion: number; selection: ApiGroupSelection }[]
     staleReads: number
     /** Grant actions the manage dialog sent, by member and what was asked. */
@@ -85,8 +74,6 @@ export type AudienceHarness = {
   concurrentEdit: () => void
   /** Removes a member from the tenant's list, as a membership revocation would. */
   dropMember: (userId: string) => void
-  groups: () => { channelId: string; participants: ConversationParticipantRef[]; title: string }[]
-  nextCreate: (mode: CreateMode) => void
   /**
    * How the next manage save ends: refused as signed out or forbidden, or committed on the server but with the
    * answer lost (`lost`) or garbled (`unknown`), or lost before the server saw it (`lost-before`).
@@ -94,9 +81,10 @@ export type AudienceHarness = {
   nextSave: (mode: SaveMode) => void
   /** The next manage save is refused as a stale version without the page having been told. */
   nextSaveIsStale: () => void
-  releaseCreate: () => void
   /** Lets a held manage save answer (see nextSave('hold')). */
   releaseSave: () => void
+  /** Archives the stored group, or makes it active again. */
+  setArchived: (archived: boolean) => void
   setRole: (role: WorkspaceMemberSummary['role']) => void
   /** Moves the page to another workspace (`other`) or back, or to another account. */
   switchAccount: (userId: string) => void
@@ -138,66 +126,10 @@ const EARLIER_SECRET = 'Q3 acquisition target is Initech'
 const unavailable = () => new ApiClientError('Workspace unavailable', 404, 'workspace_unavailable')
 
 function build() {
-  const calls: AudienceHarness['calls'] = { created: [], grants: [], saves: [], staleReads: 0 }
-  const stored = new Map<string, { channel: ChannelSummary; fingerprint: string }>()
-  let createMode: CreateMode = 'ok'
+  const calls: AudienceHarness['calls'] = { grants: [], saves: [], staleReads: 0 }
   let staleNext = false
   let saveMode: SaveMode = 'ok'
-  let gate: { promise: Promise<void>; release: () => void } | undefined
   let saveGate: { promise: Promise<void>; release: () => void } | undefined
-
-  const onCreate = async (_title: string, request?: GroupCreateRequest) => {
-    if (!request) throw new Error('The dialog always names its request')
-    calls.created.push({
-      channelId: request.channelId,
-      idempotencyKey: request.idempotencyKey,
-      selection: request.selection,
-      title: request.title,
-    })
-    if (createMode === 'hold') await gate?.promise
-    if (createMode === 'unavailable') throw unavailable()
-    if (createMode === 'rejected') {
-      createMode = 'ok'
-      throw new ApiClientError('rejected', 400, 'group_grant_rejected', undefined, [
-        {
-          participant: { kind: 'user', userId: ids.alexAdmin },
-          reason: 'participant_cross_tenant',
-        },
-      ])
-    }
-    // The server issues every grant from the selection; the creator is always the founding member.
-    const participants: ConversationParticipantRef[] = [
-      { kind: 'user', userId: currentUserId() },
-      ...request.selection.humans.map((userId) => ({ kind: 'user' as const, userId })),
-      ...request.selection.agents.map(({ agentId }) => ({ agentId, kind: 'agent' as const })),
-    ]
-    const fingerprint = JSON.stringify([
-      request.title,
-      participants.map((p) => JSON.stringify(p)).toSorted(),
-    ])
-    const prior = stored.get(request.idempotencyKey)
-    if (prior) {
-      if (prior.fingerprint !== fingerprint)
-        throw new ApiClientError('Channel idempotency conflict', 409, 'conversation_conflict')
-    } else {
-      stored.set(request.idempotencyKey, {
-        channel: {
-          ...channel(),
-          id: request.channelId,
-          participants,
-          title: request.title,
-          version: 1,
-          workspaceId: workspaceId(),
-        },
-        fingerprint,
-      })
-    }
-    if (createMode === 'lost') {
-      createMode = 'ok'
-      throw new TypeError('Failed to fetch')
-    }
-    return stored.get(request.idempotencyKey)!.channel
-  }
 
   const onSave = async (request: GroupRosterSaveRequest) => {
     calls.saves.push({ expectedVersion: request.expectedVersion, selection: request.selection })
@@ -256,19 +188,6 @@ function build() {
         version: value.version + 1,
       })),
     dropMember: (userId) => setDropped((value) => [...value, userId]),
-    groups: () =>
-      [...stored.values()].map(({ channel: created }) => ({
-        channelId: created.id,
-        participants: [...created.participants],
-        title: created.title,
-      })),
-    nextCreate: (mode) => {
-      createMode = mode
-      if (mode === 'hold') {
-        const { promise, resolve } = Promise.withResolvers<void>()
-        gate = { promise, release: resolve }
-      }
-    },
     nextSave: (mode) => {
       saveMode = mode
       if (mode === 'hold') {
@@ -279,16 +198,13 @@ function build() {
     nextSaveIsStale: () => {
       staleNext = true
     },
-    releaseCreate: () => {
-      createMode = 'ok'
-      gate?.release()
-      gate = undefined
-    },
     releaseSave: () => {
       saveMode = 'ok'
       saveGate?.release()
       saveGate = undefined
     },
+    setArchived: (archived) =>
+      setChannel((value) => ({ ...value, lifecycleState: archived ? 'archived' : 'active' })),
     setRole: setMemberRole,
     switchAccount: setCurrentUserId,
     switchGroup: (to) =>
@@ -332,15 +248,12 @@ function build() {
       calls.grants.push({ action: 'share', expiresInMs, participant })
     },
   }
-  return { onCreate, onSave, calls, grants, refresh: () => void (calls.staleReads += 1) }
+  return { onSave, calls, grants, refresh: () => void (calls.staleReads += 1) }
 }
 
 function Harness() {
   const server = build()
-  const [dialog, setDialog] = createSignal<
-    'create' | 'create-bare' | 'manage' | 'manage-grants' | 'manage-readonly' | ''
-  >('')
-  const [opened, setOpened] = createSignal<string>('')
+  const [dialog, setDialog] = createSignal<'manage' | 'manage-grants' | ''>('')
   const audience = createMemo<GroupAudienceContext>(() => ({
     agentHomes: new Map(),
     agents: [
@@ -357,35 +270,8 @@ function Harness() {
   }))
   return (
     <main>
-      <Button onClick={() => setDialog('create')}>Open new group</Button>
-      <Button onClick={() => setDialog('create-bare')}>Open the app's group dialog</Button>
       <Button onClick={() => setDialog('manage')}>Open manage</Button>
       <Button onClick={() => setDialog('manage-grants')}>Open group access</Button>
-      <output aria-label="Opened conversation">{opened()}</output>
-      <Show when={dialog() === 'create'}>
-        <CreateGroupDialog
-          audience={audience()}
-          busy={false}
-          scope={{ accountId: currentUserId(), workspaceId: workspaceId() }}
-          onClose={() => setDialog('')}
-          onCreate={server.onCreate}
-          onOpen={(id) => {
-            setOpened(id)
-            setDialog('')
-          }}
-          open
-        />
-      </Show>
-      <Show when={dialog() === 'create-bare'}>
-        {/* The production entry: no audience lists, only the scope the host always knows. */}
-        <CreateGroupDialog
-          busy={false}
-          scope={{ accountId: currentUserId(), workspaceId: workspaceId() }}
-          onClose={() => setDialog('')}
-          onCreate={server.onCreate}
-          open
-        />
-      </Show>
       <Show when={dialog() === 'manage'}>
         <GroupManageDialog
           audience={audience()}

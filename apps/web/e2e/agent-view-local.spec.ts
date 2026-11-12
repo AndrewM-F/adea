@@ -71,11 +71,15 @@ test('no account: add a provider from the list, and its models are ready to choo
   })
   await expect(panel.getByRole('button', { name: 'Remove OpenAI' })).toBeVisible()
 
-  for (const role of ['Workspace Lead', 'Workspace Threads', 'Direct Sessions']) {
-    const trigger = panel.getByRole('button', { name: new RegExp(`^${role}\\b`, 'u') })
+  for (const role of [/^Lead\b/u, /^Threads\b/u, /^Direct sessions\b/u]) {
+    const trigger = panel.getByRole('button', { name: role })
     await expectReachable(trigger)
     await trigger.click()
-    await page.getByRole('option', { name: 'OpenAI · gpt-5', exact: true }).click()
+    await page
+      .getByRole('option')
+      .filter({ hasText: /^gpt-5(?!-)/u })
+      .filter({ hasText: 'OpenAI' })
+      .click()
     await expect(trigger).toContainText('gpt-5')
     await expect(page.getByRole('listbox')).toHaveCount(0)
   }
@@ -96,7 +100,7 @@ async function openOctyConversation(page: Page, existing = true) {
       .click()
   } else {
     await page.getByText('Start with an Agent').first().click()
-    await page.getByRole('button', { name: 'Open conversation' }).click()
+    await page.getByRole('button', { name: 'Open chat' }).click()
   }
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible()
 }
@@ -201,21 +205,15 @@ test('no account: New conversation starts a conversation with the lead on this m
     .getByRole('region', { name: 'Conversations' })
     .getByRole('button', { name: 'New conversation' })
     .click()
-  const dialog = page.getByRole('dialog', { name: 'New conversation' })
-  await expect(dialog).toBeVisible()
-  await dialog.getByRole('textbox', { name: 'Conversation name' }).fill('Weekend plan')
-  const create = dialog.getByRole('button', { name: 'Create conversation' })
-  await expectReachable(create)
-  await create.click()
-  // Created on this machine: the dialog closes instead of saying the workspace is unavailable.
-  await expect(dialog).toBeHidden()
-  await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible()
+  // An empty chat with the lead: no dialog, no name to choose. The first message creates the
+  // conversation on this machine and is named after it.
+  await expect(page.getByRole('heading', { name: 'What should we work on?' })).toBeVisible()
+  await sendAndStart(page, 'Weekend plan')
   await expect(
     page
       .getByRole('navigation', { name: 'Conversations' })
       .getByRole('button', { name: 'Octy · Weekend plan', exact: true })
   ).toBeVisible()
-  await sendAndStart(page, 'hello from a new conversation')
   await expect(page.getByText('Local durable answer from the device Pi host.')).toBeVisible({
     timeout: 60_000,
   })

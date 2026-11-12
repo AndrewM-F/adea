@@ -12,6 +12,8 @@ import type {
 import { LEAD_PROFILE_NOT_ON_DEVICE, LEAD_TURN_MACHINE_MISMATCH } from '@adea-ai/types'
 import { projectModelFunding, type ProjectedModelFunding } from './lead-model-state'
 import {
+  LEAD_TURN_EXPIRED_COPY,
+  LEAD_TURN_NEW_ADMISSION_COPY,
   leadTurnMachineMismatchCopy,
   leadTurnQueuedCopy,
   leadTurnQueueExpiredCopy,
@@ -135,6 +137,16 @@ export function leadChildAllowanceText(allowance: ApiLeadChildAllowance | undefi
   return `Child allowance: up to ${usdFromMicrounits(allowance.maximumMicrounits)} and ${tokens.toLocaleString('en-US')} ${tokens === 1 ? 'token' : 'tokens'} for child executions.`
 }
 
+/** The allowance as a short chip: "$5.00 · 200k tokens", "No allowance set", "Allowance hidden". */
+export function leadChildAllowanceChip(allowance: ApiLeadChildAllowance | undefined): string {
+  if (!allowance) return 'Allowance hidden'
+  if (allowance.state === 'not_stated') return 'No allowance set'
+  const tokens = new Intl.NumberFormat('en-US', { notation: 'compact' })
+    .format(allowance.maximumTokens)
+    .toLowerCase()
+  return `${usdFromMicrounits(allowance.maximumMicrounits)} · ${tokens} ${allowance.maximumTokens === 1 ? 'token' : 'tokens'}`
+}
+
 export function leadFundingBinding(
   turn: ApiLeadTurnStatus | null
 ): ApiModelFundingBinding | undefined {
@@ -227,7 +239,7 @@ export function createLeadTurnViewController(options: {
           ? `${LEAD_PROFILE_NOT_ON_DEVICE_DETAIL} Your saved message and draft are preserved.`
           : refusal === LEAD_TURN_MACHINE_MISMATCH
             ? leadTurnMachineMismatchCopy(boundMachine(options.scope().workspaceId))
-            : 'Lead status is unavailable. Your saved message and draft are preserved.',
+            : 'Status unavailable. Draft kept.',
     })
   }
 
@@ -361,8 +373,7 @@ export function createLeadTurnViewController(options: {
       if (!leadPreparationCurrent(turn, now())) {
         update({
           funding: null,
-          notice:
-            'Preparation expired. Model work was not started; refresh the existing admission.',
+          notice: LEAD_TURN_EXPIRED_COPY,
         })
         return
       }
@@ -375,8 +386,7 @@ export function createLeadTurnViewController(options: {
         update({
           funding: fresh,
           requiresNewAdmission: true,
-          notice:
-            'Model or payer authorization changed. This attempt remains blocked. A new canonical admission is required; retry controls are not yet available.',
+          notice: LEAD_TURN_NEW_ADMISSION_COPY,
         })
         return
       }

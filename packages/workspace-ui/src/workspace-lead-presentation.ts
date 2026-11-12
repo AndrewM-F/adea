@@ -34,6 +34,19 @@ const UNKNOWN_PLACEMENT: WorkspaceLeadPlacement = {
   label: 'Not chosen yet: no device is set to run this workspace’s lead.',
 }
 
+/** Where lead work runs, from the inventory's bound target only: "This device · Pi durable 1.1". */
+export function executionTargetLabel(
+  target: ApiModelConnectionsResponse['target'] | null | undefined
+): string | null {
+  if (!target) return null
+  const location = Object.hasOwn(LOCATIONS, target.location)
+    ? LOCATIONS[target.location]
+    : undefined
+  const harness = Object.hasOwn(HARNESSES, target.harness) ? HARNESSES[target.harness] : undefined
+  if (!location || !harness) return null
+  return `${location} · ${harness}${target.harnessVersion ? ` ${target.harnessVersion}` : ''}`
+}
+
 export function projectWorkspaceLeadPresentation(input: {
   lead: AgentSummary | null | undefined
   /** False when the lead record could not be read: its state is unknown, not absent. */

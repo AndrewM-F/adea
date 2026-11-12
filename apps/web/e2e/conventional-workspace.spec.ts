@@ -784,7 +784,36 @@ async function mockConnectedWorkspace(page: Page) {
       return route.fulfill({ contentType: 'application/json', json: { channel } })
     }
     if (request.method() === 'POST' && url.pathname.endsWith('/channels')) {
-      const body = request.postDataJSON() as { agentId?: string; kind: string; title: string }
+      const body = request.postDataJSON() as {
+        agentId?: string
+        kind: string
+        mode?: string
+        title: string
+      }
+      if (body.kind === 'direct_agent' && body.mode === 'new_topic') {
+        // New conversation: a fresh, named topic with the chosen Agent.
+        const topic = {
+          agentId: body.agentId,
+          createdAt: timestamp,
+          id: `channel-topic-${mutableChannels.length}`,
+          isPrimaryProjectChannel: false,
+          kind: 'direct_agent' as const,
+          lifecycleState: 'active' as const,
+          participants: [user, { agentId: body.agentId!, kind: 'agent' as const }],
+          sortOrder: mutableChannels.length,
+          title: body.title,
+          updatedAt: timestamp,
+          version: 1,
+          visibility: 'participants' as const,
+          workspaceId: workspace.id,
+        }
+        mutableChannels.push(topic as (typeof mutableChannels)[number])
+        return route.fulfill({
+          contentType: 'application/json',
+          json: { channel: topic },
+          status: 201,
+        })
+      }
       if (body.kind === 'direct_agent') {
         const directChannel = mutableChannels.find(
           (channel) => channel.kind === 'direct_agent' && channel.agentId === body.agentId
@@ -1212,7 +1241,9 @@ test('renders empty and populated workspace states', async ({ page }) => {
   })
 })
 
-test('centers creation dialogs in the viewport', async ({ page }) => {
+test('New conversation opens an empty chat in place, not a dialog, at every width', async ({
+  page,
+}) => {
   await mockConnectedWorkspace(page)
   await page.goto('/')
   await expect(workspaceNav(page)).toBeVisible()
@@ -1223,11 +1254,7 @@ test('centers creation dialogs in the viewport', async ({ page }) => {
     await page.setViewportSize(viewport)
     // The published composition renders two structural variants: the desktop
     // aside in the workspace frame, and a mobile aside inside the sheet's
-    // dialog content — which some platforms keep mounted (and laid out) after
-    // the sheet closes. Select the variant the viewport actually presents:
-    // the desktop aside above 48rem, and below it the mobile aside inside the
-    // open sheet's dialog (its wrapper carries data-expanded only while the
-    // sheet is open) — never a visibility probe, which is platform-dependent.
+    // dialog content. Select the variant the viewport actually presents.
     const navigation =
       viewport.width > 768
         ? page.locator('aside[data-contextual-sidebar="desktop"]')
@@ -1235,16 +1262,10 @@ test('centers creation dialogs in the viewport', async ({ page }) => {
             .locator('[role="dialog"][data-expanded]')
             .locator('aside[data-contextual-sidebar="mobile"]')
     if (!(await navigation.isVisible())) {
-      // Crossing below 48rem closed the shared navigation and the frame-only
-      // opener is display:none in that layout, so reopen through the top-bar
-      // toggle that survives the narrow breakpoint. The crossing can replace
-      // the toggle between hit-testing and its handler running, so the click
-      // retries until the navigation answers.
+      // Crossing below 48rem closed the shared navigation; reopen it through the
+      // top-bar toggle, retrying while the crossing replaces the toggle.
       const toggle = page.getByRole('button', { name: 'Expand contextual sidebar' })
       for (let attempt = 0; attempt < 3 && !(await navigation.isVisible()); attempt += 1) {
-        // Bound the click like the probe: a landed click renames the toggle
-        // to its collapse variant, and an unbounded retry would wait the
-        // whole timeout against the renamed-away locator.
         await toggle.click({ timeout: 2_000 }).catch(() => undefined)
         await expect(navigation)
           .toBeVisible({ timeout: 2_000 })
@@ -1252,15 +1273,26 @@ test('centers creation dialogs in the viewport', async ({ page }) => {
       }
     }
     await expect(navigation).toBeVisible()
-    await navigation.getByRole('button', { name: 'New conversation', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'New conversation' })
-    const box = await dialog.boundingBox()
-    expect(box).not.toBeNull()
-    expect(Math.abs(box!.x + box!.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(2)
-    expect(Math.abs(box!.y + box!.height / 2 - viewport.height / 2)).toBeLessThanOrEqual(2)
-    await page.keyboard.press('Escape')
-    await expect(dialog).not.toBeVisible()
+    await navigation
+      .getByRole('region', { name: 'Conversations' })
+      .getByRole('button', { name: 'New conversation', exact: true })
+      .first()
+      .click()
+    const main = page.locator('#workspace-main')
+    await expect(main.getByRole('heading', { name: 'What should we work on?' })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'New conversation' })).toHaveCount(0)
+    const composer = main.getByRole('textbox', { name: 'Message' })
+    await expect(composer).toBeVisible()
+    // The composer sits centred in the main column.
+    const mainBox = (await main.boundingBox())!
+    const box = (await composer.boundingBox())!
+    expect(Math.abs(box.x + box.width / 2 - (mainBox.x + mainBox.width / 2))).toBeLessThanOrEqual(2)
+    await expect(main.getByRole('group', { name: 'Suggested prompts' })).toBeVisible()
   }
+  // The open empty chat is listed first in the sidebar as the current row.
+  await expect(
+    page.locator('aside[data-contextual-sidebar="desktop"] [data-new-conversation-row]')
+  ).toHaveAttribute('data-active', '')
 })
 
 test('uses the published Adea Light semantic theme by default', async ({ page }) => {
@@ -1428,32 +1460,61 @@ test('the artifact detail keeps the surface header composition', async ({ page }
   expect(composition!.h1Weight).toBe('600')
 })
 
-test('New conversation starts with the existing lead Agent and never creates one', async ({
+test('New conversation talks to the existing lead Agent and the first message creates it', async ({
   page,
 }) => {
   await mockConnectedWorkspace(page)
-  const created: string[] = []
-  // The roster carries the lead like the product does; the conversation dialog seeds it.
+  const submissions = await captureMessageSubmissions(page)
+  const createdAgents: string[] = []
+  const createdChannels: Record<string, unknown>[] = []
+  // The roster carries the lead like the product does; the empty chat defaults to it.
   await page.route('**/api/v1/workspaces/workspace-e2e/agents', (route) =>
     route.request().method() === 'GET'
       ? route.fulfill({ contentType: 'application/json', json: [workspaceLead, ...agents] })
       : route.fallback()
   )
   page.on('request', (request) => {
-    if (request.method() === 'POST' && /\/agents\/?$/.test(new URL(request.url()).pathname))
-      created.push(request.url())
+    const path = new URL(request.url()).pathname
+    if (request.method() === 'POST' && /\/agents\/?$/.test(path)) createdAgents.push(request.url())
+    if (request.method() === 'POST' && path.endsWith('/channels'))
+      createdChannels.push(request.postDataJSON() as Record<string, unknown>)
   })
   await page.goto('/')
   await page.getByRole('button', { name: 'New conversation' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New conversation' })
-  await expect(dialog).toContainText('lead Agent')
-  await expect(dialog.getByText('Workspace lead').first()).toBeVisible()
-  await dialog.getByLabel('Conversation name').fill('Lead planning')
-  await dialog.getByRole('button', { name: 'Create conversation' }).click()
+  const main = page.locator('#workspace-main')
+  await expect(main.getByRole('heading', { name: 'What should we work on?' })).toBeVisible()
+  await expect(main.getByRole('button', { name: 'Talking to: Workspace lead' })).toBeVisible()
+  // Nothing exists on the server until the first message is sent.
+  expect(createdChannels).toEqual([])
+  // A suggestion fills the composer; it does not send by itself.
+  await main.getByRole('button', { name: 'Plan the next milestone' }).click()
+  const composer = main.getByRole('textbox', { name: 'Message' })
+  await expect(composer).toHaveValue('Plan the next milestone')
+  await composer.fill('Lead planning for the launch')
+  await page.keyboard.press('Enter')
+  await expect(main.getByRole('heading', { name: 'Workspace lead', exact: true })).toBeVisible()
+  expect(createdChannels).toEqual([
+    expect.objectContaining({
+      agentId: workspaceLead.id,
+      kind: 'direct_agent',
+      mode: 'new_topic',
+      title: 'Lead planning for the launch',
+    }),
+  ])
+  // The first message goes through the ordinary send path, as a lead turn, into the new conversation.
+  await expect.poll(() => submissions.length).toBe(1)
+  expect(submissions[0]).toMatchObject({
+    bodyText: 'Lead planning for the launch',
+    channelId: expect.stringMatching(/^channel-topic-/),
+    leadTurn: true,
+    sealed: true,
+  })
   await expect(
-    page.locator('#workspace-main').getByRole('heading', { name: 'Lead planning', exact: true })
-  ).toBeVisible()
-  expect(created).toEqual([])
+    page
+      .getByRole('complementary', { name: 'Workspace navigation' })
+      .getByRole('button', { name: 'Workspace lead · Lead planning for the launch', exact: true })
+  ).toHaveAttribute('data-active', '')
+  expect(createdAgents).toEqual([])
 })
 
 test('the top-bar title slot names the open conversation without adding a row', async ({
@@ -1490,34 +1551,42 @@ test('the top-bar title slot names the open conversation without adding a row', 
   await expect(title.getByRole('navigation')).toHaveCount(0)
 })
 
-test('connects newly created group conversations to their canonical views', async ({ page }) => {
+test('connects a conversation started from New conversation to its canonical views', async ({
+  page,
+}) => {
   await mockConnectedWorkspace(page)
+  await captureMessageSubmissions(page)
   await page.goto('/')
 
   await page.getByRole('button', { name: 'New conversation' }).click()
-  const groupDialog = page.getByRole('dialog', { name: 'New conversation' })
-  await groupDialog.getByLabel('Conversation name').fill('Connected review')
-  await groupDialog.getByRole('button', { name: 'Create conversation' }).click()
-  await expect(
-    page.locator('#workspace-main').getByRole('heading', { name: 'Connected review', exact: true })
-  ).toBeVisible()
+  const main = page.locator('#workspace-main')
+  // Without a lead the first active Agent is offered; the person can pick another.
+  await main.getByRole('button', { name: /^Talking to: / }).click()
+  await page.getByRole('menuitemradio', { name: /Research Agent/ }).click()
+  await expect(main.getByRole('button', { name: 'Talking to: Research Agent' })).toBeVisible()
+  await expect(main.getByRole('textbox', { name: 'Message' })).toHaveAttribute(
+    'placeholder',
+    'Message Research Agent…'
+  )
+  await main.getByRole('textbox', { name: 'Message' }).fill('Connected review')
+  await page.keyboard.press('Enter')
+  await expect(main.getByRole('heading', { name: 'Research Agent', exact: true })).toBeVisible()
   // The open conversation's row carries the sidebar rung.
   const connectedReviewRow = page
     .getByRole('complementary', { name: 'Workspace navigation' })
-    .getByRole('button', { name: 'Connected review', exact: true })
+    .getByRole('button', { name: 'Research Agent · Connected review', exact: true })
   await expect(connectedReviewRow).toHaveAttribute('data-active', '')
 
   await page.getByRole('button', { name: 'Agents', exact: true }).click()
   // The Agents surface keeps no stale leaf rung: the highlight follows the
   // current leaf only, while the selection itself stays live for breadcrumbs.
-  await expect(
-    page.locator('#workspace-main').getByRole('heading', { name: 'Agents', exact: true })
-  ).toBeVisible()
+  await expect(main.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
   await expect(connectedReviewRow).not.toHaveAttribute('data-active', '')
-  await page.getByRole('button', { name: 'Open conversation' }).first().click()
-  await expect(
-    page.locator('#workspace-main').getByRole('heading', { name: 'Research Agent', exact: true })
-  ).toBeVisible()
+  await page
+    .getByRole('button', { name: /^(Open conversation|Open chat)$/ })
+    .first()
+    .click()
+  await expect(main.getByRole('heading', { name: 'Research Agent', exact: true })).toBeVisible()
 })
 
 test('Synced opens from the sidebar, says an unapproved browser has nothing to read, and survives a reload', async ({
@@ -1542,35 +1611,24 @@ test('Synced opens from the sidebar, says an unapproved browser has nothing to r
   await expect(main.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
 })
 
-test('the production New group dialog does not carry its draft into another workspace', async ({
-  page,
-}) => {
+test('a New conversation draft does not carry into another workspace', async ({ page }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/')
   await page.getByRole('button', { name: 'New conversation' }).click()
-  const groupDialog = page.getByRole('dialog', { name: 'New conversation' })
-  const name = groupDialog.getByLabel('Conversation name')
-  await name.fill('Draft for Work')
-  await expect(name).toHaveValue('Draft for Work')
-  // The overlay covers the sidebar for the pointer, but a workspace can still change under an open dialog
-  // (a notification, a shortcut, another tab's switch): that is a different group, so the draft goes.
-  await workspaceSwitcher(page).evaluate((trigger) =>
-    trigger.dispatchEvent(
-      new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })
-    )
-  )
-  await page.getByRole('menuitemradio', { name: /^Home( |$)/ }).evaluate((item) => {
-    for (const type of ['pointerdown', 'pointerup', 'click'])
-      item.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerType: 'mouse' }))
-  })
+  const composer = page.locator('#workspace-main').getByRole('textbox', { name: 'Message' })
+  await composer.fill('Draft for Work')
+  await expect(composer).toHaveValue('Draft for Work')
+  await switchWorkspace(page, 'Home')
   await expect(page).toHaveURL(/scene=home/)
-  // The workspace-scoped sidebar remounts with the workspace, so the dialog closes with its draft.
-  await expect(groupDialog).toHaveCount(0)
+  // A different workspace is a different conversation: the empty chat closes with its draft.
+  await expect(
+    page.locator('#workspace-main').getByRole('heading', { name: 'What should we work on?' })
+  ).toHaveCount(0)
   await switchWorkspace(page, 'Work')
   await expect(page).toHaveURL(/scene=work/)
   await page.getByRole('button', { name: 'New conversation' }).click()
   await expect(
-    page.getByRole('dialog', { name: 'New conversation' }).getByLabel('Conversation name')
+    page.locator('#workspace-main').getByRole('textbox', { name: 'Message' })
   ).toHaveValue('')
 })
 
@@ -2736,6 +2794,33 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await mockWorkspace(page)
   const profileId = 'prf_01JABCDEF0123456789ABCDEFG'
   const profileVersion = 'pfv_01JABCDEF0123456789ABCDEFH'
+  // The Profile dropdown offers the workspace's approved profiles by name.
+  await page.route('**/api/workspaces/*/skills/profiles', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      json: {
+        canManage: false,
+        items: [
+          {
+            createdAt: timestamp,
+            displayName: 'Research v2',
+            id: profileId,
+            kind: 'profile',
+            latestVersion: {
+              contentDigest: 'sha256:research-2',
+              createdAt: timestamp,
+              lifecycle: 'published',
+              revision: 1,
+              version: '2',
+              versionId: profileVersion,
+            },
+            owner: 'workspace',
+            readOnly: false,
+          },
+        ],
+      },
+    })
+  )
   await page.route('**/api/v1/workspaces/*/agents', (route) => {
     if (route.request().method() !== 'GET') return route.fallback()
     return route.fulfill({
@@ -2815,15 +2900,18 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await settings.getByRole('tab', { name: 'Agents' }).click()
   await settings.getByRole('button', { name: 'Customize Agents' }).click()
 
-  const configured = page.getByText('Configured', { exact: true }).first()
+  const configured = page.getByText('Ready', { exact: true }).first()
   await expect(configured).toBeVisible()
-  await expect(page.getByText('Runtime unknown', { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('Activity unknown', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('Runtime unknown', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Activity unknown', { exact: true })).toHaveCount(0)
   expect((await page.locator('.conventional-agent-card').allTextContents()).join(' ')).not.toMatch(
     /online|working/i
   )
 
-  await page.getByRole('button', { name: 'Customize', exact: true }).first().click()
+  await page
+    .getByRole('button', { name: /^Customize (?!Agents)/ })
+    .first()
+    .click()
   const form = page.locator('form.conventional-agent-customization')
   // The controls keep the normal weight, and the native select fills its grid
   // column so its chevron sits at the select's edge instead of the column's end.
@@ -2844,7 +2932,8 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await form.getByLabel('Name').fill('Research Lead')
   await form.getByLabel('Role or persona').fill('Market evidence and customer research')
   await form.getByLabel('Project').selectOption('project-support')
-  await form.getByLabel('Profile version ID').fill(profileVersion)
+  await form.getByRole('button', { name: 'Profile' }).click()
+  await page.getByRole('option', { name: /^Research v2/ }).click()
   const presentation = page.waitForRequest((request) => request.url().endsWith('/presentation'))
   const project = page.waitForRequest((request) => request.url().endsWith('/project'))
   const profile = page.waitForRequest((request) => request.url().endsWith('/profile'))
@@ -2869,7 +2958,10 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   // underneath the click, so the dialog backdrop was captured at a different
   // scroll offset from run to run.
   await expect(form).toBeHidden()
-  await page.getByRole('button', { name: 'Customize', exact: true }).first().click()
+  await page
+    .getByRole('button', { name: /^Customize (?!Agents)/ })
+    .first()
+    .click()
   await expect(page.getByText('Permanent deletion is unavailable')).toBeVisible()
   const archiveAgent = page.getByRole('button', { name: 'Archive Agent' })
   // Pin the scrolled backdrop: reveal the button flush with the scrollport's
@@ -2928,7 +3020,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
     }, mode)
     for (const width of [320, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 })
-      const version = form.getByLabel('Profile version ID')
+      const version = form.getByRole('button', { name: 'Profile' })
       await version.focus()
       await page.keyboard.press('Tab')
       await expect(form.getByRole('button', { name: 'Save changes' })).toBeFocused()
@@ -2941,7 +3033,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
       ).toBe(true)
       await page.screenshot({ path: testInfo.outputPath(`agent-profile-${mode}-${width}.png`) })
       if (width === 320) {
-        await form.getByLabel('Profile ID', { exact: true }).scrollIntoViewIfNeeded()
+        await version.scrollIntoViewIfNeeded()
         await page.screenshot({ path: testInfo.outputPath(`agent-profile-${mode}-320-fields.png`) })
       }
     }
@@ -2954,7 +3046,8 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
       json: { code: 'AGENT_PROFILE_CONFLICT', message: 'private-provider-canary' },
     })
   )
-  await form.getByLabel('Profile version ID').fill(profileVersion)
+  await form.getByRole('button', { name: 'Profile' }).click()
+  await page.getByRole('option', { name: /^Research v2/ }).click()
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(form.getByRole('alert')).toContainText('review the current version')
   await expect(form).not.toContainText('private-provider-canary')
@@ -3000,11 +3093,13 @@ test('Agent profile remediation preserves the exact pin across blocked states an
     const card = page
       .locator('article')
       .filter({ has: page.getByRole('heading', { name: `${state} Agent`, exact: true }) })
-    await expect(card).toContainText(profileId)
-    await expect(card).toContainText(profileVersion)
-    await expect(card).not.toContainText('Configured')
-    await expect(card).toContainText(
-      state === 'unavailable' ? 'selected version is unchanged' : 'Customize'
+    // The card names the profile; the exact pin stays in its tooltip.
+    await expect(card.locator('dd').nth(1)).toHaveAttribute('title', new RegExp(profileVersion))
+    await expect(card.locator('dd').nth(1)).toHaveAttribute('title', new RegExp(profileId))
+    await expect(card).not.toContainText('Ready')
+    await expect(card.locator('.conventional-agent-card__note')).toHaveAttribute(
+      'title',
+      state === 'unavailable' ? /selected version is unchanged/ : /Customize/
     )
   }
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -3026,11 +3121,12 @@ test('Agent profile remediation preserves the exact pin across blocked states an
   const revoked = page
     .locator('article')
     .filter({ has: page.getByRole('heading', { name: 'revoked Agent', exact: true }) })
-  await revoked.getByRole('button', { name: 'Customize', exact: true }).focus()
+  await revoked.getByRole('button', { name: 'Customize revoked Agent' }).focus()
   await page.keyboard.press('Enter')
   const form = page.locator('form.conventional-agent-customization')
-  await expect(form.getByLabel('Profile ID', { exact: true })).toHaveValue(profileId)
-  await expect(form.getByLabel('Profile version ID')).toHaveValue(profileVersion)
+  // The blocked pin stays selected as the current profile; nothing re-pins it on open.
+  await expect(form.getByRole('button', { name: 'Profile' })).toContainText('Current profile')
+  await expect(form.locator('input[name="profile"]')).toHaveValue(`${profileId}|${profileVersion}`)
 })
 
 test('the settings dialog survives re-selecting its active tab and keeps its dismissal contract', async ({
@@ -3425,22 +3521,17 @@ test('Agent and Virtual use the same resizable sidebar and preserve selection an
   await expect(virtualView).toHaveAttribute('aria-pressed', 'true')
 })
 
-test('Virtual sidebar creates a group conversation through workspace services', async ({
-  page,
-}) => {
+test('Virtual sidebar New conversation opens the empty chat in Agent view', async ({ page }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=virtual')
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   await expect(sidebar).toBeVisible()
   await sidebar.getByRole('button', { name: 'New conversation' }).click()
-  const groupDialog = page.getByRole('dialog', { name: 'New conversation' })
-  await groupDialog.getByLabel('Conversation name').fill('Virtual group')
-  await groupDialog.getByRole('button', { name: 'Create conversation' }).click()
-  await expect(page.getByRole('button', { name: 'Virtual group', exact: true })).toHaveAttribute(
-    'aria-current',
-    'page'
-  )
-  await expect(page.getByText('Group conversation', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/view=agent/)
+  await expect(
+    page.locator('#workspace-main').getByRole('heading', { name: 'What should we work on?' })
+  ).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'New conversation' })).toHaveCount(0)
 })
 
 test('renames a conversation from its row menu, keeps the rename on the server version, and labels the row', async ({
@@ -3750,24 +3841,15 @@ test.describe('touch workspace sidebar actions', () => {
     await navigationToggle.press('Enter')
     await expect(sidebar).toBeVisible()
 
-    const createGroup = sidebar.getByRole('button', { name: 'New conversation' })
-    await createGroup.click()
-    const groupDialog = page.getByRole('dialog', { name: 'New conversation' })
-    await expect(groupDialog.getByLabel('Conversation name')).toBeFocused()
-    await page.keyboard.press('Escape')
-    await expect(groupDialog).not.toBeVisible()
+    // New conversation is an empty chat in the main column, so the sheet closes onto it and the
+    // composer takes focus, ready to type.
+    await sidebar.getByRole('button', { name: 'New conversation' }).click()
+    await expect(sidebar).not.toBeVisible()
+    await expect(
+      page.locator('#workspace-main').getByRole('textbox', { name: 'Message' })
+    ).toBeFocused()
+    await navigationToggle.press('Enter')
     await expect(sidebar).toBeVisible()
-    await expect(createGroup).toBeFocused()
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const toggle = document.querySelector(
-            '[aria-label="Expand contextual sidebar"], [aria-label="Collapse contextual sidebar"]'
-          )
-          return Boolean(toggle) && toggle !== document.activeElement
-        })
-      )
-      .toBe(true)
 
     await sidebar.getByRole('button', { name: 'Research Agent', exact: true }).click()
     await expect(sidebar).not.toBeVisible()

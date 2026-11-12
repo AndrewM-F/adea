@@ -9,7 +9,7 @@ import {
   TooltipTrigger,
 } from '@adea-ai/ui/components/ui/tooltip'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { AgentStatus, AgentStatusBadge } from '../../../../packages/workspace-ui/src/agent-status'
+import { AgentStatusBadge } from '../../../../packages/workspace-ui/src/agent-status'
 import type { AgentSummary } from '@adea-ai/types'
 import { Button } from '@adea-ai/ui/components/ui/button'
 
@@ -57,8 +57,8 @@ render(
       <section aria-label="Status badge">
         <AgentStatusBadge agent={currentAgent()} />
       </section>
-      <section aria-label="Status details">
-        <AgentStatus agent={currentAgent()} compact />
+      <section aria-label="Roster status">
+        <AgentStatusBadge agent={currentAgent()} short />
       </section>
       <Button
         onClick={() =>

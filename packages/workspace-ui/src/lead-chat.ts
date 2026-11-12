@@ -2,4 +2,5 @@
 // together because a model choice only exists once the controls have rendered. Settings panes
 // have their own entries and are never reached from here.
 export { LeadTurnControls } from './lead-turn-controls'
+export { LeadTurnModelChoices, LeadTurnReadyLine } from './lead-turn-model-choices'
 export { createLeadModelRequestResolver } from './lead-model-request'

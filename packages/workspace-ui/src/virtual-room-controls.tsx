@@ -6,7 +6,6 @@ import {
   useAgentListQuery,
   useArchiveChannelMutation,
   useChannelListQuery,
-  useCreateGroupChannelMutation,
   useMarkAllReadMutation,
   usePrefetchChannelMessages,
   useReadStateQuery,
@@ -17,25 +16,16 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createEffect, createMemo, createSignal, lazy, Show, Suspense } from 'solid-js'
+import { createEffect, createMemo } from 'solid-js'
 
-import { createClientRequestId } from './request-id'
 import {
   captureWorkspaceSelectionAuthority,
   isWorkspaceSelectionAuthorityCurrent,
 } from './workspace-selection-authority'
-import type { GroupCreateRequest } from './group-audience'
 import { useWorkspacePersistence } from './use-workspace-persistence'
 import { projectWorkspaceNavigation, reconcileWorkspaceChannelSelection } from './workspace-model'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
-
-const CreateGroupDialog = lazy(() =>
-  import('./create-workspace-dialogs').then((module) => ({
-    default: module.ConnectedCreateGroupDialog,
-  }))
-)
-
-type SidebarDialog = 'create-group' | null
+import { requestNewConversation } from './new-conversation-intent'
 
 export function VirtualRoomControls(props: {
   client?: AgentHqApiClient
@@ -62,12 +52,10 @@ export function VirtualRoomControls(props: {
   const refreshChannels = channels.refetch
   const agents = useAgentListQuery(client(), workspaceId)
   const readState = useReadStateQuery(client(), workspaceId)
-  const createGroupMutation = useCreateGroupChannelMutation(client(), mutationWorkspaceId)
   const updateChannelMutation = useUpdateChannelMutation(client(), mutationWorkspaceId)
   const archiveChannelMutation = useArchiveChannelMutation(client(), mutationWorkspaceId)
   const markAllReadMutation = useMarkAllReadMutation(client(), mutationWorkspaceId)
   const prefetchChannelMessages = usePrefetchChannelMessages(client(), workspaceId)
-  const [dialog, setDialog] = createSignal<SidebarDialog>(null)
   const audienceEpoch = useWorkspaceState(
     (state) => state.conversationAudienceEpochs[workspaceId() ?? ''] ?? 0
   )
@@ -145,15 +133,6 @@ export function VirtualRoomControls(props: {
     workspaceStore.getState().setSelectedChannelId(channelId)
     routeToAgent('conversation')
   }
-  const createGroup = async (title: string, request?: GroupCreateRequest) => {
-    const authority = selectionAuthority()
-    const result = await createGroupMutation.mutateAsync({
-      ...request,
-      idempotencyKey: request?.idempotencyKey ?? createClientRequestId(),
-      title,
-    })
-    if (currentSelectionAuthority(authority)) selectChannel(result.channel.id)
-  }
   const archiveChannel = (channel: ChannelSummary) =>
     archiveChannelMutation
       .mutateAsync({ channelId: channel.id, expectedVersion: channel.version })
@@ -220,7 +199,11 @@ export function VirtualRoomControls(props: {
         navigation={navigation()}
         onArchiveChannel={archiveChannel}
         onChannelIntent={prefetchChannelMessages}
-        onCreateConversation={() => setDialog('create-group')}
+        onCreateConversation={() => {
+          // The empty chat lives in Agent view; it opens there once the switch lands.
+          requestNewConversation()
+          routeToAgent('conversation')
+        }}
         onMarkAllRead={() => markAllReadMutation.mutateAsync().then(() => undefined)}
         onOpenAgents={() => routeToAgent('agents')}
         onRenameChannel={renameChannel}
@@ -232,26 +215,6 @@ export function VirtualRoomControls(props: {
         status={sidebarStatus()}
         workspaceReady={!!activeWorkspace()}
       />
-      <Suspense>
-        <Show when={dialog() === 'create-group'}>
-          <CreateGroupDialog
-            agents={settledData(agents) ?? []}
-            busy={createGroupMutation.isPending}
-            client={client()}
-            currentUserId={bootstrapData()?.principal.userId}
-            leadAgentId={(settledData(agents) ?? []).find((agent) => agent.isWorkspaceLead)?.id}
-            onClose={() => setDialog(null)}
-            workspaceId={workspaceId() ?? ''}
-            onCreate={createGroup}
-            open
-            scope={{
-              accountId: bootstrapData()?.principal.userId,
-              epoch: audienceEpoch(),
-              workspaceId: workspaceId(),
-            }}
-          />
-        </Show>
-      </Suspense>
     </>
   )
 }

@@ -1,6 +1,15 @@
 import type { AgentSummary, ArtifactSummary, ConversationParticipantRef } from '@adea-ai/types'
 import { AtSign, Check, Mic, MicOff } from 'lucide-solid'
-import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  on,
+  onCleanup,
+  Show,
+  type JSX,
+} from 'solid-js'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
 import { dictationAutoSend } from './dictation-auto-send'
@@ -35,16 +44,32 @@ export function MessageComposer(props: {
   agents: readonly AgentSummary[]
   artifacts: readonly ArtifactSummary[]
   channelId: string
+  /** Pickers drawn in the composer's bottom bar after the attach button, such as the new-conversation pills. */
+  controls?: JSX.Element
   disabled?: boolean
   draft: string
+  /** What the empty field says; defaults to a generic prompt. */
+  placeholder?: string
   submissionContext?: string
   onDraftChange: (value: string) => void
   onSubmit: (submission: ComposerSubmission) => Promise<void | ComposerSubmissionOutcome>
   /** The thread this composer replies to, drawn as the shared reply strip. */
   replyTo?: { label: string; onDismiss: () => void }
+  /** One line under the composer box, such as whether the lead is ready. */
+  footer?: JSX.Element
+  /**
+   * A submission sent from elsewhere whose outcome is not known, such as a new conversation's
+   * opening message. Its attachments are restored, and sending the same text again reuses its
+   * idempotency key, so a retry after a lost response cannot duplicate the message.
+   */
+  retained?: ComposerSubmission
+  /** Called once a retained submission has been sent again and acknowledged. */
+  onRetainedSettled?: () => void
   transcription?: TranscriptionProvider
 }) {
-  const [attachmentIds, setAttachmentIds] = createSignal<readonly string[]>([])
+  const [attachmentIds, setAttachmentIds] = createSignal<readonly string[]>(
+    props.retained?.artifactIds ?? []
+  )
   const [attachmentsOpen, setAttachmentsOpen] = createSignal(false)
   const [sending, setSending] = createSignal(false)
   const [submissionError, setSubmissionError] = createSignal<string>()
@@ -56,6 +81,16 @@ export function MessageComposer(props: {
   let transcriptionSession: TranscriptionSession | null = null
   let disposed = false
   const submissionIdentity = createComposerSubmissionIdentity(createClientRequestId)
+  // A retained submission that arrives after mount restores its attachments too.
+  createEffect(
+    on(
+      () => props.retained,
+      (retained) => {
+        if (retained) setAttachmentIds(retained.artifactIds)
+      },
+      { defer: true }
+    )
+  )
   const artifactRows = keyedRows(
     () => props.artifacts,
     (artifact) => artifact.id
@@ -93,14 +128,25 @@ export function MessageComposer(props: {
         bodyText,
         mentions: parseAgentMentions(bodyText, props.agents),
       }
-      const outcome = await props.onSubmit({
-        ...content,
-        idempotencyKey: submissionIdentity.key({
-          channelId,
-          ...content,
-          submissionContext: props.submissionContext,
-        }),
-      })
+      const retained = props.retained
+      const retry =
+        retained !== undefined &&
+        retained.bodyText === bodyText &&
+        retained.artifactIds.length === content.artifactIds.length &&
+        retained.artifactIds.every((id, index) => content.artifactIds[index] === id)
+      const outcome = await props.onSubmit(
+        retry
+          ? retained
+          : {
+              ...content,
+              idempotencyKey: submissionIdentity.key({
+                channelId,
+                ...content,
+                submissionContext: props.submissionContext,
+              }),
+            }
+      )
+      if (retry && outcome?.clearDraft !== false) props.onRetainedSettled?.()
       if (
         !disposed &&
         props.channelId === channelId &&
@@ -222,7 +268,9 @@ export function MessageComposer(props: {
         value={props.draft}
         onValueChange={props.onDraftChange}
         onSubmit={submit}
-        placeholder={props.disabled ? 'Messaging is unavailable' : 'Type something...'}
+        placeholder={
+          props.disabled ? 'Messaging is unavailable' : (props.placeholder ?? 'Type something...')
+        }
         disabled={props.disabled || sending()}
         replyTo={props.replyTo}
         status={dictationStatus}
@@ -314,6 +362,7 @@ export function MessageComposer(props: {
                 </ComposerMenu>
               </Show>
             </div>
+            {props.controls}
           </>
         }
         trailing={
@@ -348,6 +397,7 @@ export function MessageComposer(props: {
           </ActionButton>
         }
       />
+      {props.footer}
     </section>
   )
 }

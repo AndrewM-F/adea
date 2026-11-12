@@ -348,7 +348,7 @@ describe.skipIf(!connectionUrl)('structural workspace lead', () => {
       workspaceId: home!.id,
     })
     expect(lead.projectId).toBeUndefined()
-    expect(lead.roleSummary).toBe('Coordinates work in this workspace')
+    expect(lead.roleSummary).toBe('Your default lead. Coordinates work across your agents.')
 
     // Provisioning twice returns the same lead: there is never a second
     // structural identity for the workspace.

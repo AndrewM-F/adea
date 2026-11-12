@@ -67,6 +67,12 @@ import { conversationConnection, ConversationConnectionNotice } from './conversa
 const LeadTurnControls = lazy(() =>
   import('./lead-chat').then((module) => ({ default: module.LeadTurnControls }))
 )
+const LeadTurnModelChoices = lazy(() =>
+  import('./lead-chat').then((module) => ({ default: module.LeadTurnModelChoices }))
+)
+const LeadTurnReadyLine = lazy(() =>
+  import('./lead-chat').then((module) => ({ default: module.LeadTurnReadyLine }))
+)
 const loadGroupAddressing = () => import('./group-addressing')
 const GroupAddressingController = lazy(() =>
   loadGroupAddressing().then((module) => ({ default: module.GroupAddressingController }))
@@ -198,6 +204,27 @@ export function ConversationSurface(props: {
   /** The signed-in user; only the person who addressed a turn is offered its cancel action. */
   currentUserId?: string
   draft: string
+  /**
+   * The first message of a conversation just started from New conversation. It is sent once, through
+   * the same path as a typed message, when its conversation is the one shown; a send that fails leaves
+   * the text in this conversation's draft.
+   */
+  initialSubmission?: Readonly<{
+    channelId: string
+    requestedChoices?: LeadRequestedChoices
+    submission: ComposerSubmission
+  }>
+  /** Called when the initial submission has been taken, so the host does not hand it over twice. */
+  onInitialSubmissionTaken?: (channelId: string) => void
+  /**
+   * This conversation's opening message, sent but not acknowledged. The host keeps it beyond this
+   * view's lifetime, so sending the same text again reuses its key and attachments.
+   */
+  retainedSubmission?: ComposerSubmission
+  /** Called once the opening message (first send or a retry) is acknowledged. */
+  onSubmissionSettled?: (channelId: string) => void
+  /** Called when the opening message's first send fails or loses its answer. */
+  onInitialSubmissionFailed?: (channelId: string) => void
   onDraftChange: (value: string) => void
   onOpenDetails: () => void
   onOpenSearch: () => void
@@ -623,6 +650,27 @@ export function ConversationSurface(props: {
     }
   }
 
+  // The opening message of a conversation started from New conversation goes through `submit`, so a
+  // lead turn, its model choices and the sealed body behave exactly as for a typed message.
+  // A send whose outcome is not acknowledged stays with the host (text, attachments and
+  // idempotency key), so sending it again retries the same message instead of creating a second one
+  // with a fresh key, even after this view unmounts and remounts.
+  createEffect(() => {
+    const initial = props.initialSubmission
+    if (!initial || initial.channelId !== props.channel?.id) return
+    untrack(() => {
+      props.onInitialSubmissionTaken?.(initial.channelId)
+      setRequestedChoices(initial.requestedChoices ?? {})
+      // The host restores the text into this conversation's own draft, even when another
+      // conversation is shown by the time the send fails.
+      const keepDraft = () => props.onInitialSubmissionFailed?.(initial.channelId)
+      void submit(initial.submission).then((outcome) => {
+        if (outcome.clearDraft) props.onSubmissionSettled?.(initial.channelId)
+        else keepDraft()
+      }, keepDraft)
+    })
+  })
+
   const projectMessageDays = createTranscriptDayProjection(
     createTranscriptDayKey(dayFormatter),
     (timestamp) => dayFormatter.format(new Date(timestamp))
@@ -680,8 +728,6 @@ export function ConversationSurface(props: {
                       channelId={channel().id}
                       audienceEpoch={audienceEpoch()}
                       receipt={leadReceipt()}
-                      requestedChoices={requestedChoices()}
-                      onRequestedChoicesChange={setRequestedChoices}
                       onTimelineChange={() => void messageQuery.refetch()}
                     />
                   )}
@@ -713,6 +759,8 @@ export function ConversationSurface(props: {
                 draft={props.draft}
                 onDraftChange={props.onDraftChange}
                 onSubmit={submit}
+                retained={props.retainedSubmission}
+                onRetainedSettled={() => props.onSubmissionSettled?.(channel().id)}
                 submissionContext={
                   isActiveGroup()
                     ? recipientsSubmissionContext(addressing()?.recipients() ?? [])
@@ -721,6 +769,43 @@ export function ConversationSurface(props: {
                       : undefined
                 }
                 transcription={props.transcription}
+                controls={
+                  <Show
+                    when={
+                      isWorkspaceLeadConversation(channel(), directAgent())
+                        ? props.client
+                        : undefined
+                    }
+                    keyed
+                  >
+                    {(client) => (
+                      <LeadTurnModelChoices
+                        client={client}
+                        workspaceId={props.workspaceId}
+                        choices={requestedChoices()}
+                        onChange={setRequestedChoices}
+                      />
+                    )}
+                  </Show>
+                }
+                footer={
+                  <Show
+                    when={
+                      isWorkspaceLeadConversation(channel(), directAgent())
+                        ? props.client
+                        : undefined
+                    }
+                    keyed
+                  >
+                    {(client) => (
+                      <LeadTurnReadyLine
+                        client={client}
+                        workspaceId={props.workspaceId}
+                        choices={requestedChoices()}
+                      />
+                    )}
+                  </Show>
+                }
               />
             </>
           }
