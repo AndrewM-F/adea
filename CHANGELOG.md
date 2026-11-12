@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.121.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.120.1...v0.121.0) (2026-11-12)
+
+
+### Features
+
+* **desktop:** keep the Local Control Plane project grants snapshot ([#250](https://gitlab.com/adea-ai/ade/adea/issues/250)) ([48ab719](https://gitlab.com/adea-ai/ade/adea/commit/48ab719a7ecbcf78fbe02eca3f39ef272f124571))
+* **dev-view:** replace the new-project dialogs with T3 Code's project picker ([11e1c4c](https://gitlab.com/adea-ai/ade/adea/commit/11e1c4c1d97be9bb241c1341343d3e4625ebbfc3))
+* **projects:** workspace icon dropdown and shared accent picker in project settings ([5e75648](https://gitlab.com/adea-ai/ade/adea/commit/5e756486688f30010e83c351c2f76efa880f6847))
+
+
+### Bug Fixes
+
+* **auth:** surface failed verification and reset email delivery ([ab10607](https://gitlab.com/adea-ai/ade/adea/commit/ab106071899d0d678647f873e39ab42b926d8972))
+* **cli:** headless VPS polish (workspace names, personal default, slow-start message) ([9443e26](https://gitlab.com/adea-ai/ade/adea/commit/9443e26d1fade3618aa4b277c921ef900a614e21))
+* **desktop:** changing a device-local workspace's icon no longer strands the window ([15db866](https://gitlab.com/adea-ai/ade/adea/commit/15db8666bbb4cb7012d7886d6aea587f3a539f52))
+* **desktop:** find harness CLIs inside apps and on remote machines ([0c1ade3](https://gitlab.com/adea-ai/ade/adea/commit/0c1ade38c46e360865094c7e84491f36b22fc15f))
+* **dev-runtime:** kill git's helpers with it, so a failed clone leaves nothing behind ([e7493c1](https://gitlab.com/adea-ai/ade/adea/commit/e7493c1f1540308c47b12e5755903dc37f1bb905))
+* **release:** unblock the linux-x64 daily and stable promotion ([fb4548b](https://gitlab.com/adea-ai/ade/adea/commit/fb4548bc45cdc4c95ec66eb98cbb7f528bc158b0))
+
+
+### Performance
+
+* **e2e:** build a shard's app harnesses in one compile; run the listener probe in the main run ([5fc3035](https://gitlab.com/adea-ai/ade/adea/commit/5fc30355163126e094a1df212734353d27efdfc2))
+
+
+### Tests
+
+* **desktop:** fast load-sensitive unit suites; retry unit only on runner faults ([91956f7](https://gitlab.com/adea-ai/ade/adea/commit/91956f77af1f8a181fc0e036400c4076068f19d2))
+* **perf:** run the cache-reuse qualification cases concurrently ([2f2849f](https://gitlab.com/adea-ai/ade/adea/commit/2f2849f155421b4f3073c3ac48e214e52e152853))
+
+
+### CI
+
+* run the Database Proof lanes in GitLab merge requests ([a8c584f](https://gitlab.com/adea-ai/ade/adea/commit/a8c584f455f637ddb2a312fc362ff3bdaa060759))
+
+
+### Maintenance
+
+* share RuntimeNode and marketplace route helpers; one app-icon colourway list ([5810d5e](https://gitlab.com/adea-ai/ade/adea/commit/5810d5e8c8d48f3ce35a4065371e2cb461a6115d))
+
 ## [0.120.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.120.0...v0.120.1) (2026-11-11)
 
 
