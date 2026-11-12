@@ -283,6 +283,55 @@ sign-in, **not** cloud authentication, and **not** desktop-auth persistence
 **Pending, not blocked:** it needs a locally built bundle and the
 browser-matrix artifact, both local. It was **not** executed on this head.
 
+## Running an isolated acceptance profile
+
+A packaged acceptance run beside a real install must not reach that install's
+terminals or secrets. Give the second instance a **profile** and its own data
+directory and port. The launcher path is the built bundle (A1).
+
+Working directory: **repository root**.
+
+```sh
+ADEA_PROFILE=acceptance \
+ADEA_DATA_DIR="$HOME/Library/Application Support/Adea Acceptance" \
+ADEA_SHELL_PORT=4790 \
+  "<Adea-dev.app>/Contents/MacOS/launcher"
+```
+
+| Variable          | What it moves                                                                                                                                                                                                           |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ADEA_PROFILE`    | The Herdr Core session (`adea` → `adea-<profile>`, which keeps its own core, socket and state) and the credential-store services (`com.adea.desktop`, `.dev-runtime` and `.pi-device`, each with `.<profile>` appended) |
+| `ADEA_DATA_DIR`   | Every file the shell keeps: sealed state, local content, the Dev Runtime store, browser profiles. **Required** with a profile: the shell refuses to start a profile on the default data directory                       |
+| `ADEA_SHELL_PORT` | The loopback port the shell serves on (default `4789`). Set it whenever the default install may be running                                                                                                              |
+
+A profile name is 1–32 lowercase letters, digits or hyphens, starting with a
+letter or digit. `default`, `adea`, `dev-runtime`, `pi-device` and
+`local-content` are reserved (each would collide with a default service). An
+invalid name refuses to start; it never falls back to the default install. With
+no `ADEA_PROFILE` (or an empty one) every name is the default install's,
+unchanged. Keep the name short: Herdr Core's socket path contains it.
+
+**Keep the real `HOME`.** A throwaway `HOME` makes the login keychain
+unavailable, so the vault and the Pi device seed cannot load and the Pi host
+never starts. The profile's own credential services are what keep its secrets
+apart; the first run creates them in the login keychain, and they can be
+removed afterwards with Keychain Access (`com.adea.desktop*.<profile>`).
+
+**What stays shared** with the default install, profile or not:
+
+- the Bun install cache (`~/.bun/install/cache`) and the staged-binary caches
+  under the system temporary directory;
+- Herdr Core's configuration and templates (`~/.config/herdr-core`) and its
+  state root (`XDG_STATE_HOME`), though each session keeps its own state inside it;
+- the `adea://` callback scheme and the login item, which macOS ties to the
+  application bundle, not the profile: a sign-in callback goes to whichever
+  bundle macOS chose;
+- webview storage, unless the acceptance runner also sets
+  `ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID` (its own native partition);
+- the Cortana add-on port (`3211`) and the default Pi sync folders
+  (`~/Adea/Synced`, `~/Adea/Artifacts`), when those features are turned on;
+- the CLI's `com.adea.cli` credential service, which the desktop app does not use.
+
 ## The credential-store account
 
 Two things must not be conflated, and one hypothesis must not be promoted to a

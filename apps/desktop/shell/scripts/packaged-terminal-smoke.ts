@@ -29,6 +29,7 @@ import { dirname, join } from 'node:path'
 import type { Scope } from '../../../../packages/types/src/dev-runtime'
 import { createTerminalBackend } from '../src/dev-runtime/terminal/core-terminals'
 import { createAppCoreHost, type CoreHost } from '../src/herdr-core'
+import { ADEA_CORE_SESSION } from '../src/herdr-core/transport'
 // @ts-expect-error the staging script is plain ESM without declarations
 import { socketSafeTempBase } from '../../scripts/herdr-core.mjs'
 import { findAppBundle } from './packaged-install'
@@ -240,7 +241,7 @@ async function main(): Promise<number> {
         'stop',
       ],
       {
-        env: { ...env, HC_SESSION: 'adea' },
+        env: { ...env, HC_SESSION: ADEA_CORE_SESSION },
       }
     )
     rmSync(root, { recursive: true, force: true })

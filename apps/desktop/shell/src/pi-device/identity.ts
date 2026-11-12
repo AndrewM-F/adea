@@ -24,9 +24,14 @@ import {
   type KeyObject,
 } from 'node:crypto'
 
+import { ACTIVE_DESKTOP_PROFILE, credentialServiceName } from '../desktop-profile'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 
-export const PI_DEVICE_SEED_SERVICE = 'com.adea.desktop.pi-device'
+/** `com.adea.desktop.pi-device`, with `.<profile>` under `ADEA_PROFILE` (desktop-profile.ts). */
+export const PI_DEVICE_SEED_SERVICE = credentialServiceName(
+  'com.adea.desktop.pi-device',
+  ACTIVE_DESKTOP_PROFILE
+)
 export const PI_DEVICE_SEED_ACCOUNT = 'node-seed-v1'
 
 /** PKCS#8 prefixes for a raw 32-byte Ed25519 / X25519 private key. */

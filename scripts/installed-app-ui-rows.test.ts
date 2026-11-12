@@ -56,6 +56,10 @@ type Scenario = Readonly<{
   gotoError?: string
   /** Throw a non-Error value from `goto`. */
   gotoThrowsString?: boolean
+  /** The view the first run lands on (default: a home view). */
+  firstView?: View
+  /** Whether the rail marks its active entry `aria-pressed` (default: true). */
+  railMarksActive?: boolean
 }>
 
 const ALL_CONTROLS = ['Agent view', 'Dev view', 'App Library', 'Back', 'Forward']
@@ -77,7 +81,7 @@ const element = (text: string): FakeElement => ({
 function createApp(scenario: Scenario) {
   const controls = scenario.controls ?? ALL_CONTROLS
   const rail = scenario.rail ?? true
-  let history: View[] = ['home']
+  let history: View[] = [scenario.firstView ?? 'home']
   let index = 0
   let drift = 0
   // True from a click until the page is next given time to settle.
@@ -118,8 +122,18 @@ function createApp(scenario: Scenario) {
     if (view === 'dev' && scenario.devLooksLikeChat) return ['chat']
     return [view]
   }
+  const VIEW_OF: Record<string, View> = {
+    'Agent view': 'chat',
+    'Dev view': 'dev',
+    'App Library': 'library',
+  }
   const control = (label: string): FakeElement => ({
-    getAttribute: (name) => (name === 'aria-label' ? label : null),
+    getAttribute: (name) => {
+      if (name === 'aria-label') return label
+      if (name === 'aria-pressed' && (scenario.railMarksActive ?? true))
+        return VIEW_OF[label] === current() ? 'true' : null
+      return null
+    },
     textContent: label,
     click: () => {
       if (label === 'Agent view') {
@@ -299,6 +313,23 @@ describe('a healthy installed application', () => {
     const { state } = await drive()
     expect(state.closed).toBe(true)
     expect(state.closeCount).toBe(1)
+  })
+})
+
+describe('the Agent view row', () => {
+  test('passes when the first run already lands on the Agent view', async () => {
+    // Clicking the Agent view then changes nothing; the row must still pass.
+    const { byId } = await drive({ firstView: 'chat' })
+    const agent = byId('ui-chat-view-opens')
+    expect(agent.status).toBe('pass')
+    expect(agent.actual).toContain('the Agent view rendered')
+  })
+
+  test('fails when the clicked Agent view is not marked as shown', async () => {
+    const { byId } = await drive({ railMarksActive: false })
+    const agent = byId('ui-chat-view-opens')
+    expect(agent.status).toBe('fail')
+    expect(agent.actual).toContain('is not marked as shown')
   })
 })
 

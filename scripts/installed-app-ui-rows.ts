@@ -178,6 +178,34 @@ async function hasControl(page: Page, name: string): Promise<boolean> {
   )
 }
 
+/**
+ * Whether the control with that accessible name is marked as the shown view.
+ * The workspace rail marks its active entry `aria-pressed="true"`; the other
+ * current/selected markers are accepted so a rail restyle does not break this.
+ */
+async function isControlActive(page: Page, name: string): Promise<boolean> {
+  return page.evaluate(
+    (label) =>
+      Array.from(
+        document.querySelectorAll('button,a,[role="button"],[role="tab"],[role="link"]')
+      ).some((element) => {
+        if (
+          element.getAttribute('aria-label') !== label &&
+          (element.textContent ?? '').trim() !== label
+        )
+          return false
+        const current = element.getAttribute('aria-current')
+        return (
+          element.getAttribute('aria-pressed') === 'true' ||
+          element.getAttribute('aria-selected') === 'true' ||
+          element.getAttribute('data-state') === 'active' ||
+          (current !== null && current !== 'false')
+        )
+      }),
+    name
+  )
+}
+
 /** Clicks the control with that accessible name. */
 async function clickControl(page: Page, name: string): Promise<boolean> {
   const clicked = await page.evaluate((label) => {
@@ -270,7 +298,6 @@ export async function runInstalledAppUiRows(
   }
 
   /** The rendered signature of each destination, as it was actually observed. */
-  let homeSignature = ''
   let chatSignature = ''
   let devSignature = ''
 
@@ -299,20 +326,24 @@ export async function runInstalledAppUiRows(
       })
     )
 
-    homeSignature = await viewSignature(page)
-
-    // 2. The Agent view opens.
+    // 2. The Agent view opens. The first run may already land on the Agent
+    // view, so clicking it need not change the rendered view: the row asks
+    // whether the Agent view is the one shown after the click, not whether
+    // the view changed.
     const chatClicked = await clickControl(page, 'Agent view')
     chatSignature = await viewSignature(page)
     const chatText = await visibleText(page)
+    const agentShown = chatClicked && (await isControlActive(page, 'Agent view'))
     add(
       row({
         id: 'ui-chat-view-opens',
-        expected: 'the Agent view opens and the rendered view changes',
-        actual: chatClicked
-          ? `the Agent view rendered "${chatText.slice(0, 120)}"`
-          : 'the Agent view control was not present',
-        status: chatClicked && chatSignature !== homeSignature ? 'pass' : 'fail',
+        expected: 'the Agent view opens and is the view shown',
+        actual: !chatClicked
+          ? 'the Agent view control was not present'
+          : agentShown
+            ? `the Agent view rendered "${chatText.slice(0, 120)}"`
+            : `the Agent view control was clicked but is not marked as shown; the rendered view was "${chatText.slice(0, 120)}"`,
+        status: agentShown ? 'pass' : 'fail',
         evidence: 'installed-app-origin',
         screenshot: await shoot('chat-view'),
       })
