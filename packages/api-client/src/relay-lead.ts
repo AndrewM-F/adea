@@ -12,6 +12,35 @@ import type {
   RelayDeviceAnswer,
 } from './relay-device-fetch.js'
 
+/**
+ * The hand-off target a dispatch asks the Control Plane to bind to the intent (the shape of its
+ * `pi-durable.lead.dispatch` `requestedTarget`): the session, task and generation the turn was
+ * admitted for. A claim the Control Plane records and echoes back, never authority.
+ */
+export type RelayLeadRequestedTarget = Readonly<{
+  sessionId: string
+  taskId: string
+  generation: number
+}>
+
+/**
+ * The requested target for a turn's retained hand-off target, or none. The Control Plane takes a
+ * target only with all three of session, task and generation, so one admitted without a task
+ * sends none.
+ */
+export function relayRequestedTarget(
+  target:
+    | Readonly<{ runtimeSessionId: string; taskId?: string; observedGeneration: number }>
+    | undefined
+): RelayLeadRequestedTarget | undefined {
+  if (!target?.taskId) return undefined
+  return {
+    sessionId: target.runtimeSessionId,
+    taskId: target.taskId,
+    generation: target.observedGeneration,
+  }
+}
+
 /** The lead intent a session hands its machine: the turn's product evidence, its prompt sealed. */
 export type RelayLeadIntent = Readonly<{
   schemaVersion: 'pi-lead-intent/v1'
@@ -926,11 +955,29 @@ export function createRelayLeadClient(
       selectionRevision: number
     }) =>
       read('/v1/model-connections/selection/funding/get', 'model-selection.funding.get', selection),
-    dispatch: (intentId: string, preparationRef: string, issuedAt?: string) =>
+    /** Starts the prepared turn; a turn with a hand-off target asks for it (`requestedTarget`). */
+    dispatch: (
+      intentId: string,
+      preparationRef: string,
+      issuedAt?: string,
+      requestedTarget?: RelayLeadRequestedTarget
+    ) =>
       command(
         `${LEAD}/dispatch`,
         'pi-durable.lead.dispatch',
-        { intentId, preparationRef },
+        {
+          intentId,
+          preparationRef,
+          ...(requestedTarget
+            ? {
+                requestedTarget: {
+                  sessionId: requestedTarget.sessionId,
+                  taskId: requestedTarget.taskId,
+                  generation: requestedTarget.generation,
+                },
+              }
+            : {}),
+        },
         `lead-turn:${intentId}`,
         issuedAt
       ),

@@ -49,6 +49,12 @@ export type AllSessionsScan = Readonly<{
   /** Something older or beyond the bounds was not searched. */
   partial: boolean
   scannedAt: number
+  /**
+   * Each installed harness's declared capabilities, by installation id, when they were read. A
+   * run whose harness is listed without `resume` offers no Resume; one not listed is left to the
+   * runtime, which refuses the resume itself.
+   */
+  installationCapabilities?: ReadonlyMap<string, readonly string[]>
 }>
 
 /**

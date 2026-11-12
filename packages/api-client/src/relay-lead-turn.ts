@@ -15,6 +15,7 @@ import {
 } from '@adea-ai/types'
 import {
   RelayLeadError,
+  relayRequestedTarget,
   type createRelayLeadClient,
   type RelayLeadAnswer,
   type RelayLeadIntent,
@@ -223,7 +224,13 @@ export function createRelayLeadTurn(options: {
             selectionRef: prepared.selectionRef!,
             selectionRevision: prepared.selectionRevision!,
           }),
-        () => options.lead.dispatch(intentId, preparationRef, admittedAt),
+        () =>
+          options.lead.dispatch(
+            intentId,
+            preparationRef,
+            admittedAt,
+            relayRequestedTarget(prepared.handoffTarget)
+          ),
       ])
     },
 

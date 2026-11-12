@@ -223,15 +223,28 @@ async function lockAuthority(
 
 type LockedAuthority = Awaited<ReturnType<typeof lockAuthority>>
 
-function assertPinned(intent: Intent, authority: LockedAuthority, requireOriginalActor = true) {
+/**
+ * Which lead profile an intent is checked against. `current` refuses an intent whose lead was
+ * re-pinned since admission. `admitted` keeps the pin the run was admitted with, and is only for a
+ * run the machine was already asked to run (see `dispatchedRun`): that run finishes, records its
+ * status and publishes under its own pin, while nothing starts it again.
+ */
+type ProfilePin = 'current' | 'admitted'
+
+const PROFILE_PIN_KEYS = ['profileId', 'profileVersion', 'profileRevision'] as const
+
+function assertPinned(
+  intent: Intent,
+  authority: LockedAuthority,
+  requireOriginalActor = true,
+  profile: ProfilePin = 'current'
+) {
   if (requireOriginalActor && intent.actorUserId !== authority.actorUserId)
     throw new Error('Lead turn version conflict')
   for (const key of [
     'agentId',
     'controlPlaneAgentId',
-    'profileId',
-    'profileVersion',
-    'profileRevision',
+    ...(profile === 'current' ? PROFILE_PIN_KEYS : []),
     'channelVersion',
     'channelVisibility',
   ] as const)
@@ -802,7 +815,11 @@ async function lockHistoricalChannel(
 }
 
 /** Pins an active admission to its live authority, or checks an archived admission's channel identity. */
-function assertHistoricalIntent(intent: Intent, access: HistoricalAccess) {
+function assertHistoricalIntent(
+  intent: Intent,
+  access: HistoricalAccess,
+  profile: ProfilePin = 'current'
+) {
   // A group read pins nothing: its authority is the reader's grant and the trigger's visibility,
   // which assertGroupTriggerReadable checks against the intent's own message.
   if ('groupHistory' in access) {
@@ -810,7 +827,7 @@ function assertHistoricalIntent(intent: Intent, access: HistoricalAccess) {
     return
   }
   if (access.lifecycleState === 'active') {
-    assertPinned(intent, access.authority, false)
+    assertPinned(intent, access.authority, false, profile)
     return
   }
   if (access.channel.agentId !== intent.agentId || access.channel.version < intent.channelVersion)
@@ -1052,7 +1069,12 @@ export async function getLeadTurnForUser(
         and(eq(leadTurnIntents.messageId, messageId), eq(leadTurnIntents.workspaceId, workspaceId))
       )
     if (!intent) return null
-    assertHistoricalIntent(intent, access)
+    // A dispatched run is read, bound and cancelled under the profile it was admitted with.
+    assertHistoricalIntent(
+      intent,
+      access,
+      (await dispatchedRun(tx, intent.id)) ? 'admitted' : 'current'
+    )
     await assertGroupTriggerReadable(tx, access, intent.messageId)
     return receipt(intent)
   })
@@ -1079,6 +1101,19 @@ async function reloadIntentUnderLock(tx: AgentHqTransaction, workspaceId: string
   return current
 }
 
+/**
+ * Whether the machine was already asked to run this admission: dispatch is pending or bound. Such a
+ * run keeps the lead profile it was admitted with (adea-ai/adea#260). Read under the caller's locks.
+ */
+async function dispatchedRun(tx: AgentHqTransaction, intentId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ state: leadTurnRuntime.state, dispatchId: leadTurnRuntime.dispatchId })
+    .from(leadTurnRuntime)
+    .where(eq(leadTurnRuntime.intentId, intentId))
+    .for('share')
+  return Boolean(row && (row.dispatchId !== null || row.state === 'dispatch_pending'))
+}
+
 /** Trusted server repository boundary. Pins and current audience are held through operation commit. */
 export async function withAuthorizedLeadTurn<T>(
   database: Database,
@@ -1091,7 +1126,12 @@ export async function withAuthorizedLeadTurn<T>(
     intent: Intent,
     message: typeof messages.$inferSelect,
     controlPlaneWorkspaceId: string
-  ) => Promise<T>
+  ) => Promise<T>,
+  /**
+   * `admittedRun` lets an already-dispatched run finish under its admitted lead profile (its
+   * publication). Every other effect, starting work included, takes the current profile.
+   */
+  options: Readonly<{ admittedRun?: boolean }> = {}
 ) {
   return database.transaction(async (tx) => {
     const [scoped] = await tx
@@ -1104,7 +1144,12 @@ export async function withAuthorizedLeadTurn<T>(
     // The row above was read before the authority lock was granted, so a rollback fence committed
     // while this transaction waited is not in it. Everything below uses the row read under the lock.
     const intent = await reloadIntentUnderLock(tx, workspaceId, scoped)
-    assertPinned(intent, authority, mutation)
+    assertPinned(
+      intent,
+      authority,
+      mutation,
+      options.admittedRun && (await dispatchedRun(tx, intent.id)) ? 'admitted' : 'current'
+    )
     const [message] = await tx
       .select()
       .from(messages)
@@ -1199,7 +1244,12 @@ export async function withHistoricalLeadTurn<T>(
     // Reload under the channel lock: a rollback fence committed while this transaction waited for
     // it must be visible to everything the operation reports.
     const intent = await reloadIntentUnderLock(tx, workspaceId, scoped)
-    assertHistoricalIntent(intent, access)
+    // A dispatched run is read, bound and cancelled under the profile it was admitted with.
+    assertHistoricalIntent(
+      intent,
+      access,
+      (await dispatchedRun(tx, intent.id)) ? 'admitted' : 'current'
+    )
     await assertGroupTriggerReadable(tx, access, intent.messageId)
     const [message] = await tx
       .select()

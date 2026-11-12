@@ -17,7 +17,7 @@ import { resolveAcpAdapter } from '../discovery/acp-adapter'
 import { harnessFamilySpec } from '../discovery/families'
 import { interpreterDirs, prependPath } from '../discovery/probe'
 import { defaultPathProbe } from '../discovery/source'
-import type { AcpLaneDriver, ResolvedHarnessInstallation } from './acp-lane'
+import { awaitHarnessExit, type AcpLaneDriver, type ResolvedHarnessInstallation } from './acp-lane'
 
 type JsonRpcId = number | string
 type Json = Record<string, unknown>
@@ -306,6 +306,8 @@ export function createStdioAcpDriver(
         // Already gone.
       }
       ended(connection)
+      // The stop is confirmed only once the process has exited.
+      await awaitHarnessExit(connection.process.exited)
     },
     async deliverPrompt(input) {
       const connection = connections.get(input.connectionId)

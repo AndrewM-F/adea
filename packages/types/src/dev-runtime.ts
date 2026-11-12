@@ -1478,6 +1478,11 @@ export type HarnessPreference = Readonly<{
   default: boolean
   agentProfileId?: string
   modelId?: string
+  /**
+   * The person's own native harness settings (Claude Code: their hooks, MCP servers and permission
+   * rules) apply to this installation's runs in the workspace. Off unless set (adea-ai/adea#262).
+   */
+  nativeSettings?: boolean
   version: number
   /** True only on the synthesized managed-Pi fallback (never stored): the user
    * has expressed no default, so the UI must not present it as a choice. */
@@ -1502,6 +1507,7 @@ export type HarnessPreferenceMutableFields = Readonly<{
   sortKey?: string
   agentProfileId?: string
   modelId?: string
+  nativeSettings?: boolean
 }>
 
 export type AcpConnectionState = 'connecting' | 'ready' | 'disconnected' | 'closed' | 'failed'
@@ -4541,10 +4547,12 @@ function namedType(name: string, value: unknown, path: string): unknown {
     exactKeys(
       item,
       ['scope', 'harnessInstallationId', 'enabled', 'sortKey', 'default', 'version'],
-      ['projectId', 'agentProfileId', 'modelId', 'rootDefault'],
+      ['projectId', 'agentProfileId', 'modelId', 'rootDefault', 'nativeSettings'],
       path
     )
     decodeScope(item.scope, `${path}.scope`)
+    if (item.nativeSettings !== undefined && typeof item.nativeSettings !== 'boolean')
+      fail(`${path}.nativeSettings`, 'expected boolean')
     if (item.rootDefault !== undefined && item.rootDefault !== true)
       fail(`${path}.rootDefault`, 'expected true')
     stringValue(item.harnessInstallationId, `${path}.harnessInstallationId`, 1, 256)
@@ -4568,7 +4576,14 @@ function namedType(name: string, value: unknown, path: string): unknown {
   }
   if (name === 'HarnessPreferenceMutableFields') {
     const item = record(value, path)
-    exactKeys(item, [], ['enabled', 'default', 'sortKey', 'agentProfileId', 'modelId'], path)
+    exactKeys(
+      item,
+      [],
+      ['enabled', 'default', 'sortKey', 'agentProfileId', 'modelId', 'nativeSettings'],
+      path
+    )
+    if (item.nativeSettings !== undefined && typeof item.nativeSettings !== 'boolean')
+      fail(`${path}.nativeSettings`, 'expected boolean')
     if (item.enabled !== undefined && typeof item.enabled !== 'boolean')
       fail(`${path}.enabled`, 'expected boolean')
     if (item.default !== undefined && typeof item.default !== 'boolean')

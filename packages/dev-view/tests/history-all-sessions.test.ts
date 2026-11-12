@@ -301,6 +301,32 @@ describe('buildAllSessionsView', () => {
       })
     })
 
+    test('a run whose harness does not declare resume says so instead of offering Resume (adea-ai/adea#261)', () => {
+      const run = runOf('a', { id: 'run-1', state: 'completed' })
+      const resumeWith = (capabilities?: Record<string, readonly string[]>) =>
+        buildAllSessionsView(
+          {
+            ...scanOf({ sessions, runs: [run], events: { a: events.a! } }),
+            ...(capabilities
+              ? { installationCapabilities: new Map(Object.entries(capabilities)) }
+              : {}),
+          },
+          'terminal',
+          RESULT_PAGE
+        ).groups.find((group) => group.runtimeSessionId === 'a')!.resume
+      expect(resumeWith({ 'installation-1': ['native', 'models'] })).toEqual({
+        kind: 'blocked',
+        reason: 'This harness cannot resume a run',
+      })
+      expect(resumeWith({ 'installation-1': ['native', 'resume'] })).toMatchObject({
+        kind: 'available',
+      })
+      // Capabilities that were not read, or a harness the inventory does not list, are left to
+      // the runtime.
+      expect(resumeWith()).toMatchObject({ kind: 'available' })
+      expect(resumeWith({ other: ['native'] })).toMatchObject({ kind: 'available' })
+    })
+
     test('the verbatim reasons the design shows', () => {
       expect(RESUME_BLOCKED_COPY).toEqual({
         cancelled: 'This run was cancelled and cannot be resumed',

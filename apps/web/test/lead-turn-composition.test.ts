@@ -350,3 +350,39 @@ test('the installed SDK supports every lead and child operation the relay carrie
     childPublicationSupported: true,
   })
 })
+
+test('dispatch asks for the turn hand-off target as requestedTarget, and sends none without one (adea-ai/adea#4)', async () => {
+  const f = fixture()
+  const composed = f.compose()
+  const handoffTarget = {
+    runtimeSessionId: 'ses_01JABCDEF0123456789ABCDEFG',
+    taskId: '00000000-0000-4000-8000-0000000000f1',
+    observedGeneration: 3,
+  }
+  await composed.adapter!.dispatch(
+    { ...authority, handoffTarget },
+    `lead-turn:${authority.intentId}`,
+    prepared
+  )
+  await composed.adapter!.dispatch(authority, `lead-turn:${authority.intentId}`, prepared)
+  // A target admitted without a task is not one the Control Plane takes.
+  await composed.adapter!.dispatch(
+    { ...authority, handoffTarget: { runtimeSessionId: 'ses_x', observedGeneration: 1 } },
+    `lead-turn:${authority.intentId}`,
+    prepared
+  )
+  const dispatched = f.calls.filter((call) => call.method === 'dispatchPiDurableLead')
+  expect(dispatched.map((call) => call.parameters)).toEqual([
+    {
+      intentId: authority.intentId,
+      preparationRef: prepared.preparationRef,
+      requestedTarget: {
+        sessionId: 'ses_01JABCDEF0123456789ABCDEFG',
+        taskId: '00000000-0000-4000-8000-0000000000f1',
+        generation: 3,
+      },
+    },
+    { intentId: authority.intentId, preparationRef: prepared.preparationRef },
+    { intentId: authority.intentId, preparationRef: prepared.preparationRef },
+  ])
+})

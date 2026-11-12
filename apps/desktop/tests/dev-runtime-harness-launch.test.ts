@@ -1157,7 +1157,8 @@ describe('observed run status through the gate (#400)', () => {
           )
         )
       )
-      expect(cancelled).toMatchObject({ state: 'cancelled' })
+      // No lane confirmed the stop, so the run ends disconnected, never claimed cancelled.
+      expect(cancelled).toMatchObject({ state: 'disconnected' })
       // Cancel bumped the live generation (to +1): a stale binding refuses
       // first, and under the live generation the terminal run refuses
       // re-observation.

@@ -1,7 +1,12 @@
 import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import type { RelayDeviceAnswer } from '../../src/relay-device-fetch'
-import { canonicalJson, createRelayLeadClient, RelayLeadError } from '../../src/relay-lead'
+import {
+  canonicalJson,
+  createRelayLeadClient,
+  RelayLeadError,
+  relayRequestedTarget,
+} from '../../src/relay-lead'
 
 const workspaceId = `wsp_${'0'.repeat(26)}`
 const intentId = '0f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f'
@@ -116,4 +121,41 @@ test('a refusal carries its code and the signed answer, and an answer for anothe
     workspaceId,
   })
   await expect(odd.status('dsp_1')).rejects.toThrow('RELAY_LEAD_RESPONSE_INVALID')
+})
+
+test('a dispatch sends the hand-off target as requestedTarget when the turn has one, and none otherwise', async () => {
+  const device = machine()
+  const lead = createRelayLeadClient({ call: device.call, workspaceId })
+  const preparationRef = `prep_${'b'.repeat(32)}`
+  const issuedAt = '2027-01-15T08:00:00.000Z'
+  const target = relayRequestedTarget({
+    runtimeSessionId: 'ses_01JABCDEF0123456789ABCDEFG',
+    taskId: '00000000-0000-4000-8000-0000000000f1',
+    observedGeneration: 3,
+  })
+  await lead.dispatch(intentId, preparationRef, issuedAt, target)
+  await lead.dispatch(intentId, preparationRef, issuedAt)
+  const [targeted, plain] = device.seen
+  // Exactly the Control Plane's `requestedTarget`: session, task and generation, nothing else.
+  expect(targeted!.body.payload).toEqual({
+    intentId,
+    preparationRef,
+    requestedTarget: {
+      sessionId: 'ses_01JABCDEF0123456789ABCDEFG',
+      taskId: '00000000-0000-4000-8000-0000000000f1',
+      generation: 3,
+    },
+  })
+  expect(targeted!.body.payloadHash).toBe(
+    createHash('sha256').update(canonicalJson(targeted!.body.payload)).digest('hex')
+  )
+  expect(plain!.body.payload).toEqual({ intentId, preparationRef })
+  // No hand-off target, or one admitted without a task, sends none.
+  expect(relayRequestedTarget(undefined)).toBeUndefined()
+  expect(
+    relayRequestedTarget({
+      runtimeSessionId: 'ses_01JABCDEF0123456789ABCDEFG',
+      observedGeneration: 3,
+    })
+  ).toBeUndefined()
 })

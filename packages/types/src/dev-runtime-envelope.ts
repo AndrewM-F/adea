@@ -44,6 +44,8 @@ export const runtimeEventKinds = [
   'run.completed',
   'run.failed',
   'run.cancelled',
+  // A stop the host asked for; `run.cancelled` follows only once the harness confirms it.
+  'run.cancel_requested',
   'turn.user_input',
   'turn.assistant_delta',
   'turn.assistant_message',

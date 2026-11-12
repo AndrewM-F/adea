@@ -924,7 +924,8 @@ describe('harness substrate behind the M10 gate', () => {
           )
         )
       )
-      expect(cancelled).toMatchObject({ state: 'cancelled' })
+      // Managed Pi runs in no lane that could confirm the stop: it is requested, then let go.
+      expect(cancelled).toMatchObject({ state: 'disconnected' })
       expect(typeof cancelled.finishedAt).toBe('string')
 
       // Cancel twice is already_completed.

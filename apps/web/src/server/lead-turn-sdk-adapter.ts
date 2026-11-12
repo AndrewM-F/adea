@@ -12,6 +12,30 @@ import type {
   LeadRuntimeAdapter,
   LeadRuntimeAuthority,
 } from './lead-turn-runtime'
+/**
+ * The Control Plane's `pi-durable.lead.dispatch` `requestedTarget`: the session, task and
+ * generation the turn was admitted for, a claim it records and echoes back (adea-ai/adea#4).
+ */
+export type LeadRequestedTarget = Readonly<{
+  sessionId: string
+  taskId: string
+  generation: number
+}>
+
+/** The requested target for the turn's retained hand-off target; none without one or its task. */
+export function leadRequestedTarget(
+  target:
+    | Readonly<{ runtimeSessionId: string; taskId?: string; observedGeneration: number }>
+    | undefined
+): LeadRequestedTarget | undefined {
+  if (!target?.taskId) return undefined
+  return {
+    sessionId: target.runtimeSessionId,
+    taskId: target.taskId,
+    generation: target.observedGeneration,
+  }
+}
+
 type PublicationInput = Parameters<NonNullable<LeadRuntimeAdapter['assertPublicationCurrent']>>[0]
 
 /** Candidate port wraps real versioned SDK methods; it adds no raw HTTP endpoint guesses. */
@@ -24,7 +48,12 @@ export type LeadSdkCandidateTransport = Readonly<{
   lookup?: (intentId: string) => Promise<unknown>
   /** Actual exported PiDurableLeadLookupResponseSchema, including its strict envelope. */
   lookupResponseSchema?: Readonly<{ parse: (response: unknown) => unknown }>
-  dispatch: (intentId: string, preparationRef: string, issuedAt?: string) => Promise<unknown>
+  dispatch: (
+    intentId: string,
+    preparationRef: string,
+    issuedAt?: string,
+    requestedTarget?: LeadRequestedTarget
+  ) => Promise<unknown>
   children?: (dispatchId: string, page: ApiLeadTurnChildrenQuery) => Promise<unknown>
   childTarget?: (dispatchId: string, delegationId: string) => Promise<unknown>
   /** Cancels one child; `issuedAt` anchors the command and its idempotency key. */
@@ -207,7 +236,12 @@ export function createLeadTurnSdkAdapter(
         !/^prep_[a-f0-9]{32}$/.test(prepared.preparationRef)
       )
         throw new Error('RUNTIME_RESPONSE_INVALID')
-      return transport.dispatch(authority.intentId, prepared.preparationRef, authority.admittedAt)
+      return transport.dispatch(
+        authority.intentId,
+        prepared.preparationRef,
+        authority.admittedAt,
+        leadRequestedTarget(authority.handoffTarget)
+      )
     },
     ...(transport.children
       ? {

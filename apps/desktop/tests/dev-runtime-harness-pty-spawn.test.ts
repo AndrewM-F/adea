@@ -868,19 +868,20 @@ describe('observed-exit mapping discipline (#400 residue)', () => {
     }
   })
 
-  test('a cancelled run stays cancelled when the exit arrives and a failed spawn fabricates nothing', async () => {
+  test('a stopped terminal run keeps its stop when the exit arrives and a failed spawn fabricates nothing', async () => {
     const rig = registerRig()
     try {
       const run = (await rig.launch(true)) as { id: string }
       const current = rig.currentSession()
-      rig.call('dev.session.cancelHarness', {
+      await rig.call('dev.session.cancelHarness', {
         runtimeSessionId: rig.session.id,
         expectedGeneration: current.generation,
         harnessRunId: run.id,
       })
-      expect(rig.registration.history.get(run.id)!.state).toBe('cancelled')
+      // A terminal run has no lane to confirm the stop, so Adea lets go of it as disconnected.
+      expect(rig.registration.history.get(run.id)!.state).toBe('disconnected')
       rig.emitExit({ terminalId: 'term-rig-1', generation: 1, exitCode: 0 })
-      expect(rig.registration.history.get(run.id)!.state).toBe('cancelled')
+      expect(rig.registration.history.get(run.id)!.state).toBe('disconnected')
       const exitEvents = rig.registration.events
         .read(rig.session.id)
         .filter((event) => event.sourceEventId.startsWith('host:run-exit:'))

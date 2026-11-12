@@ -97,11 +97,11 @@ export function leadTurnDependencies(
         ),
       lookup: (intentId) =>
         invoke('lookupPiDurableLead', 'pi-durable.lead.lookup', { intentId }, 'execution:read'),
-      dispatch: (intentId, preparationRef, issuedAt) =>
+      dispatch: (intentId, preparationRef, issuedAt, requestedTarget) =>
         dispatchData(
           'dispatchPiDurableLead',
           'pi-durable.lead.dispatch',
-          { intentId, preparationRef },
+          { intentId, preparationRef, ...(requestedTarget ? { requestedTarget } : {}) },
           'execution:accept',
           `lead-turn:${intentId}`,
           issuedAt

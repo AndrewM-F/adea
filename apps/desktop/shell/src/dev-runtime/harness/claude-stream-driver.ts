@@ -16,7 +16,12 @@
 //   parent tool's result).
 // Claude runs in its default permission mode, which in this non-interactive mode refuses a tool
 // that would need approval, so no tool runs unasked. Only what Claude itself reported is mapped.
-import type { AcpLaneDriver } from './acp-lane'
+//
+// Claude's own settings are isolated (adea-ai/adea#262): `--setting-sources` is pinned to none of
+// the user, project or local settings files and `--strict-mcp-config` drops every MCP server Adea
+// did not pass, so a hook, MCP server or allow rule in the person's Claude settings has no effect.
+// A workspace opted in to its native settings drops both flags and Claude loads them as usual.
+import { awaitHarnessExit, type AcpLaneDriver } from './acp-lane'
 import { harnessLaunchArgs } from './launch-options'
 
 type Json = Record<string, unknown>
@@ -40,6 +45,27 @@ const ARGV = [
   '--permission-mode',
   'default',
 ]
+
+/**
+ * The isolation flags for one spawn. Off by default: no settings file is read (`--setting-sources`
+ * with an empty list) and only MCP servers from `--mcp-config` are used, and Adea passes none.
+ */
+function claudeSettingsArgs(nativeSettings: boolean | undefined): string[] {
+  return nativeSettings === true ? [] : ['--setting-sources', '', '--strict-mcp-config']
+}
+
+/** The argv for one Claude spawn: the stream flags, the settings isolation, then the launch's own. */
+export function claudeStreamArgv(
+  executable: string,
+  launch: Readonly<{ modelId?: string; effort?: string; nativeSettings?: boolean }>
+): string[] {
+  return [
+    executable,
+    ...ARGV,
+    ...claudeSettingsArgs(launch.nativeSettings),
+    ...harnessLaunchArgs('claude-code', launch),
+  ]
+}
 
 function isRecord(value: unknown): value is Json {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -144,14 +170,12 @@ export function createClaudeStreamDriver(
     /** The argv for one spawn; the launch's model and level become Claude's own flags. */
     argvFor?: (
       executable: string,
-      launch: Readonly<{ modelId?: string; effort?: string }>
+      launch: Readonly<{ modelId?: string; effort?: string; nativeSettings?: boolean }>
     ) => string[]
     environment?: () => Record<string, string | undefined>
   }> = {}
 ): AcpLaneDriver {
-  const argvFor =
-    options.argvFor ??
-    ((executable, launch) => [executable, ...ARGV, ...harnessLaunchArgs('claude-code', launch)])
+  const argvFor = options.argvFor ?? claudeStreamArgv
   const environment = options.environment ?? (() => process.env)
   const connections = new Map<string, Connection>()
 
@@ -218,6 +242,7 @@ export function createClaudeStreamDriver(
           argvFor(input.installation.executableIdentity, {
             ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
             ...(input.effort !== undefined ? { effort: input.effort } : {}),
+            ...(input.nativeSettings === true ? { nativeSettings: true } : {}),
           }),
           {
             cwd: input.cwd,
@@ -265,6 +290,8 @@ export function createClaudeStreamDriver(
         // Already gone.
       }
       ended(connection)
+      // The stop is confirmed only once the process has exited.
+      await awaitHarnessExit(connection.process.exited)
     },
     async deliverPrompt(input) {
       const connection = connections.get(input.connectionId)

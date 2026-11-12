@@ -47,6 +47,7 @@ export function HarnessStatusSection(props: HarnessStatusSectionProps) {
           defaultSummary={harness.defaultSummary()}
           onMakeDeviceDefault={(row) => void harness.makeDeviceDefault(row)}
           onUseInWorkspace={(row) => void harness.useInWorkspace(row)}
+          onSetNativeSettings={(row, on) => void harness.setNativeSettings(row, on)}
           onUseDeviceDefault={() => void harness.useDeviceDefault()}
           onRescan={() => void harness.rescan()}
         />

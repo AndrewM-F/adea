@@ -675,6 +675,9 @@ async function bindAndAuthorizeAddressedTurnPublication(
   })
 }
 
+/** A completed run publishes under the lead profile it was admitted with (adea-ai/adea#260). */
+const ADMITTED_RUN = { admittedRun: true } as const
+
 /**
  * Terminal publication is distinct from execution. Raw progress can never call this boundary.
  * Publication appends a new Message, so it is an effect: it stays on the active-only effect gate,
@@ -790,8 +793,10 @@ export async function publishLeadTurnResult(
               .where(eq(leadTurnRuntime.intentId, admitted.id))
             await bindAddressedTurnResponse(publicationTx, workspaceId, admitted.id, message.id)
             return message.id
-          }
-        )
+          },
+          ADMITTED_RUN
+        ),
+      ADMITTED_RUN
     )
   } catch (error) {
     throw await explainGroupPublicationHold(error, database, workspaceId, bound)

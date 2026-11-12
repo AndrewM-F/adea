@@ -12,8 +12,10 @@ import {
   buildHarnessInventoryRows,
   capabilityLabel,
   deriveHarnessStatus,
+  harnessResume,
   harnessStatusLabel,
   installationDisplayState,
+  RESUME_UNSUPPORTED_COPY,
   INSTALLATION_STATE_LABELS,
   isGlobalDefault,
   selectActiveRun,
@@ -466,5 +468,64 @@ describe('capabilityLabel', () => {
   test('names known capabilities and keeps unknown ones readable', () => {
     expect(capabilityLabel('slash_commands')).toBe('Slash commands')
     expect(capabilityLabel('tool.use')).toBe('Tool use')
+  })
+})
+
+/** Inventory rows for one installation reporting these capabilities. */
+const resumeRows = (capabilities: string[]) => [{ installationId: 'inst-1', capabilities }]
+
+describe('harnessResume (adea-ai/adea#261)', () => {
+  test('offers Resume only for a resumable run whose harness declares resume', () => {
+    expect(harnessResume(run({ state: 'completed' }), resumeRows(['native', 'resume']))).toEqual({
+      kind: 'available',
+    })
+    expect(harnessResume(run({ state: 'disconnected' }), resumeRows(['native']))).toEqual({
+      kind: 'unavailable',
+      reason: RESUME_UNSUPPORTED_COPY,
+    })
+    expect(RESUME_UNSUPPORTED_COPY).toBe('This harness cannot resume a run')
+  })
+
+  test('offers nothing for a run its state cannot resume, and leaves an unlisted harness to the runtime', () => {
+    expect(harnessResume(undefined, resumeRows(['resume']))).toBeUndefined()
+    expect(harnessResume(run({ state: 'working' }), resumeRows(['resume']))).toBeUndefined()
+    expect(harnessResume(run({ state: 'cancelled' }), resumeRows(['resume']))).toBeUndefined()
+    expect(harnessResume(run({ state: 'failed' }), [])).toEqual({ kind: 'available' })
+  })
+
+  test('labels the usage and confirmed-stop capabilities plainly', () => {
+    expect(capabilityLabel('usage')).toBe('Usage')
+    expect(capabilityLabel('cancel_confirmed')).toBe('Confirmed stop')
+  })
+})
+
+describe('native Claude settings row (adea-ai/adea#262)', () => {
+  const claude = entry({ id: 'inst-claude', family: 'claude-code', displayName: 'Claude Code' })
+
+  test('only Claude Code offers the opt-in, and it is off until the workspace opts in', () => {
+    const [codex, off] = buildHarnessInventoryRows(base([entry(), claude]))
+    expect(codex).toMatchObject({ offersNativeSettings: false, nativeSettings: false })
+    expect(off).toMatchObject({ offersNativeSettings: true, nativeSettings: false })
+    const [, on] = buildHarnessInventoryRows(
+      base([entry(), claude], {
+        preferences: [preference({ harnessInstallationId: 'inst-claude', nativeSettings: true })],
+      })
+    )
+    expect(on).toMatchObject({ offersNativeSettings: true, nativeSettings: true })
+  })
+
+  test("a project's preference does not opt the workspace in", () => {
+    const [, row] = buildHarnessInventoryRows(
+      base([entry(), claude], {
+        preferences: [
+          preference({
+            harnessInstallationId: 'inst-claude',
+            projectId: 'project-1',
+            nativeSettings: true,
+          }),
+        ],
+      })
+    )
+    expect(row?.nativeSettings).toBe(false)
   })
 })
