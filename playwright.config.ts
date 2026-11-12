@@ -66,7 +66,10 @@ export default defineConfig({
     // browser keeps the 3D gate representative and deterministic on Mac.
     launchOptions:
       process.platform === 'darwin' && !headless ? { args: ['--use-angle=metal'] } : undefined,
-    trace: 'retain-on-failure',
+    // CI retries a failed test once, so the retry records the trace of every failure and flake.
+    // retain-on-failure recorded one for every passing test too and threw it away: about a fifth of
+    // a 2-CPU shard's time. Local runs have no retries and keep a trace of each failure.
+    trace: process.env.CI ? 'on-first-retry' : 'retain-on-failure',
   },
   webServer: process.env.PERF_BASE_URL
     ? undefined
