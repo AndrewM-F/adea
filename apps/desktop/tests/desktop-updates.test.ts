@@ -14,10 +14,15 @@ const trustFor = (platform: Parameters<typeof updateTrust>[0]) =>
   })!
 
 test('every channel reads a configured, separately signed descriptor for its platform', () => {
-  const release = { stable: 'stable', 'pre-release': 'daily', dev: 'dev' } as const
+  // Adea publishes only daily and stable: the framework's dev channel has no descriptor.
+  const release = { stable: 'stable', 'pre-release': 'daily' } as const
   for (const platform of ['macos-arm64', 'windows-x64', 'linux-x64'] as const) {
     const trust = trustFor(platform)
     for (const [channel, name] of Object.entries(discoveryNames(platform))) {
+      if (!(channel in release)) {
+        expect(name in releaseConfig.descriptors).toBeFalse()
+        continue
+      }
       const descriptor = releaseConfig.descriptors[name as keyof typeof releaseConfig.descriptors]
       expect(descriptor).toMatchObject({
         channel: release[channel as keyof typeof release],

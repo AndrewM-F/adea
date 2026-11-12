@@ -39,7 +39,8 @@ import { downloadVerifiedRelease } from '@adea-ai/app-framework/update-download'
 import releaseConfig from '../../../release-config.json' with { type: 'json' }
 
 const CLI_UPDATE_REPOSITORY = 'adea-ai/adea'
-const CLI_UPDATE_CHANNELS = ['stable', 'daily', 'dev'] as const
+// Adea publishes only daily and stable; development uses the Adea (Dev) developer app.
+const CLI_UPDATE_CHANNELS = ['stable', 'daily'] as const
 export type CliUpdateChannel = (typeof CLI_UPDATE_CHANNELS)[number]
 export type CliPlatform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
 
@@ -56,12 +57,15 @@ function releaseRootPlatform(name: string): CliPlatform | null {
 export function parseCliUpdateChannel(value: string | undefined): CliUpdateChannel | undefined {
   if (value === undefined) return undefined
   if ((CLI_UPDATE_CHANNELS as readonly string[]).includes(value)) return value as CliUpdateChannel
-  throw new Error('--channel must be stable, daily or dev')
+  throw new Error('--channel must be stable or daily')
 }
 
-/** The channel a version follows when none was chosen: a dev build follows dev, others stable. */
+/**
+ * The channel a version follows when none was chosen: stable, or daily for an old dev build
+ * (the dev channel is retired, and daily is the nearest channel that still moves).
+ */
 export function defaultUpdateChannel(version: string): CliUpdateChannel {
-  return /-dev\.\d+$/.test(version) ? 'dev' : 'stable'
+  return /-dev\.\d+$/.test(version) ? 'daily' : 'stable'
 }
 
 const CLI_PLATFORMS: readonly string[] = ['macos-arm64', 'linux-x64', 'windows-x64']

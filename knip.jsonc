@@ -130,7 +130,7 @@
     "apps/web/src/start/routeTree.gen.ts": ["types"],
   },
   // System tools that tests and scripts spawn.
-  "ignoreBinaries": ["openssl", "mkfifo", "du", "pkill", "sips", "iconutil", "plutil"],
+  "ignoreBinaries": ["openssl", "mkfifo", "du", "pkill", "sips"],
   "ignore": [
     // scripts/setup-source-contract-tests.mjs generates this fixture's modules
     // and its zod install before the tests run; a clean checkout lacks them.

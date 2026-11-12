@@ -31,7 +31,7 @@ release mode (`.gitlab/desktop-release.yml`, `scripts/desktop-release.sh`):
   display libraries and the aws CLI as root, then releases as the image's unprivileged user.
 - Windows x64 has no release runner yet, so a release records it as skipped.
   `release-local.sh desktop` (adea-ai/misc/local-release) runs the same steps from a machine by
-  hand and stays the fallback, including for a dev prerelease. Off GitHub Actions the script
+  hand and stays the fallback (daily and stable only; it refuses an Adea dev release). Off GitHub Actions the script
   sets its own `RUNNER_TEMP`, which the Linux build's Hutch/Cottontail preflight requires.
 - `apps/desktop/release-config.json` names the app identity, the version source
   (`apps/desktop/package.json`), the 96-hour soak, the asset names, the signed channel
@@ -66,10 +66,11 @@ Updates follow the channel the user picked in the app; see
 [the updater spec](specs/updater.md). Installs of the old dated builds need one
 reinstall to reach `v0.112.0` or later.
 
-## Live development desktop
+## Developer app (Adea (Dev))
 
-Development needs no release build. `bun run desktop:live` runs the desktop
-shell straight from the checkout, with the UI on a Vite dev server
+Adea publishes only daily and stable; there is no dev channel or dev release.
+Development uses the App Framework's developer app instead: `bun run desktop:live`
+runs the desktop shell straight from the checkout, with the UI on a Vite dev server
 (`apps/desktop/scripts/live.mjs`):
 
 - UI edits (`apps/web`, `packages/*`) hot-reload in the open window.
@@ -78,14 +79,15 @@ shell straight from the checkout, with the UI on a Vite dev server
   port (4799), so it runs beside an installed Adea.
 - `bun run desktop:live:install` adds an Adea (Dev) launcher to `/Applications`
   (Spotlight, Launchpad, Dock) that runs `desktop:live --hosted`; logs go to
-  `~/Library/Logs/Adea Live.log`.
+  `~/Library/Logs/Adea (Dev).log`. Developers clone the repo, run it once, and keep
+  the app pointed at their GitButler workspace.
 - `--hosted` targets the hosted cloud (`https://octy.ink`); without it, the local
   web dev server (`http://localhost:3000`).
 
 With GitButler the checkout is every applied branch merged together, uncommitted
 edits included, so this window shows all parallel work at once. The shell only
 proxies to a loopback dev server, and refuses to for a release build
-(`apps/desktop/shell/src/client-dev-proxy.ts`).
+(`@adea-ai/app-framework/client-dev-proxy`).
 
 ## Assets
 
@@ -103,9 +105,9 @@ holding one `adea-cli-<tag>-<platform>/` directory (`bin/adea` or `bin/adea.cmd`
 record and `manifest.json`). There is no Linux arm64 CLI: the matrix builds only
 the desktop platforms.
 
-Each release also carries the signed `stable-`, `daily-` and `dev-<platform>.json`
-descriptors its channel needs, and the matching `cli-stable-`, `cli-daily-` and
-`cli-dev-<platform>.json` descriptors for the CLI archives. The CLI descriptors
+Each release also carries the signed `stable-` and `daily-<platform>.json`
+descriptors its channel needs, and the matching `cli-stable-` and
+`cli-daily-<platform>.json` descriptors for the CLI archives. The CLI descriptors
 carry the `dev.adea.cli` identity, so the desktop updater never accepts one.
 
 ## Build and qualification
@@ -159,11 +161,11 @@ scripts from the released commit to `adea/install/` in the R2 bucket
 The scripts read releases from `https://adea.dev/releases/adea` (override with
 `ADEA_RELEASE_URL`), not GitHub Releases:
 
-| Key under `releases/adea/`           | Contents                                                           |
-| ------------------------------------ | ------------------------------------------------------------------ |
-| `<tag>/<asset>`                      | The release files, uploaded first                                  |
-| `<tag>/release.json`                 | `{ tag, channel, publishedAt, assets: [{ name, size, sha256 }] }`  |
-| `channels/<stable\|daily\|dev>.json` | A copy of the newest `release.json` on that channel, uploaded last |
+| Key under `releases/adea/`      | Contents                                                           |
+| ------------------------------- | ------------------------------------------------------------------ |
+| `<tag>/<asset>`                 | The release files, uploaded first                                  |
+| `<tag>/release.json`            | `{ tag, channel, publishedAt, assets: [{ name, size, sha256 }] }`  |
+| `channels/<stable\|daily>.json` | A copy of the newest `release.json` on that channel, uploaded last |
 
 They resolve `channels/stable.json` (`ADEA_CHANNEL=daily` reads
 `channels/daily.json`, `ADEA_VERSION` reads `<tag>/release.json`), download the

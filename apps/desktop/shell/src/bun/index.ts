@@ -1,5 +1,8 @@
 import { serveDesktopClient } from '../client-assets'
-import { proxyClientDevRequest, resolveClientDevOrigin } from '../client-dev-proxy'
+import {
+  proxyClientDevRequest,
+  resolveClientDevOrigin,
+} from '@adea-ai/app-framework/client-dev-proxy'
 // Adea desktop shell — Electrobun 2.x (Bun main process, bundled CEF view).
 // Serves the single UI (apps/web's TanStack Start SPA output, built by
 // apps/desktop/scripts/client.mjs) from disk on a loopback port, injects the
@@ -218,7 +221,7 @@ const packagedManifest = loadPackagedManifestForEntry(import.meta.dir)
 // The cloud origin the loopback `/api` proxy forwards to: the one the client
 // was built for, from the target record next to it (see cloud-proxy.ts).
 const CLOUD_ORIGIN = resolveCloudOrigin(CLIENT_ROOT)
-// Live development (`bun run desktop:live`): the UI comes from a Vite dev server
+// The developer app (`bun run desktop:live`): the UI comes from a Vite dev server
 // instead of the built client. Refused for a release build.
 const CLIENT_DEV_ORIGIN = resolveClientDevOrigin(
   process.env.ADEA_CLIENT_DEV_URL,

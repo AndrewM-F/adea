@@ -500,15 +500,16 @@ describe('adea update policy', () => {
     expect([...trust.keys]).toEqual([['k', 'AAAA']])
     // The shipped policy uses the desktop release key.
     expect([...cliUpdateTrust('linux-x64', 'stable').keys.keys()]).toEqual(['adea-desktop-2026b'])
-    expect(cliDiscoveryName('dev', 'windows-x64')).toBe('cli-dev-windows-x64.json')
+    expect(cliDiscoveryName('daily', 'windows-x64')).toBe('cli-daily-windows-x64.json')
   })
 
-  test('follows dev for a dev build and stable otherwise, and takes only known channels', () => {
-    expect(defaultUpdateChannel('0.113.0-dev.4')).toBe('dev')
+  test('moves an old dev build to daily, follows stable otherwise, and takes only known channels', () => {
+    expect(defaultUpdateChannel('0.113.0-dev.4')).toBe('daily')
     expect(defaultUpdateChannel('0.113.0')).toBe('stable')
     expect(parseCliUpdateChannel('daily')).toBe('daily')
     expect(parseCliUpdateChannel(undefined)).toBeUndefined()
     expect(() => parseCliUpdateChannel('beta')).toThrow('--channel')
+    expect(() => parseCliUpdateChannel('dev')).toThrow('--channel')
   })
 
   test('has a release only for the published platforms', () => {

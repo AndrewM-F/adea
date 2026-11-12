@@ -1,5 +1,6 @@
 import { signsMacosBuild } from '@adea-ai/app-framework/desktop-build'
 import { isReleaseVersion } from '@adea-ai/app-framework/release-version'
+import { developerAppIdentity, isDeveloperApp } from '@adea-ai/app-framework/developer-app'
 import { createRendererProfile } from '@adea-ai/app-framework/renderer-profile'
 import type { ElectrobunConfig } from 'electrobun'
 import desktopPackage from '../package.json'
@@ -16,15 +17,17 @@ if (!isReleaseVersion(version)) throw new Error('Invalid desktop release version
 // security-relaxing flags off.
 const cef = createRendererProfile('cef')
 
-// The live development desktop (`bun run desktop:live`) is its own app: named
-// Adea (Dev), its own identifier (so macOS keeps it apart from an installed
-// Adea), and the violet colourway as its icon (staged by scripts/live.mjs).
-const live = process.env.ADEA_DESKTOP_LIVE === '1'
+// The developer app (`bun run desktop:live`, the framework's developer app) is its own
+// app: named Adea (Dev), its own identifier (so macOS keeps it apart from an installed
+// Adea), and the violet colourway as its icon (staged by scripts/live.mjs). The
+// framework build hook names its bundle "Adea (Dev).app".
+const live = isDeveloperApp()
+const developer = developerAppIdentity({ name: 'Adea', identifier: 'dev.adea.desktop' })
 
 export default {
   app: {
-    name: live ? 'Adea (Dev)' : 'Adea',
-    identifier: live ? 'dev.adea.desktop.live' : 'dev.adea.desktop',
+    name: live ? developer.name : 'Adea',
+    identifier: live ? developer.identifier : 'dev.adea.desktop',
     version,
     // The packaged desktop's sign-in callback scheme (macOS only in Electrobun
     // 2.0.5). This is the source declaration the signed packaging lane reads to
@@ -35,12 +38,13 @@ export default {
   },
   scripts: {
     // The framework's checksum-guarded Windows runtime correction (no-op on
-    // macOS and Linux); it fails the build on unknown Windows runtime bytes.
-    postBuild: live ? 'scripts/live-build-hook.ts' : 'scripts/secure-windows-build.ts',
+    // macOS and Linux); it fails the build on unknown Windows runtime bytes. For the
+    // developer app it also names the macOS bundle "Adea (Dev).app".
+    postBuild: 'scripts/secure-windows-build.ts',
   },
   build: {
     // `.noindex` keeps Spotlight from listing the live dev bundle as a second app.
-    ...(live ? { buildFolder: 'build.noindex' } : {}),
+    ...(live ? { buildFolder: developer.buildFolder } : {}),
     mainProcess: 'bun',
     views: {},
     // The single-UI client (apps/web's SPA build) is copied into the bundle so
