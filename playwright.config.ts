@@ -39,6 +39,8 @@ const headless = process.env.PLAYWRIGHT_HEADLESS ? process.env.PLAYWRIGHT_HEADLE
 export default defineConfig({
   testDir: 'apps/web/e2e',
   testMatch: '**/*.spec.ts',
+  // Runs after the managed webServer answers; see the helper for why.
+  globalSetup: './apps/web/e2e/helpers/warm-dev-server.ts',
   // Guest coverage walks the chat workspace and the engine-unavailable
   // fallback; WebGL scene gates live with the engine in Agent Sim.
   timeout: 90_000,
