@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import {
   PIN_PATH,
   checkBuild,
+  feedSourceSha,
   compareReleases,
   main,
   parseRelease,
@@ -96,6 +97,38 @@ describe('live-run build check', () => {
     expect(checkBuild({ repo, tag: 'broken', base: 'side' }).problems).toContain(
       `${PIN_PATH} at broken is not JSON`
     )
+  })
+
+  test('an untagged local dev release resolves through the feed ledger and gets every check', () => {
+    const good = git('rev-parse', 'good')
+    const sideSha = git('rev-parse', 'side')
+    const index = JSON.stringify({
+      releases: [
+        { tag: 'v1.2.3-dev.1', kind: 'dev', sourceSha: good },
+        { tag: 'v1.2.3-dev.2', kind: 'dev', sourceSha: sideSha },
+        { tag: 'v1.2.3-dev.3', kind: 'dev', sourceSha: null },
+        { tag: 'v1.2.3-dev.4', kind: 'dev', sourceSha: 'f'.repeat(40) },
+      ],
+    })
+    const ok = checkBuild({ repo, tag: 'v1.2.3-dev.1', base: 'main', feedIndex: index })
+    expect(ok).toMatchObject({ pass: true, commit: good, source: 'feed' })
+    expect(ok.piHost).toEqual({ release: 'workspace-v9.1.1', sha256: SHA })
+    // The ledger's commit still has to be on the base line.
+    expect(
+      checkBuild({ repo, tag: 'v1.2.3-dev.2', base: 'main', feedIndex: index }).problems[0]
+    ).toContain('is not on main')
+    expect(
+      checkBuild({ repo, tag: 'v1.2.3-dev.3', base: 'main', feedIndex: index }).problems
+    ).toEqual(['feed entry for v1.2.3-dev.3 has no full sourceSha'])
+    expect(
+      checkBuild({ repo, tag: 'v1.2.3-dev.4', base: 'main', feedIndex: index }).problems
+    ).toEqual([`feed source ${'f'.repeat(40)} for v1.2.3-dev.4 is not in this repository`])
+    expect(
+      checkBuild({ repo, tag: 'v9.9.9-dev.1', base: 'main', feedIndex: index }).problems
+    ).toEqual(['feed index has 0 entries for v9.9.9-dev.1, not one'])
+    // A tag that resolves in git is used as before; the ledger is not consulted.
+    expect(checkBuild({ repo, tag: 'good', base: 'main', feedIndex: '{}' }).source).toBe('tag')
+    expect(feedSourceSha('not json', 'x')).toEqual({ problem: 'feed index is not JSON' })
   })
 
   test('the command line prints one JSON line and exits by the result', () => {
