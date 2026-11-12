@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.122.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.121.0...v0.122.0) (2026-11-12)
+
+
+### Features
+
+* **dev-view:** chat covers the terminal and New Thread follows T3 Code ([ad5d3b6](https://gitlab.com/adea-ai/ade/adea/commit/ad5d3b68c2384f606f7293f9f62b3daaa85bef9c))
+
+
+### CI
+
+* carry the Vite Task cache between jobs; run preview guard and sim-frame-host once ([950ad16](https://gitlab.com/adea-ai/ade/adea/commit/950ad16f73d659864565ae5b4340434668885e2c))
+
 ## [0.121.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.120.1...v0.121.0) (2026-11-12)
 
 
