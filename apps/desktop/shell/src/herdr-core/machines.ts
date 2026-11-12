@@ -95,7 +95,22 @@ const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const USER = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/
 const HOSTNAME = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$/
 const IPV6 = /^[0-9A-Fa-f:]{2,45}$/
-export const HARNESS_FAMILIES = ['claude', 'codex', 'pi', 'opencode'] as const
+export const HARNESS_FAMILIES = [
+  'claude',
+  'codex',
+  'pi',
+  'opencode',
+  'cursor-agent',
+  'kiro-cli',
+  'devin',
+  'hermes',
+  'kilo',
+  'gemini',
+  'qwen',
+  'goose',
+  'copilot',
+  'auggie',
+] as const
 type HarnessFamily = (typeof HARNESS_FAMILIES)[number]
 
 type MachineHarness = Readonly<{ family: HarnessFamily; path: string | null }>
@@ -105,7 +120,13 @@ type MachineHarness = Readonly<{ family: HarnessFamily; path: string | null }>
 // An ssh command's PATH is the non-interactive one, which often lacks them.
 const HARNESS_SCRIPT = `
 set -f
-dirs="$PATH:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.npm-global/bin:$HOME/.cargo/bin:$HOME/.opencode/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin"
+dirs="$PATH:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.npm-global/bin:$HOME/.cargo/bin:$HOME/.opencode/bin:$HOME/.local/share/mise/shims:$HOME/.asdf/shims:$HOME/.volta/bin:$HOME/.deno/bin:$HOME/go/bin:$HOME/bin:/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin:/usr/bin"
+# Every installed nvm or mise Node keeps its global npm CLIs in its own bin.
+set +f
+for d in "$HOME"/.nvm/versions/node/*/bin "$HOME"/.local/share/mise/installs/node/*/bin; do
+  [ -d "$d" ] && dirs="$dirs:$d"
+done
+set -f
 for fam in ${HARNESS_FAMILIES.join(' ')}; do
   IFS=:
   for d in $dirs; do

@@ -140,8 +140,30 @@ function compareVersionNames(left: string, right: string): number {
 }
 
 /**
+ * Where macOS apps ship a CLI inside their bundle: each `bundlePaths` entry under /Applications,
+ * ~/Applications, and every plain folder directly inside them (people group apps, e.g.
+ * /Applications/AI), when the probe can read directories.
+ */
+export function appBundleBins(
+  bundlePaths: readonly string[],
+  home: string | undefined,
+  probe?: Pick<PathProbe, 'listDirectory'>
+): string[] {
+  if (bundlePaths.length === 0) return []
+  const roots = ['/Applications', ...(home ? [`${home}/Applications`] : [])]
+  const folders: string[] = []
+  for (const root of roots) {
+    folders.push(root)
+    for (const name of probe?.listDirectory?.(root) ?? []) {
+      if (!name.endsWith('.app') && !name.startsWith('.')) folders.push(`${root}/${name}`)
+    }
+  }
+  return folders.flatMap((folder) => bundlePaths.map((relative) => `${folder}/${relative}`))
+}
+
+/**
  * Resolve the first existing regular file for one family spec, in override →
- * PATH → HOME-relative → absolute → tool-install-bin order. The label is
+ * PATH → HOME-relative → absolute → tool-install-bin → app-bundle order. The label is
  * the executable simple name plus a coarse redacted source hint — never a
  * path.
  */
@@ -151,6 +173,7 @@ export function resolveExecutable(options: {
     envOverride: string
     homeRelativePaths: readonly string[]
     absolutePaths: readonly string[]
+    appBundlePaths?: readonly string[]
   }
   env: DiscoveryEnv
   probe: PathProbe
@@ -173,7 +196,10 @@ export function resolveExecutable(options: {
   const homeDirs = home ? spec.homeRelativePaths.map((relative) => `${home}/${relative}`) : []
   const absoluteDirs = [...spec.absolutePaths]
   const managerDirs = toolInstallBins(env, home, probe)
-  const searched = [...new Set([...pathDirs, ...homeDirs, ...absoluteDirs, ...managerDirs])]
+  const bundleDirs = appBundleBins(spec.appBundlePaths ?? [], home, probe)
+  const searched = [
+    ...new Set([...pathDirs, ...homeDirs, ...absoluteDirs, ...managerDirs, ...bundleDirs]),
+  ]
 
   for (const directory of searched) {
     for (const name of spec.executableNames) {
@@ -220,6 +246,7 @@ function labelScope(
   home: string | undefined,
   absolutePaths: readonly string[]
 ): string {
+  if (directory.includes('.app/Contents/')) return 'app'
   if (home !== undefined && directory.startsWith(`${home}/`)) return 'home'
   if (absolutePaths.includes(directory)) return 'system'
   return 'version-manager'

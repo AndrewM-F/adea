@@ -5,7 +5,7 @@
  * family; the program is the one Adea finds on the machine.
  */
 import '@adea-ai/app-ui/dev-view.css'
-import type { Scope } from '@adea-ai/types/dev-runtime'
+import type { MachineHarness, Scope } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
@@ -39,7 +39,17 @@ const FAMILY_LABEL = {
   codex: 'Codex',
   pi: 'Pi',
   opencode: 'OpenCode',
-} as const
+  'cursor-agent': 'Cursor',
+  'kiro-cli': 'Kiro',
+  devin: 'Devin',
+  hermes: 'Hermes',
+  kilo: 'Kilo',
+  gemini: 'Gemini CLI',
+  qwen: 'Qwen Code',
+  goose: 'Goose',
+  copilot: 'Copilot CLI',
+  auggie: 'Auggie',
+} as const satisfies Record<MachineHarness['family'], string>
 
 export type LocationTerminalPaneProps = Readonly<{
   runtime: DevRuntimeService
