@@ -103,6 +103,30 @@ import type {
   PrCreateRecord,
 } from './register-support'
 export { redactCredentials, parseGitHubRemote } from './register-support'
+
+/** git's own words for a push the remote refused because its branch moved. */
+const REMOTE_MOVED = /\(non-fast-forward\)|\(fetch first\)|\(stale info\)|non-fast-forward/i
+
+/**
+ * git's and the HTTP transport's words for a push refused for lack of credentials. Matched as
+ * phrases, never as a bare "auth" or "403": a path in the message (a runner's temp directory such
+ * as `.tmp/17980403630/`, an `/oauth/` URL) must not read as an auth failure.
+ */
+const AUTH_REFUSED =
+  /authentication failed|could not read (?:username|password)|terminal prompts disabled|permission denied \(publickey|invalid username or password|\bhttp(?:\/[\d.]+)? 40[13]\b|returned error: 40[13]\b|\b40[13] (?:forbidden|unauthorized)\b|permission to [^\s]+ denied/i
+
+/** The typed error for a failed `git push`, from its stderr. */
+export function classifyPushFailure(stderr: string): DevError {
+  const message = redactCredentials(stderr.trim().slice(0, 512) || 'push failed')
+  const text = message.toLowerCase()
+  if (text.includes('protected branch') || text.includes('branch is protected'))
+    return devError('branch_protected', message)
+  // A branch that moved is the remote's own answer to this push: it wins over anything else.
+  if (REMOTE_MOVED.test(message)) return devError('remote_changed', message)
+  if (AUTH_REFUSED.test(message)) return devError('auth_required', message)
+  if (text.includes('rejected')) return devError('remote_changed', message)
+  return devError('remote_unavailable', message, true)
+}
 export type {
   GhRunResult,
   GhRunner,
@@ -1039,7 +1063,7 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         maxOutputBytes: 1024 * 1024,
         ...(pushEnv ? { env: pushEnv } : {}),
       }).catch((error: unknown) => ({ stdout: '', exitCode: 128, stderr: String(error) }))
-      if (pushed.exitCode !== 0) throw pushFailure(pushed.stderr)
+      if (pushed.exitCode !== 0) throw classifyPushFailure(pushed.stderr)
       // Re-read server truth before reporting success. A successful local
       // push is not enough: if verification cannot observe the remote, keep
       // the plan retryable and return a typed failure instead of fabricating
@@ -1660,22 +1684,6 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
         observedAt: iso(now()),
       } satisfies GitUpdateBranchResult
     },
-  }
-
-  function pushFailure(stderr: string): DevError {
-    const message = redactCredentials(stderr.trim().slice(0, 512) || 'push failed')
-    const text = message.toLowerCase()
-    if (text.includes('protected branch') || text.includes('branch is protected'))
-      return devError('branch_protected', message)
-    if (text.includes('auth') || text.includes('403')) return devError('auth_required', message)
-    if (
-      text.includes('fetch first') ||
-      text.includes('stale info') ||
-      text.includes('rejected') ||
-      text.includes('non-fast-forward')
-    )
-      return devError('remote_changed', message)
-    return devError('remote_unavailable', message, true)
   }
 
   async function lsRemoteSha(canonicalRoot: string, ref: string): Promise<string | undefined> {

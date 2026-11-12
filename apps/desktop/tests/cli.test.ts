@@ -35,7 +35,13 @@ import {
   PI_DEVICE_SEED_SERVICE,
   derivePiDeviceIdentity,
 } from '../shell/src/pi-device/identity'
-import { CLI_VERSION, parseArguments, runCli, type CliIo } from '../shell/src/cli/main'
+import {
+  CLI_VERSION,
+  parseArguments,
+  runCli,
+  waitForSignal,
+  type CliIo,
+} from '../shell/src/cli/main'
 import {
   CliSecretStoreError,
   createFileSecretStore,
@@ -526,7 +532,7 @@ describe('adea serve', () => {
         workspaceId: WORKSPACE,
       })
     } finally {
-      handle.stop()
+      await handle.stop()
     }
     expect(readServeStatus(dataDir)?.status).toBe('stopped')
   })
@@ -557,6 +563,7 @@ describe('adea serve', () => {
           return {
             stop: () => {
               stops += 1
+              return true
             },
             ready: () => true,
             recheck: () => undefined,
@@ -584,7 +591,7 @@ describe('adea serve', () => {
       expect(logged.join('\n')).not.toContain('reachable through the relay')
       expect(logged.join('\n')).not.toContain('paired')
     } finally {
-      handle.stop()
+      await handle.stop()
     }
     expect(stops).toBe(1)
   })
@@ -643,7 +650,7 @@ describe('adea serve', () => {
     try {
       expect(await handle.reconcile()).toBe('insecure_cloud')
     } finally {
-      handle.stop()
+      await handle.stop()
     }
   })
 
@@ -701,7 +708,7 @@ describe('adea serve', () => {
         start: {
           host: (input) => {
             hosts.push(input)
-            return { stop: () => {}, ready: () => true, recheck: () => undefined }
+            return { stop: () => true, ready: () => true, recheck: () => undefined }
           },
           relay: () => ({ stop: () => {} }),
           keyring: async () => 'published',
@@ -710,7 +717,7 @@ describe('adea serve', () => {
       try {
         expect(await handle.reconcile()).toBe('running')
       } finally {
-        handle.stop()
+        await handle.stop()
       }
       return hosts
     }
@@ -783,7 +790,7 @@ describe('adea serve', () => {
       log: () => {},
       fetchImpl: cloud,
       start: {
-        host: () => ({ stop: () => {}, ready: () => true, recheck: () => undefined }),
+        host: () => ({ stop: () => true, ready: () => true, recheck: () => undefined }),
         relay: () => ({ stop: () => {} }),
         keyring: async () => 'published',
       },
@@ -791,7 +798,7 @@ describe('adea serve', () => {
     try {
       expect(await handle.reconcile()).toBe('running')
     } finally {
-      handle.stop()
+      await handle.stop()
     }
     const pair = sent.find((request) => request.url.endsWith('/runtime-nodes/pair'))
     expect(pair).toBeDefined()
@@ -827,6 +834,34 @@ describe('adea serve', () => {
     expect(serveStatusLine('host_not_ready')).toStartWith('not serving yet')
     expect(serveStatusLine('host_not_ready')).toContain('first start')
   })
+})
+
+test('CLI signal waiting resolves after rejected or synchronous serve shutdown', async () => {
+  const stopAttempts: Array<() => Promise<boolean>> = [
+    () => Promise.reject(new Error('serve stop rejected')),
+    () => {
+      throw new Error('serve stop threw')
+    },
+  ]
+  for (const attempt of stopAttempts) {
+    const handlers: Array<() => void> = []
+    let stopCalls = 0
+    const waiting = waitForSignal(
+      {
+        reconcile: async () => 'idle' as const,
+        refreshSession: async () => 'signed_out',
+        stop: () => {
+          stopCalls += 1
+          return attempt()
+        },
+      },
+      (_signal, listener) => handlers.push(listener)
+    )
+    handlers[0]!()
+    handlers[1]!()
+    await waiting
+    expect(stopCalls).toBe(1)
+  }
 })
 
 describe('adea commands', () => {
@@ -1102,7 +1137,7 @@ describe('adea commands', () => {
         return {
           reconcile: async () => 'idle',
           refreshSession: async () => 'signed_out',
-          stop: () => {},
+          stop: async () => true,
         }
       },
       waitForStop: async () => {
@@ -1137,7 +1172,7 @@ describe('adea commands', () => {
         return {
           reconcile: async () => 'idle',
           refreshSession: async () => 'signed_out',
-          stop: () => {},
+          stop: async () => true,
         }
       },
       waitForStop: async () => {},

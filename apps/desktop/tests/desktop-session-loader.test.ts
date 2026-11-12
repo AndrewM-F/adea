@@ -123,7 +123,7 @@ describe('the Pi device manager reads the Keychain session', () => {
       start: {
         host: (input) => {
           started.push(`host:${input.dataDir}`)
-          return { stop: () => undefined, ready: () => true, recheck: () => undefined }
+          return { stop: () => true, ready: () => true, recheck: () => undefined }
         },
         relay: () => {
           started.push('relay')
@@ -146,7 +146,7 @@ describe('the Pi device manager reads the Keychain session', () => {
       expect(pairingCalls).toContain(`Desktop ${SESSION.credential}`)
       expectNoLegacyFiles(dir)
     } finally {
-      instance.stop()
+      await instance.stop()
     }
   })
 
@@ -159,7 +159,7 @@ describe('the Pi device manager reads the Keychain session', () => {
       expect(started.filter((entry) => entry.startsWith('host'))).toHaveLength(1)
       expect(started).not.toContain('relay')
     } finally {
-      instance.stop()
+      await instance.stop()
     }
   })
 
@@ -172,7 +172,7 @@ describe('the Pi device manager reads the Keychain session', () => {
       expect(pairingCalls).toEqual([])
       expect(instance.localHost()).toBeUndefined()
     } finally {
-      instance.stop()
+      await instance.stop()
     }
   })
 })

@@ -58,16 +58,25 @@ export const PI_HOST_BUNDLE_PIN = readPiHostBundlePin(piHostPin)
 /** The pin, only when it names a workspace release and a sha256; anything else pins nothing. */
 export function readPiHostBundlePin(
   value: unknown
-): Readonly<{ release: string; sha256: string }> | null {
-  const { release, sha256 } = (value ?? {}) as { release?: unknown; sha256?: unknown }
+): Readonly<{ release: string; sha256: string; storeOwnershipProtocol?: 1 }> | null {
+  const { release, sha256, storeOwnershipProtocol } = (value ?? {}) as {
+    release?: unknown
+    sha256?: unknown
+    storeOwnershipProtocol?: unknown
+  }
   if (
     typeof release !== 'string' ||
     !/^workspace-v\d+\.\d+\.\d+$/.test(release) ||
     typeof sha256 !== 'string' ||
-    !/^[0-9a-f]{64}$/.test(sha256)
+    !/^[0-9a-f]{64}$/.test(sha256) ||
+    (storeOwnershipProtocol !== undefined && storeOwnershipProtocol !== 1)
   )
     return null
-  return Object.freeze({ release, sha256 })
+  return Object.freeze({
+    release,
+    sha256,
+    ...(storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 as const } : {}),
+  })
 }
 
 export const PI_HOST_DEFAULT_PORT = 3210
@@ -95,6 +104,8 @@ export type PiDeviceStatus =
   | 'host_starting'
   /** The host is up but GET /ready refuses (a damaged store fails closed there), or it exited. */
   | 'host_not_ready'
+  /** The store's owner record does not parse; nothing starts until the person removes it. */
+  | 'host_owner_record_malformed'
   | 'no_bundle'
   | 'insecure_cloud'
   | 'credential_store_unavailable'
@@ -200,7 +211,7 @@ export function createPiDeviceManager(
    * otherwise, or while no relay runs.
    */
   approvedOwnSession(sessionFingerprint: string): Promise<string | null>
-  stop(): void
+  stop(): Promise<boolean>
 } {
   // The preferred port is taken by something else (another app's dev server, or a host a crashed
   // shell left behind): the host then runs on a free loopback port instead of never starting.
@@ -227,7 +238,7 @@ export function createPiDeviceManager(
         keyringInput: Omit<Parameters<typeof startPiDeviceSync>[0], 'dataDir' | 'root'> | undefined
         pairedAt: number
         sync: { root: string; handle: PiDeviceSyncHandle } | undefined
-        stop(): void
+        stop(): Promise<boolean>
       }
     | undefined
   let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
@@ -235,24 +246,40 @@ export function createPiDeviceManager(
   let spendAlert: PiHostSpendAlert | undefined
 
   const hostStatus = (entry: NonNullable<typeof running>): PiDeviceStatus =>
-    entry.host.ready()
-      ? 'running'
-      : entry.state === 'running' || entry.state === 'ready'
-        ? 'host_starting'
-        : 'host_not_ready'
+    entry.state === 'owner_record_malformed'
+      ? 'host_owner_record_malformed'
+      : entry.state === 'store_held'
+        ? 'host_not_ready'
+        : entry.host.ready()
+          ? 'running'
+          : entry.state === 'running' || entry.state === 'ready'
+            ? 'host_starting'
+            : 'host_not_ready'
   const emit = (status: PiDeviceStatus) => {
     lastStatus = status
     options.onStatus?.(status)
   }
 
-  const stopRunning = () => {
-    running?.stop()
-    running = undefined
-    spendAlert = undefined
+  const stopRunning = async (): Promise<boolean> => {
+    const entry = running
+    if (!entry) {
+      spendAlert = undefined
+      return true
+    }
+    const stopped = await entry.stop()
+    if (stopped && running === entry) {
+      running = undefined
+      spendAlert = undefined
+    } else if (!stopped) {
+      entry.state = 'store_held'
+    }
+    return stopped
   }
 
   let reaped = false
   let generation = 0
+  let managerStopped = false
+  let managerStopPromise: Promise<boolean> | undefined
   const readTarget = () => {
     const credential = options.readSession()
     const session = credential ? { ...credential } : undefined
@@ -279,6 +306,16 @@ export function createPiDeviceManager(
     return { session, workspaceId, localWorkspaceId, cortana, localCortana, key, localKey }
   }
 
+  const targetIsCurrent = (expected: ReturnType<typeof readTarget>, capturedGeneration: number) => {
+    if (managerStopped || capturedGeneration !== generation) return false
+    try {
+      const current = readTarget()
+      return current.key === expected.key && current.localKey === expected.localKey
+    } catch {
+      return false
+    }
+  }
+
   const reconcileOnce = async (capturedGeneration: number): Promise<PiDeviceStatus> => {
     if (!reaped) {
       reaped = true
@@ -289,31 +326,31 @@ export function createPiDeviceManager(
       target = readTarget()
     } catch {
       // A Keychain failure is not "signed out": nothing serves until the store answers again.
-      stopRunning()
-      return 'credential_store_unavailable'
+      const stopped = await stopRunning()
+      if (managerStopped || capturedGeneration !== generation) return 'idle'
+      return stopped ? 'credential_store_unavailable' : 'host_not_ready'
+    }
+    if (running?.state === 'store_held') {
+      if (!(await stopRunning())) return 'host_not_ready'
+      // A timed-out host may exit between reconciles. Retry its stop above, then make sure this
+      // reconcile still owns the same scope before it can create a replacement.
+      if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
     }
     const { session, workspaceId, cortana, key } = target
-    const isCurrent = () => {
-      if (capturedGeneration !== generation) return false
-      let currentKey
-      try {
-        currentKey = readTarget().key
-      } catch {
-        // The store failed mid-reconcile: treat the scope as changed, so nothing keeps serving it.
-        currentKey = undefined
-      }
-      if (currentKey === key) return true
+    const isCurrent = async () => {
+      if (targetIsCurrent(target, capturedGeneration)) return true
       // The old scope must no longer serve while its replacement waits in the queue.
-      stopRunning()
+      await stopRunning()
       return false
     }
     if (!running && options.port === undefined) {
       port = await freeLoopbackPort(PI_HOST_DEFAULT_PORT)
-      if (!isCurrent()) return 'idle'
+      if (!(await isCurrent())) return 'idle'
     }
     // No account is needed to run the agent: without a signed-in session on a hosted workspace the
     // machine serves its own Pi host on its device-local pairing.
-    if (!session || !workspaceId || !UUID.test(workspaceId)) return startDeviceLocal(target)
+    if (!session || !workspaceId || !UUID.test(workspaceId))
+      return startDeviceLocal(target, capturedGeneration)
     if (running?.key === key) {
       if (now() - running.pairedAt >= PAIRING_RECHECK_MS) {
         try {
@@ -328,10 +365,10 @@ export function createPiDeviceManager(
             softwareVersion: options.softwareVersion,
             fetchImpl: options.fetchImpl,
           })
-          if (!isCurrent()) return 'idle'
+          if (!(await isCurrent())) return 'idle'
           running.pairedAt = now()
         } catch (error) {
-          if (!isCurrent()) return 'idle'
+          if (!(await isCurrent())) return 'idle'
           // Adea's own refusals end the hosted pairing, not the agent: the machine carries on
           // with its device-local host. Being offline or a store hiccup leaves it serving and is
           // checked again on the next reconcile.
@@ -339,8 +376,9 @@ export function createPiDeviceManager(
             error instanceof PiDevicePairingError &&
             (error.code === 'update_required' || error.code === 'revoked')
           ) {
-            stopRunning()
-            return startDeviceLocal(target)
+            if (!(await stopRunning())) return 'host_not_ready'
+            if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
+            return startDeviceLocal(target, capturedGeneration)
           }
         }
       }
@@ -349,7 +387,10 @@ export function createPiDeviceManager(
     }
     // Retry hosted pairing without interrupting an unchanged device-local host.
     // Other sessions, scopes or lane tokens must stop before any asynchronous work.
-    if (running?.key !== target.localKey) stopRunning()
+    if (running?.key !== target.localKey) {
+      if (!(await stopRunning())) return 'host_not_ready'
+      if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
+    }
     if (!options.cloudOrigin.startsWith('https://')) return 'insecure_cloud'
     if (!options.bundle || !verifyPiHostBundle(options.bundle)) return 'no_bundle'
     let identity
@@ -372,20 +413,21 @@ export function createPiDeviceManager(
         fetchImpl: options.fetchImpl,
       })
     } catch {
-      if (!isCurrent()) return 'idle'
+      if (!(await isCurrent())) return 'idle'
       // Not reachable, refused or revoked: the agent does not wait on Adea.
-      return startDeviceLocal(target)
+      return startDeviceLocal(target, capturedGeneration)
     }
-    if (!isCurrent()) return 'idle'
+    if (!(await isCurrent())) return 'idle'
     try {
       pairing = pinRelayPrimary(options.credentialStore, pairing)
     } catch {
       // The hosted relay is not trusted, so it is not started; the agent still runs locally.
-      await startDeviceLocal(target)
+      await startDeviceLocal(target, capturedGeneration)
       return 'relay_primary_changed'
     }
-    if (!isCurrent()) return 'idle'
-    stopRunning()
+    if (!(await isCurrent())) return 'idle'
+    if (!(await stopRunning())) return 'host_not_ready'
+    if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
     let hostState: PiHostState = 'running'
     const host = startHost({
       bundle: options.bundle,
@@ -501,6 +543,8 @@ export function createPiDeviceManager(
     }
     const enrollment = setInterval(enrollTick, RELAY_ENROLLMENT_POLL_MS)
     enrollTick()
+    let shutdown: Promise<boolean> | undefined
+    let stopped = false
     running = {
       key,
       local: Object.freeze({
@@ -517,13 +561,43 @@ export function createPiDeviceManager(
       pairedAt: now(),
       sync: undefined,
       stop() {
-        clearInterval(enrollment)
-        if (approvals) clearInterval(approvals)
-        if (departures) clearInterval(departures)
-        this.sync?.handle.stop()
-        this.sync = undefined
-        relay.stop()
-        host.stop()
+        if (shutdown) return shutdown
+        if (!stopped) {
+          stopped = true
+          clearInterval(enrollment)
+          if (approvals) clearInterval(approvals)
+          if (departures) clearInterval(departures)
+          try {
+            this.sync?.handle.stop()
+          } catch {
+            // A sync cleanup failure must not prevent the host from being signalled and drained.
+          }
+          this.sync = undefined
+          try {
+            relay.stop()
+          } catch {
+            // Relay cleanup is independent of sync and host shutdown.
+          }
+        }
+        try {
+          shutdown = Promise.resolve(host.stop()).then(
+            (confirmed) => {
+              const exited = confirmed === true
+              if (!exited) shutdown = undefined
+              return exited
+            },
+            () => {
+              shutdown = undefined
+              return false
+            }
+          )
+        } catch {
+          shutdown = Promise.resolve().then(() => {
+            shutdown = undefined
+            return false
+          })
+        }
+        return shutdown
       },
     }
     // The synced folder follows the relay: same session, workspace and keys, stopped with it.
@@ -535,10 +609,14 @@ export function createPiDeviceManager(
    * Serves this machine's own Pi host on its device-local pairing: no account, no pairing call, no
    * relay, no keyring and no synced folder. A hosted pairing replaces it when one succeeds.
    */
-  async function startDeviceLocal(target: ReturnType<typeof readTarget>): Promise<PiDeviceStatus> {
+  async function startDeviceLocal(
+    target: ReturnType<typeof readTarget>,
+    capturedGeneration: number
+  ): Promise<PiDeviceStatus> {
     const { localWorkspaceId, localKey: key, localCortana: cortana } = target
-    if (running?.key === key) return hostStatus(running)
-    stopRunning()
+    if (running?.key === key && running.state !== 'store_held') return hostStatus(running)
+    if (!(await stopRunning())) return 'host_not_ready'
+    if (!targetIsCurrent(target, capturedGeneration)) return 'idle'
     if (!options.bundle || !verifyPiHostBundle(options.bundle)) return 'no_bundle'
     let seed
     let identity
@@ -571,6 +649,7 @@ export function createPiDeviceManager(
         if (status !== lastStatus) emit(status)
       },
     })
+    let shutdown: Promise<boolean> | undefined
     running = {
       key,
       local: Object.freeze({
@@ -587,7 +666,19 @@ export function createPiDeviceManager(
       pairedAt: now(),
       sync: undefined,
       stop() {
-        host.stop()
+        if (shutdown) return shutdown
+        shutdown = Promise.resolve(host.stop()).then(
+          (confirmed) => {
+            const exited = confirmed === true
+            if (!exited) shutdown = undefined
+            return exited
+          },
+          () => {
+            shutdown = undefined
+            return false
+          }
+        )
+        return shutdown
       },
     }
     return hostStatus(running)
@@ -616,6 +707,7 @@ export function createPiDeviceManager(
 
   return {
     reconcile() {
+      if (managerStopped) return Promise.resolve('idle')
       // Serialized: one machine runs one host, so reconciles never overlap.
       const requestedGeneration = generation
       const reconcileCurrent = () =>
@@ -639,8 +731,13 @@ export function createPiDeviceManager(
       return ownSession(input, sessionFingerprint).catch(() => null)
     },
     stop() {
+      managerStopped = true
       generation += 1
-      stopRunning()
+      if (managerStopPromise) return managerStopPromise
+      managerStopPromise = stopRunning().finally(() => {
+        if (managerStopPromise && running) managerStopPromise = undefined
+      })
+      return managerStopPromise
     },
   }
 }
@@ -682,6 +779,7 @@ export function resolvePiHostBundle(
       path: packagedPath,
       sha256: PI_HOST_BUNDLE_PIN.sha256,
       release: PI_HOST_BUNDLE_PIN.release,
+      ...(PI_HOST_BUNDLE_PIN.storeOwnershipProtocol === 1 ? { storeOwnershipProtocol: 1 } : {}),
     }
   return undefined
 }

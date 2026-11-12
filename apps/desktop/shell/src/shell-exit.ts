@@ -5,6 +5,20 @@
 import { dirname, join } from 'node:path'
 
 const SHELL_EXIT_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
+const SHELL_EXIT_DRAIN_TIMEOUT_MS = 12_000
+
+/** Runs the host drain even if stopping the other supervised process throws synchronously. */
+export async function stopDesktopOwnedProcesses(
+  stopCortana: () => void,
+  stopPiDevice: () => Promise<unknown>
+): Promise<void> {
+  try {
+    stopCortana()
+  } catch {
+    // The host still needs its bounded drain even when add-on termination fails.
+  }
+  await stopPiDevice()
+}
 
 /** The packaged app's native launcher, beside the bundled Bun binary in Contents/MacOS. */
 export function appLauncherPath(execPath: string): string {
@@ -27,15 +41,20 @@ function processCommand(pid: number): string | undefined {
 }
 
 export type ShellExitOptions = Readonly<{
-  /** Stops every owned process; synchronous, signals only, never waits. */
-  stopOwned: () => void
+  /** Stops owned processes and resolves after their bounded drain. */
+  stopOwned: () => void | Promise<unknown>
+  /** Bounds signal-handler drain, including all owned processes. */
+  drainTimeoutMs?: number
   /** The bundled Bun binary this shell runs as (process.execPath). */
   execPath: string
   parentPid: () => number
   commandOf?: (pid: number) => string | undefined
   kill?: (pid: number, signal: NodeJS.Signals) => void
   exit?: (code: number) => void
-  on?: (signal: (typeof SHELL_EXIT_SIGNALS)[number] | 'exit', listener: () => void) => void
+  on?: (
+    signal: (typeof SHELL_EXIT_SIGNALS)[number] | 'exit',
+    listener: () => void | Promise<void>
+  ) => void
 }>
 
 /**
@@ -49,23 +68,44 @@ export function installShellExit(options: ShellExitOptions): void {
   const commandOf = options.commandOf ?? processCommand
   const kill = options.kill ?? ((pid, signal) => process.kill(pid, signal))
   const exit = options.exit ?? ((code) => process.exit(code))
-  let stopped = false
-  const stopOwned = () => {
-    if (stopped) return
-    stopped = true
-    try {
-      options.stopOwned()
-    } catch {}
+  let stopPromise: Promise<void> | undefined
+  const stopOwned = (): Promise<void> => {
+    if (!stopPromise) {
+      try {
+        stopPromise = Promise.resolve(options.stopOwned()).then(
+          () => undefined,
+          () => undefined
+        )
+      } catch {
+        stopPromise = Promise.resolve()
+      }
+    }
+    return stopPromise
   }
+  let signalShutdown: Promise<void> | undefined
   for (const signal of SHELL_EXIT_SIGNALS)
     on(signal, () => {
-      stopOwned()
-      const parent = options.parentPid()
-      if (parent > 1 && commandOf(parent) === appLauncherPath(options.execPath))
-        try {
-          kill(parent, 'SIGTERM')
-        } catch {}
-      exit(0)
+      if (signalShutdown) return signalShutdown
+      signalShutdown = (async () => {
+        let timeout: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+          stopOwned(),
+          new Promise<void>((resolve) => {
+            timeout = setTimeout(resolve, options.drainTimeoutMs ?? SHELL_EXIT_DRAIN_TIMEOUT_MS)
+          }),
+        ])
+        if (timeout !== undefined) clearTimeout(timeout)
+        const parent = options.parentPid()
+        if (parent > 1 && commandOf(parent) === appLauncherPath(options.execPath))
+          try {
+            kill(parent, 'SIGTERM')
+          } catch {}
+        exit(0)
+      })()
+      return signalShutdown
     })
-  on('exit', stopOwned)
+  on('exit', () => {
+    // Node's `exit` listeners cannot wait; signal handlers above perform the drain.
+    void stopOwned()
+  })
 }

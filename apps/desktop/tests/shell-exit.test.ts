@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test'
-import { appLauncherPath, installShellExit } from '../shell/src/shell-exit'
+import {
+  appLauncherPath,
+  installShellExit,
+  stopDesktopOwnedProcesses,
+} from '../shell/src/shell-exit'
 
 // A quit by signal stops the shell's own processes in the signal handler itself (it must not rely
 // on Bun's 'exit' listeners), then the app's launcher when that is the parent, then exits.
@@ -7,7 +11,7 @@ import { appLauncherPath, installShellExit } from '../shell/src/shell-exit'
 const execPath = '/Applications/Adea.app/Contents/MacOS/bun'
 
 function wired(parentCommand: string | undefined) {
-  const listeners = new Map<string, () => void>()
+  const listeners = new Map<string, () => void | Promise<void>>()
   const events: string[] = []
   installShellExit({
     stopOwned: () => events.push('stop'),
@@ -21,26 +25,87 @@ function wired(parentCommand: string | undefined) {
   return { listeners, events }
 }
 
-test('a signal stops the owned processes, then the app launcher, then exits', () => {
+test('a signal drains owned processes, then the app launcher, then exits', async () => {
   const { listeners, events } = wired(appLauncherPath(execPath))
   expect([...listeners.keys()].toSorted()).toEqual(['SIGHUP', 'SIGINT', 'SIGTERM', 'exit'])
-  listeners.get('SIGTERM')!()
+  await listeners.get('SIGTERM')!()
   expect(events).toEqual(['stop', 'kill 4242 SIGTERM', 'exit 0'])
   // The 'exit' listener that follows stops nothing twice.
   listeners.get('exit')!()
   expect(events).toEqual(['stop', 'kill 4242 SIGTERM', 'exit 0'])
 })
 
-test('a parent that is not this bundle launcher is never signalled', () => {
+test('a parent that is not this bundle launcher is never signalled', async () => {
   for (const parent of ['/bin/zsh', '/Applications/Other.app/Contents/MacOS/launcher', undefined]) {
     const { listeners, events } = wired(parent)
-    listeners.get('SIGINT')!()
+    await listeners.get('SIGINT')!()
     expect(events).toEqual(['stop', 'exit 0'])
   }
 })
 
-test('any other way out still stops the owned processes', () => {
+test('any other way out still starts stopping the owned processes', async () => {
   const { listeners, events } = wired(undefined)
-  listeners.get('exit')!()
+  await listeners.get('exit')!()
   expect(events).toEqual(['stop'])
+})
+
+test('a signal waits for the drain and coalesces repeated signal deliveries', async () => {
+  const listeners = new Map<string, () => void | Promise<void>>()
+  const events: string[] = []
+  let finish!: () => void
+  installShellExit({
+    stopOwned: () => new Promise<void>((resolve) => (finish = resolve)),
+    execPath,
+    parentPid: () => 1,
+    commandOf: () => undefined,
+    exit: (code) => events.push(`exit ${code}`),
+    drainTimeoutMs: 1_000,
+    on: (signal, listener) => listeners.set(signal, listener),
+  })
+  const first = listeners.get('SIGTERM')!()
+  const second = listeners.get('SIGINT')!()
+  expect(events).toEqual([])
+  finish()
+  await Promise.all([first, second])
+  expect(events).toEqual(['exit 0'])
+})
+
+test('a signal exits after the bounded drain deadline', async () => {
+  const listeners = new Map<string, () => void | Promise<void>>()
+  const events: string[] = []
+  installShellExit({
+    stopOwned: () => new Promise<void>(() => undefined),
+    execPath,
+    parentPid: () => 1,
+    commandOf: () => undefined,
+    exit: (code) => events.push(`exit ${code}`),
+    drainTimeoutMs: 1,
+    on: (signal, listener) => listeners.set(signal, listener),
+  })
+  await listeners.get('SIGTERM')!()
+  expect(events).toEqual(['exit 0'])
+})
+
+test('Pi host drain is still awaited when Cortana termination throws', async () => {
+  let finish!: () => void
+  let piStopCalled = false
+  let settled = false
+  const stopping = stopDesktopOwnedProcesses(
+    () => {
+      throw new Error('Cortana termination failed')
+    },
+    () => {
+      piStopCalled = true
+      return new Promise<void>((resolve) => (finish = resolve))
+    }
+  ).then(() => {
+    settled = true
+  })
+
+  expect(piStopCalled).toBe(true)
+  await Promise.resolve()
+  expect(settled).toBe(false)
+  finish()
+  await stopping
+  expect(settled).toBe(true)
 })

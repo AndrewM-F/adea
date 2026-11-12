@@ -1,5 +1,5 @@
-// Orphaned Pi hosts from builds before the owner record (adea #1961): only a process that holds
-// this exact store, has lost its shell, runs the Pi host bundle and answers /health qualifies.
+// Mixed-version Pi host store inspection is deterministic and mocked; these tests never inspect
+// or signal a live process.
 import { describe, expect, test } from 'bun:test'
 
 import {
@@ -9,12 +9,20 @@ import {
   parseLsofPids,
   parsePsLine,
   type LegacyHostCommand,
+  type LegacyStoreInspection,
 } from '../shell/src/pi-device/legacy-host'
 
 const DATA_DIR = '/Users/me/Library/Application Support/Adea/components/pi-host/wsp_X'
+const STORE = `${DATA_DIR}/control-plane.sqlite`
 const BUNDLE = '/Applications/Adea.app/Contents/Resources/app/pi-host/pi-host.js'
 
-type Proc = { ppid: number; args: string; listen?: string }
+type Proc = Readonly<{
+  ppid?: number
+  args?: string
+  listen?: string
+  psError?: boolean
+  listenError?: boolean
+}>
 
 function fakeCommand(holders: Record<number, Proc>, calls: string[][] = []): LegacyHostCommand {
   return (argv) => {
@@ -28,63 +36,73 @@ function fakeCommand(holders: Record<number, Proc>, calls: string[][] = []): Leg
     const pid = Number(argv[argv.indexOf('-p') + 1])
     const proc = holders[pid]
     if (!proc) return { code: 1, stdout: '' }
-    if (argv[0] === 'ps') return { code: 0, stdout: `${proc.ppid} ${proc.args}\n` }
-    if (argv[0] === 'lsof')
+    if (argv[0] === 'ps') {
+      if (proc.psError) return { code: 1, stdout: '', stderr: 'permission denied' }
+      if (proc.ppid === undefined || !proc.args) return { code: 1, stdout: '' }
+      return { code: 0, stdout: `${proc.ppid} ${proc.args}\n` }
+    }
+    if (argv[0] === 'lsof') {
+      if (proc.listenError) return { code: 1, stdout: '', stderr: 'permission denied' }
       return proc.listen
         ? { code: 0, stdout: `p${pid}\n${proc.listen}\n` }
         : { code: 1, stdout: '' }
+    }
     throw new Error(`unexpected ${argv.join(' ')}`)
   }
 }
 
 const legacyArgs = `/Applications/.Adea.app.framework-update/old/Contents/MacOS/bun ${BUNDLE.replace('/Applications/Adea.app', '/Applications/.Adea.app.framework-update/old')}`
+const presentStore = () => 'present' as const
+const holders = (inspection: LegacyStoreInspection) => {
+  expect(inspection.status).toBe('holders')
+  if (inspection.status !== 'holders') throw new Error(`expected holders; got ${inspection.status}`)
+  return inspection.holders
+}
 
-describe('legacy Pi host candidates', () => {
-  test('finds an orphan holding the store that runs the bundle and listens on loopback', () => {
+describe('legacy Pi host store inspection', () => {
+  test('finds an orphan holding this store, running the bundle and listening on loopback', () => {
     const calls: string[][] = []
     const found = findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'darwin',
+      storePresence: presentStore,
       command: fakeCommand(
         { 86373: { ppid: 1, args: legacyArgs, listen: 'n127.0.0.1:3210' } },
         calls
       ),
     })
-    expect(found).toEqual([{ pid: 86373, ports: [3210] }])
+    expect(found).toEqual({
+      status: 'holders',
+      holders: [{ pid: 86373, relation: 'orphan', ports: [3210] }],
+    })
     // The store is named exactly, after `--`, so a path is never read as an option.
-    expect(calls[0]).toEqual([
-      'lsof',
-      '-n',
-      '-P',
-      '-F',
-      'p',
-      '--',
-      `${DATA_DIR}/control-plane.sqlite`,
-    ])
+    expect(calls[0]).toEqual(['lsof', '-n', '-P', '-F', 'p', '--', STORE])
   })
 
-  test('leaves alone a host whose shell is still running', () => {
+  test('identifies a host whose shell is still running as an active holder', () => {
     const found = findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'darwin',
+      storePresence: presentStore,
       command: fakeCommand({
         43450: { ppid: 43412, args: legacyArgs, listen: 'n127.0.0.1:56909' },
       }),
     })
-    expect(found).toEqual([])
+    expect(holders(found)).toEqual([{ pid: 43450, relation: 'active', ports: [] }])
   })
 
-  test('leaves alone any other process holding the store (sqlite3, a backup, an editor)', () => {
+  test('keeps an unrecognized store holder as unknown instead of treating it as clear', () => {
     const found = findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'darwin',
+      storePresence: presentStore,
       command: fakeCommand({
         500: {
           ppid: 1,
-          args: `/usr/bin/sqlite3 ${DATA_DIR}/control-plane.sqlite`,
+          args: `/usr/bin/sqlite3 ${STORE}`,
           listen: 'n127.0.0.1:4000',
         },
         501: {
@@ -94,61 +112,154 @@ describe('legacy Pi host candidates', () => {
         },
       }),
     })
-    expect(found).toEqual([])
+    expect(holders(found)).toEqual([
+      { pid: 500, relation: 'unknown', ports: [] },
+      { pid: 501, relation: 'unknown', ports: [] },
+    ])
   })
 
-  test('leaves alone an orphan that listens only off loopback, or not at all', () => {
+  test('keeps exact-bundle orphans without a loopback listener but makes them ineligible to signal', () => {
     const found = findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'darwin',
+      storePresence: presentStore,
       command: fakeCommand({
         600: { ppid: 1, args: legacyArgs, listen: 'n*:3210' },
         601: { ppid: 1, args: legacyArgs },
       }),
     })
-    expect(found).toEqual([])
+    expect(holders(found)).toEqual([
+      { pid: 600, relation: 'orphan', ports: [] },
+      { pid: 601, relation: 'orphan', ports: [] },
+    ])
   })
 
-  test('skips processes the shell accounts for, and the shell itself', () => {
+  test('keeps a holder unknown when ps or listener inspection is unreadable', () => {
     const found = findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'linux',
-      excludePids: [86373],
-      command: fakeCommand({ 86373: { ppid: 1, args: legacyArgs, listen: 'n127.0.0.1:3210' } }),
+      storePresence: presentStore,
+      command: fakeCommand({
+        700: { psError: true },
+        701: { ppid: 1, args: legacyArgs, listenError: true },
+      }),
     })
-    expect(found).toEqual([])
+    expect(holders(found)).toEqual([
+      { pid: 700, relation: 'unknown', ports: [] },
+      { pid: 701, relation: 'unknown', ports: [] },
+    ])
   })
 
-  test('does nothing when nothing holds the store, lsof is missing, or on Windows', () => {
+  test('keeps the current shell and explicitly accounted pids as unknown holders', () => {
+    const found = findLegacyPiHostCandidates({
+      dataDir: DATA_DIR,
+      bundlePath: BUNDLE,
+      platform: 'linux',
+      storePresence: presentStore,
+      excludePids: [999999],
+      command: fakeCommand({ 999999: {}, [process.pid]: {} }),
+    })
+    const foundHolders = holders(found)
+    expect(foundHolders).toHaveLength(2)
+    expect(foundHolders).toEqual(
+      expect.arrayContaining([
+        { pid: 999999, relation: 'unknown', ports: [] },
+        { pid: process.pid, relation: 'unknown', ports: [] },
+      ])
+    )
+  })
+
+  test('distinguishes a clear store from unsupported platforms and inspection failures', () => {
+    const calls: string[][] = []
     expect(
       findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'darwin',
-        command: fakeCommand({}),
+        storePresence: presentStore,
+        command: fakeCommand({}, calls),
       })
-    ).toEqual([])
+    ).toEqual({ status: 'clear' })
+    expect(
+      findLegacyPiHostCandidates({
+        dataDir: DATA_DIR,
+        bundlePath: BUNDLE,
+        platform: 'win32',
+        storePresence: presentStore,
+        command: fakeCommand({}, calls),
+      })
+    ).toEqual({ status: 'unavailable', reason: 'unsupported_platform' })
+    expect(calls).toHaveLength(1)
     expect(
       findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'darwin',
+        storePresence: presentStore,
         command: () => {
           throw new Error('ENOENT lsof')
         },
       })
-    ).toEqual([])
+    ).toEqual({ status: 'unavailable', reason: 'lsof_unavailable' })
+    expect(
+      findLegacyPiHostCandidates({
+        dataDir: DATA_DIR,
+        bundlePath: BUNDLE,
+        platform: 'darwin',
+        storePresence: presentStore,
+        command: () => ({ code: 1, stdout: '', stderr: 'permission denied' }),
+      })
+    ).toEqual({ status: 'unavailable', reason: 'lsof_failed' })
+    expect(
+      findLegacyPiHostCandidates({
+        dataDir: DATA_DIR,
+        bundlePath: BUNDLE,
+        platform: 'darwin',
+        storePresence: presentStore,
+        command: () => ({ code: 1, stdout: '\n' }),
+      })
+    ).toEqual({ status: 'unavailable', reason: 'lsof_failed' })
+    expect(
+      findLegacyPiHostCandidates({
+        dataDir: DATA_DIR,
+        bundlePath: BUNDLE,
+        platform: 'darwin',
+        storePresence: presentStore,
+        command: () => ({ code: 0, stdout: 'p100\nnot-a-pid-record\n' }),
+      })
+    ).toEqual({ status: 'unavailable', reason: 'lsof_failed' })
+    expect(
+      findLegacyPiHostCandidates({
+        dataDir: DATA_DIR,
+        bundlePath: BUNDLE,
+        platform: 'darwin',
+        storePresence: presentStore,
+        command: () => ({ code: 0, stdout: 'p100' }),
+      })
+    ).toEqual({ status: 'unavailable', reason: 'lsof_failed' })
+    expect(
+      findLegacyPiHostCandidates({
+        dataDir: DATA_DIR,
+        bundlePath: BUNDLE,
+        platform: 'darwin',
+        storePresence: () => 'unavailable',
+      })
+    ).toEqual({ status: 'unavailable', reason: 'store_inspection_failed' })
+  })
+
+  test('an absent fresh store is clear without requiring platform handle enumeration', () => {
     const calls: string[][] = []
     expect(
       findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'win32',
+        storePresence: () => 'absent',
         command: fakeCommand({}, calls),
       })
-    ).toEqual([])
+    ).toEqual({ status: 'clear' })
     expect(calls).toEqual([])
   })
 })
@@ -161,17 +272,21 @@ describe('legacy Pi host confirmation', () => {
       return new Response(JSON.stringify(answers[port]))
     }) as unknown as typeof fetch
 
-  test('keeps a candidate only when its port answers /health with an instance id', async () => {
+  test('only orphan loopback listeners with a health instance id can be confirmed', async () => {
     const confirmed = await confirmLegacyPiHosts(
       [
-        { pid: 1001, ports: [3210] },
-        { pid: 1002, ports: [3300] },
-        { pid: 1003, ports: [3400, 3401] },
+        { pid: 1001, relation: 'orphan', ports: [3210] },
+        { pid: 1002, relation: 'orphan', ports: [3300] },
+        { pid: 1003, relation: 'orphan', ports: [3400, 3401] },
+        { pid: 1004, relation: 'active', ports: [3500] },
+        { pid: 1005, relation: 'unknown', ports: [3600] },
       ],
       health({
         3210: { status: 'ok', metadata: { instanceId: 'dc0a3233-fc51-4cf8-afbd-d816f45c3ab5' } },
         3300: { status: 'ok' },
         3401: { status: 'ok', metadata: { instanceId: '25709278-fcdb-48af-a0b2-29265d27e822' } },
+        3500: { status: 'ok', metadata: { instanceId: 'must-not-confirm-active' } },
+        3600: { status: 'ok', metadata: { instanceId: 'must-not-confirm-unknown' } },
       })
     )
     expect(confirmed).toEqual([
@@ -183,7 +298,10 @@ describe('legacy Pi host confirmation', () => {
 
 describe('legacy Pi host parsers', () => {
   test('lsof pids, loopback listeners and ps lines', () => {
-    expect(parseLsofPids('p86373\nf12\np43450\np1\npx\n')).toEqual([86373, 43450])
+    expect(parseLsofPids('p86373\np43450\np1\n')).toEqual([86373, 43450, 1])
+    expect(parseLsofPids('p123')).toBeUndefined()
+    expect(parseLsofPids('p123\nnot-a-pid-record\n')).toBeUndefined()
+    expect(parseLsofPids('p0\n')).toBeUndefined()
     expect(
       parseLoopbackPorts('p1\nn127.0.0.1:3210\nn[::1]:3211\nn*:80\nn10.0.0.2:9\nnlocalhost:99999\n')
     ).toEqual([3210, 3211])

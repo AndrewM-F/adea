@@ -709,6 +709,7 @@ describe('Pi device host', () => {
     // The parent guard rides along as a preload, so the host never outlives the shell.
     expect(launches[0]!.argv).toEqual([
       '/Applications/Adea.app/bun',
+      '--no-install',
       '--preload',
       join(directory, 'parent-guard.mjs'),
       bundle,
@@ -928,7 +929,9 @@ describe('Pi device host readiness', () => {
 describe('Pi device manager', () => {
   function manager(
     overrides: Partial<Parameters<typeof createPiDeviceManager>[0]> = {},
-    hostReady = { ready: true }
+    hostReady = { ready: true },
+    hostStop: () => boolean | Promise<boolean> = () => true,
+    throwingCleanup: ReadonlySet<'relay' | 'sync'> = new Set()
   ) {
     const directory = mkdtempSync(join(tmpdir(), 'pi-device-'))
     const bundle = join(directory, 'pi-host.js')
@@ -962,7 +965,10 @@ describe('Pi device manager', () => {
           started.push(`host:${input.dataDir.endsWith(CP_WORKSPACE)}`)
           hostInputs.push(input)
           return {
-            stop: () => stopped.push('host'),
+            stop: () => {
+              stopped.push('host')
+              return hostStop()
+            },
             ready: () => hostReady.ready,
             recheck: () => undefined,
           }
@@ -970,7 +976,12 @@ describe('Pi device manager', () => {
         relay: (input) => {
           started.push(`relay:${input.hostOrigin}`)
           relayInputs.push(input)
-          return { stop: () => stopped.push('relay') }
+          return {
+            stop: () => {
+              stopped.push('relay')
+              if (throwingCleanup.has('relay')) throw new Error('relay stop failed')
+            },
+          }
         },
         keyring: async (input) => {
           started.push(`keyring:${input.statePath.endsWith(`${CP_WORKSPACE}.keyring.json`)}`)
@@ -978,7 +989,12 @@ describe('Pi device manager', () => {
         },
         sync: (input) => {
           started.push(`sync:${input.root}:${input.dataDir === directory}`)
-          return { stop: () => stopped.push('sync') }
+          return {
+            stop: () => {
+              stopped.push('sync')
+              if (throwingCleanup.has('sync')) throw new Error('sync stop failed')
+            },
+          }
         },
       },
       onStatus: (status) => statuses.push(status),
@@ -1033,6 +1049,55 @@ describe('Pi device manager', () => {
     expect(instance.localHost()?.pairing.relay.principalId).toMatch(DEVICE_LOCAL_PRINCIPAL)
     expect(await instance.reconcile()).toBe('running')
     expect(started).toHaveLength(4)
+  })
+
+  test('keeps the old host tracked and starts no replacement until its exit is confirmed', async () => {
+    let stopAttempts = 0
+    const { instance, state, started } = manager({}, { ready: true }, () => ++stopAttempts > 1)
+    state.session = undefined
+    expect(await instance.reconcile()).toBe('running')
+    expect(started).toHaveLength(1)
+
+    state.session = session
+    state.workspace = WORKSPACE
+    expect(await instance.reconcile()).toBe('host_not_ready')
+    expect(started).toHaveLength(1)
+
+    expect(await instance.reconcile()).toBe('running')
+    expect(started.filter((event) => event.startsWith('host:'))).toHaveLength(2)
+    expect(await instance.stop()).toBe(true)
+  })
+
+  test('attempts sync and relay cleanup independently and waits for host exit confirmation', async () => {
+    let finishHostStop!: (confirmed: boolean) => void
+    const hostDrain = new Promise<boolean>((resolve) => (finishHostStop = resolve))
+    const { instance, stopped } = manager(
+      {
+        deviceSync: { root: '/test/synced-folder' },
+        credentialStore: (() => {
+          const store = createInMemoryVaultKeyStore()
+          store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+          return store
+        })(),
+      },
+      { ready: true },
+      () => hostDrain,
+      new Set(['sync', 'relay'])
+    )
+    expect(await instance.reconcile()).toBe('running')
+
+    let settled = false
+    const stopping = instance.stop().then((confirmed) => {
+      settled = true
+      return confirmed
+    })
+    expect(stopped).toEqual(['sync', 'relay', 'host'])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(settled).toBe(false)
+
+    finishHostStop(false)
+    expect(await stopping).toBe(false)
+    expect(settled).toBe(true)
   })
 
   for (const change of ['stop', 'workspace'] as const) {
@@ -1326,7 +1391,7 @@ describe('Pi device manager', () => {
       credentialStore: store,
       onEnrollment: (event) => events.push(event),
       start: {
-        host: () => ({ stop: () => undefined, ready: () => true, recheck: () => undefined }),
+        host: () => ({ stop: () => true, ready: () => true, recheck: () => undefined }),
         relay: () => ({ stop: () => undefined }),
         keyring: async () => 'not_primary',
         enrolled: async () => enrolled,
@@ -1362,7 +1427,7 @@ describe('Pi device manager', () => {
       credentialStore: store,
       onEnrollment: (event) => events.push(event),
       start: {
-        host: () => ({ stop: () => undefined, ready: () => true, recheck: () => undefined }),
+        host: () => ({ stop: () => true, ready: () => true, recheck: () => undefined }),
         relay: () => ({ stop: () => undefined }),
         keyring: async () => 'published',
         enrolled: async () => 'primary',
@@ -1526,6 +1591,10 @@ describe('Pi device manager', () => {
             path: '/Applications/Adea.app/pi-host.js',
             sha256: PI_HOST_BUNDLE_PIN.sha256,
             release: PI_HOST_BUNDLE_PIN.release,
+            // The pinned host takes the store-ownership protocol, so the release build asks for it.
+            ...(PI_HOST_BUNDLE_PIN.storeOwnershipProtocol === 1
+              ? { storeOwnershipProtocol: 1 }
+              : {}),
           }
         : undefined
     )
@@ -1537,12 +1606,20 @@ describe('Pi device manager', () => {
       release: 'workspace-v1.134.0',
       sha256,
     })
+    expect(
+      readPiHostBundlePin({ release: 'workspace-v1.134.0', sha256, storeOwnershipProtocol: 1 })
+    ).toEqual({
+      release: 'workspace-v1.134.0',
+      sha256,
+      storeOwnershipProtocol: 1,
+    })
     for (const pin of [
       null,
       { release: null, sha256: null },
       { release: 'workspace-v1.134.0', sha256: 'B'.repeat(64) },
       { release: 'local-control-plane-v1.44.0', sha256 },
       { release: 'workspace-v1.134.0-rc.1', sha256 },
+      { release: 'workspace-v1.134.0', sha256, storeOwnershipProtocol: 2 },
     ])
       expect(readPiHostBundlePin(pin)).toBeNull()
   })

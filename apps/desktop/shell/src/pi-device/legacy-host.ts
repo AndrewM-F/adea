@@ -1,16 +1,7 @@
 // Pi hosts left on a store by builds that never recorded their instance (adea #1961).
-//
-// Builds before #1962 started the host with no INSTANCE_ID record and no parent guard, so a quit
-// through the OS, or an in-place update that swapped the app bundle under a running shell, left the
-// host running reparented to launchd. The owner record (`<store>.owner.json`) cannot name those
-// hosts, so they would keep writing to the same store as the host this shell starts.
-//
-// A process is treated as such a host, and only then signalled, when ALL of these hold:
-//   1. it has this exact store file open (`<dataDir>/control-plane.sqlite`, via lsof);
-//   2. its parent is gone (PPID 1): a host whose shell is still running is never touched;
-//   3. its command line runs a Pi host bundle (it ends with the pinned bundle's file name);
-//   4. it listens on loopback and that port's GET /health answers 200 with a Pi host instance id.
-// Anything short of that is left alone. No pid record, name match or port alone is evidence.
+// Inspection is deliberately three-state: an incomplete process listing must not look like an
+// empty store, because a host from an older build may still be attached to its shell.
+import { statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 /** The SQLite file a Local Control Plane keeps under its data directory. */
@@ -18,28 +9,68 @@ export const PI_HOST_STORE_FILE = 'control-plane.sqlite'
 
 export type LegacyPiHost = Readonly<{ pid: number; port: number; instanceId: string }>
 
-/** A host that matched the process checks (1-3), before its /health is asked. */
-export type LegacyPiHostCandidate = Readonly<{ pid: number; ports: readonly number[] }>
+export type LegacyPiHostHolder = Readonly<{
+  pid: number
+  relation: 'active' | 'orphan' | 'unknown'
+  ports: readonly number[]
+}>
 
-/**
- * Runs a read-only process inspection command synchronously (lsof and ps return in milliseconds,
- * and the common case, nothing holding the store, must not delay a launch). A missing binary throws.
- */
-export type LegacyHostCommand = (argv: string[]) => Readonly<{ code: number; stdout: string }>
+export type LegacyStoreInspection =
+  | Readonly<{ status: 'clear' }>
+  | Readonly<{ status: 'holders'; holders: readonly LegacyPiHostHolder[] }>
+  | Readonly<{
+      status: 'unavailable'
+      reason:
+        | 'unsupported_platform'
+        | 'store_inspection_failed'
+        | 'lsof_unavailable'
+        | 'lsof_failed'
+    }>
 
-function defaultCommand(argv: string[]): { code: number; stdout: string } {
-  const result = Bun.spawnSync(argv, { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' })
-  return { code: result.exitCode ?? 1, stdout: result.stdout?.toString() ?? '' }
+/** Runs read-only process inspection commands. A missing binary throws. */
+export type LegacyHostCommand = (argv: string[]) => Readonly<{
+  code: number
+  stdout: string
+  stderr?: string
+}>
+
+type StorePresence = 'present' | 'absent' | 'unavailable'
+type LegacyStorePresence = (storePath: string) => StorePresence
+
+function defaultCommand(argv: string[]): { code: number; stdout: string; stderr: string } {
+  const result = Bun.spawnSync(argv, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+  return {
+    code: result.exitCode ?? 1,
+    stdout: result.stdout?.toString() ?? '',
+    stderr: result.stderr?.toString() ?? '',
+  }
 }
 
-/** `lsof -F p` output: one `p<pid>` line per process. */
-export function parseLsofPids(stdout: string): number[] {
-  const pids = new Set<number>()
-  for (const line of stdout.split('\n')) {
-    const match = /^p(\d+)$/.exec(line.trim())
-    if (match) pids.add(Number(match[1]))
+function defaultStorePresence(storePath: string): StorePresence {
+  try {
+    statSync(storePath)
+    return 'present'
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'absent'
+    return 'unavailable'
   }
-  return [...pids].filter((pid) => Number.isSafeInteger(pid) && pid > 1)
+}
+
+/** `lsof -F p` output: a complete `p<pid>` record per process, newline terminated. */
+export function parseLsofPids(stdout: string): number[] | undefined {
+  if (!stdout.endsWith('\n')) return undefined
+  const records = stdout.slice(0, -1).split('\n')
+  if (records.length === 0 || records.some((record) => !/^p\d+$/.test(record))) return undefined
+
+  const pids = new Set<number>()
+  for (const record of records) {
+    const match = /^p(\d+)$/.exec(record)
+    if (!match) return undefined
+    const pid = Number(match[1])
+    if (!Number.isSafeInteger(pid) || pid < 1) return undefined
+    pids.add(pid)
+  }
+  return [...pids]
 }
 
 /** `lsof -F n` listener names: loopback IPv4/IPv6 ports only. */
@@ -61,48 +92,96 @@ export function parsePsLine(stdout: string): { ppid: number; args: string } | un
   return { ppid: Number(match[1]), args: match[2]! }
 }
 
+function unavailable(
+  reason: Extract<LegacyStoreInspection, { status: 'unavailable' }>['reason']
+): LegacyStoreInspection {
+  return { status: 'unavailable', reason }
+}
+
 /**
- * Checks 1-3 for every process holding this store. Read-only: it never signals anything. Returns
- * an empty list on any other platform or on any inspection failure, so a missing lsof only means
- * no cleanup.
+ * Enumerates every process holding this store. Only a successfully empty listing is clear.
+ * Unknown holders block launch; only an orphan with the pinned bundle command and verified
+ * loopback /health identity is eligible for SIGTERM in the host supervisor.
  */
 export function findLegacyPiHostCandidates(
   input: Readonly<{
     dataDir: string
     /** The pinned bundle's path; a host's command line must end with its file name. */
     bundlePath: string
-    /** Processes this shell already accounts for (the recorded owner, its own child). */
+    /** PIDs that are not signalable; if listed, they still block startup as unknown holders. */
     excludePids?: readonly number[]
     command?: LegacyHostCommand
+    storePresence?: LegacyStorePresence
     platform?: NodeJS.Platform
   }>
-): LegacyPiHostCandidate[] {
+): LegacyStoreInspection {
+  const store = join(input.dataDir, PI_HOST_STORE_FILE)
+  let presence: StorePresence
+  try {
+    presence = (input.storePresence ?? defaultStorePresence)(store)
+  } catch {
+    return unavailable('store_inspection_failed')
+  }
+  if (presence === 'unavailable') return unavailable('store_inspection_failed')
+  // A file that does not exist cannot have an open handle at this snapshot. An older host can
+  // still create/open it immediately after this check; startup documents and retains that race.
+  if (presence === 'absent') return { status: 'clear' }
+
   const platform = input.platform ?? process.platform
-  if (platform !== 'darwin' && platform !== 'linux') return []
+  if (platform !== 'darwin' && platform !== 'linux') return unavailable('unsupported_platform')
+
   const command = input.command ?? defaultCommand
   const bundleName = basename(input.bundlePath)
-  if (!bundleName) return []
+  if (!bundleName) return unavailable('store_inspection_failed')
   const excluded = new Set(input.excludePids ?? [])
   excluded.add(process.pid)
 
   let holders: number[]
   try {
-    const store = join(input.dataDir, PI_HOST_STORE_FILE)
     const result = command(['lsof', '-n', '-P', '-F', 'p', '--', store])
-    // lsof exits 1 when nothing has the file open.
-    if (result.code !== 0) return []
-    holders = parseLsofPids(result.stdout).filter((pid) => !excluded.has(pid))
+    const stderr = result.stderr?.trim() ?? ''
+    // lsof reports a genuinely empty file listing as exit 1 with no diagnostics. Any diagnostic,
+    // other exit code, or malformed output makes the snapshot unavailable rather than clear.
+    if (result.code === 1 && result.stdout === '' && !stderr) return { status: 'clear' }
+    if (result.code !== 0 || stderr) return unavailable('lsof_failed')
+    const pids = parseLsofPids(result.stdout)
+    if (!pids || pids.length === 0) return unavailable('lsof_failed')
+    holders = pids
   } catch {
-    return []
+    return unavailable('lsof_unavailable')
   }
 
-  const found: LegacyPiHostCandidate[] = []
+  const found: LegacyPiHostHolder[] = []
   for (const pid of holders) {
+    if (excluded.has(pid)) {
+      found.push({ pid, relation: 'unknown', ports: [] })
+      continue
+    }
+    let ps: Readonly<{ code: number; stdout: string; stderr?: string }>
     try {
-      const ps = command(['ps', '-ww', '-o', 'ppid=,args=', '-p', String(pid)])
-      const line = ps.code === 0 ? parsePsLine(ps.stdout) : undefined
-      if (!line || line.ppid !== 1) continue
-      if (!line.args.endsWith(`/${bundleName}`)) continue
+      ps = command(['ps', '-ww', '-o', 'ppid=,args=', '-p', String(pid)])
+    } catch {
+      found.push({ pid, relation: 'unknown', ports: [] })
+      continue
+    }
+    const line = ps.code === 0 && !ps.stderr?.trim() ? parsePsLine(ps.stdout) : undefined
+    if (!line) {
+      found.push({ pid, relation: 'unknown', ports: [] })
+      continue
+    }
+
+    // A holder with any other or unreadably different command stays unknown. This intentionally
+    // prefers a temporary availability hold to treating a mixed-version host as an empty store.
+    if (!line.args.endsWith(`/${bundleName}`)) {
+      found.push({ pid, relation: 'unknown', ports: [] })
+      continue
+    }
+    if (line.ppid !== 1) {
+      found.push({ pid, relation: 'active', ports: [] })
+      continue
+    }
+
+    try {
       const listen = command([
         'lsof',
         '-n',
@@ -115,24 +194,33 @@ export function findLegacyPiHostCandidates(
         '-F',
         'n',
       ])
-      if (listen.code !== 0) continue
-      const ports = parseLoopbackPorts(listen.stdout)
-      if (ports.length > 0) found.push({ pid, ports })
+      if (listen.stderr?.trim()) {
+        found.push({ pid, relation: 'unknown', ports: [] })
+      } else if (listen.code === 0) {
+        found.push({ pid, relation: 'orphan', ports: parseLoopbackPorts(listen.stdout) })
+      } else if (listen.code === 1 && !listen.stdout.trim()) {
+        // The process identity and orphan relationship are known, but with no listener it cannot
+        // pass the independent /health check and therefore cannot be signalled.
+        found.push({ pid, relation: 'orphan', ports: [] })
+      } else {
+        found.push({ pid, relation: 'unknown', ports: [] })
+      }
     } catch {
-      // An unreadable process is not evidence; leave it alone.
+      found.push({ pid, relation: 'unknown', ports: [] })
     }
   }
-  return found
+  return found.length > 0 ? { status: 'holders', holders: found } : { status: 'clear' }
 }
 
 /** Check 4: keeps only candidates whose loopback port answers /health as a Pi host. */
 export async function confirmLegacyPiHosts(
-  candidates: readonly LegacyPiHostCandidate[],
+  candidates: readonly LegacyPiHostHolder[],
   doFetch: typeof fetch,
   timeoutMs = 2_000
 ): Promise<LegacyPiHost[]> {
   const confirmed: LegacyPiHost[] = []
   for (const candidate of candidates) {
+    if (candidate.relation !== 'orphan') continue
     for (const port of candidate.ports) {
       const instanceId = await healthInstanceId(doFetch, port, timeoutMs)
       if (instanceId) {

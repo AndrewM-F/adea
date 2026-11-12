@@ -12,19 +12,25 @@
 // One host per store. The host runs with a parent guard (`--preload`) that stops it the moment the
 // shell is gone, however the shell ended: a quit through the OS can end the shell without its exit
 // handlers. Each launch records the instance it started (a fresh INSTANCE_ID, its pid and port)
-// beside the store; before the first launch an instance still answering /health with that id holds
-// the store, so it is stopped and waited for, and nothing starts while it keeps answering. Hosts
-// left by builds that never wrote that record are found by what they hold (legacy-host.ts): only an
-// orphan that has this store open, runs the Pi host bundle and answers /health is stopped.
+// beside the store; before each launch an instance still answering /health with that id, or whose
+// recorded process has not been proven gone, holds the store. Legacy builds are detected by
+// enumerating store holders (legacy-host.ts); active and unknown holders are never signalled, and
+// only an independently confirmed orphan may be stopped. The snapshot cannot prevent an older
+// build opening the store immediately after the final rescan.
 import { createHash, randomUUID } from 'node:crypto'
 import {
   appendFileSync,
+  closeSync,
+  fsyncSync,
+  linkSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -34,9 +40,8 @@ import { piHostAssertionIssuer } from './assertion'
 import {
   confirmLegacyPiHosts,
   findLegacyPiHostCandidates,
-  healthInstanceId,
   type LegacyPiHost,
-  type LegacyPiHostCandidate,
+  type LegacyStoreInspection,
 } from './legacy-host'
 import { recordPiHostPid } from './stale-host'
 import type { PiDeviceIdentity } from './identity'
@@ -62,6 +67,8 @@ export type PiHostBundle = Readonly<{
   sha256: string
   /** The Control Plane release the pinned bundle came from; the host reports it as its version. */
   release?: string
+  /** The pinned bundle publishes ownership only after acquiring its store lock. */
+  storeOwnershipProtocol?: 1
 }>
 
 /**
@@ -91,10 +98,15 @@ export function piHostOwnerPath(dataDir: string): string {
 
 export function readPiHostOwner(dataDir: string): PiHostOwner | undefined {
   try {
-    const value = JSON.parse(readFileSync(piHostOwnerPath(dataDir), 'utf8')) as Record<
-      string,
-      unknown
-    >
+    return parsePiHostOwner(readFileSync(piHostOwnerPath(dataDir), 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+function parsePiHostOwner(text: string): PiHostOwner | undefined {
+  try {
+    const value = JSON.parse(text) as Record<string, unknown>
     const { instanceId, pid, port } = value
     if (typeof instanceId !== 'string' || !/^[0-9a-f-]{36}$/.test(instanceId)) return undefined
     if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1) return undefined
@@ -106,25 +118,122 @@ export function readPiHostOwner(dataDir: string): PiHostOwner | undefined {
   }
 }
 
-function writePiHostOwner(dataDir: string, owner: PiHostOwner): void {
+/**
+ * Writes an owner record in full to a fresh file beside the record and flushes it. The record is
+ * then published with link (create) or rename (replace), so a reader never sees a partial one.
+ */
+function stagePiHostOwner(path: string, owner: PiHostOwner): string {
+  const staged = `${path}.${process.pid}.${randomUUID()}.tmp`
+  const fd = openSync(staged, 'wx', 0o600)
   try {
-    writeFileSync(piHostOwnerPath(dataDir), JSON.stringify(owner), { mode: 0o600 })
+    writeSync(fd, JSON.stringify(owner))
+    fsyncSync(fd)
+  } catch (error) {
+    closeSync(fd)
+    rmSync(staged, { force: true })
+    throw error
+  }
+  closeSync(fd)
+  return staged
+}
+
+function writePiHostOwner(dataDir: string, owner: PiHostOwner): void {
+  const path = piHostOwnerPath(dataDir)
+  let staged: string | undefined
+  try {
+    staged = stagePiHostOwner(path, owner)
+    renameSync(staged, path)
+    staged = undefined
   } catch {
     // Without the record a later launch cannot stop this instance; the parent guard still does.
+  } finally {
+    if (staged) rmSync(staged, { force: true })
   }
 }
 
-function clearPiHostOwner(dataDir: string, instanceId: string): void {
-  if (readPiHostOwner(dataDir)?.instanceId !== instanceId) return
+/** Test seam: runs between staging the reservation and publishing it. */
+export type PiHostOwnerPublishHook = () => void
+
+/** Why a reservation was not made. */
+type Reservation = 'reserved' | 'held' | 'malformed'
+
+/**
+ * A malformed owner record refuses every launch on its store (`owner_record_malformed`) until the
+ * person removes it. Records are only ever published whole (staged, then linked), so one that does
+ * not parse comes from a build before that, or from a damaged disk. Nothing here renames, removes
+ * or locks it: any automatic recovery could move a newer valid record and let two hosts start.
+ */
+export const PI_HOST_OWNER_RECORD_MALFORMED = 'PI_HOST_OWNER_RECORD_MALFORMED'
+
+/**
+ * Reserves the store for a launch by publishing the owner record only if none exists, recording
+ * the reserving shell's pid until the host's own pid replaces it. The record is written in full
+ * first and then hard-linked into place, which fails if any record exists, so creation is
+ * exclusive and a reader never sees it partly written: two launchers on one store serialize, and
+ * the second sees a recorded owner and waits for it to be proven gone. `held` when another
+ * launcher holds the record (or it cannot be written); `malformed` when the record does not parse.
+ */
+function reservePiHostOwner(
+  dataDir: string,
+  owner: PiHostOwner,
+  beforePublish?: PiHostOwnerPublishHook
+): Reservation {
+  const path = piHostOwnerPath(dataDir)
+  let staged: string
   try {
-    rmSync(piHostOwnerPath(dataDir), { force: true })
+    staged = stagePiHostOwner(path, owner)
   } catch {
-    // A stale record is checked against /health before it is ever acted on.
+    return 'held'
+  }
+  try {
+    beforePublish?.()
+    linkSync(staged, path)
+    return 'reserved'
+  } catch {
+    // A record exists: a valid one is an owner; one that does not parse is refused, never moved.
+    let text: string
+    try {
+      text = readFileSync(path, 'utf8')
+    } catch {
+      return 'held'
+    }
+    return parsePiHostOwner(text) ? 'held' : 'malformed'
+  } finally {
+    rmSync(staged, { force: true })
   }
 }
 
-/** How long a previous instance gets to exit after SIGTERM before the store counts as held. */
+/** Removes the owner record only if, once moved aside, it is still this instance's. */
+function clearPiHostOwner(dataDir: string, instanceId: string): void {
+  const path = piHostOwnerPath(dataDir)
+  if (readPiHostOwner(dataDir)?.instanceId !== instanceId) return
+  const aside = `${path}.${randomUUID()}.clearing`
+  try {
+    renameSync(path, aside)
+  } catch {
+    return
+  }
+  let moved: PiHostOwner | undefined
+  try {
+    moved = parsePiHostOwner(readFileSync(aside, 'utf8'))
+  } catch {
+    moved = undefined
+  }
+  if (moved?.instanceId !== instanceId) {
+    try {
+      linkSync(aside, path)
+    } catch {
+      // A newer record was published in the meantime; it stands.
+    }
+  }
+  // A stale record is checked against /health before it is ever acted on.
+  rmSync(aside, { force: true })
+}
+
+/** How long a confirmed legacy orphan gets to exit after SIGTERM before the store counts as held. */
 export const PI_HOST_PREVIOUS_STOP_MS = 10_000
+/** Grace period before shutdown reports that the store is still held. */
+export const PI_HOST_SHUTDOWN_TIMEOUT_MS = 10_000
 const PREVIOUS_POLL_MS = 250
 
 /** True only when the file on disk is exactly the pinned bundle. */
@@ -434,11 +543,17 @@ export type PiHostState =
   | 'not_ready'
   | 'exited'
   | 'unverified'
-  /** A previous instance on this store still answers after SIGTERM; nothing else starts on it. */
+  /** A previous instance may still own this store; nothing else starts on it. */
   | 'store_held'
+  /**
+   * The store's owner record does not parse. Nothing starts on it until the person removes the
+   * record (PI_HOST_OWNER_RECORD_MALFORMED); it is checked again each round.
+   */
+  | 'owner_record_malformed'
 
 export type PiHostHandle = Readonly<{
-  stop(): void
+  /** Stops restarting now and resolves true only after the current child exits. */
+  stop(): Promise<boolean>
   /** True only while the current process's last GET /ready answered 200. */
   ready(): boolean
   /** A call to the host failed: not ready until GET /ready answers 200 again. */
@@ -470,13 +585,15 @@ export function startPiHost(
     onSpendAlert?: (alert: PiHostSpendAlert) => void
     /** Each line the host writes to stderr; a redacted local log beside the store by default. */
     errorLog?: (line: string) => void
-    /** Signals a previous instance proven alive by its /health instance id; process.kill by default. */
+    /** Signals a confirmed legacy orphan; process.kill by default. */
     signal?: (pid: number, signal: 'SIGTERM') => void
-    /**
-     * Orphaned hosts from builds that never wrote the owner record (process checks only; /health
-     * is asked here); legacy-host.ts by default.
-     */
-    legacyHosts?: (dataDir: string, bundlePath: string) => readonly LegacyPiHostCandidate[]
+    shutdownTimeoutMs?: number
+    /** True only if the recorded process is proven absent; unknown is treated as still present. */
+    processGone?: (pid: number) => boolean
+    /** Mixed-version store inspection; throws and unsupported platforms remain unavailable. */
+    legacyHosts?: (dataDir: string, bundlePath: string) => LegacyStoreInspection
+    /** Test seam: called after the shell's reservation is staged and before it is published. */
+    beforeOwnerPublish?: PiHostOwnerPublishHook
   }>
 ): PiHostHandle {
   const spawn = input.spawn ?? defaultSpawn
@@ -490,14 +607,27 @@ export function startPiHost(
     localServicePublicKey: input.identity.localServicePublicKey,
   })
   const signal = input.signal ?? ((pid, name) => process.kill(pid, name))
+  const processGone =
+    input.processGone ??
+    ((pid: number) => {
+      try {
+        process.kill(pid, 0)
+        return false
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'ESRCH'
+      }
+    })
   // The host's stderr is the only place a refused inference names its code; it stays on this machine.
   const errorLog = input.errorLog ?? piHostLogWriter(piHostLogPath(input.dataDir))
   const guardPath = piHostParentGuardPath(input.dataDir)
-  let previousChecked = false
   let child: PiHostProcess | undefined
   let timer: unknown
   let attempt = 0
   let stopped = false
+  let stopPromise: Promise<boolean> | undefined
+  let ownershipConfirmed = input.bundle.storeOwnershipProtocol !== 1
+  let ownershipTimedOut = false
+  let ownershipTimer: unknown
   // Readiness of the current process; a probe answering for an older one is dropped.
   let ready = false
   let reported: PiHostState | undefined
@@ -517,6 +647,10 @@ export function startPiHost(
     if (probeTimer !== undefined) clearTimer(probeTimer)
     probeTimer = undefined
   }
+  const clearOwnershipTimer = () => {
+    if (ownershipTimer !== undefined) clearTimer(ownershipTimer)
+    ownershipTimer = undefined
+  }
   const scheduleProbe = (ms: number) => {
     clearProbe()
     probeTimer = setTimer(() => {
@@ -526,7 +660,7 @@ export function startPiHost(
   }
   const probe = async () => {
     const current = generation
-    if (stopped || !child || probing === current) return
+    if (stopped || !child || ownershipTimedOut || probing === current) return
     probing = current
     let answered = false
     try {
@@ -534,14 +668,14 @@ export function startPiHost(
         redirect: 'manual',
         signal: AbortSignal.timeout(READY_PROBE_TIMEOUT_MS),
       })
-      answered = response.status === 200
+      answered = response.status === 200 && ownershipConfirmed && !ownershipTimedOut
       await response.arrayBuffer().catch(() => undefined)
     } catch {
       answered = false
     }
     if (probing === current) probing = undefined
-    if (stopped || current !== generation) return
-    if (answered) {
+    if (stopped || current !== generation || ownershipTimedOut) return
+    if (answered && !ownershipTimedOut) {
       ready = true
       probeAttempt = 0
       report('ready')
@@ -572,55 +706,63 @@ export function startPiHost(
     }
   }
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimer(resolve, ms))
-  /**
-   * Stops the instance a previous shell left on this store. A pid alone is never acted on: only an
-   * instance answering /health with the id this shell's predecessor gave it is signalled, and a
-   * live process's pid cannot have been reused. True when the store is free.
-   */
+  /** A response alone does not show whether the owning shell is gone. */
   const releasePrevious = async (owner: PiHostOwner): Promise<boolean> => {
-    if (!(await previousAnswers(owner))) {
-      clearPiHostOwner(input.dataDir, owner.instanceId)
-      return true
-    }
-    try {
-      signal(owner.pid, 'SIGTERM')
-    } catch {
-      // Already gone between the answer and the signal; the poll below confirms it.
-    }
-    const deadline = now() + PI_HOST_PREVIOUS_STOP_MS
-    while (now() < deadline) {
-      await sleep(PREVIOUS_POLL_MS)
+    if (stopped) return false
+    if (await previousAnswers(owner)) {
       if (stopped) return false
-      if (!(await previousAnswers(owner))) {
-        clearPiHostOwner(input.dataDir, owner.instanceId)
-        return true
-      }
+      // A recorded instance is recoverable only when the same independent store, parent and
+      // bundle checks used for legacy orphans also identify this exact process and port.
+      const inspection = legacyInspection()
+      if (inspection.status !== 'holders') return false
+      const candidate = inspection.holders.find(
+        (holder) => holder.pid === owner.pid && holder.ports.includes(owner.port)
+      )
+      if (
+        !candidate ||
+        !(await releaseLegacy(
+          { status: 'holders', holders: [{ ...candidate, ports: [owner.port] }] },
+          owner
+        ))
+      )
+        return false
+      if (await previousAnswers(owner)) return false
     }
-    return false
+    if (!processGone(owner.pid)) return false
+    clearPiHostOwner(input.dataDir, owner.instanceId)
+    return true
   }
 
   const findLegacy =
     input.legacyHosts ??
     ((dataDir: string, bundlePath: string) => findLegacyPiHostCandidates({ dataDir, bundlePath }))
-  const legacyCandidates = (): readonly LegacyPiHostCandidate[] => {
+  const legacyInspection = (): LegacyStoreInspection => {
     try {
       return findLegacy(input.dataDir, input.bundle.path)
     } catch {
-      return []
+      return { status: 'unavailable', reason: 'store_inspection_failed' }
     }
   }
   /**
    * Stops orphaned hosts that older builds left on this store (they never wrote the owner record).
    * Each must hold this store with its shell gone and run the Pi host bundle (legacy-host.ts), and
-   * answer /health here, before it is signalled. It counts as gone once its port no longer answers
-   * with the same instance id. True when the store is free.
+   * answer /health here, before it is signalled. A missing health response does not establish
+   * process exit: every discovered candidate must be proven gone before the store counts as free.
    */
-  const releaseLegacy = async (candidates: readonly LegacyPiHostCandidate[]): Promise<boolean> => {
-    let hosts: LegacyPiHost[] = await confirmLegacyPiHosts(
-      candidates,
-      doFetch,
-      READY_PROBE_TIMEOUT_MS
-    )
+  const releaseLegacy = async (
+    inspection: Extract<LegacyStoreInspection, { status: 'holders' }>,
+    expected?: PiHostOwner
+  ): Promise<boolean> => {
+    const holders = inspection.holders
+    if (holders.length === 0) return false
+    let hosts: LegacyPiHost[] = await confirmLegacyPiHosts(holders, doFetch, READY_PROBE_TIMEOUT_MS)
+    if (expected)
+      hosts = hosts.filter(
+        (host) =>
+          host.pid === expected.pid &&
+          host.port === expected.port &&
+          host.instanceId === expected.instanceId
+      )
     if (stopped) return false
     for (const host of hosts) {
       try {
@@ -629,55 +771,37 @@ export function startPiHost(
         // Already gone; the poll below confirms it.
       }
     }
+    let remaining = holders.filter((holder) => !processGone(holder.pid))
     const deadline = now() + PI_HOST_PREVIOUS_STOP_MS
-    while (hosts.length > 0 && now() < deadline) {
+    while (remaining.length > 0 && now() < deadline) {
       await sleep(PREVIOUS_POLL_MS)
       if (stopped) return false
-      const still: LegacyPiHost[] = []
-      for (const host of hosts) {
-        if (
-          (await healthInstanceId(doFetch, host.port, READY_PROBE_TIMEOUT_MS)) === host.instanceId
-        )
-          still.push(host)
-      }
-      hosts = still
+      remaining = remaining.filter((holder) => !processGone(holder.pid))
     }
-    return hosts.length === 0
+    if (remaining.length > 0) return false
+    // Process exit is necessary but not sufficient: enumerate again immediately before launch.
+    // This point-in-time rescan cannot prevent a legacy build opening the store afterwards.
+    return legacyInspection().status === 'clear'
   }
-  const holdOrRetry = (free: boolean) => {
+  const holdOrRetry = () => {
     if (stopped) return
-    if (!free) {
-      report('store_held')
-      // Asked again later: the person may stop it, or it may finish shutting down.
-      timer = setTimer(launch, BACKOFF_MS[BACKOFF_MS.length - 1]!)
-      return
-    }
-    previousChecked = true
-    launch()
+    report('store_held')
+    // Asked again later: the person may stop it, or it may finish shutting down.
+    timer = setTimer(launch, BACKOFF_MS[BACKOFF_MS.length - 1]!)
   }
 
-  const launch = () => {
-    timer = undefined
+  /** A malformed owner record: refuse, name it, and look again later; never touch it. */
+  const refuseMalformed = () => {
     if (stopped) return
-    if (!previousChecked) {
-      const owner = readPiHostOwner(input.dataDir)
-      if (owner) {
-        void releasePrevious(owner).then((free) => {
-          if (stopped) return
-          if (!free) return holdOrRetry(false)
-          const candidates = legacyCandidates()
-          if (candidates.length === 0) return holdOrRetry(true)
-          void releaseLegacy(candidates).then(holdOrRetry)
-        })
-        return
-      }
-      const candidates = legacyCandidates()
-      if (candidates.length > 0) {
-        void releaseLegacy(candidates).then(holdOrRetry)
-        return
-      }
-      previousChecked = true
-    }
+    report('owner_record_malformed')
+    errorLog(
+      `${PI_HOST_OWNER_RECORD_MALFORMED}: ${piHostOwnerPath(input.dataDir)} does not parse; remove it to let this machine's Pi host start`
+    )
+    timer = setTimer(launch, BACKOFF_MS[BACKOFF_MS.length - 1]!)
+  }
+
+  const spawnHost = () => {
+    if (stopped) return
     // Re-verified before every launch: a bundle changed on disk never runs.
     if (!verifyPiHostBundle(input.bundle)) {
       report('unverified')
@@ -693,43 +817,180 @@ export function startPiHost(
     }
     const started = Date.now()
     const instanceId = randomUUID()
-    const current = spawn(
-      [input.runtime ?? process.execPath, '--preload', guardPath, input.bundle.path],
-      { ...env, INSTANCE_ID: instanceId },
-      piHostSecrets(input.identity, input.pairing, input.cortana),
-      input.onSpendAlert
-        ? (line) => {
-            const alert = parsePiHostSpendAlert(line)
-            if (alert && !stopped) input.onSpendAlert?.(alert)
+    ownershipConfirmed = input.bundle.storeOwnershipProtocol !== 1
+    ownershipTimedOut = false
+    // A host without the store-ownership protocol takes no lock of its own, so the shell reserves
+    // the store before spawning it (adea-ai/adea#35). A lock-aware host publishes its own record.
+    if (input.bundle.storeOwnershipProtocol !== 1) {
+      const reservation = reservePiHostOwner(
+        input.dataDir,
+        { instanceId, pid: process.pid, port: input.port },
+        input.beforeOwnerPublish
+      )
+      if (reservation === 'malformed') return refuseMalformed()
+      if (reservation === 'held') {
+        holdOrRetry()
+        return
+      }
+    }
+    let current: PiHostProcess | undefined
+    let pendingOwnershipNotice = false
+    const confirmOwnership = () => {
+      if (!current || child !== current || !current.pid || ownershipTimedOut) return
+      const owner = readPiHostOwner(input.dataDir)
+      if (
+        owner?.instanceId !== instanceId ||
+        owner.pid !== current.pid ||
+        owner.port !== input.port
+      )
+        return
+      ownershipConfirmed = true
+      clearOwnershipTimer()
+      if (input.pidFile) recordPiHostPid(input.pidFile, current.pid)
+      if (!stopped) void probe()
+    }
+    const onLine = (line: string) => {
+      if (input.bundle.storeOwnershipProtocol === 1) {
+        try {
+          const message = JSON.parse(line) as {
+            event?: unknown
+            metadata?: { instanceId?: unknown }
           }
-        : undefined,
-      errorLog
-    )
+          if (
+            message?.event === 'pi_host.store.owned' &&
+            message.metadata?.instanceId === instanceId
+          ) {
+            pendingOwnershipNotice = true
+            confirmOwnership()
+          }
+        } catch {
+          // Unrelated stdout is handled by the spend-alert parser below.
+        }
+      }
+      const alert = parsePiHostSpendAlert(line)
+      if (alert && !stopped) input.onSpendAlert?.(alert)
+    }
+    try {
+      current = spawn(
+        // `--no-install`: the bundle is self-contained, so Bun never fetches a package for it.
+        [
+          input.runtime ?? process.execPath,
+          '--no-install',
+          '--preload',
+          guardPath,
+          input.bundle.path,
+        ],
+        {
+          ...env,
+          INSTANCE_ID: instanceId,
+          ...(input.bundle.storeOwnershipProtocol === 1
+            ? { PI_HOST_STORE_OWNERSHIP_PROTOCOL: '1' }
+            : {}),
+        },
+        piHostSecrets(input.identity, input.pairing, input.cortana),
+        input.bundle.storeOwnershipProtocol === 1 || input.onSpendAlert ? onLine : undefined,
+        errorLog
+      )
+    } catch (error) {
+      // Nothing started, so the reservation is released for the next attempt.
+      clearPiHostOwner(input.dataDir, instanceId)
+      throw error
+    }
     child = current
-    if (input.pidFile && current.pid) recordPiHostPid(input.pidFile, current.pid)
-    if (current.pid)
-      writePiHostOwner(input.dataDir, { instanceId, pid: current.pid, port: input.port })
+    if (input.bundle.storeOwnershipProtocol !== 1) {
+      if (input.pidFile && current.pid) recordPiHostPid(input.pidFile, current.pid)
+      if (current.pid)
+        writePiHostOwner(input.dataDir, { instanceId, pid: current.pid, port: input.port })
+    }
     generation += 1
     ready = false
     launchedAt = now()
     probeAttempt = 0
     report('running')
     scheduleProbe(READY_PROBE_MS[0])
-    void current.exited.then(() => {
-      clearPiHostOwner(input.dataDir, instanceId)
-      if (child !== current) return
-      child = undefined
-      generation += 1
-      ready = false
-      clearProbe()
-      report('exited')
-      if (stopped) return
-      // A host that ran for a minute starts the backoff over.
-      if (Date.now() - started > 60_000) attempt = 0
-      const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]!
-      attempt += 1
-      timer = setTimer(launch, delay)
-    })
+    if (pendingOwnershipNotice) confirmOwnership()
+    if (!ownershipConfirmed) {
+      ownershipTimer = setTimer(() => {
+        ownershipTimer = undefined
+        if (child !== current || stopped || ownershipConfirmed) return
+        ownershipTimedOut = true
+        ready = false
+        clearProbe()
+        // An unconfirmed child may still hold the store. Signal it, but only its observed exit
+        // permits the ordinary restart path to launch another host.
+        report('store_held')
+        try {
+          current?.kill()
+        } catch {
+          report('store_held')
+        }
+      }, PI_HOST_READY_TIMEOUT_MS)
+    }
+    void current.exited.then(
+      () => {
+        clearPiHostOwner(input.dataDir, instanceId)
+        if (child !== current) return
+        clearOwnershipTimer()
+        child = undefined
+        generation += 1
+        ready = false
+        clearProbe()
+        report('exited')
+        if (stopped) return
+        // A host that ran for a minute starts the backoff over.
+        if (Date.now() - started > 60_000) attempt = 0
+        const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)]!
+        attempt += 1
+        timer = setTimer(launch, delay)
+      },
+      () => {
+        // An unobserved process-exit error cannot prove its store is free or safe to restart on.
+        if (child !== current) return
+        clearOwnershipTimer()
+        ready = false
+        clearProbe()
+        report('store_held')
+      }
+    )
+  }
+
+  const inspectBeforeSpawn = () => {
+    if (stopped) return
+    const inspection = legacyInspection()
+    if (inspection.status === 'clear') {
+      spawnHost()
+      return
+    }
+    if (inspection.status === 'unavailable') {
+      holdOrRetry()
+      return
+    }
+    void releaseLegacy(inspection).then(
+      (clear) => {
+        if (stopped) return
+        if (!clear) return holdOrRetry()
+        spawnHost()
+      },
+      () => holdOrRetry()
+    )
+  }
+
+  const launch = () => {
+    timer = undefined
+    if (stopped) return
+    const owner = readPiHostOwner(input.dataDir)
+    if (!owner) {
+      inspectBeforeSpawn()
+      return
+    }
+    void releasePrevious(owner).then(
+      (released) => {
+        if (stopped) return
+        if (!released) return holdOrRetry()
+        inspectBeforeSpawn()
+      },
+      () => holdOrRetry()
+    )
   }
 
   launch()
@@ -738,9 +999,33 @@ export function startPiHost(
       stopped = true
       ready = false
       clearProbe()
+      clearOwnershipTimer()
       if (timer !== undefined) clearTimer(timer)
-      child?.kill()
-      child = undefined
+      const current = child
+      if (!current) return Promise.resolve(true)
+      if (stopPromise) return stopPromise
+      try {
+        current.kill()
+      } catch {
+        // A failed signal never proves that the process or its store is free.
+      }
+      let timeout: unknown
+      stopPromise = Promise.race([
+        current.exited.then(
+          () => true,
+          () => false
+        ),
+        new Promise<boolean>((resolve) => {
+          timeout = setTimer(
+            () => resolve(false),
+            input.shutdownTimeoutMs ?? PI_HOST_SHUTDOWN_TIMEOUT_MS
+          )
+        }),
+      ]).finally(() => {
+        if (timeout !== undefined) clearTimer(timeout)
+        stopPromise = undefined
+      })
+      return stopPromise
     },
     ready: () => ready && !stopped,
     recheck() {

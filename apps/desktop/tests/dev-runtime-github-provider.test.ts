@@ -34,6 +34,7 @@ import {
 
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
 import {
+  classifyPushFailure,
   parseGitHubRemote,
   redactCredentials,
   registerGithubRuntime,
@@ -350,6 +351,53 @@ afterEach(() => {
 })
 
 // ─── suites ──────────────────────────────────────────────────────────────────
+
+describe('git push failures', () => {
+  const rejected = (path: string) =>
+    `To ${path}\n ! [rejected]        feat/widgets -> feat/widgets (non-fast-forward)\nerror: failed to push some refs to '${path}'\nhint: Updates were rejected because the tip of your current branch is behind`
+
+  test('a moved branch is remote_changed even when the path reads like an auth failure', () => {
+    // CI job 17980403630: the runner's temp directory carries "403" in its name.
+    for (const path of [
+      '/builds/.tmp/17980403630/adea-githubprov-zhPJFq/acme/widgets.git',
+      '/srv/oauth/author/widgets.git',
+    ])
+      expect(classifyPushFailure(rejected(path)).code).toBe('remote_changed')
+    expect(
+      classifyPushFailure(' ! [rejected]        main -> main (fetch first)\nerror: failed to push')
+        .code
+    ).toBe('remote_changed')
+    expect(
+      classifyPushFailure(' ! [rejected]        main -> main (stale info)\nerror: failed to push')
+        .code
+    ).toBe('remote_changed')
+  })
+
+  test('only git and HTTP credential refusals are auth_required', () => {
+    for (const stderr of [
+      "remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/acme/widgets.git/'",
+      "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+      'error: The requested URL returned error: 403',
+      'remote: Permission to acme/widgets.git denied to bob.\nfatal: unable to access',
+      'git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.',
+    ])
+      expect(classifyPushFailure(stderr).code).toBe('auth_required')
+  })
+
+  test('protected branches, other refusals and the unknown keep their codes', () => {
+    expect(
+      classifyPushFailure(
+        'remote: error: GH006: Protected branch update failed for refs/heads/main.'
+      ).code
+    ).toBe('branch_protected')
+    expect(
+      classifyPushFailure(' ! [remote rejected] main -> main (pre-receive hook declined)').code
+    ).toBe('remote_changed')
+    const unknown = classifyPushFailure('fatal: unable to connect to github.com')
+    expect(unknown.code).toBe('remote_unavailable')
+    expect(classifyPushFailure('').message).toBe('push failed')
+  })
+})
 
 describe('github remote provider', () => {
   test('registers exactly the github operations', () => {
