@@ -282,3 +282,13 @@ NavHistoryArrows.tsx at 283e136c0f902e965a535a7c9548c57c7504fed0.
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 Licensed under the Apache License, Version 2.0, with the KiroCrew
 acknowledgments above retained.
+
+Dev View's New Thread page (`apps/web/src/components/dev-session-launch.tsx`)
+contains portions translated to Solid and modified from t3code
+(https://github.com/pingdotgg/t3code) at revision
+`b883156e269de2002873aebdef6019f336b687a7`: `ChatView.tsx` (draft-hero layout),
+`chat/DraftHeroProjectHeading.tsx`, `chat/ComposerSurface.tsx` and
+`BranchToolbar.tsx`:
+Copyright (c) 2026 T3 Tools Inc.
+Licensed under the MIT License; the permission notice given above for the
+t3code portions applies to these portions as well.

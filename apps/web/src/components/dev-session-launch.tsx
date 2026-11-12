@@ -1,22 +1,40 @@
-import { createResource, createSignal, Show, type JSX } from 'solid-js'
+/**
+ * Dev view's New Thread page: what a chat session shows before an agent runs in it.
+ *
+ * Ported to Solid from t3code (https://github.com/pingdotgg/t3code, MIT, Copyright (c) 2026
+ * T3 Tools Inc.) at revision b883156e269de2002873aebdef6019f336b687a7:
+ * - apps/web/src/components/ChatView.tsx: the draft-hero layout, a headline above a centered
+ *   composer with the context strip under the card.
+ * - apps/web/src/components/chat/DraftHeroProjectHeading.tsx: "What should we build in <project>?"
+ * - apps/web/src/components/chat/ComposerSurface.tsx ContextStrip and BranchToolbar.tsx: the row
+ *   naming where the agent runs.
+ * T3's composer card, ProviderModelPicker (provider-grouped, searchable, with effort) and send
+ * button map onto @adea-ai/ui's MessageComposer and ModelSelector, which already do the same job
+ * here. React and T3's stores are replaced by Solid and Adea's launch facts. See NOTICE.
+ */
+import { createResource, createSignal, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { GitBranch, Monitor, SquareTerminal } from 'lucide-solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Label } from '@adea-ai/ui/components/ui/label'
-import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { Textarea } from '@adea-ai/ui/components/ui/textarea'
+import { MessageComposer } from '@adea-ai/ui/components/conversation'
+import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
 import type { ChatConversation, ChatConversationModel } from '@adea-ai/dev-view/chat'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { HARNESS_EFFORT_LABELS, offeredEffortLevels } from '@adea-ai/types'
+import { harnessDisplayName } from '@adea-ai/workspace-ui/harness-mark'
 import {
   launchSelectionMemory,
+  rememberLaunchEffort,
+  rememberedLaunchEffort,
   rememberLaunchSelection,
 } from '@adea-ai/workspace-ui/launch-selection-memory'
 
 import {
   deviceLaunchChoice,
   deviceLaunchInput,
-  deviceLaunchModelOptions,
   readLaunchFacts,
   type LaunchFacts,
+  type LaunchInstallation,
   type LaunchSelection,
 } from '../lib/dev-launch-decision'
 
@@ -34,6 +52,55 @@ export function chatSessionNeedsLaunch(conversation: ChatConversation): boolean 
   )
 }
 
+/** One selector row per harness model, plus the harness's own default, grouped by harness. */
+const OPTION_SEPARATOR = '\u0000'
+const optionId = (family: string, modelId: string | undefined) =>
+  `${family}${OPTION_SEPARATOR}${modelId ?? ''}`
+function parseOptionId(id: string): Readonly<{ harnessId: string; modelId?: string }> {
+  const [harnessId = '', modelId = ''] = id.split(OPTION_SEPARATOR)
+  return modelId ? { harnessId, modelId } : { harnessId }
+}
+
+const effortOptions = (levels: readonly string[]) =>
+  levels.map((level) => ({
+    id: level,
+    label: (HARNESS_EFFORT_LABELS as Readonly<Record<string, string>>)[level] ?? level,
+  }))
+
+/** The launchable harness models as the shared ModelSelector's options. */
+export function newThreadModelOptions(installations: readonly LaunchInstallation[]): ModelOption[] {
+  const options: ModelOption[] = []
+  const seen = new Set<string>()
+  for (const installation of installations) {
+    const provider = harnessDisplayName(installation.family)
+    const defaultId = optionId(installation.family, undefined)
+    if (!seen.has(defaultId)) {
+      seen.add(defaultId)
+      const levels = offeredEffortLevels(installation.family)
+      options.push({
+        id: defaultId,
+        // No model named: the workspace's default model applies at launch (`deviceLaunchInput`).
+        label: `${provider}: workspace default`,
+        provider,
+        ...(levels.length > 0 ? { efforts: effortOptions(levels) } : {}),
+      })
+    }
+    for (const model of installation.models) {
+      const id = optionId(installation.family, model.id)
+      if (seen.has(id)) continue
+      seen.add(id)
+      const levels = offeredEffortLevels(installation.family, model)
+      options.push({
+        id,
+        label: model.displayName,
+        provider,
+        ...(levels.length > 0 ? { efforts: effortOptions(levels) } : {}),
+      })
+    }
+  }
+  return options
+}
+
 export function DevSessionLaunch(
   props: Readonly<{
     client: Pick<AgentHqApiClient, 'getWorkspace'>
@@ -41,15 +108,17 @@ export function DevSessionLaunch(
     model: Pick<ChatConversationModel, 'launch'>
     conversation: ChatConversation
     workspaceId: string
+    /** The project's name for the headline; the headline drops it while unknown. */
+    projectName?: string
+    /** The branch the session's worktree has checked out, for the context row. */
+    branch?: string
     onLaunched(conversation: ChatConversation): void
     onShowTerminal(): void
   }>
 ): JSX.Element {
   const [selection, setSelection] = createSignal<LaunchSelection>(launchSelectionMemory().last)
   const [prompt, setPrompt] = createSignal('')
-  const [launching, setLaunching] = createSignal(false)
-  const [error, setError] = createSignal('')
-  // The workspace's own model rule applies at launch (the model's `initialModel`); the panel only
+  // The workspace's own model rule applies at launch (the model's `initialModel`); the page only
   // needs this machine's harnesses and which profile the session runs as.
   const [facts, { refetch: rereadFacts }] = createResource(
     () => props.conversation.runtimeSessionId,
@@ -64,145 +133,198 @@ export function DevSessionLaunch(
   )
   const installations = () => (facts.state === 'ready' ? facts().installations : [])
   const choice = () => deviceLaunchChoice(installations(), selection())
-  const families = () => [...new Set(installations().map((item) => item.family))]
-  const models = () => choice()?.installation.models ?? []
-
-  const pick = (next: LaunchSelection) => {
-    setSelection(next)
-    setError('')
-    rememberLaunchSelection(next)
+  const effortLevels = () => {
+    const chosen = choice()
+    return offeredEffortLevels(
+      chosen?.installation.family,
+      chosen?.installation.models.find((model) => model.id === chosen.modelId)
+    )
+  }
+  const effort = () => {
+    const level = selection().effort ?? rememberedLaunchEffort(choice()?.installation.family)
+    return effortLevels().some((offered) => offered === level) ? level : undefined
   }
 
   const launch = async () => {
     const current = facts.state === 'ready' ? facts() : undefined
     const chosen = choice()
+    if (!current) throw new Error('This machine’s harnesses are still being read.')
+    if (!chosen)
+      throw new Error(
+        'No harness on this machine can start a session. Install one in Settings › Agents.'
+      )
+    const level = effort()
     const text = prompt().trim()
-    if (!current || launching()) return
-    if (!chosen) {
-      setError('No harness on this machine can start a session. Install one in Settings › Agents.')
-      return
-    }
-    setLaunching(true)
-    setError('')
-    try {
-      const launched = await props.model.launch(
-        props.conversation.runtimeSessionId,
-        deviceLaunchInput(current, chosen, text, crypto.randomUUID())
-      )
-      props.onLaunched(launched)
-    } catch (caught) {
-      setError(
-        caught instanceof Error && caught.message
-          ? caught.message
-          : 'The agent could not start in this session.'
-      )
-    } finally {
-      setLaunching(false)
-    }
+    // The composer keeps the draft and shows a rejection as its own error.
+    const launched = await props.model.launch(props.conversation.runtimeSessionId, {
+      ...deviceLaunchInput(current, chosen, text, crypto.randomUUID()),
+      ...(level ? { effort: level } : {}),
+    })
+    props.onLaunched(launched)
   }
 
+  const [input, setInput] = createSignal<HTMLTextAreaElement>()
+  onMount(() => input()?.focus())
+
+  const blockedReason = () =>
+    facts.loading
+      ? 'Reading this machine’s harnesses…'
+      : facts.state === 'errored'
+        ? 'This machine’s harnesses could not be read.'
+        : choice()
+          ? undefined
+          : 'No harness on this machine can start a session. Install one in Settings › Agents.'
+
   return (
+    // ChatView.tsx draft hero: the composer is centered and the headline sits out of flow above it.
     <section
-      class="mx-auto flex h-full w-full max-w-xl flex-col justify-center gap-4 p-6"
-      aria-label="Start an agent"
+      class="relative flex h-full w-full min-w-0 items-center overflow-y-auto px-4"
+      aria-label="New thread"
       data-dev-session-launch=""
     >
-      <div class="flex flex-col gap-1">
-        <h2 class="text-base font-medium">Start an agent in this session</h2>
-        <p class="text-sm text-muted-foreground">
-          It runs on this device, in this session’s worktree.
-        </p>
-      </div>
-      <Show
-        when={!facts.loading}
-        fallback={
-          <p role="status" class="text-sm text-muted-foreground">
-            Reading this machine’s harnesses…
-          </p>
-        }
-      >
-        <Show
-          when={choice()}
-          fallback={
-            <div role="alert" class="flex flex-wrap items-center gap-2 text-sm">
+      <div class="relative mx-auto w-full max-w-3xl">
+        <div class="absolute inset-x-0 bottom-full pb-4">
+          <DraftHeroProjectHeading projectName={props.projectName} />
+        </div>
+
+        <MessageComposer
+          value={prompt()}
+          onValueChange={setPrompt}
+          onSubmit={launch}
+          inputRef={setInput}
+          inputId="dev-session-launch-prompt"
+          inputLabel="First message"
+          placeholder="Ask anything. The agent starts in this session’s worktree."
+          submitLabel="Start agent"
+          disabled={blockedReason() !== undefined && !facts.loading}
+          leading={
+            <ModelSelector
+              label="Harness, model and effort"
+              models={newThreadModelOptions(installations())}
+              value={(() => {
+                const chosen = choice()
+                return chosen ? optionId(chosen.installation.family, chosen.modelId) : undefined
+              })()}
+              effort={effort()}
+              disabledReason={blockedReason()}
+              onChange={(id) => {
+                const next = parseOptionId(id)
+                setSelection(next)
+                rememberLaunchSelection(next)
+              }}
+              onEffortChange={(level) => {
+                const family = choice()?.installation.family
+                if (!family) return
+                setSelection({ ...selection(), effort: level })
+                rememberLaunchEffort(family, level)
+              }}
+            />
+          }
+          status={
+            <Show when={facts.state === 'errored' || (!facts.loading && !choice())}>
               <p>
-                {facts.state === 'errored'
-                  ? 'This machine’s harnesses could not be read.'
-                  : 'No harness on this machine can start a session. Install one in Settings › Agents.'}
+                <Button type="button" variant="link" size="sm" onClick={() => void rereadFacts()}>
+                  {facts.state === 'errored' ? 'Try again' : 'Check again'}
+                </Button>
               </p>
-              <Button type="button" variant="outline" size="sm" onClick={() => void rereadFacts()}>
-                {facts.state === 'errored' ? 'Try again' : 'Check again'}
-              </Button>
-            </div>
+            </Show>
           }
+        />
+
+        {/* ComposerSurface.ContextStrip + BranchToolbar: where the agent runs. */}
+        <div
+          data-slot="composer-context-strip"
+          class="flex w-full items-center gap-3 px-2 pt-1 text-sm text-muted-foreground"
         >
-          {(chosen) => (
-            <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted-foreground">
-              <Label for="dev-session-launch-harness">Harness</Label>
-              <NativeSelect
-                size="sm"
-                wrapperClass="max-w-40"
-                id="dev-session-launch-harness"
-                value={chosen().installation.family}
-                disabled={launching()}
-                onChange={(event) => pick({ harnessId: event.currentTarget.value })}
-                options={families().map((family) => ({ value: family, label: family }))}
-              />
-              <Show when={models().length > 0}>
-                <Label for="dev-session-launch-model">Model</Label>
-                <NativeSelect
-                  size="sm"
-                  wrapperClass="max-w-64"
-                  id="dev-session-launch-model"
-                  value={chosen().modelId ?? ''}
-                  disabled={launching()}
-                  onChange={(event) =>
-                    pick({
-                      harnessId: chosen().installation.family,
-                      ...(event.currentTarget.value ? { modelId: event.currentTarget.value } : {}),
-                    })
-                  }
-                  options={deviceLaunchModelOptions(models())}
-                />
-              </Show>
-            </div>
-          )}
-        </Show>
-      </Show>
-      <Label for="dev-session-launch-prompt" class="sr-only">
-        First message
-      </Label>
-      <Textarea
-        id="dev-session-launch-prompt"
-        rows={4}
-        placeholder="What should the agent work on? (optional)"
-        value={prompt()}
-        disabled={launching()}
-        onInput={(event) => setPrompt(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault()
-            void launch()
-          }
-        }}
-      />
-      <Show when={error()}>
-        <p role="alert" class="text-sm text-destructive">
-          {error()}
-        </p>
-      </Show>
-      <div class="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          disabled={launching() || facts.loading || !choice()}
-          onClick={() => void launch()}
-        >
-          {launching() ? 'Starting…' : 'Start agent'}
-        </Button>
-        <Button type="button" variant="outline" onClick={() => props.onShowTerminal()}>
-          Show as terminal
-        </Button>
+          <span class="inline-flex items-center gap-1.5">
+            <Monitor class="size-4" aria-hidden="true" />
+            Local
+          </span>
+          <Show when={props.branch}>
+            {(branch) => (
+              <span class="inline-flex min-w-0 items-center gap-1.5" title={branch()}>
+                <GitBranch class="size-4 shrink-0" aria-hidden="true" />
+                <span class="truncate">{branch()}</span>
+              </span>
+            )}
+          </Show>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            class="ms-auto"
+            onClick={() => props.onShowTerminal()}
+          >
+            <SquareTerminal aria-hidden="true" />
+            Terminal
+          </Button>
+        </div>
       </div>
     </section>
+  )
+}
+
+/**
+ * T3's DraftHeroProjectHeading: one line ("What should we build in <project>?") when it fits
+ * the container, otherwise the project name stacks under the question.
+ */
+function DraftHeroProjectHeading(props: Readonly<{ projectName?: string }>): JSX.Element {
+  const [container, setContainer] = createSignal<HTMLDivElement>()
+  const [inline, setInline] = createSignal<HTMLSpanElement>()
+  const [fitsInline, setFitsInline] = createSignal(false)
+  onMount(() => {
+    const outer = container()
+    const line = inline()
+    if (!outer || !line || typeof ResizeObserver === 'undefined') return
+    // Measure the full inline heading independently of its current layout, so moving the
+    // name below it cannot make the fit check oscillate.
+    const update = () =>
+      setFitsInline(line.getBoundingClientRect().width <= outer.getBoundingClientRect().width)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(outer)
+    observer.observe(line)
+    onCleanup(() => observer.disconnect())
+  })
+
+  return (
+    <Show
+      when={props.projectName}
+      fallback={
+        <h1 class="w-full text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
+          What should we build?
+        </h1>
+      }
+    >
+      {(name) => (
+        <div ref={setContainer} class="group/draft-hero relative w-full" data-inline={fitsInline()}>
+          <span
+            aria-hidden="true"
+            class="pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden"
+          >
+            <span
+              ref={setInline}
+              class="flex w-max items-baseline gap-2 text-3xl font-normal tracking-tight whitespace-nowrap"
+            >
+              <span>What should we build in</span>
+              <span>
+                <span class="font-medium">{name()}</span>?
+              </span>
+            </span>
+          </span>
+          <h1 class="flex w-full flex-col items-center justify-center gap-2 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl lg:group-data-[inline=true]/draft-hero:flex-row">
+            <span class="max-w-full lg:group-data-[inline=true]/draft-hero:shrink-0">
+              What should we build
+              <span class="lg:group-data-[inline=true]/draft-hero:hidden">?</span>
+              <span class="hidden lg:group-data-[inline=true]/draft-hero:inline"> in</span>
+            </span>
+            <span class="flex max-w-full min-w-0 items-baseline justify-center text-base tracking-normal lg:group-data-[inline=true]/draft-hero:text-3xl lg:group-data-[inline=true]/draft-hero:tracking-tight">
+              <span class="block min-w-0 truncate font-medium">{name()}</span>
+              <span class="hidden shrink-0 lg:group-data-[inline=true]/draft-hero:inline">?</span>
+            </span>
+          </h1>
+        </div>
+      )}
+    </Show>
   )
 }

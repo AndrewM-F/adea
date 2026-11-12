@@ -605,6 +605,8 @@ export function DevSessionChat(
                   model={model()!}
                   conversation={active()}
                   workspaceId={props.workspaceId}
+                  projectName={props.target.projectName}
+                  branch={props.target.branch}
                   onShowTerminal={props.onShowTerminal}
                   onLaunched={(launched) => {
                     if (!lifecycle.isCurrent(request)) return
