@@ -13,7 +13,10 @@ import {
   resolveCloudOrigin,
   resolveShellCloudOrigin,
 } from '../../../scripts/cloud-config.mjs'
-import { createCloudIdentityVerifier } from '../dev-runtime/channel/identity'
+import {
+  type CloudWorkspaceEntry,
+  createCloudIdentityVerifier,
+} from '../dev-runtime/channel/identity'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { resolvePiHostBundle } from '../pi-device'
 import {
@@ -87,7 +90,7 @@ Usage:
   adea login                  sign in by pasting the return link from a browser
   adea logout                 sign out of this machine
   adea workspace list         list the workspaces this account belongs to
-  adea workspace use <id>     serve this workspace from this machine
+  adea workspace use [<id>]   serve this workspace from this machine (default: your personal one)
   adea serve [--port <n>] [--name <label>]
                               run this machine's Pi agent until stopped
   adea status [--json]        show sign-in, workspace, synced folder and serve state
@@ -284,7 +287,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         }
         io.out(`Signed in. Store: ${storeKind}.`)
         if (!readCliConfig(dataDir).workspaceId)
-          io.out('Next: adea workspace list, then adea workspace use <id>.')
+          io.out('Next: adea workspace use (your personal workspace), or adea workspace list.')
         return 0
       }
       case 'logout': {
@@ -300,8 +303,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       case 'workspace': {
         const [action, id] = rest
         if (action !== 'list' && action !== 'use')
-          throw new UsageError('adea workspace list|use <id>')
-        if (action === 'use' && (!id || !UUID.test(id)))
+          throw new UsageError('adea workspace list|use [<id>]')
+        if (action === 'use' && id !== undefined && !UUID.test(id))
           throw new UsageError('adea workspace use <id> needs a workspace id')
         const store = openStore()
         const session = liveCliSession(store)
@@ -314,26 +317,47 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           shellOrigin: CLI_SHELL_ORIGIN,
           fetchImpl: io.fetchImpl,
         })
-        let workspaces: readonly string[]
+        let listed: readonly CloudWorkspaceEntry[]
         try {
-          workspaces = await verifier.verifySession({ session })
+          listed = verifier.listWorkspaces
+            ? await verifier.listWorkspaces({ session })
+            : (await verifier.verifySession({ session })).map((workspaceId) => ({
+                id: workspaceId,
+              }))
         } catch (error) {
           io.err(`could not list workspaces: ${(error as Error).message}`)
           return 1
         }
         if (action === 'list') {
           const current = readCliConfig(dataDir).workspaceId
-          for (const workspace of workspaces)
-            io.out(`${workspace === current ? '*' : ' '} ${workspace}`)
-          if (workspaces.length === 0) io.out('This account belongs to no workspace yet.')
+          // The name is the member's own text: control characters never reach the terminal.
+          for (const workspace of listed) {
+            const name = workspace.name?.replace(/[\p{Cc}\p{Cf}]/gu, '').trim()
+            io.out(
+              `${workspace.id === current ? '*' : ' '} ${workspace.id}${name ? `  ${name}` : ''}${workspace.personal ? '  (personal)' : ''}`
+            )
+          }
+          if (listed.length === 0) io.out('This account belongs to no workspace yet.')
           return 0
         }
-        if (!workspaces.includes(id!)) {
-          io.err('this account is not a member of that workspace')
+        // No id: the account's personal workspace, where its other machines already are.
+        const target =
+          id === undefined
+            ? listed.find((workspace) => workspace.personal)
+            : listed.find((workspace) => workspace.id === id)
+        if (!target) {
+          io.err(
+            id === undefined
+              ? 'this account has no personal workspace here: pick one from adea workspace list'
+              : 'this account is not a member of that workspace'
+          )
           return 1
         }
-        writeCliConfig(dataDir, { ...readCliConfig(dataDir), workspaceId: id })
-        io.out(`This machine will serve workspace ${id}. Start it with adea serve.`)
+        writeCliConfig(dataDir, { ...readCliConfig(dataDir), workspaceId: target.id })
+        const label = target.name?.replace(/[\p{Cc}\p{Cf}]/gu, '').trim()
+        io.out(
+          `This machine will serve workspace ${target.id}${label ? ` (${label})` : ''}. Start it with adea serve.`
+        )
         return 0
       }
       case 'sync': {

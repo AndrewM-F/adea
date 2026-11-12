@@ -98,7 +98,7 @@ test('inventory errors use fixed actionable text without exposing server content
   expect(runtimeInventoryLoadNotice({ status: 403, message: 'secret canary' })).toContain(
     'owners and admins'
   )
-  expect(runtimeInventoryLoadNotice({ status: 401 })).toContain('Sign in')
+  expect(runtimeInventoryLoadNotice({ status: 401 })).toContain('sign in again')
   expect(runtimeInventoryLoadNotice({ status: 503 })).toContain('unavailable')
   expect(runtimeInventoryLoadNotice({ status: 500, message: 'secret canary' })).not.toContain(
     'canary'

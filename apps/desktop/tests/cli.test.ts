@@ -823,6 +823,9 @@ describe('adea serve', () => {
     expect(serveStatusLine('running', 'this_machine')).not.toContain('relay;')
     expect(serveStatusLine('running', 'this_machine')).toContain('adea login')
     expect(serveStatusLine('host_starting', 'this_machine')).not.toContain('paired')
+    // A slow first start is the usual cause, so the line does not lead with a damaged store.
+    expect(serveStatusLine('host_not_ready')).toStartWith('not serving yet')
+    expect(serveStatusLine('host_not_ready')).toContain('first start')
   })
 })
 
@@ -900,6 +903,45 @@ describe('adea commands', () => {
     expect(readCliConfig(dataDir).workspaceId).toBe(WORKSPACE)
     expect(calls[0]!.headers.get('authorization')).toBe(`Desktop ${SESSION.credential}`)
     expect(calls[0]!.headers.get('origin')).toBe(CLI_SHELL_ORIGIN)
+  })
+
+  test('workspace list names each workspace so a headless operator can choose one', async () => {
+    const dataDir = scratch()
+    const other = '11111111-2222-4333-8444-555555555555'
+    const terminal = io(dataDir, {
+      fetchImpl: (async () =>
+        Response.json([
+          { id: WORKSPACE, name: 'Home', isPersonal: true },
+          { id: other, name: 'Ops\u001b[31m box‮' },
+          { name: 'no id' },
+        ])) as unknown as typeof fetch,
+    })
+    saveCliSession(terminal.openStore!('keychain', dataDir), SESSION)
+    writeCliConfig(dataDir, { workspaceId: WORKSPACE })
+    expect(await runCli(['workspace', 'list'], terminal)).toBe(0)
+    // Control characters in a member-chosen name never reach the terminal.
+    expect(terminal.stdout).toEqual([`* ${WORKSPACE}  Home  (personal)`, `  ${other}  Ops[31m box`])
+  })
+
+  test('workspace use with no id serves the personal workspace, and refuses when there is none', async () => {
+    const dataDir = scratch()
+    const other = '11111111-2222-4333-8444-555555555555'
+    let listing: unknown[] = [
+      { id: other, name: 'Home' },
+      { id: WORKSPACE, name: 'Home', isPersonal: true },
+    ]
+    const terminal = io(dataDir, {
+      fetchImpl: (async () => Response.json(listing)) as unknown as typeof fetch,
+    })
+    saveCliSession(terminal.openStore!('keychain', dataDir), SESSION)
+    expect(await runCli(['workspace', 'use'], terminal)).toBe(0)
+    expect(readCliConfig(dataDir).workspaceId).toBe(WORKSPACE)
+    expect(terminal.stdout.at(-1)).toContain(`${WORKSPACE} (Home)`)
+    listing = [{ id: other, name: 'Home' }]
+    writeCliConfig(dataDir, {})
+    expect(await runCli(['workspace', 'use'], terminal)).toBe(1)
+    expect(terminal.stderr.join('\n')).toContain('no personal workspace')
+    expect(readCliConfig(dataDir).workspaceId).toBeUndefined()
   })
 
   test('remembers an explicit secret store choice and reports headless-unavailable features', async () => {

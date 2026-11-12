@@ -333,7 +333,9 @@ export function serveStatusLine(status: string, reach: ServeReach = 'relay'): st
         ? 'paired; waiting for this machine’s Pi host to report ready'
         : 'waiting for this machine’s Pi host to report ready (not connected to an account)'
     case 'host_not_ready':
-      return 'not serving: this machine’s Pi host is up but not ready (its store may be damaged); requests are refused until it is'
+      // Also a first start slower than the 30 s ready timeout (an emulated or small VPS); the host
+      // keeps being probed, so the line leads with that rather than a damaged store.
+      return 'not serving yet: this machine’s Pi host has not reported ready; a first start on a slow machine can take a few minutes, and if it never does its store may be damaged. Requests are refused until it is ready'
     case 'idle':
       return 'not serving: sign in with adea login and choose a workspace with adea workspace use <id>'
     case 'stopped':
