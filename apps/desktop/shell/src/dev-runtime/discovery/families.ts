@@ -96,6 +96,13 @@ export type HarnessFamilySpec = Readonly<{
   selfManagedAuth?: boolean
   /** Declared capabilities implied by protocol and driver support. */
   capabilities: readonly string[]
+  /**
+   * Capabilities the harness has only when Adea drives it through its lane (its own ACP server,
+   * its ACP adapter, or its structured stream), so they are declared only when that lane is
+   * available. `usage` is reported only when the lane maps the harness's own usage figures;
+   * `cancel_confirmed` only when closing the lane waits for the harness process to stop.
+   */
+  laneCapabilities?: readonly string[]
   /** Session operations the family is known to support once connected. */
   sessionOperations: readonly string[]
   entitlementHints: readonly string[]
@@ -130,6 +137,9 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     versionArgv: ['--version'],
     authMarkers: ['.claude/.credentials.json'],
     capabilities: ['native', 'models', 'slash_commands', 'resume'],
+    // The stream driver waits for Claude to exit when a run is stopped. It does not map Claude's
+    // usage figures, so no `usage`.
+    laneCapabilities: ['cancel_confirmed'],
     sessionOperations: [...NATIVE_SESSION_OPERATIONS, 'session.list'],
     entitlementHints: ['user_managed', 'native_auth'],
     limitations: ['history_is_native_not_adea'],
@@ -176,6 +186,9 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     versionArgv: ['--version'],
     authMarkers: ['.local/share/opencode/auth.json'],
     capabilities: ['native', 'models', 'slash_commands', 'resume'],
+    // The ACP driver waits for OpenCode to exit when a run is stopped. Whether OpenCode sends ACP
+    // usage updates is unverified here, so no `usage`.
+    laneCapabilities: ['cancel_confirmed'],
     sessionOperations: [...NATIVE_SESSION_OPERATIONS, 'session.list'],
     entitlementHints: ['user_managed', 'native_auth'],
     limitations: ['history_is_native_not_adea'],
@@ -199,6 +212,9 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     // user-managed Pi always read as unverified and was never offered.
     authMarkers: ['.pi/agent/auth.json'],
     capabilities: ['native', 'models', 'resume'],
+    // Through `pi-acp` Pi reports its context usage, and the ACP driver waits for it to exit when a
+    // run is stopped. In a terminal it has neither.
+    laneCapabilities: ['usage', 'cancel_confirmed'],
     sessionOperations: [...NATIVE_SESSION_OPERATIONS],
     entitlementHints: ['user_managed'],
     limitations: ['history_is_native_not_adea', 'managed_lifecycle_owned_by_m10_31'],
@@ -227,6 +243,16 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     },
   },
 ]
+
+/** What a family declares, with its lane capabilities only when its lane is available. */
+export function declaredCapabilities(
+  spec: Pick<HarnessFamilySpec, 'capabilities' | 'laneCapabilities'>,
+  acpAvailability: 'available' | 'adapter_required' | 'unavailable'
+): readonly string[] {
+  return acpAvailability === 'available'
+    ? [...spec.capabilities, ...(spec.laneCapabilities ?? [])]
+    : spec.capabilities
+}
 
 /**
  * A harness that speaks the Agent Client Protocol itself: found like any other (PATH, the login

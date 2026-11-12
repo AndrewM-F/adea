@@ -10,6 +10,7 @@
 import type {
   DevOperation,
   HarnessRun,
+  RuntimeConnectionInventorySnapshot,
   RuntimeEvent,
   RuntimeSession,
   Scope,
@@ -47,7 +48,7 @@ import {
   type DevUtilityContextReader,
   type DevUtilityFence,
 } from '../utility-context'
-import { executeDevUtilityCommand } from '../utility-command'
+import { executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
 
 /** Where a "Go to" or a finished resume sends the host: open this session. */
 export type HistorySessionTarget = Readonly<{ projectId: string; runtimeSessionId: string }>
@@ -192,8 +193,25 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
           ),
       })
       if (!newest()) return
-      scannedFor = { key: fence.key, attempt: scanAttempt(), scan: result }
-      setAll({ status: 'ready', scan: result })
+      // Which harnesses can resume, so Resume is offered only where it can work. A failed read
+      // leaves it to the runtime, which refuses a harness without `resume` itself.
+      const installations = await readDevUtilityCommand<RuntimeConnectionInventorySnapshot>(
+        fence,
+        'dev.harness.inventory',
+        {}
+      ).catch(() => undefined)
+      if (!newest()) return
+      const scanned =
+        installations && sameDevUtilityScope(installations.scope, workspace)
+          ? {
+              ...result,
+              installationCapabilities: new Map(
+                installations.items.map((item) => [item.id, item.capabilities] as const)
+              ),
+            }
+          : result
+      scannedFor = { key: fence.key, attempt: scanAttempt(), scan: scanned }
+      setAll({ status: 'ready', scan: scanned })
     } catch (error) {
       if (disposed || !newest() || isDevUtilityContextChanged(error)) return
       if (!soft) setAll({ status: 'unavailable' })

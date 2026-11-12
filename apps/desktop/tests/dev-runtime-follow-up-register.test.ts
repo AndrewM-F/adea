@@ -36,7 +36,9 @@ function boot(
   restore?: {
     adapter: CheckpointRestoreAdapter
     timeoutMs?: number
-  }
+  },
+  /** Capabilities of a discovered installation the rig can run under (see `discover`). */
+  discovered?: readonly string[]
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-follow-up-gate-'))
   if (withKey) {
@@ -79,6 +81,7 @@ function boot(
   const deliveries: string[] = []
   const signals: AbortSignal[] = []
   const closedConnections: string[] = []
+  const spawns: Array<Parameters<AcpLaneDriver['spawn']>[0]> = []
   let close = async () => {}
   let handoff = async (text: string) => {
     deliveries.push(text)
@@ -91,16 +94,19 @@ function boot(
   const driver: AcpLaneDriver = {
     driverId: 'fake',
     driverVersion: '1',
-    spawn: async () => ({
-      ok: true,
-      handshake: {
-        protocolVersion: '1',
-        capabilities: ['session'],
-        sessionOperations: ['session.new'],
-        history: 'unavailable',
-        processIdentity: 'fake-pid',
-      },
-    }),
+    spawn: async (request) => {
+      spawns.push(request)
+      return {
+        ok: true,
+        handshake: {
+          protocolVersion: '1',
+          capabilities: ['session'],
+          sessionOperations: ['session.new'],
+          history: 'unavailable',
+          processIdentity: 'fake-pid',
+        },
+      }
+    },
     close: (request) => {
       closedConnections.push(request.connectionId)
       return close()
@@ -119,6 +125,39 @@ function boot(
     dataDir,
     scope,
     acpDriver: driver,
+    ...(discovered
+      ? {
+          discoverySources: [
+            {
+              driverId: 'fake-source',
+              driverVersion: '1',
+              transport: 'direct_local' as const,
+              discover: async () => ({
+                connections: [
+                  {
+                    family: 'opencode',
+                    displayName: 'OpenCode',
+                    provenance: 'user_managed' as const,
+                    executableIdentity: '/fake/opencode',
+                    executableLabel: 'opencode (path)',
+                    protocol: 'native' as const,
+                    acpAvailability: 'available' as const,
+                    version: '1.0.0',
+                    auth: 'ready' as const,
+                    health: 'healthy' as const,
+                    capabilities: ['native', ...discovered],
+                    sessionOperations: ['session.new'],
+                    entitlementHints: ['user_managed'],
+                    limitations: [],
+                    models: [],
+                  },
+                ],
+                diagnostics: [],
+              }),
+            },
+          ],
+        }
+      : {}),
     checkpointRestoreAdapter: restore?.adapter,
     checkpointRestoreTimeoutMs: restore?.timeoutMs,
     getSessionRestoreCommit: (id) => restoreCommits.get(id),
@@ -209,9 +248,22 @@ function boot(
         capabilities: ['session'],
       },
     })
+  /** Discovers the installation and adds a run under it in `state`; returns the run's id. */
+  async function discover(state: HarnessRun['state']): Promise<string> {
+    // The rescan names no session, so its frame carries no resource.
+    const { resource: _resource, ...refresh } = command({}, 'dev.harness.inventoryRefresh')
+    const snapshot = value(await execute(refresh as DevCommand)) as {
+      items: Array<{ id: string }>
+    }
+    const installationId = snapshot.items[0]!.id
+    host.history.append({ ...run, id: 'run-2', installationId, state })
+    return installationId
+  }
   return {
     dataDir,
     host,
+    discover,
+    spawns,
     current: () => session,
     authority,
     command,
@@ -546,7 +598,8 @@ describe('follow-up production registration and M10 gate', () => {
             s.command({ ...s.target, harnessRunId: 'run-1' }, 'dev.session.cancelHarness')
           )
         ).state
-      ).toBe('cancelled')
+        // The rig's installation is not one the runtime knows, so the stop is never confirmed.
+      ).toBe('disconnected')
       const reset = value(
         await s.execute(
           s.command({ runtimeSessionId: 'session-1', expectedGeneration: 2, action: 'read' })
@@ -639,7 +692,7 @@ describe('follow-up production registration and M10 gate', () => {
         'workspace_cleanup_follow_up_busy'
       )
       releaseClose()
-      expect(value(await stopping).state).toBe('cancelled')
+      expect(value(await stopping).state).toBe('disconnected')
       expect(await sending).toMatchObject({ ok: false, error: { code: 'stale_generation' } })
       expect(physical).toEqual([])
       expect(() => createFollowUpStorage({ dataDir: s.dataDir, scope }).validateForPurge()).toThrow(
@@ -687,15 +740,19 @@ describe('follow-up production registration and M10 gate', () => {
       stopping = s.execute(
         s.command({ ...s.target, harnessRunId: 'run-1' }, 'dev.session.cancelHarness')
       )
-      for (let turn = 0; turn < 100 && s.host.history.get('run-1')?.state !== 'cancelled'; turn++)
+      const requested = () =>
+        s.host.events.events().some((event) => event.kind === 'run.cancel_requested')
+      for (let turn = 0; turn < 100 && !requested(); turn++)
         await new Promise((resolve) => setTimeout(resolve, 1))
-      expect(s.host.history.get('run-1')?.state).toBe('cancelled')
+      // The stop is recorded as requested at once; the run settles only after cleanup.
+      expect(requested()).toBe(true)
+      expect(s.host.history.get('run-1')?.state).toBe('working')
       const replacement = await s.connect()
       expect(replacement.id).not.toBe(original.id)
       expect(s.host.lane.readyFor('session-1')?.id).toBe(replacement.id)
       release()
       release = undefined
-      expect(value(await stopping).state).toBe('cancelled')
+      expect(value(await stopping).state).toBe('disconnected')
       expect(s.closedConnections).toEqual([original.id])
       expect(s.host.lane.list().find((connection) => connection.id === original.id)?.state).toBe(
         'closed'
@@ -918,4 +975,130 @@ test('checkpoint restore retains the physical claim through timeout and a late f
     await new Promise((resolve) => setImmediate(resolve))
     s.cleanup()
   }
+})
+
+describe('harness adapter capabilities (adea-ai/adea#261)', () => {
+  const kinds = (s: ReturnType<typeof boot>) =>
+    s.host.events
+      .events()
+      .filter((event) => event.harnessRunId === 'run-2')
+      .map((event) => event.kind)
+  const stop = (s: ReturnType<typeof boot>) =>
+    s.execute(s.command({ ...s.target, harnessRunId: 'run-2' }, 'dev.session.cancelHarness'))
+
+  test('a stop is recorded as requested and becomes cancelled once the harness confirms it', async () => {
+    const s = boot(true, true, undefined, ['cancel_confirmed'])
+    try {
+      await s.discover('working')
+      await s.connect()
+      expect(value(await stop(s)).state).toBe('cancelled')
+      expect(kinds(s)).toEqual(['run.cancel_requested', 'run.cancelled', 'session.cancelled'])
+    } finally {
+      s.cleanup()
+    }
+  })
+
+  test('a stop the harness cannot confirm stays requested and the run ends disconnected', async () => {
+    // No `cancel_confirmed`: closing the lane is not taken as the harness stopping.
+    const unconfirmable = boot(true, true, undefined, [])
+    try {
+      await unconfirmable.discover('working')
+      await unconfirmable.connect()
+      const reply = value(await stop(unconfirmable))
+      expect(reply.state).toBe('disconnected')
+      expect(kinds(unconfirmable)).toEqual([
+        'run.cancel_requested',
+        'run.disconnected',
+        'session.disconnected',
+      ])
+    } finally {
+      unconfirmable.cleanup()
+    }
+    // Declared, but the harness did not stop when its lane closed.
+    const stuck = boot(true, true, undefined, ['cancel_confirmed'])
+    try {
+      await stuck.discover('working')
+      await stuck.connect()
+      stuck.setClose(async () => {
+        throw new Error('the harness did not stop')
+      })
+      expect(value(await stop(stuck)).state).toBe('disconnected')
+      expect(kinds(stuck)).not.toContain('run.cancelled')
+    } finally {
+      stuck.cleanup()
+    }
+    // Declared, but no lane was live to close: nothing confirmed the stop.
+    const laneless = boot(true, true, undefined, ['cancel_confirmed'])
+    try {
+      await laneless.discover('working')
+      expect(value(await stop(laneless)).state).toBe('disconnected')
+    } finally {
+      laneless.cleanup()
+    }
+  })
+
+  test('resume is refused when the harness does not declare it, and the run is left as it was', async () => {
+    const resume = (s: ReturnType<typeof boot>) =>
+      s.execute(s.command({ ...s.target, harnessRunId: 'run-2' }, 'dev.session.resumeHarness'))
+    const without = boot(true, true, undefined, [])
+    try {
+      await without.discover('completed')
+      const refused = await resume(without)
+      expect(refused).toMatchObject({
+        ok: false,
+        error: { code: 'capability_unavailable', message: 'this harness cannot resume a run' },
+      })
+      expect(without.host.history.get('run-2')?.state).toBe('completed')
+      expect(without.host.history.list()).toHaveLength(2)
+      expect(without.current().generation).toBe(1)
+    } finally {
+      without.cleanup()
+    }
+    const declared = boot(true, true, undefined, ['resume'])
+    try {
+      await declared.discover('completed')
+      expect(value(await resume(declared))).toMatchObject({ state: 'working', generation: 2 })
+    } finally {
+      declared.cleanup()
+    }
+  })
+})
+
+describe('native Claude settings opt-in (adea-ai/adea#262)', () => {
+  test("a workspace runs the harness without the person's own settings until it opts in", async () => {
+    const s = boot(true, true, undefined, [])
+    try {
+      const installationId = await s.discover('completed')
+      const connect = async () => {
+        value(
+          await s.execute(
+            s.command(
+              { ...s.target, harnessInstallationId: installationId },
+              'dev.harness.acpConnect'
+            )
+          )
+        )
+        const live = s.host.lane.readyFor('session-1')!
+        await s.host.lane.close({ acpConnectionId: live.id, expectedGeneration: live.generation })
+        return s.spawns.at(-1)!
+      }
+      const update = async (nativeSettings: boolean, expectedVersion: number) => {
+        const { resource: _resource, ...frame } = s.command(
+          { installationId, expectedVersion, patch: { nativeSettings } },
+          'dev.harness.preferenceUpdate'
+        )
+        return value(await s.execute(frame as DevCommand))
+      }
+      // Off by default: nothing tells the driver to load the person's settings.
+      expect((await connect()).nativeSettings).toBeUndefined()
+      // Opted in for this workspace: stored with the workspace preference and handed to the driver.
+      expect(await update(true, 0)).toMatchObject({ nativeSettings: true, version: 1 })
+      expect((await connect()).nativeSettings).toBe(true)
+      // Opting out drops it again.
+      expect(await update(false, 1)).not.toHaveProperty('nativeSettings')
+      expect((await connect()).nativeSettings).toBeUndefined()
+    } finally {
+      s.cleanup()
+    }
+  })
 })

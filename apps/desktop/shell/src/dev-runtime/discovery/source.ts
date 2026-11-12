@@ -12,7 +12,7 @@
 import { readdirSync, realpathSync, statSync } from 'node:fs'
 
 import { resolveAcpAdapter } from './acp-adapter'
-import type { HarnessFamilySpec } from './families'
+import { declaredCapabilities, type HarnessFamilySpec } from './families'
 import { readHarnessModels, type ModelListingRunner } from './models'
 import {
   compareVersions,
@@ -158,6 +158,7 @@ export function createLocalExecutableDiscoverySource(
           observedAt: request.now,
         })
       }
+      const acpAvailability = acpAvailabilityOf(spec, env, probe)
       const candidate: HarnessCandidate = {
         family: spec.family,
         displayName: spec.displayName,
@@ -165,12 +166,12 @@ export function createLocalExecutableDiscoverySource(
         executableIdentity: resolved.identity,
         executableLabel: resolved.label,
         protocol: spec.protocol,
-        acpAvailability: acpAvailabilityOf(spec, env, probe),
+        acpAvailability,
         version: probeResult.version,
         auth: auth.state,
         health: 'healthy',
         compatibility: belowMinimum ? 'incompatible' : 'compatible',
-        capabilities: spec.capabilities,
+        capabilities: declaredCapabilities(spec, acpAvailability),
         sessionOperations: spec.sessionOperations,
         entitlementHints: spec.entitlementHints,
         limitations: spec.limitations,

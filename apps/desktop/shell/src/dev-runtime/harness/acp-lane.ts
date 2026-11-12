@@ -86,6 +86,28 @@ export type AcpPromptDeliveryResult =
  * optional: a driver that does not implement it makes every handoff refuse
  * typed (`capability_unavailable`) instead of pretending the prompt shipped.
  */
+/** How long closing a connection waits for the harness process to exit. */
+const HARNESS_STOP_TIMEOUT_MS = 5_000
+
+/**
+ * Waits for a stopped harness process to exit, so a close that resolves means the harness really
+ * stopped. Rejects when it is still running after `timeoutMs`; the caller then records the stop as
+ * requested, never as confirmed.
+ */
+export async function awaitHarnessExit(
+  exited: Promise<unknown>,
+  timeoutMs = HARNESS_STOP_TIMEOUT_MS
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stopped = await Promise.race([
+    exited.then(() => true),
+    new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs)
+    }),
+  ]).finally(() => clearTimeout(timer))
+  if (!stopped) throw new Error('the harness did not stop')
+}
+
 export type AcpLaneDriver = Readonly<{
   driverId: string
   driverVersion: string
@@ -98,7 +120,13 @@ export type AcpLaneDriver = Readonly<{
     /** The model and reasoning level to start the harness with, when the launch named them. */
     modelId?: string
     effort?: string
+    /**
+     * The person opted this workspace in to their own native harness settings (Claude Code: their
+     * hooks, MCP servers and permission rules). Off unless set: the harness then loads none.
+     */
+    nativeSettings?: boolean
   }): Promise<AcpSpawnSuccess | AcpSpawnFailure>
+  /** Resolves once the harness process has exited; rejects when it did not stop in time. */
   close(input: { connectionId: string; processIdentity: string }): Promise<void>
   deliverPrompt?(input: {
     connectionId: string
@@ -162,6 +190,11 @@ type AcpLaneConnectInput = {
   /** The model and reasoning level this launch asked for, already checked against the family. */
   modelId?: string
   effort?: string
+  /**
+   * The person opted this workspace in to their own native harness settings (Claude Code: their
+   * hooks, MCP servers and permission rules). Off unless set: the harness then loads none.
+   */
+  nativeSettings?: boolean
 }
 
 export type AcpLane = Readonly<{
@@ -264,6 +297,7 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
       ...(connectInput.cwd ? { cwd: connectInput.cwd } : {}),
       ...(connectInput.modelId !== undefined ? { modelId: connectInput.modelId } : {}),
       ...(connectInput.effort !== undefined ? { effort: connectInput.effort } : {}),
+      ...(connectInput.nativeSettings === true ? { nativeSettings: true } : {}),
     })
     if (!spawned.ok) {
       const failed: StoredAcpConnection = {

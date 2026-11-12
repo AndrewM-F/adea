@@ -768,6 +768,116 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     })
   }
 
+  /**
+   * Whether this workspace opted in to the person's own settings for the installation's runs: only
+   * its workspace-wide preference counts, and only an explicit `true` (adea-ai/adea#262).
+   */
+  function nativeSettingsFor(installationId: string): { nativeSettings?: true } {
+    const workspace = preferences
+      .stored()
+      .find(
+        (record) =>
+          record.harnessInstallationId === installationId && record.projectId === undefined
+      )
+    return workspace?.nativeSettings === true ? { nativeSettings: true } : {}
+  }
+
+  /** Runs whose stop is being settled; a second stop of the same run is refused meanwhile. */
+  const stopping = new Set<string>()
+
+  /**
+   * Stops a run. The stop is recorded as requested (`run.cancel_requested`) at once, and the run is
+   * `cancelled` only when the harness confirms it: its installation declares `cancel_confirmed`
+   * and closing its live lane saw the harness process exit. Otherwise Adea lets go of the run
+   * without claiming it stopped, so it ends `disconnected`.
+   */
+  async function stopRun(
+    session: RuntimeSession,
+    run: HarnessRun,
+    body: Readonly<Record<string, unknown>>
+  ): Promise<HarnessRun> {
+    const resolution = resolveInstallation(run.installationId)
+    const confirmable =
+      resolution?.kind === 'connection' &&
+      resolution.installation.capabilities.includes('cancel_confirmed')
+    // Capture the exact original transport before queue cleanup can yield.
+    const live = lane.readyFor(session.id)
+    const nextSession = applySession(session, {
+      activeHarnessRunId: undefined,
+      lifecycle: 'disconnected',
+    })
+    appendEventFact({
+      session: nextSession,
+      harnessRunId: run.id,
+      kind: 'run.cancel_requested',
+      payload: { harnessRunId: run.id },
+      sourceEventId: `host:run-cancel-requested:${run.id}:${run.version}`,
+    })
+    // The canonical generation changes before awaiting queue cleanup. Any
+    // old queued delivery is already inert even if its journal is unreadable.
+    try {
+      await followUps.cancelGeneration(session.id, session.generation)
+    } catch {
+      appendEventFact({
+        session: nextSession,
+        harnessRunId: run.id,
+        kind: 'capability.degraded',
+        payload: { reason: 'follow-up queue cleanup requires recovery' },
+        sourceEventId: `host:queue-stop:${run.id}:${run.version}`,
+      })
+    }
+    // A live ACP lane bound to this session loses its transport authority
+    // with the run. Await close so Stop does not report an unsettled close as complete; a close
+    // that resolves saw the harness exit. The queue independently retains any still-running
+    // physical send claim.
+    const closed = live
+      ? await lane.close({ acpConnectionId: live.id, expectedGeneration: live.generation }).then(
+          () => true,
+          () => false
+        )
+      : false
+    const confirmed = confirmable && closed
+    // Something else may have settled the run while the stop was awaited; that state stands.
+    const current = runs.get(run.id)
+    if (current && RUN_TERMINAL_STATES.includes(current.state)) return current
+    const next = runs.observe({
+      runId: run.id,
+      to: confirmed ? 'cancelled' : 'disconnected',
+      source: 'host',
+      observedAt: iso(),
+      detail: [
+        confirmed
+          ? 'stop confirmed by the harness'
+          : 'stop requested; the harness did not confirm it',
+        ...(typeof body.confirmationId === 'string' ? [`confirmation ${body.confirmationId}`] : []),
+      ].join('; '),
+    })
+    const outcome = confirmed ? 'cancelled' : 'disconnected'
+    appendEventFact({
+      session: nextSession,
+      harnessRunId: next.id,
+      kind: confirmed ? 'run.cancelled' : 'run.disconnected',
+      payload: confirmed
+        ? { harnessRunId: next.id }
+        : { harnessRunId: next.id, reason: 'stop requested; not confirmed by the harness' },
+      sourceEventId: `host:run-${outcome}:${next.id}:${next.version}`,
+    })
+    appendEventFact({
+      session: nextSession,
+      harnessRunId: next.id,
+      kind: confirmed ? 'session.cancelled' : 'session.disconnected',
+      payload: { harnessRunId: next.id },
+      sourceEventId: `host:session-${outcome}:${next.id}:${next.version}`,
+    })
+    publish(`run.${outcome}`, {
+      harnessRunId: next.id,
+      runtimeSessionId: nextSession.id,
+      generation: nextSession.generation,
+      cancelRequested: true,
+    })
+    return next
+  }
+
   /** Moves a run to `to` as `source` reported it, writing the canonical status events once. */
   function applyRunTransition(
     session: RuntimeSession,
@@ -1301,6 +1411,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           installation,
           ...(cwd ? { cwd } : {}),
           ...options,
+          ...nativeSettingsFor(installation.id),
         })
       } catch (error) {
         // The lane records why it refused. Nothing else would run this harness, so the launch is
@@ -1737,6 +1848,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         runtimeSessionId: session.id,
         installation,
         ...(cwd ? { cwd } : {}),
+        ...nativeSettingsFor(installation.id),
         ...(typeof body.protocolVersion === 'string'
           ? { protocolVersion: body.protocolVersion }
           : {}),
@@ -1861,6 +1973,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           : stored?.modelId !== undefined
             ? { modelId: stored.modelId }
             : {}),
+        // Only an explicit opt-in is stored; turning it off drops the field.
+        ...((patch.nativeSettings ?? stored?.nativeSettings) === true
+          ? { nativeSettings: true }
+          : {}),
         version: (stored?.version ?? 0) + 1,
       }
       preferences.upsert(record)
@@ -2082,7 +2198,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       if (prior.runtimeSessionId !== session.id) {
         throw devError('identity_mismatch', 'harness run belongs to another runtime session')
       }
-      requireLaunchInstallation(prior.installationId)
+      const installation = requireLaunchInstallation(prior.installationId)
+      // Only a harness that declares `resume` is resumed; nothing about the old run changes first.
+      if (!installation.capabilities.includes('resume')) {
+        throw devError('capability_unavailable', 'this harness cannot resume a run')
+      }
       // Explicit resume is a recovery path for incompatible retained usage.
       // Decide before changing the old run; its quarantined log stays intact.
       let priorGenerationRequiresRecovery = false
@@ -2167,63 +2287,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       if (RUN_TERMINAL_STATES.includes(run.state)) {
         throw devError('already_completed', `harness run is already ${run.state}`)
       }
-      const observedAt = iso()
-      const next = runs.observe({
-        runId: run.id,
-        to: 'cancelled',
-        source: 'host',
-        observedAt,
-        ...(typeof body.confirmationId === 'string'
-          ? { detail: `confirmation ${body.confirmationId as string}` }
-          : {}),
-      })
-      // Capture the exact original transport before queue cleanup can yield.
-      const live = lane.readyFor(session.id)
-      const nextSession = applySession(session, {
-        activeHarnessRunId: undefined,
-        lifecycle: 'disconnected',
-      })
-      // The canonical generation changes before awaiting queue cleanup. Any
-      // old queued delivery is already inert even if its journal is unreadable.
+      if (stopping.has(run.id)) {
+        throw devError('invalid_state', 'a stop of this harness run is already in progress')
+      }
+      stopping.add(run.id)
       try {
-        await followUps.cancelGeneration(session.id, session.generation)
-      } catch {
-        appendEventFact({
-          session: nextSession,
-          harnessRunId: next.id,
-          kind: 'capability.degraded',
-          payload: { reason: 'follow-up queue cleanup requires recovery' },
-          sourceEventId: `host:queue-stop:${next.id}:${next.version}`,
-        })
+        return await stopRun(session, run, body)
+      } finally {
+        stopping.delete(run.id)
       }
-      // A live ACP lane bound to this session loses its transport authority
-      // with the run. Await close so Stop does not report an unsettled close as complete.
-      // The queue independently retains any still-running physical send claim.
-      if (live) {
-        await lane
-          .close({ acpConnectionId: live.id, expectedGeneration: live.generation })
-          .catch(() => undefined)
-      }
-      appendEventFact({
-        session: nextSession,
-        harnessRunId: next.id,
-        kind: 'run.cancelled',
-        payload: { harnessRunId: next.id },
-        sourceEventId: `host:run-cancelled:${next.id}:${next.version}`,
-      })
-      appendEventFact({
-        session: nextSession,
-        harnessRunId: next.id,
-        kind: 'session.cancelled',
-        payload: { harnessRunId: next.id },
-        sourceEventId: `host:session-cancelled:${next.id}:${next.version}`,
-      })
-      publish('run.cancelled', {
-        harnessRunId: next.id,
-        runtimeSessionId: nextSession.id,
-        generation: nextSession.generation,
-      })
-      return next
     },
 
     // ── dev.session.events: grant minting (the stream attach path) ────────

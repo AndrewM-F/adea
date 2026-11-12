@@ -451,12 +451,20 @@ export async function handlePiDeviceRelayLeadIntent(
       // Prepare and dispatch repeat the admission instant, so a retried command is the same one.
       return { intent, admittedAt: product.intentCreatedAt }
     }
-  )
+  ).catch((error: unknown) => {
+    // An intent that is no longer current evidence (its lead was re-pinned, its audience or topic
+    // changed) is not handed out: the same refusal as one that does not exist, never a 500.
+    if (error instanceof Error && LEAD_TURN_REFUSALS.has(error.message)) return undefined
+    throw error
+  })
   if (!handover) return workspaceUnavailableResponse(request, 404)
   return workspaceJsonResponse(handover, access.resolution, request, {
     headers: { 'cache-control': 'private, no-store' },
   })
 }
+
+/** The repository's refusals of an intent that is not current evidence. */
+const LEAD_TURN_REFUSALS = new Set(['Lead turn version conflict', 'Lead turn unavailable'])
 
 /** The lead-turn steps a session drives over the relay and then records here. */
 const RELAY_LEAD_TURN_STEPS = [

@@ -1,11 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  claudeStreamArgv,
   claudeUpdates,
   createClaudeStreamDriver,
   createFamilyDriver,
 } from '../shell/src/dev-runtime/harness/claude-stream-driver'
-import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
+import { awaitHarnessExit, type AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
+import {
+  declaredCapabilities,
+  harnessFamilySpec,
+} from '../shell/src/dev-runtime/discovery/families'
 
 const installation = {
   id: 'inst',
@@ -312,5 +317,98 @@ describe('family router', () => {
       'acp:prompt',
       'claude:close',
     ])
+  })
+})
+
+describe('harness adapter capabilities (adea-ai/adea#261)', () => {
+  test('closing confirms the stop only once the harness process has exited', async () => {
+    const driver = createClaudeStreamDriver({
+      // Ignores the first stop signal briefly, as a harness finishing its turn would.
+      argvFor: () => [
+        'bash',
+        '-c',
+        "trap 'sleep 0.2; exit 0' TERM; while true; do sleep 0.05; done",
+      ],
+    })
+    const spawned = await driver.spawn({
+      connectionId: 'stop',
+      runtimeSessionId: 's',
+      installation,
+      cwd: process.cwd(),
+    })
+    expect(spawned.ok).toBe(true)
+    const pid = Number(
+      (spawned as { handshake: { processIdentity: string } }).handshake.processIdentity.slice(4)
+    )
+    await driver.close({ connectionId: 'stop', processIdentity: 'x' })
+    // The process is gone by the time close resolves.
+    expect(() => process.kill(pid, 0)).toThrow()
+    // A harness that never exits is not confirmed stopped.
+    await expect(awaitHarnessExit(new Promise(() => {}), 20)).rejects.toThrow(
+      'the harness did not stop'
+    )
+  })
+
+  test('each family declares only what its lane really provides', () => {
+    const declared = (family: string, lane: 'available' | 'adapter_required' | 'unavailable') =>
+      declaredCapabilities(harnessFamilySpec(family)!, lane)
+    // Claude's stream driver confirms a stop; it maps no usage figures.
+    expect(declared('claude-code', 'available')).toContain('cancel_confirmed')
+    expect(declared('claude-code', 'available')).not.toContain('usage')
+    // Codex runs in a terminal only: neither.
+    expect(declared('codex', 'unavailable')).not.toContain('usage')
+    expect(declared('codex', 'unavailable')).not.toContain('cancel_confirmed')
+    // OpenCode's ACP usage is unverified, so it claims none.
+    expect(declared('opencode', 'available')).not.toContain('usage')
+    // Pi has both only through pi-acp; in a terminal it has neither.
+    expect(declared('pi', 'available')).toEqual(
+      expect.arrayContaining(['usage', 'cancel_confirmed'])
+    )
+    expect(declared('pi', 'adapter_required')).not.toContain('usage')
+    expect(declared('pi', 'adapter_required')).not.toContain('cancel_confirmed')
+  })
+})
+
+describe("Claude's own settings (adea-ai/adea#262)", () => {
+  test('a spawn loads no settings file and no MCP server of the person unless the workspace opted in', () => {
+    const isolated = claudeStreamArgv('claude', { modelId: 'opus' })
+    // `--setting-sources` with an empty list: no user, project or local settings file, so their
+    // hooks and permission allow rules do not apply; `--strict-mcp-config` with no `--mcp-config`:
+    // no MCP server at all.
+    const sources = isolated.indexOf('--setting-sources')
+    expect(sources).toBeGreaterThan(0)
+    expect(isolated[sources + 1]).toBe('')
+    expect(isolated).toContain('--strict-mcp-config')
+    expect(isolated).not.toContain('--mcp-config')
+    expect(isolated).not.toContain('--settings')
+    // The launch's own flags still follow.
+    expect(isolated.slice(-2)).toEqual(['--model', 'opus'])
+    const optedIn = claudeStreamArgv('claude', { modelId: 'opus', nativeSettings: true })
+    expect(optedIn).not.toContain('--setting-sources')
+    expect(optedIn).not.toContain('--strict-mcp-config')
+  })
+
+  test('the spawned process gets the isolation flags; an opted-in workspace spawns without them', async () => {
+    for (const nativeSettings of [undefined, true]) {
+      const seen: string[][] = []
+      const driver = createClaudeStreamDriver({
+        argvFor: (executable, launch) => {
+          const argv = claudeStreamArgv(executable, launch)
+          seen.push(argv)
+          return ['bash', '-c', 'read -r line']
+        },
+      })
+      const spawned = await driver.spawn({
+        connectionId: `settings-${nativeSettings}`,
+        runtimeSessionId: 's',
+        installation,
+        cwd: process.cwd(),
+        ...(nativeSettings ? { nativeSettings } : {}),
+      })
+      expect(spawned.ok).toBe(true)
+      expect(seen[0]!.includes('--strict-mcp-config')).toBe(nativeSettings !== true)
+      expect(seen[0]!.includes('--setting-sources')).toBe(nativeSettings !== true)
+      await driver.close({ connectionId: `settings-${nativeSettings}`, processIdentity: 'x' })
+    }
   })
 })

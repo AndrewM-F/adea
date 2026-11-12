@@ -336,6 +336,18 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
       )
     })
 
+  /** Opts this workspace in to, or out of, the person's own Claude settings for the harness. */
+  const setNativeSettings = (row: HarnessInventoryRow, nativeSettings: boolean) =>
+    perform(async (fence) => {
+      await fenced(workspaceChoice(row.installationId)?.version ?? 0, (expectedVersion) =>
+        executeDevUtilityCommand(fence, 'dev.harness.preferenceUpdate', {
+          installationId: row.installationId,
+          expectedVersion,
+          patch: { nativeSettings },
+        })
+      )
+    })
+
   return {
     contextKey,
     runs: () =>
@@ -359,5 +371,6 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
     makeDeviceDefault,
     useInWorkspace,
     useDeviceDefault,
+    setNativeSettings,
   }
 }

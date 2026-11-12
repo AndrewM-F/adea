@@ -103,6 +103,28 @@ export function deriveHarnessStatus(
   }
 }
 
+/** Run states a resume can start a new generation from. */
+const RESUMABLE_STATES: readonly HarnessRunState[] = ['disconnected', 'completed', 'failed']
+
+export const RESUME_UNSUPPORTED_COPY = 'This harness cannot resume a run'
+
+/**
+ * Whether the pane offers Resume for `run`: nothing for a run that cannot be resumed from its
+ * state, and a plain reason instead of the control when the run's harness does not declare
+ * `resume`. An installation the inventory does not list is left to the runtime, which refuses
+ * the resume itself.
+ */
+export function harnessResume(
+  run: HarnessRun | undefined,
+  inventoryRows: readonly Pick<HarnessInventoryRow, 'installationId' | 'capabilities'>[] = []
+): Readonly<{ kind: 'available' }> | Readonly<{ kind: 'unavailable'; reason: string }> | undefined {
+  if (!run || !RESUMABLE_STATES.includes(run.state)) return undefined
+  const row = inventoryRows.find((candidate) => candidate.installationId === run.installationId)
+  if (row && !row.capabilities.includes('resume'))
+    return { kind: 'unavailable', reason: RESUME_UNSUPPORTED_COPY }
+  return { kind: 'available' }
+}
+
 export type InstallationDisplayState =
   | 'ready'
   | 'disabled'
@@ -157,6 +179,8 @@ const CAPABILITY_LABELS: Readonly<Record<string, string>> = {
   models: 'Models',
   slash_commands: 'Slash commands',
   resume: 'Resume',
+  usage: 'Usage',
+  cancel_confirmed: 'Confirmed stop',
   acp: 'ACP',
   pty: 'Terminal',
 }
@@ -192,6 +216,10 @@ export type HarnessInventoryRow = Readonly<{
   canMakeDeviceDefault: boolean
   /** True when it can be made this workspace's default right now. */
   canUseInWorkspace: boolean
+  /** Claude Code only: the person can opt this workspace in to their own Claude settings. */
+  offersNativeSettings: boolean
+  /** This workspace loads the person's own settings for this harness (off unless opted in). */
+  nativeSettings: boolean
   stale: boolean
 }>
 
@@ -262,6 +290,8 @@ export function buildHarnessInventoryRows(input: {
       eligible: base.eligible,
       canMakeDeviceDefault: usable && !isDeviceDefault,
       canUseInWorkspace: usable && !isWorkspaceDefault,
+      offersNativeSettings: base.family === 'claude-code',
+      nativeSettings: choice?.nativeSettings === true,
       stale: base.stale,
     }
   }

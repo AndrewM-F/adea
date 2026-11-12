@@ -10,6 +10,7 @@ import { For, Show, type JSX } from 'solid-js'
 import {
   capabilityLabel,
   deriveHarnessStatus,
+  harnessResume,
   INSTALLATION_STATE_LABELS,
   installationDisplayState,
   isGlobalDefault,
@@ -53,6 +54,8 @@ export function HarnessStatusPane(props: {
   onMakeDeviceDefault?: (row: HarnessInventoryRow) => void
   /** The quieter per-workspace override. */
   onUseInWorkspace?: (row: HarnessInventoryRow) => void
+  /** Opts this workspace in to, or out of, the person's own Claude settings. */
+  onSetNativeSettings?: (row: HarnessInventoryRow, nativeSettings: boolean) => void
   /** Drops this workspace's override so it follows the device default again. */
   onUseDeviceDefault?: () => void
   onRescan?: () => void
@@ -60,6 +63,7 @@ export function HarnessStatusPane(props: {
   onResume?: (run: HarnessRun) => void
 }) {
   const status = () => deriveHarnessStatus(props.runs)
+  const resume = () => harnessResume(status().run, props.inventoryRows)
   const globalDefault = () => props.preferences.find((preference) => isGlobalDefault(preference))
   const defaultLabel = (): string => {
     const preference = globalDefault()
@@ -183,14 +187,7 @@ export function HarnessStatusPane(props: {
           </Show>
         </p>
       </Show>
-      <Show
-        when={
-          status().run &&
-          (status().run!.state === 'disconnected' ||
-            status().run!.state === 'completed' ||
-            status().run!.state === 'failed')
-        }
-      >
+      <Show when={resume()?.kind === 'available'}>
         <p>
           <Button
             type="button"
@@ -201,6 +198,9 @@ export function HarnessStatusPane(props: {
             Resume as new generation
           </Button>
         </p>
+      </Show>
+      <Show when={resume()?.kind === 'unavailable' && resume()}>
+        {(unavailable) => <p>{(unavailable() as { reason: string }).reason}</p>}
       </Show>
       <Show
         when={(props.inventoryRows?.length ?? 0) > 0}
@@ -259,6 +259,20 @@ export function HarnessStatusPane(props: {
                         onClick={() => props.onUseInWorkspace?.(row)}
                       >
                         Use for this workspace
+                      </Button>
+                    </Show>
+                    <Show when={props.onSetNativeSettings && row.offersNativeSettings}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={props.busy}
+                        aria-pressed={row.nativeSettings}
+                        aria-label={`Use my own Claude settings with ${row.name} in this workspace`}
+                        title="Your Claude hooks, MCP servers and permission rules. Off by default."
+                        onClick={() => props.onSetNativeSettings?.(row, !row.nativeSettings)}
+                      >
+                        {row.nativeSettings ? 'Using my Claude settings' : 'Use my Claude settings'}
                       </Button>
                     </Show>
                   </span>
