@@ -11,15 +11,12 @@ type AuthClientModule = typeof AuthClient
 /** The page the emailed reset link lands on; Better Auth appends `?token=` or `?error=`. */
 const PASSWORD_RESET_PATH = '/auth/reset-password'
 
-const LOAD_FAILURE_MESSAGE = 'Adea could not load this page. Check your connection and try again.'
-const REQUEST_SENT_MESSAGE =
-  'If an account uses that address, a link to reset its password is on its way. Check your inbox and spam folder. The link works once and expires after an hour.'
-const REQUEST_FAILED_MESSAGE = 'Adea could not send the link right now. Try again in a moment.'
+const LOAD_FAILURE_MESSAGE = 'Couldn’t load. Check your connection.'
+const REQUEST_SENT_MESSAGE = 'If that email has an account, a reset link is on its way.'
+const REQUEST_FAILED_MESSAGE = 'Couldn’t send the link. Try again.'
 const RATE_LIMIT_MESSAGE = 'Too many attempts. Wait a moment, then try again.'
-const INVALID_LINK_MESSAGE =
-  'This reset link has expired or was already used. Ask for a new one below.'
-const DONE_MESSAGE =
-  'Your password is changed, and every device that was signed in has been signed out. Sign in with the new password.'
+const INVALID_LINK_MESSAGE = 'Link expired or used. Request a new one.'
+const DONE_MESSAGE = 'Password changed. Sign in again.'
 
 function loadDefaultAuthClient(): Promise<AuthClientModule> {
   return import('@adea-ai/auth/client')
@@ -128,7 +125,7 @@ export function PasswordResetForm(props: {
           setError(INVALID_LINK_MESSAGE)
           setPhase('request')
         } else if (code === 'password_too_short' || code === 'weak_password') {
-          setError('Choose a longer password. Adea requires at least eight characters.')
+          setError('Use at least 8 characters.')
         } else if (isRateLimit(code)) setError(RATE_LIMIT_MESSAGE)
         else setError('Adea could not change the password. Try again, or ask for a new link.')
       }

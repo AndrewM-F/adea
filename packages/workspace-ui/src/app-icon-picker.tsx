@@ -42,9 +42,7 @@ export function AppIconSetting(props: {
     <SettingsRow
       label="App icon"
       description={
-        outcome() === 'saved'
-          ? 'Saved. This version cannot change the Dock icon while Adea runs.'
-          : 'The Dock and desktop icon. Inside the app it follows light and dark.'
+        outcome() === 'saved' ? 'Saved. Applies after restart.' : 'Dock and desktop icon.'
       }
     >
       <div class="flex flex-col gap-2">

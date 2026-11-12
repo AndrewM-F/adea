@@ -15,7 +15,7 @@ export type DesktopAccountCheck = 'exists' | 'offline' | 'signed_out' | 'stale'
  * sign-in that ended another way, so the notice never claims the account was deleted.
  */
 export const DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE =
-  'This app is no longer signed in to that account: it was deleted, or its sign-in ended. Everything on this computer is still here, and the app keeps working without an account.'
+  'Signed out: the account was removed or its sign-in ended. Local data is safe.'
 
 /**
  * Settings › Account › Delete account on the desktop (adea-ai/adea#1561). The desktop never deletes

@@ -7,7 +7,7 @@ import { createSignal, For, Show } from 'solid-js'
 
 function reopenFailureMessage(failure: unknown): string {
   if (failure instanceof ApiClientError && failure.code === 'workspace_unavailable')
-    return 'This workspace is no longer archived or is unavailable. The list has been refreshed.'
+    return 'Already reopened. List refreshed.'
   return 'Workspace could not be reopened. Try again.'
 }
 
@@ -38,10 +38,7 @@ export function WorkspaceArchivedSettings(props: { client: AgentHqApiClient }) {
   }
 
   return (
-    <SettingsRow
-      label="Archived workspaces"
-      help="Workspaces you own that are hidden from your list. Reopening restores them with their history and links."
-    >
+    <SettingsRow label="Archived workspaces" help="Hidden workspaces you own.">
       <div class="flex flex-col gap-2">
         <Show
           when={!archived.isPending}

@@ -32,9 +32,7 @@ function DeleteAccountPage() {
           <li>keeps messages it wrote in shared workspaces, without its name.</li>
         </ul>
         <p class="auth-introduction mt-2">
-          Adea refuses, and changes nothing, while the account owns another workspace or other
-          people are members of its personal workspace. Nothing on your computers is deleted: the
-          desktop app keeps working there without an account.
+          Files on your computers stay. The desktop app keeps working without an account.
         </p>
         <DeleteAccountForm />
       </section>

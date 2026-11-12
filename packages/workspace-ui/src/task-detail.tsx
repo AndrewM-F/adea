@@ -462,7 +462,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
         })
         created = true
       } catch {
-        setStatus('The task could not be created. Check the fields and try again.')
+        setStatus('Couldn’t create the task. Check the fields.')
       } finally {
         setSaving(false)
       }
@@ -500,7 +500,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
       version += 1
       return true
     } catch {
-      setStatus('This task changed elsewhere or the request could not be completed. Try again.')
+      setStatus('Something changed. Try again.')
       return false
     }
   }
@@ -558,10 +558,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
         <SheetHeader>
           <SheetTitle>{props.mode === 'create' ? 'New task' : 'Edit task'}</SheetTitle>
           <SheetDescription>
-            <Show
-              when={lane()}
-              fallback="New tasks start in Planned. Start one to queue it for an agent."
-            >
+            <Show when={lane()} fallback="New tasks start in Planned.">
               {(current) => (
                 <span class="conventional-task-panel__state">
                   <Badge variant="subtle">{current().label}</Badge>
@@ -714,9 +711,7 @@ export function TaskPanel(props: CreateProps | EditProps) {
             {(edit) => (
               <section class="conventional-task-panel__actions" aria-label="Task actions">
                 <Show when={edit().task.lifecycleState === 'in_review'}>
-                  <p class="conventional-task-panel__note">
-                    Waiting on review. A new comment in the linked conversation reopens the task.
-                  </p>
+                  <p class="conventional-task-panel__note">Waiting on review.</p>
                 </Show>
                 <div class="conventional-task-panel__action-row">
                   <Show when={edit().task.lifecycleState === 'created'}>

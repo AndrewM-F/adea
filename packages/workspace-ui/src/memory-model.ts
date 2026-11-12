@@ -34,16 +34,14 @@ export function memoryErrorCode(error: unknown): MemoryErrorCode {
 }
 
 const errorCopy: Readonly<Record<MemoryErrorCode, string>> = {
-  memory_workspace_unauthorized:
-    'Memory is available for the workspace Adea Desktop is signed in to. Switch to it on this device to manage its memory.',
+  memory_workspace_unauthorized: 'Switch to the desktop’s workspace to manage memory.',
   memory_invalid_input: `Memory notes need between 1 and ${String(MEMORY_ENTRY_MAX_CHARS)} characters.`,
-  memory_not_found: 'That memory note no longer exists. The list has been refreshed.',
-  memory_stale_revision: 'That memory note changed elsewhere. The list has been refreshed.',
-  memory_limit_exceeded: 'This workspace holds the maximum number of memory notes.',
-  memory_invalid_state: 'That proposal was already handled. The list has been refreshed.',
+  memory_not_found: 'That note is gone. List refreshed.',
+  memory_stale_revision: 'That note changed. List refreshed.',
+  memory_limit_exceeded: 'Memory is full.',
+  memory_invalid_state: 'Already handled. List refreshed.',
   memory_unavailable: 'Memory could not be read on this device.',
-  workspace_cleanup_pending:
-    'This workspace is being removed from this device, so memory is paused. Nothing was changed.',
+  workspace_cleanup_pending: 'Memory paused while this workspace is removed.',
 }
 
 export function memoryErrorMessage(code: MemoryErrorCode): string {
@@ -59,8 +57,7 @@ export function memoryErrorNeedsRefresh(code: MemoryErrorCode): boolean {
   )
 }
 
-export const MEMORY_UNAVAILABLE_COPY =
-  'Memory is stored on your desktop. Open Adea Desktop to manage it.'
+export const MEMORY_UNAVAILABLE_COPY = 'Manage memory in Adea Desktop.'
 
 /** A draft's validation message, or undefined when it can be saved. */
 export function memoryDraftError(text: string): string | undefined {
@@ -114,7 +111,7 @@ export function memoryOriginDetail(entry: WorkspaceMemoryEntry): string | undefi
   const { origin } = entry
   if (origin.kind === 'user') return undefined
   if (origin.provenance === 'unknown') {
-    return 'Origin not recorded (added before agent runs were tracked)'
+    return 'Origin unknown'
   }
   const harness = origin.harnessId
     ? origin.harnessId.charAt(0).toUpperCase() + origin.harnessId.slice(1)

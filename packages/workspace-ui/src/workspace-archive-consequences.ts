@@ -15,15 +15,15 @@ export type ArchiveMemberCount =
 export function archiveAudienceLine(members: ArchiveMemberCount): string {
   if (members.state !== 'known') return 'Every member loses access until you reopen it.'
   const others = Math.max(0, members.total - 1)
-  if (others === 0) return 'Only you have access to it, so no one else is affected.'
+  if (others === 0) return 'Only you are affected.'
   return `${others === 1 ? '1 other member loses' : `${others} other members lose`} access until you reopen it.`
 }
 
 export function archiveConsequences(members: ArchiveMemberCount): readonly string[] {
   return [
     archiveAudienceLine(members),
-    'No one can start new work in it while it is archived. Work that is already running is not cancelled.',
-    'Nothing is erased. Its history, links, jobs and artifacts are kept, and reopening restores them.',
-    'Permanent deletion stays unavailable until cleanup is verified.',
+    'Blocks new work. Running work continues.',
+    'Nothing is erased. Reopen any time.',
+    'Permanent delete isn’t available yet.',
   ]
 }

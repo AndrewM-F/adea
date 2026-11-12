@@ -357,12 +357,7 @@ export function JanitorTab(props: {
 
   return (
     <div class="dev-resources__tab">
-      <p class="dev-resources__note">
-        Everything here is junk regardless of what created it, including worktrees and caches Adea
-        never made. Nothing is removed until you select it and confirm; cleanup moves items to the
-        Trash so they stay recoverable. A dependency or build folder is offered only when Git
-        ignores it and nothing in its project has changed for 30 days.
-      </p>
+      <p class="dev-resources__note">Select items to move to the Trash.</p>
 
       <Show
         when={sections().length > 0}
@@ -391,9 +386,7 @@ export function JanitorTab(props: {
       <Show when={props.searching}>
         {(searching) => (
           <p class="dev-resources__note" data-janitor-searching={searching()} role="status">
-            {searching() === 'stopping'
-              ? 'Stopping the search…'
-              : 'Still looking for worktrees and stale dependency folders. The list above is usable now.'}{' '}
+            {searching() === 'stopping' ? 'Stopping the search…' : 'Still scanning…'}{' '}
             <Show when={searching() === 'repositories'}>
               <Button
                 type="button"
@@ -436,9 +429,7 @@ export function JanitorTab(props: {
           Folders to search
         </Text>
         <span class="dev-resources__row-detail">
-          Your home folder and Adea’s projects are always searched. Add a folder to look for
-          repositories, worktrees, and stale dependencies there too (for example one under
-          Documents).
+          Home and Adea projects are always searched. Add folders to search more.
         </span>
         <Show when={props.searchFolders.length > 0}>
           <ul class="dev-resources__chips">
@@ -516,7 +507,7 @@ export function JanitorTab(props: {
           </span>
           <span class="dev-resources__row-detail">
             {summary().permanent
-              ? 'Includes permanent steps: emptying Trash entries or pruning Git registry entries.'
+              ? 'Includes steps that can’t be undone.'
               : 'Moves to the Trash — recoverable until the Trash is emptied.'}
             {full() ? ` Up to ${JANITOR_MAX_SELECTION} items per cleanup.` : ''}
           </span>
@@ -527,7 +518,7 @@ export function JanitorTab(props: {
           size="sm"
           busy={busy()}
           busyLabel="Planning"
-          tooltip="Plans the cleanup, then asks you to confirm exactly what will be removed"
+          tooltip="Review before anything is removed"
           disabled={summary().count === 0 || busy()}
           onClick={() => void requestPlan()}
         >
@@ -551,8 +542,7 @@ export function JanitorTab(props: {
               Clean up {planned().length} {planned().length === 1 ? 'item' : 'items'}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Everything named below is removed exactly as stated. Trash moves are recoverable;
-              emptying Trash entries and Git prunes are not.
+              Trash moves can be undone. Empties and Git prunes can't.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <ul class="dev-resources__list">

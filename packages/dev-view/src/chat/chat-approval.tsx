@@ -17,8 +17,7 @@ export type ChatApprovalProps = Readonly<{
 }>
 
 const APPROVAL_PROMPT = 'Approval is required before the runtime can continue.'
-const RESPONSE_UNAVAILABLE =
-  'The runtime is not accepting an answer from this window yet. Respond through the runtime.'
+const RESPONSE_UNAVAILABLE = 'Answer in the terminal.'
 
 /** The decision time as the host reported it, in UTC so it reads the same everywhere. */
 function decidedAt(value: string | undefined): string | undefined {

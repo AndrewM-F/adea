@@ -262,10 +262,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               <h1 id="usage-title" class="dev-usage__title">
                 Usage
               </h1>
-              <p class="dev-usage__subtitle">
-                Tokens and estimated cost from every agent on this Mac. Estimates from local
-                transcripts, not your bill.
-              </p>
+              <p class="dev-usage__subtitle">Estimated tokens and cost for agents on this Mac.</p>
             </div>
             <div class="dev-usage__controls">
               <ToggleGroup
@@ -328,8 +325,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
             <Match when={!shownReport() || !shownDaily()}>
               <Callout variant="info" size="sm" role="status">
                 <CalloutTitle>Reading transcripts from your agents</CalloutTitle>
-                The first scan can take up to a minute on a busy machine. Later refreshes are
-                quicker.
+                First scan can take a minute.
               </Callout>
             </Match>
             <Match when={shownDaily()?.agents.length === 0}>
@@ -337,7 +333,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
                 <EmptyState
                   icon={<ChartColumn aria-hidden="true" />}
                   title="No agent transcripts on this Mac yet"
-                  detail="Usage shows numbers once Claude Code, Codex, Pi or another supported agent has run here. Start a session, then refresh."
+                  detail="Run an agent session, then refresh."
                   action={() => setRefreshToken((token) => token + 1)}
                   actionLabel="Refresh"
                 />
@@ -394,8 +390,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
                 />
               </div>
               <p class="dev-usage__muted dev-usage__small">
-                Open-source usage reports by ryoppippi and contributors, MIT licence. Adea installs
-                it in its own folder, runs it on this Mac, and your transcripts never leave it.
+                Open-source (MIT) by ryoppippi. Runs locally.
               </p>
             </div>
             <Button variant="outline" size="xs" onClick={() => open(CCUSAGE_URL)}>
@@ -433,7 +428,7 @@ function relative(at: string, now: Date): string {
 function installErrorText(error: unknown): string {
   const message = error instanceof Error ? error.message : ''
   if (message.includes('ccusage_digest_mismatch'))
-    return "A downloaded ccusage package didn't match the checksum Adea pins, so nothing was installed."
+    return 'ccusage failed its checksum. Nothing installed.'
   return 'ccusage could not be downloaded. Check your connection and try again.'
 }
 
@@ -478,10 +473,7 @@ function ConsentCard(props: {
           <p class="dev-usage__muted dev-usage__small">Adds Usage to the sidebar.</p>
         </div>
       </div>
-      <p>
-        Usage reads the transcripts your coding agents keep on this Mac to estimate tokens and cost.
-        It reads these folders and never changes them:
-      </p>
+      <p>Reads these transcript folders (read-only):</p>
       <ul class="dev-usage__folders">
         <For each={props.state.sources}>{(source) => <li>{source}</li>}</For>
       </ul>
@@ -529,9 +521,9 @@ function ReportError(props: { error: unknown; onRetry(): void }) {
   const code = () => (props.error instanceof UsageClientError ? props.error.code : 'unavailable')
   const message = () =>
     String((props.error as Error)?.message).includes('digest')
-      ? "ccusage didn't match the copy Adea verified, so Adea didn't run it. Turn Usage off and on again to reinstall it."
+      ? 'ccusage failed verification. Toggle Usage to reinstall.'
       : code() === 'timeout'
-        ? 'Reading transcripts took too long. Try a shorter date range.'
+        ? 'Timed out. Try a shorter range.'
         : ((props.error as Error)?.message ?? 'Usage could not run.')
   return (
     <div class="dev-usage--center">
@@ -607,8 +599,7 @@ function UsageBody(props: {
           <CalloutTitle>
             {props.daily.unpricedModels.length} models have no bundled price
           </CalloutTitle>
-          They count in tokens but not in cost. Turn on online prices in Usage settings to look them
-          up.
+          No price. Turn on online prices in settings.
         </Callout>
       </Show>
 
@@ -997,7 +988,7 @@ function SettingsDialog(props: {
             checked={props.preferences.onlinePrices}
             onChange={(checked: boolean) => props.setPreferences({ onlinePrices: checked })}
             label="Look up model prices online"
-            description="Fetches the public price list. Your usage is never sent."
+            description="Fetches public prices. Usage stays local."
           />
           <div class="dev-usage__setting-row">
             <span>Time zone</span>

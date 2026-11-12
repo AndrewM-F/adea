@@ -113,9 +113,7 @@ export function MessageComposer(props: {
       }
     } catch {
       if (!disposed && props.channelId === channelId)
-        setSubmissionError(
-          'Message not sent. Your draft is still here; retry when the connection recovers.'
-        )
+        setSubmissionError('Not sent. Your draft is kept.')
     } finally {
       if (!disposed) setSending(false)
     }
@@ -146,7 +144,7 @@ export function MessageComposer(props: {
         setTranscriptionState(permission === 'unavailable' ? 'unavailable' : 'error')
         setTranscriptionError(
           permission === 'denied'
-            ? 'Microphone access is off. Enable it in system privacy settings, then retry.'
+            ? 'Microphone is off. Allow it in system settings.'
             : 'Dictation is unavailable on this device.'
         )
         return
@@ -176,7 +174,7 @@ export function MessageComposer(props: {
       setTranscriptionState('error')
       setTranscriptionError(
         caught instanceof DOMException && caught.name === 'NotAllowedError'
-          ? 'Microphone access is off. Enable it in system privacy settings, then retry.'
+          ? 'Microphone is off. Allow it in system settings.'
           : 'Dictation stopped unexpectedly. Your existing draft is unchanged.'
       )
     }

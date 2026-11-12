@@ -151,7 +151,7 @@ function SkillsContent(props: { client: AgentHqApiClient; workspaceId: string })
     <>
       <SettingsSection
         title="Skills"
-        description="Instructions agents can use in this workspace's cloud runs. System skills are shared and read-only."
+        description="Instructions for cloud agents."
         action={
           <>
             <ActionButton
@@ -201,7 +201,7 @@ function SkillsContent(props: { client: AgentHqApiClient; workspaceId: string })
         >
           <SettingsSection
             title="Publish a skill"
-            description="Each publish creates a new immutable skill. Never paste secrets: the Control Plane rejects skills that contain credentials."
+            description="Each publish is a new version. No secrets."
           >
             <SettingsField label="Name" htmlFor="skills-publish-name">
               <Input
@@ -214,7 +214,7 @@ function SkillsContent(props: { client: AgentHqApiClient; workspaceId: string })
             </SettingsField>
             <SettingsField
               label="Manifest (JSON)"
-              description="Needs a semanticVersion; the Control Plane validates the rest."
+              description="Needs a semanticVersion."
               htmlFor="skills-publish-manifest"
             >
               <Textarea
@@ -253,10 +253,7 @@ function SkillsContent(props: { client: AgentHqApiClient; workspaceId: string })
           </SettingsSection>
         </form>
       </Show>
-      <SettingsSection
-        title="Agent profiles"
-        description="Profiles cloud agents run with. Publish profiles from the Control Plane; manage this workspace's here."
-      >
+      <SettingsSection title="Agent profiles" description="Profiles cloud agents run with.">
         <CatalogList
           busy={lifecycle.isPending}
           canManage={Boolean(settledData(profiles)?.canManage)}
@@ -377,8 +374,8 @@ function RetireAction(props: {
           </AlertDialogTitle>
           <AlertDialogDescription>
             {deprecate()
-              ? 'Every published version is marked deprecated. Agents that already use it keep working, but it should not be chosen for new work.'
-              : 'Every version is revoked and can no longer be resolved by any agent in this workspace. This cannot be undone.'}
+              ? 'Marks every version deprecated. Current users keep working.'
+              : 'Revokes every version. Can’t be undone.'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div class="flex flex-col gap-2">

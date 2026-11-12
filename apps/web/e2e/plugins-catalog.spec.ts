@@ -40,7 +40,7 @@ test('packed Plugins catalog keeps touch, failure, focus, and activation states 
     'true'
   )
   await dialog.getByRole('tab', { name: 'Navigation (1)', exact: true }).click()
-  await expect(dialog.getByText(/Order and show the global rail entries/)).toBeVisible()
+  await expect(dialog.getByText(/Order and show rail items/)).toBeVisible()
   await expect(dialog.getByRole('searchbox', { name: 'Search plugins' })).toHaveCount(0)
   await expect(dialog.getByRole('button', { name: 'Move Agent up' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Reset Navigation' })).toBeVisible()
@@ -85,9 +85,7 @@ test('packed Plugins catalog keeps touch, failure, focus, and activation states 
   await expect(dialog.getByRole('heading', { name: 'Catalog-only app', exact: true })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Installed', exact: true })).toBeDisabled()
   await expect(dialog.getByRole('alert')).toHaveCount(0)
-  await expect(
-    dialog.getByText(/Activation unavailable: this catalog entry has no bundled first-party/)
-  ).toBeVisible()
+  await expect(dialog.getByText('Can’t activate: metadata and connectors only.')).toBeVisible()
   // The narrow dialog stacks the detail fields: no side-by-side columns, and
   // the shared padded card remains visible without internal vertical dividers.
   const stacked = await page.evaluate(() => {

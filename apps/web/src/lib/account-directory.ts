@@ -130,8 +130,7 @@ export type DirectoryAgentStatus = Readonly<{
 
 function agentProfileNotice(state: AccountDirectoryAgent['profile']['state']): string {
   if (state === 'available') return 'The selected profile version is configured.'
-  if (state === 'unavailable')
-    return 'Profile check unavailable. Refresh to retry; the selected version is unchanged.'
+  if (state === 'unavailable') return 'Couldn’t check your profile. Refresh to retry.'
   return `This profile version is ${state}. Choose an approved, compatible version in the Agent's workspace.`
 }
 
@@ -162,14 +161,13 @@ export function directoryAgentStatus(agent: AccountDirectoryAgent): DirectoryAge
 export function directoryErrorCopy(error: unknown): string {
   if (error instanceof ApiClientError) {
     if (error.status === 401) return 'Your session expired. Sign in again to continue.'
-    if (error.status === 403)
-      return 'You do not have permission to view this directory with the current session.'
+    if (error.status === 403) return 'You don’t have access to this directory.'
     if (error.status === 404) return 'This directory is no longer available.'
     if (error.status === 400) return 'The request was not valid. Retry from the directory.'
   }
   if (typeof navigator !== 'undefined' && !navigator.onLine)
-    return 'You appear to be offline. Retry when the connection returns.'
-  return 'Adea could not load this content. Your durable workspace was not changed.'
+    return 'Offline. Retry when you’re back online.'
+  return 'Couldn’t load this. Nothing changed.'
 }
 
 type PageOptions<Page> = {

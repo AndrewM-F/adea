@@ -190,7 +190,7 @@ describe('sign-in form submit', () => {
     submitButton(container).click()
     await settle()
 
-    expect(statusText(container)).toContain('did not match')
+    expect(statusText(container)).toContain('Email or password is wrong')
     expect(submitButton(container).disabled).toBe(false)
   })
 
@@ -209,9 +209,7 @@ describe('sign-in form submit', () => {
     expect(attempts).toHaveLength(1)
     expect(container.querySelector('form')).toBeNull()
     expect(container.querySelector('h2')?.textContent).toBe('Check your email')
-    expect(statusText(container)).toBe(
-      'Check your inbox for a verification link to continue. If you don’t see it, check your spam folder.'
-    )
+    expect(statusText(container)).toBe('Check your inbox for a verification link.')
     expect(statusText(container)).not.toMatch(/we sent|email was sent/i)
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(document.activeElement).toBe(container.querySelector('#check-email-title'))
@@ -231,9 +229,7 @@ describe('sign-in form submit', () => {
     await settle()
 
     expect(container.querySelector('form')).toBeNull()
-    expect(statusText(container)).toBe(
-      'Check your inbox for a verification link to continue. If you don’t see it, check your spam folder.'
-    )
+    expect(statusText(container)).toBe('Check your inbox for a verification link.')
     const returnButton = [...container.querySelectorAll('button')].find(
       (button) => button.textContent?.trim() === 'Return to sign in'
     )
@@ -287,7 +283,7 @@ describe('sign-in form submit', () => {
 
     expect(container.querySelector('form')).not.toBeNull()
     expect(container.querySelector('h2')).toBeNull()
-    expect(statusText(container)).toContain('could not create that account')
+    expect(statusText(container)).toContain('Couldn’t create the account')
     expect(submitButton(container).disabled).toBe(false)
   })
 
@@ -304,9 +300,7 @@ describe('sign-in form submit', () => {
 
     expect(resendAttempts).toEqual([{ email: 'Person@Example.test', callbackURL: '/' }])
     expect(Object.keys(resendAttempts[0]).toSorted()).toEqual(['callbackURL', 'email'])
-    expect(resendStatusText(container)).toBe(
-      'If this address needs verification, a link may be on its way. Check your inbox and spam folder.'
-    )
+    expect(resendStatusText(container)).toBe('Check your inbox for a verification link.')
     expect(resendStatusText(container)).not.toMatch(/sent|not found|does not exist/i)
   })
 
@@ -324,9 +318,7 @@ describe('sign-in form submit', () => {
     actionButton(container, 'Resend verification email').click()
     await settle()
 
-    expect(resendStatusText(container)).toBe(
-      'If this address needs verification, a link may be on its way. Check your inbox and spam folder.'
-    )
+    expect(resendStatusText(container)).toBe('Check your inbox for a verification link.')
     expect(resendStatusText(container)).not.toContain('private provider detail')
   })
 
@@ -516,9 +508,7 @@ describe('sign-in form submit', () => {
     await settle()
 
     expect(attempts).toEqual([])
-    expect(statusText(container)).toBe(
-      'Adea could not load sign-in. Check your connection and try again.'
-    )
+    expect(statusText(container)).toBe('Couldn’t load sign-in. Check your connection.')
     expect(submitButton(container).disabled).toBe(false)
     expect(field(container, 'email').disabled).toBe(false)
   })

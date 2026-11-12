@@ -131,7 +131,7 @@ test('no machine, or a chosen machine that cannot run turns, refuses to send', (
   })
   expect(dispatchReadiness('ws-none')).toEqual({
     canSend: false,
-    note: 'No machine can run Octy yet. Set up Adea on a computer or your server to start.',
+    note: 'No machine can run Octy yet.',
   })
 })
 
@@ -156,7 +156,7 @@ test('a refused send keeps the draft and says why', async () => {
 
 test('error copy', () => {
   expect(dispatchErrorMessage(new MachineNotConnectedError())).toBe(
-    'Connect your main machine to message Octy. Your message is kept here.'
+    'Connect your main machine to message Octy.'
   )
   expect(dispatchErrorMessage(new Error('boom'))).toBe(
     'Your message could not be sent. It is kept here; try again.'

@@ -12,7 +12,7 @@ describe('restoreConsequences', () => {
     const text = restoreConsequences().join(' ')
     expect(text).toContain('with its conversations')
     expect(text).toContain('Who can see it does not change.')
-    expect(text).toContain('local repository binding was removed')
+    expect(text).toContain('Re-add its repository')
   })
 })
 
@@ -20,12 +20,12 @@ describe('restoreFailureMessage', () => {
   test('a stale revision asks the owner to review the refreshed row, never to force', () => {
     expect(
       restoreFailureMessage(new ApiClientError('Conflict', 409, 'project_conflict'))
-    ).toContain('changed since it was listed')
+    ).toContain('Project changed')
   })
 
   test('an unavailable project and an expired session are named', () => {
-    expect(restoreFailureMessage(new ApiClientError('Gone', 404))).toContain('unavailable')
-    expect(restoreFailureMessage(new ApiClientError('No', 403))).toContain('unavailable')
+    expect(restoreFailureMessage(new ApiClientError('Gone', 404))).toContain('Can’t restore')
+    expect(restoreFailureMessage(new ApiClientError('No', 403))).toContain('Can’t restore')
     expect(restoreFailureMessage(new ApiClientError('Auth', 401))).toContain('Sign in')
   })
 

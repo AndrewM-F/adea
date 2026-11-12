@@ -318,7 +318,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       if (next.streamClosed !== undefined && next.availability.status !== 'stale_generation')
         setStreamError(
           next.streamClosed.cursorRejected
-            ? 'The live stream was closed because the host refused its position. Reconnect to reload the latest events.'
+            ? 'Stream closed. Reconnect.'
             : 'The live stream closed. Reconnect to continue.'
         )
       return true
@@ -601,7 +601,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 onReconnect={
                   props.onReconnectHandoff ?? (props.model ? reconnectHandoffAction : undefined)
                 }
-                leadUnwiredReason="Lead cancellation is not connected in this host: wire onLeadStop to the canonical lead-turn cancel path."
+                leadUnwiredReason="Stopping the lead isn't available here."
                 actionState={handoffAction}
               />
             )}

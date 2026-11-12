@@ -84,10 +84,7 @@ export function RemoteChildDevView(
             <p>Read-only view of the existing child session.</p>
             <p>Session {value().id}</p>
             <p>Child {value().remote.delegationId}</p>
-            <p>
-              Owner was verified when this view opened. Transcript and controls are unavailable
-              here.
-            </p>
+            <p>Transcript isn't available here.</p>
           </>
         )}
       </Show>

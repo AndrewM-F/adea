@@ -66,11 +66,7 @@ test('revoked choice blocks before message admission and retains the independent
     .click()
   await page.getByRole('button', { name: 'Revoke selected models', exact: true }).click()
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
-  await expect(
-    page.getByText(
-      'Message not sent. Your draft is still here; retry when the connection recovers.'
-    )
-  ).toBeVisible()
+  await expect(page.getByText('Not sent. Your draft is kept.')).toBeVisible()
   await expect(page.getByLabel('Message posts')).toHaveText('0')
   await expect(page.getByLabel('Selection resolutions')).toHaveText('0')
   await expect(page.getByRole('textbox')).toHaveValue('Unsent lead question')

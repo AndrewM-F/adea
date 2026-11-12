@@ -190,9 +190,7 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
         <Show
           when={!sources.loading && !sources()?.failure && (sources()?.items?.length ?? 0) === 0}
         >
-          <span class="dev-terminal-muted">
-            No browser profiles with a readable cookie store were detected on this machine.
-          </span>
+          <span class="dev-terminal-muted">No browser profiles found.</span>
         </Show>
       </Show>
     </div>

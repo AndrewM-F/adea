@@ -27,6 +27,6 @@ export function approvalDetails(
 /** A callback is never permission to answer a request whose context was clipped. */
 export function interactionContextDisabledReason(item: ChatTranscriptItem): string | undefined {
   return item.requestContextIncomplete || !item.requestContext?.trim()
-    ? 'Complete request context is unavailable within the safe display limit. Respond through the runtime.'
+    ? 'Request too large to show. Respond in the runtime.'
     : undefined
 }

@@ -269,8 +269,8 @@ export function AllSessionsResults(props: {
                     }
                     detail={
                       searching()
-                        ? 'Search covers prompts, replies, tool calls, approvals and statuses.'
-                        : 'Prompts from your open sessions appear here as you work with the agent.'
+                        ? 'Search prompts, replies and tool calls.'
+                        : 'Prompts from open sessions show up here.'
                     }
                   />
                 }

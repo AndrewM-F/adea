@@ -98,7 +98,7 @@ test('an export over the limit explains itself and can be tried again', async ({
   await exportButton(page).click()
   await downloadButton(page).click()
   await expect(
-    page.getByText('over the export limit of 10,000 records or 8 MB', { exact: false })
+    page.getByText('Over the 10,000 record / 8 MB limit', { exact: false })
   ).toBeVisible()
   await expect(exportButton(page)).toBeEnabled()
 })
@@ -107,7 +107,7 @@ test('an unavailable workspace cannot be exported again', async ({ page }) => {
   await openHarness(page, { 'data-export-mode': 'unavailable' })
   await exportButton(page).click()
   await downloadButton(page).click()
-  await expect(page.getByText('This workspace is unavailable.', { exact: false })).toBeVisible()
+  await expect(page.getByText('Workspace unavailable.', { exact: false })).toBeVisible()
   await expect(exportButton(page)).toBeDisabled()
 })
 
@@ -126,9 +126,7 @@ test('restore shows what the file holds, then restores it and offers the new wor
   await expect(page.getByText('3 messages', { exact: true })).toBeVisible()
   // The history promise is only for people who were in the conversation when it was exported.
   await expect(
-    page.getByText('If you weren’t one of them, you won’t see that history automatically.', {
-      exact: false,
-    })
+    page.getByText('Group chats keep their original members.', { exact: false })
   ).toBeVisible()
   await expect(page.getByText('you both read', { exact: false })).toHaveCount(0)
   await restoreButton(page).click()
@@ -148,9 +146,7 @@ test('a file that is not an Adea export is refused without calling the server', 
 }) => {
   await openHarness(page)
   await chooseFile(page, 'not json', 'notes.json')
-  await expect(
-    page.getByText('isn’t a valid Adea workspace export', { exact: false })
-  ).toBeVisible()
+  await expect(page.getByText('Not an Adea export', { exact: false })).toBeVisible()
   await expect(chooseButton(page)).toBeVisible()
   await expect(root(page)).not.toHaveAttribute('data-import-calls', /.*/)
 })
@@ -235,7 +231,7 @@ test('a file the browser cannot read is reported and can be replaced', async ({ 
   await openHarness(page)
   await stageReads(page)
   await chooseFile(page, exportFile(), 'broken.json')
-  await expect(page.getByText('This file couldn’t be read.', { exact: false })).toBeVisible()
+  await expect(page.getByText('Couldn’t read the file.', { exact: false })).toBeVisible()
   await expect(chooseButton(page)).toBeVisible()
   await chooseFile(page, exportFile('Recovered'), 'fine.json')
   await expect(page.getByText('Recovered', { exact: true })).toBeVisible()
@@ -249,10 +245,10 @@ test('Open workspace says so when the restored workspace cannot be opened yet, a
   await restoreButton(page).click()
   const open = page.getByRole('button', { name: 'Open workspace', exact: true })
   await open.click()
-  await expect(page.getByText('couldn’t be opened yet', { exact: false })).toBeVisible()
+  await expect(page.getByText('couldn’t open yet', { exact: false })).toBeVisible()
   await expect(root(page)).not.toHaveAttribute('data-opened-workspace', /.*/)
   await expect(open).toBeEnabled()
   await open.click()
   await expect(root(page)).toHaveAttribute('data-opened-workspace', 'restored-workspace')
-  await expect(page.getByText('couldn’t be opened yet', { exact: false })).toHaveCount(0)
+  await expect(page.getByText('couldn’t open yet', { exact: false })).toHaveCount(0)
 })

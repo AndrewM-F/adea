@@ -239,8 +239,7 @@ export function lifecycleBadge(lifecycle: RepoRowLifecycle): {
 export function registryUnavailableNotice(code: string): string {
   if (code === 'capability_unavailable')
     return 'The repository registry is not available on this runtime (capability_unavailable).'
-  if (code === 'capability_denied')
-    return 'This workspace is not permitted repository registry access (capability_denied).'
+  if (code === 'capability_denied') return 'This workspace can’t manage repositories.'
   if (code === 'unauthenticated' || code === 'channel_unauthenticated')
     return 'The runtime channel is not authenticated; repositories are unavailable.'
   return `Repositories are unavailable (${code}).`
@@ -262,10 +261,8 @@ export function archiveNoticeForError(error: DevError): string {
   if (error.code === 'invalid_state')
     // The register refuses while live sessions exist; the message names them.
     return `Archive was refused: ${error.message}`
-  if (error.code === 'stale_version')
-    return 'Archive was refused: the project moved on. The view reloaded — try again.'
-  if (error.code === 'capability_unavailable')
-    return 'Project archive is not available on this runtime (capability_unavailable).'
+  if (error.code === 'stale_version') return 'The project changed. Reloaded; try again.'
+  if (error.code === 'capability_unavailable') return 'Archive isn’t available on this runtime.'
   return `Archive was refused: ${error.message}`
 }
 
@@ -327,11 +324,8 @@ export function confirmPendingRemove(state: RepoRegistryState): {
 
 /** Non-blocking notice copy for a refused removal. */
 export function removeNoticeForError(error: DevError): string {
-  if (error.code === 'stale_version')
-    return 'Remove was refused: the repository moved on. The view reloaded — try again.'
-  if (error.code === 'invalid_state')
-    return 'Remove was refused: a managed clone is removed by unbinding its project.'
-  if (error.code === 'capability_unavailable')
-    return 'Repository removal is not available on this runtime (capability_unavailable).'
+  if (error.code === 'stale_version') return 'The repository changed. Reloaded; try again.'
+  if (error.code === 'invalid_state') return 'Unbind the project to remove a managed clone.'
+  if (error.code === 'capability_unavailable') return 'Removal isn’t available on this runtime.'
   return `Remove was refused: ${error.message}`
 }

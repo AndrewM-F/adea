@@ -123,9 +123,9 @@ describe('provider keys presentation', () => {
       'This Control Plane does not offer skills yet.'
     )
     // Only the desktop app on the workspace's machine answers for provider keys.
-    expect(providerKeysLoadNotice({ status: 404 })).toContain('Adea desktop app')
+    expect(providerKeysLoadNotice({ status: 404 })).toContain('Adea Desktop')
     expect(providerKeysLoadNotice({ code: 'pi_device_unavailable', status: 503 })).toContain(
-      'Pi host is not running'
+      "Pi host isn't running"
     )
     expect(providerKeysLoadNotice({ status: 401 })).toBe('Sign in to see this.')
     expect(providerKeysLoadNotice(new Error('boom'))).toBe(
@@ -152,7 +152,7 @@ describe('provider keys presentation', () => {
     ).toContain('never stores provider keys in the cloud')
     expect(
       controlPlaneActionNotice('Adding', { code: 'pi_device_unavailable', status: 503 })
-    ).toContain('Pi host is not running')
+    ).toContain("Pi host isn't running")
     expect(controlPlaneActionNotice('Adding', { status: 403 })).toContain('owners and admins')
     expect(controlPlaneActionNotice('Adding', { status: 409 })).toContain('conflicted')
     expect(controlPlaneActionNotice('Adding', { status: 422 })).toContain('rejected')

@@ -248,14 +248,9 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
                   <AccordionTrigger>Learn more</AccordionTrigger>
                   <AccordionContent>
                     <ul class="dev-gitbutler-consent__points">
-                      <li>
-                        No worktree folders or extra copies of the repo. Agents work side by side on
-                        their own branches.
-                      </li>
-                      <li>
-                        Stacked branches build features on top of features without merge conflicts.
-                      </li>
-                      <li>Undo anything. GitButler keeps a history of every operation.</li>
+                      <li>Agents work side by side on their own branches.</li>
+                      <li>Stack branches without merge conflicts.</li>
+                      <li>Undo any operation.</li>
                     </ul>
                     <p class="dev-gitbutler-consent__note">
                       Uses GitButler’s official installer (about {state().downloadMb} MB). It adds

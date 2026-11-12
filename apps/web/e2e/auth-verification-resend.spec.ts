@@ -247,8 +247,7 @@ test('generic resend errors do not reveal account state; edit and return reset t
   await attachScreenshot(page, testInfo, 'verification-check-email-mobile')
 
   await resend.click()
-  const genericStatus =
-    'If this address needs verification, a link may be on its way. Check your inbox and spam folder.'
+  const genericStatus = 'Check your inbox for a verification link.'
   await expect(page.locator('[role="status"]').nth(1)).toHaveText(genericStatus)
   await expect(page.locator('body')).not.toContainText('Synthetic private provider detail')
   expect(mocks.resendBodies).toEqual([{ email: 'QA.Resend@Example.Test', callbackURL: '/' }])

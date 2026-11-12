@@ -322,9 +322,7 @@ export function SourceControlSidebar(props: {
                       props.state.tree().unregisteredArchived > 0
                     }
                     fallback={
-                      <EmptyDescription>
-                        No projects with a GitHub or GitLab repository yet. Add one in the Dev view.
-                      </EmptyDescription>
+                      <EmptyDescription>No GitHub or GitLab projects yet.</EmptyDescription>
                     }
                   >
                     <EmptyDescription>

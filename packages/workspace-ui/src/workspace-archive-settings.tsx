@@ -16,8 +16,7 @@ function archiveFailureMessage(failure: unknown): string {
   if (failure instanceof ApiClientError) {
     if (failure.code === 'workspace_personal_protected')
       return 'Your personal workspace cannot be archived.'
-    if (failure.code === 'workspace_unavailable')
-      return 'This workspace is unavailable. It may already be archived, or it is not yours to archive.'
+    if (failure.code === 'workspace_unavailable') return 'Can’t archive this workspace.'
   }
   return 'Workspace could not be archived. Try again.'
 }
@@ -72,10 +71,7 @@ export function WorkspaceArchiveSettings(props: {
   }
 
   return (
-    <SettingsRow
-      label="Archive workspace"
-      help="Hides this workspace for all of its members. Its history and links are kept."
-    >
+    <SettingsRow label="Archive workspace" help="Hides it for all members. History is kept.">
       <div class="flex flex-col gap-2">
         <Show
           when={target()}

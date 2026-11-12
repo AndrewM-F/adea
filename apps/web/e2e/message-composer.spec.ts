@@ -55,11 +55,7 @@ test('failed send keeps the draft and unchanged retry identity, then confirmed s
   await composer.press('Enter')
   await expect(composer).toBeDisabled()
   await page.getByRole('button', { name: 'Reject send', exact: true }).click()
-  await expect(
-    page.getByText(
-      'Message not sent. Your draft is still here; retry when the connection recovers.'
-    )
-  ).toBeVisible()
+  await expect(page.getByText('Not sent. Your draft is kept.')).toBeVisible()
   await expect(composer).toHaveValue('Keep this draft')
   await composer.press('Enter')
   const submissions = JSON.parse(await page.getByLabel('Submissions').innerText()) as Array<{

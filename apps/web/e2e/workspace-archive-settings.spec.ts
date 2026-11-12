@@ -54,13 +54,9 @@ test('the archive confirmation names its consequences and the live member count 
   await archiveButton(page).click()
   const consequences = page.getByRole('list', { name: 'Archive consequences' })
   await expect(consequences).toContainText('2 other members lose access until you reopen it.')
-  await expect(consequences).toContainText('Work that is already running is not cancelled.')
-  await expect(consequences).toContainText(
-    'Nothing is erased. Its history, links, jobs and artifacts are kept'
-  )
-  await expect(consequences).toContainText(
-    'Permanent deletion stays unavailable until cleanup is verified.'
-  )
+  await expect(consequences).toContainText('Blocks new work. Running work continues.')
+  await expect(consequences).toContainText('Nothing is erased. Reopen any time.')
+  await expect(consequences).toContainText('Permanent delete isn’t available yet.')
   await expect(root(page)).not.toHaveAttribute('data-archive-calls')
   expect(errors).toEqual([])
 })
@@ -194,7 +190,7 @@ test('a refused archive keeps the workspace, explains the refusal, and retries',
   const errors = await openArchiveHarness(page, { 'data-archive-mode': 'unavailable' })
   await archiveButton(page).click()
   await archiveButton(page).click()
-  await expect(page.getByRole('alert')).toContainText('This workspace is unavailable.')
+  await expect(page.getByRole('alert')).toContainText('Can’t archive this workspace.')
   await expect(archiveButton(page)).toBeVisible()
   await expect(root(page)).toHaveAttribute('data-archive-calls', '1')
   await root(page).evaluate((element) => element.setAttribute('data-archive-mode', 'ok'))
@@ -230,9 +226,7 @@ test('an archived project is restored only after an explicit confirmation at the
   await expect(restoreButton(page, 'Mobile')).toBeVisible()
   await restoreButton(page, 'Billing rebuild').click()
   const consequences = page.getByRole('list', { name: 'Restore consequences' })
-  await expect(consequences).toContainText(
-    'It returns to the sidebar for everyone who can see it, with its conversations.'
-  )
+  await expect(consequences).toContainText('Returns to the sidebar with its conversations.')
   await expect(consequences).toContainText('Who can see it does not change.')
   // Opening the confirmation sends nothing.
   await expect(root(page)).not.toHaveAttribute('data-restore-calls')
@@ -267,7 +261,7 @@ test('a project that changed since it was listed is refused, not forced, and the
   })
   await restoreButton(page, 'Billing rebuild').click()
   await page.getByRole('button', { name: 'Restore project', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('This project changed since it was listed.')
+  await expect(page.getByRole('alert')).toContainText('Project changed. List refreshed.')
   await expect(root(page)).toHaveAttribute('data-restore-calls', '1')
   // The conflict closes the confirmation: the owner reviews the refreshed row and decides again.
   await expect(page.getByRole('list', { name: 'Restore consequences' })).toHaveCount(0)

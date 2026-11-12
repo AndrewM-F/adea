@@ -1068,9 +1068,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         </BrowserAction>
         <BrowserAction
           aria-label={annotateMode() ? 'Exit annotate mode' : 'Annotate frame'}
-          tooltip={
-            annotateReason() ?? 'Annotate the current page frame: drag a region or anchor a note.'
-          }
+          tooltip={annotateReason() ?? 'Drag a region or pin a note.'}
           aria-pressed={annotateMode()}
           disabled={Boolean(annotateReason())}
           busy={annotationBusy()}
@@ -1133,10 +1131,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         {(target) => (
           <section class="dev-browser__annotate" aria-label="Annotate frame">
             <BrowserSectionLabel>Annotate frame</BrowserSectionLabel>
-            <p class="dev-browser__row-meta">
-              The frame is viewport geometry, not page pixels: the host captures the screenshot when
-              the annotation is submitted.
-            </p>
+            <p class="dev-browser__row-meta">The screenshot is taken when you submit.</p>
             <AnnotationSurface
               label={`Annotate frame for ${target().url}. Space starts a mark; drag to mark a region; arrow keys adjust; Enter submits; Escape cancels.`}
               tool={annotateTool() === 'region' ? 'region' : 'point'}
@@ -1274,8 +1269,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         when={hasDevUtilitySession(utilityContext())}
         fallback={
           <p class="dev-empty-state" role="status">
-            Browser utilities are unavailable until this view is bound to a canonical runtime
-            session.
+            Browser tools need a running session.
           </p>
         }
       >

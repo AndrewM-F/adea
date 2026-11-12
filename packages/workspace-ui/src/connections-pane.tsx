@@ -161,10 +161,7 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
     >
       {(ready) => (
         <>
-          <SettingsSection
-            title="Git hosting"
-            help="The credential used to clone, fetch, push and open pull requests. “Use device default” keeps this device’s own git sign-in."
-          >
+          <SettingsSection title="Git hosting" help="Used for clone, push and pull requests.">
             <For each={gitHostingRows(ready().snapshot)}>
               {(row) => (
                 <SettingsRow label={row.host}>

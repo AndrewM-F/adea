@@ -247,7 +247,7 @@ test('a lost message response retried with the same recipients converges on one 
   const box = page.getByRole('textbox')
   await box.fill('Please answer')
   await box.press('Enter')
-  await expect(page.getByText('Message not sent')).toBeVisible()
+  await expect(page.getByText('Not sent. Your draft is kept.')).toBeVisible()
   await box.press('Enter')
   await expect(box).toHaveValue('')
   await expect(addressed(page)).toContainText('Dispatched')
@@ -264,11 +264,11 @@ test('changing recipients after a lost message response sends the new choice, no
   const box = page.getByRole('textbox')
   await box.fill('Please answer')
   await box.press('Enter')
-  await expect(page.getByText('Message not sent')).toBeVisible()
+  await expect(page.getByText('Not sent. Your draft is kept.')).toBeVisible()
   await guest(page).click()
   await box.press('Enter')
   await expect(box).toHaveValue('')
-  await expect(page.getByText('Message not sent')).toHaveCount(0)
+  await expect(page.getByText('Not sent. Your draft is kept.')).toHaveCount(0)
   const sent = await page.evaluate(() => window.addressingHarness.calls.mentions)
   expect(sent.at(-1)).toEqual([
     '44444444-0000-4000-8000-0000000000d4',

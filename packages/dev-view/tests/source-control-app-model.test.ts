@@ -466,16 +466,15 @@ describe('sidebar tree', () => {
     expect(tree.unregistered).toBe(1)
     expect(tree.unregisteredArchived).toBe(1)
     expect(unregisteredNotice(tree.unregistered, tree.unregisteredArchived)).toBe(
-      '1 project is not listed because its repository is not registered. Adoption runs automatically when a project is added; open the Dev view’s Repositories panel to adopt it or remove the repository from the registry. 1 archived project is also not registered.'
+      '1 project is hidden: its repository isn’t registered. Fix it in Dev › Repositories. 1 archived project too.'
     )
   })
 
   test('the unregistered notice names auto-adoption, the fallback, and removal', () => {
-    expect(unregisteredNotice(1, 0)).toContain('Adoption runs automatically')
-    expect(unregisteredNotice(1, 0)).toContain('remove the repository from the registry')
-    expect(unregisteredNotice(3, 0)).toContain('3 projects are not listed')
-    expect(unregisteredNotice(3, 0)).toContain('adopt them or remove repositories')
-    expect(unregisteredNotice(0, 2)).toContain('2 archived projects are also not registered')
+    expect(unregisteredNotice(1, 0)).toContain('Fix it in Dev › Repositories')
+    expect(unregisteredNotice(3, 0)).toContain('3 projects are hidden')
+    expect(unregisteredNotice(3, 0)).toContain('Fix them in Dev › Repositories')
+    expect(unregisteredNotice(0, 2)).toContain('2 archived projects too')
     expect(unregisteredNotice(0, 0)).toBe('')
   })
 

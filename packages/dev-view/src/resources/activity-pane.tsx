@@ -122,7 +122,7 @@ export function ActivityPane(props: ActivityPaneProps) {
         when={hasDevUtilitySession(context())}
         fallback={
           <p class="dev-resources__unavailable" role="status">
-            Activity is unavailable until this view is bound to a canonical runtime session.
+            No session attached.
           </p>
         }
       >

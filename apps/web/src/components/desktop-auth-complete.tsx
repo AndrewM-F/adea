@@ -110,7 +110,7 @@ export function DesktopAuthComplete() {
           Return link expired
         </Heading>
         <p class="auth-introduction" role="alert">
-          Start sign-in again from the Adea desktop app to generate a new secure return link.
+          Start sign-in again from the desktop app.
         </p>
       </Match>
       <Match when={status() !== 'early_access' && status() !== 'invalid'}>

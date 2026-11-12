@@ -25,8 +25,7 @@ test('active deletion is unavailable and cannot invoke the mutation; default mar
   const settings = await openFixture(page)
   const button = settings.getByRole('button', { name: 'Delete workspace', exact: true })
   await expect(button).toBeDisabled()
-  await expect(settings).toContainText('Permanent deletion is currently unavailable')
-  await expect(settings).toContainText('Your workspace and its data will be kept')
+  await expect(settings).toContainText(/Permanent delete isn.t available yet/)
   await button.dispatchEvent('click')
   await expect(page.getByRole('alertdialog')).toHaveCount(0)
   await expect(page.locator('#harness-root')).not.toHaveAttribute('data-delete-calls')
@@ -47,7 +46,7 @@ test('an interrupted pending workspace keeps its data and cannot submit deletion
     settings.getByRole('button', { name: 'Delete workspace', exact: true })
   ).toBeDisabled()
   await expect(settings).toContainText('Deletion is pending')
-  await expect(settings).toContainText('Permanent deletion is currently unavailable')
+  await expect(settings).toContainText(/Permanent delete isn.t available yet/)
   await expect(page.locator('#harness-root')).not.toHaveAttribute('data-delete-calls')
 })
 
@@ -64,9 +63,7 @@ test('personal Home remains protected after renaming and changing its icon', asy
   await expect(settings.getByRole('button', { name: 'Delete workspace', exact: true })).toHaveCount(
     0
   )
-  await expect(settings).toContainText(
-    'Home can’t be archived or deleted. It stays with your account'
-  )
+  await expect(settings).toContainText('Home can’t be archived or deleted.')
   const name = settings.getByRole('textbox', { name: 'Workspace name' })
   await name.fill('Personal studio')
   await name.blur()

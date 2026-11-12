@@ -109,7 +109,7 @@ export function ArchiveShelf(props: {
                 {props.state.status === 'loading'
                   ? 'Loading archived sessions…'
                   : props.state.status === 'unavailable'
-                    ? 'Archived sessions appear here once this device’s runtime is running.'
+                    ? 'Waiting for this device’s runtime.'
                     : 'Loading archived sessions…'}
               </EmptyDescription>
             }
@@ -171,8 +171,7 @@ export function ArchiveShelf(props: {
                             <AlertDialogHeader>
                               <AlertDialogTitle>Delete this archived session?</AlertDialogTitle>
                               <AlertDialogDescription>
-                                This build cannot permanently delete sessions. Choosing Delete
-                                explains the unavailable action and keeps “{item.title}” archived.
+                                Permanent delete isn’t available yet.
                               </AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>

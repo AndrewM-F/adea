@@ -84,8 +84,7 @@ const STATE_COPY: Partial<
   },
   stale: {
     title: 'History is out of date',
-    detail:
-      'Some events were missed or this feed belongs to an older run of the session. Reload to read the current history.',
+    detail: 'History is out of date. Reload.',
     action: 'Reload',
   },
   unavailable: {
@@ -322,7 +321,7 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
                 <EmptyState
                   icon={<History aria-hidden="true" />}
                   title="No prompts recorded"
-                  detail="This session runs in the terminal without a structured event feed, so prompts and replies are not recorded here. Run history is still available under Runs."
+                  detail="Terminal-only session. See Runs for history."
                 />
               }
             >
@@ -355,7 +354,7 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
               <EmptyState
                 icon={<History aria-hidden="true" />}
                 title="No prompts yet"
-                detail="Prompts and a summary of each reply appear here as you work with the agent."
+                detail="Prompts and replies show up here."
               />
             }
           >
@@ -382,7 +381,7 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
             <EmptyState
               icon={<Search aria-hidden="true" />}
               title="No matching history"
-              detail="Search covers prompts, replies, tool calls, approvals and statuses in this conversation."
+              detail="Search prompts, replies and tool calls."
             />
           }
         >
@@ -450,7 +449,7 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
           />
           <Show when={scope() !== 'all' && searching()}>
             <Text variant="caption" tone="muted">
-              Searching this session. Switch to All sessions to search the whole workspace.
+              Searching this session only.
             </Text>
           </Show>
         </Show>
@@ -491,8 +490,8 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
                   <div class="px-3 pt-2">
                     <Text variant="caption" tone="muted" role="status">
                       {props.bounded
-                        ? 'Showing the latest events only. Older prompts were dropped by retention.'
-                        : 'Not confirmed complete: earlier prompts may still be loading.'}
+                        ? 'Latest events only. Older ones expired.'
+                        : 'Earlier prompts may still be loading.'}
                     </Text>
                   </div>
                 </Show>

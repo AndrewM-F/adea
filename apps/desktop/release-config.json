@@ -33,7 +33,7 @@
   ],
   "offlinePolicy": {
     "kind": "local-bootstrap",
-    "marker": "Adea could not reach the workspace service.",
+    "marker": "Couldn’t reach Adea.",
     "path": "/api/workspaces/bootstrap"
   },
   "offlineExpectedReads": [

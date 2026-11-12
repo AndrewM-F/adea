@@ -19,10 +19,7 @@ export function ThreadNamingSetting() {
   const [style, setStyle] = createSignal<ThreadTitleStyle>(threadTitleStyle())
   onCleanup(subscribeThreadTitleStyle(() => setStyle(threadTitleStyle())))
   return (
-    <SettingsRow
-      label="Name conversations from"
-      help="Dev chat names a conversation from the first message you send in it. A short title drops greetings and links and keeps the first sentence. The name is made on this device, and an open conversation takes a change at once."
-    >
+    <SettingsRow label="Name conversations from" help="Titles come from your first message.">
       <NativeSelect
         aria-label="Name conversations from"
         value={style()}

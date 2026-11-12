@@ -348,7 +348,7 @@ export async function resolveDecisionLayer(
       kind: 'failure',
       status: 'unavailable',
       action: 'retry',
-      message: 'Decision layer is unavailable. Retry after the Control Plane is connected.',
+      message: 'Control Plane not connected.',
     }
   try {
     const resolution = decodeDecisionLayerResolution(await client.resolve(request))
@@ -357,8 +357,7 @@ export async function resolveDecisionLayer(
         kind: 'failure',
         status: 'unavailable',
         action: 'retry',
-        message:
-          'The Control Plane withheld a launch decision. Review the required access and retry.',
+        message: 'Launch blocked. Check access and retry.',
         diagnostics: resolution.diagnostics,
       }
     return { kind: 'resolved', resolution }

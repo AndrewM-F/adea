@@ -159,7 +159,7 @@ for (const theme of ['light', 'dark'] as const)
 
 for (const [mode, text] of [
   ['empty', 'No machines yet.'],
-  ['forbidden', 'Only workspace owners and admins can inspect execution hosts.'],
+  ['forbidden', 'Owners and admins only.'],
   [
     'unavailable',
     'The Control Plane is unavailable for this host. Registration is retained; refresh to try again.',
@@ -187,9 +187,7 @@ test('failed refresh hides prior inventory and does not leak server error text',
     .locator('#harness-root')
     .evaluate((root) => root.setAttribute('data-runtime-inventory', 'failure'))
   await page.getByRole('button', { name: 'Refresh runtimes', exact: true }).click()
-  await expect(
-    page.getByText('Execution hosts could not be loaded. Refresh to try again.')
-  ).toBeVisible()
+  await expect(page.getByText('Couldn’t load hosts. Refresh.')).toBeVisible()
   await expect(page.getByText('Reported eligible', { exact: true })).toHaveCount(0)
   expect(await page.content()).not.toContain('sensitive-error-canary')
   expect(errors).toEqual([])

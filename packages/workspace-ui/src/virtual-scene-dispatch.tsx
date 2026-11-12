@@ -25,7 +25,7 @@ export function dispatchReadiness(
   if (choice === undefined || choice === null)
     return {
       canSend: false,
-      note: 'No machine is connected to this browser yet. If this stays, approve this browser from your main machine.',
+      note: 'No machine connected. Approve this browser on your main machine.',
     }
   if (!choice.machine) return { canSend: false, note: machineChoiceCopy(choice) }
   return { canSend: true, note: machineChoiceCopy(choice) }
@@ -38,8 +38,7 @@ export function dispatchErrorMessage(error: unknown): string {
     return leadTurnMachineMismatchCopy('the machine it started on')
   if (refusal === LEAD_PROFILE_NOT_ON_DEVICE)
     return `${LEAD_PROFILE_NOT_ON_DEVICE_DETAIL} Your message is kept here.`
-  if (error instanceof MachineNotConnectedError)
-    return 'Connect your main machine to message Octy. Your message is kept here.'
+  if (error instanceof MachineNotConnectedError) return 'Connect your main machine to message Octy.'
   return 'Your message could not be sent. It is kept here; try again.'
 }
 

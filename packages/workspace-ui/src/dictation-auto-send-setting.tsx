@@ -13,10 +13,7 @@ export function DictationAutoSendSetting() {
   const [on, setOn] = createSignal(dictationAutoSend())
   onCleanup(subscribeDictationAutoSend(() => setOn(dictationAutoSend())))
   return (
-    <SettingsRow
-      label="Send after dictating"
-      help="Sends the message as soon as the transcript is in, instead of leaving it in the draft to edit. Off by default: read what was heard before it goes."
-    >
+    <SettingsRow label="Send after dictating" help="Send dictation without reviewing it.">
       <Switch
         checked={on()}
         onChange={(checked: boolean) => setDictationAutoSend(checked)}

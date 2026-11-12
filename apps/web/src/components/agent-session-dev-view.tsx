@@ -89,10 +89,7 @@ export function AgentSessionDevView(
           )}
         </Show>
       </div>
-      <p class="text-muted-foreground text-sm">
-        Read-only. Octy runs this session on this machine; follow it here and answer it from Agent
-        view.
-      </p>
+      <p class="text-muted-foreground text-sm">Read-only. Answer from Agent view.</p>
       <Show when={busy() && !read()}>
         <p role="status" class="text-muted-foreground text-sm">
           Reading the session…

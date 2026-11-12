@@ -470,10 +470,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               />
             )}
           </Show>
-          <SettingsRow
-            label="Virtual preview"
-            help="A display-only 3D preview. It does not change workspace state."
-          >
+          <SettingsRow label="Virtual preview" help="3D preview only.">
             <a href="/?view=virtual">Open preview</a>
           </SettingsRow>
         </Section>
@@ -483,10 +480,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       </Show>
       <Show when={props.section === 'agents'}>
         <Section title="Sessions">
-          <SettingsRow
-            label="Open sessions as"
-            help="How Dev view opens an agent session on this device: the harness in its terminal, or the same session as a chat. Any session can flip from its pane."
-          >
+          <SettingsRow label="Open sessions as" help="Open sessions as a terminal or a chat.">
             <ToggleGroup
               aria-label="Session UI"
               value={sessionSurfacePreferences().defaultSurface}
@@ -503,7 +497,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           <ChatTimesSetting />
           <SettingsRow
             label="Harnesses and accounts"
-            help="The harnesses installed on this machine, their order and the account each one uses."
+            help="Installed harnesses and their accounts."
           >
             <Button
               type="button"
@@ -573,7 +567,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
                   ? 'Dictation is not available in this version of Adea.'
                   : 'Install Adea Desktop to use system dictation.'
             }
-            help="Dictated text stays editable and is never sent automatically."
+            help="Dictation stays editable."
           >
             <Button
               type="button"
@@ -637,9 +631,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Section>
         <Show when={props.services?.app?.platform !== 'desktop'}>
           <Alert role="note" icon={<Bell aria-hidden="true" />}>
-            <AlertDescription>
-              Notifications come from the desktop app. Your choices are saved here and apply there.
-            </AlertDescription>
+            <AlertDescription>Applies to Adea Desktop.</AlertDescription>
           </Alert>
         </Show>
         <Section title="Sound">
@@ -655,10 +647,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <KeyboardShortcutsSettings />
       </Show>
       <Show when={props.section === 'privacy-data'}>
-        <Section
-          title="On this device"
-          help="Private message bodies are never sent to cloud search, logs, telemetry or workspace events."
-        >
+        <Section title="On this device" help="Private messages never leave your devices.">
           <SettingsRow
             label="Local/private content"
             description={
@@ -671,7 +660,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           />
           <SettingsRow
             label="Private notification previews"
-            help="Off by default. Turning this on is reserved for desktop previews that show the text of private messages; today notifications carry no message text."
+            help="Notifications don't include message text yet."
           >
             <Switch
               checked={preferences().privateNotificationPreviews}
@@ -686,10 +675,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <DeviceSyncSettings service={props.services?.deviceSync} />
       </Show>
       <Show when={props.section === 'integrations'}>
-        <Section
-          title="Agent profiles"
-          help="Listing a profile here does not mean it can run on this device."
-        >
+        <Section title="Agent profiles" help="Listed profiles may not run on this device.">
           <Show
             when={props.agents.length}
             fallback={<EmptyDescription>No agents yet.</EmptyDescription>}
@@ -718,7 +704,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <Section title="Plugins">
           <SettingsRow
             label="Plugin runtime connections"
-            help="Turn plugins on or off from the Plugins menu. Their credentials and runs are not available here yet."
+            help="Manage plugins from the Plugins menu."
           >
             <span class="text-sm text-muted-foreground">Managed in the Plugins menu</span>
           </SettingsRow>
@@ -764,7 +750,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <div class="flex items-center gap-3" data-slot="settings-save-outcome-check">
           <p class="text-sm text-muted-foreground">
             {savedSettingsCheckFailed()
-              ? 'Saved settings could not be checked. Reload the app before retrying.'
+              ? 'Couldn’t check saved settings. Reload.'
               : 'The save may or may not have reached this device.'}
           </p>
           <Button
@@ -787,7 +773,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               ? 'Settings could not be saved'
               : saveState() === 'unknown'
                 ? savedSettingsCheckFailed()
-                  ? 'The settings save outcome is unknown. Saved settings could not be checked. Reload the app before retrying.'
+                  ? 'The settings save outcome is unknown. Couldn’t check saved settings. Reload.'
                   : 'The settings save outcome is unknown. Check saved settings before retrying.'
                 : ''}
       </div>

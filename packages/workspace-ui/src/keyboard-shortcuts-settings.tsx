@@ -114,8 +114,8 @@ export function KeyboardShortcutsSettings() {
               title={shortcutScopeLabels[section().scope]}
               help={
                 section().scope === 'app'
-                  ? 'These work everywhere and are set by the app, so they cannot be changed.'
-                  : 'Change moves a shortcut to other keys. Press Escape while it listens to cancel.'
+                  ? 'Fixed app shortcuts.'
+                  : 'Press Escape to cancel a change.'
               }
               action={
                 section().scope === 'dev' && anyChanged() ? (

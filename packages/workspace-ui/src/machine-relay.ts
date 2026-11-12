@@ -75,11 +75,11 @@ export function relayApprovalCopy(state: RelaySessionApprovalState['state'] | 'u
     case 'approved':
       return 'This browser can run Octy on your machines.'
     case 'confirm_primary':
-      return 'Your main machine approved this browser. Check that the code below matches the one it shows, then confirm.'
+      return 'Approved. Check the code matches, then confirm.'
     case 'revoked':
-      return 'This browser was removed on your main machine. Ask again to use it.'
+      return 'This browser was removed. Ask again.'
     case 'pending':
-      return 'Approve this browser on your main machine to run Octy here. Your messages stay end-to-end encrypted.'
+      return 'Approve this browser on your main machine.'
     default:
       return 'Checking this browser…'
   }

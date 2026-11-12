@@ -72,7 +72,7 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
       } catch (error) {
         if (error instanceof ChatRuntimeError && error.code === 'auth_required')
           setAuthRequired(true)
-        else setNotice('The conversation could not start. Try again with the same message.')
+        else setNotice('Couldn’t start. Try again.')
       } finally {
         setPending(false)
       }

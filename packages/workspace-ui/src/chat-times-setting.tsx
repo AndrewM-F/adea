@@ -12,10 +12,7 @@ export function ChatTimesSetting() {
   const [showTimes, setShowTimes] = createSignal(chatPreferences().showTimes)
   onCleanup(subscribeChatPreferences(() => setShowTimes(chatPreferences().showTimes)))
   return (
-    <SettingsRow
-      label="Show message times"
-      help="Shows the time you sent each message under it in a Dev conversation. Hover the time for the full date. Kept on this device."
-    >
+    <SettingsRow label="Show message times" help="Show send times under Dev messages.">
       <Switch
         checked={showTimes()}
         onChange={(checked: boolean) => setChatPreferences({ showTimes: checked })}

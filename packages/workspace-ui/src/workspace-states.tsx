@@ -48,12 +48,11 @@ function errorCopy(error: unknown) {
     if (error.status === 401) return 'Your session expired. Sign in again to continue.'
     if (error.status === 403) return 'You do not have permission to use this workspace.'
     if (error.status === 404) return 'This workspace item is no longer available.'
-    if (error.status === 409) return 'This changed elsewhere. Reload the latest version and retry.'
-    if (error.status === 400) return 'The request was not valid. Check the fields and try again.'
+    if (error.status === 409) return 'Changed elsewhere. Reload.'
+    if (error.status === 400) return 'Check the fields and try again.'
   }
-  if (typeof navigator !== 'undefined' && !navigator.onLine)
-    return 'You appear to be offline. Your draft is safe on this device.'
-  return 'Adea could not load this content. Your durable workspace was not changed.'
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return 'Offline. Your draft is saved.'
+  return 'Couldn’t load this. Nothing changed.'
 }
 
 export function WorkspaceError(props: { error: unknown; retry?: () => void }) {

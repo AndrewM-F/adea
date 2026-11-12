@@ -60,8 +60,7 @@ export const ATTACHMENT_LIMIT_TEXT = `Text files only (${ATTACHMENT_EXTENSIONS.j
 } KiB.`
 
 /** What a stored file does and does not mean. Shown whenever the tray has a file in it. */
-export const ATTACHMENT_STORED_TEXT =
-  'Stored on this device only. Your next message sends these files to the assistant as text.'
+export const ATTACHMENT_STORED_TEXT = 'Stored on this device. Sent as text with your next message.'
 
 /** The host envelope key: letters, digits, dot, underscore, colon or hyphen, 1-128 characters. */
 function uploadKey(randomId: () => string): string {
@@ -189,8 +188,7 @@ export async function prepareAttachment(file: AttachmentFile): Promise<PreparedA
   } catch {
     return {
       ok: false,
-      reason:
-        'This file could not be read. It may have been moved, renamed or made unavailable. Choose it again.',
+      reason: 'Couldn’t read this file. Choose it again.',
     }
   }
   const bytes = new Uint8Array(buffer)
@@ -214,8 +212,7 @@ export async function prepareAttachment(file: AttachmentFile): Promise<PreparedA
   } catch {
     return {
       ok: false,
-      reason:
-        'This file name cannot be used. Use letters, digits, dot, space, underscore or hyphen, starting with a letter or digit.',
+      reason: 'Invalid name. Use letters, digits, dot, space, _ or -.',
     }
   }
   return { ok: true, upload, byteLength: bytes.length }
@@ -224,11 +221,10 @@ export async function prepareAttachment(file: AttachmentFile): Promise<PreparedA
 const FAILURE_TEXT: Partial<Record<DevError['code'], string>> = {
   unsupported_capability: 'This host cannot store that file.',
   capability_unavailable: 'This host cannot store attachments right now.',
-  capability_denied: 'You are not allowed to attach files to this conversation.',
-  limit_exceeded: 'This conversation has reached the host’s limit for stored attachments.',
-  idempotency_conflict:
-    'The host already holds a different file for this attempt. Attach it again.',
-  recovery_required: 'The host needs to recover before it can store attachments here.',
+  capability_denied: 'You can’t attach files here.',
+  limit_exceeded: 'Attachment limit reached.',
+  idempotency_conflict: 'File conflict. Attach it again.',
+  recovery_required: 'Host is recovering. Try again shortly.',
 }
 
 /**
@@ -272,12 +268,9 @@ const UNRECONCILABLE: readonly DevError['code'][] = ['stale_generation', 'not_fo
 /** A second receipt that does not match this conversation is not worth asking for a third time. */
 const MISMATCH_ATTEMPTS = 2
 
-const UNRECONCILED_UPLOAD_TEXT =
-  'We cannot confirm whether the host stored this file, and it cannot be checked from this conversation. It may still be stored on this device.'
-const UNRECONCILED_REMOVAL_TEXT =
-  'We cannot confirm whether the host removed this file, and it cannot be checked from this conversation. It may still be stored on this device.'
-const UNCONFIRMED_REMOVAL_TEXT =
-  'We could not confirm whether the file was removed. Remove it again to check; removing twice is safe.'
+const UNRECONCILED_UPLOAD_TEXT = 'Couldn’t confirm the host stored this file.'
+const UNRECONCILED_REMOVAL_TEXT = 'Couldn’t confirm the host removed this file.'
+const UNCONFIRMED_REMOVAL_TEXT = 'Couldn’t confirm removal. Removing again is safe.'
 
 function errorCode(error: unknown): DevError['code'] | undefined {
   if (error instanceof ChatRuntimeError) return error.code

@@ -399,34 +399,27 @@ export const HANDOFF_MODE_LABELS: Readonly<
 > = {
   attached: {
     label: 'Attached · read-only reference',
-    description:
-      'Read-only reference to one existing session. Attachment never duplicates execution and grants no control.',
+    description: 'Read-only link to a session.',
   },
   one_time_review: {
     label: 'One-time review',
-    description:
-      'A single review pass over the existing transcript. Reviewing does not take control or start new work.',
+    description: 'One review pass. Doesn’t take control or start work.',
   },
   coordination_handoff: {
     label: 'Coordination handoff',
-    description:
-      'The workspace lead coordinates this session under an explicitly observed turn. Handoff never duplicates execution or grants unrelated control.',
+    description: 'The workspace lead coordinates this session.',
   },
   returned_to_user: {
     label: 'Returned to user',
-    description:
-      'The lead turn ended and the user owns the session again. Unsent drafts are preserved.',
+    description: 'Lead turn ended. The session is yours again.',
   },
 }
-const LEAD_INTEGRATION_GAP =
-  'No lead-turn contract is connected in this surface: coordination is established through lead-turn admission, and stopping the lead goes through the canonical lead-turn cancel path (control-plane issue 933 family).'
+const LEAD_INTEGRATION_GAP = 'Lead coordination isn’t available here.'
 
 /** The job control lives on each child's own row once the host wires the child cancel command. */
-export const CHILD_ROW_CANCEL =
-  'Cancel a job from its own row under Child delegations. The lead and its other jobs keep running.'
+export const CHILD_ROW_CANCEL = 'Cancel a job from its row. Other jobs keep running.'
 
-const CONTROL_PLANE_CANCEL_CONTRACT =
-  'Unavailable: durable job cancellation requires the Control Plane J2 contract (control-plane issue 935), not yet in dev-runtime operations.'
+const CONTROL_PLANE_CANCEL_CONTRACT = 'Job cancellation isn’t available yet.'
 
 function disabled(reason: string, remediation?: string): HandoffControlState {
   return remediation === undefined
@@ -480,17 +473,13 @@ export function deriveDirectSessionHandoff(
 
   let notice: string | undefined
   if (!input.connected) {
-    notice =
-      'Runtime offline. Controls are paused until the transcript reconnects; drafts and history are preserved.'
+    notice = 'Runtime offline. Controls resume on reconnect.'
   } else if (!input.generationCurrent) {
-    notice =
-      'Session generation changed. Resync the transcript before coordinating; controls stay paused.'
+    notice = 'Session changed. Resync before coordinating.'
   } else if (!input.scopeAuthorized) {
-    notice =
-      'This session belongs to another scope. Worktree and project authority are preserved; no action was taken.'
+    notice = 'This session belongs to another scope. Nothing changed.'
   } else if (input.session.archived) {
-    notice =
-      'This session is archived. Controls stay paused until it is unarchived; history is preserved.'
+    notice = 'Session archived. Unarchive to resume.'
   } else if (input.mode === 'attached' && input.leadTurn?.state === 'blocked') {
     notice = `Lead coordination unavailable${
       input.leadTurn.reasonCode ? `: ${input.leadTurn.reasonCode}` : ''
@@ -509,13 +498,12 @@ export function deriveDirectSessionHandoff(
     notice =
       (claimedGeneration !== undefined && claimedGeneration !== input.session.generation
         ? `Lead coordination requested for this session at generation ${claimedGeneration}, but the session is at generation ${input.session.generation}. The request is stale: re-request to bind current context, or check its status below.`
-        : 'Lead coordination requested for this session. The request is retained but unvalidated: coordination establishes only when the runtime observes execution bound to this session.') +
-      reportedLine
+        : 'Lead coordination requested. Starts once the runtime confirms.') + reportedLine
   } else if (input.leadMismatch) {
     notice =
       input.leadMismatchReason !== undefined
         ? `The observed turn is not bound to this session (${input.leadMismatchReason}), so it grants no coordination. The session stays read-only.`
-        : 'The supplied turn is not bound to the active workspace lead, so it grants no coordination. The session stays read-only.'
+        : 'This turn isn’t from the workspace lead. Read-only.'
   } else if (
     input.mode === 'attached' &&
     input.leadChannelId !== undefined &&
@@ -527,8 +515,7 @@ export function deriveDirectSessionHandoff(
     // stays re-checkable by hand, but a retained request alone never
     // coordinates: only runtime-observed execution bound to this session
     // does, so the host-session claim underneath stays unverified here.
-    notice =
-      'Hand off to request lead coordination for this session at the current generation. The request is retained and its status is checked automatically, but a retained request alone never coordinates.'
+    notice = 'Hand off to ask the lead to coordinate this session.'
   }
 
   // Stopping the LEAD cancels the caller's own admitted turn through the
@@ -562,7 +549,7 @@ export function deriveDirectSessionHandoff(
       )
     if (!stopTurn.canCancel)
       return blocked(
-        'The lead turn cannot accept cancellation in its current state.',
+        'The lead turn can’t be cancelled now.',
         'Wait for dispatch or resolve the turn first.'
       )
     return { available: true }
@@ -575,14 +562,11 @@ export function deriveDirectSessionHandoff(
   const boundRunBlock = (): HandoffControlState | undefined => {
     if (binding.status === 'stale')
       return blocked(
-        'A newer harness run superseded this one; acting on it would miss the live run.',
+        'A newer run superseded this one.',
         'Refresh the session to resolve the current run.'
       )
     if (binding.status === 'mismatch')
-      return blocked(
-        'The supplied harness run belongs to another session or scope.',
-        'Resolve the session-bound run first.'
-      )
+      return blocked('That run belongs to another session.', 'Resolve the session-bound run first.')
     if (binding.status === 'terminal')
       return blocked(
         `Harness run ${binding.run?.state ?? 'ended'}; there is no live run to stop.`,
@@ -634,7 +618,7 @@ export function deriveDirectSessionHandoff(
     if (input.leadChannelId === undefined)
       return blocked(
         'No lead channel references this session.',
-        'Ask the workspace lead for a task topic, or coordinate through lead-turn admission.'
+        'Ask the workspace lead for a task topic.'
       )
     // Exactly one outstanding request per session: a live, prepared, or
     // unresolvable turn CLAIMING this exact session blocks a second
@@ -693,19 +677,13 @@ export function deriveDirectSessionHandoff(
     childJobs.length === 0
       ? input.childCancelWired === true
         ? blocked(CHILD_ROW_CANCEL)
-        : blocked(
-            CONTROL_PLANE_CANCEL_CONTRACT,
-            'Coordinate with the control-plane issue 935 owner for the cancel-intent contract.'
-          )
+        : blocked(CONTROL_PLANE_CANCEL_CONTRACT, 'Not available yet.')
       : childJobs.some((row) => row.job.available)
         ? { available: true }
         : blocked(childJobs[0]?.job.reason ?? CONTROL_PLANE_CANCEL_CONTRACT)
   const descendantCancel: HandoffControlState =
     childJobs.length === 0
-      ? blocked(
-          'Unavailable: descendant cancellation requires the Control Plane J2/J4 contracts (control-plane issues 935/937), not yet in dev-runtime operations.',
-          'Coordinate with the control-plane issue 935 owner for the descendant-cancel contract.'
-        )
+      ? blocked('Cancelling child jobs isn’t available yet.', 'Not available yet.')
       : childJobs.some((row) => row.descendants.available)
         ? { available: true }
         : blocked(childJobs[0]?.descendants.reason ?? CONTROL_PLANE_CANCEL_CONTRACT)

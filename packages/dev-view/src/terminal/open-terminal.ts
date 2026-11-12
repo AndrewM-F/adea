@@ -143,7 +143,7 @@ export async function openCreatedTerminal(options: {
 const OUTCOME_MESSAGES: Readonly<Record<OpenedTerminalOutcome['status'], string>> = {
   attached: 'New terminal opened',
   discarded: 'The new terminal was closed because the view changed.',
-  orphaned: 'A new terminal started but could not be closed. End it from the terminal list.',
+  orphaned: 'Couldn’t close the new terminal. End it from the list.',
   unavailable: 'The runtime could not open a new terminal.',
 }
 

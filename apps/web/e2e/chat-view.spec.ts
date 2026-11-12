@@ -151,7 +151,7 @@ test('ChatView without a decision contract hides CP selection and keeps ordinary
   await expect(page.getByLabel('Mode', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Agent', { exact: true })).toHaveCount(0)
   await expect(
-    page.getByText('Customize pins are submitted to the Control Plane and remain authoritative.', {
+    page.getByText('Pins save to the Control Plane.', {
       exact: true,
     })
   ).toHaveCount(0)
@@ -210,7 +210,7 @@ test('ChatView requires both decision inputs, resets hidden Customize state, and
   await expect(mode).toHaveValue('auto')
   await mode.selectOption('customize')
   await expect(
-    page.getByText('Customize pins are submitted to the Control Plane and remain authoritative.', {
+    page.getByText('Pins save to the Control Plane.', {
       exact: true,
     })
   ).toBeVisible()
@@ -221,7 +221,7 @@ test('ChatView requires both decision inputs, resets hidden Customize state, and
   await expect(page.getByLabel('Mode', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Resolve & launch' })).toHaveCount(0)
   await expect(
-    page.getByText('Customize pins are submitted to the Control Plane and remain authoritative.', {
+    page.getByText('Pins save to the Control Plane.', {
       exact: true,
     })
   ).toHaveCount(0)
@@ -710,7 +710,7 @@ test('surfaces a transcript sequence gap and offers the reconnect recovery affor
   const errors = trackPageErrors(page)
   await openChatFixture(page, 'reconnect')
 
-  await expect(page.getByRole('alert').filter({ hasText: 'Transcript gap detected' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'Transcript has a gap' })).toBeVisible()
   const reconnect = page.getByRole('button', { name: 'Reconnect transcript' })
   await expect(reconnect).toBeEnabled()
   await expect(page.locator('[data-chat-status]')).toContainText('Disconnected')
@@ -721,7 +721,7 @@ test('surfaces a transcript sequence gap and offers the reconnect recovery affor
   // Reconnecting re-attaches the transcript stream; the gap is still reported
   // truthfully because the fixture stream cannot recover the missing range.
   await reconnect.click()
-  await expect(page.getByRole('alert').filter({ hasText: 'Transcript gap detected' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'Transcript has a gap' })).toBeVisible()
   await expect(page.locator('[data-chat-status]')).toContainText('Disconnected')
 
   expect(errors).toEqual([])
@@ -901,7 +901,7 @@ test('queues a message while the agent is busy and lets the person withdraw it',
   await expect(list.getByText('After that, summarize the risks.')).toBeVisible()
   // Busy: nothing is delivered, and nothing is promised.
   await expect(page.locator('[data-chat-follow-up-status]')).toContainText(
-    'Nothing is sent automatically'
+    'Send queued messages when the agent is waiting.'
   )
   await expect(page.getByRole('button', { name: 'Send next', exact: true })).toHaveCount(0)
 
@@ -920,13 +920,13 @@ test('delivers queued messages one at a time, only when the person chooses', asy
     await expect(page.getByText(text, { exact: true })).toBeVisible()
   }
   // Ready is not a promise to send: both messages wait for the person.
-  await expect(page.locator('[data-chat-follow-up-status]')).toContainText('when you choose')
+  await expect(page.locator('[data-chat-follow-up-status]')).toContainText('one at a time')
   await page.getByRole('button', { name: 'Send next', exact: true }).click()
   await expect(page.getByText('First follow-up.', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Second follow-up.', { exact: true })).toBeVisible()
   // Accepted is the transport's word, not proof the agent read it.
   await expect(page.locator('[data-chat-follow-up-last]')).toContainText(
-    'does not confirm the agent has read it'
+    'Last message delivered to the agent’s input.'
   )
   expect(errors).toEqual([])
 })
@@ -938,7 +938,7 @@ test('an unconfirmed delivery is explained, cannot be sent again and can be remo
   await openQueueFixture(page, 'ambiguous')
   await expect(page.getByText('Also run the migration dry run.')).toBeVisible()
   await expect(page.locator('[data-chat-follow-up-status]')).toContainText(
-    'not retried automatically'
+    'Remove and queue it again'
   )
   await expect(page.getByRole('button', { name: 'Send next', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: /^Remove queued message: Also run/ }).click()
@@ -1002,9 +1002,7 @@ test('a restore the host failed is reported as failed, not as a restore', async 
   await page.getByRole('button', { name: 'Restore', exact: true }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Restore', exact: true }).click()
   await expect(
-    page.getByText(
-      'Restore failed: The host no longer holds this checkpoint, so it cannot be restored.'
-    )
+    page.getByText('Restore failed: This checkpoint is gone and can’t be restored.')
   ).toBeVisible()
   await expect(fixture).toHaveAttribute('data-chat-generation', '3')
   expect(errors).toEqual([])
@@ -1057,7 +1055,7 @@ test('a text file is stored and the surface says the next message sends it', asy
   await expect(list.getByText('notes.txt')).toBeVisible()
   await expect(list.getByText('5 B')).toBeVisible()
   await expect(page.locator('[data-chat-attachments-status]')).toHaveText(
-    'Stored on this device only. Your next message sends these files to the assistant as text.'
+    'Stored on this device. Sent as text with your next message.'
   )
   await page.getByRole('button', { name: 'Remove notes.txt' }).click()
   await expect(list).toHaveCount(0)
@@ -1108,8 +1106,7 @@ test('a host that fails after it committed is unreconciled: no retry, no "not st
   await page.locator('[data-chat-attach-input]').setInputFiles(textFile('notes.txt', 'hello'))
   const list = page.getByRole('list', { name: 'Attached files' })
   await expect(list.getByText('Not confirmed')).toBeVisible()
-  await expect(page.getByText('We cannot confirm whether the host stored this file')).toBeVisible()
-  await expect(page.getByText('It may still be stored on this device.')).toBeVisible()
+  await expect(page.getByText('Couldn’t confirm the host stored this file')).toBeVisible()
   await expect(list.getByText('Not stored')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
   await expect(page.locator('[data-chat-attachments-status]')).toHaveCount(0)
@@ -1126,7 +1123,7 @@ test('a lost removal answer is not "not removed", and removing again settles it'
   await page.locator('[data-chat-attach-input]').setInputFiles(textFile('notes.txt', 'hello'))
   const list = page.getByRole('list', { name: 'Attached files' })
   await page.getByRole('button', { name: 'Remove notes.txt' }).click()
-  await expect(page.getByText('We could not confirm whether the file was removed.')).toBeVisible()
+  await expect(page.getByText('Couldn’t confirm removal.')).toBeVisible()
   await expect(page.getByText('The file was not removed.')).toHaveCount(0)
   await expect(list.getByText('notes.txt')).toBeVisible()
   // Not a ready chip and not "stored on this device": the removal may have committed.
@@ -1153,7 +1150,7 @@ test('an unconfirmed upload is shown as unreconciled by the next generation, not
   await expect(fixture).toHaveAttribute('data-chat-generation', '4')
   await expect(list.getByText('notes.txt')).toBeVisible()
   await expect(list.getByText('Not confirmed')).toBeVisible()
-  await expect(page.getByText('We cannot confirm whether the host stored this file')).toBeVisible()
+  await expect(page.getByText('Couldn’t confirm the host stored this file')).toBeVisible()
   // The old generation can no longer be asked, so a retry is not offered.
   await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
   await expect(page.locator('[data-chat-attachments-status]')).toHaveCount(0)
@@ -1209,7 +1206,7 @@ test('a same-generation remount keeps the attempt resumable and retries under th
   await expect(fixture).toHaveAttribute('data-chat-generation', '3')
   await expect(list.getByText('Not confirmed')).toBeVisible()
   await expect(page.getByText('trying again will not store it twice.')).toBeVisible()
-  await expect(page.getByText('We cannot confirm whether the host stored')).toHaveCount(0)
+  await expect(page.getByText('Couldn’t confirm the host stored')).toHaveCount(0)
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(page.locator('[data-chat-attachments-status]')).toBeVisible()
   await expect(list.getByText('notes.txt')).toHaveCount(1)
@@ -1224,10 +1221,10 @@ test('a removal whose answer was lost is still removable after a same-generation
   await page.locator('[data-chat-attach-input]').setInputFiles(textFile('notes.txt', 'hello'))
   const list = page.getByRole('list', { name: 'Attached files' })
   await page.getByRole('button', { name: 'Remove notes.txt' }).click()
-  await expect(page.getByText('We could not confirm whether the file was removed.')).toBeVisible()
+  await expect(page.getByText('Couldn’t confirm removal.')).toBeVisible()
   await remount(page)
   await expect(list.getByText('notes.txt')).toBeVisible()
-  await expect(page.getByText('We could not confirm whether the file was removed.')).toBeVisible()
+  await expect(page.getByText('Couldn’t confirm removal.')).toBeVisible()
   await page.getByRole('button', { name: 'Remove notes.txt' }).click()
   await expect(list).toHaveCount(0)
   expect(errors).toEqual([])
@@ -1267,7 +1264,7 @@ test('selecting another conversation and back keeps the attempt, and never shows
   await expect(fixture).not.toHaveAttribute('data-chat-away', '')
   await expect(fixture).toHaveAttribute('data-chat-generation', '3')
   await expect(list.getByText('Not confirmed')).toBeVisible()
-  await expect(page.getByText('We cannot confirm whether the host stored')).toHaveCount(0)
+  await expect(page.getByText('Couldn’t confirm the host stored')).toHaveCount(0)
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(page.locator('[data-chat-attachments-status]')).toBeVisible()
   await expect(list.getByText('notes.txt')).toHaveCount(1)
@@ -1329,7 +1326,7 @@ test('a file that cannot be read is refused in words and the rest of the selecti
   await expect(list.getByText('ok.txt')).toBeVisible()
   await expect(list.getByText('gone.txt')).toHaveCount(0)
   const refusal = page.locator('[data-chat-attach-refusal]')
-  await expect(refusal).toContainText('gone.txt: This file could not be read.')
+  await expect(refusal).toContainText('gone.txt: Couldn’t read this file.')
   await expect(refusal).not.toContainText('secret')
   expect(errors).toEqual([])
 })

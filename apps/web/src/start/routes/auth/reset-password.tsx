@@ -34,9 +34,7 @@ function PasswordResetPage() {
           {token() ? 'Choose a new password' : 'Reset your password'}
         </Heading>
         <p class="auth-introduction">
-          {token()
-            ? 'Changing it signs out every device that is signed in to this account.'
-            : 'Enter the email you sign in with, and Adea will send a link to reset its password.'}
+          {token() ? 'This signs out every device.' : 'We’ll email you a reset link.'}
         </p>
         <PasswordResetForm
           token={token()}

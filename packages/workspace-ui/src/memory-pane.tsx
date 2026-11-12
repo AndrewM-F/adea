@@ -178,7 +178,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
               <SettingsSection title="Sessions">
                 <SettingsRow
                   label="Use memory in new agent sessions"
-                  help="Agents launched in this workspace start with its memory notes, newest first. Turning this off keeps every note."
+                  help="Agents start with these notes."
                 >
                   <Switch
                     checked={view().injectionEnabled}
@@ -286,10 +286,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                   <Empty>
                     <EmptyHeader>
                       <EmptyTitle>No memory yet</EmptyTitle>
-                      <EmptyDescription>
-                        Notes you add here are given to agents when they start working in this
-                        workspace.
-                      </EmptyDescription>
+                      <EmptyDescription>Notes here are given to agents.</EmptyDescription>
                     </EmptyHeader>
                   </Empty>
                 }

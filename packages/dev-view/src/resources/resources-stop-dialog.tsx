@@ -203,8 +203,8 @@ export function StopDialog(props: {
               when={foreign()}
               fallback={
                 props.intent?.mode === 'restart'
-                  ? 'Adea stops this process and starts it again from the same command.'
-                  : 'Adea stops this process gracefully. It started it, and checks it is still the same process first.'
+                  ? 'Stops and reruns the same command.'
+                  : 'Stops this process gracefully.'
               }
             >
               {(current) => (
@@ -293,7 +293,7 @@ export function StopDialog(props: {
               void requestPlan()
             }}
             label="Force stop if it is still running after 10 seconds"
-            description="Off by default. Forcing skips the process’s own clean shutdown."
+            description="Skips the process’s clean shutdown."
           />
         </Show>
 

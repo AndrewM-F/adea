@@ -29,7 +29,7 @@ describe('child evidence', () => {
   test('no read supplied is not connected, never "no children"', () => {
     const evidence = deriveChildEvidence(undefined)
     expect(evidence.kind).toBe('not_connected')
-    expect(evidence.summary).toContain('not connected')
+    expect(evidence.summary).toContain('aren’t shown here')
   })
 
   test('each unavailable code is named and carries no empty set or count', () => {
@@ -213,7 +213,7 @@ describe('per-child Cancel job (#1177)', () => {
     const cancel = rowsOf([child({ stopRequested: true })])[0]?.cancel
     expect(cancel).toEqual({
       available: false,
-      reason: 'Cancellation is already requested. It stays pending until the runtime confirms it.',
+      reason: 'Cancellation requested. Waiting for the runtime.',
     })
   })
 
@@ -292,6 +292,6 @@ describe('child evidence through the supplier', () => {
     expect(wired.controls.descendant_cancel.available).toBe(false)
     expect(wired.controls.lead_stop.available).toBe(false)
     const unwired = view(observations)
-    expect(unwired.controls.job_cancel.reason).toContain('control-plane issue 935')
+    expect(unwired.controls.job_cancel.reason).toContain('isn’t available yet')
   })
 })

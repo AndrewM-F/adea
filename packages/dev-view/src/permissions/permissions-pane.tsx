@@ -86,7 +86,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
         if (token !== refreshSequence) return
         setSnapshot(fallback.permissions)
       }
-      setAnnouncement('Could not re-check permissions; the desktop shell did not answer.')
+      setAnnouncement('Couldn’t re-check permissions.')
     } finally {
       if (token === refreshSequence) setBusy(false)
     }
@@ -164,8 +164,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
       </div>
       <Show when={!bridgeReachable()}>
         <p class="dev-permissions__notice" role="note">
-          The desktop shell is not connected, so permission states cannot be checked in this lane.
-          No status below is a guess.
+          Open Adea Desktop to check permissions.
         </p>
       </Show>
       <For each={groups()}>

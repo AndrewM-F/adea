@@ -102,7 +102,7 @@ function errorFields(error: unknown): ErrorLike {
 export function controlPlaneLoadNotice(subject: string, error: unknown): string {
   const { code, status } = errorFields(error)
   if (code === 'CONTROL_PLANE_UNAVAILABLE' || status === 503)
-    return 'The Control Plane is unavailable right now. Try again later.'
+    return 'Control Plane unavailable. Try later.'
   if (status === 404 && code !== 'workspace_unavailable')
     return `This Control Plane does not offer ${subject.toLowerCase()} yet.`
   if (status === 401) return 'Sign in to see this.'
@@ -116,9 +116,8 @@ export function controlPlaneLoadNotice(subject: string, error: unknown): string 
 export function providerKeysLoadNotice(error: unknown): string {
   const { code, status } = errorFields(error)
   if (code === 'pi_device_unavailable')
-    return "This machine's Pi host is not running for this workspace. Start it to manage its providers."
-  if (status === 404)
-    return "Providers stay on the workspace's machine. Manage them in the Adea desktop app there."
+    return "Pi host isn't running. Start it to manage providers."
+  if (status === 404) return 'Manage providers in Adea Desktop.'
   if (status === 401) return 'Sign in to see this.'
   return 'Providers could not be loaded. Try again.'
 }
@@ -130,20 +129,20 @@ export function controlPlaneActionNotice(action: string, error: unknown): string
     case 'CATALOG_ITEM_READ_ONLY':
       return 'System items are read-only for workspaces.'
     case 'CATALOG_CONTENT_INVALID':
-      return 'The Control Plane rejected the skill: its manifest or content does not match the skill schema.'
+      return 'Skill doesn’t match the schema.'
     case 'CATALOG_CREDENTIAL_INPUT_REJECTED':
-      return 'Skills cannot contain credentials. Remove secrets from the manifest and content.'
+      return 'Remove secrets from the skill.'
     case 'CATALOG_DISPLAY_NAME_CONFLICT':
-      return 'Another skill in this workspace already uses that name.'
+      return 'That name is taken.'
     case 'CREDENTIAL_SECRET_INVALID':
       return 'The vault did not accept that secret.'
     case 'CREDENTIAL_CONNECTOR_IN_USE':
     case 'CREDENTIAL_EXISTS':
-      return 'That provider is already connected on this machine. Replace its key instead.'
+      return 'Already connected. Replace its key instead.'
     case 'provider_not_supported_on_device':
       return "This machine's Pi host cannot use keys for that provider, and Adea never stores provider keys in the cloud."
     case 'pi_device_unavailable':
-      return "This machine's Pi host is not running for this workspace. Start it and try again."
+      return "Pi host isn't running. Start it and try again."
     default:
       break
   }
@@ -154,7 +153,7 @@ export function controlPlaneActionNotice(action: string, error: unknown): string
     return `${action} was rejected. Check the fields and try again.`
   if (status === 404) return `${action} failed: the item no longer exists or is not offered yet.`
   if (code === 'CONTROL_PLANE_UNAVAILABLE' || status === 503)
-    return 'The Control Plane is unavailable right now. Try again later.'
+    return 'Control Plane unavailable. Try later.'
   return `${action} failed. Try again.`
 }
 

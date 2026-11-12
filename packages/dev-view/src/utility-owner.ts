@@ -38,7 +38,7 @@ export function createUnavailableDevUtilityRuntime(
       error: {
         code: reason,
         retryable: false,
-        message: 'Dev Runtime is unavailable until its authenticated command channel is ready.',
+        message: 'Dev Runtime isn’t ready yet.',
         observedAt: new Date().toISOString(),
       },
     }),

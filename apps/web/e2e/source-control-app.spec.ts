@@ -566,22 +566,18 @@ test.describe('source control app', () => {
     await openHarness(page, '?scenario=unregistered')
     const sidebar = page.getByRole('complementary', { name: 'Accounts and projects' })
     await expect(
-      sidebar.getByText(/5 projects are not listed because their repositories are not registered/)
+      sidebar.getByText(/5 projects are hidden: their repositories aren’t registered/)
     ).toBeVisible()
-    await expect(
-      sidebar.getByText(/Adoption runs automatically when a project is added/)
-    ).toBeVisible()
-    await expect(sidebar.getByText(/remove repositories from the registry/)).toBeVisible()
-    await expect(sidebar.getByText(/1 archived project is also not registered/)).toBeVisible()
+    await expect(sidebar.getByText(/Fix them in Dev › Repositories/)).toBeVisible()
+    await expect(sidebar.getByText(/1 archived project too/)).toBeVisible()
     await page.getByRole('button', { name: 'Connect account' }).click()
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
     await expect(
-      dialog.getByText('Checking confirms the CLI sign-in Adea uses for your pull requests.')
+      dialog.getByText('Checks the CLI sign-in Adea uses for pull requests.')
     ).toBeVisible()
     await expect(
-      dialog.getByText(/Adoption runs automatically when a project is added/)
+      dialog.getByText('Projects with a GitHub or GitLab origin show up here.')
     ).toBeVisible()
-    await expect(dialog.getByText(/adopt or remove repositories/)).toBeVisible()
   })
 
   test('a completed auto-adopt lists the project without any client adopt command', async ({
@@ -595,7 +591,7 @@ test.describe('source control app', () => {
     await openHarness(page, '?scenario=auto-adopt')
     const sidebar = page.getByRole('complementary', { name: 'Accounts and projects' })
     await expect(
-      sidebar.getByText(/5 projects are not listed because their repositories are not registered/)
+      sidebar.getByText(/5 projects are hidden: their repositories aren’t registered/)
     ).toBeVisible()
     // The notice renders as soon as the catalog flips `catalogLoaded`, which
     // happens mid-sync; `sync()` sets `syncedAt` only at the very end, and a

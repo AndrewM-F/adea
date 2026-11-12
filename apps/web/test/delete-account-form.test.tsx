@@ -81,24 +81,24 @@ describe('deleting the signed-in account', () => {
     await confirm(container, ' person@example.TEST ')
     expect(deletions).toEqual([{ password: 'account password long' }])
     expect(container.querySelector('form')).toBeNull()
-    expect(text(container, 'status')).toContain('Your account is deleted')
-    expect(text(container, 'status')).toContain('keep working on their own computers')
+    expect(text(container, 'status')).toContain('Account deleted')
+    expect(text(container, 'status')).toContain('Desktop apps keep working offline')
   })
 
   test('a mistyped email deletes nothing', async () => {
     const container = mount()
     await confirm(container, 'someone.else@example.test')
     expect(deletions).toEqual([])
-    expect(text(container, 'alert')).toContain('Type the email address of this account')
+    expect(text(container, 'alert')).toContain('Type the email exactly as shown')
     expect(container.querySelector('form')).not.toBeNull()
   })
 
   test('each refusal keeps the form and says that nothing was changed', async () => {
     for (const [code, phrase] of [
-      ['OWNS_WORKSPACES', 'owns a workspace besides its personal one'],
-      ['PERSONAL_WORKSPACE_SHARED', 'Other people are members'],
+      ['OWNS_WORKSPACES', 'You own another workspace'],
+      ['PERSONAL_WORKSPACE_SHARED', 'Remove other members'],
       ['INVALID_PASSWORD', 'That password is not right'],
-      ['CREDENTIAL_ACCOUNT_NOT_FOUND', 'has no password yet'],
+      ['CREDENTIAL_ACCOUNT_NOT_FOUND', 'No password yet'],
       ['internal_server_error', 'could not delete the account right now'],
     ] as const) {
       const container = mount()

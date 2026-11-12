@@ -42,13 +42,13 @@ function cortanaAddOnFailureCopy(code: string): string {
       return "That project name can't be used. Use letters, numbers, dots, dashes or underscores."
     case 'integrity_failure':
     case 'corrupt':
-      return "Cortana's files on this computer don't match the signed release. Uninstall and install it again."
+      return "Files don't match the signed release. Reinstall."
     case 'start_failed':
       return "Cortana didn't start. Nothing changed. Try again."
     case 'update_not_newer':
-      return 'This Cortana is already as new as the release on your update channel.'
+      return 'Cortana is up to date.'
     case 'update_rolled_back':
-      return "The new Cortana didn't start, so the previous version was put back. Its memory and projects are unchanged."
+      return 'Update failed and was rolled back. Nothing lost.'
     case 'update_failed':
       return "Cortana couldn't be updated. The installed version and its memory are unchanged."
     case 'update_in_progress':
@@ -282,10 +282,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                 <Show when={state()?.version}>{(current) => <> from {current()}</>}</Show> to{' '}
                 {release.version}
               </Text>
-              <Text variant="caption">
-                Cortana's memory, sources and projects stay. If the new version doesn't start, the
-                current one is put back.
-              </Text>
+              <Text variant="caption">Memory and sources are kept. Rolls back if it fails.</Text>
               <Text variant="caption">Cortana {release.version} will be able to:</Text>
               <ul class="list-disc ps-5" aria-label="Cortana permissions">
                 <For each={release.requestedPermissions}>
@@ -318,14 +315,10 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
               <Show
                 when={availability() !== 'corrupt'}
                 fallback={
-                  <Text variant="caption">
-                    Cortana's files are damaged, so its memory can't be exported.
-                  </Text>
+                  <Text variant="caption">Cortana's files are damaged. Export unavailable.</Text>
                 }
               >
-                <Text variant="caption">
-                  Uninstalling deletes Cortana and its memory. Export the memory to a folder first.
-                </Text>
+                <Text variant="caption">Deletes Cortana and its memory. Export first.</Text>
                 <div class="flex flex-wrap items-center gap-2">
                   <Button
                     size="sm"
@@ -404,8 +397,8 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                       }}
                     />
                     <Text variant="caption" id="cortana-add-on-project-help">
-                      Agents in this workspace read context from this project and save only the
-                      memories you approve to it. Nothing leaves this computer.
+                      Agents read this project and save memories you approve. Stays on this
+                      computer.
                     </Text>
                     <div class="flex flex-wrap gap-2">
                       <Button size="sm" type="submit" disabled={busy() || !projectValid()}>

@@ -121,9 +121,8 @@ export function ApprovalRequests(props: {
 
 const ACCESS_COPY: Record<Exclude<RelayAccessState, 'approved'>, string> = {
   pending: "History opens here once the owner's main machine approves this browser.",
-  confirm_primary:
-    'The main machine approved this browser. Compare its code in Settings to open history.',
-  revoked: 'This browser was removed on the main machine. Ask again in Settings to open history.',
+  confirm_primary: 'Approved. Confirm the code in Settings.',
+  revoked: 'This browser was removed. Ask again in Settings.',
 }
 
 /**

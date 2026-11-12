@@ -115,9 +115,7 @@ export function TaskBoard(props: Props) {
       opener = undefined
       setCreating(false)
       props.onSelect(null)
-      setBoardError(
-        'Task details could not be loaded. Check your connection, then reload to try again.'
-      )
+      setBoardError('Couldn’t load task details. Reload.')
     },
   })
   const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
@@ -162,7 +160,7 @@ export function TaskBoard(props: Props) {
     try {
       await props.onQueue(task)
     } catch {
-      setBoardError('This task could not be started. It may have changed elsewhere; try again.')
+      setBoardError('Couldn’t start this task. Try again.')
     }
   }
 
@@ -191,7 +189,7 @@ export function TaskBoard(props: Props) {
     try {
       await action(task)
     } catch {
-      setBoardError('This task could not be moved. It may have changed elsewhere; try again.')
+      setBoardError('Couldn’t move this task. Try again.')
     }
   }
 

@@ -26,7 +26,7 @@ export function HarnessStatusSection(props: HarnessStatusSectionProps) {
       when={hasDevUtilitySession(context())}
       fallback={
         <p class="dev-pane-state__line" role="status">
-          Agent status is unavailable until this view is bound to a canonical runtime session.
+          No session attached.
         </p>
       }
     >

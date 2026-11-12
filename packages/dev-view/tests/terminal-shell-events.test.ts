@@ -64,7 +64,7 @@ describe('integration availability', () => {
     expect(integrationActive(state)).toBe(true)
     const presentation = integrationPresentation(state)
     expect(presentation.status).toBe('active')
-    expect(presentation.detail).toContain('authenticated')
+    expect(presentation.detail).toContain('Shell integration on')
   })
 
   test('no wrapper and no traffic degrades typed, never silently', () => {

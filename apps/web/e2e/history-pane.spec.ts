@@ -91,12 +91,12 @@ test('keeps the incomplete warning while searching a replay that is not proven',
   await mount(page, '?unconfirmed=1')
   await page.getByRole('textbox', { name: 'Search this conversation' }).fill('deploy')
   await expect(page.getByRole('status').filter({ hasText: 'result' })).toContainText('for “deploy”')
-  await expect(page.getByText('Not confirmed complete')).toBeVisible()
+  await expect(page.getByText('Earlier prompts may still be loading')).toBeVisible()
 })
 
 test('pages through a full 1,000-event window without dropping rows', async ({ page }) => {
   await mount(page, '?turns=995&bounded=1')
-  await expect(page.getByText('Showing the latest events only.')).toBeVisible()
+  await expect(page.getByText('Latest events only. Older ones expired.')).toBeVisible()
   await page.getByRole('textbox', { name: 'Search this conversation' }).fill('filler prompt')
   const results = page.getByRole('list', { name: 'Search results' }).getByRole('listitem')
   await expect(results).toHaveCount(100)
@@ -176,12 +176,12 @@ test.describe('showing an event in the pane', () => {
     page,
   }) => {
     await mount(page, '?focus=event-gone&unconfirmed=1')
-    await expect(page.getByText('Not confirmed complete')).toBeVisible()
+    await expect(page.getByText('Earlier prompts may still be loading')).toBeVisible()
     await page.waitForTimeout(500)
     await expect(page.getByTestId('jumps')).toHaveText('')
     // The proof arrives with no such event: only now is it reported missing.
     await expect(page.getByTestId('jumps')).toHaveText('focus:missing')
-    await expect(page.getByText('Not confirmed complete')).toHaveCount(0)
+    await expect(page.getByText('Earlier prompts may still be loading')).toHaveCount(0)
   })
 
   test('shows an event that has already arrived without waiting for the proof', async ({
@@ -202,11 +202,7 @@ test.describe('all sessions', () => {
       'true'
     )
     await page.getByRole('textbox', { name: 'Search this conversation' }).fill('deploy')
-    await expect(
-      page.getByText(
-        'Searching this session. Switch to All sessions to search the whole workspace.'
-      )
-    ).toBeVisible()
+    await expect(page.getByText('Searching this session only.')).toBeVisible()
     await allSessions(page).click()
     await expect(search(page)).toHaveValue('deploy')
     await expect(allSessions(page)).toHaveAttribute('aria-pressed', 'true')
@@ -256,9 +252,7 @@ test.describe('all sessions', () => {
     await mount(page, '?scope=all')
     await search(page).fill('kubernetes')
     await expect(page.getByText('No matches in 3 sessions')).toBeVisible()
-    await expect(
-      page.getByText('Search covers prompts, replies, tool calls, approvals and statuses.')
-    ).toBeVisible()
+    await expect(page.getByText('Search prompts, replies and tool calls.')).toBeVisible()
 
     await mount(page, '?scope=all&all=loading')
     await expect(page.getByRole('status', { name: 'Searching all sessions' })).toBeVisible()

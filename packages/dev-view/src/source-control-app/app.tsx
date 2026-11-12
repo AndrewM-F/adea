@@ -248,7 +248,7 @@ export function SourceControlApp(props: SourceControlAppProps): JSX.Element {
             title="Source control needs the Adea desktop runtime"
             description={
               props.runtime.state().status === 'unavailable'
-                ? 'Open Adea on your desktop to review and merge pull requests here.'
+                ? 'Open Adea Desktop to review pull requests.'
                 : 'Connecting to the runtime…'
             }
           />
@@ -494,7 +494,7 @@ function ConnectedApp(
             <Match when={state.catalogLoaded()}>
               <StateMessage
                 title="No GitHub or GitLab projects yet"
-                description="Add a project whose repository is on GitHub or GitLab in the Dev view, and its pull requests appear here."
+                description="Add a GitHub or GitLab project in Dev to see its PRs."
               />
             </Match>
           </Switch>

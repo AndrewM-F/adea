@@ -58,7 +58,7 @@ test('an offline chosen machine says so and offers another; nothing moves on its
   expect(machineChoiceCopy({ machine: desk, reason: 'primary' })).toBeNull()
   expect(
     machineChoiceCopy({ machine: null, reason: 'chosen_unavailable', chosenDeviceId: old.deviceId })
-  ).toContain('can no longer run Octy')
+  ).toContain('can’t run Octy')
 })
 
 test('the picker preselects the choice and shows its offline state', async () => {

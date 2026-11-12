@@ -52,7 +52,7 @@ test('unavailable provider fails commands with the stable operation and request 
     error: {
       code: 'channel_unauthenticated',
       retryable: false,
-      message: 'Dev Runtime is unavailable until its authenticated command channel is ready.',
+      message: 'Dev Runtime isn’t ready yet.',
       observedAt: '2026-09-15T12:00:00.000Z',
     },
   })

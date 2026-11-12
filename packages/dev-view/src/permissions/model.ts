@@ -62,26 +62,25 @@ export const PERMISSION_ROWS: readonly PermissionRowMeta[] = Object.freeze([
   {
     id: 'accessibility',
     title: 'Accessibility',
-    purpose: 'Lets Adea drive other apps’ UI for computer-use sessions and scripted automation.',
+    purpose: 'Control other apps for computer use.',
     consequence: 'Computer-use sessions and UI automation cannot start.',
   },
   {
     id: 'screen_recording',
     title: 'Screen Recording',
-    purpose: 'Lets Adea capture the screen for computer-use live view and screenshots.',
+    purpose: 'Capture the screen for computer use.',
     consequence: 'Computer-use screen capture and live view cannot start.',
   },
   {
     id: 'notifications',
     title: 'Notifications',
-    purpose: 'Delivers mention and task notifications when Adea is in the background.',
+    purpose: 'Notify you in the background.',
     consequence: 'Mention and task notifications cannot reach you.',
   },
   {
     id: 'automation_apple_events',
     title: 'Automation (Apple Events)',
-    purpose:
-      'Lets Adea scripts control other apps on this Mac (checked against Finder; macOS grants this per app).',
+    purpose: 'Script other apps on this Mac.',
     consequence: 'Scripts cannot control local apps with Apple Events.',
   },
   {
@@ -93,8 +92,7 @@ export const PERMISSION_ROWS: readonly PermissionRowMeta[] = Object.freeze([
 ] satisfies readonly PermissionRowMeta[])
 
 const UNAVAILABLE_HINTS: Readonly<Record<MacPermissionUnavailableReason, string>> = Object.freeze({
-  capability_unavailable:
-    'Adea cannot check this permission itself. Open System Settings to confirm it.',
+  capability_unavailable: 'Check this in System Settings.',
   unsupported_platform: 'Not applicable: this host is not macOS.',
 })
 
@@ -122,7 +120,7 @@ export function presentPermission(
       return {
         tone: 'attention',
         label: 'Not requested',
-        hint: 'macOS is waiting for your answer, or Adea has not asked yet.',
+        hint: 'Not asked yet.',
       }
     case 'unavailable':
       return {
@@ -216,7 +214,7 @@ export function stateChangeAnnouncement(
 export function snapshotSummary(snapshot: MacPermissionsSnapshot): string {
   if (snapshot.hostPlatform !== 'macos') {
     return snapshot.hostPlatform === 'unknown'
-      ? 'The desktop shell is not connected, so permission states cannot be checked here.'
+      ? 'Open Adea Desktop to check permissions.'
       : 'This host is not macOS; permissions do not apply here.'
   }
   const blocked = snapshot.permissions.filter(
@@ -224,9 +222,7 @@ export function snapshotSummary(snapshot: MacPermissionsSnapshot): string {
   ).length
   if (blocked === 0) {
     const unchecked = snapshot.permissions.filter((report) => report.state === 'unavailable').length
-    return unchecked > 0
-      ? 'Nothing needs attention. Some permissions cannot be checked from this lane.'
-      : 'Everything Adea depends on is granted.'
+    return unchecked > 0 ? 'All set.' : 'Everything Adea depends on is granted.'
   }
   const noun = blocked === 1 ? 'permission needs' : 'permissions need'
   return `${blocked} ${noun} your attention.`

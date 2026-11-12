@@ -8,20 +8,19 @@ import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 
 type AuthClientModule = typeof AuthClient
 
-const LOAD_FAILURE_MESSAGE = 'Adea could not load this page. Check your connection and try again.'
+const LOAD_FAILURE_MESSAGE = 'Couldn’t load. Check your connection.'
 const RATE_LIMIT_MESSAGE = 'Too many attempts. Wait a moment, then try again.'
-const MISMATCH_MESSAGE = 'Type the email address of this account exactly as shown above.'
+const MISMATCH_MESSAGE = 'Type the email exactly as shown.'
 const SIGN_IN_HREF = `/auth/sign-in?returnTo=${encodeURIComponent('/auth/delete-account')}`
 
 /** Fixed copy for each refusal code; provider messages are never shown. */
 const REFUSALS: Readonly<Record<string, string>> = {
-  owns_workspaces:
-    'This account owns a workspace besides its personal one. Adea cannot hand a workspace over or delete it yet, so other people’s work there would be left without an owner. Nothing was changed.',
+  owns_workspaces: 'You own another workspace. Nothing was changed.',
   personal_workspace_shared:
-    'Other people are members of this account’s personal workspace. Remove them from it first. Nothing was changed.',
+    'Remove other members from your personal workspace first. Nothing was changed.',
   invalid_password: 'That password is not right. Nothing was changed.',
   credential_account_not_found:
-    'This account has no password yet. Use “Forgot your password?” on the sign-in page to set one, then come back. Nothing was changed.',
+    'No password yet. Use “Forgot your password?” first. Nothing was changed.',
 }
 
 function loadDefaultAuthClient(): Promise<AuthClientModule> {
@@ -165,8 +164,7 @@ export function DeleteAccountForm(props: {
 
       <Show when={phase() === 'done'}>
         <p class="auth-introduction" role="status" aria-live="polite" aria-atomic="true">
-          Your account is deleted and every place it was signed in is signed out. Desktop apps that
-          used it keep working on their own computers without an account.
+          Account deleted. Desktop apps keep working offline.
         </p>
         <p class="text-center text-sm">
           <TextLink href="/">Back to Adea</TextLink>

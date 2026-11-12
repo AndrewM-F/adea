@@ -24,7 +24,7 @@ export function FilesEditorSettings() {
     <SettingsSection title="Files">
       <SettingsRow
         label="Show hidden and ignored files"
-        help="Lists files that start with a dot and files Git ignores, such as build output and node_modules. Turn it off for a shorter tree. The Git folder itself is never listed."
+        help="Show dotfiles and Git-ignored files."
       >
         <Switch
           checked={showHidden()}
@@ -33,10 +33,7 @@ export function FilesEditorSettings() {
           children={false}
         />
       </SettingsRow>
-      <SettingsRow
-        label="Word wrap"
-        help="Long lines wrap to the width of the editor instead of scrolling sideways. Applies to files that are already open."
-      >
+      <SettingsRow label="Word wrap" help="Wrap long lines to the editor width.">
         <Switch
           checked={preferences().wordWrap}
           onChange={(checked: boolean) => setEditorPreferences({ wordWrap: checked })}
@@ -44,10 +41,7 @@ export function FilesEditorSettings() {
           children={false}
         />
       </SettingsRow>
-      <SettingsRow
-        label="Autosave"
-        help="Saves an edited file for you. A file that changed on disk under you is never overwritten: it still asks you to reload or overwrite."
-      >
+      <SettingsRow label="Autosave" help="Save edits automatically. Never overwrites disk changes.">
         <NativeSelect
           aria-label="Autosave"
           value={preferences().autosave}

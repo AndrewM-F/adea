@@ -69,7 +69,7 @@ describe('workspace memory settings model', () => {
     expect(memoryErrorCode(new Error('memory_stale_revision'))).toBe('memory_stale_revision')
     expect(memoryErrorCode(new Error('ENOENT: /Users/someone/secret'))).toBe('memory_unavailable')
     expect(memoryErrorCode(undefined)).toBe('memory_unavailable')
-    expect(memoryErrorMessage('memory_workspace_unauthorized')).toContain('signed in to')
+    expect(memoryErrorMessage('memory_workspace_unauthorized')).toContain('desktop’s workspace')
     expect(memoryErrorNeedsRefresh('memory_stale_revision')).toBe(true)
     expect(memoryErrorNeedsRefresh('memory_limit_exceeded')).toBe(false)
   })
@@ -77,7 +77,7 @@ describe('workspace memory settings model', () => {
   test('a workspace whose device cleanup is prepared reads as paused, not as unreadable memory', () => {
     const code = memoryErrorCode(new Error('workspace_cleanup_pending'))
     expect(code).toBe('workspace_cleanup_pending')
-    expect(memoryErrorMessage(code)).toContain('memory is paused')
+    expect(memoryErrorMessage(code)).toContain('Memory paused')
     expect(memoryErrorMessage(code)).not.toBe(memoryErrorMessage('memory_unavailable'))
     // The shell changed nothing, so there is nothing to re-read.
     expect(memoryErrorNeedsRefresh(code)).toBe(false)
@@ -90,9 +90,7 @@ describe('workspace memory settings model', () => {
     )
     expect(memoryDateLabel('2026-10-01T12:00:00.000Z', 'en-US')).toBe('Oct 1, 2026')
     expect(memoryDateLabel('not a date')).toBe('')
-    expect(MEMORY_UNAVAILABLE_COPY).toBe(
-      'Memory is stored on your desktop. Open Adea Desktop to manage it.'
-    )
+    expect(MEMORY_UNAVAILABLE_COPY).toBe('Manage memory in Adea Desktop.')
   })
 
   test('states the verified origin of an agent entry and nothing for a user note', () => {
@@ -102,7 +100,7 @@ describe('workspace memory settings model', () => {
       memoryOriginDetail(
         entry('b', at, { source: 'agent', origin: { kind: 'agent', provenance: 'unknown' } })
       )
-    ).toBe('Origin not recorded (added before agent runs were tracked)')
+    ).toBe('Origin unknown')
     const recorded = {
       kind: 'agent',
       provenance: 'recorded',

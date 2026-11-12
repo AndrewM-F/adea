@@ -60,7 +60,7 @@ function messageFor(reason: DevErrorCode): string {
     case 'permission_denied':
       return 'The selected terminal is unavailable for this runtime.'
     default:
-      return 'The selected terminal could not be verified for this session.'
+      return 'Couldn’t verify this terminal.'
   }
 }
 

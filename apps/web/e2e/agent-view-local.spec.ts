@@ -168,7 +168,7 @@ test('no account: search finds the conversation by name and its messages by text
   await box.fill('island')
   const message = dialog.getByRole('option', { name: /please ask me which island/ })
   await expectReachable(message)
-  await expect(dialog).toContainText('Messages are searched on this device')
+  await expect(dialog).toContainText('Searches messages')
   await message.click()
   await expect(dialog).toBeHidden()
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible()

@@ -109,8 +109,7 @@ function modelSetupNotice(name: string, error: unknown): string {
 }
 type Step = 'choose' | 'sign-in' | 'api-key'
 
-const HELP =
-  'The model providers your agents use. Sign-ins and keys stay on this computer and are never sent to Adea.'
+const HELP = 'Model providers for your agents. Keys stay on this computer.'
 
 export default function ProvidersPane(props: {
   client?: AgentHqApiClient
@@ -123,9 +122,7 @@ export default function ProvidersPane(props: {
       keyed
       fallback={
         <SettingsSection title="Providers" help={HELP}>
-          <EmptyDescription role="status">
-            Providers are managed in the Adea desktop app on this workspace's machine.
-          </EmptyDescription>
+          <EmptyDescription role="status">Manage providers in Adea Desktop.</EmptyDescription>
         </SettingsSection>
       }
     >
@@ -478,9 +475,9 @@ function AddProviderDialog(props: {
       }
       description={
         props.step === 'sign-in'
-          ? 'Use the subscription you already pay for. Your browser opens to finish.'
+          ? 'Use your existing subscription.'
           : props.step === 'api-key'
-            ? 'Pick the provider and paste its key. The key stays on this computer.'
+            ? 'Paste a key. It stays on this computer.'
             : 'Choose how to connect.'
       }
     >
@@ -713,8 +710,7 @@ function KeyRow(props: {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Remove {name()}?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    The key is deleted from this computer and agents stop using {name()} models. Add
-                    it again any time.
+                    Deletes the key from this computer.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>

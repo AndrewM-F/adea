@@ -89,8 +89,8 @@ describe('attachment preparation', () => {
     expect(await reasons(file('big.txt', 'x'.repeat(128 * 1024 + 1)))).toContain('128 KiB')
     expect(await reasons(file('bad.txt', new Uint8Array([0xff, 0xfe, 0x41])))).toContain('UTF-8')
     expect(await reasons(file('nul.txt', 'a\u0000b'))).toContain('control characters')
-    expect(await reasons(file('../x.txt', 'a'))).toContain('file name')
-    expect(await reasons(file('.hidden.txt', 'a'))).toContain('file name')
+    expect(await reasons(file('../x.txt', 'a'))).toContain('Invalid name')
+    expect(await reasons(file('.hidden.txt', 'a'))).toContain('Invalid name')
   })
 
   test('the largest accepted file is exactly the host limit', async () => {
@@ -289,7 +289,7 @@ describe('attachment tray', () => {
       const item = latest().items[0]!
       expect(item.state).toBe('unreconciled')
       expect(item.retryable).toBeUndefined()
-      expect(item.message).toContain('cannot confirm whether the host stored')
+      expect(item.message).toContain('confirm the host stored')
       expect(item.message).not.toContain('not stored')
       // Retrying cannot settle it, so it is not offered, and nothing is sent.
       await tray.retry('id1')
@@ -350,7 +350,7 @@ describe('attachment tray', () => {
     // Not "stored" any more: the removal may have committed.
     expect(unknown.state).toBe('removalUnconfirmed')
     expect(unknown.message).not.toContain('not removed')
-    expect(unknown.message).toContain('could not confirm')
+    expect(unknown.message).toContain('Couldn’t confirm removal')
     expect(unknown.attachmentId).toBe(ATTACHMENT_ID)
     // The same removal is simply asked again, and the host answers it as the same request.
     await tray.remove('id1')
@@ -365,7 +365,7 @@ describe('attachment tray', () => {
       await tray.remove('id1')
       const item = latest().items[0]!
       expect(item.state).toBe('unreconciled')
-      expect(item.message).toContain('cannot confirm whether the host removed')
+      expect(item.message).toContain('confirm the host removed')
       await tray.remove('id1')
       expect(latest().items).toHaveLength(0)
     }
@@ -381,7 +381,7 @@ describe('attachment tray', () => {
     }
     const result = await prepareAttachment(unreadable)
     expect(result.ok).toBe(false)
-    expect(!result.ok && result.reason).toContain('could not be read')
+    expect(!result.ok && result.reason).toContain('Couldn’t read this file')
     expect(!result.ok && result.reason).not.toContain('secret')
     const { tray, uploads, latest } = scripted([])
     expect((await tray.add(unreadable)).ok).toBe(false)
@@ -475,8 +475,8 @@ describe('attachments across a generation switch', () => {
       ['lost.txt', 'unreconciled'],
       ['inflight.txt', 'unreconciled'],
     ])
-    expect(items[0]!.message).toContain('whether the host removed')
-    expect(items[1]!.message).toContain('whether the host stored')
+    expect(items[0]!.message).toContain('the host removed')
+    expect(items[1]!.message).toContain('the host stored')
     // They can be dismissed, and a dismissed one is not carried again.
     await next.remove(items[0]!.id)
     expect(next.unresolved().map((entry) => entry.name)).toEqual(['lost.txt', 'inflight.txt'])
@@ -756,7 +756,7 @@ describe('attachment selection', () => {
     const notice = await stageSelection(tray, [unreadable, throwing, file('ok.txt', 'hello')])
     await settle()
     expect(tray.view().items.map((item) => item.name)).toEqual(['ok.txt'])
-    expect(notice).toContain('gone.txt: This file could not be read.')
+    expect(notice).toContain('gone.txt: Couldn’t read this file.')
     expect(notice).toContain('odd.txt')
     expect(notice).not.toContain('NotReadableError')
     expect(await stageSelection(tray, [file('b.txt', 'x')])).toBeUndefined()

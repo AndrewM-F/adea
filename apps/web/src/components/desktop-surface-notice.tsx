@@ -5,7 +5,7 @@ import { toast } from '@adea-ai/ui/components/ui/toast'
 export function showDesktopSurfaceMirrorFailure(retry: () => void): () => void {
   const toastId = toast.show({
     title: "Couldn't confirm window appearance for next launch",
-    description: 'Change the window surface in Appearance settings, or try again here.',
+    description: 'Change it in Appearance settings.',
     tone: 'destructive',
     persistent: true,
     get action() {

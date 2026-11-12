@@ -210,10 +210,7 @@ export function CleanupReview(props: {
         </ActionButton>
         <div class="dev-resources__row-main">
           <span class="dev-resources__row-title">Clean up</span>
-          <span class="dev-resources__row-detail">
-            Nothing is stopped or deleted until you confirm. Each item is checked again right before
-            it runs.
-          </span>
+          <span class="dev-resources__row-detail">Nothing runs until you confirm.</span>
         </div>
       </div>
 
@@ -349,7 +346,7 @@ export function CleanupReview(props: {
           <span class="dev-resources__row-detail">
             {props.mode === 'off'
               ? 'Clean-up suggestions are off.'
-              : 'Adea asks first. Processes Adea did not start are never stopped automatically.'}
+              : 'Adea asks before stopping anything it didn’t start.'}
           </span>
         </span>
         <Button type="button" variant="outline" size="sm" onClick={props.onOpenSettings}>

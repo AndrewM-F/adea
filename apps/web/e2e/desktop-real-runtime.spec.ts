@@ -138,7 +138,7 @@ for (const window of MAC_WINDOWS) {
       await worktree.getByRole('button', { name: 'Create worktree' }).click()
 
       // Not a dead end: the refusal says what is needed and offers it.
-      await expect(worktree).toContainText('Choose that folder to continue')
+      await expect(worktree).toContainText('Choose the folder Adea keeps worktrees in')
       await expect(worktree).not.toContainText('authorized parent root')
       await expectInsideWindow(page, worktree, 8)
       await worktree.getByRole('button', { name: 'Choose the folder…' }).click()
@@ -212,7 +212,7 @@ for (const window of MAC_WINDOWS) {
 
       // Source control without GitHub says so in words; it never shows the CLI's own text.
       await page.getByRole('button', { name: 'Source control', exact: true }).click()
-      const remote = page.getByRole('alert').filter({ hasText: 'GitHub is not connected' })
+      const remote = page.getByRole('alert').filter({ hasText: 'GitHub isn’t connected' })
       await expect(remote).toBeVisible()
       await expect(page.locator('body')).not.toContainText('gh auth login Alternatively')
       await expectInsideWindow(page, remote, 0)
