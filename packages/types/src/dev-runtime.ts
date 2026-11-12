@@ -1611,9 +1611,27 @@ export type MachineRoot = Readonly<{
   runtimeSessionId: string
 }>
 
+/** The harness executables Adea looks for on a machine, each named by its program. */
+const machineHarnessFamilies = [
+  'claude',
+  'codex',
+  'pi',
+  'opencode',
+  'cursor-agent',
+  'kiro-cli',
+  'devin',
+  'hermes',
+  'kilo',
+  'gemini',
+  'qwen',
+  'goose',
+  'copilot',
+  'auggie',
+] as const
+
 /** A harness Adea looks for on a machine; `path` is where it found it, null when it is not installed. */
 export type MachineHarness = Readonly<{
-  family: 'claude' | 'codex' | 'pi' | 'opencode'
+  family: (typeof machineHarnessFamilies)[number]
   path: string | null
 }>
 
@@ -4394,7 +4412,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
   if (name === 'MachineHarness') {
     const item = record(value, path)
     exactKeys(item, ['family', 'path'], [], path)
-    if (!['claude', 'codex', 'pi', 'opencode'].includes(item.family as string))
+    if (!(machineHarnessFamilies as readonly string[]).includes(item.family as string))
       fail(`${path}.family`, 'expected a known harness family')
     if (item.path !== null) stringValue(item.path, `${path}.path`, 1, 4096)
     return value

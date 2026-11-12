@@ -73,6 +73,12 @@ export type HarnessFamilySpec = Readonly<{
   homeRelativePaths: readonly string[]
   /** Fixed absolute directories probed last. */
   absolutePaths: readonly string[]
+  /**
+   * Folders inside a macOS app that ship this harness's CLI (`ChatGPT.app/Contents/Resources/
+   * codex-cli/bin`). Looked for in /Applications, ~/Applications and one folder below either, after
+   * every standalone install, so a CLI the person installed themselves always wins.
+   */
+  appBundlePaths?: readonly string[]
   /** Fixed version-probe argv appended after the executable path. */
   versionArgv: readonly string[]
   /**
@@ -148,6 +154,8 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     envOverride: 'ADEA_HARNESS_CODEX_EXECUTABLE',
     homeRelativePaths: ['.local/bin'],
     absolutePaths: ['/opt/homebrew/bin', '/usr/local/bin'],
+    // The ChatGPT desktop app ships the Codex CLI.
+    appBundlePaths: ['ChatGPT.app/Contents/Resources/codex-cli/bin'],
     versionArgv: ['--version'],
     authMarkers: ['.codex/auth.json'],
     capabilities: ['native', 'models', 'resume'],
@@ -232,6 +240,7 @@ function acpHarness(options: {
   acpArgv: readonly string[]
   homeRelativePaths?: readonly string[]
   absolutePaths?: readonly string[]
+  appBundlePaths?: readonly string[]
 }): HarnessFamilySpec {
   return {
     family: options.family,
@@ -241,6 +250,7 @@ function acpHarness(options: {
     envOverride: `ADEA_HARNESS_${options.family.toUpperCase().replaceAll('-', '_')}_EXECUTABLE`,
     homeRelativePaths: options.homeRelativePaths ?? ['.local/bin'],
     absolutePaths: [...(options.absolutePaths ?? []), '/opt/homebrew/bin', '/usr/local/bin'],
+    ...(options.appBundlePaths ? { appBundlePaths: options.appBundlePaths } : {}),
     versionArgv: ['--version'],
     authMarkers: [],
     selfManagedAuth: true,
@@ -271,7 +281,7 @@ const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
     displayName: 'Kiro',
     executableNames: ['kiro-cli'],
     acpArgv: ['acp'],
-    absolutePaths: ['/Applications/Kiro CLI.app/Contents/MacOS'],
+    appBundlePaths: ['Kiro CLI.app/Contents/MacOS'],
   }),
   acpHarness({
     family: 'devin',

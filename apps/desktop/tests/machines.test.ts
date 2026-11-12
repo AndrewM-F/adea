@@ -29,6 +29,7 @@ import {
 } from '../shell/src/herdr-core/machine-roots'
 import {
   chooseKnownHostsPath,
+  HARNESS_FAMILIES,
   createMachines,
   MachineError,
   parseKeyScan,
@@ -587,12 +588,12 @@ suite('dev.machine.* operations', () => {
       error: { code: 'not_found' },
     })
     const found = (await call('dev.machine.harnesses', { machine: 'box' })) as any
-    expect(found.value.items).toEqual([
-      { family: 'claude', path: join(bin, 'claude') },
-      { family: 'codex', path: null },
-      { family: 'pi', path: null },
-      { family: 'opencode', path: null },
-    ])
+    expect(found.value.items).toEqual(
+      HARNESS_FAMILIES.map((family) => ({
+        family,
+        path: family === 'claude' ? join(bin, 'claude') : null,
+      }))
+    )
     const harnessBody = (family: string, extra: Record<string, unknown> = {}) => ({
       rootId,
       family,

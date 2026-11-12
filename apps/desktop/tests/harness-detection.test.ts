@@ -14,6 +14,7 @@ import {
   parseLoginShellPath,
 } from '../shell/src/dev-runtime/discovery/login-path'
 import {
+  appBundleBins,
   interpreterDirs,
   resolveExecutable,
   spawnVersionProbe,
@@ -189,6 +190,40 @@ describe('an npm-installed harness on a bare PATH', () => {
       expect(launch?.env['PATH']?.split(':')).toContain(`${realpathSync(prefix)}/bin`)
     })
   )
+})
+
+describe('CLIs shipped inside apps', () => {
+  const bundled = '/Applications/AI/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
+  const probe = {
+    isRegularFile: (path: string) => path === bundled,
+    realPath: (path: string) => path,
+    listDirectory: (path: string) =>
+      path === '/Applications' ? ['Safari.app', 'AI', '.hidden'] : [],
+  }
+
+  test('looks in /Applications, ~/Applications and plain folders inside them', () => {
+    expect(appBundleBins(['Kiro CLI.app/Contents/MacOS'], '/Users/me', probe)).toEqual([
+      '/Applications/Kiro CLI.app/Contents/MacOS',
+      '/Applications/AI/Kiro CLI.app/Contents/MacOS',
+      '/Users/me/Applications/Kiro CLI.app/Contents/MacOS',
+    ])
+  })
+
+  test('finds the Codex CLI the ChatGPT app ships, after any standalone install', () => {
+    const spec = harnessFamilySpec('codex')!
+    const found = resolveExecutable({ spec, env: { HOME: '/Users/me', PATH: '/usr/bin' }, probe })
+    expect(found.found && found.identity).toBe(bundled)
+    expect(found.found && found.label).toBe('codex (app)')
+    const standalone = resolveExecutable({
+      spec,
+      env: { HOME: '/Users/me', PATH: '/usr/bin' },
+      probe: {
+        ...probe,
+        isRegularFile: (path) => path === bundled || path === '/Users/me/.local/bin/codex',
+      },
+    })
+    expect(standalone.found && standalone.identity).toBe('/Users/me/.local/bin/codex')
+  })
 })
 
 describe('login shell PATH', () => {
