@@ -47,9 +47,10 @@ desktop-daily:linux-x64:
   tags: [linux-x64, tests]
   variables:
     ADEA_RUNNER_PLATFORM: linux/amd64
-    # TypeScript 7's tsc launcher re-execs its native binary with process.execve, which aborts with
-    # EINVAL in the emulated x86-64 container. Without execve it falls back to a child process.
-    NODE_OPTIONS: --import=data:text/javascript,delete%20process.execve
+    # vp run's file-access tracker (fspy) intercepts each task's execve, and under Rosetta that makes
+    # every exec of TypeScript 7's static native tsc fail with EINVAL. The uncached mode runs tasks
+    # untracked; a release build never reuses a cache anyway.
+    ADEA_TASK_CACHE: 'off'
     DESKTOP_LINUX_PACKAGES: awscli libx11-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxcomposite-dev libxdamage-dev libxext-dev libxrender-dev libxtst-dev libasound2-dev libnss3 libgbm1
   before_script:
     - apt-get update -qq
