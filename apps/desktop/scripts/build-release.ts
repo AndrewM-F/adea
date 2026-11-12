@@ -8,7 +8,9 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { macosSigningEnv, tarEnv } from '@adea-ai/app-framework/desktop-build'
 import { createMacosDmg } from '@adea-ai/app-framework/macos-dmg'
+import { isReleaseVersion } from '@adea-ai/app-framework/release-version'
 import {
   canonicalArtifactsBaseUrl,
   canonicalReleasesBaseUrl,
@@ -17,8 +19,7 @@ import { buildCliArtifact } from './cli.mjs'
 import { shellRoot, stageShellBuildInputs } from './stage-shell.mjs'
 
 const version = process.env.ADEA_APP_RELEASE_VERSION
-if (!version || version.length > 64 || !/^\d+\.\d+\.\d+(?:-dev\.\d+)?$/.test(version))
-  throw new Error('build:release requires ADEA_APP_RELEASE_VERSION')
+if (!isReleaseVersion(version)) throw new Error('build:release requires ADEA_APP_RELEASE_VERSION')
 const repositoryRoot = resolve(shellRoot, '..', '..', '..')
 
 function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env) {
@@ -38,17 +39,13 @@ run('bun', ['install', '--frozen-lockfile'], shellRoot)
 await stageShellBuildInputs()
 run('node', [join(repositoryRoot, 'scripts', 'verify-release-toolchain.mjs')], shellRoot)
 
-const env = { ...process.env }
-if (process.platform === 'darwin' && !env.ELECTROBUN_DEVELOPER_ID?.trim()) {
-  // Hutch's built-in release signer accepts `-` for an ad-hoc seal. Keep an
-  // explicitly configured Developer ID unchanged; this lane needs no Apple
-  // credentials.
-  env.ELECTROBUN_DEVELOPER_ID = '-'
+// On macOS, Hutch's built-in release signer gets `-` for an ad-hoc seal unless a
+// Developer ID is explicitly configured; this lane needs no Apple credentials. On
+// Windows, Git for Windows' GNU tar is told D: is not a remote host.
+const env: NodeJS.ProcessEnv = {
+  ...tarEnv(macosSigningEnv(process.env, process.platform, 'stable')),
 }
 if (process.platform === 'win32') {
-  // Git for Windows supplies GNU tar, which otherwise treats D: as a remote host.
-  const tar = spawnSync('tar', ['--version'], { encoding: 'utf8' })
-  if (/GNU tar/i.test(tar.stdout ?? '')) env.TAR_OPTIONS = '--force-local'
   // The installer's extractor is rebuilt from the pinned Electrobun source with
   // the framework's shortcut patch, then the stable build packages it.
   run(

@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   createDesktopAuthorizationAttempt,
@@ -553,7 +553,13 @@ describe('desktop auth callback packaging', () => {
   })
 
   test('declares the open-url seam instead of guessing the Electrobun runtime', () => {
-    const ambient = readFileSync(join(shellDir, 'src/electrobun.d.ts'), 'utf8')
+    const tsconfig = JSON.parse(readFileSync(join(shellDir, 'tsconfig.json'), 'utf8'))
+    expect(tsconfig.compilerOptions.types).toContain('@adea-ai/app-framework/electrobun-types')
+    const releaseVersion = Bun.resolveSync('@adea-ai/app-framework/release-version', shellDir)
+    const ambient = readFileSync(
+      join(dirname(releaseVersion), '../native/electrobun-types.d.ts'),
+      'utf8'
+    )
     expect(ambient).toContain("on(name: 'open-url'")
   })
 })

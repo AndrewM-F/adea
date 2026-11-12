@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tarEnv } from '@adea-ai/app-framework/desktop-build'
 import { simPayloadOffenders } from '../../../scripts/check-desktop-sim-payload.mjs'
 import { assertReleaseTarget } from './verify-release-target.mjs'
 
@@ -30,15 +31,11 @@ const CEF_HELPER = /(?:^|\/)[^/]+ Helper(?: \((?:GPU|Renderer|Plugin|Alerts)\))?
 const CEF_RUNTIME = { 'linux-x64': '/libcef.so', 'windows-x64': '/libcef.dll' }
 
 // Git for Windows supplies GNU tar, which otherwise treats a D: path as a remote host.
-const tarEnv =
-  process.platform === 'win32' &&
-  /GNU tar/i.test(spawnSync('tar', ['--version'], { encoding: 'utf8' }).stdout ?? '')
-    ? { ...process.env, TAR_OPTIONS: '--force-local' }
-    : process.env
+const archiveEnv = tarEnv(process.env)
 
 function tar(args, encoding = 'utf8') {
   const result = spawnSync('tar', ['--zstd', ...args], {
-    env: tarEnv,
+    env: archiveEnv,
     encoding,
     maxBuffer: 512 * 1024 * 1024,
     timeout: 120_000,

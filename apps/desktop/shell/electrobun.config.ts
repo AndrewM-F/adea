@@ -1,3 +1,5 @@
+import { signsMacosBuild } from '@adea-ai/app-framework/desktop-build'
+import { isReleaseVersion } from '@adea-ai/app-framework/release-version'
 import { createRendererProfile } from '@adea-ai/app-framework/renderer-profile'
 import type { ElectrobunConfig } from 'electrobun'
 import desktopPackage from '../package.json'
@@ -5,8 +7,7 @@ import desktopPackage from '../package.json'
 // The release workflow builds with the planned release version (a calendar
 // version, `-dev.N` for dev builds); every other build uses the package version.
 const version = process.env.ADEA_APP_RELEASE_VERSION ?? desktopPackage.version
-if (version.length > 64 || !/^\d+\.\d+\.\d+(?:-dev\.\d+)?$/.test(version))
-  throw new Error('Invalid desktop release version')
+if (!isReleaseVersion(version)) throw new Error('Invalid desktop release version')
 
 // Adea desktop shell: Bun main process with bundled CEF
 // (docs/decisions/0006-browser-lanes-and-desktop-shell.md). The framework's CEF
@@ -84,7 +85,7 @@ export default {
       // The release builder supplies an ad-hoc identity unless a Developer ID
       // was explicitly configured; ordinary builds without an identity stay
       // unsigned.
-      codesign: Boolean(process.env.ELECTROBUN_DEVELOPER_ID?.trim()),
+      codesign: signsMacosBuild(process.env),
       // The release build (apps/desktop/scripts/build-release.ts) creates the
       // DMG with the framework's sized disk image; local builds keep Hutch's.
       createDmg: process.env.ADEA_RELEASE_EXTERNAL_DMG !== '1',

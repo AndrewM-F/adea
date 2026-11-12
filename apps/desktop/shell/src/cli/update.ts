@@ -31,7 +31,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { updatePlatform, updateTrust } from '@adea-ai/app-framework/desktop-updater'
-import { versionLessThan } from '@adea-ai/app-framework/release-version'
+import { isReleaseVersion, versionLessThan } from '@adea-ai/app-framework/release-version'
 import type { ReleaseTrust, VerifiedRelease } from '@adea-ai/app-framework/signed-release'
 import { discoverSignedRelease } from '@adea-ai/app-framework/update-discovery'
 import { downloadVerifiedRelease } from '@adea-ai/app-framework/update-download'
@@ -45,7 +45,13 @@ export type CliPlatform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
 
 /** The largest archive an update downloads; a release is far smaller. */
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
-const RELEASE_ROOT = /^adea-cli-v\d+\.\d+\.\d+(?:-dev\.\d+)?-(macos-arm64|linux-x64|windows-x64)$/
+const RELEASE_ROOT = /^adea-cli-v(.+)-(macos-arm64|linux-x64|windows-x64)$/
+
+/** The platform of a release root directory (`adea-cli-v<version>-<platform>`), or null. */
+function releaseRootPlatform(name: string): CliPlatform | null {
+  const match = RELEASE_ROOT.exec(name)
+  return match && isReleaseVersion(match[1]) ? (match[2] as CliPlatform) : null
+}
 
 export function parseCliUpdateChannel(value: string | undefined): CliUpdateChannel | undefined {
   if (value === undefined) return undefined
@@ -115,8 +121,8 @@ export function locateCliInstall(
 ): CliInstall | null {
   const root = dirname(resolve(entryDir))
   const name = basename(root)
-  const match = RELEASE_ROOT.exec(name)
-  if (basename(resolve(entryDir)) !== 'lib' || !match || match[1] !== options.platform) return null
+  if (basename(resolve(entryDir)) !== 'lib' || releaseRootPlatform(name) !== options.platform)
+    return null
   const releasesDir = dirname(root)
   if (options.platform === 'windows-x64')
     return {
@@ -312,7 +318,8 @@ export async function updateCli(
     const linked = switchLink(install, root, launcher)
     // Keep the new release and the running one; drop the rest.
     for (const entry of readdirSync(install.releasesDir)) {
-      if (!RELEASE_ROOT.test(entry) || entry === root || entry === install.current) continue
+      if (releaseRootPlatform(entry) === null || entry === root || entry === install.current)
+        continue
       rmSync(join(install.releasesDir, entry), { recursive: true, force: true })
     }
     return {
@@ -356,7 +363,8 @@ function switchLink(install: CliInstall, root: string, launcher: string): boolea
   if (existing !== undefined) {
     const resolved = isAbsolute(existing) ? existing : resolve(dirname(path), existing)
     const owner = relative(install.releasesDir, resolved).split(sep)
-    if (owner.length !== 3 || !RELEASE_ROOT.test(owner[0]!) || owner[1] !== 'bin') return false
+    if (owner.length !== 3 || releaseRootPlatform(owner[0]!) === null || owner[1] !== 'bin')
+      return false
   }
   if (!existsSync(dirname(path))) return false
   symlinkSync(launcher, next)

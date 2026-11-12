@@ -13,14 +13,13 @@ import { join } from 'node:path'
 import { updatePlatform } from '@adea-ai/app-framework/desktop-updater'
 import { releaseChannelForUpdate } from '@adea-ai/app-framework/update-channel-store'
 import type { InstallerPlatform } from '@adea-ai/app-framework/installer-layout'
-import type { UpdateChannel } from '@adea-ai/app-framework/release-version'
+import { type FeedRelease, parseFeedRelease } from '@adea-ai/app-framework/release-feed'
+import { isReleaseTag, type UpdateChannel } from '@adea-ai/app-framework/release-version'
 
 import releaseConfig from '../../../release-config.json' with { type: 'json' }
 
 /** Cortana's feed beside Adea's own, under the same release base. */
 const CORTANA_FEED = `${releaseConfig.releaseFeed.base}cortana/`
-const RELEASE_TAG = /^v\d+\.\d+\.\d+(?:-dev\.\d+)?$/
-const SHA256_HEX = /^[0-9a-f]{64}$/
 const MAX_RELEASE_JSON_BYTES = 256 * 1024
 const MAX_MANIFEST_BYTES = 64 * 1024
 const MAX_ARTIFACT_BYTES = 1024 * 1024 * 1024
@@ -40,7 +39,7 @@ class ReleaseRefusal extends Error {
   }
 }
 
-type FeedAsset = Readonly<{ name: string; size: number; sha256: string }>
+type FeedAsset = FeedRelease['assets'][number]
 
 /** The add-on's asset names for one tag and platform, exactly as Cortana's release lane names them. */
 export function cortanaAddOnAssetNames(tag: string, platform: InstallerPlatform) {
@@ -115,47 +114,37 @@ async function readBytes(response: Response, limit: number): Promise<Buffer> {
   return Buffer.concat(pieces)
 }
 
-/** release.json, or a channel pointer that copies it: the release tag and its asset inventory. */
+/**
+ * release.json, or a channel pointer that copies it: the release tag and its asset inventory,
+ * validated by the framework's feed parser (a tag of its channel and a unique, well-formed list).
+ */
 async function readInventory(
   feed: CortanaReleaseFeed,
   selector: CortanaReleaseSelector
-): Promise<Readonly<{ tag: string; assets: readonly FeedAsset[] }>> {
+): Promise<FeedRelease> {
   const path =
     'tag' in selector
       ? `${selector.tag}/release.json`
       : `channels/${releaseChannelForUpdate(selector.channel)}.json`
-  let release: unknown
+  let release: FeedRelease
   try {
     const bytes = await readBytes(
       await get(feed, path, METADATA_TIMEOUT_MS),
       MAX_RELEASE_JSON_BYTES
     )
-    release = JSON.parse(bytes.toString('utf8'))
+    release = parseFeedRelease(JSON.parse(bytes.toString('utf8')))
   } catch {
     throw new ReleaseRefusal('release_unavailable')
   }
-  const record = release as { tag?: unknown; assets?: unknown }
-  if (
-    typeof record?.tag !== 'string' ||
-    !RELEASE_TAG.test(record.tag) ||
-    ('tag' in selector && record.tag !== selector.tag) ||
-    !Array.isArray(record.assets)
-  )
+  if ('tag' in selector && release.tag !== selector.tag)
     throw new ReleaseRefusal('release_unavailable')
-  return { tag: record.tag, assets: record.assets as FeedAsset[] }
+  return release
 }
 
+/** The inventory's entry for `name`; the parser already holds names unique and entries well-formed. */
 function listed(assets: readonly FeedAsset[], name: string): FeedAsset {
-  const matches = assets.filter((asset) => asset?.name === name)
-  const asset = matches[0]
-  if (matches.length !== 1 || !asset) throw new ReleaseRefusal('asset_missing')
-  if (
-    !Number.isSafeInteger(asset.size) ||
-    asset.size < 1 ||
-    typeof asset.sha256 !== 'string' ||
-    !SHA256_HEX.test(asset.sha256)
-  )
-    throw new ReleaseRefusal('release_unavailable')
+  const asset = assets.find((entry) => entry.name === name)
+  if (!asset) throw new ReleaseRefusal('asset_missing')
   return asset
 }
 
@@ -219,7 +208,7 @@ export async function withCortanaRelease<T>(
 ): Promise<{ ok: true; value: T } | { ok: false; code: CortanaReleaseFailure }> {
   const platform = feed.platform === undefined ? updatePlatform() : feed.platform
   if (!platform) return { ok: false, code: 'platform_unsupported' }
-  if ('tag' in request.release && !RELEASE_TAG.test(request.release.tag))
+  if ('tag' in request.release && !isReleaseTag(request.release.tag))
     return { ok: false, code: 'release_unavailable' }
   const directory = mkdtempSync(join(feed.tempDir ?? tmpdir(), 'adea-cortana-'))
   try {

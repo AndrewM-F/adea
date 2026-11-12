@@ -86,6 +86,7 @@ import { useRelayApprovals, useSpendAlert } from '@adea-ai/workspace-ui/relay-ap
 import { relaySessionAccess, useRelayAccess } from '@adea-ai/workspace-ui/relay-access'
 import {
   ApplicationUtilities,
+  createMediaQuery,
   detectShortcutPlatform,
   settingsShortcutLabel,
   type ApplicationSettingsConfig,
@@ -970,12 +971,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const [threadsOpen, setThreadsOpen] = createSignal(readThreadsOpen())
   // A window narrowed past the overlay width closes Threads rather than covering
   // the conversation; widening it again restores the device's remembered choice.
-  const syncThreadsToViewport = () => setThreadsOpen(readThreadsOpen())
-  onMount(() => {
-    const overlay = window.matchMedia(AGENT_THREADS_OVERLAY_QUERY)
-    overlay.addEventListener('change', syncThreadsToViewport)
-    onCleanup(() => overlay.removeEventListener('change', syncThreadsToViewport))
-  })
+  const overlayViewport = createMediaQuery(AGENT_THREADS_OVERLAY_QUERY)
+  createEffect(on(overlayViewport, () => setThreadsOpen(readThreadsOpen()), { defer: true }))
   const toggleThreads = () => {
     const next = !threadsOpen()
     setThreadsOpen(next)
