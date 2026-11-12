@@ -214,6 +214,8 @@ export type CreateDevRuntimeHostInput = {
    * driver). Ignored when `managedPi` is injected.
    */
   managedPiArchiveResolver?: (version: string) => Promise<Uint8Array | null>
+  /** Overrides the harness attach replay bound (tests only; production replays the newest 500). */
+  streamReplayLimit?: number
   /**
    * #31: the fire-and-forget managed-Pi boot warm. When true, the composition
    * starts ONE best-effort `ensureInstalled` after the harness register is
@@ -637,6 +639,9 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         readAttachments: () => attachmentReader?.readForDelivery,
         dataDir: input.dataDir,
         scope: input.scope,
+        ...(input.streamReplayLimit !== undefined
+          ? { streamReplayLimit: input.streamReplayLimit }
+          : {}),
         resolveSession: (runtimeSessionId) => projectSession?.getSession(runtimeSessionId),
         ...(piSessions ? { piSessions } : {}),
         persistSession: (session, restoreId) => projectSession?.upsertSession(session, restoreId),

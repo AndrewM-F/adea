@@ -85,6 +85,11 @@ let server: ReturnType<typeof Bun.serve> | undefined
 let authority: ReturnType<typeof createChannelAuthority> | undefined
 let gateway: ReturnType<typeof createChannelGateway> | undefined
 let host: DevRuntimeHost | undefined
+// A test-sized attach replay bound (production replays the newest 500). Every event the test seeds
+// is a full-store durable write, so seeding past the production bound took most of a minute on a
+// loaded CI slot; the bounded-replay behavior is the same at any bound.
+const REPLAY_LIMIT = 20
+const SEEDED_EVENTS = 30
 let dataDir = ''
 let origin = ''
 
@@ -148,6 +153,7 @@ beforeAll(async () => {
       installRoot: join(dataDir, 'managed-pi-install'),
       resolvePinnedArchive: () => Promise.resolve(PINNED_ARCHIVE),
     }),
+    streamReplayLimit: REPLAY_LIMIT,
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
   host.projectSession?.upsertProject({
@@ -646,12 +652,13 @@ describe('runtime-events-v1 over the channel gateway (#400 residue)', () => {
     )
     const liveGeneration = created.generation + 1
 
-    // Seed beyond the 500-frame replay bound so the stream must disclose the
+    // Seed beyond the replay bound so the stream must disclose the
     // bounded replay checkpoint before sending data. The requested attach cursor
     // remains zero, while the newest retained window starts later.
     for (
       let index = 0;
-      BigInt(host!.harness!.events.latestSequence(created.id, liveGeneration)) < 600n;
+      BigInt(host!.harness!.events.latestSequence(created.id, liveGeneration)) <
+      BigInt(SEEDED_EVENTS);
       index += 1
     )
       host!.harness!.events.append({
@@ -661,9 +668,9 @@ describe('runtime-events-v1 over the channel gateway (#400 residue)', () => {
         sourceEventId: `bounded-replay-${index}`,
       })
     const replayLatest = host!.harness!.events.latestSequence(created.id, liveGeneration)
-    expect(replayLatest).toBe('600')
-    const replayFloor = (BigInt(replayLatest) - 500n + 1n).toString()
-    expect(replayFloor).toBe('101')
+    expect(replayLatest).toBe(String(SEEDED_EVENTS))
+    const replayFloor = (BigInt(replayLatest) - BigInt(REPLAY_LIMIT) + 1n).toString()
+    expect(replayFloor).toBe(String(SEEDED_EVENTS - REPLAY_LIMIT + 1))
 
     // Mint the stream grant through the caller's authenticated identity.
     const grant = okValue(
@@ -706,7 +713,7 @@ describe('runtime-events-v1 over the channel gateway (#400 residue)', () => {
 
     // Bounded replay: the launch facts arrive as CBOR data frames carrying
     // strict wire events with host provenance, in append order.
-    const replay = await Promise.all(Array.from({ length: 500 }, () => channel.next()))
+    const replay = await Promise.all(Array.from({ length: REPLAY_LIMIT }, () => channel.next()))
     const replayKinds = replay.map((message, index) => {
       const frame = message.frame as { type: string; sequence: string; bytes: Uint8Array }
       expect(frame.type).toBe('data')
@@ -754,15 +761,15 @@ describe('runtime-events-v1 over the channel gateway (#400 residue)', () => {
           )
         ) as unknown as RuntimeEventHistoryPage,
     })
-    expect(transcript.events[0]!.seq).toBe('101')
+    expect(transcript.events[0]!.seq).toBe(replayFloor)
     expect(history.hasOlder()).toBe(true)
     await history.loadOlder()
-    expect(transcript.events).toHaveLength(600)
+    expect(transcript.events).toHaveLength(SEEDED_EVENTS)
     expect(transcript.events[0]!.seq).toBe('1')
-    expect(transcript.events.at(-1)!.seq).toBe('600')
-    expect(new Set(transcript.events.map((event) => event.seq)).size).toBe(600)
+    expect(transcript.events.at(-1)!.seq).toBe(replayLatest)
+    expect(new Set(transcript.events.map((event) => event.seq)).size).toBe(SEEDED_EVENTS)
     expect(transcript.retainedFloorSequence).toBe('1')
-    expect(transcript.expectedSequence).toBe('601')
+    expect(transcript.expectedSequence).toBe(String(SEEDED_EVENTS + 1))
     expect(history.hasOlder()).toBe(false)
     history.close()
 
@@ -831,5 +838,5 @@ describe('runtime-events-v1 over the channel gateway (#400 residue)', () => {
     expect(refused.reply.ok).toBe(false)
     expect(refused.reply.error.code).toBe('replay_rejected')
     stranger.close()
-  }, 60_000)
+  })
 })

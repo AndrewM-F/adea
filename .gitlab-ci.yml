@@ -14,9 +14,10 @@ include:
 unit:
   variables:
     ADEA_TEST_TIMEOUT_MS: '30000'
+  # A failing test runs once; only a runner fault is retried (#242).
   retry:
     max: 1
-    when: [script_failure, runner_system_failure]
+    when: [runner_system_failure]
 
 # Bundled pins (Herdr Core, the Pi host) move only through bump MRs that rewrite their checksums
 # too. When a pin changes, every target is downloaded again and its checksum compared with the pin
