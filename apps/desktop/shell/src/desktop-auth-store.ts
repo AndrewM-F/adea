@@ -34,6 +34,7 @@ import {
   type DesktopSession,
 } from '@adea-ai/auth/desktop'
 
+import { ACTIVE_DESKTOP_PROFILE, credentialServiceName } from './desktop-profile'
 import { loadDeviceKey } from './device-key'
 import {
   KeychainAccessError,
@@ -42,8 +43,14 @@ import {
   type SecurityRun,
 } from './dev-runtime/vault'
 
-/** The OS credential-store service shared by all three entries. */
-export const DESKTOP_AUTH_SERVICE = 'com.adea.desktop'
+/**
+ * The OS credential-store service shared by all three entries: `com.adea.desktop`,
+ * with `.<profile>` under `ADEA_PROFILE` (desktop-profile.ts).
+ */
+export const DESKTOP_AUTH_SERVICE = credentialServiceName(
+  'com.adea.desktop',
+  ACTIVE_DESKTOP_PROFILE
+)
 
 /** The Keychain user names from the spec's vault-entry table. */
 export const DESKTOP_AUTH_ACCOUNTS = {

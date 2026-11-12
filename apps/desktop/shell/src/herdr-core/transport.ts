@@ -3,10 +3,14 @@
 // know a socket path and the same code works over a Unix socket or a Windows
 // pipe. Closing the connection ends only this helper process; the core and the
 // terminals it holds keep running.
+import { ACTIVE_DESKTOP_PROFILE, coreSessionName } from '../desktop-profile'
 import type { CoreTransport } from './connection'
 
-/** The Core session Adea owns: separate terminals and state from a user's own `hc`. */
-export const ADEA_CORE_SESSION = 'adea'
+/**
+ * The Core session Adea owns: separate terminals and state from a user's own `hc`.
+ * `adea` for the default install; `adea-<profile>` under `ADEA_PROFILE` (desktop-profile.ts).
+ */
+export const ADEA_CORE_SESSION = coreSessionName(ACTIVE_DESKTOP_PROFILE)
 
 export function spawnCoreTransport(options: {
   binary: string

@@ -19,7 +19,7 @@ import { createFrameDecoder, encodeFrame, FRAME_KIND } from './frames'
 import { createCoreHost, type CoreHost } from './host'
 import { applyEvent, mirrorFromSnapshot } from './mirror'
 import pin from './pin.json' with { type: 'json' }
-import { spawnCoreTransport } from './transport'
+import { ADEA_CORE_SESSION, spawnCoreTransport } from './transport'
 import { REQUIRED_METHODS, type CoreTerminal, type HelloResult } from './types'
 
 const text = new TextEncoder()
@@ -411,7 +411,7 @@ afterAll(async () => {
   for (const host of hosts) host.close()
   for (const root of [scratch, ...updateRoots]) {
     Bun.spawnSync([binary, 'server', 'stop'], {
-      env: { ...isolatedEnv(root), HC_SESSION: 'adea' },
+      env: { ...isolatedEnv(root), HC_SESSION: ADEA_CORE_SESSION },
     })
   }
   for (const root of updateRoots) rmSync(root, { recursive: true, force: true })

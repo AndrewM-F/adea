@@ -31,6 +31,7 @@ import {
   type OwnerApproval,
   type OwnerApprovalVerifier,
 } from './authority'
+import { ACTIVE_DESKTOP_PROFILE, credentialServiceName } from '../desktop-profile'
 import type { AuthorityAudit } from './audit'
 import { createDurableSqliteStore } from './host-store'
 
@@ -218,7 +219,11 @@ export function createInMemoryVaultKeyStore(): VaultKeyStore {
   }
 }
 
-const VAULT_KEY_SERVICE = 'com.adea.desktop.dev-runtime'
+/** `com.adea.desktop.dev-runtime`, with `.<profile>` under `ADEA_PROFILE` (desktop-profile.ts). */
+export const VAULT_KEY_SERVICE = credentialServiceName(
+  'com.adea.desktop.dev-runtime',
+  ACTIVE_DESKTOP_PROFILE
+)
 const VAULT_KEY_ACCOUNT = 'master-key-v1'
 const BUN_SECRETS_MIN_VERSION = '1.4.4'
 

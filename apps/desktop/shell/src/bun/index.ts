@@ -102,6 +102,7 @@ import {
   nativeWindowProfileOptions,
 } from '../native-profile-isolation'
 import { reconcileSupervisionAtBoot } from './boot-supervision'
+import { ACTIVE_DESKTOP_PROFILE, assertProfileDataDir } from '../desktop-profile'
 import { createAppCoreHost } from '../herdr-core'
 import { shippedCcusageDir } from '../ccusage/install'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
@@ -129,6 +130,8 @@ const CLIENT_ROOT =
   (existsSync(join(import.meta.dir, '../client'))
     ? join(import.meta.dir, '../client')
     : join(import.meta.dir, '../../../../web/dist-desktop/client'))
+// A named profile (ADEA_PROFILE, desktop-profile.ts) refuses to start on the default data directory.
+assertProfileDataDir(ACTIVE_DESKTOP_PROFILE)
 const DATA_DIR =
   process.env.ADEA_DATA_DIR ?? join(process.env.HOME ?? '.', 'Library/Application Support/Adea')
 // A Dock or Finder launch has launchd's bare PATH; add the login shell's so installed harnesses and

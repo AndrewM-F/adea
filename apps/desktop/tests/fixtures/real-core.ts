@@ -20,7 +20,7 @@ import { coreTarget, socketSafeTempBase, stageHerdrCore } from '../../scripts/he
 import { connectCore } from '../../shell/src/herdr-core/connection'
 import { createCoreHost, type CoreHost } from '../../shell/src/herdr-core/host'
 import pin from '../../shell/src/herdr-core/pin.json' with { type: 'json' }
-import { spawnCoreTransport } from '../../shell/src/herdr-core/transport'
+import { ADEA_CORE_SESSION, spawnCoreTransport } from '../../shell/src/herdr-core/transport'
 
 export type TestCore = {
   host: CoreHost
@@ -117,7 +117,7 @@ export async function startTestCore(options: { shell?: string } = {}): Promise<T
     },
     async stop() {
       for (const opened of hosts) opened.close()
-      Bun.spawnSync([binary, 'server', 'stop'], { env: { ...env, HC_SESSION: 'adea' } })
+      Bun.spawnSync([binary, 'server', 'stop'], { env: { ...env, HC_SESSION: ADEA_CORE_SESSION } })
       rmSync(root, { recursive: true, force: true })
     },
   }
