@@ -56,8 +56,18 @@ export function useDesktopCortanaMemoryProposals(): Accessor<
   }
   onMount(() => {
     void read()
-    const timer = setInterval(() => void read(), STATE_POLL_MS)
-    onCleanup(() => clearInterval(timer))
+    // A hidden window skips its reads and reads once when it shows again.
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') void read()
+    }, STATE_POLL_MS)
+    const onVisibility = () => {
+      if (document.visibilityState !== 'hidden') void read()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    onCleanup(() => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    })
   })
   return service
 }

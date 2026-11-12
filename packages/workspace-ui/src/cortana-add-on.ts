@@ -1,6 +1,7 @@
 import { createEffect, createSignal, on, onCleanup, onMount, type Accessor } from 'solid-js'
 
 import type { WorkspacePlugin } from './platform'
+import { visibleInterval } from './visible-interval'
 
 /**
  * Cortana as an opt-in App Library add-on (ADR 0019). Cortana has no Adea
@@ -563,8 +564,7 @@ export function useCortanaMemoryProposals(
   createEffect(on(current, () => void refresh()))
   onMount(() => {
     if (typeof service !== 'function' && !service) return
-    const timer = setInterval(() => void refresh(), PROPOSAL_POLL_MS)
-    onCleanup(() => clearInterval(timer))
+    onCleanup(visibleInterval(() => void refresh(), PROPOSAL_POLL_MS))
   })
   return {
     proposals,

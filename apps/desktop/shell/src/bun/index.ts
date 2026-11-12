@@ -125,6 +125,26 @@ import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 import { createSelfRelaySessions } from '../pi-device/self-relay-sessions'
 
+// Opt-in boot timing (ADEA_STARTUP_TRACE=1): one stderr line per boot phase, in milliseconds
+// since the process started, so a slow cold start can be attributed on the machine that has it.
+const STARTUP_TRACE = process.env.ADEA_STARTUP_TRACE === '1'
+function startupMark(phase: string): void {
+  if (STARTUP_TRACE)
+    console.error(`desktop shell: startup ${phase} ${Math.round(performance.now())}ms`)
+}
+startupMark('modules-loaded')
+// The window's first document and handshake requests, as the client reaches them.
+const tracedRequests = new Set<string>()
+function startupRequest(pathname: string): void {
+  if (!STARTUP_TRACE) return
+  const phase =
+    pathname === '/' ? 'document-requested' : pathname === '/__adea/handshake' ? 'handshake' : ''
+  if (phase && !tracedRequests.has(phase)) {
+    tracedRequests.add(phase)
+    startupMark(phase)
+  }
+}
+
 // The client is copied into the bundle (`electrobun.config.ts` build.copy), so
 // the packaged app serves `Resources/app/client`. Running from the repo
 // (`bun run shell:dev`) falls back to the web app's build output.
@@ -200,6 +220,133 @@ function presentDesktopShellWindow(): void {
   }
 }
 
+// The window starts here, before the credential store, the updater and the Dev Runtime host:
+// the browser engine takes a second or more to start and request its first document, and the
+// rest of the boot runs in that time. The loopback server binds now so the window has an origin
+// to load, and it holds every request until the boot below has finished (bootComplete, at the
+// end of this module).
+let bootComplete: () => void = () => {}
+const bootReady = new Promise<void>((resolve) => {
+  bootComplete = resolve
+})
+// Electrobun activates a BrowserWindow by default. Focus events keep this
+// presentation signal current without polling or querying the OS.
+let desktopWindowFocused = true
+
+// The post-update relaunch can race the old bundle's socket release, so the
+// bind is retried for a bounded window instead of dying inside the launcher.
+let server: ReturnType<typeof Bun.serve> | undefined
+for (let attempt = 0; attempt < 30 && !server; attempt++) {
+  if (attempt > 0) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000))
+  }
+  try {
+    server = Bun.serve<SocketData>({
+      hostname: '127.0.0.1',
+      port: PORT,
+      async fetch(request, bunServer) {
+        const url = new URL(request.url)
+        startupRequest(url.pathname)
+        // The server and window start before the rest of the boot (see bootReady); every route
+        // below needs the composed shell.
+        await bootReady
+        try {
+          // Everything under /__adea/* — bridge script, guarded invoke,
+          // handshake, events, and the authenticated full-duplex channel —
+          // is the M10 boundary's surface.
+          if (url.pathname.startsWith('/__adea/')) {
+            const idleTimeout = shellRouteIdleTimeoutSeconds(url.pathname)
+            if (idleTimeout !== undefined) bunServer.timeout(request, idleTimeout)
+            const response = await gateway.handle(request, (req, data) =>
+              bunServer.upgrade(req, { data })
+            )
+            // After a successful upgrade Bun discards any response; a 101
+            // Response is only the fallthrough for a failed upgrade.
+            return response
+          }
+          // The client's cloud traffic rides the same-origin proxy; the cloud's
+          // desktop lane sees the trusted shell origin on every forwarded call.
+          if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+            bunServer.timeout(request, proxyIdleTimeoutSeconds(request))
+            const cloud = (forwarded: Request) =>
+              proxyCloudRequest(forwarded, CLOUD_ORIGIN, SHELL_ORIGIN)
+            // Provider keys are answered here, by this machine's Pi host, and never reach the cloud.
+            const localContext = {
+              host: () => piDevice.localHost(),
+              session: loadDesktopSession,
+              cloud,
+            }
+            // Launch decisions are resolved by this machine's Control Plane, also never the cloud.
+            const local =
+              (await handlePiDeviceCredentialRequest(request, localContext)) ??
+              (await handlePiDeviceDecisionRequest(request, localContext))
+            return local ?? cloud(request)
+          }
+          if (CLIENT_DEV_ORIGIN) {
+            // Vite compiles on first request, which can outlast the default idle timeout.
+            bunServer.timeout(request, 120)
+            return proxyClientDevRequest(request, CLIENT_DEV_ORIGIN, injectBridge)
+          }
+          return serveDesktopClient(request, CLIENT_ROOT, injectBridge)
+        } catch {
+          return new Response(null, { status: 500 })
+        }
+      },
+      websocket: {
+        open: (socket) => gateway.websockets.open(socket),
+        message: (socket, message) => gateway.websockets.message(socket, message),
+        close: (socket) => gateway.websockets.close(socket),
+      },
+    })
+  } catch {
+    // The port was still held; the loop retries.
+  }
+}
+if (!server) {
+  console.error(`desktop shell: could not bind http://127.0.0.1:${PORT}`)
+  process.exit(1)
+}
+
+startupMark('server-bound')
+// Electrobun registers the window as a constructor side effect. Keep the
+// reference only to observe native focus; this signal suppresses presentation
+// notifications and never grants session input ownership.
+// Electrobun's BrowserWindow does not forward `partition` to its view, so the
+// acceptance profile's partition is applied while the window is constructed.
+const nativeWindow = constructPartitionedWindow({
+  BrowserView,
+  partition: nativeAcceptanceProfile?.partition,
+  construct: () =>
+    new BrowserWindow({
+      ...createWindowOptions({
+        title: 'Adea',
+        url: `http://127.0.0.1:${PORT}/`,
+        platform: process.platform,
+        transparent: windowTransparentFor(DATA_DIR, process.platform),
+      }),
+      ...nativeWindowProfileOptions(nativeAcceptanceProfile),
+    }),
+})
+if (nativeAcceptanceProfile) {
+  const view = nativeWindow.webview
+  const sdkEvidence = nativeSdkPartitionEvidence({
+    mode: nativeAcceptanceProfile,
+    renderer: view.renderer,
+    viewId: view.id,
+    partition: view.partition,
+  })
+  console.info(`adea-installed-acceptance-sdk-partition-evidence ${JSON.stringify(sdkEvidence)}`)
+}
+nativeWindow.on('focus', () => {
+  desktopWindowFocused = true
+})
+nativeWindow.on('blur', () => {
+  desktopWindowFocused = false
+})
+// Expose the window to the deep-link receiver so a callback surfaces it.
+desktopShellWindow = nativeWindow
+startupMark('window-created')
+
 // The installer's retained payload tar is only for Electrobun's own delta
 // updater, which Adea does not use (installer-archive.ts; updates go through
 // the framework's desktop updater). Retire the one the
@@ -274,6 +421,7 @@ const approvalVerifier = createOwnerApprovalVerifier({ dataDir: DATA_DIR })
 // unhandled rejection before its window exists. The reason is fixed and
 // secret-free (see boot-credential-store.ts).
 const bootCredentialStore = await resolveBootCredentialStore({ runtimeVersion: Bun.version })
+startupMark('credential-store')
 const credentialStore = bootCredentialStore.store
 if (bootCredentialStore.degraded) {
   console.error(
@@ -284,9 +432,6 @@ if (bootCredentialStore.degraded) {
 let host: DevRuntimeHost | undefined
 let workspaceCleanup: WorkspaceCleanup | undefined
 let notificationPublisher: RunNotificationPublisher | undefined
-// Electrobun activates a BrowserWindow by default. Focus events keep this
-// presentation signal current without polling or querying the OS.
-let desktopWindowFocused = true
 
 // The authenticated scope authority: the verified (account, workspace,
 // runtime node) binding plus bounded-TTL runtime-node eligibility.
@@ -386,6 +531,7 @@ const updates = await createDesktopUpdater({
   })
 })
 // Members' sessions waiting for this machine's approval; the app window lists and answers them.
+startupMark('updater')
 const relayApprovals = createRelayApprovalQueue()
 // A session approved before the window pinned the main machine is recognised from the keyring.
 const selfRelaySessions = createSelfRelaySessions({
@@ -917,6 +1063,7 @@ workspaceCleanup = createWorkspaceCleanup({
 // launch journal is reconciled, so a component launch persisted by a previous
 // app run is adopted (ownership re-proven against the live OS) or journaled as
 // an unadoptable expected exit — never left dangling.
+startupMark('runtime-host')
 let bootSteps: Promise<void> = Promise.resolve()
 async function runBootSteps(): Promise<void> {
   if (!host) return
@@ -1043,110 +1190,5 @@ function injectBridge(html: string, request: Request): string {
   return html.replace('<head>', `<head>${bootstrap}<script src="/__adea/bridge.js"></script>`)
 }
 
-// The post-update relaunch can race the old bundle's socket release, so the
-// bind is retried for a bounded window instead of dying inside the launcher.
-let server: ReturnType<typeof Bun.serve> | undefined
-for (let attempt = 0; attempt < 30 && !server; attempt++) {
-  if (attempt > 0) {
-    await new Promise((resolve) => setTimeout(resolve, 1_000))
-  }
-  try {
-    server = Bun.serve<SocketData>({
-      hostname: '127.0.0.1',
-      port: PORT,
-      async fetch(request, bunServer) {
-        const url = new URL(request.url)
-        try {
-          // Everything under /__adea/* — bridge script, guarded invoke,
-          // handshake, events, and the authenticated full-duplex channel —
-          // is the M10 boundary's surface.
-          if (url.pathname.startsWith('/__adea/')) {
-            const idleTimeout = shellRouteIdleTimeoutSeconds(url.pathname)
-            if (idleTimeout !== undefined) bunServer.timeout(request, idleTimeout)
-            const response = await gateway.handle(request, (req, data) =>
-              bunServer.upgrade(req, { data })
-            )
-            // After a successful upgrade Bun discards any response; a 101
-            // Response is only the fallthrough for a failed upgrade.
-            return response
-          }
-          // The client's cloud traffic rides the same-origin proxy; the cloud's
-          // desktop lane sees the trusted shell origin on every forwarded call.
-          if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-            bunServer.timeout(request, proxyIdleTimeoutSeconds(request))
-            const cloud = (forwarded: Request) =>
-              proxyCloudRequest(forwarded, CLOUD_ORIGIN, SHELL_ORIGIN)
-            // Provider keys are answered here, by this machine's Pi host, and never reach the cloud.
-            const localContext = {
-              host: () => piDevice.localHost(),
-              session: loadDesktopSession,
-              cloud,
-            }
-            // Launch decisions are resolved by this machine's Control Plane, also never the cloud.
-            const local =
-              (await handlePiDeviceCredentialRequest(request, localContext)) ??
-              (await handlePiDeviceDecisionRequest(request, localContext))
-            return local ?? cloud(request)
-          }
-          if (CLIENT_DEV_ORIGIN) {
-            // Vite compiles on first request, which can outlast the default idle timeout.
-            bunServer.timeout(request, 120)
-            return proxyClientDevRequest(request, CLIENT_DEV_ORIGIN, injectBridge)
-          }
-          return serveDesktopClient(request, CLIENT_ROOT, injectBridge)
-        } catch {
-          return new Response(null, { status: 500 })
-        }
-      },
-      websocket: {
-        open: (socket) => gateway.websockets.open(socket),
-        message: (socket, message) => gateway.websockets.message(socket, message),
-        close: (socket) => gateway.websockets.close(socket),
-      },
-    })
-  } catch {
-    // The port was still held; the loop retries.
-  }
-}
-if (!server) {
-  console.error(`desktop shell: could not bind http://127.0.0.1:${PORT}`)
-  process.exit(1)
-}
-
-// Electrobun registers the window as a constructor side effect. Keep the
-// reference only to observe native focus; this signal suppresses presentation
-// notifications and never grants session input ownership.
-// Electrobun's BrowserWindow does not forward `partition` to its view, so the
-// acceptance profile's partition is applied while the window is constructed.
-const nativeWindow = constructPartitionedWindow({
-  BrowserView,
-  partition: nativeAcceptanceProfile?.partition,
-  construct: () =>
-    new BrowserWindow({
-      ...createWindowOptions({
-        title: 'Adea',
-        url: `http://127.0.0.1:${PORT}/`,
-        platform: process.platform,
-        transparent: windowTransparentFor(DATA_DIR, process.platform),
-      }),
-      ...nativeWindowProfileOptions(nativeAcceptanceProfile),
-    }),
-})
-if (nativeAcceptanceProfile) {
-  const view = nativeWindow.webview
-  const sdkEvidence = nativeSdkPartitionEvidence({
-    mode: nativeAcceptanceProfile,
-    renderer: view.renderer,
-    viewId: view.id,
-    partition: view.partition,
-  })
-  console.info(`adea-installed-acceptance-sdk-partition-evidence ${JSON.stringify(sdkEvidence)}`)
-}
-nativeWindow.on('focus', () => {
-  desktopWindowFocused = true
-})
-nativeWindow.on('blur', () => {
-  desktopWindowFocused = false
-})
-// Expose the window to the deep-link receiver so a callback surfaces it.
-desktopShellWindow = nativeWindow
+bootComplete()
+startupMark('boot-ready')

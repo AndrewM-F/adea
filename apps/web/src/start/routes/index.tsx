@@ -20,6 +20,18 @@ const WorkspaceMount = lazyComponent(() => import('../workspace-mount').then((m)
   ssr: false,
 })
 
+// Packaged desktop only: the workspace sits four lazy chunks below this route
+// (mount, navigation entry, desktop entry), and each one is otherwise found only
+// after the one above it has loaded and rendered. Starting all of them here lets
+// them download together. The specifiers match the lazy boundaries, so the
+// module map deduplicates the later imports.
+declare const __ADEA_DESKTOP_COMPONENTS__: boolean
+if (__ADEA_DESKTOP_COMPONENTS__ && isDesktopRuntime()) {
+  void import('../workspace-mount')
+  void import('../../components/workspace-navigation-entry')
+  void import('../../components/desktop-workspace-entry')
+}
+
 function EarlyAccessNotice() {
   return (
     <main class="auth-shell">
