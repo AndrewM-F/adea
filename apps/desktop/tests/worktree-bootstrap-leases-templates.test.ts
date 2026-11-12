@@ -721,11 +721,13 @@ describe('dependency-template cache', () => {
         console.log('CoW dominance: filesystem did not clone (no reflink support) — ratio skipped')
       } else if (byteMs < COW_RATIO_NOISE_FLOOR_MS) {
         // A page-cached byte copy of 32 MiB can finish in ~2 ms, where scheduler jitter under
-        // runner load is larger than either timing. The ratio only means something once the
-        // byte copy is slow enough to measure; the 50k budget above still guards regressions.
+        // runner load is larger than either timing, so the ratio cannot be read. A fast baseline
+        // must not hide a slow clone, though: the clone alone is held to the floor (a real
+        // clone takes ~0.5-5 ms here; a 32 MiB copy dressed as a clone on a cold disk does not).
         console.log(
-          `CoW dominance: byte copy took ${byteMs.toFixed(1)} ms, under the noise floor — ratio skipped`
+          `CoW dominance: byte copy took ${byteMs.toFixed(1)} ms, under the noise floor — clone held to the floor instead`
         )
+        expect(cloneMs).toBeLessThan(COW_RATIO_NOISE_FLOOR_MS)
       } else {
         expect(cloneMs * 3).toBeLessThan(byteMs)
       }
