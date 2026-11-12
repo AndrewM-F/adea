@@ -838,6 +838,18 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     const anchorIndex = geometry.indexAtOffset(oldScrollTop)
     const anchorId = geometry.idAt(anchorIndex)
     const anchorOffset = oldScrollTop - geometry.offsetAt(anchorIndex)
+    // The row the user focused, when it was in view before these measurements landed. Keeping the
+    // top row still (below) can push it past the bottom edge when rows between them grow: after a
+    // keyboard reveal at 200% root text, the rows mounted around the revealed row measure taller
+    // than the shared estimate in a later frame, and the revealed row ended 8px below the edge.
+    const focusedId = userFocusedRow() ? activeRowId() : null
+    const focusedIndex = focusedId === null ? -1 : geometry.indexOf(focusedId)
+    const focusedTop = focusedIndex < 0 ? 0 : geometry.offsetAt(focusedIndex)
+    const focusedInView =
+      hadExtent &&
+      focusedIndex >= 0 &&
+      focusedTop + geometry.blockSizeAt(focusedIndex) > oldScrollTop &&
+      focusedTop < oldScrollTop + oldViewportHeight
     const changed = geometry.applyMeasurements(
       [...pendingMeasurements].map(([id, blockSize]) => ({ id, blockSize }))
     )
@@ -860,7 +872,28 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       element.scrollTop = Math.max(0, Math.min(maxScrollTop, desiredTop))
       setViewportHeight(element.clientHeight)
       setScrollTop(element.scrollTop)
+      if (focusedInView && focusedId !== null) keepRowInScrollport(focusedId)
     }
+  }
+
+  /** Scrolls the least distance that puts row `id` fully inside the scrollport. Geometry offsets
+   *  are measured from the scroll content's start, but the tree's block padding sits above row 0,
+   *  so it is added or the row lands padding-height past the edge. Returns whether it scrolled. */
+  function keepRowInScrollport(id: string): boolean {
+    const geometry = rowGeometry()
+    const index = geometry.indexOf(id)
+    if (index < 0 || !treeElement || !geometry.isMeasured) return false
+    const paddingTop = Number.parseFloat(getComputedStyle(treeElement).paddingTop) || 0
+    const top = paddingTop + geometry.offsetAt(index)
+    const bottom = top + geometry.blockSizeAt(index)
+    const current = treeElement.scrollTop
+    const viewportBottom = current + treeElement.clientHeight
+    const next =
+      top < current ? top : bottom > viewportBottom ? bottom - treeElement.clientHeight : current
+    if (next === current) return false
+    treeElement.scrollTop = Math.max(0, next)
+    setScrollTop(treeElement.scrollTop)
+    return true
   }
 
   function queueRowMeasurement(id: string, rawBlockSize: number): void {
@@ -883,22 +916,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
    *  scroll-into-view this respects the tree's padding, so the revealed row
    *  lands fully inside the scrollport. */
   function revealTreeItem(id: string): void {
-    const geometry = rowGeometry()
-    const index = geometry.indexOf(id)
-    if (index < 0 || !treeElement || !geometry.isMeasured) return
-    // The geometry measures rows from the scroll content's start, but the
-    // tree's block padding sits above row 0 — include it or the revealed row
-    // lands padding-height past the scrollport edge.
-    const paddingTop = Number.parseFloat(getComputedStyle(treeElement).paddingTop) || 0
-    const top = paddingTop + geometry.offsetAt(index)
-    const bottom = top + geometry.blockSizeAt(index)
-    const current = treeElement.scrollTop
-    const viewportBottom = current + treeElement.clientHeight
-    const next =
-      top < current ? top : bottom > viewportBottom ? bottom - treeElement.clientHeight : current
-    if (next === current) return
-    treeElement.scrollTop = Math.max(0, next)
-    setScrollTop(treeElement.scrollTop)
+    if (!keepRowInScrollport(id)) return
     // The geometry's estimate can lag a root-text resize (unseen rows use the
     // last shared mean), so verify against the laid-out row and correct once
     // the frame settles.

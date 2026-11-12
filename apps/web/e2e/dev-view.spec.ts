@@ -469,7 +469,12 @@ test('Dev shell stays usable while its central layout loads', async ({ page }) =
   })
   try {
     await page.goto('/?view=dev&devE2e=preserved')
-    await expect(page.getByText('Loading workspace panes…', { exact: true })).toBeVisible()
+    // Every new page loads the Dev shell's ~1,200 dev-server modules (about 8 s locally), which a
+    // busy CI runner can stretch past the default expect timeout; openDevView's first mount wait
+    // gets the same room.
+    await expect(page.getByText('Loading workspace panes…', { exact: true })).toBeVisible({
+      timeout: 60_000,
+    })
     // The harness viewport is Playwright's 1280×720 default, so close-all shows.
     await expectDevToolbarHost(page, 1280)
     const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
