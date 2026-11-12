@@ -22,8 +22,9 @@ Tracked by #188 (M20.11) and #1721 (M27.01). The last section lists what is stil
 curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=cli sh
 ```
 
-The script downloads the qualified `adea-cli-<tag>-linux-x64.tar.gz` from the GitHub release and
-checks it against the SHA-256 that GitHub records for the asset. It then unpacks the archive to
+The script reads the channel pointer from the release feed at `https://adea.dev/releases/adea`,
+downloads the qualified `adea-cli-<tag>-linux-x64.tar.gz` from it and checks the archive against
+the SHA-256 that the release's `release.json` records for it. It then unpacks the archive to
 `~/.local/share/adea-cli-releases` and links `~/.local/bin/adea`. `ADEA_CHANNEL=daily`,
 `ADEA_VERSION`, `ADEA_CLI_HOME` and `ADEA_BIN_DIR` change the defaults
 ([releasing](../releasing.md#terminal-install)). If `~/.local/bin` is not on your `PATH`, the
