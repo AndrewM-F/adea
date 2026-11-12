@@ -32,7 +32,7 @@ async function installUnreadyBridge(page: Page) {
     Object.defineProperty(window, '__adeaDesktop', {
       configurable: true,
       get: () => bridge,
-      set: () => undefined,
+      set: () => {},
     })
   })
   await page.route('**' + path, (route) =>

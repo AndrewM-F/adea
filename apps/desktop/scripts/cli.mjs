@@ -29,6 +29,8 @@ import {
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { isReleaseVersion } from '@adea-ai/app-framework/release-version'
+
 import { DESKTOP_TARGET_FILE, desktopBuildTarget, serializeDesktopTarget } from './cloud-config.mjs'
 import { shellRoot, stagePiHostBundle } from './stage-shell.mjs'
 
@@ -93,8 +95,7 @@ export async function buildCliArtifact({
   const version =
     env.ADEA_APP_RELEASE_VERSION ||
     JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8')).version
-  if (!/^\d+\.\d+\.\d+(?:-dev\.\d+)?$/.test(version) || version.length > 64)
-    throw new Error('The adea CLI version must be a release version')
+  if (!isReleaseVersion(version)) throw new Error('The adea CLI version must be a release version')
   const release = env.ADEA_DESKTOP_RELEASE_BUILD === 'true'
   const target = desktopBuildTarget({
     explicit: env.ADEA_CLOUD_ORIGIN || undefined,

@@ -1,17 +1,10 @@
 import type { Accessor } from 'solid-js'
 import { createEffect, createSignal, Show } from 'solid-js'
-import { nativeUpdateAdapter } from '@adea-ai/app-framework/update-adapter'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
 import type { UpdatesService } from '@adea-ai/workspace-ui/platform'
 import lazyComponent from './lazy-component'
 
-import {
-  checkDesktopUpdate,
-  getDesktopUpdateStatus,
-  installDesktopUpdate,
-  isDesktopRuntime,
-} from '../lib/desktop-update'
-import { withSyntheticDownloadProgress } from '../lib/desktop-update-progress'
+import { createDesktopUpdateAdapter } from '../lib/desktop-update'
 import { version as packageVersion } from '../../package.json'
 
 // Deferred like the dialog itself: the boot graph only carries the badge seed
@@ -20,19 +13,9 @@ const ApplicationUpdateSurface = lazyComponent(() =>
   import('@adea-ai/app-framework/update-surface').then((module) => module.ApplicationUpdateSurface)
 )
 
-// The shell answers in snake_case; the framework bridge maps it to the shared
-// dialog's state and drops per-release notes, so that section stays hidden.
-const desktopUpdateAdapter = nativeUpdateAdapter({
-  ...withSyntheticDownloadProgress({
-    check: checkDesktopUpdate,
-    getStatus: getDesktopUpdateStatus,
-    install: installDesktopUpdate,
-  }),
-  isDesktopRuntime,
-  // The dialog polls status during a native install; without a poll interval
-  // it never learns about progress between install start and end.
-  pollIntervalMs: 400,
-})
+// The shell answers in snake_case; the framework adapter checks each answer and
+// maps it to the shared dialog's state.
+const desktopUpdateAdapter = createDesktopUpdateAdapter()
 
 /** Adea's names for the release channels: the pre-release feed ships daily. */
 const channelLabels = { 'pre-release': 'Daily' } as const

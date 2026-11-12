@@ -343,11 +343,14 @@ describe('desktop packaging and single-UI client boundary', () => {
       'utf8'
     )
 
+    const desktopUpdate = await readFile(join(root, 'apps/web/src/lib/desktop-update.ts'), 'utf8')
+
     // One dialog: the desktop update surface is the framework's shared update
-    // surface over the native snake_case bridge, behind the desktop flag.
+    // surface over the framework's desktop update adapter, behind the desktop flag.
     expect(webVersion).toContain('@adea-ai/app-framework/update-surface')
-    expect(webVersion).toContain('nativeUpdateAdapter')
-    expect(webVersion).toContain('isDesktopRuntime')
+    expect(webVersion).toContain('createDesktopUpdateAdapter')
+    expect(desktopUpdate).toContain('desktopUpdateAdapter')
+    expect(desktopUpdate).toContain('isDesktopRuntime')
     expect(webVersion).toContain("'pre-release': 'Daily'")
     expect(navigation).toContain('<VersionDialog')
     // The public component now owns the complete presentation. Keep the same

@@ -7,7 +7,7 @@
     "customConditions": ["development"],
     "resolveJsonModule": true,
     "lib": ["ESNext", "DOM"],
-    "types": ["bun-types"],
+    "types": ["bun-types", "@adea-ai/app-framework/electrobun-types"],
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true

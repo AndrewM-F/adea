@@ -41,6 +41,7 @@ import {
   type Accessor,
   type JSX,
 } from 'solid-js'
+import { createMediaQuery } from '@adea-ai/app-framework/app-utilities'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import {
   ContextualSidebar,
@@ -402,7 +403,7 @@ export function AgentSidebar(props: Props) {
   const sidebarWidth = createSidebarWidth({
     fallbackRootSelector: '.conventional-workspace',
   })
-  const [isNarrowViewport, setIsNarrowViewport] = createSignal(false)
+  const isNarrowViewport = createMediaQuery('(max-width: 48rem)')
   const [renaming, setRenaming] = createSignal<ChannelSummary | null>(null)
   const [actionError, setActionError] = createSignal<string | null>(null)
 
@@ -455,14 +456,6 @@ export function AgentSidebar(props: Props) {
       .onArchiveChannel(channel)
       .catch(() => setActionError('Conversation could not be deleted.'))
   }
-
-  onMount(() => {
-    const media = window.matchMedia('(max-width: 48rem)')
-    const updateViewport = () => setIsNarrowViewport(media.matches)
-    setIsNarrowViewport(media.matches)
-    media.addEventListener('change', updateViewport)
-    onCleanup(() => media.removeEventListener('change', updateViewport))
-  })
 
   const markAllRead = () => {
     setActionError(null)
