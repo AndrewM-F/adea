@@ -12,13 +12,20 @@
 // 3. optionally, `--expect-pi-host <release>` must equal the pinned release, for example the
 //    release the About panel or `adea --version` reports.
 //
+// A local dev release (local-release `desktop` step) pushes no git tag. For one, pass the release
+// feed's ledger with `--feed-index <file>`: when the tag doesn't resolve in git, the check takes
+// that tag's `sourceSha` from the ledger (https://adea.dev/releases/adea/index.json) and runs the
+// same checks on that commit. Downloading the ledger is the caller's step; nothing here fetches.
+//
 // It prints one JSON line with the facts and exits 1 when any check fails. It never fetches:
 // run `git fetch --tags origin` first.
 //
 // usage: bun scripts/live-run-build-check.mjs <tag> [--base origin/main]
 //          [--min-pi-host workspace-v9.1.1] [--expect-pi-host workspace-vX.Y.Z] [--repo <dir>]
+//          [--feed-index <index.json>]
 
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 
 export const PIN_PATH = 'apps/desktop/shell/src/pi-device/pi-host-pin.json'
 export const DEFAULT_BASE = 'origin/main'
@@ -45,6 +52,25 @@ export function compareReleases(left, right) {
   return 0
 }
 
+/** The full `sourceSha` the release feed's ledger records for `tag`, or why it can't be used. */
+export function feedSourceSha(indexText, tag) {
+  let index
+  try {
+    index = JSON.parse(indexText)
+  } catch {
+    return { problem: 'feed index is not JSON' }
+  }
+  const releases = Array.isArray(index?.releases) ? index.releases : undefined
+  if (!releases) return { problem: 'feed index has no releases list' }
+  const matches = releases.filter((entry) => entry && entry.tag === tag)
+  if (matches.length !== 1)
+    return { problem: `feed index has ${matches.length} entries for ${tag}, not one` }
+  const sha = matches[0].sourceSha
+  if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/.test(sha))
+    return { problem: `feed entry for ${tag} has no full sourceSha` }
+  return { value: sha }
+}
+
 function git(repo, args) {
   const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
   return { ok: result.status === 0, out: (result.stdout ?? '').trim() }
@@ -57,11 +83,26 @@ export function checkBuild({
   base = DEFAULT_BASE,
   minPiHost = DEFAULT_MIN_PI_HOST,
   expectPiHost,
+  feedIndex,
 }) {
   const problems = []
   const minimum = parseRelease(minPiHost)
   if (!minimum) problems.push(`--min-pi-host ${minPiHost} is not a workspace-vX.Y.Z release`)
-  const commit = git(repo, ['rev-parse', '--verify', '--quiet', `${tag}^{commit}`])
+  let commit = git(repo, ['rev-parse', '--verify', '--quiet', `${tag}^{commit}`])
+  let source = 'tag'
+  if ((!commit.ok || commit.out === '') && feedIndex !== undefined) {
+    const sha = feedSourceSha(feedIndex, tag)
+    if (sha.problem) return { tag, base, pass: false, problems: [...problems, sha.problem] }
+    commit = git(repo, ['rev-parse', '--verify', '--quiet', `${sha.value}^{commit}`])
+    if (!commit.ok || commit.out !== sha.value)
+      return {
+        tag,
+        base,
+        pass: false,
+        problems: [...problems, `feed source ${sha.value} for ${tag} is not in this repository`],
+      }
+    source = 'feed'
+  }
   if (!commit.ok || commit.out === '') {
     return { tag, base, pass: false, problems: [...problems, `tag ${tag} does not resolve`] }
   }
@@ -94,6 +135,7 @@ export function checkBuild({
   return {
     tag,
     commit: commit.out,
+    source,
     base,
     baseCommit: baseCommit.out,
     piHost: pin ? { release: pin.release, sha256: pin.sha256 } : undefined,
@@ -117,6 +159,7 @@ function parseArgs(argv) {
     else if (arg === '--min-pi-host') options.minPiHost = value()
     else if (arg === '--expect-pi-host') options.expectPiHost = value()
     else if (arg === '--repo') options.repo = value()
+    else if (arg === '--feed-index') options.feedIndexPath = value()
     else if (arg.startsWith('--')) throw new Error(`unknown option ${arg}`)
     else positional.push(arg)
   }
@@ -130,11 +173,21 @@ export function main(argv, io = { stdout: process.stdout, stderr: process.stderr
     options = parseArgs(argv)
   } catch (error) {
     io.stderr.write(
-      `${error.message}\nusage: live-run-build-check.mjs <tag> [--base origin/main] [--min-pi-host workspace-v9.1.1] [--expect-pi-host <release>] [--repo <dir>]\n`
+      `${error.message}\nusage: live-run-build-check.mjs <tag> [--base origin/main] [--min-pi-host workspace-v9.1.1] [--expect-pi-host <release>] [--repo <dir>] [--feed-index <index.json>]\n`
     )
     return 2
   }
-  const result = checkBuild(options)
+  const { feedIndexPath, ...rest } = options
+  let feedIndex
+  if (feedIndexPath !== undefined) {
+    try {
+      feedIndex = readFileSync(feedIndexPath, 'utf8')
+    } catch {
+      io.stderr.write(`cannot read --feed-index ${feedIndexPath}\n`)
+      return 2
+    }
+  }
+  const result = checkBuild({ ...rest, ...(feedIndex !== undefined ? { feedIndex } : {}) })
   io.stdout.write(`${JSON.stringify(result)}\n`)
   return result.pass ? 0 : 1
 }
