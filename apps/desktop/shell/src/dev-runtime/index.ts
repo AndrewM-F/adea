@@ -32,7 +32,15 @@ import type { ChannelGateway } from './channel/server'
 import type { DesktopIdentityAuthority } from './channel/identity'
 import type { OwnerApprovalVerifier } from './authority'
 import type { AuthorityAudit } from './audit'
-import { createProjectGrantAuthority, type ProjectGrantAuthority } from './grants'
+import {
+  createControlPlaneGrantSync,
+  type ControlPlaneProjectIdResolver,
+} from './control-plane-grants'
+import {
+  createProjectGrantAuthority,
+  type ProjectGrantAuthority,
+  type ProjectGrantRecord,
+} from './grants'
 import { createRootBookmarkAuthority, type RootBookmarkAuthority } from './roots'
 import type { SupervisionRecord } from '../supervision/records'
 import { registerBrowserDeviceRuntime, type BrowserDeviceRuntime } from './browser/register'
@@ -321,6 +329,11 @@ export type CreateDevRuntimeHostInput = {
    *  `setTimeout` scheduler, and an unwatchable platform degrades — typed
    *  `mode: 'degraded'`, never a crash). One refresh gate is shared by every
    *  watcher this host constructs. */
+  /** Control Plane #5 F-03 (adea#250): maps a desktop grant to its Control Plane `prj_`/`wsp_`
+   *  ids. With it, the host keeps the Local Control Plane grants snapshot current; without it,
+   *  no snapshot is written and a Local Control Plane composed with the snapshot path refuses
+   *  every start. */
+  controlPlaneProjectIds?: ControlPlaneProjectIdResolver
   gitStatusWatcher?: {
     openWatcher?: import('./git/status-watcher').OpenWatcher
     schedule?: import('./git/status-watcher').Scheduler
@@ -351,13 +364,38 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
     // production omits it and the vault uses the OS credential store.
     ...(input.credentialStore ? { credentialStore: input.credentialStore } : {}),
   })
+  // Control Plane #5 F-03 (adea#250): with a Control Plane id resolver, every grant change
+  // rewrites the snapshot a Local Control Plane reads through CONTROL_PLANE_PROJECT_GRANTS_FILE.
+  // A failed write keeps the grant change and surfaces in the audit log.
+  const controlPlaneGrants = input.controlPlaneProjectIds
+    ? createControlPlaneGrantSync({
+        dataDir: input.dataDir,
+        roots,
+        resolveIds: input.controlPlaneProjectIds,
+      })
+    : undefined
+  const syncControlPlaneGrants = (records: ReadonlyArray<ProjectGrantRecord>) => {
+    if (!controlPlaneGrants) return
+    try {
+      controlPlaneGrants.sync(records)
+    } catch {
+      input.audit?.append({
+        action: 'grant.control_plane_snapshot',
+        subjectId: 'control-plane-project-grants',
+        outcome: 'failed',
+        detail: { reason: 'snapshot write failed' },
+      })
+    }
+  }
   const grants = createProjectGrantAuthority({
     dataDir: input.dataDir,
     roots,
     vault,
     ...(input.audit ? { audit: input.audit } : {}),
     approvalVerifier: input.approvalVerifier,
+    onChange: syncControlPlaneGrants,
   })
+  syncControlPlaneGrants(grants.all())
 
   // Workspace connections (ADR 0012): the active scope's git hosting and
   // harness account bindings. Every credentialed git/gh/glab child and every

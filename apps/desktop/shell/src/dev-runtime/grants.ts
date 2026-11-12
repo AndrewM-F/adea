@@ -58,8 +58,13 @@ export function createProjectGrantAuthority(options: {
    * fails rather than accepting a caller-supplied reference string.
    */
   approvalVerifier: OwnerApprovalVerifier
+  /**
+   * Called with every grant after each create or revoke that changes the store, so the
+   * Local Control Plane's grants snapshot follows it (control-plane-grants.ts).
+   */
+  onChange?: (grants: ReadonlyArray<ProjectGrantRecord>) => void
 }) {
-  const { dataDir, roots, vault, audit, approvalVerifier } = options
+  const { dataDir, roots, vault, audit, approvalVerifier, onChange } = options
   if (!approvalVerifier) {
     // Startup guard for JavaScript callers that bypass the type.
     throw new DevAuthorityError(
@@ -144,6 +149,7 @@ export function createProjectGrantAuthority(options: {
     }
     all.push(record)
     store.save(all)
+    onChange?.(all)
     log('grant.created', record.id, 'granted', {
       approvalMethod: approval.method,
       credentialState,
@@ -174,7 +180,9 @@ export function createProjectGrantAuthority(options: {
       revokedAt: nowIso(),
       ...(input.reason ? { revokedReason: input.reason.slice(0, 256) } : {}),
     }
-    store.save(all.map((entry) => (entry.id === record.id ? revoked : entry)))
+    const next = all.map((entry) => (entry.id === record.id ? revoked : entry))
+    store.save(next)
+    onChange?.(next)
     log('grant.revoked', record.id, 'revoked')
     return revoked
   }
@@ -213,7 +221,12 @@ export function createProjectGrantAuthority(options: {
     return { items, ...(nextCursor ? { nextCursor } : {}), observedAt: nowIso() }
   }
 
-  return Object.freeze({ create, revoke, list })
+  /** Every grant in every scope, for the Control Plane grants snapshot. */
+  function allGrants(): ReadonlyArray<ProjectGrantRecord> {
+    return load()
+  }
+
+  return Object.freeze({ create, revoke, list, all: allGrants })
 }
 
 export type ProjectGrantAuthority = ReturnType<typeof createProjectGrantAuthority>
