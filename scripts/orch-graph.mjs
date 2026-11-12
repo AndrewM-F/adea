@@ -73,6 +73,11 @@ const GENERATED = [
  * package directory glob does not already cover or must not include.
  */
 export const PACKAGE_RULES = {
+  // `test:coverage` (orch:coverage) runs these packages' whole test suites (tests/unit) under coverage,
+  // so orch:test leaves them out and `test:unit` runs each suite once. Their own test task stays for
+  // `vp run orch:auth:test` and the like.
+  'packages/auth': { testedByCoverage: true },
+  'packages/db': { testedByCoverage: true },
   'packages/audio': { build: ['scripts/solid-library-vite-config.mts'] },
   'packages/workspace-nav': { build: ['scripts/solid-library-vite-config.mts'] },
   'packages/workspace-ui': { build: ['scripts/solid-library-vite-config.mts'] },
@@ -345,7 +350,7 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
             // ADEA_TEST_TIMEOUT_MS (CI sets 30s); it changes how long a test may run, not what a pass means.
             rest: { untrackedEnv: ['ADEA_TEST_TIMEOUT_MS'] },
           })
-      all.test.push(name)
+      if (!rule.testedByCoverage) all.test.push(name)
     }
   }
 

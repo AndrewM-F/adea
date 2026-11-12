@@ -75,6 +75,11 @@ const inputsOf = (name: string) => {
 describe('orch task graph mirrors the package manifests', () => {
   test('unit requires package tests and uncached coverage after shared outputs are ready', () => {
     expect(tasks['orch:unit'].dependsOn).toEqual(['orch:test', 'orch:coverage'])
+    // auth and db run once, inside coverage, which runs their whole tests/unit suites.
+    expect(tasks['orch:test'].dependsOn).not.toContain('orch:auth:test')
+    expect(tasks['orch:test'].dependsOn).not.toContain('orch:db:test')
+    expect(tasks['orch:auth:test']).toBeDefined()
+    expect(tasks['orch:db:test']).toBeDefined()
     expect(tasks['orch:coverage']).toMatchObject({
       command: 'bun run test:coverage',
       cache: false,
@@ -95,7 +100,12 @@ describe('orch task graph mirrors the package manifests', () => {
       )
       expect(actual.toSorted(), script).toEqual(expected.toSorted())
       expect(tasks[`orch:${script}`], script).toMatchObject({ command: 'node -e 0', cache: false })
-      expect(tasks[`orch:${script}`]!.dependsOn!.toSorted(), script).toEqual(expected.toSorted())
+      // orch:test leaves out the packages whose whole suite test:coverage runs (PACKAGE_RULES.testedByCoverage).
+      const grouped =
+        script === 'test'
+          ? expected.filter((name) => !['orch:auth:test', 'orch:db:test'].includes(name))
+          : expected
+      expect(tasks[`orch:${script}`]!.dependsOn!.toSorted(), script).toEqual(grouped.toSorted())
     }
   })
 
