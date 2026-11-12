@@ -30,6 +30,10 @@ const lanes = {
   // The GitLab test lanes (integration, E2E, the Sim frame host and the Cloudflare preview guard)
   // use the same rule: a proven prose-docs-only change skips them, everything else runs them.
   tests: [],
+  // E2E drives the web app in a browser: only a change that can reach what the browser loads (the
+  // web app, the packages it bundles, scripts, dependencies and shared build configuration) runs
+  // its four shards. Desktop-, CLI-, infra- and CI-only changes skip it; integration still runs.
+  e2e: [...webInputs],
   visual: [...webInputs, /^\.github\/workflows\/visual-lane\.yml$/],
   host: [
     ...webInputs,

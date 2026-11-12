@@ -97,6 +97,19 @@ bundled-pins:
           ;;
       esac
 
+# E2E's own selection: it also skips changes that cannot reach the browser (desktop, CLI, infra, CI).
+.adea-e2e-selection:
+  script:
+    - |
+      selection=$(node scripts/ci-lane-selection.mjs e2e)
+      echo "Lane selection: $selection"
+      case "$selection" in
+        *'"applicable":false'*)
+          echo "Nothing the web app loads changed; $CI_JOB_NAME does not apply."
+          exit 0
+          ;;
+      esac
+
 # A PostgreSQL 18 for one job, created with the job and removed with it. The CI containers have no
 # Docker socket, so the lanes cannot start the Compose instance they start locally; they use this
 # instance through their explicit-target path instead. It is the image and digest compose.yml pins.
@@ -217,7 +230,7 @@ e2e:
     - export PATH="$(dirname "$MISE_INSTALL_PATH"):$PATH"
     - mise install --yes node bun
     - eval "$(mise env -s bash)"
-    - !reference [.adea-tests-selection, script]
+    - !reference [.adea-e2e-selection, script]
     - bun install --frozen-lockfile
     - !reference [.adea-postgres-service, script]
   script:
