@@ -10,6 +10,7 @@ import {
   onCleanup,
   Show,
   Suspense,
+  untrack,
   type ComponentProps,
 } from 'solid-js'
 import { settledData, usePrefetchChannelMessages } from '@adea-ai/data'
@@ -27,6 +28,14 @@ import { syncedLibraryFromBridge } from './synced-bridge'
 import { TaskBoardSurface } from './task-board-surface'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
+import type { NewConversationStart } from './new-conversation'
+import { newConversationRequests, takeNewConversationRequest } from './new-conversation-intent'
+import {
+  NEW_CONVERSATION_DRAFT,
+  newConversationDraftAfterStart,
+  newConversationTitle,
+} from './new-conversation-model'
+import { createPendingOpenings, openingRetryDraft } from './pending-openings'
 import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 import { createWorkspaceReadRecovery } from './workspace-read-recovery'
 import type { SearchResult } from './workspace-utility-dialogs'
@@ -35,16 +44,15 @@ import type { WorkspaceView } from './workspace-view-toggle'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 
-const CreateGroupDialog = lazy(() =>
-  import('./create-workspace-dialogs').then((module) => ({
-    default: module.ConnectedCreateGroupDialog,
-  }))
+// New conversation's empty chat loads when it is opened, off the chat route's static graph.
+const NewConversationSurface = lazy(() =>
+  import('./new-conversation').then((module) => ({ default: module.NewConversationSurface }))
 )
-// The lead status is off the chat route's static graph: it loads when the Agents
-// surface opens, and the chat route budget measures only static imports.
-const WorkspaceLeadStatus = lazy(() =>
-  import('./workspace-lead-status').then((module) => ({
-    default: module.WorkspaceLeadStatus,
+// The lead provisioner is off the chat route's static graph: it loads when the
+// Agents surface opens, and the chat route budget measures only static imports.
+const WorkspaceLeadProvisioner = lazy(() =>
+  import('./workspace-lead-provisioner').then((module) => ({
+    default: module.WorkspaceLeadProvisioner,
   }))
 )
 // The Agents roster is off the chat route's static graph too: it loads when the
@@ -74,7 +82,7 @@ const WorkspaceSearchDialog = lazy(() =>
   }))
 )
 
-type DialogId = 'conversation-search' | 'create-group' | 'details' | 'search' | null
+type DialogId = 'conversation-search' | 'details' | 'search' | null
 
 export type { WorkspaceNavHost } from './agent-sidebar'
 
@@ -121,6 +129,10 @@ export function ConventionalWorkspaceShell(props: {
     () => controller.workspaceId
   )
   const [dialog, setDialog] = createSignal<DialogId>(null)
+  // New conversation shows an empty chat in place of the selected one until its first message is sent.
+  const [newConversation, setNewConversation] = createSignal(false)
+  // Opening messages live here, not in the conversation view, until the server acknowledges them.
+  const openings = createPendingOpenings()
   const [online, setOnline] = createSignal(true)
   const [searchTargetMessageId, setSearchTargetMessageId] = createSignal<string | null>(null)
   const [selectedArtifactId, setSelectedArtifactId] = createSignal<string | null>(null)
@@ -133,6 +145,7 @@ export function ConventionalWorkspaceShell(props: {
       props.onOpenTaskBoard()
       return
     }
+    if (surface !== 'conversation') setNewConversation(false)
     workspaceStore.getState().setActiveSurface(surface)
     if (props.taskBoardOnly) props.onViewChange?.('agent')
   }
@@ -175,6 +188,7 @@ export function ConventionalWorkspaceShell(props: {
   })
 
   const selectChannel = (channelId: string, projectId?: string) => {
+    setNewConversation(false)
     setSelectedArtifactId(null)
     setSearchTargetMessageId(null)
     controller.selectChannel(channelId, projectId)
@@ -183,6 +197,57 @@ export function ConventionalWorkspaceShell(props: {
     // viewports; at wider widths the sidebar stays as the user left it.
     if (window.matchMedia('(max-width: 48rem)').matches)
       workspaceStore.getState().setMobileSidebarOpen(false)
+  }
+
+  const openNewConversation = () => {
+    setSelectedArtifactId(null)
+    setSearchTargetMessageId(null)
+    setSurface('conversation')
+    setNewConversation(true)
+    if (window.matchMedia('(max-width: 48rem)').matches)
+      workspaceStore.getState().setMobileSidebarOpen(false)
+  }
+  // Virtual view's New conversation arrives here once the Agent view is showing.
+  createEffect(() => {
+    newConversationRequests()
+    if (takeNewConversationRequest()) untrack(openNewConversation)
+  })
+  // An empty chat and a handed-over first message belong to the workspace they were started in.
+  createEffect(
+    on(
+      () => controller.workspaceId,
+      () => {
+        setNewConversation(false)
+        openings.clear()
+      },
+      { defer: true }
+    )
+  )
+  const startConversation = async (start: NewConversationStart) => {
+    const channel = await controller.startAgentTopic(start.agentId, {
+      // The composer keeps one key per unchanged message, so a retry after a lost answer reuses it
+      // and cannot open a second conversation.
+      requestId: `topic:${start.submission.idempotencyKey}`,
+      title: newConversationTitle(start.submission.bodyText),
+    })
+    // Nothing returned means the workspace changed while the topic was created: the draft now
+    // shown belongs to the new workspace, so it is left alone. Only the text that was sent is
+    // cleared; anything typed since stays.
+    const store = workspaceStore.getState()
+    const nextDraft = newConversationDraftAfterStart(
+      Boolean(channel),
+      store.drafts[NEW_CONVERSATION_DRAFT] ?? '',
+      start.submission.bodyText
+    )
+    if (nextDraft !== undefined) store.setDraft(NEW_CONVERSATION_DRAFT, nextDraft)
+    if (!channel) return
+    openings.start({
+      channelId: channel.id,
+      requestedChoices: start.requestedChoices,
+      submission: start.submission,
+    })
+    setNewConversation(false)
+    setSurface('conversation')
   }
 
   createEffect(() => {
@@ -424,7 +489,8 @@ export function ConventionalWorkspaceShell(props: {
                 mobileOpen={mobileSidebarOpen()}
                 navigation={controller.navigation()}
                 onArchiveChannel={controller.channelActions.archive}
-                onCreateConversation={() => setDialog('create-group')}
+                newConversationActive={newConversation() && activeSurface() === 'conversation'}
+                onCreateConversation={openNewConversation}
                 onRenameChannel={controller.channelActions.rename}
                 onOpenAgents={() => {
                   setSelectedArtifactId(null)
@@ -438,7 +504,11 @@ export function ConventionalWorkspaceShell(props: {
                 onChannelIntent={prefetchChannelMessages}
                 onSelectChannel={(channelId) => selectChannel(channelId)}
                 onToggleMobile={(open) => workspaceStore.getState().setMobileSidebarOpen(open)}
-                selectedChannelId={selectedChannelId()}
+                selectedChannelId={
+                  newConversation() && activeSurface() === 'conversation'
+                    ? null
+                    : selectedChannelId()
+                }
                 readState={controller.readState}
               />
             </Show>
@@ -542,19 +612,17 @@ export function ConventionalWorkspaceShell(props: {
                             </Show>
                           }
                         >
+                          <Suspense fallback={null}>
+                            <WorkspaceLeadProvisioner
+                              client={controller.client}
+                              workspaceId={controller.workspaceId!}
+                              agents={controller.agents}
+                              onProvisioned={() => void controller.refreshAgents()}
+                            />
+                          </Suspense>
                           <AgentRoster
-                            leadStatus={
-                              <Suspense
-                                fallback={<p role="status">Checking the workspace lead…</p>}
-                              >
-                                <WorkspaceLeadStatus
-                                  client={controller.client}
-                                  workspaceId={controller.workspaceId!}
-                                  agents={controller.agents}
-                                  onProvisioned={() => void controller.refreshAgents()}
-                                />
-                              </Suspense>
-                            }
+                            client={controller.client}
+                            workspaceId={controller.workspaceId!}
                             agents={controller.agents}
                             busy={controller.createAgentBusy || controller.agentBusy}
                             onArchive={controller.agentActions.archive}
@@ -609,72 +677,107 @@ export function ConventionalWorkspaceShell(props: {
                         </Show>
                       }
                     >
-                      <ConversationSurface
-                        agents={controller.agents}
-                        artifacts={controller.artifacts}
-                        channel={controller.selectedChannel}
-                        client={controller.client}
-                        currentUserId={sessionIdentity()}
-                        draft={selectedChannelId() ? (drafts()[selectedChannelId()!] ?? '') : ''}
-                        onDraftChange={(value) =>
-                          selectedChannelId() &&
-                          workspaceStore.getState().setDraft(selectedChannelId()!, value)
+                      <Show
+                        when={!newConversation()}
+                        fallback={
+                          <Suspense
+                            fallback={<WorkspaceSkeleton label="Opening a new conversation" />}
+                          >
+                            <NewConversationSurface
+                              agents={controller.agents}
+                              artifacts={controller.artifacts}
+                              client={controller.client}
+                              draft={drafts()[NEW_CONVERSATION_DRAFT] ?? ''}
+                              onDraftChange={(value) =>
+                                workspaceStore.getState().setDraft(NEW_CONVERSATION_DRAFT, value)
+                              }
+                              onStart={startConversation}
+                              projects={controller.projects}
+                              transcription={services()?.transcription}
+                              workspaceId={controller.workspaceId!}
+                            />
+                          </Suspense>
                         }
-                        onOpenDetails={() => setDialog('details')}
-                        onOpenSearch={() => setDialog('conversation-search')}
-                        onMarkRead={(lastReadSequence) =>
-                          controller.readStateActions.markChannel({
-                            action: 'read',
-                            channelId: controller.selectedChannel!.id,
-                            lastReadSequence,
-                          })
-                        }
-                        onMarkThreadRead={(rootId, lastReadSequence) =>
-                          controller.readStateActions.markThread({
-                            action: 'read',
-                            channelId: controller.selectedChannel!.id,
-                            lastReadSequence,
-                            threadRootMessageId: rootId,
-                          })
-                        }
-                        onMarkThreadUnread={(rootId) =>
-                          controller.readStateActions.markThread({
-                            action: 'unread',
-                            channelId: controller.selectedChannel!.id,
-                            threadRootMessageId: rootId,
-                          })
-                        }
-                        onMarkUnread={() =>
-                          controller.readStateActions.markChannel({
-                            action: 'unread',
-                            channelId: controller.selectedChannel!.id,
-                          })
-                        }
-                        onOpenTask={(taskId) => {
-                          workspaceStore.getState().setSelectedTaskId(taskId)
-                          setSurface('tasks')
-                        }}
-                        privateContent={services()?.privateContent}
-                        onThreadChange={(messageId) =>
-                          workspaceStore.getState().setThreadRootMessageId(messageId)
-                        }
-                        onThreadDraftChange={(value) =>
-                          threadRootMessageId() &&
-                          workspaceStore
-                            .getState()
-                            .setDraft(`thread:${threadRootMessageId()}`, value)
-                        }
-                        tasks={controller.tasks}
-                        searchTargetMessageId={searchTargetMessageId()}
-                        threadDraft={
-                          threadRootMessageId()
-                            ? (drafts()[`thread:${threadRootMessageId()}`] ?? '')
-                            : ''
-                        }
-                        threadRootMessageId={threadRootMessageId()}
-                        transcription={services()?.transcription}
-                        workspaceId={controller.workspaceId!}
-                      />
+                      >
+                        <ConversationSurface
+                          agents={controller.agents}
+                          artifacts={controller.artifacts}
+                          channel={controller.selectedChannel}
+                          client={controller.client}
+                          currentUserId={sessionIdentity()}
+                          draft={selectedChannelId() ? (drafts()[selectedChannelId()!] ?? '') : ''}
+                          initialSubmission={openings.toSend(selectedChannelId() ?? undefined)}
+                          onInitialSubmissionTaken={(channelId) => openings.taken(channelId)}
+                          retainedSubmission={openings.retained(selectedChannelId() ?? undefined)}
+                          onSubmissionSettled={(channelId) => openings.settle(channelId)}
+                          onInitialSubmissionFailed={(channelId) => {
+                            const opening = openings.retained(channelId)
+                            const store = workspaceStore.getState()
+                            const draft = opening
+                              ? openingRetryDraft(store.drafts[channelId] ?? '', opening)
+                              : undefined
+                            if (draft !== undefined) store.setDraft(channelId, draft)
+                          }}
+                          onDraftChange={(value) =>
+                            selectedChannelId() &&
+                            workspaceStore.getState().setDraft(selectedChannelId()!, value)
+                          }
+                          onOpenDetails={() => setDialog('details')}
+                          onOpenSearch={() => setDialog('conversation-search')}
+                          onMarkRead={(lastReadSequence) =>
+                            controller.readStateActions.markChannel({
+                              action: 'read',
+                              channelId: controller.selectedChannel!.id,
+                              lastReadSequence,
+                            })
+                          }
+                          onMarkThreadRead={(rootId, lastReadSequence) =>
+                            controller.readStateActions.markThread({
+                              action: 'read',
+                              channelId: controller.selectedChannel!.id,
+                              lastReadSequence,
+                              threadRootMessageId: rootId,
+                            })
+                          }
+                          onMarkThreadUnread={(rootId) =>
+                            controller.readStateActions.markThread({
+                              action: 'unread',
+                              channelId: controller.selectedChannel!.id,
+                              threadRootMessageId: rootId,
+                            })
+                          }
+                          onMarkUnread={() =>
+                            controller.readStateActions.markChannel({
+                              action: 'unread',
+                              channelId: controller.selectedChannel!.id,
+                            })
+                          }
+                          onOpenTask={(taskId) => {
+                            workspaceStore.getState().setSelectedTaskId(taskId)
+                            setSurface('tasks')
+                          }}
+                          privateContent={services()?.privateContent}
+                          onThreadChange={(messageId) =>
+                            workspaceStore.getState().setThreadRootMessageId(messageId)
+                          }
+                          onThreadDraftChange={(value) =>
+                            threadRootMessageId() &&
+                            workspaceStore
+                              .getState()
+                              .setDraft(`thread:${threadRootMessageId()}`, value)
+                          }
+                          tasks={controller.tasks}
+                          searchTargetMessageId={searchTargetMessageId()}
+                          threadDraft={
+                            threadRootMessageId()
+                              ? (drafts()[`thread:${threadRootMessageId()}`] ?? '')
+                              : ''
+                          }
+                          threadRootMessageId={threadRootMessageId()}
+                          transcription={services()?.transcription}
+                          workspaceId={controller.workspaceId!}
+                        />
+                      </Show>
                     </Show>
                   }
                 >
@@ -699,20 +802,6 @@ export function ConventionalWorkspaceShell(props: {
                   load-time half of the dynamic-import boundary. The dialog
                   primitives already mount only while open, so opening and
                   closing behaves exactly as before. */}
-              <Show when={dialog() === 'create-group'}>
-                <CreateGroupDialog
-                  agents={controller.agents}
-                  busy={controller.createGroupBusy}
-                  client={controller.client}
-                  currentUserId={controller.groupScope.accountId}
-                  leadAgentId={controller.agents.find((agent) => agent.isWorkspaceLead)?.id}
-                  onClose={() => setDialog(null)}
-                  workspaceId={controller.groupScope.workspaceId ?? ''}
-                  onCreate={controller.createGroup}
-                  open
-                  scope={controller.groupScope}
-                />
-              </Show>
               <Show when={dialog() === 'search' || dialog() === 'conversation-search'}>
                 <WorkspaceSearchDialog
                   agents={controller.agents}

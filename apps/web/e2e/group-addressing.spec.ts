@@ -73,9 +73,9 @@ test('the header names the people the server holds, and Manage group shows the s
   await expect(participants).toContainText('Aria · Acme')
   // The signed-in person owns the workspace, so the controls are there; nothing is saved until they change something.
   await expect(dialog.locator('[data-group-readonly]')).toHaveCount(0)
-  await expect(dialog.getByRole('heading', { name: 'Add people and Agents' })).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled()
-  await expect(dialog).toContainText('from the moment they join')
+  await expect(dialog.getByRole('searchbox', { name: 'Add people or agents' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(dialog).toContainText('New members see messages from when they join.')
 })
 
 test('a message with no recipient chosen addresses no one', async ({ page }) => {

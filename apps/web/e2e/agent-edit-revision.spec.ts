@@ -9,7 +9,7 @@
 //    failing one instead of silently dropping it.
 // 3. After a conflict, a refetch resumes from the revision the server reports rather
 //    than the revision the stale window opened, and the whole save lands.
-import { expect, test, type Page, type Route } from '@playwright/test'
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
 const workspace = {
@@ -131,6 +131,10 @@ async function mountAgentEdits(page: Page, fixture: Partial<Fixture> = {}): Prom
   )
 
   // Registered last, so it wins the route match; each branch keeps its own step.
+  // The catalog is a Control Plane route, outside the v1 API prefix.
+  await page.route('**/api/workspaces/*/skills/profiles', (route) =>
+    route.fulfill({ contentType: 'application/json', json: profileCatalog })
+  )
   await page.route('**/api/v1/workspaces/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -193,6 +197,35 @@ async function mountAgentEdits(page: Page, fixture: Partial<Fixture> = {}): Prom
   return state
 }
 
+/** The workspace's approved profiles: the Profile dropdown offers each by name. */
+const profileCatalog = {
+  canManage: false,
+  items: [
+    {
+      createdAt: '2026-08-30T00:00:00.000Z',
+      displayName: 'Research v2',
+      id: 'profile-research',
+      kind: 'profile',
+      latestVersion: {
+        contentDigest: 'sha256:research-2',
+        createdAt: '2026-08-30T00:00:00.000Z',
+        lifecycle: 'published',
+        revision: 1,
+        version: '2',
+        versionId: 'pfv_01JABCDEF0123456789ABCDEFG',
+      },
+      owner: 'workspace',
+      readOnly: false,
+    },
+  ],
+}
+
+/** Picks a profile by name in the Customize form's Profile dropdown. */
+async function chooseProfile(page: Page, form: Locator, name: string) {
+  await form.getByRole('button', { name: 'Profile' }).click()
+  await page.getByRole('option').filter({ hasText: name }).first().click()
+}
+
 /** Settings → Agents → the roster's customize form, the route a user takes. */
 async function openCustomization(page: Page) {
   await page.goto('/#settings/privacy-data')
@@ -200,7 +233,10 @@ async function openCustomization(page: Page) {
   await expect(settings).toBeVisible()
   await settings.getByRole('tab', { name: 'Agents' }).click()
   await settings.getByRole('button', { name: 'Customize Agents' }).click()
-  await page.getByRole('button', { name: 'Customize', exact: true }).first().click()
+  await page
+    .getByRole('button', { name: /^Customize (?!Agents)/ })
+    .first()
+    .click()
   return page.locator('form.conventional-agent-customization')
 }
 
@@ -230,7 +266,7 @@ test('a partial multi-step save keeps its completed step and reports the conflic
   const form = await openCustomization(page)
   await form.getByLabel('Name').fill('Renamed before placement')
   await form.getByLabel('Project').selectOption('project-product')
-  await form.getByLabel('Profile version ID').fill('pfv_01JABCDEF0123456789ABCDEFG')
+  await chooseProfile(page, form, 'Research v2')
   await form.getByRole('button', { name: 'Save changes' }).click()
 
   await expect(page.getByText(conflictNotice)).toBeVisible()
@@ -275,7 +311,7 @@ test('after a conflict a refetch resumes from the server revision and saves end 
   await expect(form.getByLabel('Name')).toHaveValue('Renamed elsewhere')
   await form.getByLabel('Name').fill('Renamed after refetch')
   await form.getByLabel('Project').selectOption('project-product')
-  await form.getByLabel('Profile version ID').fill('pfv_01JABCDEF0123456789ABCDEFG')
+  await chooseProfile(page, form, 'Research v2')
   await form.getByRole('button', { name: 'Save changes' }).click()
 
   // The save closes: every step was accepted from the refetched revision.

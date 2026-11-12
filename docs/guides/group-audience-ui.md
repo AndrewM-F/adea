@@ -1,13 +1,18 @@
 # Group audience and participation UI
 
-The new-group and manage-group dialogs live in `packages/workspace-ui/src/group-audience.tsx` (view) and
-`group-audience-model.ts` (pure rules). They are loaded only through `create-workspace-dialogs.tsx`, so they stay
-one lazy chunk; the group header opens the manage dialog from there on demand. The new-group dialog is mounted
-through `ConnectedCreateGroupDialog`, which reads the workspace's members and workspaces only while it is open.
+The manage-group dialog lives in `packages/workspace-ui/src/group-audience.tsx` (view) and
+`group-audience-model.ts` (pure rules). It is loaded only through `create-workspace-dialogs.tsx`, so it stays
+one lazy chunk; the group header opens it from there on demand. New conversation no longer opens a dialog: it
+shows an empty chat with the workspace lead (`new-conversation.tsx`), and the first message creates a direct
+topic with the chosen Agent.
+
+The manage dialog is a member picker: a search field holding the picks as removable tokens, results grouped
+under People and Agents, the member list with a role and access sub-line, an options menu per member (share
+earlier messages, stop sharing, revoke access, remove from group) and a one-line footer.
 
 ## What the person sees
 
-- The creator is listed first. Everyone else comes from the tenant: workspace members and active Agents, each
+- Everyone offered comes from the tenant: workspace members and active Agents, each
   with a stable qualified identity (`user:<id>`, `agent:<id>`). Agents with the same display name are always shown
   as "Name · Workspace", with a short id only when that still collides.
 - The group header lists the people the server holds for the group. It never assumes a "You" roster.
@@ -48,16 +53,12 @@ inside the same transaction that writes the roster. A body that carries `audienc
 
 ## Failure handling
 
-- Create attempts keep `channelId` and `idempotencyKey` while the payload is unchanged, so a lost response is
-  retried to the same group and a double submit sends once. A changed payload starts a new attempt.
-- Selections and the title survive every recoverable error. A group is shown as created only from the server answer.
+- Selections survive every recoverable error.
 - Roster saves send `expectedVersion`. A stale answer keeps the draft, re-bases it onto the fresh roster and asks
   for a review before saving again.
-- Every host passes `scope` (account, workspace, audience epoch) to the new-group dialog, with or without audience
-  lists. A change in scope, or in the account, workspace or group of the manage dialog, clears the whole draft
-  (title included) and drops the attempt. Each send is fenced by a generation: an answer that arrives after
+- A change in the account, workspace or group of the manage dialog clears the whole draft. Each send is fenced by a generation: an answer that arrives after
   the screen has changed (even if it changed and changed back) is not shown, and cannot restore the reset attempt.
-- Closing or unmounting either dialog invalidates its generation too, so an answer that arrives after the dialog
+- Closing or unmounting the dialog invalidates its generation too, so an answer that arrives after the dialog
   was closed (or closed and reopened) is not shown as that screen's result.
 - A roster save whose outcome is unknown does not claim a retry is "the same request": a retry is checked against
   the group's current version. The host is asked to re-read the

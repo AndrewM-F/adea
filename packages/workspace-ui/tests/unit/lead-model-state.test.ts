@@ -304,12 +304,12 @@ test('a bring-your-own payer that is Adea-paid is blocked, other payers stay rea
 
 test('a blocked payer read shows its remedy and an unnamed block stays generic', () => {
   expect(blockedFundingMessage(blockedRead('QUOTA_EXHAUSTED'))).toBe(
-    `Current payer authorization is blocked. ${modelReadinessRemedy('QUOTA_EXHAUSTED')!.message}`
+    `Payer blocked. ${modelReadinessRemedy('QUOTA_EXHAUSTED')!.message}`
   )
   expect(blockedFundingMessage(blockedRead('secret upstream error'))).toBe(
-    'Current payer authorization is unavailable.'
+    'Payer authorization unavailable'
   )
-  expect(blockedFundingMessage(null)).toBe('Current payer authorization is unavailable.')
+  expect(blockedFundingMessage(null)).toBe('Payer authorization unavailable')
 })
 
 test('funding scope extras cannot enter the ready projection and freshness must be explicitly true', () => {

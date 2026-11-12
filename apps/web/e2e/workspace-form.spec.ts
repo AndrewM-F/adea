@@ -204,22 +204,17 @@ test('shared modal keeps its content and close action contained in a narrow view
   await expect(dialog).toHaveCount(0)
 })
 
-test('rename and group forms retain initial values and native label associations', async ({
+test('the rename form retains its initial value and native label associations', async ({
   page,
 }) => {
   await page.getByRole('button', { name: 'Allow success', exact: true }).click()
   await page.getByRole('button', { name: 'Open rename', exact: true }).click()
-  let dialog = page.getByRole('dialog', { name: 'Rename conversation', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Rename conversation', exact: true })
   await expect(dialog.getByLabel('Conversation name')).toHaveValue('Original')
   await dialog.getByLabel('Conversation name').fill('New title')
   await dialog.getByRole('button', { name: 'Save title', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await page.getByRole('button', { name: 'Open group', exact: true }).click()
-  dialog = page.getByRole('dialog', { name: 'New conversation', exact: true })
-  await dialog.getByLabel('Conversation name').fill('Team')
-  await dialog.getByRole('button', { name: 'Create conversation', exact: true }).click()
-  await expect(dialog).toHaveCount(0)
-  await expect(page.getByLabel('Requests')).toHaveText('["New title","Team"]')
+  await expect(page.getByLabel('Requests')).toHaveText('["New title"]')
 })
 
 test('about dialog keeps its accessible name and product identity on the shared composite', async ({

@@ -1,19 +1,38 @@
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { modelReadinessRemedy } from './lead-model-state'
 
+/** Short state labels for the one-line lead turn status (board ChLeadTurnStates). */
 const labels: Readonly<Record<ApiLeadTurnStatus['state'], string>> = {
   blocked: 'Setup blocked',
-  prepared: 'Ready for review',
-  dispatch_pending: 'Dispatch pending',
+  prepared: 'Ready',
+  dispatch_pending: 'Sending',
   starting: 'Starting',
   running: 'Running',
-  awaiting_input: 'Waiting for input',
-  cancelling: 'Cancellation requested',
+  awaiting_input: 'Needs you',
+  cancelling: 'Cancelling',
   completed: 'Completed',
   failed: 'Failed',
   cancelled: 'Cancelled',
   timed_out: 'Timed out',
-  unknown: 'Execution outcome unknown',
+  unknown: 'Unknown',
+}
+
+/** The dot beside the state: `live` pulses while model work may be running. */
+export type LeadTurnTone = 'neutral' | 'live' | 'ok' | 'warn' | 'bad'
+
+const tones: Readonly<Record<ApiLeadTurnStatus['state'], LeadTurnTone>> = {
+  blocked: 'warn',
+  prepared: 'ok',
+  dispatch_pending: 'live',
+  starting: 'live',
+  running: 'live',
+  awaiting_input: 'warn',
+  cancelling: 'live',
+  completed: 'ok',
+  failed: 'bad',
+  cancelled: 'neutral',
+  timed_out: 'bad',
+  unknown: 'warn',
 }
 
 /** Why a turn that is bound to one machine was not continued on another, by that machine's name. */
@@ -37,9 +56,31 @@ export function leadTurnQueueExpiredCopy(machine: string): string {
  */
 export const LEAD_TURN_SETTLE_MS = 60_000
 
-/** What an undecided turn says: it ended without a confirmed outcome, and how to go on. */
-export const LEAD_TURN_UNKNOWN_COPY =
-  "This turn stopped before its outcome could be confirmed, and it won't run again by itself. Send your message again to start a new turn. If the model had already begun answering, a new turn can repeat that work. Your saved message and draft are preserved."
+/**
+ * What an undecided turn says: its outcome is not confirmed, so check it rather than send again,
+ * since a new turn can repeat work the model had already begun.
+ */
+export const LEAD_TURN_UNKNOWN_COPY = 'Refresh to check. Don’t resend.'
+
+/** A start refused because the recorded model or payer changed after review. */
+export const LEAD_TURN_NEW_ADMISSION_COPY = 'Payer changed. Start a new turn.'
+
+/** A prepared turn whose preparation lapsed before it was started. */
+export const LEAD_TURN_EXPIRED_COPY = 'Expired before it started. Draft kept.'
+
+export type LeadTurnNotice = Readonly<{
+  kind: 'readiness' | 'publication' | 'model' | 'setup' | 'read' | 'unknown'
+  text: string
+}>
+
+export type LeadTurnPresentation = Readonly<{
+  label: string
+  tone: LeadTurnTone
+  /** A refusal or unconfirmed fact to explain. */
+  notice: LeadTurnNotice | null
+  /** A neutral one-line note for the state when there is no notice. */
+  detail?: string
+}>
 
 /** Execution observation and public answer delivery are separate facts. */
 export function leadTurnPresentation(
@@ -49,8 +90,10 @@ export function leadTurnPresentation(
   lastRefusal?: string | null,
   /** A turn saved moments ago that may still be preparing: no refusal yet means not refused. */
   settling = false
-) {
-  if (!turn) return { label: 'Workspace lead', notice: null }
+): LeadTurnPresentation {
+  if (!turn) return { label: 'Workspace lead', tone: 'neutral', notice: null }
+  const label = labels[turn.state]
+  const tone = tones[turn.state]
   const fresh = turn.reasonCode === 'MODEL_NOT_READY'
   const refusal = fresh
     ? turn.readinessReason
@@ -64,54 +107,53 @@ export function leadTurnPresentation(
       modelReadinessRemedy(refusal)?.message ??
       modelReadinessRemedy('READINESS_UNAVAILABLE')!.message
     return {
-      label: labels[turn.state],
+      label,
+      tone: turn.dispatchId ? tone : 'warn',
       notice: {
         kind: 'readiness',
         text: turn.dispatchId
-          ? `Model authorization changed during this turn. ${remedy} Refresh lead status to see the recorded outcome; refreshing does not start another model call. Your saved message and draft are preserved.`
-          : `Nothing ran and no other model was substituted. ${remedy} Then choose Review model and payer to check again. Your saved message, draft and lead customization are preserved.`,
+          ? `Model access changed during this turn. Refresh to see the outcome. ${remedy}`
+          : `Nothing ran. ${remedy}`,
       },
     }
   }
   if (turn.reasonCode === 'PUBLICATION_WITHHELD')
     return {
-      label: labels[turn.state],
-      notice: {
-        kind: 'publication',
-        text: 'Answer publication is withheld by current authorization. Refresh checks the existing outcome without starting another model call. Your saved message and draft are preserved.',
-      },
+      label,
+      tone,
+      notice: { kind: 'publication', text: 'Answer withheld by authorization' },
     }
   if (turn.reasonCode === 'REQUESTED_MODEL_MISMATCH')
     return {
-      label: labels[turn.state],
-      notice: {
-        kind: 'model',
-        text: 'The model you chose could not be prepared, so nothing ran and no other model was substituted. Choose a model again or use the workspace default. Your saved message and draft are preserved.',
-      },
+      label,
+      tone: 'warn',
+      notice: { kind: 'model', text: 'Couldn’t prepare that model. Nothing ran.' },
     }
   if (turn.state === 'blocked' && settling && !turn.dispatchId)
-    return { label: 'Preparing', notice: null }
+    return { label: 'Preparing', tone: 'live', notice: null }
   if (turn.state === 'blocked')
     return {
-      label: labels[turn.state],
-      notice: {
-        kind: 'setup',
-        text: 'Lead setup is unavailable. Review model connections in workspace settings, then refresh. Your saved message, draft and lead customization are preserved.',
-      },
+      label,
+      tone,
+      notice: { kind: 'setup', text: 'Model connection unavailable' },
     }
   if (turn.availability === 'unavailable')
     return {
-      label: `Last reported: ${labels[turn.state]}`,
-      notice: {
-        kind: 'read',
-        text: 'Current lead status is unavailable. The last reported state does not confirm a new runtime action or answer delivery. Refresh this existing turn; your saved message and draft are preserved.',
-      },
+      label: `Last seen: ${label}`,
+      tone: 'warn',
+      notice: { kind: 'read', text: 'Live status unavailable' },
     }
   if (turn.state === 'unknown')
-    return { label: labels[turn.state], notice: { kind: 'unknown', text: LEAD_TURN_UNKNOWN_COPY } }
-  return {
-    label:
-      turn.state === 'prepared' && !preparationCurrent ? 'Preparation expired' : labels[turn.state],
-    notice: null,
-  }
+    return { label, tone, notice: { kind: 'unknown', text: LEAD_TURN_UNKNOWN_COPY } }
+  if (turn.state === 'prepared' && !preparationCurrent)
+    return { label: 'Expired', tone: 'neutral', notice: null, detail: LEAD_TURN_EXPIRED_COPY }
+  const detail =
+    turn.state === 'dispatch_pending' && !turn.dispatchId
+      ? 'Waiting for receipt'
+      : turn.state === 'awaiting_input'
+        ? 'The lead is waiting for input'
+        : turn.state === 'cancelling'
+          ? 'Charges confirmed once it stops'
+          : undefined
+  return detail ? { label, tone, notice: null, detail } : { label, tone, notice: null }
 }

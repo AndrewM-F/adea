@@ -390,8 +390,8 @@ const fundingBindingKeys = [
 /** A named reason gets its remedy; anything unnamed stays the generic unavailable text. */
 export function blockedFundingMessage(value: ProjectedModelFunding | null): string {
   return value?.state === 'blocked' && value.reasonCode !== 'READINESS_UNAVAILABLE'
-    ? `Current payer authorization is blocked. ${value.remedy.message}`
-    : 'Current payer authorization is unavailable.'
+    ? `Payer blocked. ${value.remedy.message}`
+    : 'Payer authorization unavailable'
 }
 
 function blockedFunding(

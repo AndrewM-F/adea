@@ -3,6 +3,8 @@ import { ApiClientError } from '@adea-ai/api-client'
 import type { AgentSummary, WorkspaceMemberSummary, WorkspaceSummary } from '@adea-ai/types'
 
 import {
+  agentCode,
+  concurrentChangeNotice,
   foreignAgentSummaries,
   standingByKey,
   standingDetail,
@@ -14,18 +16,13 @@ import {
   describeHumans,
   emptyDraft,
   groupFailure,
-  groupFingerprint,
-  groupSelection,
   conflictAfterUnclearSave,
   humanKey,
-  nextAttempt,
   participantLabel,
   rebaseDraft,
-  reconcileSelection,
   rosterChange,
   runGroupSave,
   StaleSaveError,
-  selectedChoices,
   toggleSelection,
 } from '../../src/group-audience-model'
 
@@ -132,87 +129,8 @@ describe('audience choices', () => {
 })
 
 describe('selection', () => {
-  test('keeps what is still offered and names what is not', () => {
-    const next = audienceChoices({
-      agents: [agent(ariaGlobex, globex)],
-      excludeUserId: me,
-      members: [members[0]!],
-      workspaces,
-    })
-    const result = reconcileSelection(
-      [humanKey(userA), humanKey(userB), agentKey(ariaAcme), agentKey(ariaGlobex)],
-      choices,
-      next
-    )
-    expect(result.kept).toEqual([humanKey(userA), agentKey(ariaGlobex)])
-    expect(result.dropped).toHaveLength(2)
-    expect(result.dropped[0]).toContain('Admin')
-    expect(result.dropped[1]).toContain('Aria')
-  })
-
-  test('a switch to a list that does not offer the choice drops it even if the name matches', () => {
-    const other = audienceChoices({
-      agents: [agent('99999999-0000-4000-8000-000000000001', globex, 'Aria')],
-      members: [],
-      workspaces,
-    })
-    expect(reconcileSelection([agentKey(ariaGlobex)], choices, other).kept).toEqual([])
-  })
-
   test('toggle adds then removes by key', () => {
     expect(toggleSelection(toggleSelection([], 'a'), 'a')).toEqual([])
-  })
-})
-
-describe('the selection sent to the server', () => {
-  const selection = selectedChoices([humanKey(userA), agentKey(ariaGlobex)], choices)
-
-  test('carries qualified identities only: never a grant id, revision or window', () => {
-    const sent = groupSelection(selection)
-    expect(sent).toEqual({
-      agents: [{ agentId: ariaGlobex, workspaceId: globex }],
-      humans: [userA],
-    })
-    expect(JSON.stringify(sent)).not.toMatch(/grant|revision|issuedAt|expiresAt/i)
-  })
-
-  test('keeps same-named Agents in different workspaces apart', () => {
-    const sent = groupSelection({
-      agents: [
-        { ...selection.agents[0]!, workspaceId: globex },
-        { ...selection.agents[0]!, agentId: 'other-agent', workspaceId: acme },
-      ],
-      humans: [],
-    })
-    expect(sent.agents.map(({ workspaceId }) => workspaceId)).toEqual([globex, acme])
-  })
-
-  test('an empty choice is an empty selection', () => {
-    expect(groupSelection({ agents: [], humans: [] })).toEqual({ agents: [], humans: [] })
-  })
-})
-
-const counter = () => {
-  let count = 0
-  return () => `id-${++count}`
-}
-
-describe('attempts', () => {
-  const ids = counter
-
-  test('an unchanged request replays the same identity, so a retry cannot make a second group', () => {
-    const newId = ids()
-    const fingerprint = groupFingerprint('Launch', ['b', 'a'])
-    const first = nextAttempt(null, fingerprint, newId)
-    expect(nextAttempt(first, groupFingerprint(' Launch ', ['a', 'b']), newId)).toBe(first)
-  })
-
-  test('any change is a new request with a new identity', () => {
-    const newId = ids()
-    const first = nextAttempt(null, groupFingerprint('Launch', ['a']), newId)
-    const second = nextAttempt(first, groupFingerprint('Launch', ['a', 'b']), newId)
-    expect(second.channelId).not.toBe(first.channelId)
-    expect(second.idempotencyKey).not.toBe(first.idempotencyKey)
   })
 })
 
@@ -449,19 +367,20 @@ describe('group standing and foreign Agents (#1178)', () => {
     state: 'effective' as const,
   }
 
-  test('an effective member shows when they joined and when access ends', () => {
-    expect(standingDetail(base)).toStartWith('Joined ')
-    expect(standingDetail(base)).not.toContain('Access ends')
-    expect(standingDetail({ ...base, expiresAt: '2026-12-07T18:00:00.000Z' })).toContain(
-      ' · Access ends '
-    )
+  test('an effective member shows when access ends, or when they joined while it does not end', () => {
+    expect(standingDetail(base)).toStartWith('joined ')
+    expect(standingDetail(base)).not.toContain('access ends')
+    const ending = standingDetail({ ...base, expiresAt: '2026-12-07T18:00:00.000Z' })
+    expect(ending).toStartWith('access ends ')
+    // A date only, short enough for a one-line sub-line: no time of day.
+    expect(ending).not.toMatch(/\d{1,2}:\d{2}/)
   })
 
-  test('an ended standing says why instead of a join date', () => {
-    expect(standingDetail({ ...base, inForce: false, state: 'revoked' })).toBe('Access revoked')
-    expect(standingDetail({ ...base, inForce: false, state: 'expired' })).toBe('Access expired')
+  test('an ended standing says why instead of a date', () => {
+    expect(standingDetail({ ...base, inForce: false, state: 'revoked' })).toBe('access revoked')
+    expect(standingDetail({ ...base, inForce: false, state: 'expired' })).toBe('access expired')
     expect(standingDetail({ ...base, inForce: false, state: 'not_yet_issued' })).toBe(
-      'Access not active yet'
+      'access not active yet'
     )
     expect(standingDetail(undefined)).toBeUndefined()
   })
@@ -486,5 +405,24 @@ describe('group standing and foreign Agents (#1178)', () => {
         known
       )
     ).toEqual([{ id: 'a2', lifecycleState: 'active', name: 'Helper', workspaceId: 'w2' }])
+  })
+})
+
+describe('manage dialog wording', () => {
+  test('a concurrent change names who joined and left, and always says the draft is kept', () => {
+    expect(concurrentChangeNotice(['Sam'], [])).toBe(
+      'Sam joined while you were editing. Your changes are kept.'
+    )
+    expect(concurrentChangeNotice(['Sam', 'Ana', 'Lee'], ['Alex'])).toBe(
+      'Sam, Ana and Lee joined and Alex left while you were editing. Your changes are kept.'
+    )
+    expect(concurrentChangeNotice([], [])).toBe(
+      'This group changed while you were editing. Your changes are kept.'
+    )
+  })
+
+  test('an Agent code is the first four characters of its id', () => {
+    expect(agentCode(ariaGlobex)).toBe('5555')
+    expect(agentCode('9e2b0000-0000-4000-8000-000000000000')).toBe('9e2b')
   })
 })

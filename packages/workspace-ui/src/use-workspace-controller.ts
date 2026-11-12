@@ -18,7 +18,6 @@ import {
   useCreateAgentMutation,
   useCreateDirectChannelMutation,
   useCreateDirectTopicMutation,
-  useCreateGroupChannelMutation,
   useCreateProjectMutation,
   useCreateTaskMutation,
   useUpdateTaskMutation,
@@ -43,7 +42,6 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 
 import { projectWorkspaceNavigation, reconcileWorkspaceChannelSelection } from './workspace-model'
 import { useWorkspacePersistence } from './use-workspace-persistence'
-import type { GroupCreateRequest, GroupScope } from './group-audience'
 import { createClientRequestId } from './request-id'
 import {
   captureWorkspaceSelectionAuthority,
@@ -98,7 +96,6 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     projectWorkspaceNavigation(settledData(projects) ?? [], channelData() ?? [])
   )
   const createProject = useCreateProjectMutation(client(), () => workspaceId() ?? '')
-  const createGroup = useCreateGroupChannelMutation(client(), () => workspaceId() ?? '')
   const createDirect = useCreateDirectChannelMutation(client(), () => workspaceId() ?? '')
   const createDirectTopic = useCreateDirectTopicMutation(client(), () => workspaceId() ?? '')
   const createAgent = useCreateAgentMutation(client(), () => workspaceId() ?? '')
@@ -220,26 +217,6 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     get createAgentBusy() {
       return createAgent.isPending
     },
-    createGroup: async (title: string, request?: GroupCreateRequest) => {
-      const authority = selectionAuthority()
-      const result = await createGroup.mutateAsync({
-        ...request,
-        idempotencyKey: request?.idempotencyKey ?? createClientRequestId(),
-        title,
-      })
-      if (currentSelectionAuthority(authority)) selectChannel(result.channel.id)
-    },
-    get createGroupBusy() {
-      return createGroup.isPending
-    },
-    /** Whose group a new one would be, so a draft never outlives the account or workspace it was written for. */
-    get groupScope(): GroupScope {
-      return {
-        accountId: settledData(bootstrap)?.principal.userId,
-        epoch: audienceEpoch(),
-        workspaceId: workspaceId(),
-      }
-    },
     createProject: async (input: Readonly<{ iconKey: string; name: string }>) => {
       const authority = selectionAuthority()
       const result = await createProject.mutateAsync(input)
@@ -318,6 +295,8 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     /**
      * A fresh topic with the same Agent. Each call commits a distinct
      * conversation; only a retry of this call (same request id) deduplicates.
+     * Resolves with the selected conversation, or nothing when the workspace
+     * changed while it was created.
      */
     startAgentTopic: async (
       agentId: string,
@@ -329,7 +308,9 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
         idempotencyKey: topic.requestId,
         title: topic.title,
       })
-      if (currentSelectionAuthority(authority)) selectChannel(result.channel.id)
+      if (!currentSelectionAuthority(authority)) return undefined
+      selectChannel(result.channel.id)
+      return result.channel
     },
     get persistenceReady() {
       return persistenceReady()

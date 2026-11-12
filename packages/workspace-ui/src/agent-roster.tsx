@@ -1,15 +1,25 @@
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
-import { Bot, MessageCircle, Pencil, Plus, X } from 'lucide-solid'
-import { createMemo, createSignal, For, Show, type Accessor, type JSX } from 'solid-js'
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { settledData } from '@adea-ai/data'
+import { controlPlaneQueryOptions } from '@adea-ai/data/control-plane'
+import { useQuery } from '@tanstack/solid-query'
+import { CircleAlert, MessageCircle, Pencil, Plus, X } from 'lucide-solid'
+import { createMemo, createSignal, For, Show, type Accessor } from 'solid-js'
 
-import { AgentStatus } from './agent-status'
+import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
+import {
+  agentProfileOptions,
+  chosenAgentProfileOption,
+  OCTY_PROFILE_OPTION,
+  selectedAgentProfileOption,
+  type AgentProfileOption,
+} from './agent-profile-options'
 import { agentProfileIds, agentProfileLabel, agentProfileStateNotice } from './agent-profile-state'
 import { keyedRows } from './keyed-rows'
 import { createClientRequestId } from './request-id'
 import { WorkspaceEmpty } from './workspace-states'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { PropertyList, PropertyTerm, PropertyValue } from '@adea-ai/ui/components/composites/stat'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,18 +34,19 @@ import {
 import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@adea-ai/ui/components/ui/card'
+import { Card, CardContent, CardHeader } from '@adea-ai/ui/components/ui/card'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { Label } from '@adea-ai/ui/components/ui/label'
+import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@adea-ai/ui/components/ui/select'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
@@ -53,12 +64,9 @@ export type AgentCustomizationInput = Readonly<{
 }>
 
 type Props = Readonly<{
-  /**
-   * Supplemental account-wide durable identities, mounted below this
-   * workspace's canonical roster in the existing Agents view.
-   */
-  /** Lead setup status, placed inside the directory's padding under the header. */
-  leadStatus?: JSX.Element
+  /** Reads the workspace's approved profiles for the Profile dropdown. */
+  client: AgentHqApiClient
+  workspaceId: string
   agents: readonly AgentSummary[]
   busy: boolean
   onCreate: (
@@ -77,6 +85,32 @@ type Props = Readonly<{
   projects: readonly ProjectSummary[]
 }>
 
+const OCTY_FACE_SRC = '/brand/octy-face.webp'
+
+function AgentAvatar(props: { agent: AgentSummary }) {
+  return (
+    <Show
+      when={props.agent.isWorkspaceLead === true}
+      fallback={
+        <Avatar size="lg" aria-hidden="true">
+          <AvatarFallback name={props.agent.name} />
+        </Avatar>
+      }
+    >
+      <span class="conventional-agent-card__octy" aria-hidden="true">
+        <img src={OCTY_FACE_SRC} alt="" />
+      </span>
+    </Show>
+  )
+}
+
+/** The short profile problem a card shows; the full remediation is its tooltip. */
+function profileProblem(profile: AgentSummary['profile']): string {
+  return profile.state === 'unavailable'
+    ? 'Profile check unavailable.'
+    : `Profile version is ${profile.state}.`
+}
+
 function AgentRosterCard(props: {
   agent: Accessor<AgentSummary>
   projectById: Accessor<ReadonlyMap<string, ProjectSummary>>
@@ -89,113 +123,131 @@ function AgentRosterCard(props: {
   const [starting, setStarting] = createSignal(false)
   const [startError, setStartError] = createSignal<string | null>(null)
   let pendingRequestId: string | undefined
+  const role = () => agent().roleSummary ?? 'No role summary yet.'
+  const project = () =>
+    agent().projectId
+      ? (props.projectById().get(agent().projectId!)?.name ?? 'Unavailable Project')
+      : agent().isWorkspaceLead === true
+        ? 'All projects'
+        : 'Unassigned'
+  const profile = () => agentProfileLabel(agent().profile)
   return (
-    <article>
-      <Card>
-        <CardHeader>
-          <Avatar size="lg" aria-hidden="true">
-            <AvatarFallback name={agent().name} />
-          </Avatar>
-          <CardTitle role="heading" aria-level="2">
+    <article class="conventional-agent-card">
+      <div class="conventional-agent-card__head">
+        <AgentAvatar agent={agent()} />
+        <div class="conventional-agent-card__identity">
+          <h2 class="conventional-agent-card__name" title={agent().name}>
             {agent().name}
-          </CardTitle>
-          <Show when={agent().isWorkspaceLead === true}>
-            <Badge variant="subtle" title="Workspace lead">
-              Lead
-            </Badge>
-          </Show>
-          <AgentStatus agent={agent()} compact />
-        </CardHeader>
-        <CardContent>
-          <div class="grid gap-3">
-            <p>{agent().roleSummary ?? 'No role summary yet.'}</p>
-            <PropertyList>
-              <PropertyTerm>Profile</PropertyTerm>
-              <PropertyValue title={agentProfileIds(agent().profile)}>
-                {agentProfileLabel(agent().profile)}
-              </PropertyValue>
-              <PropertyTerm>Project</PropertyTerm>
-              <PropertyValue>
-                {agent().projectId
-                  ? (props.projectById().get(agent().projectId!)?.name ?? 'Unavailable Project')
-                  : 'Unassigned'}
-              </PropertyValue>
-            </PropertyList>
-            <Show when={agent().profile.state !== 'available'}>
-              <p>{agentProfileStateNotice(agent().profile)}</p>
+          </h2>
+          <span class="conventional-agent-card__status">
+            <Show when={agent().isWorkspaceLead === true}>
+              <Badge variant="subtle" title="Workspace lead">
+                Lead
+              </Badge>
             </Show>
-          </div>
-        </CardContent>
-        <CardFooter>
-          <div class="flex w-full flex-col items-stretch gap-2">
-            <Button type="button" variant="outline" onClick={() => props.onMessage(agent())}>
-              <MessageCircle aria-hidden="true" />
-              Open conversation
-            </Button>
-            <Show
-              when={naming()}
-              fallback={
-                <Button type="button" variant="outline" onClick={() => setNaming(true)}>
-                  <Plus aria-hidden="true" />
-                  New conversation
-                </Button>
-              }
+            <AgentStatusBadge agent={agent()} short />
+          </span>
+        </div>
+      </div>
+      <p class="conventional-agent-card__role" title={role()}>
+        {role()}
+      </p>
+      <dl class="conventional-agent-card__facts">
+        <dt>Project</dt>
+        <dd title={project()}>{project()}</dd>
+        <dt>Profile</dt>
+        <dd title={`${profile()} (${agentProfileIds(agent().profile)})`}>{profile()}</dd>
+      </dl>
+      <Show when={agent().profile.state !== 'available'}>
+        <p class="conventional-agent-card__note" title={agentProfileStateNotice(agent().profile)}>
+          <CircleAlert aria-hidden="true" />
+          <span>{profileProblem(agent().profile)}</span>
+        </p>
+      </Show>
+      <Show
+        when={naming()}
+        fallback={
+          <div class="conventional-agent-card__actions">
+            <Button
+              type="button"
+              variant="outline"
+              class="min-w-0 flex-1 basis-0"
+              onClick={() => props.onMessage(agent())}
             >
-              <form
-                class="grid gap-2"
-                onSubmit={async (event) => {
-                  event.preventDefault()
-                  const title = String(new FormData(event.currentTarget).get('topic') ?? '').trim()
-                  if (!title || starting()) return
-                  setStarting(true)
-                  setStartError(null)
-                  try {
-                    pendingRequestId ??= createClientRequestId()
-                    await props.onNewConversation(agent(), { requestId: pendingRequestId, title })
-                    pendingRequestId = undefined
-                    setNaming(false)
-                  } catch {
-                    setStartError('The conversation could not be started. Try again.')
-                  } finally {
-                    setStarting(false)
-                  }
-                }}
-              >
-                <Label for={`new-topic-${agent().id}`}>Topic for {agent().name}</Label>
-                <Input
-                  id={`new-topic-${agent().id}`}
-                  name="topic"
-                  maxLength={120}
-                  required
-                  autofocus
-                  placeholder="What is this conversation about?"
-                />
-                <Show when={startError()}>{(message) => <p role="alert">{message()}</p>}</Show>
-                <div class="flex gap-2">
-                  <Button type="submit" disabled={starting()}>
-                    {starting() ? 'Starting…' : 'Start conversation'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={starting()}
-                    onClick={() => {
-                      setNaming(false)
-                      setStartError(null)
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-            </Show>
-            <Button type="button" variant="outline" onClick={() => props.onCustomize(agent())}>
+              <MessageCircle aria-hidden="true" />
+              <span class="truncate">Open chat</span>
+            </Button>
+            <ActionButton
+              type="button"
+              variant="outline"
+              size="icon-md"
+              aria-label={`New conversation with ${agent().name}`}
+              tooltip="New conversation"
+              onClick={() => setNaming(true)}
+            >
+              <Plus aria-hidden="true" />
+            </ActionButton>
+            <ActionButton
+              type="button"
+              variant="outline"
+              size="icon-md"
+              aria-label={`Customize ${agent().name}`}
+              tooltip="Customize"
+              onClick={() => props.onCustomize(agent())}
+            >
               <Pencil aria-hidden="true" />
-              Customize
+            </ActionButton>
+          </div>
+        }
+      >
+        <form
+          class="conventional-agent-card__topic"
+          onSubmit={async (event) => {
+            event.preventDefault()
+            const title = String(new FormData(event.currentTarget).get('topic') ?? '').trim()
+            if (!title || starting()) return
+            setStarting(true)
+            setStartError(null)
+            try {
+              pendingRequestId ??= createClientRequestId()
+              await props.onNewConversation(agent(), { requestId: pendingRequestId, title })
+              pendingRequestId = undefined
+              setNaming(false)
+            } catch {
+              setStartError('The conversation could not be started. Try again.')
+            } finally {
+              setStarting(false)
+            }
+          }}
+        >
+          <Input
+            id={`new-topic-${agent().id}`}
+            name="topic"
+            maxLength={120}
+            required
+            autofocus
+            aria-label={`Topic for ${agent().name}`}
+            placeholder={`Topic for ${agent().name}`}
+          />
+          <Show when={startError()}>{(message) => <p role="alert">{message()}</p>}</Show>
+          <div class="conventional-agent-card__actions">
+            <Button type="submit" class="min-w-0 flex-1 basis-0" disabled={starting()}>
+              {starting() ? 'Starting…' : 'Start'}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={starting()}
+              onClick={() => {
+                setNaming(false)
+                setStartError(null)
+              }}
+            >
+              Cancel
             </Button>
           </div>
-        </CardFooter>
-      </Card>
+        </form>
+      </Show>
     </article>
   )
 }
@@ -208,6 +260,14 @@ export function AgentRoster(props: Props) {
   const projectById = createMemo(
     () => new Map(props.projects.map((project) => [project.id, project]))
   )
+  const profileCatalog = useQuery(() =>
+    controlPlaneQueryOptions.agentProfiles(
+      props.client,
+      props.workspaceId,
+      creating() || editingAgent() !== null
+    )
+  )
+  const catalogItems = () => settledData(profileCatalog)?.items
   // Keyed by agent id: an agents refetch updates cards in place instead of
   // remounting the grid on every new object identity.
   const agentRows = keyedRows(
@@ -221,51 +281,52 @@ export function AgentRoster(props: Props) {
       projectById={projectById}
       onMessage={(current) => void props.onMessage(current.id)}
       onNewConversation={(current, topic) => props.onNewConversation(current.id, topic)}
-      onCustomize={setEditingAgent}
+      onCustomize={(current) => {
+        setError(null)
+        setEditingAgent(current)
+      }}
     />
   )
   return (
     <section class="conventional-directory" aria-labelledby="agent-roster-title">
-      <header class="conventional-surface-header">
-        <div>
-          <Heading as="h1" size="title" id="agent-roster-title">
-            Agents
-          </Heading>
-          <p>
-            Each status shows how the agent is set up. Whether it is running is not reported yet.
-          </p>
-        </div>
-        <Button type="button" onClick={() => setCreating(true)}>
+      <header class="conventional-surface-header conventional-surface-header--center">
+        <Heading as="h1" size="title" id="agent-roster-title">
+          Agents
+        </Heading>
+        <Button
+          type="button"
+          onClick={() => {
+            setError(null)
+            setCreating(true)
+          }}
+        >
           <Plus aria-hidden="true" />
           New Agent
-          <Bot aria-hidden="true" />
         </Button>
       </header>
-      <Show when={props.leadStatus}>
-        {(status) => <div class="conventional-surface-status">{status()}</div>}
-      </Show>
-      <Show when={creating()}>
-        <AgentCreateForm
-          busy={props.busy}
-          error={error()}
-          onCancel={() => setCreating(false)}
-          onSubmit={async (input) => {
-            setError(null)
-            try {
-              await props.onCreate(input)
-              setCreating(false)
-            } catch (cause) {
-              setError(agentProfileActionNotice(cause))
-            }
-          }}
-        />
-      </Show>
+      <AgentCreateDialog
+        open={creating()}
+        busy={props.busy}
+        error={error()}
+        profiles={agentProfileOptions(catalogItems())}
+        onCancel={() => setCreating(false)}
+        onSubmit={async (input) => {
+          setError(null)
+          try {
+            await props.onCreate(input)
+            setCreating(false)
+          } catch (cause) {
+            setError(agentProfileActionNotice(cause))
+          }
+        }}
+      />
       <Show when={editingAgent()} keyed>
         {(agent) => (
           <AgentCustomizationForm
             agent={agent}
             busy={props.busy}
             error={error()}
+            profiles={agentProfileOptions(catalogItems(), agent.profile)}
             onArchive={async (target) => {
               setError(null)
               try {
@@ -306,6 +367,7 @@ function AgentCustomizationForm(props: {
   agent: AgentSummary
   busy: boolean
   error: string | null
+  profiles: readonly AgentProfileOption[]
   onArchive: (agent: AgentSummary) => Promise<void>
   onCancel: () => void
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
@@ -317,12 +379,19 @@ function AgentCustomizationForm(props: {
       onSubmit={(event) => {
         event.preventDefault()
         const form = new FormData(event.currentTarget)
+        const chosen = chosenAgentProfileOption(props.profiles, form.get('profile'))
+        // A choice the catalog no longer offers is never swapped for another profile: the
+        // select says so and nothing is saved until a current profile is chosen.
+        if (!chosen) return
+        // Keeping the built-in profile keeps the Agent's own pin, whatever version it names.
+        const keep =
+          chosen.value === selectedAgentProfileOption(props.profiles, props.agent.profile).value
         void props.onSubmit(props.agent, {
           avatarRef: String(form.get('avatarRef') ?? '').trim() || null,
           characterRef: String(form.get('characterRef') ?? '').trim() || null,
           name: String(form.get('name') ?? ''),
-          profileId: String(form.get('profileId') ?? ''),
-          profileVersion: String(form.get('profileVersion') ?? ''),
+          profileId: keep ? props.agent.profile.id : chosen.profileId,
+          profileVersion: keep ? props.agent.profile.version : chosen.profileVersion,
           roleSummary: String(form.get('roleSummary') ?? '').trim() || null,
           projectId: String(form.get('projectId') ?? '').trim() || null,
         })
@@ -353,7 +422,9 @@ function AgentCustomizationForm(props: {
         </CardHeader>
         <CardContent>
           <div class="flex flex-col gap-4">
-            <AgentStatus agent={props.agent} />
+            <div>
+              <AgentStatusBadge agent={props.agent} />
+            </div>
             <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
               <FormField label="Name">
                 <Input name="name" required maxLength={120} value={props.agent.name} />
@@ -396,7 +467,10 @@ function AgentCustomizationForm(props: {
                   placeholder="Optional character reference"
                 />
               </FormField>
-              <AgentProfileFields profile={props.agent.profile} />
+              <AgentProfileSelect
+                options={props.profiles}
+                selected={selectedAgentProfileOption(props.profiles, props.agent.profile)}
+              />
             </div>
             <Show when={props.error}>
               {(error) => (
@@ -454,84 +528,122 @@ function AgentCustomizationForm(props: {
   )
 }
 
-function AgentCreateForm(props: {
+function AgentCreateDialog(props: {
+  open: boolean
   busy: boolean
   error: string | null
+  profiles: readonly AgentProfileOption[]
   onCancel: () => void
   onSubmit: Props['onCreate']
 }) {
+  const formId = 'agent-create-form'
   return (
-    <form
-      class="conventional-agent-form"
-      onSubmit={(event) => {
-        event.preventDefault()
-        const form = new FormData(event.currentTarget)
-        void props.onSubmit({
-          name: String(form.get('name') ?? ''),
-          profileId: String(form.get('profileId') ?? ''),
-          profileVersion: String(form.get('profileVersion') ?? ''),
-          roleSummary: String(form.get('roleSummary') ?? ''),
-        })
-      }}
+    <ModalDialog
+      open={props.open}
+      onClose={() => props.onCancel()}
+      title="New agent"
+      class="max-w-md"
+      footer={
+        <>
+          <Button type="button" variant="ghost" onClick={() => props.onCancel()}>
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={props.busy}>
+            {props.busy ? 'Creating…' : 'Create agent'}
+          </Button>
+        </>
+      }
+      size="fit"
     >
-      <Card>
-        <CardHeader>
-          <div class="flex items-start justify-between gap-2">
-            <Heading as="h2" size="card">
-              Create Agent
-            </Heading>
-            <ActionButton
-              type="button"
-              aria-label="Cancel Agent creation"
-              tooltip="Cancel Agent creation"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => props.onCancel()}
-            >
-              <X aria-hidden="true" />
-            </ActionButton>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div class="flex flex-col gap-4">
-            <FormField label="Name">
-              <Input name="name" required maxLength={120} />
-            </FormField>
-            <FormField label="Role or persona">
-              <Textarea name="roleSummary" rows={2} maxLength={500} />
-            </FormField>
-            <AgentProfileFields />
-            <Show when={props.error}>
-              {(error) => (
-                <Alert variant="destructive">
-                  <AlertDescription>{error()}</AlertDescription>
-                </Alert>
-              )}
-            </Show>
-            <Button type="submit" disabled={props.busy}>
-              {props.busy ? 'Creating…' : 'Create Agent'}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-    </form>
+      <form
+        id={formId}
+        class="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = new FormData(event.currentTarget)
+          const chosen = chosenAgentProfileOption(props.profiles, form.get('profile'))
+          // A profile that disappeared after it was chosen blocks the create; see the select.
+          if (!chosen) return
+          void props.onSubmit({
+            name: String(form.get('name') ?? ''),
+            profileId: chosen.profileId,
+            profileVersion: chosen.profileVersion,
+            roleSummary: String(form.get('roleSummary') ?? ''),
+          })
+        }}
+      >
+        <FormField label="Name">
+          <Input name="name" required maxLength={120} autofocus />
+        </FormField>
+        <FormField label="Role">
+          <Textarea
+            name="roleSummary"
+            rows={2}
+            maxLength={500}
+            placeholder="What does this agent do?"
+          />
+        </FormField>
+        <AgentProfileSelect options={props.profiles} selected={OCTY_PROFILE_OPTION} />
+        <Show when={props.error}>
+          {(error) => (
+            <Alert variant="destructive">
+              <AlertDescription>{error()}</AlertDescription>
+            </Alert>
+          )}
+        </Show>
+      </form>
+    </ModalDialog>
   )
 }
 
-function AgentProfileFields(props: { profile?: AgentSummary['profile'] }) {
-  const id = props.profile?.id ?? ''
-  const version = props.profile?.version ?? ''
+/** The Agent's profile, picked by name from Octy and the workspace's approved profiles. */
+function AgentProfileSelect(props: {
+  options: readonly AgentProfileOption[]
+  selected: AgentProfileOption
+}) {
+  const [selected, setSelected] = createSignal<AgentProfileOption>(props.selected)
+  // The catalog can drop or supersede the chosen version after it was picked.
+  const missing = () => !props.options.some((option) => option.value === selected().value)
   return (
-    <>
-      <FormField label="Profile ID">
-        <Input name="profileId" required placeholder="prf_…" maxLength={30} value={id} />
-      </FormField>
-      <FormField label="Profile version ID">
-        <Input name="profileVersion" required placeholder="pfv_…" maxLength={30} value={version} />
-      </FormField>
-      <Text as="p" variant="caption" tone="muted" class="col-span-full">
-        Published, approved IDs: Workspace settings › Skills. Future submissions.
-      </Text>
-    </>
+    <FormField label="Profile">
+      <Input type="hidden" name="profile" value={selected().value} />
+      <Select<AgentProfileOption>
+        options={[...props.options]}
+        value={props.options.find((option) => option.value === selected().value) ?? selected()}
+        onChange={(option) => option && setSelected(option)}
+        optionValue="value"
+        optionTextValue="label"
+        itemComponent={(item) => (
+          <SelectItem item={item.item}>
+            <span class="flex min-w-0 items-baseline gap-2">
+              <span class="truncate">{item.item.rawValue.label}</span>
+              <span class="shrink-0 text-xs text-muted-foreground">
+                {item.item.rawValue.detail}
+              </span>
+            </span>
+          </SelectItem>
+        )}
+      >
+        <SelectTrigger class="w-full" aria-label="Profile" aria-invalid={missing() || undefined}>
+          <SelectValue>
+            {(state) => {
+              const option = () => state.selectedOption() as AgentProfileOption
+              return (
+                <span class="flex min-w-0 items-baseline gap-2">
+                  <span class="truncate">{option().label}</span>
+                  <span class="shrink-0 text-xs text-muted-foreground">{option().detail}</span>
+                </span>
+              )
+            }}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent />
+      </Select>
+      <Show when={missing()}>
+        <p role="alert" class="text-sm text-destructive">
+          {selected().label} is no longer available. Choose another profile.
+        </p>
+      </Show>
+    </FormField>
   )
 }

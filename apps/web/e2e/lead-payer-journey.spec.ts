@@ -24,29 +24,29 @@ async function review(page: import('@playwright/test').Page) {
   await page.goto(url)
   await page.getByRole('button', { name: 'Review model and payer', exact: true }).click()
   const disclosure = page.getByLabel('Current model and payer')
-  await expect(disclosure).toContainText('Provider: scripted-provider · Model: chosen-model')
-  await expect(disclosure).toContainText('Account: provider-account:separate-from-payer')
-  await expect(disclosure).toContainText('Authentication: api_key')
-  await expect(disclosure).toContainText('Funding: byo_api · Payer: Recorded workspace payer')
-  await expect(disclosure).toContainText('workspace_account, payer:recorded-owner')
+  await expect(disclosure).toContainText('chosen-model')
+  await expect(disclosure).toContainText('Recorded workspace payer · API key')
+  // The full binding stays on the card for review: provider, account apart from the payer, owner.
+  await expect(disclosure).toHaveAttribute(
+    'title',
+    /scripted-provider · account provider-account:separate-from-payer · paid with your API key · payer Recorded workspace payer \(payer:recorded-owner\)/
+  )
   await expect(page.getByLabel('Prepare requests')).toHaveText('1')
   await expect(page.getByLabel('Start requests')).toHaveText('0')
-  await expect(page.getByRole('button', { name: 'Start lead turn', exact: true })).toBeDisabled()
-  await page.getByRole('button', { name: 'Confirm this model and payer', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Confirm payer', exact: true }).click()
 }
 
 test('exact payer must be reviewed before explicit start; cancellation acknowledgement is not termination', async ({
   page,
 }) => {
   await review(page)
-  await page.getByRole('button', { name: 'Start lead turn', exact: true }).click()
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(page.getByLabel('Start requests')).toHaveText('1')
   await page.getByRole('button', { name: 'Request cancellation', exact: true }).click()
   await expect(page.getByLabel('Cancel requests')).toHaveText('1')
-  await expect(page.getByText('Cancellation requested', { exact: true })).toBeVisible()
-  await expect(
-    page.getByText('The outcome and any provider charge remain unconfirmed', { exact: false })
-  ).toBeVisible()
+  await expect(page.getByText('Cancelling', { exact: true })).toBeVisible()
+  await expect(page.getByText('Charges confirmed once it stops', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Timeline changes')).toHaveText('0')
   await expect(page.getByLabel('Independent draft')).toHaveValue('Unsent independent draft')
 })
@@ -56,12 +56,8 @@ test('changed payer revision after review blocks start without silently admittin
 }) => {
   await review(page)
   await page.getByRole('button', { name: 'Change recorded payer revision' }).click()
-  await page.getByRole('button', { name: 'Start lead turn', exact: true }).click()
-  await expect(
-    page.getByText('A new canonical admission is required; retry controls are not yet available.', {
-      exact: false,
-    })
-  ).toBeVisible()
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await expect(page.getByText('Payer changed. Start a new turn.', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Start requests')).toHaveText('0')
   await expect(page.getByLabel('Prepare requests')).toHaveText('1')
   await expect(page.getByLabel('Independent draft')).toHaveValue('Unsent independent draft')
@@ -72,14 +68,12 @@ test('audience invalidation while funding is awaited cannot dispatch from an old
 }) => {
   await review(page)
   await page.getByRole('button', { name: 'Hold funding response' }).click()
-  await page.getByRole('button', { name: 'Start lead turn', exact: true }).click()
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
   await page.getByRole('button', { name: 'Invalidate audience' }).click()
   await page.getByRole('button', { name: 'Release funding response' }).click()
   await expect(page.getByLabel('Settled funding responses')).toHaveText('3')
-  await expect(
-    page.getByRole('button', { name: 'Confirm this model and payer', exact: true })
-  ).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Start lead turn', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Confirm payer', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeDisabled()
   await expect(page.getByLabel('Start requests')).toHaveText('0')
   await expect(page.getByLabel('Timeline changes')).toHaveText('0')
 })
@@ -89,14 +83,18 @@ test('a refused readiness check names its remedy, starts nothing and keeps the i
 }) => {
   await page.goto(`${url}?refusePrepare=QUOTA_EXHAUSTED`)
   await page.getByRole('button', { name: 'Review model and payer', exact: true }).click()
-  const notice = page.getByText('Nothing ran and no other model was substituted.', { exact: false })
-  await expect(notice).toContainText('Review provider quota or choose another connection.')
-  await expect(notice).toContainText('Your saved message, draft and lead customization')
+  const notice = page.getByText(
+    'Nothing ran. Review provider quota or choose another connection.',
+    {
+      exact: true,
+    }
+  )
+  await expect(notice).toBeVisible()
   await expect(page.getByLabel('Prepare requests')).toHaveText('1')
   await expect(page.getByLabel('Start requests')).toHaveText('0')
-  await expect(page.getByRole('button', { name: 'Start lead turn', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0)
   // The status read that follows does not repeat the refusal, and the view still reports it.
-  await page.getByRole('button', { name: 'Refresh lead status', exact: true }).click()
+  await page.getByRole('button', { name: 'Refresh status', exact: true }).click()
   await expect(notice).toBeVisible()
   await expect(page.getByLabel('Independent draft')).toHaveValue('Unsent independent draft')
 })
@@ -105,10 +103,13 @@ test('a blocked payer read names its remedy and cannot start', async ({ page }) 
   await page.goto(`${url}?fundingBlocked=CREDENTIAL_EXPIRED`)
   await page.getByRole('button', { name: 'Review model and payer', exact: true }).click()
   await expect(
-    page.getByText('Current payer authorization is blocked.', { exact: false })
-  ).toContainText('Choose a connection with a valid credential in workspace settings.')
+    page.getByText(
+      'Payer blocked. Choose a connection with a valid credential in workspace settings.',
+      { exact: true }
+    )
+  ).toBeVisible()
   await expect(page.getByLabel('Current model and payer')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Start lead turn', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0)
   await expect(page.getByLabel('Start requests')).toHaveText('0')
   await expect(page.getByLabel('Independent draft')).toHaveValue('Unsent independent draft')
 })

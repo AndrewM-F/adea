@@ -24,10 +24,11 @@ test('a refused requested model says nothing ran and no other model was substitu
     }),
     true
   )
-  expect(value.notice?.kind).toBe('model')
-  expect(value.notice?.text).toContain('nothing ran')
-  expect(value.notice?.text).toContain('no other model was substituted')
-  expect(value.notice?.text).toContain('draft are preserved')
+  expect(value.notice).toEqual({
+    kind: 'model',
+    text: 'Couldn’t prepare that model. Nothing ran.',
+  })
+  expect(value.label).toBe('Setup blocked')
 })
 
 test('unavailable reads preserve a last report without presenting setup or a new action', () => {
@@ -35,9 +36,8 @@ test('unavailable reads preserve a last report without presenting setup or a new
     observed({ availability: 'unavailable', reasonCode: 'RUNTIME_UNAVAILABLE' }),
     true
   )
-  expect(value.label).toBe('Last reported: Running')
-  expect(value.notice?.kind).toBe('read')
-  expect(value.notice?.text).toContain('does not confirm')
+  expect(value.label).toBe('Last seen: Running')
+  expect(value.notice).toEqual({ kind: 'read', text: 'Live status unavailable' })
 })
 test('withheld answer publication preserves completed execution as a separate fact', () => {
   const value = leadTurnPresentation(
@@ -49,8 +49,10 @@ test('withheld answer publication preserves completed execution as a separate fa
     true
   )
   expect(value.label).toBe('Completed')
-  expect(value.notice?.kind).toBe('publication')
-  expect(value.notice?.text).toContain('without starting another model call')
+  expect(value.notice).toEqual({
+    kind: 'publication',
+    text: 'Answer withheld by authorization',
+  })
 })
 test('setup, preparation expiry and truthful cancellation have distinct labels', () => {
   expect(leadTurnPresentation(null, false).label).toBe('Workspace lead')
@@ -58,12 +60,30 @@ test('setup, preparation expiry and truthful cancellation have distinct labels',
     leadTurnPresentation(observed({ state: 'blocked', availability: 'unavailable' }), false).notice
       ?.kind
   ).toBe('setup')
-  expect(leadTurnPresentation(observed({ state: 'prepared' }), false).label).toBe(
-    'Preparation expired'
-  )
-  expect(leadTurnPresentation(observed({ state: 'cancelling' }), true).label).toBe(
-    'Cancellation requested'
-  )
+  expect(leadTurnPresentation(observed({ state: 'prepared' }), false)).toEqual({
+    label: 'Expired',
+    tone: 'neutral',
+    notice: null,
+    detail: 'Expired before it started. Draft kept.',
+  })
+  expect(leadTurnPresentation(observed({ state: 'prepared' }), true).label).toBe('Ready')
+  expect(leadTurnPresentation(observed({ state: 'cancelling' }), true)).toMatchObject({
+    label: 'Cancelling',
+    detail: 'Charges confirmed once it stops',
+  })
+  expect(leadTurnPresentation(observed({ state: 'awaiting_input' }), true)).toMatchObject({
+    label: 'Needs you',
+    detail: 'The lead is waiting for input',
+  })
+  expect(leadTurnPresentation(observed({ state: 'dispatch_pending' }), true)).toMatchObject({
+    label: 'Sending',
+    tone: 'live',
+    detail: 'Waiting for receipt',
+  })
+  expect(
+    leadTurnPresentation(observed({ state: 'blocked', availability: 'unavailable' }), true).notice
+      ?.text
+  ).toBe('Model connection unavailable')
   expect(
     leadTurnPresentation(observed({ state: 'completed', publishedMessageId: 'published' }), true)
       .notice
@@ -88,11 +108,9 @@ test('a refused readiness check names its remedy and says nothing ran', () => {
       true
     )
     expect(value.notice?.kind).toBe('readiness')
-    expect(value.notice?.text).toContain('Nothing ran')
-    expect(value.notice?.text).toContain('no other model was substituted')
+    expect(value.notice?.text).toStartWith('Nothing ran. ')
     expect(value.notice?.text).toContain(expected)
-    expect(value.notice?.text).toContain('draft and lead customization are preserved')
-    expect(value.notice?.text).not.toContain('Lead setup is unavailable')
+    expect(value.notice?.text).not.toContain('Model connection unavailable')
   }
 })
 
@@ -124,7 +142,7 @@ test('a refusal after dispatch does not claim that nothing ran', () => {
     true
   )
   expect(value.notice?.text).toContain('changed during this turn')
-  expect(value.notice?.text).toContain('does not start another model call')
+  expect(value.notice?.text).toContain('Refresh to see the outcome')
   expect(value.notice?.text).not.toContain('Nothing ran')
 })
 
@@ -154,6 +172,7 @@ test('a turn saved moments ago reads as preparing until a refusal or the settle 
   const fresh = observed({ state: 'blocked', availability: 'unavailable' })
   expect(leadTurnPresentation(fresh, false, null, true)).toEqual({
     label: 'Preparing',
+    tone: 'live',
     notice: null,
   })
   // A refusal it already carries is shown at once.
@@ -184,9 +203,9 @@ test('a turn saved moments ago reads as preparing until a refusal or the settle 
   expect(leadTurnPresentation(fresh, false, null, false).label).toBe('Setup blocked')
 })
 
-test('an undecided turn says it will not run again and how to go on', () => {
+test('an undecided turn says to check it rather than send again', () => {
   const value = leadTurnPresentation(observed({ state: 'unknown' }), true)
-  expect(value.label).toBe('Execution outcome unknown')
+  expect(value.label).toBe('Unknown')
   expect(value.notice).toEqual({ kind: 'unknown', text: LEAD_TURN_UNKNOWN_COPY })
-  expect(LEAD_TURN_UNKNOWN_COPY).toContain('Send your message again to start a new turn')
+  expect(LEAD_TURN_UNKNOWN_COPY).toBe('Refresh to check. Don’t resend.')
 })

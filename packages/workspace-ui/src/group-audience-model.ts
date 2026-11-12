@@ -1,4 +1,4 @@
-import { ApiClientError, type ApiGroupSelection } from '@adea-ai/api-client'
+import { ApiClientError } from '@adea-ai/api-client'
 import type {
   AgentSummary,
   ConversationParticipantRef,
@@ -21,17 +21,12 @@ import type {
 
 /** What the person is told, in one place, so the dialogs, the tests and the PR describe the same behavior. */
 export const groupAudienceCopy = {
-  creatorFounded:
-    'You start the group as its creator. The server checks that everyone you add belongs in it before the group is created.',
-  earlierAccess:
-    'Earlier history and earlier summaries are never shared by joining. Someone with a separate, explicit grant for them sees them; adding a person or an Agent does not.',
-  joinPointHistory:
-    'Everyone added sees the conversation from the moment they join. Messages sent before that stay hidden from them.',
-  manageNeedsAuthority: 'Only workspace owners and admins can change who is in a group.',
+  archived: 'Archived conversations can’t change members.',
+  joinPointHistory: 'New members see messages from when they join.',
+  manageNeedsAuthority: 'Only owners and admins can change members.',
   removal:
-    'Removing someone stops them reading the conversation and taking turns right away. Jobs already started keep running under their own owner; removing someone does not cancel them. Records already kept are not erased.',
-  sameNameAgents:
-    'Agents can share a name. They are told apart by their workspace and their short id, and the server checks that identity, not the name.',
+    'Removing someone ends their access right away. Jobs they started keep running, and kept records stay.',
+  sameNameAgents: 'Agents can share a name; the workspace and short id tell them apart.',
 } as const
 
 const UNKNOWN_WORKSPACE = 'Another workspace'
@@ -85,6 +80,11 @@ export type DescribedChoice<T extends AudienceChoice = AudienceChoice> = Readonl
 
 function shortId(id: string) {
   return id.replaceAll('-', '').slice(0, 8)
+}
+
+/** The four-character code an Agent row shows beside its workspace, so same-named Agents read apart. */
+export function agentCode(agentId: string) {
+  return shortId(agentId).slice(0, 4)
 }
 
 /**
@@ -222,88 +222,11 @@ export function participantLabel(
   return found?.label ?? `Agent ${shortId(participant.agentId)} · ${UNKNOWN_WORKSPACE}`
 }
 
-/** What the person selected, remembered across a failed attempt: identity keys only. */
+/** What the person selected: identity keys only. */
 export type AudienceSelection = readonly string[]
-
-export type ReconcileResult = Readonly<{
-  /** Labels of selections whose choice is no longer offered, so the person is told, not silently changed. */
-  dropped: readonly string[]
-  kept: AudienceSelection
-}>
-
-/**
- * Keeps the selections whose identity is still offered. A member who left, an Agent that was archived or a
- * different workspace's list never keeps a selection that now names someone else.
- */
-export function reconcileSelection(
-  selected: AudienceSelection,
-  previous: AudienceChoices,
-  next: AudienceChoices
-): ReconcileResult {
-  const offered = new Set([...next.humans, ...next.agents].map(({ key }) => key))
-  const labelled = new Map<string, string>()
-  for (const { choice, label } of [
-    ...describeHumans(previous.humans),
-    ...describeAgents(previous.agents),
-  ])
-    labelled.set(choice.key, label)
-  const kept: string[] = []
-  const dropped: string[] = []
-  for (const key of selected) {
-    if (offered.has(key)) kept.push(key)
-    else dropped.push(labelled.get(key) ?? 'Someone')
-  }
-  return { dropped, kept }
-}
 
 export function toggleSelection(selected: AudienceSelection, key: string): AudienceSelection {
   return selected.includes(key) ? selected.filter((entry) => entry !== key) : [...selected, key]
-}
-
-export function selectedChoices(selected: AudienceSelection, choices: AudienceChoices) {
-  const chosen = new Set(selected)
-  return {
-    agents: choices.agents.filter(({ key }) => chosen.has(key)),
-    humans: choices.humans.filter(({ key }) => chosen.has(key)),
-  }
-}
-
-/**
- * The selection to send: qualified identities only, never a grant. Choices already carry their Agent's home
- * workspace; the dialogs refuse to send a member whose workspace is unknown instead of guessing one.
- */
-export function groupSelection(input: {
-  agents: readonly AgentChoice[]
-  humans: readonly HumanChoice[]
-}): ApiGroupSelection {
-  return {
-    agents: input.agents.map(({ agentId, workspaceId }) => ({ agentId, workspaceId })),
-    humans: input.humans.map(({ userId }) => userId),
-  }
-}
-
-/**
- * One create attempt. Its channel id and idempotency key stay the same for as long as the request does not
- * change, so a retry after a lost response replays the same request and cannot make a second group.
- */
-export type GroupAttempt = Readonly<{
-  channelId: string
-  fingerprint: string
-  idempotencyKey: string
-}>
-
-export function groupFingerprint(title: string, selected: AudienceSelection) {
-  return JSON.stringify({ selected: selected.toSorted(), title: title.trim() })
-}
-
-/** The attempt to send: the previous one when nothing changed, otherwise a new identity. */
-export function nextAttempt(
-  previous: GroupAttempt | null,
-  fingerprint: string,
-  newId: () => string
-): GroupAttempt {
-  if (previous && previous.fingerprint === fingerprint) return previous
-  return { channelId: newId(), fingerprint, idempotencyKey: newId() }
 }
 
 const rejectionCopy = {
@@ -505,11 +428,6 @@ export async function runGroupSave<T>(options: {
   }
 }
 
-/** The roster the server confirmed, by identity key, for comparing with what was asked for. */
-export function rosterKeys(participants: readonly ConversationParticipantRef[]) {
-  return participants.map(participantKey).toSorted()
-}
-
 export type RosterDraft = Readonly<{
   /** Keys to add, from the offered choices. */
   add: AudienceSelection
@@ -613,34 +531,44 @@ export const GROUP_SHARE_WINDOW_MS = GROUP_SHARE_WINDOW_DAYS * 24 * 60 * 60 * 10
 
 export const groupGrantCopy = {
   revoke:
-    'Revoking access stops them reading this conversation and taking turns right away. Jobs they already started keep running, and their late results are held, not posted. To let them back in, remove them and add them again.',
-  share: `Sharing earlier messages lets this member read what was said before they joined, for ${GROUP_SHARE_WINDOW_DAYS} days. It ends if they are removed.`,
-  standingUnavailable: 'Join dates could not be loaded. The roster above is still current.',
+    'Revoking stops access right away. Jobs they already started keep running; to let them back in, remove and add them again.',
+  share: `Sharing earlier messages lets them read what came before they joined, for ${GROUP_SHARE_WINDOW_DAYS} days.`,
+  standingUnavailable: 'Access dates could not be loaded. The member list is still current.',
 } as const
 
-const standingDate = new Intl.DateTimeFormat(undefined, {
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  month: 'short',
-})
+const standingDate = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
 
 function readableInstant(value: string): string | null {
   const time = Date.parse(value)
   return Number.isNaN(time) ? null : standingDate.format(time)
 }
 
-/** The one line under a roster row: when they joined and when access ends, or why it has ended. */
+/**
+ * A member's access in a few words for the row's sub-line: when it ends, or when they joined while it
+ * does not end, or why it has ended.
+ */
 export function standingDetail(standing: GroupStandingView | undefined): string | undefined {
   if (!standing) return undefined
-  if (standing.state === 'revoked') return 'Access revoked'
-  if (standing.state === 'expired') return 'Access expired'
-  if (standing.state === 'not_yet_issued') return 'Access not active yet'
-  const joined = readableInstant(standing.joinedAt)
+  if (standing.state === 'revoked') return 'access revoked'
+  if (standing.state === 'expired') return 'access expired'
+  if (standing.state === 'not_yet_issued') return 'access not active yet'
   const ends = standing.expiresAt ? readableInstant(standing.expiresAt) : null
-  return [joined ? `Joined ${joined}` : null, ends ? `Access ends ${ends}` : null]
-    .filter(Boolean)
-    .join(' · ')
+  if (ends) return `access ends ${ends}`
+  const joined = readableInstant(standing.joinedAt)
+  return joined ? `joined ${joined}` : undefined
+}
+
+const nameList = (names: readonly string[]) =>
+  names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+
+/** The one-line banner when the group changed under an open draft. Names are already resolved. */
+export function concurrentChangeNotice(joined: readonly string[], left: readonly string[]): string {
+  const parts = [
+    joined.length ? `${nameList(joined)} joined` : null,
+    left.length ? `${nameList(left)} left` : null,
+  ].filter(Boolean)
+  const what = parts.length ? parts.join(' and ') : 'This group changed'
+  return `${what} while you were editing. Your changes are kept.`
 }
 
 /** Standing indexed by the roster key, so each row finds its own. */

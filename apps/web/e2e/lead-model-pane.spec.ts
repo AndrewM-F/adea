@@ -108,9 +108,9 @@ const defaultTrigger = (page: Page, label: string) =>
   // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
   page.getByRole('button', { name: new RegExp(`^${label}\\b`) })
 
-const ROLE_LABELS = ['Workspace Lead', 'Workspace Threads', 'Direct Sessions'] as const
+const ROLE_LABELS = ['Lead', 'Threads', 'Direct sessions'] as const
 
-const noConnectionsCopy = 'No models yet. Add a provider above to choose one.'
+const noConnectionsCopy = 'No model connections yet'
 
 test('a fresh install shows no model connections, no selected defaults and no model actions', async ({
   page,
@@ -120,12 +120,13 @@ test('a fresh install shows no model connections, no selected defaults and no mo
   await expect(page.getByRole('heading', { name: 'Agent models' })).toBeVisible({
     timeout: 30_000,
   })
+  await expect(page.getByText('Which model each kind of chat uses.')).toBeVisible()
   await expect(page.getByText(noConnectionsCopy)).toBeVisible()
-  await expect(page.getByText('No model selected')).toHaveCount(3)
+  await expect(page.getByText('Choose a model')).toHaveCount(3)
   for (const label of ROLE_LABELS)
-    await expect(defaultTrigger(page, label)).toContainText('No model selected')
+    await expect(defaultTrigger(page, label)).toContainText('Choose a model')
   // No model is offered for any role.
-  await defaultTrigger(page, 'Workspace Lead').click()
+  await defaultTrigger(page, 'Lead').click()
   await expect(page.getByRole('option')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', { name: 'Refresh models' })).toBeEnabled()
@@ -137,8 +138,12 @@ test('while the model reads are in flight the pane says it is checking, then rep
 }) => {
   const errors = await mount(page, scenario({ holdReads: true }))
 
-  await expect(page.getByText('Checking model connections…')).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText('Checking model defaults')).toHaveCount(3)
+  await expect(page.getByRole('heading', { name: 'Agent models' })).toBeVisible({
+    timeout: 30_000,
+  })
+  await expect(page.locator('[aria-busy="true"]').first()).toBeVisible()
+  await expect(page.getByText('Choose a model')).toHaveCount(0)
+  await expect(defaultTrigger(page, 'Lead')).toBeDisabled()
 
   await page.evaluate(() =>
     (
@@ -146,8 +151,8 @@ test('while the model reads are in flight the pane says it is checking, then rep
     ).leadModelPaneHarness.releaseReads()
   )
 
-  await expect(page.getByText('Checking model connections…')).toHaveCount(0)
   await expect(page.getByText(noConnectionsCopy)).toBeVisible()
+  await expect(page.getByText('Choose a model')).toHaveCount(3)
   expect(errors).toEqual([])
 })
 
@@ -155,8 +160,7 @@ test('an unreadable model inventory reads as unavailable, and a refresh recovers
   page,
 }) => {
   const errors = await mount(page, scenario())
-  const unavailable =
-    'Model setup is unavailable. Your lead customization, drafts and independent direct sessions are preserved.'
+  const unavailable = 'Couldn’t load model settings.'
   await expect(page.getByText(noConnectionsCopy)).toBeVisible({ timeout: 30_000 })
 
   await page.evaluate(() =>
@@ -173,7 +177,8 @@ test('an unreadable model inventory reads as unavailable, and a refresh recovers
       window as unknown as { leadModelPaneHarness: { setListFailing(failing: boolean): void } }
     ).leadModelPaneHarness.setListFailing(false)
   )
-  await page.getByRole('button', { name: 'Refresh models' }).click()
+  // The notice's own Retry recovers it.
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(page.getByText(noConnectionsCopy)).toBeVisible()
   await expect(page.getByText(unavailable)).toHaveCount(0)
   expect(errors).toEqual([])
@@ -184,22 +189,15 @@ test('an eligible model can be chosen for a role, and the saved default names it
 }) => {
   const errors = await mount(page, scenario({ inventory: inventory([connection()]) }))
 
-  await defaultTrigger(page, 'Workspace Lead').click()
-  await page.getByRole('option', { name: 'fixture-provider · fixture-model', exact: true }).click()
+  await defaultTrigger(page, 'Lead').click()
+  await page.getByRole('option', { name: /^fixture-model/ }).click()
 
-  await expect(
-    page.getByText(
-      'Model default saved. Readiness and payer authorization are checked for each turn.'
-    )
-  ).toBeVisible()
-  await expect(defaultTrigger(page, 'Workspace Lead')).toContainText(
-    'fixture-provider · fixture-model'
-  )
+  await expect(page.getByText('Saved. Lead now uses fixture-model.', { exact: true })).toBeVisible()
+  await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-model')
+  await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-provider')
   // The lead's first model also becomes the child default, so the lead can delegate.
-  await expect(defaultTrigger(page, 'Workspace Threads')).toContainText(
-    'fixture-provider · fixture-model'
-  )
-  await expect(page.getByText('No model selected')).toHaveCount(1)
+  await expect(defaultTrigger(page, 'Threads')).toContainText('fixture-model')
+  await expect(page.getByText('Choose a model')).toHaveCount(1)
   const calls = await callsOf(page, 'setWorkspaceModelDefaults')
   expect(calls).toHaveLength(1)
   expect(calls[0]?.input).toMatchObject({
@@ -228,15 +226,11 @@ test('choosing a lead model keeps a saved child default', async ({ page }) => {
     })
   )
 
-  await defaultTrigger(page, 'Workspace Lead').click()
-  await page.getByRole('option', { name: 'fixture-provider · fixture-model', exact: true }).click()
+  await defaultTrigger(page, 'Lead').click()
+  await page.getByRole('option', { name: /^fixture-model/ }).click()
 
-  await expect(defaultTrigger(page, 'Workspace Lead')).toContainText(
-    'fixture-provider · fixture-model'
-  )
-  await expect(defaultTrigger(page, 'Workspace Threads')).toContainText(
-    'fixture-provider · fixture-child'
-  )
+  await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-model')
+  await expect(defaultTrigger(page, 'Threads')).toContainText('fixture-child')
   const calls = await callsOf(page, 'setWorkspaceModelDefaults')
   expect(calls).toHaveLength(1)
   expect(calls[0]?.input).toMatchObject({
@@ -263,7 +257,7 @@ test('a model that is not ready is offered for no role', async ({ page }) => {
     timeout: 30_000,
   })
   // Neither the lead nor the direct-session default offers the model.
-  for (const label of ['Workspace Lead', 'Direct Sessions']) {
+  for (const label of ['Lead', 'Direct sessions']) {
     await defaultTrigger(page, label).click()
     await expect(page.getByRole('option')).toHaveCount(0)
     await page.keyboard.press('Escape')
@@ -289,21 +283,18 @@ test('a saved default that names a connection no longer listed reads as unavaila
     })
   )
 
-  await expect(page.getByText('Saved model connection unavailable', { exact: true })).toBeVisible()
-  await expect(defaultTrigger(page, 'Workspace Lead')).toContainText(
-    'Saved model connection unavailable'
-  )
-  await expect(page.getByText('No model selected')).toHaveCount(2)
+  await expect(page.getByText('Saved model unavailable', { exact: true })).toBeVisible()
+  await expect(defaultTrigger(page, 'Lead')).toContainText('Saved model unavailable')
+  await expect(page.getByText('Choose a model')).toHaveCount(2)
   expect(errors).toEqual([])
 })
 
 test('without a client the pane says model setup is unavailable in this view', async ({ page }) => {
   const errors = await mount(page, scenario({ client: false }))
 
-  await expect(
-    page.getByText(
-      'Model setup is unavailable in this view. Your drafts and direct sessions remain available.'
-    )
-  ).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('Model setup isn’t available here.', { exact: true })).toBeVisible({
+    timeout: 30_000,
+  })
+  for (const label of ROLE_LABELS) await expect(defaultTrigger(page, label)).toBeDisabled()
   expect(errors).toEqual([])
 })

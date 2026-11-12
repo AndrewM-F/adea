@@ -1,32 +1,77 @@
 import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { cn } from '@adea-ai/app-ui/lib/utils'
+import { providerName } from '@adea-ai/types/model-providers'
+import { Check, CircleStop, RefreshCw, SlidersHorizontal } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import {
   createLeadTurnViewController,
-  leadChildAllowanceText,
+  leadChildAllowanceChip,
   leadFundingBinding,
   leadPreparationCurrent,
   leadTurnCanCancel,
   type LeadTurnView,
 } from './lead-turn-state'
 import { blockedFundingMessage, projectModelFunding } from './lead-model-state'
-import { LeadTurnModelChoices } from './lead-turn-model-choices'
-import type { LeadRequestedChoices } from './lead-model-request'
-import { LEAD_TURN_SETTLE_MS, leadTurnPresentation } from './lead-turn-presentation'
+import {
+  LEAD_TURN_NEW_ADMISSION_COPY,
+  LEAD_TURN_SETTLE_MS,
+  leadTurnPresentation,
+  type LeadTurnTone,
+} from './lead-turn-presentation'
 import { LeadChildJobs } from './lead-child-jobs'
 
-/** Displays canonical observations. Reads never start inference or take over a native session. */
+const toneDot: Readonly<Record<LeadTurnTone, string>> = {
+  neutral: 'bg-muted-foreground',
+  live: 'bg-primary',
+  ok: 'bg-success',
+  warn: 'bg-warning',
+  bad: 'bg-destructive',
+}
+
+const authLabels = {
+  api_key: 'API key',
+  provider_subscription: 'Subscription',
+  local_runtime: 'Local runtime',
+} as const
+
+const fundingLabels = {
+  byo_api: 'your API key',
+  external_subscription: 'a subscription',
+  hq_managed: 'Adea credits',
+} as const
+
+const LIVE_STATES = new Set([
+  'dispatch_pending',
+  'starting',
+  'running',
+  'awaiting_input',
+  'cancelling',
+])
+
+/** "42m left" until the earliest of the given deadlines, or nothing once they have passed. */
+function timeLeft(now: number, ...deadlines: (string | undefined)[]): string | undefined {
+  const ends = deadlines.map((value) => Date.parse(value ?? '')).filter(Number.isFinite)
+  if (!ends.length) return undefined
+  const ms = Math.min(...ends) - now
+  if (ms <= 0) return undefined
+  const minutes = Math.ceil(ms / 60_000)
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m left` : `${minutes}m left`
+}
+
+/**
+ * Displays canonical observations as one compact status row, with the model and payer to review
+ * only while a prepared turn waits to start. The lead model, delegated-agent model and account are
+ * chosen in the composer bar. Reads never start inference or take over a native session.
+ */
 export function LeadTurnControls(props: {
   client: AgentHqApiClient
   workspaceId: string
   channelId: string
   audienceEpoch: number
   receipt?: ApiLeadTurnStatus | null
-  requestedChoices?: LeadRequestedChoices
-  onRequestedChoicesChange?: (choices: LeadRequestedChoices) => void
   onTimelineChange: () => void
 }) {
   const [view, setView] = createSignal<LeadTurnView>({
@@ -178,128 +223,160 @@ export function LeadTurnControls(props: {
     setConfirmed(false)
     await controller.start(current as Extract<ApiModelFundingView, { state: 'ready' }>)
   }
+  const reviewable = () =>
+    !view().turn?.dispatchId &&
+    !view().requiresNewAdmission &&
+    (view().turn?.state !== 'prepared' || preparationCurrent()) &&
+    (view().turn?.state === 'blocked' || view().turn?.state === 'prepared')
+  const label = () => (view().requiresNewAdmission ? 'Blocked' : presentation().label)
+  const tone = (): LeadTurnTone => (view().requiresNewAdmission ? 'bad' : presentation().tone)
+  // One line of copy per state: the controller's own notice first, then the turn's.
+  const message = () => {
+    if (view().notice) return view().notice ?? undefined
+    if (view().requiresNewAdmission) return LEAD_TURN_NEW_ADMISSION_COPY
+    // A turn queued for its offline machine says only that, never "setup unavailable".
+    const notice = !view().machineQueuedUntil ? presentation().notice : null
+    if (notice) return notice.text
+    if (funding() && !readyFunding()) return blockedFundingMessage(funding())
+    if (presentation().detail) return presentation().detail
+    if (view().busy) return 'Sending…'
+    return undefined
+  }
+  const shown = () => Boolean(view().turn || view().notice || view().requiresNewAdmission)
+  const live = () => LIVE_STATES.has(view().turn?.state ?? '')
   return (
-    <section aria-label="Workspace lead turn" class="flex flex-col gap-2 px-5 py-3">
-      <Show when={props.onRequestedChoicesChange}>
-        <LeadTurnModelChoices
-          client={props.client}
-          workspaceId={props.workspaceId}
-          choices={props.requestedChoices ?? {}}
-          onChange={(choices) => props.onRequestedChoicesChange?.(choices)}
-        />
-      </Show>
-      <div class="flex flex-wrap items-center gap-2">
-        <Badge variant="outline">{presentation().label}</Badge>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={view().loading || view().busy}
-          onClick={() => void controller.refresh()}
+    <section
+      aria-label="Workspace lead turn"
+      class={cn(
+        'mx-5 mt-2 flex flex-col gap-2.5 rounded-lg border border-border bg-card py-2 ps-3.5 pe-2 text-sm',
+        { hidden: !shown() }
+      )}
+    >
+      <div class="flex min-h-7 min-w-0 items-center gap-3">
+        <span class="flex shrink-0 items-center gap-2 text-sm font-semibold">
+          <span aria-hidden="true" class="relative flex size-2">
+            <Show when={tone() === 'live'}>
+              <span
+                class={`absolute inline-flex size-full animate-ping rounded-full opacity-40 motion-reduce:animate-none ${toneDot[tone()]}`}
+              />
+            </Show>
+            <span class={`relative inline-flex size-2 rounded-full ${toneDot[tone()]}`} />
+          </span>
+          {label()}
+        </span>
+        <span
+          role="status"
+          class="min-w-0 flex-1 truncate text-sm text-muted-foreground"
+          title={message()}
         >
-          Refresh lead status
-        </Button>
-        <Show
-          when={
-            !view().turn?.dispatchId &&
-            !view().requiresNewAdmission &&
-            (view().turn?.state !== 'prepared' || preparationCurrent()) &&
-            (view().turn?.state === 'blocked' || view().turn?.state === 'prepared')
-          }
-        >
-          <Button
-            size="sm"
+          {message()}
+        </span>
+        <div class="flex shrink-0 gap-1">
+          <Show when={reviewable()}>
+            <ActionButton
+              variant="outline"
+              size="icon-sm"
+              aria-label="Review model and payer"
+              tooltip="Review model and payer"
+              tooltipSide="top"
+              disabled={view().loading || view().busy}
+              onClick={() => void controller.prepare()}
+            >
+              <SlidersHorizontal aria-hidden="true" />
+            </ActionButton>
+          </Show>
+          <Show when={leadTurnCanCancel(view())}>
+            <ActionButton
+              variant="outline"
+              size="icon-sm"
+              aria-label="Request cancellation"
+              tooltip="Request cancellation"
+              tooltipSide="top"
+              disabled={view().busy}
+              onClick={() => void controller.cancel()}
+            >
+              <CircleStop aria-hidden="true" />
+            </ActionButton>
+          </Show>
+          <ActionButton
             variant="outline"
+            size="icon-sm"
+            aria-label="Refresh status"
+            tooltip="Refresh status"
+            tooltipSide="top"
             disabled={view().loading || view().busy}
-            onClick={() => void controller.prepare()}
+            onClick={() => void controller.refresh()}
           >
-            Review model and payer
-          </Button>
-        </Show>
-        <Show when={leadTurnCanCancel(view())}>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={view().busy}
-            onClick={() => void controller.cancel()}
-          >
-            Request cancellation
-          </Button>
-        </Show>
+            <RefreshCw aria-hidden="true" />
+          </ActionButton>
+        </div>
       </div>
-      <Show when={view().notice}>
-        {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
-      </Show>
-      <Show when={view().requiresNewAdmission}>
-        <EmptyDescription role="status">
-          Model or payer authorization changed. This attempt cannot switch payer. A fresh canonical
-          admission is required after cancellation or expiry; retry controls are not yet connected.
-          Your saved message and draft are preserved.
-        </EmptyDescription>
-      </Show>
-      <Show when={view().turn?.state === 'prepared' && !preparationCurrent()}>
-        <EmptyDescription role="status">
-          Preparation expired. This turn cannot start. Refresh its status; a fresh-turn retry is not
-          yet connected. Your saved message and draft are preserved.
-        </EmptyDescription>
-      </Show>
-      <Show when={view().turn?.state === 'dispatch_pending' && !view().turn?.dispatchId}>
-        <EmptyDescription role="status">
-          Dispatch acknowledgement is unresolved. Refresh checks the existing receipt when recovery
-          is connected; it does not restart model work or create another attempt.
-        </EmptyDescription>
-      </Show>
-      <Show when={!view().turn}>
-        <EmptyDescription>
-          Save a message to prepare a lead turn. Model work starts only after a current model and
-          payer review. Independent direct sessions remain available.
-        </EmptyDescription>
-      </Show>
-      {/* A turn queued for its offline machine says only that, never "setup unavailable". */}
-      <Show when={!view().machineQueuedUntil && presentation().notice}>
-        {(notice) => <EmptyDescription role="status">{notice().text}</EmptyDescription>}
-      </Show>
-      <Show when={funding()}>
-        <Show
-          when={readyFunding()}
-          fallback={
-            <EmptyDescription role="status">
-              {blockedFundingMessage(funding())} Refresh and review model setup before starting.
-            </EmptyDescription>
-          }
-        >
-          {(value) => (
-            <div class="flex flex-col gap-1" aria-label="Current model and payer">
-              <p>
-                Provider: {value().provider} · Model: {value().providerModel}
-              </p>
-              <p>
-                Account: {value().accountRef} · Authentication: {value().authKind}
-              </p>
-              <p>
-                Funding: {value().fundingSource} · Payer: {value().fundingOwner.displayName} (
-                {value().fundingOwner.kind}, {value().fundingOwner.ownerRef})
-              </p>
-              <p>Authorization expires: {value().expiresAt}</p>
-              <Show when={view().turn?.state === 'prepared'}>
-                <p>{leadChildAllowanceText(view().turn?.childAllowance)}</p>
-              </Show>
-              <Show when={view().turn?.state === 'prepared' && !view().requiresNewAdmission}>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-pressed={confirmed()}
-                  disabled={view().loading || view().busy}
-                  onClick={() => setConfirmed(!confirmed())}
+      <Show when={readyFunding()}>
+        {(value) => (
+          <Show
+            when={view().turn?.state === 'prepared' && !view().requiresNewAdmission}
+            fallback={
+              <Show when={live()}>
+                <div
+                  aria-label="Current model and payer"
+                  class="flex min-w-0 items-center gap-2 self-start rounded-md bg-foreground/4 px-2.5 py-1.5 text-sm"
                 >
-                  {confirmed() ? 'Payer reviewed' : 'Confirm this model and payer'}
-                </Button>
-                <Button size="sm" disabled={!canStart()} onClick={() => void start()}>
-                  Start lead turn
-                </Button>
+                  <ModelMark provider={value().provider} small />
+                  <span class="truncate font-semibold">{value().providerModel}</span>
+                  <span aria-hidden="true" class="text-muted-foreground">
+                    ·
+                  </span>
+                  <span class="truncate text-muted-foreground">
+                    {value().fundingOwner.displayName}
+                  </span>
+                </div>
               </Show>
+            }
+          >
+            <div
+              aria-label="Current model and payer"
+              class="flex min-w-0 items-center gap-2.5 rounded-md bg-foreground/4 px-3 py-2.5"
+              title={`${providerName(value().provider)} · account ${value().accountRef} · paid with ${fundingLabels[value().fundingSource]} · payer ${value().fundingOwner.displayName} (${value().fundingOwner.ownerRef})`}
+            >
+              <ModelMark provider={value().provider} />
+              <div class="flex min-w-0 flex-1 flex-col">
+                <span class="truncate font-semibold">{value().providerModel}</span>
+                <span class="truncate text-xs text-muted-foreground">
+                  {value().fundingOwner.displayName} · {authLabels[value().authKind]}
+                </span>
+              </div>
+              <div class="flex shrink-0 gap-1.5">
+                <span class="inline-flex h-5.5 items-center rounded-full border border-border px-2 text-xs font-medium whitespace-nowrap">
+                  {leadChildAllowanceChip(view().turn?.childAllowance)}
+                </span>
+                <Show when={timeLeft(now(), value().expiresAt, view().turn?.preparationExpiresAt)}>
+                  {(left) => (
+                    <span class="inline-flex h-5.5 items-center rounded-full border border-border px-2 text-xs font-medium whitespace-nowrap text-muted-foreground">
+                      {left()}
+                    </span>
+                  )}
+                </Show>
+              </div>
             </div>
-          )}
-        </Show>
+            <div class="grid grid-cols-2 gap-2">
+              <Button
+                size="sm"
+                variant={confirmed() ? 'success' : 'outline'}
+                aria-pressed={confirmed()}
+                disabled={view().loading || view().busy}
+                onClick={() => setConfirmed(!confirmed())}
+              >
+                <Show when={confirmed()}>
+                  <Check aria-hidden="true" />
+                </Show>
+                {confirmed() ? 'Payer confirmed' : 'Confirm payer'}
+              </Button>
+              <Button size="sm" disabled={!canStart()} onClick={() => void start()}>
+                Start
+              </Button>
+            </div>
+          </Show>
+        )}
       </Show>
       <Show when={view().turn?.dispatchId ? view().turn?.intentId : undefined}>
         {(intentId) => (
@@ -311,18 +388,20 @@ export function LeadTurnControls(props: {
           />
         )}
       </Show>
-      <Show when={view().turn?.state === 'cancelling'}>
-        <EmptyDescription role="status">
-          Cancellation is requested. The outcome and any provider charge remain unconfirmed until
-          the runtime reports them.
-        </EmptyDescription>
-      </Show>
-      <Show when={view().turn?.state === 'awaiting_input'}>
-        <EmptyDescription role="status">
-          The lead is waiting for input. Approval actions remain unavailable until the governed
-          interaction API is connected.
-        </EmptyDescription>
-      </Show>
     </section>
+  )
+}
+
+/** The provider's initial on a tinted tile, standing in for its logo. */
+function ModelMark(props: { provider: string; small?: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      class={`grid shrink-0 place-items-center bg-primary-subtle font-bold text-primary ${
+        props.small ? 'size-5 rounded-md text-2xs' : 'size-7 rounded-lg text-xs'
+      }`}
+    >
+      {providerName(props.provider).charAt(0).toUpperCase()}
+    </span>
   )
 }

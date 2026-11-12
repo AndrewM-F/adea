@@ -206,8 +206,8 @@ export async function ensureWorkspaceLead(
       .values({
         workspaceId,
         isWorkspaceLead: true,
-        name: 'Workspace lead',
-        roleSummary: 'Coordinates work in this workspace',
+        name: 'Octy',
+        roleSummary: 'Your default lead. Coordinates work across your agents.',
         profileId: DEVICE_LEAD_PROFILE_PIN.profileId,
         profileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion,
         profileState: 'available',

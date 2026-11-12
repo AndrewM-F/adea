@@ -20,11 +20,21 @@ test.afterAll(async () => {
   await harness?.close()
 })
 
-async function customize(page: Page) {
-  await page
-    .getByRole('group', { name: 'Mode', exact: true })
-    .getByRole('button', { name: 'Customize', exact: true })
-    .click()
+type PickerLabel = 'Lead model' | 'Model for delegated agents'
+
+/** The composer-bar dropdown for a role; its name is "<label>: <current pick>". */
+const picker = (page: Page, label: PickerLabel) =>
+  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant, anchored; not attacker input
+  page.getByRole('button', { name: new RegExp(`^${label}: `) })
+
+/** One model row in an open picker menu, by its model name. */
+const option = (page: Page, model: string) =>
+  page.getByRole('menuitemradio').filter({ has: page.getByText(model, { exact: true }) })
+
+async function pick(page: Page, label: PickerLabel, model: string) {
+  await picker(page, label).click()
+  await option(page, model).click()
+  await expect(page.getByRole('menu')).toHaveCount(0)
 }
 
 // Scripted HTTP tests real chooser/composer/client transport, independently of CP execution.
@@ -32,15 +42,8 @@ test('distinct role choices reach canonical admission and lost-ACK retry keeps t
   page,
 }) => {
   await page.goto(url)
-  await customize(page)
-  await page
-    .getByLabel('Lead model choice', { exact: true })
-    .getByRole('button', { name: 'scripted / model-a (account-a)', exact: true })
-    .click()
-  await page
-    .getByLabel('Delegated agent model choice', { exact: true })
-    .getByRole('button', { name: 'scripted / model-b (account-b)', exact: true })
-    .click()
+  await pick(page, 'Lead model', 'model-a')
+  await pick(page, 'Model for delegated agents', 'model-b')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved choices')).toHaveText(
     JSON.stringify({
@@ -59,11 +62,7 @@ test('revoked choice blocks before message admission and retains the independent
   page,
 }) => {
   await page.goto(url)
-  await customize(page)
-  await page
-    .getByLabel('Lead model choice', { exact: true })
-    .getByRole('button', { name: 'scripted / model-a (account-a)', exact: true })
-    .click()
+  await pick(page, 'Lead model', 'model-a')
   await page.getByRole('button', { name: 'Revoke selected models', exact: true }).click()
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByText('Not sent. Your draft is kept.')).toBeVisible()
@@ -76,23 +75,17 @@ test('child-only override stays separate and audience invalidation resets choice
   page,
 }) => {
   await page.goto(url)
-  await customize(page)
-  await page
-    .getByLabel('Delegated agent model choice', { exact: true })
-    .getByRole('button', { name: 'scripted / model-b (account-b)', exact: true })
-    .click()
+  await pick(page, 'Model for delegated agents', 'model-b')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved choices')).toHaveText(
     JSON.stringify({ child: { selectionRef: `msel_${'b'.repeat(32)}`, selectionRevision: 1 } })
   )
   await expect(page.getByLabel('Selection resolutions')).toHaveText('1')
   await page.getByRole('button', { name: 'Invalidate audience', exact: true }).click()
-  await expect(
-    page.getByRole('button', { name: 'Use lead workspace default', exact: true })
-  ).toHaveAttribute('aria-pressed', 'true')
-  await expect(
-    page.getByRole('button', { name: 'Use child workspace default', exact: true })
-  ).toHaveAttribute('aria-pressed', 'true')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: Lead: default')
+  await expect(picker(page, 'Model for delegated agents')).toHaveAccessibleName(
+    'Model for delegated agents: Agents: default'
+  )
   await expect(page.getByRole('textbox')).toHaveValue('Unsent lead question')
 })
 
@@ -100,24 +93,21 @@ test('explicit lead choice shows account, auth and recorded payer before the sta
   page,
 }) => {
   await page.goto(url)
-  await customize(page)
-  await page
-    .getByLabel('Lead model choice', { exact: true })
-    .getByRole('button', { name: 'scripted / model-a (account-a)', exact: true })
-    .click()
+  await pick(page, 'Lead model', 'model-a')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved choices')).toContainText(`msel_${'a'.repeat(32)}`)
   await page.getByRole('button', { name: 'Review model and payer', exact: true }).click()
   const disclosure = page.getByLabel('Current model and payer')
-  await expect(disclosure).toContainText('Provider: scripted · Model: model-a')
-  await expect(disclosure).toContainText('Account: account-a · Authentication: api_key')
-  await expect(disclosure).toContainText(
-    'Funding: byo_api · Payer: Recorded workspace payer (workspace_account, payer:workspace)'
+  await expect(disclosure).toContainText('model-a')
+  await expect(disclosure).toContainText('Recorded workspace payer · API key')
+  await expect(disclosure).toHaveAttribute(
+    'title',
+    'scripted · account account-a · paid with your API key · payer Recorded workspace payer (payer:workspace)'
   )
   await expect(page.getByLabel('Lead starts')).toHaveText('0')
-  await expect(page.getByRole('button', { name: 'Start lead turn', exact: true })).toBeDisabled()
-  await page.getByRole('button', { name: 'Confirm this model and payer', exact: true }).click()
-  await page.getByRole('button', { name: 'Start lead turn', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Confirm payer', exact: true }).click()
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(page.getByLabel('Lead starts')).toHaveText('1')
   await expect(page.getByLabel('Started selection ref')).toHaveText(`msel_${'a'.repeat(32)}`)
 })
@@ -126,99 +116,72 @@ test('client replacement refetches choices and a late old-client response cannot
   page,
 }) => {
   await page.goto(url.replace('/__lead-roles', '/__lead-client-swap'))
-  await customize(page)
   await expect(page.getByText('Existing history')).toBeVisible()
   await expect(page.getByLabel('Old lists')).not.toHaveText('0')
-  await page
-    .getByLabel('Lead model choice', { exact: true })
-    .getByRole('button', { name: 'scripted / model-old (account-old)', exact: true })
-    .click()
-  await expect(
-    page
-      .getByLabel('Lead model choice', { exact: true })
-      .getByRole('button', { name: 'scripted / model-old (account-old)', exact: true })
-  ).toHaveAttribute('aria-pressed', 'true')
+  await pick(page, 'Lead model', 'model-old')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: model-old')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Old resolves')).toHaveText('1')
   await expect(page.locator('[data-message-id="optimistic-message"]')).toBeVisible()
   await page.getByRole('button', { name: 'Replace signed client', exact: true }).click()
   await expect(page.getByLabel('Active client')).toHaveText('replacement')
   await expect(page.locator('[data-message-id="optimistic-message"]')).toHaveCount(0)
-  await expect(
-    page.getByLabel('Lead model choice', { exact: true }).getByRole('button', {
-      name: 'scripted / model-replacement (account-replacement)',
-      exact: true,
-    })
-  ).toBeVisible()
   await expect(page.getByLabel('Replacement lists')).not.toHaveText('0')
-  await expect(page.getByText('Requested: model-old')).toHaveCount(0)
+  // The old client's pick is dropped with it.
+  await expect(picker(page, 'Lead model')).not.toHaveAccessibleName(/model-old/)
+  await picker(page, 'Lead model').click()
+  await expect(option(page, 'model-replacement')).toBeVisible()
+  await expect(option(page, 'model-old')).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Release old response', exact: true }).click()
   await expect(page.getByLabel('Message post clients')).toHaveText('')
   await expect(page.getByRole('textbox')).toHaveValue('Retained draft')
-  await page
-    .getByLabel('Lead model choice', { exact: true })
-    .getByRole('button', {
-      name: 'scripted / model-replacement (account-replacement)',
-      exact: true,
-    })
-    .click()
+  await pick(page, 'Lead model', 'model-replacement')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Replacement resolves')).toHaveText('1')
   await expect(page.getByLabel('Message post clients')).toHaveText('replacement')
 })
 
-test('Auto sends no model picks and returning to Auto drops earlier picks', async ({ page }) => {
+test('the workspace default sends no model picks and choosing it drops an earlier pick', async ({
+  page,
+}) => {
   await page.goto(url)
-  await expect(page.getByLabel('Lead model choice')).toHaveCount(0)
-  await customize(page)
-  await page
-    .getByLabel('Lead model choice', { exact: true })
-    .getByRole('button', { name: 'scripted / model-a (account-a)', exact: true })
-    .click()
-  await page
-    .getByRole('group', { name: 'Mode', exact: true })
-    .getByRole('button', { name: 'Auto', exact: true })
-    .click()
-  await expect(page.getByLabel('Lead model choice')).toHaveCount(0)
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: Lead: default')
+  await pick(page, 'Lead model', 'model-a')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: model-a')
+  await pick(page, 'Lead model', 'Workspace default')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: Lead: default')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved choices')).toHaveText('null')
   await expect(page.getByLabel('Selection resolutions')).toHaveText('0')
 })
 
-test('Customize orders the model pickers by Cost, Balanced or Latency and says why', async ({
-  page,
-}) => {
+test('the lead menu orders models by Cost, Balanced or Latency and says why', async ({ page }) => {
   await page.goto(`${url}?priced`)
-  await customize(page)
-  const lead = page.getByLabel('Lead model choice', { exact: true })
-  const pickers = lead.getByRole('button', { name: /^scripted \/ model-/ })
-  const order = () => pickers.evaluateAll((buttons) => buttons.map((button) => button.textContent))
-  // Balanced is the default: the cheap, fast model leads, and each picker names its price and speed.
-  await expect(page.getByRole('button', { name: 'Balanced', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true'
+  const order = () =>
+    page
+      .getByRole('menuitemradio')
+      .filter({ hasText: /^model-/ })
+      .evaluateAll((rows) => rows.map((row) => row.querySelector('.font-medium')?.textContent))
+  const orderBy = (label: string) =>
+    page.getByRole('menuitemradio').filter({ has: page.getByText(label, { exact: true }) })
+  await picker(page, 'Lead model').click()
+  // Balanced is the default: the cheap, fast model leads, and each row names its price and speed.
+  await expect(orderBy('Balanced')).toHaveAttribute('aria-checked', 'true')
+  await expect.poll(order).toEqual(['model-b', 'model-a'])
+  await expect(option(page, 'model-b')).toContainText(
+    '$0.25 per 1M tokens · about 600 ms (measured here)'
   )
-  await expect
-    .poll(order)
-    .toEqual(['scripted / model-b (account-b)', 'scripted / model-a (account-a)'])
-  await expect(
-    lead.getByRole('button', { name: 'scripted / model-b (account-b)', exact: true })
-  ).toHaveAccessibleDescription('$0.25 per 1M tokens · about 600 ms (measured here)')
-  await expect(
-    lead.getByRole('button', { name: 'scripted / model-a (account-a)', exact: true })
-  ).toHaveAccessibleDescription('$3.50 per 1M tokens · about 4.0 s (estimated)')
+  await expect(option(page, 'model-a')).toContainText(
+    '$3.50 per 1M tokens · about 4.0 s (estimated)'
+  )
   for (const label of ['Cost', 'Latency']) {
-    await page.getByRole('button', { name: label, exact: true }).click()
-    await expect(page.getByRole('button', { name: label, exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    )
-    await expect
-      .poll(order)
-      .toEqual(['scripted / model-b (account-b)', 'scripted / model-a (account-a)'])
+    await orderBy(label).click()
+    await picker(page, 'Lead model').click()
+    await expect(orderBy(label)).toHaveAttribute('aria-checked', 'true')
+    await expect.poll(order).toEqual(['model-b', 'model-a'])
   }
+  await page.keyboard.press('Escape')
   // Ordering never picks for the person: nothing is requested until one is chosen.
-  await expect(
-    page.getByRole('button', { name: 'Use lead workspace default', exact: true })
-  ).toHaveAttribute('aria-pressed', 'true')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: Lead: default')
 })

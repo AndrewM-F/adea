@@ -5,6 +5,7 @@ import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
 import { publishMachineSelection } from '../../src/machine-selection'
 import {
   createLeadTurnViewController,
+  leadChildAllowanceChip,
   leadChildAllowanceText,
   leadTurnRefusalState,
   type LeadTurnPort,
@@ -679,9 +680,7 @@ test("a lead profile the machine can't run reads as that state on prepare and st
     throw new Error('RUNTIME_UNAVAILABLE')
   }
   await other.controller.start(funded())
-  expect(other.controller.view.notice).toBe(
-    'Lead status is unavailable. Your saved message and draft are preserved.'
-  )
+  expect(other.controller.view.notice).toBe('Status unavailable. Draft kept.')
 })
 
 test('a step from another machine reads as the machine-mismatch state, naming the bound machine', async () => {
@@ -773,4 +772,21 @@ test('a prepare queued for an offline machine says so until it is collected, the
   expect(h.controller.view.notice).toBe(
     "Desk didn't come back in time, so nothing ran and nothing moved to another machine. Send the message again once it's online."
   )
+})
+
+test('the allowance chip is short and exact', () => {
+  const digest = `sha256:${'a'.repeat(64)}`
+  expect(leadChildAllowanceChip(undefined)).toBe('Allowance hidden')
+  expect(leadChildAllowanceChip({ state: 'not_stated', executionPlanDigest: digest })).toBe(
+    'No allowance set'
+  )
+  expect(
+    leadChildAllowanceChip({
+      state: 'stated',
+      executionPlanDigest: digest,
+      currency: 'USD',
+      maximumMicrounits: 5_000_000,
+      maximumTokens: 200_000,
+    })
+  ).toBe('$5.00 · 200k tokens')
 })

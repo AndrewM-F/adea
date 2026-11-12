@@ -3,7 +3,6 @@ import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { AboutDialog } from '@adea-ai/ui/components/composites/about-dialog'
 import {
-  CreateGroupDialog,
   CreateWorkspaceDialog,
   RenameConversationDialog,
 } from '../../../../packages/workspace-ui/src/create-workspace-dialogs'
@@ -23,7 +22,6 @@ function Harness() {
     <>
       <Button onClick={() => setKind('workspace')}>Open workspace</Button>
       <Button onClick={() => setKind('rename')}>Open rename</Button>
-      <Button onClick={() => setKind('group')}>Open group</Button>
       <Button onClick={() => setKind('about')}>Open about</Button>
       <Input aria-label="Shared input reference" value="Reference" />
       <output aria-label="Requests">{JSON.stringify(calls())}</output>
@@ -37,15 +35,6 @@ function Harness() {
           initialTitle="Original"
           onClose={close}
           onSave={save}
-        />
-      </Show>
-      <Show when={kind() === 'group'}>
-        <CreateGroupDialog
-          open
-          busy={false}
-          onClose={close}
-          onCreate={save}
-          scope={{ accountId: 'synthetic-user', workspaceId: 'synthetic-workspace' }}
         />
       </Show>
       <Show when={kind() === 'about'}>

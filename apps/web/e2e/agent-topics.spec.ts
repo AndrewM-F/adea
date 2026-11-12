@@ -109,7 +109,7 @@ test.describe('several conversations with one Agent', () => {
     const conversations = page.getByRole('region', { name: 'Conversations' })
 
     // The default lane is a separate shortcut and keeps the Agent's plain name.
-    await card.getByRole('button', { name: 'Open conversation' }).click()
+    await card.getByRole('button', { name: 'Open chat' }).click()
     await expect(
       conversations.getByRole('button', { name: 'Topic Research Agent', exact: true })
     ).toBeVisible()
@@ -117,9 +117,9 @@ test.describe('several conversations with one Agent', () => {
     // Two deliberate actions, two conversations, each labelled by its topic.
     for (const topic of ['Q4 planning', 'Launch review']) {
       await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-      await card.getByRole('button', { name: 'New conversation' }).click()
+      await card.getByRole('button', { name: 'New conversation with Topic Research Agent' }).click()
       await card.getByLabel('Topic for Topic Research Agent').fill(topic)
-      await card.getByRole('button', { name: 'Start conversation' }).click()
+      await card.getByRole('button', { name: 'Start', exact: true }).click()
       await expect(
         conversations.getByRole('button', { name: `Topic Research Agent · ${topic}`, exact: true })
       ).toBeVisible()

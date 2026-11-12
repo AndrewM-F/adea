@@ -11,7 +11,7 @@ const CATALOG_ID = /^(?:prf|pfv)_[0-9A-HJKMNP-TV-Z]{26}$/
  */
 export function agentProfileLabel(profile: AgentSummary['profile']): string {
   if (isDeviceLeadProfilePin({ profileId: profile.id, profileVersion: profile.version }))
-    return 'Built-in Octy lead'
+    return 'Octy · default'
   if (CATALOG_ID.test(profile.id) || CATALOG_ID.test(profile.version))
     return profile.revision !== undefined
       ? `Workspace profile · revision ${profile.revision}`

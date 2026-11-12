@@ -115,64 +115,66 @@ function ConversationChannelRow(props: {
     props.tooltips === false ? undefined : `Conversation options for ${props.label()}`
   const deleteTooltip = () => (props.tooltips === false ? undefined : `Delete ${props.label()}`)
   return (
-    <SidebarNavRow
-      actions={
-        <>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              as={ActionButton}
+    <div class="conventional-conversation-row">
+      <SidebarNavRow
+        actions={
+          <>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                as={ActionButton}
+                variant="ghost"
+                size="icon-xs"
+                touchTarget={props.touchTarget}
+                tooltip={optionsTooltip()}
+                aria-label={`Conversation options for ${props.label()}`}
+              >
+                <EllipsisVertical aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                hideArrow
+                placement="bottom-end"
+                gutter={4}
+                portalMount={props.portalMount}
+                class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto"
+              >
+                <DropdownMenuItem onSelect={() => props.onRename(props.channel())}>
+                  Rename
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => props.onCopyLink(props.channel())}>
+                  <Link2 aria-hidden="true" />
+                  Copy link
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <ActionButton
+              type="button"
               variant="ghost"
-              size="icon-md"
+              size="icon-xs"
               touchTarget={props.touchTarget}
-              tooltip={optionsTooltip()}
-              aria-label={`Conversation options for ${props.label()}`}
+              tooltip={deleteTooltip()}
+              aria-label={`Delete ${props.label()}`}
+              onClick={() => props.onArchive(props.channel())}
             >
-              <EllipsisVertical aria-hidden="true" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              hideArrow
-              placement="bottom-end"
-              gutter={4}
-              portalMount={props.portalMount}
-              class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto"
-            >
-              <DropdownMenuItem onSelect={() => props.onRename(props.channel())}>
-                Rename
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => props.onCopyLink(props.channel())}>
-                <Link2 aria-hidden="true" />
-                Copy link
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <ActionButton
-            type="button"
-            variant="destructive"
-            size="icon-md"
-            touchTarget={props.touchTarget}
-            tooltip={deleteTooltip()}
-            aria-label={`Delete ${props.label()}`}
-            onClick={() => props.onArchive(props.channel())}
-          >
-            <X aria-hidden="true" />
-          </ActionButton>
-        </>
-      }
-    >
-      <SidebarNavItem
-        as="button"
-        type="button"
-        active={props.selected()}
-        trailing={props.unread()}
-        data-conventional-nav-item=""
-        onClick={() => props.onSelect()}
-        onPointerEnter={() => props.onIntent?.()}
-        onFocus={() => props.onIntent?.()}
+              <X aria-hidden="true" />
+            </ActionButton>
+          </>
+        }
       >
-        {props.icon()}
-        <SidebarNavLabel>{props.label()}</SidebarNavLabel>
-      </SidebarNavItem>
-    </SidebarNavRow>
+        <SidebarNavItem
+          as="button"
+          type="button"
+          active={props.selected()}
+          trailing={props.unread()}
+          data-conventional-nav-item=""
+          onClick={() => props.onSelect()}
+          onPointerEnter={() => props.onIntent?.()}
+          onFocus={() => props.onIntent?.()}
+        >
+          {props.icon()}
+          <SidebarNavLabel>{props.label()}</SidebarNavLabel>
+        </SidebarNavItem>
+      </SidebarNavRow>
+    </div>
   )
 }
 
@@ -243,6 +245,8 @@ function ConversationsSection(props: {
   createDisabled?: boolean
   directChannels: readonly ChannelSummary[]
   groupChannels: readonly ChannelSummary[]
+  /** An empty New conversation is open: it is listed first, as the current row, until it is sent. */
+  newConversationActive?: boolean
   readState: readonly ChannelReadStateSummary[]
   selectedChannelId: string | null
   onArchive: (channel: ChannelSummary) => void
@@ -352,6 +356,22 @@ function ConversationsSection(props: {
       }
     >
       <div class="conventional-sidebar__nav-nested">
+        <Show when={props.newConversationActive}>
+          <SidebarNavRow>
+            <SidebarNavItem
+              as="button"
+              type="button"
+              active
+              aria-current="page"
+              data-conventional-nav-item=""
+              data-new-conversation-row=""
+              onClick={() => props.onCreateConversation()}
+            >
+              <MessageCircle aria-hidden="true" />
+              <SidebarNavLabel>New conversation</SidebarNavLabel>
+            </SidebarNavItem>
+          </SidebarNavRow>
+        </Show>
         <For each={directChannelRows()}>{(entry) => renderLocalChannel(entry.item)}</For>
         <For each={groupChannelRows()}>{(entry) => renderLocalChannel(entry.item)}</For>
       </div>
@@ -381,6 +401,8 @@ type Props = Readonly<{
   /** Fires on hover/focus of a channel affordance — prefetch before click. */
   onChannelIntent?: (channelId: string) => void
   onCreateConversation: () => void
+  /** An empty New conversation is open in place of a selected one. */
+  newConversationActive?: boolean
   onMarkAllRead: () => void | Promise<void>
   onOpenAgents: () => void
   /** Opens the Synced section; Agent view only, so Virtual view leaves it out. */
@@ -507,6 +529,7 @@ export function AgentSidebar(props: Props) {
           createDisabled={props.workspaceReady === false}
           directChannels={props.navigation.directAgentChannels}
           groupChannels={props.navigation.groupChannels}
+          newConversationActive={props.view === 'agent' && props.newConversationActive}
           readState={props.readState}
           selectedChannelId={highlightedChannelId()}
           onArchive={archiveChannel}

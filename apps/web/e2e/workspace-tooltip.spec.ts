@@ -173,29 +173,21 @@ test('agent status follows profile and lifecycle updates without remounting', as
     },
     '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/workspace-tooltip-harness-app.tsx')
   )
-  for (const name of ['Status badge', 'Status details']) {
+  const expectStatus = async (badge: string, roster: string) => {
     await expect(
-      page.getByRole('region', { name }).getByText('Configured', { exact: true })
+      page.getByRole('region', { name: 'Status badge' }).getByText(badge, { exact: true })
+    ).toBeVisible()
+    await expect(
+      page.getByRole('region', { name: 'Roster status' }).getByText(roster, { exact: true })
     ).toBeVisible()
   }
+  await expectStatus('Configured', 'Ready')
   await page.getByRole('button', { name: 'Invalidate profile', exact: true }).click()
-  for (const name of ['Status badge', 'Status details']) {
-    await expect(
-      page.getByRole('region', { name }).getByText('Needs configuration', { exact: true })
-    ).toBeVisible()
-  }
+  await expectStatus('Needs configuration', 'Needs setup')
   await page.getByRole('button', { name: 'Archive agent', exact: true }).click()
-  for (const name of ['Status badge', 'Status details']) {
-    await expect(
-      page.getByRole('region', { name }).getByText('Archived', { exact: true })
-    ).toBeVisible()
-  }
+  await expectStatus('Archived', 'Archived')
   await page.getByRole('button', { name: 'Restore agent', exact: true }).click()
-  for (const name of ['Status badge', 'Status details']) {
-    await expect(
-      page.getByRole('region', { name }).getByText('Configured', { exact: true })
-    ).toBeVisible()
-  }
-  await expect(page.getByText('Runtime unknown', { exact: true })).toBeVisible()
-  await expect(page.getByText('Activity unknown', { exact: true })).toBeVisible()
+  await expectStatus('Configured', 'Ready')
+  await expect(page.getByText('Runtime unknown', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Activity unknown', { exact: true })).toHaveCount(0)
 })
