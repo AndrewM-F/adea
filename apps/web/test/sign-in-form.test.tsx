@@ -330,6 +330,25 @@ describe('sign-in form submit', () => {
     expect(resendStatusText(container)).not.toContain('private provider detail')
   })
 
+  test('resend says so when the email could not be sent, so the person retries (#247)', async () => {
+    const container = mount()
+    field(container, 'email').value = 'person@example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_verified' }
+    submitButton(container).click()
+    await settle()
+    resendBehavior = async () => {
+      throw { code: 'EMAIL_DELIVERY_FAILED' }
+    }
+
+    actionButton(container, 'Resend verification email').click()
+    await settle()
+
+    expect(resendStatusText(container)).toBe(
+      'Adea could not send the email right now. Try again in a few minutes.'
+    )
+  })
+
   test('resend explains provider rate limits without exposing account state', async () => {
     const container = mount()
     field(container, 'email').value = 'person@example.test'

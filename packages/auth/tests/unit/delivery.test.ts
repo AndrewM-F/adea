@@ -4,6 +4,7 @@ import {
   AuthDeliveryUnavailableError,
   createRecordingAuthDelivery,
   createUnconfiguredDelivery,
+  trackAuthDeliveryFailures,
 } from '../../src/delivery'
 
 describe('provider-independent delivery', () => {
@@ -48,5 +49,37 @@ describe('provider-independent delivery', () => {
     await expect(
       delivery.sendPasswordReset({ email: 'x@example.test', token: 't', url: 'https://x.test' })
     ).rejects.toThrow('password-reset')
+  })
+
+  test('tracking passes successful sends through and records nothing', async () => {
+    const recorder = createRecordingAuthDelivery()
+    const tracked = trackAuthDeliveryFailures(recorder.delivery)
+    const message = { email: 'x@example.test', token: 't', url: 'https://x.test' }
+
+    await tracked.delivery.sendVerificationEmail(message)
+    await tracked.delivery.sendPasswordReset(message)
+
+    expect(recorder.sent.map((entry) => entry.kind)).toEqual(['verification', 'password-reset'])
+    expect(tracked.failure()).toBeNull()
+  })
+
+  test('tracking records the first failed kind and rethrows the original error (#247)', async () => {
+    const tracked = trackAuthDeliveryFailures(createUnconfiguredDelivery())
+    const message = { email: 'x@example.test', token: 't', url: 'https://x.test' }
+
+    await expect(tracked.delivery.sendPasswordReset(message)).rejects.toBeInstanceOf(
+      AuthDeliveryUnavailableError
+    )
+    expect(tracked.failure()).toBe('password-reset')
+    await expect(tracked.delivery.sendVerificationEmail(message)).rejects.toBeInstanceOf(
+      AuthDeliveryUnavailableError
+    )
+    expect(tracked.failure()).toBe('password-reset')
+
+    const verificationFirst = trackAuthDeliveryFailures(createUnconfiguredDelivery())
+    await expect(verificationFirst.delivery.sendVerificationEmail(message)).rejects.toThrow(
+      'verification'
+    )
+    expect(verificationFirst.failure()).toBe('verification')
   })
 })

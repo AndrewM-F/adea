@@ -5,6 +5,8 @@
  */
 export const AUTH_ERROR_CODES = {
   emailAddressInvalid: 'email_address_invalid',
+  // The server could not hand a verification or reset email to its mail transport. Retryable.
+  emailDeliveryFailed: 'email_delivery_failed',
   emailExists: 'email_exists',
   emailNotConfirmed: 'email_not_confirmed',
   emailNotVerified: 'email_not_verified',

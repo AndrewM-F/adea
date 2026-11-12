@@ -73,6 +73,42 @@ export function createRecordingAuthDelivery(): Readonly<{
   })
 }
 
+/** A delivery wrapped so the request path can tell whether a send failed. */
+export type TrackedAuthDelivery = Readonly<{
+  delivery: AuthDelivery
+  /** The kind of the first message whose send threw during this request, if any. */
+  failure(): 'password-reset' | 'verification' | null
+}>
+
+/**
+ * Better Auth runs some sends through `runInBackgroundOrAwait`, which logs and
+ * swallows a rejection, so a failed send would still answer `{status:true}`.
+ * Wrapping the request's delivery lets the request path see the failure and
+ * answer with a retryable error instead. The error still propagates unchanged.
+ */
+export function trackAuthDeliveryFailures(delivery: AuthDelivery): TrackedAuthDelivery {
+  let failed: 'password-reset' | 'verification' | null = null
+  const track =
+    (kind: 'password-reset' | 'verification', send: AuthDelivery['sendPasswordReset']) =>
+    async (message: AuthDeliveryMessage): Promise<void> => {
+      try {
+        await send(message)
+      } catch (error) {
+        failed ??= kind
+        throw error
+      }
+    }
+  return Object.freeze({
+    delivery: Object.freeze<AuthDelivery>({
+      sendPasswordReset: track('password-reset', (message) => delivery.sendPasswordReset(message)),
+      sendVerificationEmail: track('verification', (message) =>
+        delivery.sendVerificationEmail(message)
+      ),
+    }),
+    failure: () => failed,
+  })
+}
+
 /**
  * The fail-closed default. Every send rejects so a missing transport surfaces
  * in the signup or reset flow instead of looking like a delivered message.

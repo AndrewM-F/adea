@@ -18,6 +18,8 @@ const RESEND_PENDING_MESSAGE = 'Requesting a verification link…'
 const RESEND_GENERIC_MESSAGE =
   'If this address needs verification, a link may be on its way. Check your inbox and spam folder.'
 const RESEND_RATE_LIMIT_MESSAGE = 'Too many attempts. Wait a moment, then try again.'
+const RESEND_DELIVERY_FAILED_MESSAGE =
+  'Adea could not send the email right now. Try again in a few minutes.'
 
 /**
  * Maps a provider failure to copy the person can act on. The provider's own
@@ -215,7 +217,9 @@ export function SignInForm(props: {
       setResendStatus(
         code === 'over_request_rate_limit' || code === 'too_many_requests'
           ? RESEND_RATE_LIMIT_MESSAGE
-          : RESEND_GENERIC_MESSAGE
+          : code === 'email_delivery_failed'
+            ? RESEND_DELIVERY_FAILED_MESSAGE
+            : RESEND_GENERIC_MESSAGE
       )
     } finally {
       if (isCurrentOperation(operation)) setResendPending(false)

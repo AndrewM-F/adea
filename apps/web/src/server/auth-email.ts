@@ -21,6 +21,23 @@ export type AuthEmailDiagnostic = Readonly<{
   providerCode?: string
 }>
 
+/**
+ * Failures that block every send until an operator fixes configuration (a revoked or wrong
+ * provider key, an unverified sender, a suspended account, a missing binding). These are logged
+ * with an `[auth-email] ALERT` prefix so a log alert can page on them; the rest are per-message.
+ */
+const OPERATOR_ALERT_CATEGORIES: ReadonlySet<AuthEmailFailureCategory> = new Set([
+  'provider_auth_rejected',
+  'sender_setup',
+  'account_suspended',
+  'binding_unavailable',
+])
+
+/** True when the failure needs an operator, not a retry. */
+export function authEmailDiagnosticNeedsOperator(diagnostic: AuthEmailDiagnostic): boolean {
+  return OPERATOR_ALERT_CATEGORIES.has(diagnostic.category)
+}
+
 export type AuthEmailDiagnosticSink = (diagnostic: AuthEmailDiagnostic) => void
 
 /** Exact codes documented at https://developers.cloudflare.com/email-service/api/send-emails/workers-api/#error-codes. */
@@ -71,7 +88,12 @@ export function classifyCloudflareAuthEmailFailure(
 export function reportAuthEmailDiagnostic(
   diagnostic: AuthEmailDiagnostic,
   sink: AuthEmailDiagnosticSink = (safeDiagnostic) => {
-    console.error('[auth-email] delivery failure', safeDiagnostic)
+    console.error(
+      authEmailDiagnosticNeedsOperator(safeDiagnostic)
+        ? '[auth-email] ALERT delivery blocked until configuration is fixed'
+        : '[auth-email] delivery failure',
+      safeDiagnostic
+    )
   }
 ): void {
   try {
