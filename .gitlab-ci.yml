@@ -8,10 +8,41 @@ include:
   - local: .gitlab/desktop-release.yml
   - local: .gitlab/desktop-qualify.yml
 
+# Vite Task's cache (node_modules/.vite/task-cache), carried from one job to the next. Every job
+# starts from a clean checkout (GIT_CLEAN_FLAGS -ffdx), so without this every `vp run` in every job
+# rebuilt the whole graph: 0% cache hits in build, static, unit, the E2E shards and the preview guard,
+# about 8 runner-minutes per train car of repeated package builds. Vite Task fingerprints each task's
+# command, environment and the files it reads, and replays only an exact match, so an entry from an
+# older commit is a miss, never a stale result (docs/vite-plus-proof.md). With it, build's
+# `vp run orch:build` replays 14/14 tasks and the job takes 24 s instead of 114 s.
+#
+# Each job keeps its own archive (the key's prefix names the job). An archive is the whole
+# directory, so two jobs writing one key concurrently would drop each other's new entries: static
+# and build ran side by side and the last to finish erased the other's. The key also changes with
+# bun.lock and vite.config.ts, which bounds each archive's growth (Vite Task never evicts entries).
+# The runners keep archives locally, so a job only ever sees archives written on its own runner;
+# the E2E shards run on the test runner and only pull unit's archive (unit builds the web app and
+# everything it depends on). They run as root in the Playwright image, and an archive they wrote
+# would leave root-owned files the `ci` user's jobs could not update.
+.adea-vp-task-cache: &adea-vp-task-cache
+  key:
+    prefix: vp-task-$CI_JOB_NAME_SLUG
+    files: [bun.lock, vite.config.ts]
+  paths: [node_modules/.vite/task-cache]
+  policy: pull-push
+  when: on_success
+
+static:
+  cache: *adea-vp-task-cache
+
+build:
+  cache: *adea-vp-task-cache
+
 # Several of adea's unit tests assert on timing and fail while the Mac is under heavy load.
 # The test scripts pass --timeout=$ADEA_TEST_TIMEOUT_MS (5 seconds when unset, as locally). A preload
 # calling setDefaultTimeout only reaches some test directories in bun 1.4, so it is set here.
 unit:
+  cache: *adea-vp-task-cache
   variables:
     ADEA_TEST_TIMEOUT_MS: '30000'
   # A failing test runs once; only a runner fault is retried (#242).
@@ -97,6 +128,11 @@ bundled-pins:
 integration:
   extends: [.adea-linux-tests, .adea-postgres-service]
   stage: test
+  cache:
+    <<: *adea-vp-task-cache
+    key:
+      prefix: vp-task-integration
+      files: [bun.lock, vite.config.ts]
   timeout: 45m
   parallel: 2
   # Unit first: it takes a test slot before the shards, and a failing pipeline stops there. build is
@@ -143,6 +179,12 @@ integration:
 e2e:
   extends: [.adea-linux-tests, .adea-postgres-service]
   stage: test
+  cache:
+    <<: *adea-vp-task-cache
+    key:
+      prefix: vp-task-unit
+      files: [bun.lock, vite.config.ts]
+    policy: pull
   timeout: 45m
   parallel: 4
   # Unit first: it takes a test slot before the shards, and a failing pipeline stops there. build is
@@ -187,10 +229,14 @@ e2e:
 sim-frame-host:
   extends: .adea-linux
   stage: test
+  cache: *adea-vp-task-cache
   rules:
     - !reference [.adea-rules, skip-main-push]
     - when: on_success
   variables:
+    # A test lane: with ADEA_TESTS_ON_TRAIN=1, skip-main-push runs it in the merge train pipeline
+    # only, not again in the merge request's own pipeline. It stays on the general runner.
+    ADEA_TEST_LANE: '1'
     CLOUDFLARE_ACCOUNT_ID: '00000000000000000000000000000001'
     SIM_EXPORT_PREFIX: qualification-only/agent-sim
   before_script:
@@ -212,9 +258,13 @@ sim-frame-host:
 cloudflare-preview-guard:
   extends: .adea-linux
   stage: test
+  cache: *adea-vp-task-cache
   rules:
     - !reference [.adea-rules, skip-main-push]
     - when: on_success
+  variables:
+    # A test lane, run in the merge train pipeline only (see sim-frame-host).
+    ADEA_TEST_LANE: '1'
   before_script:
     - !reference [.adea-linux, before_script]
     - !reference [.adea-tests-selection, script]
