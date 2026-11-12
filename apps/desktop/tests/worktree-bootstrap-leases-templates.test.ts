@@ -35,6 +35,9 @@ import {
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
 import { git, initRepo, scope } from './worktree-fixtures'
 
+// Below this, a 32 MiB byte copy is cache-speed and a clone-vs-copy ratio measures only jitter.
+const COW_RATIO_NOISE_FLOOR_MS = 30
+
 const scratchRoots: string[] = []
 afterAll(() => {
   for (const dir of scratchRoots) rmSync(dir, { recursive: true, force: true })
@@ -679,16 +682,16 @@ describe('dependency-template cache', () => {
       // wide margin (APFS reference: ~2ms vs ~150ms).
       const large = join(readyDir, 'large.bin')
       writeFileSync(large, Buffer.alloc(32 * 1024 * 1024, 7))
-      const cloneStart = Date.now()
+      const cloneStart = performance.now()
       copyFileSync(
         large,
         join(dir, 'clone.bin'),
         fsConstants.COPYFILE_FICLONE | fsConstants.COPYFILE_EXCL
       )
-      const cloneMs = Date.now() - cloneStart
+      const cloneMs = performance.now() - cloneStart
       // Baseline: a real byte-copy loop (the reference implementation the CoW
       // rule forbids). Plain copyFileSync would clone on APFS too.
-      const byteStart = Date.now()
+      const byteStart = performance.now()
       {
         const inHandle = openSync(large, 'r')
         const outHandle = openSync(join(dir, 'byte.bin'), 'w', 0o644)
@@ -704,16 +707,25 @@ describe('dependency-template cache', () => {
           closeSync(outHandle)
         }
       }
-      const byteMs = Date.now() - byteStart
+      const byteMs = performance.now() - byteStart
+      // The clone must be byte-exact whether or not the filesystem shares extents.
+      expect(readFileSync(join(dir, 'clone.bin')).equals(readFileSync(large))).toBe(true)
       // Capability gate: FICLONE is CoW only on reflink-capable filesystems
       // (APFS, btrfs, XFS, ZFS, ReFS/Dev Drive). On ext4 the flag silently
       // degrades to a full byte copy, so the dominance ratio is meaningless
       // there — record the capability instead of failing (CI Linux runners
-      // are ext4). Byte-exactness is still asserted above unconditionally.
+      // are ext4).
       const cloneBlocks = statSync(join(dir, 'clone.bin')).blocks
       const sourceBlocks = statSync(large).blocks
       if (cloneBlocks >= sourceBlocks) {
         console.log('CoW dominance: filesystem did not clone (no reflink support) — ratio skipped')
+      } else if (byteMs < COW_RATIO_NOISE_FLOOR_MS) {
+        // A page-cached byte copy of 32 MiB can finish in ~2 ms, where scheduler jitter under
+        // runner load is larger than either timing. The ratio only means something once the
+        // byte copy is slow enough to measure; the 50k budget above still guards regressions.
+        console.log(
+          `CoW dominance: byte copy took ${byteMs.toFixed(1)} ms, under the noise floor — ratio skipped`
+        )
       } else {
         expect(cloneMs * 3).toBeLessThan(byteMs)
       }

@@ -35,7 +35,7 @@ test('only the designated same-workspace direct Agent uses explicit lead admissi
   expect(isWorkspaceLeadConversation(channel, undefined)).toBe(false)
 })
 
-test('lead setup and changed audience retain the draft; ordinary direct messages clear it normally', () => {
+test('a committed message clears the draft, lead turn or not; a changed audience keeps it', () => {
   const ordinary = { message: { id: 'message' } } as ApiMessageResponse
   const acceptedLead = {
     ...ordinary,
@@ -50,6 +50,6 @@ test('lead setup and changed audience retain the draft; ordinary direct messages
   } as ApiMessageResponse
   expect(messageSubmissionOutcome(ordinary, true)).toEqual({ clearDraft: true })
   expect(messageSubmissionOutcome(ordinary, false)).toEqual({ clearDraft: false })
-  expect(messageSubmissionOutcome(acceptedLead, true)).toEqual({ clearDraft: false })
+  expect(messageSubmissionOutcome(acceptedLead, true)).toEqual({ clearDraft: true })
   expect(messageSubmissionOutcome(acceptedLead, false)).toEqual({ clearDraft: false })
 })
