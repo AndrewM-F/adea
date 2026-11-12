@@ -98,6 +98,27 @@
      its resize ruler and the rung grip all paint on that edge; without the
      inset they cover the focused pane's accent border on its leading side. */
   padding-inline-start: 1px;
+  position: relative;
+}
+
+/* A session shown as chat covers the whole center. The pane layout stays laid out at its
+   own size underneath (only hidden), so terminals keep their dimensions and stream. */
+.dev-center-chat {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background: var(--card);
+}
+
+.dev-center-panes {
+  display: contents;
+}
+
+.dev-center-panes[data-covered] {
+  visibility: hidden;
 }
 
 /* On the macOS desktop the window clips its own corners. With the right utility

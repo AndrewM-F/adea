@@ -349,8 +349,15 @@ export function deviceLaunchChoice(
   selection: LaunchSelection
 ): Readonly<{ installation: LaunchInstallation; modelId?: string }> | undefined {
   const kept = rememberedLaunchSelection({ installations }, selection)
+  // With two installations of one family, a named model launches on the one that offers it.
   const installation = kept.harnessId
-    ? installations.find((candidate) => candidate.family === kept.harnessId)
+    ? ((kept.modelId
+        ? installations.find(
+            (candidate) =>
+              candidate.family === kept.harnessId &&
+              candidate.models.some((model) => model.id === kept.modelId)
+          )
+        : undefined) ?? installations.find((candidate) => candidate.family === kept.harnessId))
     : preferredInstallation(installations)
   if (!installation) return undefined
   return { installation, ...(kept.modelId ? { modelId: kept.modelId } : {}) }

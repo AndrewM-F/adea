@@ -2,7 +2,7 @@ import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
 import { SplitLayout } from '@adea-ai/ui/components/layout/split-layout'
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import type { Accessor, JSX } from 'solid-js'
-import { Files, MessageSquareText, TerminalSquare } from 'lucide-solid'
+import { Files, TerminalSquare } from 'lucide-solid'
 import { Show, createMemo } from 'solid-js'
 
 import { countLeaves, type DevLayoutState } from './operations'
@@ -15,8 +15,6 @@ export type DevLayoutViewProps = Readonly<{
   renderEditorLeaf?(leaf: PaneLeaf): JSX.Element | undefined
   /** Renders an attached terminal when an authenticated stream is available. */
   renderTerminalLeaf?(leaf: PaneLeaf): JSX.Element | undefined
-  /** Whether a terminal leaf currently shows its session as chat, for the pane label. */
-  chatLeaf?(leaf: PaneLeaf): boolean
   onClose(leafId: string): string
   onFocus(leafId: string): void
   onResize(splitId: string, ratio: number): void
@@ -86,14 +84,14 @@ function PanePlaceholder(props: { terminal: boolean; unavailable: boolean }) {
   )
 }
 
+const paneName = (leaf: PaneLeaf) => (leaf.pane !== 'terminal' ? 'Editor' : 'Terminal')
+
 export function DevLayoutView(props: DevLayoutViewProps) {
   // Moving a pane needs a target leaf; with a single leaf the shared drag is
   // already a no-op, so the drag affordance (grip icon, draggable, grab
   // cursor) drops out by not forwarding onMove until a second pane exists.
   // SplitLayout reads this prop reactively, so the grip returns live when an
   // editor split appears.
-  const paneName = (leaf: PaneLeaf) =>
-    leaf.pane !== 'terminal' ? 'Editor' : props.chatLeaf?.(leaf) ? 'Chat' : 'Terminal'
   return (
     <SplitLayout
       state={props.state}
@@ -104,9 +102,7 @@ export function DevLayoutView(props: DevLayoutViewProps) {
       renderPaneLabel={(leaf) => (
         <span class="dev-center-pane-label">
           <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
-            <Show when={props.chatLeaf?.(leaf())} fallback={<TerminalSquare aria-hidden="true" />}>
-              <MessageSquareText aria-hidden="true" />
-            </Show>
+            <TerminalSquare aria-hidden="true" />
           </Show>
           <span>{paneName(leaf())}</span>
         </span>
