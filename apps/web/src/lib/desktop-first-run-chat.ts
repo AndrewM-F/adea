@@ -13,6 +13,8 @@ export type DesktopFirstRunWorktree = Readonly<{
 export type DesktopFirstRunResolution = Readonly<{
   facts: FirstRunFacts
   context?: FirstRunLaunchContext
+  /** The project with a repository, when it has no ready session worktree yet. */
+  sessionProjectId?: string
 }>
 
 type ResolutionInput = Readonly<{
@@ -84,8 +86,10 @@ export function resolveDesktopFirstRun(input: ResolutionInput): DesktopFirstRunR
       managedPi: input.managedPi,
       modelAccess: 'byok',
       projectReady,
+      ...(project !== undefined && !projectReady ? { repositoryReady: true } : {}),
       agentProfileReady,
     },
     ...(context ? { context } : {}),
+    ...(project !== undefined && !projectReady ? { sessionProjectId: project.id } : {}),
   }
 }

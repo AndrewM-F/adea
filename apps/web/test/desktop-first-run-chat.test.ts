@@ -77,6 +77,10 @@ describe('desktop first-run authority projection', () => {
 
     expect(withoutWorktree.context).toBeUndefined()
     expect(withoutWorktree.facts.projectReady).toBe(false)
+    // A project with a repository but no session yet asks for a session, not a repository.
+    expect(withoutWorktree.facts.repositoryReady).toBe(true)
+    expect(withoutWorktree.sessionProjectId).toBe('project-1')
+    expect(withoutProfile.facts.repositoryReady).toBeUndefined()
     expect(withoutProfile.context).toBeUndefined()
     expect(withoutProfile.facts.agentProfileReady).toBe(false)
   })

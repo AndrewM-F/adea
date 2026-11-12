@@ -585,6 +585,7 @@ type DevSessionChatSlots = Readonly<{
   renderFirstRun: (context: {
     fallback: JSX.Element
     onAddProject: () => void
+    onNewSession: (projectId: string) => void
     projectCount: number
     refresh: () => Promise<unknown>
   }) => JSX.Element

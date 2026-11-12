@@ -892,6 +892,7 @@ function DesktopWorkspace(props: {
               {...chatHost()}
               fallback={context.fallback}
               onAddProject={context.onAddProject}
+              onNewSession={context.onNewSession}
               projectCount={context.projectCount}
               onAttached={(conversation) => {
                 if (!isCurrentSelectionAuthority(mountedAuthority)) return

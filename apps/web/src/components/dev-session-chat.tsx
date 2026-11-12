@@ -725,6 +725,7 @@ type FirstRunState = Readonly<{
   model: ChatConversationModel
   port: ReturnType<typeof createFirstRunRuntimePort>
   scope: Scope
+  sessionProjectId?: string
 }>
 
 /**
@@ -737,6 +738,8 @@ export function DevFirstRun(
     Readonly<{
       fallback: JSX.Element
       onAddProject(): void
+      /** Opens New session for a project that has a repository but no session yet. */
+      onNewSession?(projectId: string): void
       /** A project added or removed changes what first run can offer, so it reloads the facts. */
       projectCount?: number
       onAttached(conversation: ChatConversation): void
@@ -822,6 +825,7 @@ export function DevFirstRun(
         model,
         port: createFirstRunRuntimePort(runtime, scope, model, context),
         scope,
+        ...(resolution.sessionProjectId ? { sessionProjectId: resolution.sessionProjectId } : {}),
       }
     } catch {
       // A missing or refused authority must not become a synthetic onboarding
@@ -842,6 +846,10 @@ export function DevFirstRun(
               onAction={async (kind) => {
                 if (kind === 'sign_in') return props.onSignIn()
                 if (kind === 'add_project' || kind === 'set_up_agent') props.onAddProject()
+                if (kind === 'new_session') {
+                  const projectId = onboarding().sessionProjectId
+                  if (projectId) props.onNewSession?.(projectId)
+                }
                 if (kind === 'retry_access' || kind === 'update_app') {
                   const nextRequest = lifecycle.begin()
                   setState(undefined)

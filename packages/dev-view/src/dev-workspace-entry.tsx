@@ -211,6 +211,8 @@ export type DevWorkspaceEntryProps = Readonly<{
     context: Readonly<{
       fallback: JSX.Element
       onAddProject: () => void
+      /** Opens New session for a project. */
+      onNewSession: (projectId: string) => void
       projectCount: number
       /** Re-reads the projects and sessions, so a session the host just created is listed. */
       refresh: () => Promise<unknown>
@@ -1126,6 +1128,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       ? props.renderFirstRun({
           fallback: empty,
           onAddProject: addProjectFromEmptyState,
+          onNewSession: (projectId) => openNewSessionPanel?.(projectId),
           projectCount: projects().length,
           refresh: loadProjection,
         })
