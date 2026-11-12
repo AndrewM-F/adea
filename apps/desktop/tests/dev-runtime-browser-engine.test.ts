@@ -126,6 +126,17 @@ class FakeWebView implements BrowserWebView {
   async scroll(_dx: number, _dy: number): Promise<void> {}
   close(): void {}
 
+  /** A document request the page starts itself, as a link click or form submit does. */
+  async pageRequest(url: string, requestId: string, redirectedRequestId?: string): Promise<void> {
+    this.dispatch('Fetch.requestPaused', {
+      requestId,
+      resourceType: 'Document',
+      request: { url },
+      ...(redirectedRequestId ? { redirectedRequestId } : {}),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
   screencast(bytes = [1, 2, 3]): void {
     this.dispatch('Page.screencastFrame', {
       sessionId: 9,
@@ -539,5 +550,69 @@ describe('live Bun WebView/CDP browser engine', () => {
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(released).toEqual([browserLane.id])
+  })
+
+  test('admits a document the page starts after navigation through the page-navigation gate', async () => {
+    const views: FakeWebView[] = []
+    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const browserLane = lane()
+    const gates: string[][] = []
+    const pageNavigation = () => {
+      const seen: string[] = []
+      gates.push(seen)
+      return {
+        admitHop: (url: string) => {
+          seen.push(url)
+          return url.includes('blocked')
+            ? Promise.resolve({
+                allowed: false as const,
+                code: 'navigation_blocked' as const,
+                reason: 'blocked by policy',
+              })
+            : admission(url)
+        },
+      }
+    }
+    await engine.navigate(browserLane, 'https://example.test/', {
+      admitHop: admission,
+      pageNavigation,
+    })
+    const view = views[0]!
+    const calls = () =>
+      view.cdpCalls.filter((call) => call.method.startsWith('Fetch.') && call.params)
+
+    // A same-origin link click: the page's document request is admitted and followed.
+    await view.pageRequest('https://example.test/next', 'page-1')
+    expect(calls().at(-1)).toEqual({
+      method: 'Fetch.continueRequest',
+      params: { requestId: 'page-1', url: 'https://example.test/next' },
+    })
+    // Its redirect continues the same gate, hop by hop.
+    await view.pageRequest('https://example.test/landing', 'page-2', 'page-1')
+    expect(calls().at(-1)).toEqual({
+      method: 'Fetch.continueRequest',
+      params: { requestId: 'page-2', url: 'https://example.test/landing' },
+    })
+    expect(gates).toEqual([['https://example.test/next', 'https://example.test/landing']])
+
+    // A new page navigation gets a fresh gate, and a refused hop is never followed.
+    await view.pageRequest('https://blocked.test/', 'page-3')
+    expect(calls().at(-1)).toEqual({
+      method: 'Fetch.failRequest',
+      params: { requestId: 'page-3', errorReason: 'BlockedByClient' },
+    })
+    expect(gates).toHaveLength(2)
+  })
+
+  test('refuses a page-started document when the navigation offered no page gate', async () => {
+    const views: FakeWebView[] = []
+    const engine = createBunWebViewLaneEngine({ webViewFactory: fakeFactory(views) })
+    const browserLane = lane()
+    await engine.navigate(browserLane, 'https://example.test/', { admitHop: admission })
+    await views[0]!.pageRequest('https://example.test/next', 'page-1')
+    expect(views[0]!.cdpCalls.at(-1)).toEqual({
+      method: 'Fetch.failRequest',
+      params: { requestId: 'page-1', errorReason: 'Aborted' },
+    })
   })
 })

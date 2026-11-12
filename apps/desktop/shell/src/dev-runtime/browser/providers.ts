@@ -82,6 +82,14 @@ export type LaneNavigationHooks = Readonly<{
    * the navigation (it must never follow the refused hop).
    */
   admitHop(targetUrl: string): Promise<LaneHopAdmission>
+  /**
+   * Opens the gate for one navigation the page starts itself (a link click or a form submit in
+   * the live view), after the explicit navigation has finished. Each call returns hooks with
+   * their own hop ledger, so the page's document request and every redirect it follows pass the
+   * same per-hop policy as `admitHop`, and its loop and hop limits count that navigation alone.
+   * An engine without it refuses page-started document requests.
+   */
+  pageNavigation?(): Readonly<{ admitHop(targetUrl: string): Promise<LaneHopAdmission> }>
 }>
 
 export type LaneNavigationOutcome = Readonly<{
@@ -331,10 +339,11 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
   async function admitHopFor(
     laneId: string,
     targetUrl: string,
-    report: (id: string) => LaneDiagnostics
+    report: (id: string) => LaneDiagnostics,
+    pageLedger?: { urls: string[]; initialRegated: boolean }
   ): Promise<LaneHopAdmission> {
-    const ledger = navigationLedger.get(laneId) ?? { urls: [], initialRegated: false }
-    navigationLedger.set(laneId, ledger)
+    const ledger = pageLedger ?? navigationLedger.get(laneId) ?? { urls: [], initialRegated: false }
+    if (!pageLedger) navigationLedger.set(laneId, ledger)
     if (ledger.urls.length >= MAX_NAVIGATION_HOPS)
       return refused(
         laneId,
@@ -472,6 +481,14 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
         const result = engine
           ? await engine.navigate(lane, initial.normalizedUrl, {
               admitHop: (targetUrl) => admitHopFor(lane.id, targetUrl, diagnosticsFor),
+              // A page-started navigation was never admitted up front, so its first hop gets the
+              // full policy check rather than the initial-URL re-check.
+              pageNavigation: () => {
+                const ledger = { urls: [] as string[], initialRegated: true }
+                return {
+                  admitHop: (targetUrl) => admitHopFor(lane.id, targetUrl, diagnosticsFor, ledger),
+                }
+              },
             })
           : unavailableEngine()
         // The engine's reported final URL is untrusted: it must equal the

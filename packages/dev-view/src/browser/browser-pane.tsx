@@ -16,13 +16,24 @@ import type {
   BrowserLane,
   BrowserTarget,
   DevError,
+  DevStreamGrant,
   PortRecord,
   ProfilePolicy,
   Scope,
   ScreenshotRef,
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
-import { Camera, Cookie, PictureInPicture2, RotateCw, SquarePen, X } from 'lucide-solid'
+import {
+  Camera,
+  Cookie,
+  Crosshair,
+  Layers,
+  MonitorSmartphone,
+  PictureInPicture2,
+  RotateCw,
+  SquarePen,
+  SquareTerminal,
+} from 'lucide-solid'
 import {
   For,
   Show,
@@ -30,6 +41,7 @@ import {
   createResource,
   createSignal,
   onCleanup,
+  untrack,
   type ComponentProps,
 } from 'solid-js'
 
@@ -70,6 +82,7 @@ import {
 } from './navigation-model'
 import { isPreviewableRow, mergeServers, type PreviewableServer } from './ports-model'
 import { MiniPreview } from './mini-preview'
+import { BrowserViewport } from './browser-viewport'
 import { LANE_KIND_LABEL } from './lane-kind-label'
 import {
   presetById,
@@ -187,6 +200,8 @@ function BrowserSectionLabel(props: { children: string }) {
   )
 }
 
+type DevTool = 'console' | 'inspect' | 'viewport' | 'lanes'
+
 export function BrowserPane(props: BrowserPaneProps) {
   const utilityContext = () => props.context()
   const runtime = () => utilityContext().runtime
@@ -194,6 +209,10 @@ export function BrowserPane(props: BrowserPaneProps) {
   const fences = createDevUtilityFenceSource(utilityContext)
   onCleanup(() => fences.dispose())
   const [activeLaneId, setActiveLaneId] = createSignal<string | undefined>(undefined)
+  /** The developer tool open under the URL bar; none keeps the whole pane for the page. */
+  const [devTool, setDevTool] = createSignal<DevTool>()
+  const toggleDevTool = (tool: DevTool) =>
+    setDevTool((current) => (current === tool ? undefined : tool))
   const [paneError, writeError] = createSignal<DevError | undefined>(undefined)
   let errorRevision = 0
   function setError(value: DevError | undefined): void {
@@ -465,7 +484,13 @@ export function BrowserPane(props: BrowserPaneProps) {
         lane.runtimeSessionId === current.runtimeSessionId &&
         sameDevUtilityScope(lane.scope, current.scope)
     )
-    return scoped.find((lane) => lane.id === activeLaneId()) ?? scoped[0]
+    // The embedded lane cannot be driven yet (no CDP handle in the packaged shell), so the pane
+    // shows a session-owned lane by default.
+    return (
+      scoped.find((lane) => lane.id === activeLaneId()) ??
+      scoped.find((lane) => lane.kind !== 'human_embedded') ??
+      scoped[0]
+    )
   }
 
   const laneItems = () =>
@@ -864,6 +889,43 @@ export function BrowserPane(props: BrowserPaneProps) {
   }
 
   /**
+   * Lays the page out for the pane: the lane's viewport follows the pane's size while no
+   * responsive preset owns it. Failures stay quiet; the page keeps its last size.
+   */
+  function fitLaneViewport(lane: BrowserLane, size: Readonly<{ width: number; height: number }>) {
+    if (viewportForActiveLane()) return
+    const fence = captureSessionFence()
+    if (!fence) return
+    void executeDevUtilityCommand<BrowserLane>(
+      fence,
+      'dev.browser.viewport',
+      {
+        browserLaneId: lane.id,
+        expectedGeneration: lane.generation,
+        width: size.width,
+        height: size.height,
+        deviceScaleFactor: 1,
+        mobile: false,
+      },
+      { kind: 'browser_lane', id: lane.id, generation: lane.generation }
+    ).catch(() => {})
+  }
+
+  // The pane is a browser: a session with no lane gets one, once, instead of a "create a lane"
+  // menu. A session-owned lane, since the embedded one cannot be driven yet.
+  const autoLaneSessions = new Set<string>()
+  createEffect(() => {
+    const current = utilityContext()
+    const page = lanes()
+    if (!hasDevUtilitySession(current) || !page || page.contextKey !== utilityContextKey()) return
+    if (runtime().state().status !== 'ready' || activeLane()) return
+    const sessionId = current.runtimeSessionId!
+    if (autoLaneSessions.has(sessionId)) return
+    autoLaneSessions.add(sessionId)
+    void untrack(() => createLane('task_owned'))
+  })
+
+  /**
    * Applies the selected responsive preset to the active lane through
    * `dev.browser.viewport`; the runtime state is authoritative, so the pane
    * only reflects failures as typed errors.
@@ -1057,6 +1119,43 @@ export function BrowserPane(props: BrowserPaneProps) {
             onKeyDown={handleUrlKeyDown}
           />
         </form>
+      </div>
+
+      <div class="dev-browser__tools" role="toolbar" aria-label="Developer tools">
+        <div class="dev-browser__tool-tabs" role="group" aria-label="Tools">
+          <BrowserAction
+            aria-label="Console"
+            tooltip="Console and network events from the page."
+            aria-pressed={devTool() === 'console'}
+            onClick={() => toggleDevTool('console')}
+          >
+            <SquareTerminal aria-hidden="true" />
+          </BrowserAction>
+          <BrowserAction
+            aria-label="Inspect"
+            tooltip="Find an element on the page by CSS selector."
+            aria-pressed={devTool() === 'inspect'}
+            onClick={() => toggleDevTool('inspect')}
+          >
+            <Crosshair aria-hidden="true" />
+          </BrowserAction>
+          <BrowserAction
+            aria-label="Responsive"
+            tooltip="Device sizes, rotation and zoom."
+            aria-pressed={devTool() === 'viewport'}
+            onClick={() => toggleDevTool('viewport')}
+          >
+            <MonitorSmartphone aria-hidden="true" />
+          </BrowserAction>
+          <BrowserAction
+            aria-label="Lanes and ports"
+            tooltip="Browser lanes, running dev servers and page targets."
+            aria-pressed={devTool() === 'lanes'}
+            onClick={() => toggleDevTool('lanes')}
+          >
+            <Layers aria-hidden="true" />
+          </BrowserAction>
+        </div>
         <BrowserAction
           aria-label="Screenshot"
           tooltip="Capture screenshot metadata for the selected browser page."
@@ -1095,36 +1194,6 @@ export function BrowserPane(props: BrowserPaneProps) {
         >
           <Cookie aria-hidden="true" />
         </BrowserAction>
-        <BrowserAction
-          aria-label="Close browser pane"
-          tooltip="Close the browser pane."
-          onClick={() => {
-            setCookiesOpen(false)
-            setMiniPreviewOpen(false)
-          }}
-        >
-          <X aria-hidden="true" />
-        </BrowserAction>
-      </div>
-
-      <div class="dev-browser__identity" role="status">
-        <Show when={activeLane()} fallback={<span class="dev-terminal-muted">No active lane</span>}>
-          {(lane) => (
-            <>
-              <strong>{LANE_KIND_LABEL[lane().kind]}</strong>
-              <span>profile {lane().profileId.slice(0, 18)}…</span>
-              <span>node {lane().scope.runtimeNodeId.slice(0, 8)}</span>
-              <span>owner {lane().automationOwner}</span>
-              <span>gen {lane().generation}</span>
-              <span
-                class={statusDotVariants({
-                  tone: lane().automationOwner !== 'none' ? 'success' : 'neutral',
-                })}
-                aria-hidden="true"
-              />
-            </>
-          )}
-        </Show>
       </div>
 
       <Show when={annotateMode() && activeLane() && activePageTarget()}>
@@ -1332,267 +1401,350 @@ export function BrowserPane(props: BrowserPaneProps) {
               )}
             </Show>
 
-            <BrowserSectionLabel>Lanes</BrowserSectionLabel>
-            <div role="group" aria-label="Browser lanes">
-              <For each={laneItems()}>
-                {(lane) => (
-                  <ListRowControl
-                    as="button"
-                    selected={lane.id === activeLane()?.id}
-                    description={`${lane.state} · takeover ${lane.automationOwner}`}
-                    class="w-full"
-                    onClick={() => {
-                      invalidateInspection()
-                      clearScreenshotContext()
-                      setActiveLaneId(lane.id)
-                      void refetchTargets()
-                      void refetchDiagnostics()
-                    }}
-                  >
-                    {LANE_KIND_LABEL[lane.kind]}
-                  </ListRowControl>
-                )}
-              </For>
-              <Show when={laneItems().length === 0}>
-                <div class="dev-browser__row">
-                  <span class="dev-terminal-muted">No lanes yet — create one to start.</span>
-                </div>
-              </Show>
-            </div>
-            <div class="dev-browser__actions">
-              <For each={['human_embedded', 'task_owned', 'user_context'] as const}>
-                {(kind) => (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => createLane(kind)}
-                  >
-                    New {LANE_KIND_LABEL[kind]}
-                  </Button>
-                )}
-              </For>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!activeLane() || activeLane()?.kind === 'human_embedded'}
-                onClick={takeoverOrRelease}
-              >
-                {activeLane()?.automationOwner === 'human_takeover'
-                  ? 'Release capture (Esc)'
-                  : 'Take over'}
-              </Button>
-            </div>
-
-            <BrowserSectionLabel>Ports</BrowserSectionLabel>
-            <For each={portRows()}>
-              {(row) => (
+            <Show when={devTool() === 'lanes'}>
+              <div class="dev-browser__identity" role="status">
+                <Show
+                  when={activeLane()}
+                  fallback={<span class="dev-terminal-muted">No active lane</span>}
+                >
+                  {(lane) => (
+                    <>
+                      <strong>{LANE_KIND_LABEL[lane().kind]}</strong>
+                      <span>profile {lane().profileId.slice(0, 18)}…</span>
+                      <span>node {lane().scope.runtimeNodeId.slice(0, 8)}</span>
+                      <span>owner {lane().automationOwner}</span>
+                      <span>gen {lane().generation}</span>
+                      <span
+                        class={statusDotVariants({
+                          tone: lane().automationOwner !== 'none' ? 'success' : 'neutral',
+                        })}
+                        aria-hidden="true"
+                      />
+                    </>
+                  )}
+                </Show>
+              </div>
+              <BrowserSectionLabel>Lanes</BrowserSectionLabel>
+              <div role="group" aria-label="Browser lanes">
+                <For each={laneItems()}>
+                  {(lane) => (
+                    <ListRowControl
+                      as="button"
+                      selected={lane.id === activeLane()?.id}
+                      description={`${lane.state} · takeover ${lane.automationOwner}`}
+                      class="w-full"
+                      onClick={() => {
+                        invalidateInspection()
+                        clearScreenshotContext()
+                        setActiveLaneId(lane.id)
+                        void refetchTargets()
+                        void refetchDiagnostics()
+                      }}
+                    >
+                      {LANE_KIND_LABEL[lane.kind]}
+                    </ListRowControl>
+                  )}
+                </For>
+                <Show when={laneItems().length === 0}>
+                  <div class="dev-browser__row">
+                    <span class="dev-terminal-muted">No lanes yet — create one to start.</span>
+                  </div>
+                </Show>
+              </div>
+              <div class="dev-browser__actions">
+                <For each={['human_embedded', 'task_owned', 'user_context'] as const}>
+                  {(kind) => (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => createLane(kind)}
+                    >
+                      New {LANE_KIND_LABEL[kind]}
+                    </Button>
+                  )}
+                </For>
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                   size="sm"
-                  class="w-full justify-start"
-                  disabled={!portNavigationRequest(row)}
-                  onClick={() => {
-                    const request = portNavigationRequest(row)
-                    if (!request) return
-                    setActiveLaneId(request.lane.id)
-                    setUrlFocused(false)
-                    dispatchNavigation(request)
-                  }}
+                  disabled={!activeLane() || activeLane()?.kind === 'human_embedded'}
+                  onClick={takeoverOrRelease}
                 >
-                  <span class="dev-browser__row-main">
-                    <span>{row.processName ?? 'Listening'}</span>
-                    <span class="dev-browser__row-meta">
-                      {row.host}:{row.port} · {row.owner}
-                      {row.health === 'stale' ? ' · stale' : ''}
-                    </span>
-                  </span>
-                  <Badge
-                    size="sm"
-                    variant={
-                      isPreviewableRow(row)
-                        ? 'success'
-                        : row.health === 'stale'
-                          ? 'destructive'
-                          : 'outline'
-                    }
-                  >
-                    {row.owner === 'adea' ? 'preview' : 'external'}
-                  </Badge>
+                  {activeLane()?.automationOwner === 'human_takeover'
+                    ? 'Release capture (Esc)'
+                    : 'Take over'}
                 </Button>
-              )}
-            </For>
+              </div>
 
-            <BrowserSectionLabel>Targets</BrowserSectionLabel>
-            <For each={targetItems()}>
-              {(target) => (
-                <div class="dev-browser__row">
-                  <span class="dev-browser__row-main">
-                    <span class={target.title ? undefined : 'dev-browser__target-url'}>
-                      {target.title || target.url}
-                    </span>
-                    <span class="dev-browser__row-meta">{target.type}</span>
-                  </span>
-                </div>
-              )}
-            </For>
-
-            <BrowserSectionLabel>Inspect</BrowserSectionLabel>
-            <form class="dev-browser__inspect" onSubmit={inspectSelector}>
-              <Label for="dev-browser-inspection-selector">CSS selector</Label>
-              <Input
-                id="dev-browser-inspection-selector"
-                type="text"
-                size="sm"
-                aria-label="CSS selector"
-                maxLength={512}
-                autocomplete="off"
-                spellcheck={false}
-                value={inspectionSelector()}
-                onInput={(event) => {
-                  setInspectionSelector(event.currentTarget.value)
-                  invalidateInspection()
-                }}
-              />
-              <p class="dev-browser__row-meta">
-                Queries the active page by selector; this does not pick from the preview.
-              </p>
-              <Button
-                type="submit"
-                variant="outline"
-                size="sm"
-                disabled={
-                  !activeLane() ||
-                  !activePageTarget() ||
-                  targets.loading ||
-                  inspectionSelector().trim().length === 0 ||
-                  inspectionSelector().trim().length > 512 ||
-                  inspectionBusy()
-                }
-              >
-                {inspectionBusy() ? 'Inspecting…' : 'Inspect selector'}
-              </Button>
-            </form>
-            <Show
-              when={(() => {
-                const result = inspectionResult()
-                const lane = activeLane()
-                const target = activePageTarget()
-                return result &&
-                  lane?.id === result.laneId &&
-                  lane.generation === result.generation &&
-                  target?.id === result.targetId
-                  ? result
-                  : undefined
-              })()}
-            >
-              {(state) => (
-                <div
-                  class="dev-browser__inspection-result"
-                  role="status"
-                  aria-label="Inspection result"
-                >
-                  <Show when={state().value.nodeId} fallback={<span>No matching element.</span>}>
-                    <span>
-                      {state().value.role ?? 'Element'}
-                      {state().value.name ? ` · ${state().value.name}` : ''}
-                    </span>
-                    <Show when={state().value.bounds}>
-                      {(bounds) => (
-                        <span>
-                          x {bounds().x} · y {bounds().y} · width {bounds().width} · height{' '}
-                          {bounds().height}
-                        </span>
-                      )}
-                    </Show>
-                  </Show>
-                </div>
-              )}
-            </Show>
-
-            <BrowserSectionLabel>Responsive</BrowserSectionLabel>
-            <div class="dev-browser__actions">
-              <For each={RESPONSIVE_PRESETS}>
-                {(preset) => (
+              <BrowserSectionLabel>Ports</BrowserSectionLabel>
+              <For each={portRows()}>
+                {(row) => (
                   <Button
                     type="button"
-                    variant={
-                      preset.id === viewportForActiveLane()?.presetId ? 'secondary' : 'outline'
-                    }
+                    variant="ghost"
                     size="sm"
-                    aria-pressed={preset.id === viewportForActiveLane()?.presetId}
-                    disabled={!activeLane()}
-                    onClick={() => applyResponsivePreset(preset.id, preset.defaultOrientation)}
+                    class="w-full justify-start"
+                    disabled={!portNavigationRequest(row)}
+                    onClick={() => {
+                      const request = portNavigationRequest(row)
+                      if (!request) return
+                      setActiveLaneId(request.lane.id)
+                      setUrlFocused(false)
+                      dispatchNavigation(request)
+                    }}
                   >
-                    {preset.label}
+                    <span class="dev-browser__row-main">
+                      <span>{row.processName ?? 'Listening'}</span>
+                      <span class="dev-browser__row-meta">
+                        {row.host}:{row.port} · {row.owner}
+                        {row.health === 'stale' ? ' · stale' : ''}
+                      </span>
+                    </span>
+                    <Badge
+                      size="sm"
+                      variant={
+                        isPreviewableRow(row)
+                          ? 'success'
+                          : row.health === 'stale'
+                            ? 'destructive'
+                            : 'outline'
+                      }
+                    >
+                      {row.owner === 'adea' ? 'preview' : 'external'}
+                    </Badge>
                   </Button>
                 )}
               </For>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!activeLane()}
-                onClick={() => {
-                  const current = viewportForActiveLane()
-                  const next: ResponsiveOrientation =
-                    current?.orientation === 'portrait' || !current ? 'landscape' : 'portrait'
-                  applyResponsivePreset(current?.presetId ?? 'responsive', next, current?.zoomScale)
-                }}
-              >
-                Rotate
-              </Button>
-              <BrowserAction
-                aria-label="Zoom out"
-                tooltip="Zoom out the responsive preview."
-                disabled={!activeLane()}
-                onClick={() => adjustResponsiveZoom(-1)}
-              >
-                −
-              </BrowserAction>
-              <span class="dev-browser__row-meta">
-                {Math.round((viewportForActiveLane()?.zoomScale ?? 1) * 100)}%
-              </span>
-              <BrowserAction
-                aria-label="Zoom in"
-                tooltip="Zoom in the responsive preview."
-                disabled={!activeLane()}
-                onClick={() => adjustResponsiveZoom(1)}
-              >
-                +
-              </BrowserAction>
-              <Show
-                when={viewportForActiveLane()}
-                fallback={
-                  <span class="dev-browser__row-meta">Select a preset to set the viewport.</span>
-                }
-              >
-                {(viewport) => (
-                  <span class="dev-browser__row-meta">
-                    CSS viewport {viewport().width} × {viewport().height} · DPR{' '}
-                    {viewport().deviceScaleFactor} · UA {viewport().mobile ? 'mobile' : 'desktop'}
-                  </span>
-                )}
-              </Show>
-            </div>
 
-            <BrowserSectionLabel>Diagnostics</BrowserSectionLabel>
-            <div class="dev-browser__diagnostics" aria-label="Console and network diagnostics">
-              <For each={diagnosticItems()}>
-                {(entry) => (
-                  <div class="dev-browser__diagnostic" data-level={entry.level}>
-                    <span class="dev-browser__row-meta">{entry.category}</span>
-                    <span>{entry.message}</span>
+              <BrowserSectionLabel>Targets</BrowserSectionLabel>
+              <For each={targetItems()}>
+                {(target) => (
+                  <div class="dev-browser__row">
+                    <span class="dev-browser__row-main">
+                      <span class={target.title ? undefined : 'dev-browser__target-url'}>
+                        {target.title || target.url}
+                      </span>
+                      <span class="dev-browser__row-meta">{target.type}</span>
+                    </span>
                   </div>
                 )}
               </For>
-              <Show when={diagnosticItems().length === 0}>
-                <span class="dev-terminal-muted">No console or network events.</span>
+            </Show>
+
+            <Show when={devTool() === 'inspect'}>
+              <BrowserSectionLabel>Inspect</BrowserSectionLabel>
+              <form class="dev-browser__inspect" onSubmit={inspectSelector}>
+                <Label for="dev-browser-inspection-selector">CSS selector</Label>
+                <Input
+                  id="dev-browser-inspection-selector"
+                  type="text"
+                  size="sm"
+                  aria-label="CSS selector"
+                  maxLength={512}
+                  autocomplete="off"
+                  spellcheck={false}
+                  value={inspectionSelector()}
+                  onInput={(event) => {
+                    setInspectionSelector(event.currentTarget.value)
+                    invalidateInspection()
+                  }}
+                />
+                <p class="dev-browser__row-meta">
+                  Queries the active page by selector; this does not pick from the preview.
+                </p>
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="sm"
+                  disabled={
+                    !activeLane() ||
+                    !activePageTarget() ||
+                    targets.loading ||
+                    inspectionSelector().trim().length === 0 ||
+                    inspectionSelector().trim().length > 512 ||
+                    inspectionBusy()
+                  }
+                >
+                  {inspectionBusy() ? 'Inspecting…' : 'Inspect selector'}
+                </Button>
+              </form>
+              <Show
+                when={(() => {
+                  const result = inspectionResult()
+                  const lane = activeLane()
+                  const target = activePageTarget()
+                  return result &&
+                    lane?.id === result.laneId &&
+                    lane.generation === result.generation &&
+                    target?.id === result.targetId
+                    ? result
+                    : undefined
+                })()}
+              >
+                {(state) => (
+                  <div
+                    class="dev-browser__inspection-result"
+                    role="status"
+                    aria-label="Inspection result"
+                  >
+                    <Show when={state().value.nodeId} fallback={<span>No matching element.</span>}>
+                      <span>
+                        {state().value.role ?? 'Element'}
+                        {state().value.name ? ` · ${state().value.name}` : ''}
+                      </span>
+                      <Show when={state().value.bounds}>
+                        {(bounds) => (
+                          <span>
+                            x {bounds().x} · y {bounds().y} · width {bounds().width} · height{' '}
+                            {bounds().height}
+                          </span>
+                        )}
+                      </Show>
+                    </Show>
+                  </div>
+                )}
               </Show>
-            </div>
+            </Show>
+
+            <Show when={devTool() === 'viewport'}>
+              <BrowserSectionLabel>Responsive</BrowserSectionLabel>
+              <div class="dev-browser__actions">
+                <For each={RESPONSIVE_PRESETS}>
+                  {(preset) => (
+                    <Button
+                      type="button"
+                      variant={
+                        preset.id === viewportForActiveLane()?.presetId ? 'secondary' : 'outline'
+                      }
+                      size="sm"
+                      aria-pressed={preset.id === viewportForActiveLane()?.presetId}
+                      disabled={!activeLane()}
+                      onClick={() => applyResponsivePreset(preset.id, preset.defaultOrientation)}
+                    >
+                      {preset.label}
+                    </Button>
+                  )}
+                </For>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!activeLane()}
+                  onClick={() => {
+                    const current = viewportForActiveLane()
+                    const next: ResponsiveOrientation =
+                      current?.orientation === 'portrait' || !current ? 'landscape' : 'portrait'
+                    applyResponsivePreset(
+                      current?.presetId ?? 'responsive',
+                      next,
+                      current?.zoomScale
+                    )
+                  }}
+                >
+                  Rotate
+                </Button>
+                <BrowserAction
+                  aria-label="Zoom out"
+                  tooltip="Zoom out the responsive preview."
+                  disabled={!activeLane()}
+                  onClick={() => adjustResponsiveZoom(-1)}
+                >
+                  −
+                </BrowserAction>
+                <span class="dev-browser__row-meta">
+                  {Math.round((viewportForActiveLane()?.zoomScale ?? 1) * 100)}%
+                </span>
+                <BrowserAction
+                  aria-label="Zoom in"
+                  tooltip="Zoom in the responsive preview."
+                  disabled={!activeLane()}
+                  onClick={() => adjustResponsiveZoom(1)}
+                >
+                  +
+                </BrowserAction>
+                <Show
+                  when={viewportForActiveLane()}
+                  fallback={
+                    <span class="dev-browser__row-meta">Select a preset to set the viewport.</span>
+                  }
+                >
+                  {(viewport) => (
+                    <span class="dev-browser__row-meta">
+                      CSS viewport {viewport().width} × {viewport().height} · DPR{' '}
+                      {viewport().deviceScaleFactor} · UA {viewport().mobile ? 'mobile' : 'desktop'}
+                    </span>
+                  )}
+                </Show>
+              </div>
+            </Show>
+
+            <Show when={devTool() === 'console'}>
+              <BrowserSectionLabel>Diagnostics</BrowserSectionLabel>
+              <div class="dev-browser__diagnostics" aria-label="Console and network diagnostics">
+                <For each={diagnosticItems()}>
+                  {(entry) => (
+                    <div class="dev-browser__diagnostic" data-level={entry.level}>
+                      <span class="dev-browser__row-meta">{entry.category}</span>
+                      <span>{entry.message}</span>
+                    </div>
+                  )}
+                </For>
+                <Show when={diagnosticItems().length === 0}>
+                  <span class="dev-terminal-muted">No console or network events.</span>
+                </Show>
+              </div>
+            </Show>
           </div>
+          <Show
+            when={activeLane()}
+            keyed
+            fallback={
+              <div class="dev-browser__viewport" data-state="no-lane">
+                <div class="dev-browser__viewport-state" role="status">
+                  <span class="dev-terminal-muted">Opening a browser for this session…</span>
+                </div>
+              </div>
+            }
+          >
+            {(lane) => (
+              <BrowserViewport
+                lane={lane}
+                streams={runtime().streams?.()}
+                attach={(operation, body) => {
+                  const fence = captureSessionFence()
+                  return executeDevUtilityCommand<DevStreamGrant>(fence, operation, body, {
+                    kind: 'browser_lane',
+                    id: lane.id,
+                    generation: lane.generation,
+                  })
+                }}
+                fitViewport={(size) => fitLaneViewport(lane, size)}
+                blank={() => (
+                  <div class="dev-browser__blank">
+                    <span>Enter a URL above to open a page.</span>
+                    <For each={portRows().filter((row) => portNavigationRequest(row))}>
+                      {(row) => (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            const request = portNavigationRequest(row)
+                            if (!request) return
+                            setUrlFocused(false)
+                            dispatchNavigation(request)
+                          }}
+                        >
+                          {row.processName ?? 'Dev server'} · {row.host}:{row.port}
+                        </Button>
+                      )}
+                    </For>
+                  </div>
+                )}
+              />
+            )}
+          </Show>
         </Show>
       </Show>
 

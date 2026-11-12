@@ -14,6 +14,23 @@ import type { ScreenshotRef } from '@adea-ai/types/dev-runtime'
 
 test.use({ headless: true })
 
+async function devTool(
+  pane: import('@playwright/test').Locator,
+  name: 'Console' | 'Inspect' | 'Responsive' | 'Lanes and ports'
+) {
+  const toggle = pane
+    .getByRole('toolbar', { name: 'Developer tools' })
+    .getByRole('button', { name, exact: true })
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+}
+
+// The harness module imports the Dev View source through the dev server, which transforms that
+// graph on first request. On a loaded CI runner the first mount in a fresh worker can take longer
+// than the default 15s, and every worker restarted after a failure is fresh again, so one slow mount
+// used to fail the tests after it as well. Mounting may take this long; the assertions after it keep
+// the default timeout.
+const HARNESS_MOUNT_TIMEOUT_MS = 60_000
+
 async function mountBrowserPane(page: import('@playwright/test').Page, query = '') {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.route('**' + BROWSER_PANE_HARNESS_PATH + '**', (route) =>
@@ -22,7 +39,7 @@ async function mountBrowserPane(page: import('@playwright/test').Page, query = '
   await page.goto(`${BROWSER_PANE_HARNESS_PATH}${query}`)
   await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
   const pane = page.getByRole('region', { name: 'Browser' })
-  await expect(pane).toBeVisible()
+  await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
   await expect(pane.getByRole('button', { name: 'Screenshot' })).toBeEnabled()
   return pane
 }
@@ -35,7 +52,7 @@ async function mountDevicesPane(page: import('@playwright/test').Page, query = '
   await page.goto(`${BROWSER_PANE_HARNESS_PATH}?pane=devices${query}`)
   await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
   const pane = page.getByRole('region', { name: 'Devices' })
-  await expect(pane).toBeVisible()
+  await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
   return pane
 }
 
@@ -97,6 +114,7 @@ test('BrowserPane port click navigates directly and binds the lane; history stay
   await expect(pane.getByRole('button', { name: 'Open in system browser' })).toHaveCount(0)
   await expect(pane.getByRole('button', { name: /Annotate preview/ })).toHaveCount(0)
 
+  await devTool(pane, 'Lanes and ports')
   const portRow = pane.getByRole('button', { name: /localhost:5173/ })
   await expect(portRow).toBeEnabled()
   await portRow.click()
@@ -269,6 +287,7 @@ test('BrowserPane applies the viewport size it reports when zoom changes', async
         .commands.filter((command) => command.operation === 'dev.browser.viewport')
     )
 
+  await devTool(pane, 'Responsive')
   await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
   await expect.poll(async () => (await viewportCommands()).length).toBe(1)
   expect((await viewportCommands())[0].body).toMatchObject({ width: 393, height: 852 })
@@ -300,6 +319,7 @@ test('BrowserPane preserves independent viewport results when switching lanes', 
   page,
 }) => {
   const pane = await mountBrowserPane(page, '?lanes=multiple')
+  await devTool(pane, 'Lanes and ports')
   const laneButtons = pane.getByRole('group', { name: 'Browser lanes' }).getByRole('button')
   await expect(laneButtons.nth(0)).toHaveAttribute('aria-current', 'true')
   await expect(laneButtons.nth(1)).not.toHaveAttribute('aria-current')
@@ -311,16 +331,19 @@ test('BrowserPane preserves independent viewport results when switching lanes', 
     )
 
   const firstRequest = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
+  await devTool(pane, 'Responsive')
   await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
   await expect.poll(async () => (await viewportCommands()).length).toBe(1)
   expect((await viewportCommands())[0].body).toMatchObject({
     browserLaneId: 'browser-pane-fixture-lane',
   })
 
+  await devTool(pane, 'Lanes and ports')
   await laneButtons.nth(1).click()
   await expect(laneButtons.nth(1)).toHaveAttribute('aria-current', 'true')
   await expect(laneButtons.nth(0)).not.toHaveAttribute('aria-current')
   const secondRequest = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
+  await devTool(pane, 'Responsive')
   await pane.getByRole('button', { name: 'Pixel 8' }).click()
   await expect.poll(async () => (await viewportCommands()).length).toBe(2)
   expect((await viewportCommands())[1].body).toMatchObject({
@@ -338,7 +361,10 @@ test('BrowserPane preserves independent viewport results when switching lanes', 
   )
   await expect(pane).toContainText('CSS viewport 412 × 915')
 
+  // The lane list lives in its own developer tool, so open it again to switch back.
+  await devTool(pane, 'Lanes and ports')
   await laneButtons.nth(0).click()
+  await devTool(pane, 'Responsive')
   await expect(pane).toContainText('CSS viewport 393 × 852')
 })
 
@@ -347,6 +373,7 @@ test('BrowserPane refreshes before surfacing a stale viewport generation error',
 }) => {
   const pane = await mountBrowserPane(page)
   const requestId = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
+  await devTool(pane, 'Responsive')
   await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
   await expect
     .poll(async () =>
@@ -369,6 +396,7 @@ test('BrowserPane refreshes before surfacing a stale viewport generation error',
     },
   })
 
+  await devTool(pane, 'Lanes and ports')
   await expect(pane).toContainText('gen 8')
   await expect(pane.getByRole('alert')).toHaveCount(0)
 })
@@ -378,6 +406,7 @@ test('BrowserPane preserves a newer command error while refreshing a stale viewp
 }) => {
   const pane = await mountBrowserPane(page)
   const requestId = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
+  await devTool(pane, 'Responsive')
   await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
   await expect
     .poll(async () =>
@@ -418,6 +447,7 @@ test('BrowserPane preserves a newer command error while refreshing a stale viewp
       retryable: false,
     })
   )
+  await devTool(pane, 'Lanes and ports')
   await pane.getByRole('button', { name: 'Release capture (Esc)' }).click()
   await expect(pane.getByRole('alert')).toContainText('newer lane control failure')
 
@@ -598,6 +628,7 @@ test('BrowserPane inspects a CSS selector on the active page with a generation-b
   await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
 
   const pane = page.getByRole('region', { name: 'Browser' })
+  await devTool(pane, 'Inspect')
   const selector = pane.getByRole('textbox', { name: 'CSS selector' })
   const inspect = pane.getByRole('button', { name: 'Inspect selector' })
   await expect(pane).toBeVisible()
@@ -636,6 +667,7 @@ test('BrowserPane inspects a CSS selector on the active page with a generation-b
   await expect(result).toContainText('Submit request')
   await expect(result).toContainText('x 12 · y 24 · width 80 · height 32')
 
+  await devTool(pane, 'Responsive')
   await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
   await expect(result).toHaveCount(0)
 })
@@ -704,6 +736,7 @@ test('BrowserPane ignores a late screenshot success after lane generation change
     )
     .toBe(1)
 
+  await devTool(pane, 'Lanes and ports')
   await pane.getByRole('button', { name: 'Release capture (Esc)' }).click()
   await expect(pane).toContainText('gen 8')
   await page.evaluate(({ id, ref }) => window.browserPaneHarness.resolveScreenshot(id, ref), {
@@ -735,6 +768,7 @@ test('BrowserPane ignores a late screenshot error after lane generation changes'
     )
     .toBe(1)
 
+  await devTool(pane, 'Lanes and ports')
   await pane.getByRole('button', { name: 'Release capture (Esc)' }).click()
   await expect(pane).toContainText('gen 8')
   await page.evaluate(({ id, error }) => window.browserPaneHarness.rejectScreenshot(id, error), {
@@ -809,6 +843,7 @@ test('BrowserPane clears screenshot metadata when the emulated viewport changes'
   const result = pane.getByRole('status', { name: 'Screenshot result' })
   await expect(result).toBeVisible()
 
+  await devTool(pane, 'Responsive')
   await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
   await expect(result).toHaveCount(0)
 })
@@ -878,7 +913,7 @@ test('BrowserPane disables annotate with a reason while the lane is agent-owned'
   await page.goto(`${BROWSER_PANE_HARNESS_PATH}?owner=agent`)
   await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
   const pane = page.getByRole('region', { name: 'Browser' })
-  await expect(pane).toBeVisible()
+  await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
 
   const annotate = pane.getByRole('button', { name: 'Annotate frame' })
   await expect(annotate).toBeDisabled()
@@ -1179,6 +1214,7 @@ test('BrowserPane does not show a late cookie commit after the lane generation c
     )
     .toBe(1)
 
+  await devTool(pane, 'Lanes and ports')
   await pane.getByRole('button', { name: 'Release capture (Esc)' }).click()
   await expect(pane.getByText('gen 8', { exact: true })).toBeVisible()
   await expect(chromePreviewButton(pane)).toBeVisible()
@@ -1327,6 +1363,7 @@ test('BrowserPane and ResourcesPane project the shared UI, Content, and Code fon
   page,
 }) => {
   const { pane, annotate, surface } = await mountAnnotateSurface(page)
+  await devTool(pane, 'Lanes and ports')
   const uiRow = pane.locator('.dev-browser__row').first()
   await expect(uiRow).toHaveCSS('font-size', '12px')
 
@@ -1340,6 +1377,7 @@ test('BrowserPane and ResourcesPane project the shared UI, Content, and Code fon
   await expect(uiRow).toHaveCSS('font-size', '24px')
   await expect(uiRow).toHaveCSS('font-family', /Space Grotesk/)
 
+  await devTool(pane, 'Inspect')
   const selector = pane.getByRole('textbox', { name: 'CSS selector' })
   await selector.fill('button')
   await pane.getByRole('button', { name: 'Inspect selector' }).click()
@@ -1365,12 +1403,13 @@ test('BrowserPane and ResourcesPane project the shared UI, Content, and Code fon
   const smallerCodeSettings = { ...settings, code: { family: 'jetbrains-mono', size: 12 } } as const
   await page.evaluate((fonts) => window.browserPaneHarness.setFonts(fonts), smallerCodeSettings)
   await expect(inspection).toHaveCSS('font-size', '12px')
-  await expect(uiRow).toHaveCSS('font-size', '24px')
   await expect(annotation).toHaveCSS('font-size', '18px')
+  await devTool(pane, 'Lanes and ports')
+  await expect(uiRow).toHaveCSS('font-size', '24px')
 
   await page.evaluate(() => window.browserPaneHarness.resetFonts())
   await expect(annotation).toHaveCSS('font-size', '14px')
-  await expect(inspection).toHaveCSS('font-size', '12px')
+  await expect(uiRow).toHaveCSS('font-size', '12px')
 
   const resources = await mountResourcesPane(page)
   const resourceUi = resources.locator('.dev-resources__row-detail').first()

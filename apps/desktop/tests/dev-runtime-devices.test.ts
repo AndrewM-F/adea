@@ -17,6 +17,8 @@ import {
   parseAdbDevices,
   parseAvdList,
   parseSimctlDevicesJson,
+  simRuntimeLabel,
+  simulatorDisplayNames,
   SIMCTL_LIST_ARGV,
   simctlBootArgv,
   simctlScreenshotArgv,
@@ -142,6 +144,27 @@ describe('inventory parsing', () => {
     })
     expect(parseSimctlDevicesJson('')).toEqual([])
     expect(parseSimctlDevicesJson('not json')).toEqual([])
+  })
+
+  test('a simulator name shared across runtimes carries its runtime', () => {
+    expect(simRuntimeLabel('com.apple.CoreSimulator.SimRuntime.iOS-18-2')).toBe('iOS 18.2')
+    expect(simRuntimeLabel('com.apple.CoreSimulator.SimRuntime.watchOS-11-0')).toBe('watchOS 11.0')
+    expect(simRuntimeLabel('custom-runtime')).toBe('custom-runtime')
+    const device = (udid: string, name: string, runtime: string) => ({
+      udid,
+      name,
+      runtime: `com.apple.CoreSimulator.SimRuntime.${runtime}`,
+      state: 'Shutdown',
+      isAvailable: true,
+    })
+    const names = simulatorDisplayNames([
+      device('a', 'iPhone 15 Pro', 'iOS-17-5'),
+      device('b', 'iPhone 15 Pro', 'iOS-18-2'),
+      device('c', 'iPhone 16', 'iOS-18-2'),
+    ])
+    expect(names.get('a')).toBe('iPhone 15 Pro · iOS 17.5')
+    expect(names.get('b')).toBe('iPhone 15 Pro · iOS 18.2')
+    expect(names.get('c')).toBe('iPhone 16')
   })
 
   test('rejects malformed simulator rows as an unavailable iOS toolchain', () => {

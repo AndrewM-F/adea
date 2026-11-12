@@ -409,6 +409,59 @@ describe('per-hop SSRF enforcement (redirect remediation)', () => {
   })
 })
 
+describe('page-started navigation (links and forms in the live view)', () => {
+  test('each page navigation passes the full per-hop policy with its own ledger', async () => {
+    const dns: DnsAnswers = new Map([
+      ['public.test', PUBLIC],
+      ['127.0.0.1', [{ address: '127.0.0.1', family: 4 }]],
+    ])
+    let captured: LaneNavigationHooks | undefined
+    const fake = gateFollowingEngine({ redirects: {} })
+    const engine: LaneEngine = {
+      ...fake.engine,
+      navigate: (lane, url, hooks) => {
+        captured = hooks
+        return fake.engine.navigate(lane, url, hooks)
+      },
+    }
+    const h = harness(dns, engine)
+    const lane = await makeLane(h.providers)
+    await h.providers['dev.browser.navigate']!(
+      command('dev.browser.navigate', {
+        browserLaneId: lane.id,
+        expectedGeneration: lane.generation,
+        url: 'http://public.test/',
+      })
+    )
+    const gate = captured?.pageNavigation
+    expect(gate).toBeDefined()
+
+    // A link back to the page the explicit navigation landed on is a new navigation, not a loop.
+    const first = gate!()
+    expect(await first.admitHop('http://public.test/')).toMatchObject({ allowed: true })
+    expect(await first.admitHop('http://public.test/next')).toMatchObject({ allowed: true })
+    // Within one page navigation a revisit is still a redirect loop.
+    expect(await first.admitHop('http://public.test/')).toMatchObject({
+      allowed: false,
+      code: 'navigation_blocked',
+    })
+    // A page-started hop to loopback is refused like any redirect.
+    expect(await gate!().admitHop('http://127.0.0.1:9999/')).toMatchObject({
+      allowed: false,
+      code: 'ssrf_blocked',
+    })
+    // A later explicit navigation starts from a clean ledger of its own.
+    await h.providers['dev.browser.navigate']!(
+      command('dev.browser.navigate', {
+        browserLaneId: lane.id,
+        expectedGeneration: lane.generation,
+        url: 'http://public.test/next',
+      })
+    )
+    expect(h.lanes.get(lane.id).state).toBe('ready')
+  })
+})
+
 describe('lane lifecycle transitions', () => {
   test('first navigation completes provisioning; navigating returns to ready', async () => {
     const dns: DnsAnswers = new Map([['a.test', PUBLIC]])

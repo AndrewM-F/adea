@@ -38,8 +38,8 @@ export const defaultLeftUtilitySize = 336
 // The right host (Browser/Devices/Agents/History) opens at the same 336 as the
 // left anchor. A 600 default left the centre panes about 350px wide at a
 // 1280px window, so the pane now opens narrow and the person widens it; the
-// layout also clamps it (see `.dev-utility--right` in dev-view.css) so the
-// centre keeps 40rem whatever width is stored. Stored widths always win
+// layout also clamps it (see `.dev-utility--right` in dev-view.css) so a
+// sliver of the centre stays on screen. Stored widths always win
 // (decode keeps any stored size >= 0), so this moves only first-run and reset
 // layouts — except the one tolerant migration: the v0.83.0 build wrote its 512
 // default into stored documents on first run, so decode resolves a stored
@@ -61,10 +61,18 @@ export const defaultUtilityPreferences = (): DevUtilityPreference[] =>
     fullWidth: false,
   }))
 
+/**
+ * The right pane's narrowest width. It has no widest one: it resizes freely to any width, and the
+ * layout only keeps a sliver of the centre on screen (see `.dev-utility--right` in dev-view.css).
+ */
+export const rightUtilityMinimum = 240
+
+/** The left pane snaps to its steps; the right pane takes any whole width from its minimum up. */
 export function snapUtilitySize(size: number, side: 'left' | 'right'): number {
   const steps = utilitySizeSteps[side]
   const fallback = side === 'left' ? defaultLeftUtilitySize : defaultRightUtilitySize
   if (!Number.isFinite(size)) return fallback
+  if (side === 'right') return Math.max(rightUtilityMinimum, Math.round(size))
   return steps.reduce(
     (best, step) => (Math.abs(step - size) < Math.abs(best - size) ? step : best),
     steps[0]

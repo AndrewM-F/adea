@@ -137,27 +137,27 @@ test('stored explicit terminal leaves win; only the first unbound leaf uses the 
   ])
 })
 
-test('later unbound terminal splits do not duplicate the primary terminal', async ({ page }) => {
+test('split pane opens a new terminal beside the focused one, never an empty pane', async ({
+  page,
+}) => {
   await openHarness(page, 'primary')
   await expect(
     page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane-status')
   ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
   const splitButton = page.getByRole('button', { name: 'Split pane', exact: true })
   await splitButton.click()
+  await expect(page.locator('[data-pane-id]')).toHaveCount(2)
   await splitButton.click()
-
-  // Every unbound pane carries its own status copy (two splits, two panes);
-  // the duplication guard is the command assertions below, not the copy count.
+  await expect(page.locator('[data-pane-id]')).toHaveCount(3)
   await expect(
-    page.getByText('No terminal is selected for this pane.', { exact: true }).first()
-  ).toBeVisible()
+    page.getByText('No terminal is selected for this pane.', { exact: true })
+  ).toHaveCount(0)
   const state = await report(page)
-  expect(state.commands.filter((item) => item.operation === 'dev.terminal.list')).toHaveLength(1)
-  expect(state.commands.filter((item) => item.operation === 'dev.terminal.attach')).toHaveLength(1)
-  expect(state.attachments.map((item) => item.terminalId)).toEqual([
-    '33333333-3333-4333-8333-333333333333',
-    '33333333-3333-4333-8333-333333333333',
-  ])
+  expect(state.commands.filter((item) => item.operation === 'dev.terminal.create')).toHaveLength(2)
+  // The primary terminal is still attached once (a read and a write stream), never duplicated.
+  expect(
+    state.attachments.filter((item) => item.terminalId === '33333333-3333-4333-8333-333333333333')
+  ).toHaveLength(2)
 })
 
 test('restoring a split-node focus repairs it before the next user split', async ({ page }) => {
@@ -185,6 +185,7 @@ test('reopening a closed terminal pane reattaches the same live terminal in this
   await expect(originalTerminal.locator('.xterm-rows')).toContainText('selected terminal 33333333')
 
   await page.getByRole('button', { name: 'Split pane', exact: true }).click()
+  await expect(page.locator('[data-pane-id]')).toHaveCount(2)
   await originalPane.getByRole('button', { name: 'Close terminal pane' }).click()
   await expect(originalPane).toHaveCount(0)
   await page.getByRole('button', { name: 'Reopen closed pane', exact: true }).click()
@@ -200,16 +201,13 @@ test('reopening a closed terminal pane reattaches the same live terminal in this
   await expect(reopenedTerminal.locator('.xterm-rows')).toContainText('selected terminal 33333333')
 
   const state = await report(page)
-  // Closing the bound pane makes the remaining split the first unbound leaf,
-  // which picks up the session's primary terminal (dev-runtime spec: "only
-  // the first unbound terminal leaf may use the session's projected primary
-  // terminal"). Reopening restores the original leaf as the first unbound one
-  // and reattaches the same live terminal — so the attach log is: initial
-  // pane, split-pane promotion at close, reopened pane.
+  // The split opened its own terminal, so closing the original pane leaves that
+  // one bound; reopening reattaches the same live primary terminal. The attach
+  // log is: initial pane, the split's new terminal, the reopened pane.
   const attachCommands = state.commands.filter((item) => item.operation === 'dev.terminal.attach')
   expect(attachCommands.map(({ terminalId, fromSequence }) => [terminalId, fromSequence])).toEqual([
     ['33333333-3333-4333-8333-333333333333', '0'],
-    ['33333333-3333-4333-8333-333333333333', '0'],
+    ['99999999-9994-4999-8999-000000000001', '0'],
     ['33333333-3333-4333-8333-333333333333', '0'],
   ])
   expect(
@@ -219,14 +217,14 @@ test('reopening a closed terminal pane reattaches the same live terminal in this
           terminalId === '33333333-3333-4333-8333-333333333333' && direction === 'read'
       )
       .map(({ fromSequence }) => fromSequence)
-  ).toEqual(['0', '0', '0'])
+  ).toEqual(['0', '0'])
+  expect(state.commands.filter((item) => item.operation === 'dev.terminal.create')).toHaveLength(1)
   expect(
     state.commands.filter((item) =>
       [
         'dev.session.create',
         'dev.session.archive',
         'dev.session.cancelHarness',
-        'dev.terminal.create',
         'dev.terminal.stop',
       ].includes(item.operation)
     )

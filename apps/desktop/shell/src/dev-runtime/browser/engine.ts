@@ -85,8 +85,11 @@ export type BunWebViewLaneEngineOptions = Readonly<{
   now?: () => number
 }>
 
+/** Page-started navigations tracked at once per lane; older ones are forgotten. */
+const MAX_PAGE_NAVIGATIONS = 16
+
 type NavigationState = {
-  hooks: LaneNavigationHooks
+  hooks: Pick<LaneNavigationHooks, 'admitHop'>
   hops: { url: string; status: number }[]
   refused?: { code: 'ssrf_blocked' | 'navigation_blocked'; reason: string }
 }
@@ -104,6 +107,10 @@ type LaneState = {
   rootFrameId?: string
   frames: Map<string, FrameState>
   navigation?: NavigationState
+  /** Opens the provider's gate for a navigation the page starts itself; set by `navigate`. */
+  pageNavigationGate?: LaneNavigationHooks['pageNavigation']
+  /** Page-started navigations by the paused request id of their latest hop. */
+  pageNavigations: Map<string, NavigationState>
   viewportSequence: number
   frameSequence: bigint
   screencastStarted: boolean
@@ -578,7 +585,7 @@ export function createBunWebViewLaneEngine(
       }
       return
     }
-    const navigation = state.navigation
+    const navigation = state.navigation ?? pageNavigationFor(state, requestId, record)
     if (!navigation) {
       try {
         await state.view.cdp('Fetch.failRequest', { requestId, errorReason: 'Aborted' })
@@ -622,6 +629,34 @@ export function createBunWebViewLaneEngine(
     } catch (error) {
       navigation.refused = { code: 'navigation_blocked', reason: messageFrom(error) }
     }
+  }
+
+  /**
+   * A document request outside an explicit `navigate` comes from the page itself (a link click or
+   * a form submit in the live view). It goes through the provider's page-navigation gate: a new
+   * navigation opens a fresh gate, and a redirect continues the gate of the hop it came from, so
+   * every hop is admitted by the same per-hop policy. Without a gate the request stays refused.
+   */
+  function pageNavigationFor(
+    state: LaneState,
+    requestId: string,
+    record: Record<string, unknown>
+  ): NavigationState | undefined {
+    const redirectedFrom = record.redirectedRequestId
+    const previous =
+      typeof redirectedFrom === 'string' ? state.pageNavigations.get(redirectedFrom) : undefined
+    if (previous) state.pageNavigations.delete(redirectedFrom as string)
+    const gate = state.pageNavigationGate
+    const navigation = previous ?? (gate ? { hooks: gate(), hops: [] } : undefined)
+    if (!navigation) return undefined
+    state.pageNavigations.set(requestId, navigation)
+    // Only the latest hop of each live navigation is kept, and only a bounded number of them.
+    while (state.pageNavigations.size > MAX_PAGE_NAVIGATIONS) {
+      const oldest = state.pageNavigations.keys().next().value
+      if (oldest === undefined) break
+      state.pageNavigations.delete(oldest)
+    }
+    return navigation
   }
 
   async function refreshFrameTree(state: LaneState): Promise<void> {
@@ -709,6 +744,7 @@ export function createBunWebViewLaneEngine(
       screencastStarted: false,
       subscribers: new Set(),
       frames: new Map(),
+      pageNavigations: new Map(),
     }
     lanes.set(lane.id, created)
     wireEvents(created)
@@ -843,6 +879,10 @@ export function createBunWebViewLaneEngine(
       const state = await stateFor(lane)
       const navigation: NavigationState = { hooks, hops: [] }
       state.navigation = navigation
+      // Links and forms the page follows after this navigation are admitted through the same
+      // provider policy, one fresh gate per page-started navigation.
+      state.pageNavigationGate = hooks.pageNavigation
+      state.pageNavigations.clear()
       try {
         // The provider has already admitted the requested URL. Fetch.requestPaused
         // is the engine's second sight of that initial hop and the first point

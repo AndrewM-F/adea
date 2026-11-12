@@ -133,6 +133,11 @@
 }
 
 /* Domain icon/label composition inside the shared stable pane header. */
+/* No terminal open: the lone empty pane shows no "Terminal" header or close button. */
+.dev-center[data-center-empty] [data-slot='split-layout'] > section > header {
+  display: none;
+}
+
 .dev-center-pane-label {
   display: flex;
   align-items: center;
@@ -187,34 +192,22 @@
   --dev-utility-size: 24rem;
 }
 
-.dev-utility--size-448 {
-  --dev-utility-size: 28rem;
-}
-
-.dev-utility--size-512 {
-  --dev-utility-size: 32rem;
-}
-
-.dev-utility--size-600 {
-  --dev-utility-size: 37.5rem;
-}
-
 .dev-utility--right {
   grid-template-columns: var(--rail-width, 3.5rem) minmax(0, 1fr);
   border-inline-start: 1px solid var(--border);
 }
 
-/* The right pane never takes the centre below 40rem: whatever width is stored,
-   it gives way once the workspace body, less the sidebar and an open left pane,
-   leaves the centre panes only 40rem. It stops at 15rem (the rail and a narrow
-   body), so with both panes open on a small window the centre can be narrower.
-   Below 70rem the pane is an overlay with its own width. */
+/* The right pane resizes freely, with no widest width: it only gives way so the
+   centre keeps a 6rem sliver (and the pane stays reachable), once the workspace
+   body, less the sidebar and an open left pane, has no more room. It stops at
+   15rem (the rail and a narrow body). Below 70rem the pane is an overlay with its
+   own width. */
 @media (min-width: 70.0625rem) {
   .dev-utility--right {
     --dev-left-utility-taken: 0rem;
     max-width: max(
       15rem,
-      calc(100% - var(--dev-context-sidebar-width, 17rem) - var(--dev-left-utility-taken) - 40rem)
+      calc(100% - var(--dev-context-sidebar-width, 17rem) - var(--dev-left-utility-taken) - 6rem)
     );
   }
 

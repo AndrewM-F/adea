@@ -53,6 +53,13 @@
       "development": "./src/workspace-nav.tsx",
       "import": "./dist/workspace-nav.js",
       "default": "./dist/workspace-nav.js"
+    },
+    "./nav-row-menu": {
+      "types": "./dist/nav-row-menu.d.ts",
+      "solid": "./src/nav-row-menu.tsx",
+      "development": "./src/nav-row-menu.tsx",
+      "import": "./dist/nav-row-menu.js",
+      "default": "./dist/nav-row-menu.js"
     }
   },
   "scripts": {

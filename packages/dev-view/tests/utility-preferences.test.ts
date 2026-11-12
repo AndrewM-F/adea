@@ -4,6 +4,7 @@ import {
   defaultLeftUtilitySize,
   defaultRightUtilitySize,
   defaultUtilityPreferences,
+  rightUtilityMinimum,
   snapUtilitySize,
   utilitySizeSteps,
 } from '../src/utility-preferences'
@@ -45,13 +46,13 @@ describe('utility size steps and defaults', () => {
     }
   })
 
-  test('snap lands on the nearest step, keeps ties on the lower step, and falls back on garbage', () => {
-    expect(snapUtilitySize(600, 'right')).toBe(600)
-    expect(snapUtilitySize(557, 'right')).toBe(600)
-    // Exactly between 512 and 600 stays on the lower step.
-    expect(snapUtilitySize(556, 'right')).toBe(512)
-    expect(snapUtilitySize(536, 'right')).toBe(512)
-    expect(snapUtilitySize(100, 'right')).toBe(240)
+  test('the left pane snaps to its steps; the right pane resizes freely from its minimum', () => {
+    expect(snapUtilitySize(300, 'left')).toBe(288)
+    expect(snapUtilitySize(1000, 'left')).toBe(384)
+    // Right: any whole width, no widest one.
+    expect(snapUtilitySize(557.4, 'right')).toBe(557)
+    expect(snapUtilitySize(1400, 'right')).toBe(1400)
+    expect(snapUtilitySize(100, 'right')).toBe(rightUtilityMinimum)
     expect(snapUtilitySize(Number.NaN, 'right')).toBe(defaultRightUtilitySize)
     expect(snapUtilitySize(Number.NaN, 'left')).toBe(defaultLeftUtilitySize)
     expect(snapUtilitySize(Number.POSITIVE_INFINITY, 'left')).toBe(defaultLeftUtilitySize)
