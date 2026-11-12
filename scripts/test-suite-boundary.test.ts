@@ -705,14 +705,12 @@ describe('test suite boundaries', () => {
     expect(visualLane).toContain('RUN_CHAT: ${{ needs.changes.outputs.chat }}')
   })
 
-  test('releases the desktop app through the framework workflows pinned at one commit', () => {
-    const framework = 'adea-ai/app-framework/.github/workflows/'
-    // The workflows run the same framework release the desktop package installs:
-    // one commit, labelled with the npm version it pins (adea-update-app-framework).
-    const version = JSON.parse(readFileSync(resolve(root, 'apps/desktop/package.json'), 'utf8'))
-      .dependencies['@adea-ai/app-framework']
-    expect(version).toMatch(/^\d+\.\d+\.\d+$/)
-    const pins = new Set<string>()
+  test('releases the desktop app from GitLab tag pipelines, not GitHub workflows', () => {
+    // The GitHub release workflows (dev, daily and stable cuts) are gone: releases
+    // run from GitLab tag pipelines in the framework's local release mode, and
+    // development uses the live desktop (`bun run desktop:live`). The release
+    // config still names the old workflow paths because the framework's config
+    // schema requires them as identifiers; no workflow file backs them.
     const releaseConfig = JSON.parse(
       readFileSync(resolve(root, 'apps/desktop/release-config.json'), 'utf8')
     )
@@ -720,63 +718,13 @@ describe('test suite boundaries', () => {
       control: '.github/workflows/desktop-release-control.yml',
       assets: '.github/workflows/desktop-release-assets.yml',
     })
-    type Caller = {
-      on: Record<string, any>
-      'run-name'?: string
-      jobs: Record<
-        string,
-        { if?: string; uses?: string; with?: Record<string, unknown>; secrets?: unknown }
-      >
-    }
-    const read = (name: string) => {
-      const source = readFileSync(resolve(root, '.github/workflows', name), 'utf8')
-      return { source, workflow: Bun.YAML.parse(source) as Caller }
-    }
-    const control = read('desktop-release-control.yml')
-    const assets = read('desktop-release-assets.yml')
-    for (const { source, workflow } of [control, assets]) {
-      expect(source).not.toContain('secrets: inherit')
-      expect(source).not.toContain('self-hosted')
-      for (const line of source.match(/uses: adea-ai\/app-framework\/.*/g) ?? [])
-        expect(line).toMatch(new RegExp(`@[0-9a-f]{40} # v${version!.replaceAll('.', '\\.')}$`))
-      for (const job of Object.values(workflow.jobs)) {
-        expect(job.uses?.startsWith(framework)).toBeTrue()
-        pins.add(job.uses!.slice(job.uses!.indexOf('@')))
-        expect(job.with).toMatchObject({ 'app-directory': 'apps/desktop', 'bun-version': '1.4.4' })
-      }
-    }
-    expect(pins.size).toBe(1)
-
-    // The shared framework schedule: every main push cuts dev, the 12:23 UTC
-    // schedule cuts daily then promotes stable, and an operator can dispatch any
-    // of the three. The framework workflow plans the operations from the event.
-    expect(control.workflow.on.push.branches).toEqual(['main'])
-    expect(control.workflow.on.schedule).toEqual([{ cron: '23 12 * * *' }])
-    expect(control.workflow.on.workflow_dispatch.inputs.operation.options).toEqual([
-      'dev',
-      'daily',
-      'stable',
+    for (const name of [
+      'desktop-release-control.yml',
+      'desktop-release-assets.yml',
+      'desktop-release-finalize.yml',
     ])
-    expect(Object.keys(control.workflow.jobs)).toEqual(['release'])
-    expect(control.workflow.jobs.release!.with).toEqual({
-      'app-directory': 'apps/desktop',
-      'bun-version': '1.4.4',
-    })
-
-    // The assets caller: the run name the framework CLIs verify, the CEF
-    // renderer, and only the desktop update key under the framework's name.
-    expect(assets.workflow['run-name']).toBe('framework-release-assets:${{ inputs.tag }}')
-    expect(Object.keys(assets.workflow.on)).toEqual(['workflow_dispatch'])
-    const build = assets.workflow.jobs.assets!
-    expect(build.with).toMatchObject({
-      tag: '${{ inputs.tag }}',
-      renderer: 'cef',
-      'release-signing-key-id': 'adea-desktop-2026b',
-    })
+      expect(existsSync(resolve(root, '.github/workflows', name))).toBeFalse()
     expect(Object.keys(releaseConfig.releaseSigningKeys)).toEqual(['adea-desktop-2026b'])
-    expect(build.secrets).toEqual({
-      ADEA_RELEASE_SIGNING_KEY: '${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}',
-    })
   })
 
   test('builds release bundles in stable mode at the planned release version', () => {

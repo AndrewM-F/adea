@@ -36,8 +36,9 @@ release mode (`.gitlab/desktop-release.yml`, `scripts/desktop-release.sh`):
 - `apps/desktop/release-config.json` names the app identity, the version source
   (`apps/desktop/package.json`), the 96-hour soak, the asset names, the signed channel
   descriptors, the trust root (`releaseSigningKeys`) and the feed (`releaseFeed`). Its
-  `releaseWorkflows` still names the GitHub workflows, which have not run since GitHub Actions
-  was turned off on the mirror (October 31); the local release mode does not use them.
+  `releaseWorkflows` still names the old GitHub workflow paths because the framework's
+  config schema requires them; the workflows themselves were removed, along with the GitHub
+  dev releases they cut.
 
 Release Please maintains the lockstep source package versions and the canonical
 root CHANGELOG.md, and its tag `v<version>` is what the tag pipeline builds as the daily. The tag's version is stamped into the build
@@ -64,6 +65,27 @@ holds promotion. There is no soak bypass.
 Updates follow the channel the user picked in the app; see
 [the updater spec](specs/updater.md). Installs of the old dated builds need one
 reinstall to reach `v0.112.0` or later.
+
+## Live development desktop
+
+Development needs no release build. `bun run desktop:live` runs the desktop
+shell straight from the checkout, with the UI on a Vite dev server
+(`apps/desktop/scripts/live.mjs`):
+
+- UI edits (`apps/web`, `packages/*`) hot-reload in the open window.
+- Shell edits (`apps/desktop/shell/src`) restart the shell.
+- It uses its own data folder (`~/Library/Application Support/Adea Live`) and
+  port (4799), so it runs beside an installed Adea.
+- `bun run desktop:live:install` adds an Adea (Dev) launcher to `/Applications`
+  (Spotlight, Launchpad, Dock) that runs `desktop:live --hosted`; logs go to
+  `~/Library/Logs/Adea Live.log`.
+- `--hosted` targets the hosted cloud (`https://octy.ink`); without it, the local
+  web dev server (`http://localhost:3000`).
+
+With GitButler the checkout is every applied branch merged together, uncommitted
+edits included, so this window shows all parallel work at once. The shell only
+proxies to a loopback dev server, and refuses to for a release build
+(`apps/desktop/shell/src/client-dev-proxy.ts`).
 
 ## Assets
 

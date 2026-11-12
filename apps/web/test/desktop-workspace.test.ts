@@ -33,6 +33,21 @@ describe('desktop workspace HTTP boundary', () => {
     ).toContain('http://127.0.0.1:1420')
   })
 
+  test('trusts the live development shell origin, and only that extra port', () => {
+    const live = 'http://127.0.0.1:4799'
+    for (const environment of [
+      { NODE_ENV: 'production' },
+      { DESKTOP_AUTH_TRUSTED_ORIGINS: SHELL_ORIGIN, NODE_ENV: 'production' },
+    ])
+      expect(desktopTrustedOrigins(environment)).toContain(live)
+    const origins = desktopTrustedOrigins({ NODE_ENV: 'production' })
+    expect(origins).toEqual([SHELL_ORIGIN, 'http://127.0.0.1:1420', live])
+    // A marked request from the live shell passes the workspace boundary.
+    expect(trustedDesktopWorkspaceRequest(request(live), origins)).toBe(true)
+    expect(rejectUntrustedDesktopWorkspaceRequest(request(live), origins)).toBeNull()
+    expect(trustedDesktopWorkspaceRequest(request('http://127.0.0.1:4800'), origins)).toBe(false)
+  })
+
   test('refuses a non-HTTP scheme in configured origins', () => {
     expect(() =>
       desktopTrustedOrigins({

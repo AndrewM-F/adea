@@ -97,8 +97,6 @@ describe('desktop cloud-origin pin', () => {
     const releaseBuild = await readFile(join(root, 'apps/desktop/scripts/build-release.ts'), 'utf8')
     expect(releaseBuild).toContain("ADEA_DESKTOP_RELEASE_BUILD: 'true'")
     expect(releaseBuild).not.toContain('ADEA_ALLOW_HOSTED_CLOUD')
-    const assets = await readFile(join(workflows, 'desktop-release-assets.yml'), 'utf8')
-    expect(assets).toContain('app-directory: apps/desktop')
 
     // ...and the staged app archive is checked for it before its installer is
     // qualified (release:inspect).
