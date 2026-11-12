@@ -20,7 +20,8 @@ export function messageSubmissionOutcome(
   response: ApiMessageResponse,
   stillCurrent: boolean
 ): Readonly<{ clearDraft: boolean }> {
-  // An accepted canonical lead message can still be blocked for setup. Keep
-  // its draft until the user deliberately replaces it; persistence is no start.
-  return { clearDraft: stillCurrent && response.leadTurn === undefined }
+  // Once the server has the message it is in the transcript, lead turn or not. A lead turn
+  // blocked for setup is started from its own controls, so keeping the draft only invites
+  // Enter to post the same message again.
+  return { clearDraft: stillCurrent && Boolean(response.message?.id) }
 }

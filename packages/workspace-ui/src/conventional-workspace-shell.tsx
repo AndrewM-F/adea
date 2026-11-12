@@ -28,6 +28,7 @@ import { TaskBoardSurface } from './task-board-surface'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
+import { createWorkspaceReadRecovery } from './workspace-read-recovery'
 import type { SearchResult } from './workspace-utility-dialogs'
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceView } from './workspace-view-toggle'
@@ -380,6 +381,11 @@ export function ConventionalWorkspaceShell(props: {
   }
 
   const workspaceHost = (): WorkspaceNavHost => props.workspaceHost ?? {}
+  // Only a query that failed with no data may replace the surface. A background refetch that
+  // fails keeps its data (`isRefetchError`) and leaves the board, conversation and agents in place.
+  const failedWorkspaceRead = () =>
+    controller.workspaceQueries.find(({ isLoadingError }) => isLoadingError)
+  const recoveringWorkspaceRead = createWorkspaceReadRecovery(() => controller.workspaceQueries)
 
   return (
     <Show
@@ -463,23 +469,24 @@ export function ConventionalWorkspaceShell(props: {
                   </ActionButton>
                 </section>
               </Show>
-              {/* Only a query that failed with no data may replace the
-                  surface. A background refetch that fails keeps its data
-                  (`isRefetchError`) and must leave the rendered board,
-                  conversation and agents in place. */}
               <Show
-                when={!controller.workspaceQueries.find(({ isLoadingError }) => isLoadingError)}
-                fallback={(() => {
-                  const queryError = controller.workspaceQueries.find(
-                    ({ isLoadingError }) => isLoadingError
-                  )!
-                  return (
-                    <WorkspaceError
-                      error={queryError.error}
-                      retry={() => void queryError.refetch()}
-                    />
-                  )
-                })()}
+                when={!failedWorkspaceRead() && !recoveringWorkspaceRead()}
+                fallback={
+                  <Show
+                    when={!recoveringWorkspaceRead()}
+                    fallback={<WorkspaceSkeleton label="Reconnecting" />}
+                  >
+                    {(() => {
+                      const queryError = failedWorkspaceRead()!
+                      return (
+                        <WorkspaceError
+                          error={queryError.error}
+                          retry={() => void queryError.refetch()}
+                        />
+                      )
+                    })()}
+                  </Show>
+                }
               >
                 <Show
                   when={controller.artifacts.find(({ id }) => id === selectedArtifactId())}
