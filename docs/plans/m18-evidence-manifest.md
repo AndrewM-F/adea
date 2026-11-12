@@ -15,9 +15,9 @@ internally valid; it does not mean the criteria are certified.
 
 ## Current state
 
-The committed manifest pins `adea` to `173b007b…`, the head of the Pi stack (device Octy lead
-pin, residency tests and the lead-profile state) queued on `main` `f9aacd77`. It was first pinned at
-`ec8b8dcc…`, canonical `main` after #1818 removed the hosted lead paths. The map that explains it is
+The committed manifest pins `adea` to `2aa27379…`, GitLab `main` after the move to GitLab
+(re-pinned 2026-11-09 from `173b007b…`, the head of the Pi stack; first pinned at `ec8b8dcc…`,
+canonical `main` after #1818 removed the hosted lead paths). The map that explains it is
 [docs/evidence/1225-local-first-evidence-map-2026-10-31.md](../evidence/1225-local-first-evidence-map-2026-10-31.md).
 Every execution receipt was regenerated at that head with `bun test <file> --reporter=junit
 --reporter-outfile=junit.xml`, plus the flags a file needs, and each envelope records the exact
@@ -27,7 +27,9 @@ with the package's own test flags. Workspace packages were built first so tests 
 exports.
 
 Nine ids are `repo-verified`: `REQ-012`, `REQ-154`, `REQ-176`, `A01`, `A02`, `A06`, `A07`, `A10`
-and `A31`. The other 55 ids are `partial` and list their gaps. Nothing is certified:
+and `A31`. The other 55 ids are `partial` and list their gaps: 23 `repo-evidence` (triaged on
+2026-11-11 in the map's [repo-gap triage](../evidence/1225-local-first-evidence-map-2026-10-31.md#repo-gap-triage-2026-11-11)),
+13 `needs-live-run`, 16 `needs-packaged-candidate` and 3 `superseded` (disposed; see the map). Nothing is certified:
 `certification: incomplete (0 of 64 candidate-compatible)`.
 
 DB-backed integration suites (for example `lead-turn-rollback`, `lead-turn-historical` and the

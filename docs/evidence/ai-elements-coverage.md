@@ -53,10 +53,14 @@ shortened to `ui/` below). Adea consumers are under `packages/dev-view/src/chat/
 | Controls     | Context          | `Context`, `ui/composites/context/context.tsx`                          | `chat-usage.tsx:19`                                                                                                                                                                                                                                            | `results-edge`; chat-canvas.spec "context is the named model's, and its cost keeps the exact decimal text"                                                                                                                                                                                                                                                                                                                                    | **live** when the harness sends ACP `usage_update` and the launch named a provider-qualified model (`opencode-go/mimo-v2.6-flash`), 2026-11-10; a bare model name records no usage (#1391)                                                                                      |
 | Controls     | Model Selector   | `ModelSelector`, `ui/composites/model-selector/model-selector.tsx`      | `apps/web/e2e/helpers/chat-view-decision-harness-app.tsx`; chat-view.spec "Customize model pin uses the searchable ModelSelector with disabled reasons and keyboard choice"; dev-session-chat.spec "offers Resolve & launch without reading anything to do so" | **live in Dev chat, with one limit**: `dev-session-chat.tsx` mounts `ChatView` with `decisionRequest` / `decisionConsumer` (`apps/web/src/lib/dev-launch-decision.ts`, Resolve & launch through `decision.resolve`). The catalogue behind `customization.modelOptions` is the inventory of this machine, read only when a launch is first asked for, so Customize lists models after that first click; opening a session reads nothing (#558) | **live in Dev chat, with the one limit above** (`chat-composer.tsx:486` renders the shared `ModelSelector`; the host passes the consumer and the machine's catalogue). The earlier "blocked" reading is superseded; the cost/latency ordering is `lead-model-ranking.ts` (#558) |
 
+**Current (2026-11-11, GitLab main `937c3d8f`): 10 live (Chat, Message, Prompt Input,
+Suggestion, Tool, Plan, Queue, File Tree, Context, Model Selector), 11 fixture-only, 0
+blocked.** The dated updates below record how it got there; the first summary is history.
+
 **Summary (re-measured 2026-11-01 on adea `c3407e3a`): 5 live (Chat, Message for the person's turns, Prompt Input, Queue, Model Selector),
 15 fixture-only, 1 blocked (Suggestion).** Every pattern is
 implemented with a shared `@adea-ai/ui` component except Suggestion, which is
-available in `@adea-ai/ui` but deliberately not rendered.
+available in `@adea-ai/ui` but was not rendered then (it is rendered and live since 2026-11-10).
 
 **Update 2026-11-10:** Suggestion is live (harness-advertised commands, see its row),
 so 6 live, 15 fixture-only, 0 blocked. The other rows were not re-measured.
@@ -110,9 +114,9 @@ return, a disabled row with its reason that cannot be chosen, the pinned
 
 ## Gaps and follow-ups
 
-- Model Selector needs a host model catalogue and the Control Plane decision
-  consumer in `dev-session-chat.tsx`. It also has no effort levels: no host input
-  carries them.
+- Model Selector is live in Dev chat (catalogue read on the first launch request,
+  decision consumer mounted in `dev-session-chat.tsx`). It has no effort levels: no
+  host input carries them.
 - Suggestion has a producer since 2026-11-10: harness-advertised commands
   (`commands.available`). Free-form prompt suggestions still have none.
 - The fixture-only rows wait on adapter emission under #1386–#1396. The contracts
