@@ -62,8 +62,11 @@ function flipBit(sealed: Buffer, index: number): Buffer {
   next[index] ^= 0x01
   return next
 }
-function fixture(run: (context: ReturnType<typeof context>) => void | Promise<void>) {
-  const ctx = context()
+function fixture(
+  run: (context: ReturnType<typeof context>) => void | Promise<void>,
+  limits?: QuotaLimits
+) {
+  const ctx = context(limits)
   try {
     const result = run(ctx)
     if (result instanceof Promise) return result.finally(ctx.cleanup)
@@ -73,7 +76,15 @@ function fixture(run: (context: ReturnType<typeof context>) => void | Promise<vo
     throw error
   }
 }
-function context() {
+type QuotaLimits = { maxRecordsPerScope: number; maxLiveBytesPerScope: number }
+// Test-sized scope quotas. Filling the production bounds (256 records, 16 MiB) costs one
+// authenticated SQLite write per record and timed out on a loaded CI slot; the quota logic is the
+// same at any bound.
+const testQuota: QuotaLimits = {
+  maxRecordsPerScope: 8,
+  maxLiveBytesPerScope: 4 * chatAttachmentLimits.maxBytes,
+}
+function context(limits?: QuotaLimits) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-1392-'))
   const secret = randomBytes(32)
   const events = createSessionEventLog({ dataDir, scope })
@@ -90,6 +101,7 @@ function context() {
       events,
       readKey,
       assertBinding,
+      ...(limits ? { limits } : {}),
       onStage: (value) => {
         if (stage === value) throw new Error('simulated interruption')
       },
@@ -525,41 +537,31 @@ describe('attachment transaction and recovery hardening', () => {
         expect(ctx.events.events().at(-1)).toEqual(published)
       }))
 
-  // Filling the configured durable-record bound performs one authenticated SQLite write per record.
-  test(
-    'record quota counts tombstones, keeps retries working and refuses new identities',
-    () =>
-      fixture((ctx) => {
-        const first = ctx.store.upload(binding, upload('x'), 'quota-0')
-        for (let index = 1; index < chatAttachmentLimits.maxRecordsPerScope; index += 1)
-          ctx.store.upload(binding, upload('x'), `quota-${index}`)
-        expect(ctx.make().upload(binding, upload('x'), 'quota-0')).toEqual(first)
-        code(() => ctx.store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
-        ctx.store.remove(binding, first.attachmentId)
-        code(() => ctx.store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
-        expect(ctx.store.validateWorkspacePurge()).toBe(chatAttachmentLimits.maxRecordsPerScope)
-      }),
-    15_000
-  )
+  test('record quota counts tombstones, keeps retries working and refuses new identities', () =>
+    fixture((ctx) => {
+      const first = ctx.store.upload(binding, upload('x'), 'quota-0')
+      for (let index = 1; index < testQuota.maxRecordsPerScope; index += 1)
+        ctx.store.upload(binding, upload('x'), `quota-${index}`)
+      expect(ctx.make().upload(binding, upload('x'), 'quota-0')).toEqual(first)
+      code(() => ctx.store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
+      ctx.store.remove(binding, first.attachmentId)
+      code(() => ctx.store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
+      expect(ctx.store.validateWorkspacePurge()).toBe(testQuota.maxRecordsPerScope)
+    }, testQuota))
 
-  // Filling the live byte budget writes and authenticates every maximum-size payload.
-  test(
-    'byte quota is checked transactionally and removal frees live byte budget',
-    () =>
-      fixture((ctx) => {
-        const payload = upload('x'.repeat(chatAttachmentLimits.maxBytes))
-        const count = chatAttachmentLimits.maxLiveBytesPerScope / chatAttachmentLimits.maxBytes
-        const first = ctx.store.upload(binding, payload, 'bytes-0')
-        for (let index = 1; index < count; index += 1)
-          ctx.store.upload(binding, payload, `bytes-${index}`)
-        code(() => ctx.store.upload(binding, payload, 'overflow'), 'limit_exceeded')
-        ctx.store.remove(binding, first.attachmentId)
-        expect(ctx.store.upload(binding, payload, 'after-remove').byteLength).toBe(
-          chatAttachmentLimits.maxBytes
-        )
-      }),
-    15_000
-  )
+  test('byte quota is checked transactionally and removal frees live byte budget', () =>
+    fixture((ctx) => {
+      const payload = upload('x'.repeat(chatAttachmentLimits.maxBytes))
+      const count = testQuota.maxLiveBytesPerScope / chatAttachmentLimits.maxBytes
+      const first = ctx.store.upload(binding, payload, 'bytes-0')
+      for (let index = 1; index < count; index += 1)
+        ctx.store.upload(binding, payload, `bytes-${index}`)
+      code(() => ctx.store.upload(binding, payload, 'overflow'), 'limit_exceeded')
+      ctx.store.remove(binding, first.attachmentId)
+      expect(ctx.store.upload(binding, payload, 'after-remove').byteLength).toBe(
+        chatAttachmentLimits.maxBytes
+      )
+    }, testQuota))
 
   test('quota checks authenticate stored row metadata before trusting byte counts', () =>
     fixture((ctx) => {

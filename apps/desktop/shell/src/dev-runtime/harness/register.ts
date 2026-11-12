@@ -118,6 +118,8 @@ export type HarnessRuntimeInput = {
    * injected — the override belongs to the driver being constructed here.
    */
   managedPiArchiveResolver?: (version: string) => Promise<Uint8Array | null>
+  /** Overrides the attach replay bound (tests only; production replays the newest 500). */
+  streamReplayLimit?: number
   /** Overrides the ACP lane driver (tests inject scripted handshakes). */
   acpDriver?: AcpLaneDriver
   /** The directory of a worktree, handed to an ACP harness as its working directory. */
@@ -1534,7 +1536,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
     // Bounded newest-frame replay: at most the newest 500 events of the
     // granted generation, never older than the requested fromSequence.
-    const REPLAY_LIMIT = 500n
+    const REPLAY_LIMIT = BigInt(input.streamReplayLimit ?? 500)
     const requested = BigInt(grant.fromSequence)
     let latest: bigint
     let from: string
@@ -1549,7 +1551,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       from = [requested, BigInt(windowStart), retainedFloor]
         .reduce((a, b) => (a > b ? a : b))
         .toString()
-      replay = events.read(runtimeSessionId, { fromSequence: from, generation, limit: 500 })
+      replay = events.read(runtimeSessionId, {
+        fromSequence: from,
+        generation,
+        limit: Number(REPLAY_LIMIT),
+      })
     } catch (error) {
       if (!(error instanceof RuntimeEventRecoveryRequiredError)) throw error
       stream.close('incompatible', 'runtime event history requires recovery')

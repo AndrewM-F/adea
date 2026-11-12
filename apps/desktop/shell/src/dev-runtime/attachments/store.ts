@@ -90,8 +90,14 @@ export function createChatAttachmentStore(input: {
   readKey?: () => Uint8Array | undefined
   now?: () => string
   onStage?: (stage: AttachmentStage) => void
+  /** Test-sized scope quotas; production uses chatAttachmentLimits. */
+  limits?: Partial<Pick<typeof chatAttachmentLimits, 'maxRecordsPerScope' | 'maxLiveBytesPerScope'>>
 }) {
   const now = input.now ?? (() => new Date().toISOString())
+  const maxRecordsPerScope =
+    input.limits?.maxRecordsPerScope ?? chatAttachmentLimits.maxRecordsPerScope
+  const maxLiveBytesPerScope =
+    input.limits?.maxLiveBytesPerScope ?? chatAttachmentLimits.maxLiveBytesPerScope
   const scopeText = JSON.stringify([
     input.scope.accountId,
     input.scope.workspaceId,
@@ -552,8 +558,7 @@ export function createChatAttachmentStore(input: {
     }
 
     const outbox = authenticatedOutbox(db, secret)
-    if (outbox.length > chatAttachmentLimits.maxRecordsPerScope * 2)
-      throw new AttachmentError('corrupt_state')
+    if (outbox.length > maxRecordsPerScope * 2) throw new AttachmentError('corrupt_state')
     const events = new Map<
       string,
       {
@@ -737,8 +742,8 @@ export function createChatAttachmentStore(input: {
         }
         const quota = attachmentUsage(db, secret)
         if (
-          quota.recordCount >= chatAttachmentLimits.maxRecordsPerScope ||
-          quota.liveBytes + bytes.length > chatAttachmentLimits.maxLiveBytesPerScope
+          quota.recordCount >= maxRecordsPerScope ||
+          quota.liveBytes + bytes.length > maxLiveBytesPerScope
         )
           throw new AttachmentError('limit_exceeded')
         const next: ChatAttachment = {
