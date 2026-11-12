@@ -47,6 +47,7 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from 'lucide-solid'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { AGENT_THREADS_OVERLAY_QUERY } from '@adea-ai/workspace-ui/agent-threads-layout'
+import type { DevHarnessTerminalLaunch } from '../lib/dev-harness-terminal'
 import type { DevSessionChatTarget } from './dev-session-chat'
 import type {
   WorkspacePlatformServices,
@@ -270,6 +271,7 @@ const DevWorkspace = lazyComponent(
               openInTerminal={entryProps.openInTerminal}
               externalOpen={entryProps.externalOpen}
               renderSessionChat={entryProps.sessionChat?.renderSessionChat}
+              launchHarnessTerminal={entryProps.sessionChat?.launchHarnessTerminal}
               renderFirstRun={entryProps.sessionChat?.renderFirstRun}
             />
           )
@@ -582,6 +584,8 @@ export function createDeferredPluginsProvider(
  */
 type DevSessionChatSlots = Readonly<{
   renderSessionChat: (session: DevSessionChatTarget) => JSX.Element
+  /** Opens a new session's first terminal running the person's default CLI harness. */
+  launchHarnessTerminal?: (session: DevSessionChatTarget) => Promise<DevHarnessTerminalLaunch>
   renderFirstRun: (context: {
     fallback: JSX.Element
     onAddProject: () => void

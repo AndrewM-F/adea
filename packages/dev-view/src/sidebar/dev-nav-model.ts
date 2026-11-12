@@ -22,8 +22,8 @@
  *   (`leafActivity`); an idle leaf linked to a cloud task in review is
  *   `in_review`. Diff counts come from `dev.worktree.diffSummary`.
  * - With the Worktrees switch OFF (GitButler mode, `sourceControl.worktrees: false`) every session
- *   of a local repository runs in its main checkout: the project lists a "main" row for the
- *   checkout, then one row per live session with its GitButler branch as a second line. Worktree
+ *   of a local repository runs in its main checkout: the project lists one row per live session
+ *   with its GitButler branch as a second line, and the checkout's actions sit on the project row. Worktree
  *   rows are not listed. With the switch ON (or unknown) the worktree projection is unchanged.
  * - The tree holds the selected workspace alone: the sidebar never lists the
  *   member's other workspaces or their counts (the top bar's switcher does).
@@ -203,11 +203,6 @@ export function isSessionLeafId(leafId: string): boolean {
   return leafId.startsWith(SESSION_LEAF_PREFIX)
 }
 
-/** The main checkout row's label with the Worktrees switch OFF. */
-const MAIN_CHECKOUT_LABEL = 'main'
-/** The divider between the main row and the session rows with the Worktrees switch OFF. */
-const SESSIONS_DIVIDER_LABEL = 'Sessions'
-
 /** What selecting a leaf opens: its worktree and the live sessions bound to it. */
 export type DevNavLeafTarget = Readonly<{
   leafId: string
@@ -341,9 +336,10 @@ function bindingLeaves(
 }
 
 /**
- * Worktrees OFF: the main checkout row, then one row per live session. Session targets are set
- * before the checkout's so a session's own row is the one `leafIdForSession` finds; selecting the
- * main row opens its most recent session (or starts one).
+ * Worktrees OFF: the project is the checkout, so it lists one row per live session and nothing
+ * else (no "main" row, no divider). The checkout's actions sit on the project row. Its record stays
+ * a target, so the project's actions and "New session" can still find it, but it has no row: the
+ * session targets are set first so a session's own row is the one `leafIdForSession` finds.
  */
 function checkoutSessionLeaves(
   binding: DevNavBinding,
@@ -391,16 +387,6 @@ function checkoutSessionLeaves(
       worktree: primary,
       sessions: liveSessions.filter((session) => session.worktreeId === primary.id),
     })
-    leaves.push({
-      id: primary.id,
-      kind: 'checkout',
-      projectId,
-      worktreeId: primary.id,
-      title: MAIN_CHECKOUT_LABEL,
-      // Each session row carries its own status; the main row never counts it twice.
-      status: 'idle',
-      lastActivityAt: orderTimestamp(0),
-    })
   }
 
   return sortProjectLeaves(leaves)
@@ -444,7 +430,6 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
       ...(cloud?.accent !== undefined ? { accent: cloud.accent } : {}),
       source: binding ? (binding.source ?? 'local_repo') : 'none',
       sortOrder,
-      ...(sharedCheckout ? { leafDividerLabel: SESSIONS_DIVIDER_LABEL } : {}),
       leaves: !binding
         ? []
         : sharedCheckout

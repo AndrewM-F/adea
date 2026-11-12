@@ -1,7 +1,12 @@
 import { FolderTree, GitBranch, History, Laptop, MonitorSmartphone, Users } from 'lucide-solid'
 
 import { utilityPaneDefinitions } from './utility-preferences'
-export { defaultRightUtilitySize, snapUtilitySize, utilitySizeSteps } from './utility-preferences'
+export {
+  defaultRightUtilitySize,
+  rightUtilityMinimum,
+  snapUtilitySize,
+  utilitySizeSteps,
+} from './utility-preferences'
 
 const utilityIcons = {
   files: FolderTree,

@@ -295,6 +295,32 @@ export function mergeAndroidDevices(
 
 // ── Fixed argv templates ────────────────────────────────────────────────────
 
+/** "com.apple.CoreSimulator.SimRuntime.iOS-18-2" -> "iOS 18.2"; anything else is returned as is. */
+export function simRuntimeLabel(runtime: string): string {
+  const match = /SimRuntime\.([A-Za-z]+)-(\d+(?:-\d+)*)$/.exec(runtime)
+  return match ? `${match[1]} ${match[2]!.replaceAll('-', '.')}` : runtime
+}
+
+/**
+ * The name each simulator is listed under. Xcode keeps one simulator per device per installed
+ * runtime, so "iPhone 15 Pro" can appear once for iOS 17 and once for iOS 18; a name shared by
+ * more than one simulator carries its runtime ("iPhone 15 Pro · iOS 18.2") so the rows differ.
+ */
+export function simulatorDisplayNames(
+  devices: readonly SimctlDevice[]
+): ReadonlyMap<string, string> {
+  const counts = new Map<string, number>()
+  for (const device of devices) counts.set(device.name, (counts.get(device.name) ?? 0) + 1)
+  return new Map(
+    devices.map((device) => [
+      device.udid,
+      (counts.get(device.name) ?? 0) > 1
+        ? `${device.name} · ${simRuntimeLabel(device.runtime)}`
+        : device.name,
+    ])
+  )
+}
+
 export const simctlBootArgv = (udid: string): readonly string[] => ['simctl', 'boot', udid]
 export const simctlShutdownArgv = (udid: string): readonly string[] => ['simctl', 'shutdown', udid]
 export const simctlScreenshotArgv = (udid: string, path: string): readonly string[] => [

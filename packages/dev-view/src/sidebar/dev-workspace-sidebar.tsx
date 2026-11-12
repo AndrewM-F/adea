@@ -48,6 +48,7 @@ import {
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_WIDTH_STEP,
 } from '@adea-ai/workspace-nav/sidebar-width'
+import { NavRowMenu } from '@adea-ai/workspace-nav/nav-row-menu'
 import { WorkspaceNav } from '@adea-ai/workspace-nav/workspace-nav'
 import {
   For,
@@ -66,7 +67,6 @@ import {
 } from 'solid-js'
 
 import type { GitButlerClient } from '../gitbutler/client'
-import { GitButlerMark } from '../gitbutler/mark'
 import type { DevProjectNames, DevRuntimeService } from '../platform'
 import { effectiveShortcuts, shortcutRows } from '../shortcuts'
 import type { DevCleanupPlan } from './dev-nav-actions'
@@ -216,8 +216,15 @@ export type DevWorkspaceSidebarProps = Readonly<{
   status?: JSX.Element
   /** The archive shelf. */
   footer?: JSX.Element
-  /** Select a session (or only a project when the leaf has none). */
-  onSelectSession: (projectId: string, sessionId: string | null) => void
+  /**
+   * Select a session (or only a project when the leaf has none). `created` marks a session the
+   * sidebar just started, which opens its first terminal straight away.
+   */
+  onSelectSession: (
+    projectId: string,
+    sessionId: string | null,
+    options?: Readonly<{ created?: boolean }>
+  ) => void
   /** The approved folder on a machine the person opened instead of a session; undefined clears it. */
   selectedLocationId?: string | undefined
   onSelectLocation?: (target: DevNavLocationTarget | undefined) => void
@@ -562,10 +569,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return true
     })
   }
+  /** The checkout folder's actions: on each session row and on the project row (Worktrees OFF). */
+  const checkoutFolderMenu = (): readonly NavMenuItem[] => {
+    const editor = props.openInEditor?.()
+    const terminal = props.openInTerminal?.()
+    return [
+      { id: 'copy-path', label: 'Copy path' },
+      { id: 'open-in-finder', label: 'Open in Finder' },
+      ...(editor ? [{ id: 'open-in-editor' as const, label: `Open in ${editor.label}` }] : []),
+      ...(terminal
+        ? [{ id: 'open-in-terminal' as const, label: `Open in ${terminal.label}` }]
+        : []),
+    ]
+  }
   // Leaf sharing ships separately; until then Share stays out of the menu.
   const leafMenu = (leaf: NavLeaf): readonly NavMenuItem[] => {
-    // A session row (Worktrees OFF) is not a worktree: no rename, archive, merge or cleanup.
-    if (isSessionLeafId(leaf.id)) return [{ id: 'copy-link', label: 'Copy link' }]
+    // A session row (Worktrees OFF) is not a worktree: no rename, archive, merge or cleanup. It runs
+    // in the project's checkout, so it offers that folder's actions.
+    if (isSessionLeafId(leaf.id))
+      return [{ id: 'copy-link', label: 'Copy link' }, ...checkoutFolderMenu()]
     const editor = props.openInEditor?.()
     const terminal = props.openInTerminal?.()
     return baseAdapter
@@ -628,12 +650,22 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   const leafAction = (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => {
     const target = source().targets.get(leaf.id)
-    const record = target?.worktree
-    const label = leafLabel(leaf, project)
     if (id === 'copy-link') {
       copyText(leafLink(project.id, target ? sessionForLeaf(target) : undefined), 'Link')
       return
     }
+    worktreeAction(id, target?.worktree, leafLabel(leaf, project))
+  }
+
+  /** Worktrees OFF: the project row's ⋯ menu acts on the project's checkout. */
+  const projectCheckoutAction = (id: NavMenuItemId, project: NavProject) =>
+    worktreeAction(id, primaryCheckout(project.id), project.name)
+
+  const worktreeAction = (
+    id: NavMenuItemId,
+    record: DevNavWorktreeRecord | undefined,
+    label: string
+  ) => {
     if (id === 'copy-path') {
       if (record?.canonicalRoot) copyText(record.canonicalRoot, 'Path')
       else fail('This checkout has no reported path yet.')
@@ -761,7 +793,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       }
       await props.onBindingsChanged()
       void readGitButler()
-      props.onSelectSession(project.id, created.value)
+      props.onSelectSession(project.id, created.value, { created: true })
     })
   }
 
@@ -955,7 +987,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       await props.onBindingsChanged()
       if (pendingLeafId() === leaf.id) {
         setPendingLeafId(undefined)
-        props.onSelectSession(project.id, created.value)
+        props.onSelectSession(project.id, created.value, { created: true })
       }
     })
   }
@@ -1001,7 +1033,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       })
       if (created.ok) {
         await props.onBindingsChanged()
-        props.onSelectSession(state.project.id, created.value)
+        props.onSelectSession(state.project.id, created.value, { created: true })
       } else {
         fail(`A session could not start on ${branchName}: ${created.message}`)
       }
@@ -1157,16 +1189,18 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 projectActions={
                   production() && !worktreesOff()
                     ? (project) => projectNewWorktree(project)
-                    : undefined
-                }
-                leafLeading={(leaf) =>
-                  // GitButler's mark only when GitButler manages the checkout; worktrees turned
-                  // off by hand without GitButler is a plain main checkout.
-                  worktreesOff() &&
-                  leaf.kind === 'checkout' &&
-                  gitButler()?.gitbutler.state === 'installed' ? (
-                    <GitButlerMark size={14} decorative />
-                  ) : undefined
+                    : worktreesOff()
+                      ? (project) =>
+                          project.source === 'remote_only' ? undefined : (
+                            <NavRowMenu
+                              label={`Folder options for ${project.name}`}
+                              items={checkoutFolderMenu()}
+                              portalMount={context.mobile ? context.portalMount() : undefined}
+                              tooltips={!context.mobile}
+                              onSelect={(id) => projectCheckoutAction(id, project)}
+                            />
+                          )
+                      : undefined
                 }
                 collapsedProjectIds={collapsed()}
                 onProjectExpandedChange={(projectId, expanded) => {

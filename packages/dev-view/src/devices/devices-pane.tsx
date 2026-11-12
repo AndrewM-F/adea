@@ -323,7 +323,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
                                       <Button
                                         type="button"
                                         variant="outline"
-                                        size="md"
+                                        size="sm"
                                         disabled={
                                           item.state === 'unauthorized' ||
                                           !hasDevUtilitySession(context())
@@ -338,7 +338,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
                                     <Button
                                       type="button"
                                       variant="outline"
-                                      size="md"
+                                      size="sm"
                                       onClick={() => {
                                         const session = sessionItems().find(
                                           (entry) =>

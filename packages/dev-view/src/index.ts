@@ -1,6 +1,7 @@
 export {
   DevWorkspaceEntry,
   type DevProjectFixture,
+  type DevHarnessTerminalLaunch,
   type DevSessionChatTarget,
   type DevWorkspaceEntryProps,
 } from './dev-workspace-entry'

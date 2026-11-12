@@ -158,13 +158,16 @@ describe('cborByteLength', () => {
 })
 
 describe('lean envelope decoder', () => {
-  test('the focused browser entry exposes the existing decoders without an alternate path', () => {
+  test('the focused browser entry exposes the existing codecs without an alternate path', () => {
+    // encodeCbor is the browser pane's input-frame encoder (dev.browser.input).
     expect(Object.keys(browser).toSorted()).toEqual([
       'decodeCbor',
       'decodeRuntimeBrowserEnvelope',
       'decodeRuntimeEnvelope',
+      'encodeCbor',
     ])
     expect(browser.decodeCbor).toBe(decodeCbor)
+    expect(browser.encodeCbor).toBe(encodeCbor)
     expect(browser.decodeRuntimeEnvelope).toBe(decodeRuntimeEnvelope)
     expect(browser.decodeRuntimeBrowserEnvelope).toBe(decodeRuntimeBrowserEnvelope)
   })

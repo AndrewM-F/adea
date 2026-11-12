@@ -31,6 +31,7 @@ import {
   parseAdbDevices,
   parseAvdList,
   parseSimctlDevicesJson,
+  simulatorDisplayNames,
   type DeviceToolProbe,
 } from '../devices/inventory'
 import { createDeviceProviders, deviceProviderError } from '../devices/providers'
@@ -198,10 +199,12 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
       deviceCapabilityReport.items.find((row) => row.platform === 'ios')?.state === 'available'
     const androidAvailable =
       deviceCapabilityReport.items.find((row) => row.platform === 'android')?.state === 'available'
-    const iosItems = (iosAvailable ? parseSimctlDevicesJson(simctl.stdout) : []).map((device) => ({
+    const simulators = iosAvailable ? parseSimctlDevicesJson(simctl.stdout) : []
+    const simulatorNames = simulatorDisplayNames(simulators)
+    const iosItems = simulators.map((device) => ({
       id: device.udid,
       kind: 'ios_simulator' as const,
-      name: device.name,
+      name: simulatorNames.get(device.udid) ?? device.name,
       platform: 'ios' as const,
       state: device.isAvailable === false ? ('offline' as const) : ('available' as const),
       generation: 0,

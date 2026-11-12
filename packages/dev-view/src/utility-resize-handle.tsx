@@ -1,7 +1,7 @@
 import { PixelResizeHandle } from '@adea-ai/ui/components/layout/contextual-sidebar'
 import { createSignal, onCleanup, onMount } from 'solid-js'
 
-import { snapUtilitySize, utilitySizeSteps } from './utility-model'
+import { rightUtilityMinimum, snapUtilitySize, utilitySizeSteps } from './utility-model'
 
 /** Adapt Dev's persisted utility sizes to the shared edge ruler. */
 export function UtilityResizeHandle(props: {
@@ -25,6 +25,21 @@ export function UtilityResizeHandle(props: {
     observer.observe(pane)
     onCleanup(() => observer.disconnect())
   })
+  // The right pane has no widest step: its ruler reaches across the whole window.
+  const [viewportWidth, setViewportWidth] = createSignal(
+    typeof window === 'undefined' ? 1280 : window.innerWidth
+  )
+  const measure = () => setViewportWidth(window.innerWidth)
+  onMount(() => {
+    if (props.side !== 'right' || typeof window === 'undefined') return
+    window.addEventListener('resize', measure)
+    onCleanup(() => window.removeEventListener('resize', measure))
+  })
+  const minimum = () => (props.side === 'right' ? rightUtilityMinimum : steps[0])
+  const maximum = () =>
+    props.side === 'right'
+      ? Math.max(rightUtilityMinimum + 1, viewportWidth(), props.size)
+      : steps[steps.length - 1]!
   const shown = () => {
     const width = Math.round(paneWidth())
     return width > 0 ? Math.min(props.size, width) : props.size
@@ -37,9 +52,9 @@ export function UtilityResizeHandle(props: {
       <PixelResizeHandle
         side={props.side}
         value={shown()}
-        minimum={steps[0]}
-        maximum={steps[steps.length - 1]!}
-        step={48}
+        minimum={minimum()}
+        maximum={maximum()}
+        step={props.side === 'right' ? 16 : 48}
         label={`Resize ${props.side} utility pane`}
         controls={`dev-utility-panel-${props.side}`}
         onChange={(size) => props.onResize(snapUtilitySize(size, props.side))}

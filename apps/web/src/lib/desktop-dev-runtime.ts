@@ -35,6 +35,7 @@ import {
 } from '@adea-ai/types/dev-runtime'
 
 import { createDesktopStreamTransport } from './desktop-stream-transport'
+import { sessionNameFor } from './session-name'
 import type { DevScopeSelection } from './desktop-dev-scope'
 
 const DESKTOP_SESSION_LIST_PAGE_LIMIT = 500
@@ -1033,7 +1034,10 @@ export function toProjection(
     }
     sessions.push({
       id: String(raw.id),
-      title: typeof raw.displayName === 'string' ? raw.displayName : String(raw.id),
+      title:
+        typeof raw.displayName === 'string' && raw.displayName.trim() !== ''
+          ? raw.displayName
+          : sessionNameFor(String(raw.id)),
       // Required on `RuntimeSession` upstream; the Files and Source Control
       // panes resolve their worktree from this.
       worktreeId: typeof raw.worktreeId === 'string' ? raw.worktreeId : '',

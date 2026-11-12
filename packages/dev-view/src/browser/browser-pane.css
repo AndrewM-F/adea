@@ -66,6 +66,79 @@
   padding: 0.25rem;
 }
 
+/* The browser: URL bar, the developer tools strip under it, the open tool, then the page. */
+.dev-browser .dev-browser__menu {
+  flex: 0 1 auto;
+  max-height: 45%;
+}
+
+.dev-browser .dev-browser__menu:empty {
+  display: none;
+}
+
+.dev-browser__tools {
+  display: flex;
+  min-height: 2rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.125rem 0.5rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.dev-browser__tool-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  margin-inline-end: auto;
+}
+
+.dev-browser__viewport {
+  position: relative;
+  display: flex;
+  min-height: 8rem;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  justify-content: center;
+  overflow: hidden;
+  border-block-start: 1px solid var(--border);
+  background: var(--background);
+}
+
+.dev-browser__page {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  cursor: default;
+  outline: none;
+}
+
+.dev-browser__page:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+
+.dev-browser__viewport-state {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-content: center;
+  justify-items: center;
+  gap: 0.5rem;
+  padding: 1rem;
+  text-align: center;
+}
+
+.dev-browser__blank {
+  display: flex;
+  max-width: 24rem;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+
 .dev-browser__row {
   display: flex;
   width: 100%;
@@ -203,11 +276,40 @@
   overflow-wrap: anywhere;
 }
 
+/* The list scrolls, so its rows keep their full height. Shrunk to their minimum, a row's
+ * description and buttons spilled under the next row, whose hover background then hid them. */
+.dev-devices__list > * {
+  flex-shrink: 0;
+}
+
 /* A described device row anchors its content to the top of the row, which left
  * the glyph at the first line while the text block and its action sat on the
  * middle. Everything in the row shares one centre line. */
 .dev-devices__list [data-slot='list-row'][data-description] {
   align-items: center;
+  /* In a narrow pane the text wraps beside the glyph; the row never drops its content onto a
+   * second line under the glyph. */
+  flex-wrap: nowrap;
+}
+
+.dev-devices__list [data-slot='list-row'][data-description] [data-slot='list-row-content'] {
+  flex: 1 1 0;
+}
+
+/* A simulator's full name reads on as many lines as it needs instead of "iPhone 1…". */
+.dev-devices__list [data-slot='list-row-label'] > span:first-child {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* A long action ("Start responsive session") wraps inside its button instead of running out of it. */
+.dev-devices__list .dev-browser__actions > button {
+  max-width: 100%;
+  height: auto;
+  min-height: 2rem;
+  white-space: normal;
+  text-align: start;
 }
 
 .dev-browser__actions {

@@ -203,6 +203,12 @@ export type DevWorkspaceEntryProps = Readonly<{
    */
   renderSessionChat?: (session: DevSessionChatTarget) => JSX.Element
   /**
+   * Starts the person's default CLI harness (the remembered harness and model) in a new terminal
+   * of a session the sidebar just created, and resolves with that terminal or why none opened.
+   * Absent, or when it fails, a new session opens the device's default shell instead.
+   */
+  launchHarnessTerminal?: (session: DevSessionChatTarget) => Promise<DevHarnessTerminalLaunch>
+  /**
    * The host's first run (identity, managed Pi, model access, first
    * conversation), shown in the center while the runtime has no session.
    * `fallback` is Dev view's own empty state.
@@ -219,6 +225,11 @@ export type DevWorkspaceEntryProps = Readonly<{
     }>
   ) => JSX.Element
 }>
+
+/** What a host's harness launch into a new terminal ended with. */
+export type DevHarnessTerminalLaunch =
+  | Readonly<{ ok: true; terminalId: string }>
+  | Readonly<{ ok: false; message: string }>
 
 /** The session a chat surface renders. */
 export type DevSessionChatTarget = Readonly<{
@@ -912,6 +923,78 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const placeholder = listLeaves(layout().center).find(isTerminalPlaceholderLeaf)
     if (placeholder) void startTerminal('device-default', placeholder.id)
   }
+  /**
+   * A session the sidebar just created opens its first terminal at once, running the person's
+   * default CLI harness, instead of stopping on "No terminal" with a button to press. Without a
+   * host launcher, or when the harness cannot start, the device's default shell opens instead.
+   */
+  const [firstTerminalFor, setFirstTerminalFor] = createSignal<string>()
+  const openFirstTerminal = async (target: DevSessionChatTarget, leafId: string) => {
+    const launch = props.launchHarnessTerminal
+    let fallback = launch === undefined
+    if (launch)
+      await newTerminalWith.run(async () => {
+        setNewTerminalPending(true)
+        try {
+          const result = await launch(target).catch((error: unknown): DevHarnessTerminalLaunch => ({
+            ok: false,
+            message: error instanceof Error && error.message ? error.message : 'it did not start',
+          }))
+          const stillHere =
+            selectedSession() === target.runtimeSessionId &&
+            listLeaves(layout().center).some((leaf) => leaf.id === leafId)
+          if (!result.ok) {
+            setAnnouncement(
+              `The default harness did not start (${result.message}); opening a shell.`
+            )
+            fallback = stillHere
+            return
+          }
+          if (!stillHere) return
+          const leaf: PaneLeaf = {
+            kind: 'leaf',
+            id: `dev-terminal-${++nextPaneId}`,
+            pane: 'terminal',
+            resourceId: result.terminalId,
+          }
+          updateLayout((state) => ({ ...state, center: replaceLeaf(state.center, leafId, leaf) }))
+          setAnnouncement('Default harness started in a new terminal')
+        } finally {
+          setNewTerminalPending(false)
+        }
+      })
+    if (fallback) await startTerminal('device-default', leafId)
+  }
+  createEffect(() => {
+    const runtimeSessionId = firstTerminalFor()
+    if (!runtimeSessionId || selectedSession() !== runtimeSessionId) return
+    const record = selectedSessionRecord()
+    const scope = activeScope()
+    const projectId = selectedProject()
+    // Wait for the new session to be listed with its worktree and for the terminal grant.
+    if (!record || !scope || !projectId || !selectedSessionWorktreeId() || !canManageTerminal())
+      return
+    const leafId =
+      firstUnboundTerminalLeafId() ??
+      listLeaves(layout().center).find(isTerminalPlaceholderLeaf)?.id
+    if (!leafId) return
+    setFirstTerminalFor(undefined)
+    if (record.terminalId) return
+    void untrack(() => openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId))
+  })
+  /**
+   * The center shows its "no terminal" state: one terminal pane with nothing in it. Its pane
+   * header ("Terminal" and a close button) has nothing to name or close, so it is hidden.
+   */
+  const centerShowsNoTerminal = () => {
+    const leaves = listLeaves(layout().center)
+    const only = leaves.length === 1 ? leaves[0] : undefined
+    if (!only || only.pane !== 'terminal' || sessionSurface() === 'chat') return false
+    return (
+      isTerminalPlaceholderLeaf(only) ||
+      (only.resourceId === undefined && !selectedSessionRecord()?.terminalId)
+    )
+  }
   const showPane = (pane: DevUtilityPane) => {
     utilityOwner.showUtilityPane(pane, selectedCanonicalBinding() ?? null)
   }
@@ -1086,8 +1169,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    *  use it to start adding a project (no-op without a runtime scope). */
   // A folder on a machine opened from the sidebar; any session selection leaves it.
   const [selectedLocation, setSelectedLocation] = createSignal<DevNavLocationTarget | undefined>()
-  const selectSession = (projectId: string, sessionId: string | null) => {
+  const selectSession = (
+    projectId: string,
+    sessionId: string | null,
+    options?: Readonly<{ created?: boolean }>
+  ) => {
     setSelectedLocation(undefined)
+    if (options?.created && sessionId) setFirstTerminalFor(sessionId)
     // One batch, then clear: the two store writes must not be seen one at a time (the half-applied
     // pair resolved as a missing session and latched "That session link is no longer available"
     // after a person picked, or just started, a session), and a person's own pick makes any earlier
@@ -1215,6 +1303,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           aria-label="Split pane"
           disabled={splitPaneDisabled(countLeaves(layout().center), selectedProject())}
           onClick={() => {
+            // Splitting a terminal opens a new terminal beside it, running the device's default shell,
+            // not an empty "No terminal" pane. An editor pane splits into a second editor view.
+            const focusedLeaf = listLeaves(layout().center).find(
+              (leaf) => leaf.id === layout().focusedLeafId
+            )
+            if (focusedLeaf?.pane === 'terminal' && !fixtureMode() && selectedSession()) {
+              if (canManageTerminal()) void startTerminal('device-default')
+              else setAnnouncement('Opening a terminal is not available in this session.')
+              return
+            }
             const suffix = ++nextPaneId
             updateLayout((state) => {
               const focused = listLeaves(state.center).find(
@@ -1402,6 +1500,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         </Show>
         <section
           class="dev-center"
+          data-center-empty={centerShowsNoTerminal() ? '' : undefined}
           id="dev-center"
           aria-label="Developer workspace panes"
           tabIndex={-1}
@@ -1720,7 +1819,9 @@ function FileSourceControlSlot(props: {
     const pane = props.visiblePane
     return pane && !pane.fullWidth ? pane : undefined
   }
-  const runtimeReady = () => props.runtime.state().status === 'ready'
+  // Memos, so a width change (a new preference object per resize step) never re-creates the pane.
+  const runtimeReady = createMemo(() => props.runtime.state().status === 'ready')
+  const shownPane = createMemo(() => props.visiblePane?.pane)
   const isFileSourceControlSlot = () =>
     props.side === 'left' &&
     props.panes.some((item) => item.pane === 'files') &&
@@ -1849,7 +1950,7 @@ function FileSourceControlSlot(props: {
         </div>
         <div class="dev-utility-panel__content">
           <Suspense fallback={<p class="dev-pane-state__line">Loading pane…</p>}>
-            {paneBody(props.visiblePane!.pane)}
+            {paneBody(shownPane()!)}
           </Suspense>
         </div>
         <Show when={isFileSourceControlSlot()}>

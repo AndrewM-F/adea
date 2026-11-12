@@ -514,13 +514,14 @@ describe('Dev NavTree builder: Worktrees switch (GitButler)', () => {
     expect(activeProjects(on)[0]!.leaves.map((leaf) => leaf.id)).toEqual(['wt-main', 'wt-feature'])
   })
 
-  test('worktrees OFF lists the main checkout, then one row per live session with its branch', () => {
+  test('worktrees OFF lists one row per live session with its branch, and no main row', () => {
     const source = buildDevNavSource({
       ...base(),
       sourceControl: { worktrees: false, sessionBranches: branches },
     })
     const project = activeProjects(source)[0]!
-    expect(project.leafDividerLabel).toBe('Sessions')
+    // The project is the checkout: no "main" row and no "Sessions" divider.
+    expect(project.leafDividerLabel).toBeUndefined()
     expect(
       project.leaves.map((leaf) => [
         leaf.id,
@@ -530,19 +531,18 @@ describe('Dev NavTree builder: Worktrees switch (GitButler)', () => {
         leaf.status,
       ])
     ).toEqual([
-      ['wt-main', 'checkout', 'main', undefined, 'idle'],
       // Most recent session first; the archived one is not listed.
       [sessionLeafId('s-2'), 'worktree', 'Add billing', 'adea/add-billing', 'idle'],
       [sessionLeafId('s-1'), 'worktree', 'Fix login', 'adea/fix-login', 'needs_you'],
     ])
-    // No worktree rows and no branch label on the checkout row.
+    // No worktree rows and no checkout row.
     expect(project.leaves.some((leaf) => leaf.id === 'wt-feature')).toBe(false)
-    expect(project.leaves[0]!.branchRef).toBeUndefined()
-    expect(isSessionLeafId(project.leaves[1]!.id)).toBe(true)
+    expect(project.leaves.some((leaf) => leaf.kind === 'checkout')).toBe(false)
+    expect(isSessionLeafId(project.leaves[0]!.id)).toBe(true)
     expect(isSessionLeafId('wt-main')).toBe(false)
   })
 
-  test('worktrees OFF: a session selects its own row, and the main row opens the latest session', () => {
+  test('worktrees OFF: a session selects its own row, and the checkout stays a target', () => {
     const source = buildDevNavSource({
       ...base(),
       sourceControl: { worktrees: false, sessionBranches: [] },
@@ -555,7 +555,7 @@ describe('Dev NavTree builder: Worktrees switch (GitButler)', () => {
     // Session rows have no worktree diff to read.
     expect(visibleDiffWorktreeIds(source, new Set())).toEqual([])
     // A missing branch leaves no second line.
-    expect(activeProjects(source)[0]!.leaves[1]!.secondaryLine).toBeUndefined()
+    expect(activeProjects(source)[0]!.leaves[0]!.secondaryLine).toBeUndefined()
   })
 
   test('worktrees OFF keeps a remote-only project on its worktrees', () => {

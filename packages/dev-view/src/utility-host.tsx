@@ -12,7 +12,16 @@ import {
   SideRailSection,
 } from '@adea-ai/ui/components/layout/side-rail'
 import { Maximize2, Minimize2, X } from 'lucide-solid'
-import { For, Show, Suspense, createResource, lazy, onCleanup } from 'solid-js'
+import {
+  For,
+  Show,
+  Suspense,
+  createEffect,
+  createMemo,
+  createResource,
+  lazy,
+  onCleanup,
+} from 'solid-js'
 
 import {
   createDevUtilityFenceSource,
@@ -133,9 +142,12 @@ export function SharedDevUtilityHost(props: {
       })
   const visiblePane = () =>
     props.owner.utilityPreferences().find((item) => item.side === 'right' && item.visible)
-  const selected = () => visiblePane()?.pane ?? 'browser'
+  // Memos, so a width change (a new preferences object on every resize step) never re-runs the
+  // pane body: only a different pane, or the runtime coming and going, re-creates it.
+  const selected = createMemo(() => visiblePane()?.pane ?? 'browser')
+  const visibleSize = createMemo(() => visiblePane()?.size ?? defaultRightUtilitySize)
   const title = () => paneItems().find((item) => item.pane === selected())?.title ?? 'Utilities'
-  const runtimeReady = () => context().runtime.state().status === 'ready'
+  const runtimeReady = createMemo(() => context().runtime.state().status === 'ready')
   const fullWidthLabel = () =>
     visiblePane()?.fullWidth ? 'Restore utility pane' : 'Expand utility pane'
 
@@ -178,14 +190,12 @@ export function SharedDevUtilityHost(props: {
   return (
     <aside
       class={cn('dev-utility dev-utility--right dev-utility--open', {
-        'dev-utility--size-240': visiblePane()?.size === 240,
-        'dev-utility--size-336': visiblePane()?.size === 336,
-        'dev-utility--size-384': visiblePane()?.size === 384,
-        'dev-utility--size-448': visiblePane()?.size === 448,
-        'dev-utility--size-512': visiblePane()?.size === 512,
-        'dev-utility--size-600': visiblePane()?.size === 600,
         'dev-utility--cross-view-full': visiblePane()?.fullWidth,
       })}
+      ref={(element) => {
+        // The width is a free number of pixels, so it is set as a custom property, not a class.
+        createEffect(() => element.style.setProperty('--dev-utility-size', `${visibleSize()}px`))
+      }}
       id="dev-utility-right"
       aria-label="Shared developer utilities"
     >
@@ -295,7 +305,7 @@ export function SharedDevUtilityHost(props: {
       <Show when={visiblePane() && !visiblePane()?.fullWidth}>
         <UtilityResizeHandle
           side="right"
-          size={visiblePane()?.size ?? defaultRightUtilitySize}
+          size={visibleSize()}
           onResize={(size) => props.owner.setUtilityPaneSize(selected(), size, expectedBinding())}
         />
       </Show>
