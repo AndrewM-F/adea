@@ -535,3 +535,13 @@ test(
   },
   realGitTimeout
 )
+
+test('E2E runs for anything the web app loads and skips desktop-, CLI- and CI-only changes', () => {
+  expect(selectLane('e2e', ['apps/web/src/routes/index.tsx']).applicable).toBe(true)
+  expect(selectLane('e2e', ['packages/ui/src/button.tsx']).applicable).toBe(true)
+  expect(selectLane('e2e', ['bun.lock']).applicable).toBe(true)
+  expect(selectLane('e2e', ['apps/desktop/shell/src/index.ts', '.gitlab-ci.yml']).applicable).toBe(
+    false
+  )
+  expect(fullSelection('e2e')).toEqual({ applicable: true })
+})
