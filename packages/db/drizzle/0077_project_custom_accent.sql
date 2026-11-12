@@ -1,0 +1,2 @@
+ALTER TABLE "app"."projects" DROP CONSTRAINT "projects_accent_valid";--> statement-breakpoint
+ALTER TABLE "app"."projects" ADD CONSTRAINT "projects_accent_valid" CHECK ("app"."projects"."accent" is null or "app"."projects"."accent" in ('violet', 'blue', 'green', 'amber', 'cyan', 'pink') or "app"."projects"."accent" ~ '^#[0-9a-f]{6}$');

@@ -29,7 +29,7 @@ type ProjectCreateInput = Readonly<{
 }>
 
 type ProjectUpdateInput = Readonly<{
-  /** A theme accent id, or null to inherit the workspace accent. */
+  /** A theme accent id or custom `#rrggbb`, or null to inherit the workspace accent. */
   accent?: ProjectSummary['accent']
   iconKey?: string
   name?: string

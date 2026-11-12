@@ -16,11 +16,11 @@ export const DEFAULT_PROJECT_ICON_KEY = 'folder'
  *
  * The fields every project settings surface shares: the name, the icon from
  * the shell's curated set (the same dropdown workspace settings use), and an
- * optional icon colour from the shared accent picker's presets (custom
- * colours wait on the projects accent check). A `null` colour keeps the
- * project on the accent of its workspace (and so the app), which is a real
- * choice rather than a missing one. Presentational only: the host owns the
- * values and saves them with the rest of its form.
+ * optional icon colour from the shared accent picker: a preset or a custom
+ * colour. A `null` colour keeps the project on the accent of its workspace
+ * (and so the app), which is a real choice rather than a missing one.
+ * Presentational only: the host owns the values and saves them with the rest
+ * of its form.
  */
 export function ProjectIdentityFields(props: {
   name: string
@@ -73,7 +73,6 @@ export function ProjectIdentityFields(props: {
           label="Project icon colour"
           value={props.accent}
           inheritLabel="Inherit the workspace accent"
-          custom={false}
           disabled={props.disabled}
           onValueChange={props.onAccentChange}
         />
