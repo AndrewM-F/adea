@@ -149,10 +149,26 @@ until a remote feature ships; today a bind starts authoring NEW work under the
 cloud scope and existing guest-keyed data stays device-local.
 
 Legacy Pi host PID files do not prove process ownership and never authorize a signal.
-Startup retires those records without inspecting or killing their current PID owner.
-An occupied preferred port uses the existing free-loopback-port fallback. A host left
-behind by a crash may keep running until separately stopped; automatic cleanup requires
-strong instance ownership evidence and is not inferred from a command name.
+Before a host starts, the shell checks the exact SQLite store for open handles. A confirmed
+empty listing is clear; a holder with a live parent or an unknown identity keeps the store held.
+The only automatic signal path is a parentless process that holds this exact store, runs the
+pinned Pi host bundle, listens on loopback and answers `/health` with an instance id. The shell
+waits for process exit and re-enumerates the store before starting a replacement. Inspection
+errors and unsupported platforms are unavailable, never clear.
+
+The current handle enumerator uses `lsof` on macOS and Linux. Windows has no supported handle
+enumeration yet: a fresh data directory with no SQLite file can start, but an existing store file
+keeps host startup held and retrying until a safe Windows enumerator is available. A point-in-time
+scan also cannot stop an older build opening the store immediately after the rescan; the
+concurrent legacy-start race remains unresolved and blocks treating this startup path as complete.
+An occupied preferred port still uses the existing free-loopback-port fallback.
+
+An orderly scope change or shell quit stops the relay and synced folder immediately, then asks the
+owned host to exit and waits up to ten seconds for confirmation. If exit is unconfirmed, including
+after a signal error or timeout, the host stays recorded as holding the store; a replacement waits
+until a later retry confirms it has exited. On shell signals, the process waits up to twelve seconds
+for owned processes to drain before exiting. Abrupt shell loss still relies on the host's parent
+guard.
 
 The machine's durable Pi agent follows the same rule. With no signed-in session, no hosted
 workspace or no network, the shell starts the pinned Pi host on a device-local pairing

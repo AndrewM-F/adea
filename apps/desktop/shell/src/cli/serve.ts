@@ -209,7 +209,7 @@ export type ServeHandle = Readonly<{
   /** Resolves with each reconcile's status. */
   reconcile(): Promise<PiDeviceStatus>
   refreshSession(): Promise<string>
-  stop(): void
+  stop(): Promise<boolean>
 }>
 
 /** Composes the Pi device and keeps it reconciled until stopped. */
@@ -303,10 +303,11 @@ export function startServe(options: ServeOptions): ServeHandle {
   return {
     reconcile: () => manager.reconcile(),
     refreshSession,
-    stop() {
+    async stop() {
       for (const timer of timers) clearInterval(timer)
-      manager.stop()
-      report('stopped')
+      const stopped = await manager.stop()
+      if (stopped) report('stopped')
+      return stopped
     },
   }
 }
@@ -336,6 +337,8 @@ export function serveStatusLine(status: string, reach: ServeReach = 'relay'): st
       // Also a first start slower than the 30 s ready timeout (an emulated or small VPS); the host
       // keeps being probed, so the line leads with that rather than a damaged store.
       return 'not serving yet: this machine’s Pi host has not reported ready; a first start on a slow machine can take a few minutes, and if it never does its store may be damaged. Requests are refused until it is ready'
+    case 'host_owner_record_malformed':
+      return 'not serving: this machine’s Pi host store has an owner record that does not parse (PI_HOST_OWNER_RECORD_MALFORMED). It is never removed automatically: delete <data dir>/components/pi-host/<workspace>.owner.json (the Pi host log names the exact path) and serve starts the host on its next round'
     case 'idle':
       return 'not serving: sign in with adea login and choose a workspace with adea workspace use <id>'
     case 'stopped':

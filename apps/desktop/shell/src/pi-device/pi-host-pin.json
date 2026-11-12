@@ -1,4 +1,5 @@
 {
-  "release": "workspace-v9.2.1",
-  "sha256": "1cdf139fcd98d7f2cea6b5f32bd212697f79c2cf1222e4de28ab0b8312780a69"
+  "release": "workspace-v9.4.1",
+  "sha256": "942e0fddc8749519bf2a81a964272460f9e86057ddbbb107f57e7901e6449b2c",
+  "storeOwnershipProtocol": 1
 }

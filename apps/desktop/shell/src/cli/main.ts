@@ -209,14 +209,26 @@ export function resolveCliCloudOrigin(
   }
 }
 
-function waitForSignal(handle: ServeHandle): Promise<void> {
+export function waitForSignal(
+  handle: ServeHandle,
+  onSignal: (signal: 'SIGINT' | 'SIGTERM', listener: () => void) => void = (signal, listener) => {
+    process.once(signal, listener)
+  }
+): Promise<void> {
   return new Promise((resolve) => {
+    let stopping = false
     const stop = () => {
-      handle.stop()
-      resolve()
+      if (stopping) return
+      stopping = true
+      void Promise.resolve()
+        .then(() => handle.stop())
+        .then(
+          () => resolve(),
+          () => resolve()
+        )
     }
-    process.once('SIGINT', stop)
-    process.once('SIGTERM', stop)
+    onSignal('SIGINT', stop)
+    onSignal('SIGTERM', stop)
   })
 }
 

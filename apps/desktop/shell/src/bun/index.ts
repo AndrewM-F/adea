@@ -106,7 +106,7 @@ import { ACTIVE_DESKTOP_PROFILE, assertProfileDataDir } from '../desktop-profile
 import { createAppCoreHost } from '../herdr-core'
 import { shippedCcusageDir } from '../ccusage/install'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
-import { installShellExit } from '../shell-exit'
+import { installShellExit, stopDesktopOwnedProcesses } from '../shell-exit'
 import { createDeviceLocalAgent } from '../local-agent'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
 import { createProjectConversationAuthorization } from '../local-agent/project-conversations'
@@ -993,10 +993,11 @@ const piDevice = createPiDeviceManager({
 // A quit by signal (logout, Activity Monitor, `kill`) stops the Pi host and the Cortana add-on in
 // the signal handler itself, then the app's launcher, then exits (shell-exit.ts).
 installShellExit({
-  stopOwned: () => {
-    piDevice.stop()
-    cortanaAddOn.terminateOnExit()
-  },
+  stopOwned: () =>
+    stopDesktopOwnedProcesses(
+      () => cortanaAddOn.terminateOnExit(),
+      () => piDevice.stop()
+    ),
   execPath: process.execPath,
   parentPid: () => process.ppid,
 })
