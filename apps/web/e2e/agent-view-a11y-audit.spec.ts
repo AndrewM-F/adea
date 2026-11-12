@@ -251,12 +251,7 @@ function keyboardChecks(stops: Stop[], required: string[]) {
  * expected failure, so the suite stays runnable while the artifact stays red; when the defect
  * is fixed the case passes, `test.fail` turns that into a failure, and the entry must go.
  */
-const FILED_DEFECTS: Readonly<Record<string, string>> = {
-  'transcript/grounded/light':
-    '@adea-ai/ui InlineCitation: Tab from a keyboard-peeked citation leaves focus on <body> and Tab never moves on (WCAG 2.1.1, 2.1.2)',
-  'transcript/grounded-stream/streaming':
-    '@adea-ai/ui InlineCitation: the same defect once the streamed answer carries its citations',
-}
+const FILED_DEFECTS: Readonly<Record<string, string>> = {}
 
 function expectFiledDefect(surface: string) {
   const defect = FILED_DEFECTS[surface]

@@ -47,8 +47,10 @@ appear on the desktop, because nothing supplies the service there.
 
 ## Still open
 
-- Suggestion has no producer (unchanged from the 2026-10-15 matrix).
+- Suggestion has a producer since 2026-11-10: the commands the harness advertises. The matrix now
+  reads 10 live, 11 fixture-only, 0 blocked (`ai-elements-coverage.md`).
 - Attachments are stored on the device and, since 2026-11-10, delivered to the assistant as text with the next message (#1392; see `docs/specs/dev-runtime.md`, Delivery with a message).
-- Packaged, soak and cross-product certification stay with #536, #42 and #130.
-- Green protected CI on exact heads waits for GitHub Actions to return. Until then the offline
-  CI evidence above stands in, per the interim plan.
+- Packaged, soak and cross-product certification stay with adea#33 (formerly #536), #30 (formerly
+  #42) and #15 (formerly #130).
+- Green protected CI on exact heads: done on GitLab main `a5751675`, pipeline 3046792173. GitHub
+  Actions is retired.
