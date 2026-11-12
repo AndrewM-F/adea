@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.124.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.123.0...v0.124.0) (2026-11-12)
+
+
+### Features
+
+* **dev-view:** launch harness terminals, free right sidebar, live browser page ([5f896d1](https://gitlab.com/adea-ai/ade/adea/commit/5f896d1770ab418e51da048fbcea84bb9c0d2d76))
+
+
+### Bug Fixes
+
+* **desktop:** protect, confirm and drain local Pi host ownership; pin pi-host 9.3.0 ([ecbabf0](https://gitlab.com/adea-ai/ade/adea/commit/ecbabf087cc45814b5691ada1083912171700cb2))
+
 ## [0.123.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.122.1...v0.123.0) (2026-11-12)
 
 
