@@ -577,7 +577,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
       loop
       value={highlighted()}
       onValueChange={setHighlighted}
-      contentClassName="max-w-xl"
+      contentClassName="max-w-xl top-24 translate-y-0"
     >
       <Show when={view() !== 'sources'}>
         <div class="flex items-center gap-1 border-b border-border px-1.5 py-1">

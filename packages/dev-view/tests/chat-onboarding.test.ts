@@ -177,6 +177,13 @@ describe('first-run onboarding', () => {
     expect(state.message).toContain('repository')
     expect(state.actions).toEqual([{ kind: 'add_project', label: 'Add a project' }])
   })
+
+  test('a project with a repository but no session yet offers New session, not Add a repository', () => {
+    const state = projectFirstRun({ ...ready, projectReady: false, repositoryReady: true })
+    expect(state.stage).toBe('project')
+    expect(state.heading).toBe('Start a session')
+    expect(state.actions).toEqual([{ kind: 'new_session', label: 'New session' }])
+  })
 })
 
 describe('first-run onboarding never mentions or prompts for Cortana', () => {

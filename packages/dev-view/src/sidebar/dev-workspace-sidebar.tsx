@@ -1034,6 +1034,10 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const host = props.host
     const run = state.kind === 'archive-project' ? host?.onArchiveProject : host?.onDeleteProject
     if (!run) return 'This project cannot be changed here.'
+    // Read the binding first: the cloud list drops the project as soon as it is gone, and the
+    // joined source drops its binding with it, which used to leave the binding (and the main pane)
+    // behind.
+    const binding = source().projects.get(state.projectId)?.binding
     try {
       await run(state.projectId)
     } catch (error) {
@@ -1043,7 +1047,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       )
     }
     // The cloud project is gone from the list; its local binding goes with it.
-    const binding = source().projects.get(state.projectId)?.binding
     const scope = props.scope
     if (binding && scope) {
       const actions = await loadActions()

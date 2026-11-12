@@ -23,6 +23,8 @@ export type FirstRunFacts = Readonly<{
   managedPi: FirstRunManagedPi
   modelAccess: FirstRunModelAccess
   projectReady: boolean
+  /** A project has a repository but no ready session worktree yet (e.g. just created). */
+  repositoryReady?: boolean
   agentProfileReady: boolean
 }>
 export type FirstRunActionKind =
@@ -32,6 +34,7 @@ export type FirstRunActionKind =
   | 'update_app'
   | 'retry_access'
   | 'add_project'
+  | 'new_session'
   | 'set_up_agent'
   | 'start'
 export type FirstRunAction = Readonly<{ kind: FirstRunActionKind; label: string }>
@@ -143,6 +146,10 @@ export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
     )
   }
 
+  if (!facts.projectReady && facts.repositoryReady)
+    return projection('project', 'Start a session', 'Conversations run in a session worktree.', [
+      action('new_session', 'New session'),
+    ])
   if (!facts.projectReady)
     return projection(
       'project',
