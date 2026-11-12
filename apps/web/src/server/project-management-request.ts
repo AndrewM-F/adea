@@ -9,7 +9,7 @@
  */
 import type { ApiProjectResponse, ApiProjectUpdateInput } from '@adea-ai/api-client'
 import { isProjectSourceKind } from '@adea-ai/db'
-import { workspaceAccentIds } from '@adea-ai/types'
+import { isWorkspaceAccent } from '@adea-ai/types'
 
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
 import { applicationManagementOperations } from './management-composition'
@@ -54,13 +54,10 @@ export async function updateProjectRequest(
     Object.assign(input, { [field]: value.trim() })
   }
   if ('accent' in candidate) {
-    // A project paints with a theme accent only; null returns it to the
-    // workspace accent. Custom colours wait on the projects accent check.
+    // A project paints with a theme accent or a custom `#rrggbb`, exactly as a
+    // workspace does; null returns it to the workspace accent.
     const accent = candidate.accent
-    if (
-      accent !== null &&
-      !(typeof accent === 'string' && (workspaceAccentIds as readonly string[]).includes(accent))
-    )
+    if (accent !== null && !isWorkspaceAccent(accent))
       return workspaceInvalidRequestResponse(request)
     Object.assign(input, { accent })
   }
