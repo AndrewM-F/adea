@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.123.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.122.1...v0.123.0) (2026-11-12)
+
+
+### Features
+
+* **desktop:** Adea (Dev) live desktop; stop per-push dev releases ([12ebb70](https://gitlab.com/adea-ai/ade/adea/commit/12ebb701db020601adabaf3d0111f06c462ef7b7))
+* **projects:** custom project colours ([527369f](https://gitlab.com/adea-ai/ade/adea/commit/527369f98c697f117007e4db125975aeccf62704))
+
+
+### Bug Fixes
+
+* **desktop:** isolate a named profile's Herdr Core session and keychain items ([1c8d854](https://gitlab.com/adea-ai/ade/adea/commit/1c8d8549e7f7eb088fc216b0d04c84e376d975e7))
+* **dev-view:** T3 project picker follow-ups (session empty state, delete, picker jump) ([5f9b825](https://gitlab.com/adea-ai/ade/adea/commit/5f9b825dbd14ba726097e858cd75782db075b052))
+* re-pin stranding, truthful harness capabilities, isolated Claude settings, hand-off target on dispatch ([e7b9736](https://gitlab.com/adea-ai/ade/adea/commit/e7b97365fcc9e3a8973aa2ce1d72d7420185f06c))
+* **release:** promote stable only after the linux-x64 daily has run ([fe3bed5](https://gitlab.com/adea-ai/ade/adea/commit/fe3bed525f6d098ed5fa65f7e414d445124c4e9f))
+* **release:** run the linux-x64 daily's vp tasks untracked ([427616a](https://gitlab.com/adea-ai/ade/adea/commit/427616afcf6e9ce31f350a49d45ac533bd07f7b2))
+* **scripts:** verify an untagged local dev release by the feed's source commit ([5929c91](https://gitlab.com/adea-ai/ade/adea/commit/5929c9184acd9d5ca4d522daf25d16c71eb150f3))
+* three E2E flakes from the train (files-tree reveal bug, cold dev-server loads) ([c3252e9](https://gitlab.com/adea-ai/ade/adea/commit/c3252e955dea0b4f612abcf8e6a9424b22e1c331))
+* **ui:** cut excess copy in handoff, attachments, sign-in, sidebar and terminal ([f1b2e6a](https://gitlab.com/adea-ai/ade/adea/commit/f1b2e6a582f8c0f67076c85fbfb0bca7eb06d6b7))
+
+
+### Documentation
+
+* **cli:** install from the adea.dev release feed in the VPS guide ([7f4f301](https://gitlab.com/adea-ai/ade/adea/commit/7f4f301535179fb5e96b56c337b4691f2d1408df))
+* M18 evidence triage, desktop rollout guidance, Agent view a11y and coverage status ([2ba5081](https://gitlab.com/adea-ai/ade/adea/commit/2ba5081ae2a4e23568f8fc0c32e7a1757c7a4daf))
+
+
+### Tests
+
+* **desktop:** hold the clone to the noise floor when the byte copy is too fast to compare ([dcdb57a](https://gitlab.com/adea-ai/ade/adea/commit/dcdb57ab6ce488b000827813faf7adf40d730050))
+* **e2e:** record traces on the first retry in CI, not for every test ([32b227a](https://gitlab.com/adea-ai/ade/adea/commit/32b227affa8cccd169b79534a14aa19c2b0dc9e4))
+
+
+### CI
+
+* give the E2E shards their own Vite Task cache; save caches on failure too ([fc2bb2d](https://gitlab.com/adea-ai/ade/adea/commit/fc2bb2d203ea4734430b70a4d0bc57ae4ef6ebbc))
+* run each unit suite once, run the .mjs script tests, drop dead GitHub workflows ([5282194](https://gitlab.com/adea-ai/ade/adea/commit/5282194460c84a60422547551eddaf0025549ab1))
+* run the E2E shards only when something the web app loads changed ([93f871d](https://gitlab.com/adea-ai/ade/adea/commit/93f871d58cf0fa9c248a45b436719461ddfd9106))
+
 ## [0.122.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.122.0...v0.122.1) (2026-11-12)
 
 
