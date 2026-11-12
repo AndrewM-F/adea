@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.122.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.122.0...v0.122.1) (2026-11-12)
+
+
+### Bug Fixes
+
+* **workspace-ui:** clear the sent draft and stop false permission errors on reconnect; unblock the CoW timing test ([6cc76a0](https://gitlab.com/adea-ai/ade/adea/commit/6cc76a09cdb17593089b39b62cb9043310ca3216))
+
 ## [0.122.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.121.0...v0.122.0) (2026-11-12)
 
 
