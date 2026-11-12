@@ -15,10 +15,15 @@ if (version.length > 64 || !/^\d+\.\d+\.\d+(?:-dev\.\d+)?$/.test(version))
 // security-relaxing flags off.
 const cef = createRendererProfile('cef')
 
+// The live development desktop (`bun run desktop:live`) is its own app: named
+// Adea (Dev), its own identifier (so macOS keeps it apart from an installed
+// Adea), and the violet colourway as its icon (staged by scripts/live.mjs).
+const live = process.env.ADEA_DESKTOP_LIVE === '1'
+
 export default {
   app: {
-    name: 'Adea',
-    identifier: 'dev.adea.desktop',
+    name: live ? 'Adea (Dev)' : 'Adea',
+    identifier: live ? 'dev.adea.desktop.live' : 'dev.adea.desktop',
     version,
     // The packaged desktop's sign-in callback scheme (macOS only in Electrobun
     // 2.0.5). This is the source declaration the signed packaging lane reads to
@@ -30,9 +35,11 @@ export default {
   scripts: {
     // The framework's checksum-guarded Windows runtime correction (no-op on
     // macOS and Linux); it fails the build on unknown Windows runtime bytes.
-    postBuild: 'scripts/secure-windows-build.ts',
+    postBuild: live ? 'scripts/live-build-hook.ts' : 'scripts/secure-windows-build.ts',
   },
   build: {
+    // `.noindex` keeps Spotlight from listing the live dev bundle as a second app.
+    ...(live ? { buildFolder: 'build.noindex' } : {}),
     mainProcess: 'bun',
     views: {},
     // The single-UI client (apps/web's SPA build) is copied into the bundle so
@@ -72,6 +79,7 @@ export default {
     },
     mac: {
       ...cef.build.mac,
+      ...(live ? { icons: 'build/live-icon.iconset' } : {}),
       // Electrobun signs the finalized stable payload before it archives it.
       // The release builder supplies an ad-hoc identity unless a Developer ID
       // was explicitly configured; ordinary builds without an identity stay

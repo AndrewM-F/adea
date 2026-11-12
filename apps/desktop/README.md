@@ -37,7 +37,12 @@ bun run shell:build
 
 # development shell (Electrobun dev loop over the same client build)
 bun run shell:dev
+
+# live desktop from the repository root: UI hot-reloads from Vite, shell restarts on edit
+bun run desktop:live            # or `bun run desktop:live --hosted` for https://octy.ink
 ```
+
+See `docs/releasing.md` ("Live development desktop") for what the live desktop runs.
 
 `shell:client:build` runs `apps/web`'s `desktop:build` with
 `ADEA_DESKTOP_CLOUD_ORIGIN` resolved by `apps/desktop/scripts/cloud-config.mjs`, and records

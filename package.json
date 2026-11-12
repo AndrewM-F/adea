@@ -12,6 +12,8 @@
     "build:web-deps": "vp run orch:deps-of-web:build",
     "build:cloudflare": "bun scripts/build-cloudflare.mjs",
     "dev": "bun run --cwd apps/web dev",
+    "desktop:live": "bun apps/desktop/scripts/live.mjs",
+    "desktop:live:install": "bun apps/desktop/scripts/live-install.mjs",
     "fmt": "oxfmt .",
     "format:check": "oxfmt --check .",
     "format:write": "oxfmt --write .",

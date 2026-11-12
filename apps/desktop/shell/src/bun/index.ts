@@ -1,4 +1,5 @@
 import { serveDesktopClient } from '../client-assets'
+import { proxyClientDevRequest, resolveClientDevOrigin } from '../client-dev-proxy'
 // Adea desktop shell — Electrobun 2.x (Bun main process, bundled CEF view).
 // Serves the single UI (apps/web's TanStack Start SPA output, built by
 // apps/desktop/scripts/client.mjs) from disk on a loopback port, injects the
@@ -214,6 +215,12 @@ const packagedManifest = loadPackagedManifestForEntry(import.meta.dir)
 // The cloud origin the loopback `/api` proxy forwards to: the one the client
 // was built for, from the target record next to it (see cloud-proxy.ts).
 const CLOUD_ORIGIN = resolveCloudOrigin(CLIENT_ROOT)
+// Live development (`bun run desktop:live`): the UI comes from a Vite dev server
+// instead of the built client. Refused for a release build.
+const CLIENT_DEV_ORIGIN = resolveClientDevOrigin(
+  process.env.ADEA_CLIENT_DEV_URL,
+  isReleaseDesktopBuild(CLIENT_ROOT)
+)
 if (!packagedManifest.ok && packagedManifest.appBundle) {
   console.error(
     `desktop shell: the packaged component manifest failed to load (${packagedManifest.reason}); the local stack runs without supervision`
@@ -1073,6 +1080,11 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
               (await handlePiDeviceCredentialRequest(request, localContext)) ??
               (await handlePiDeviceDecisionRequest(request, localContext))
             return local ?? cloud(request)
+          }
+          if (CLIENT_DEV_ORIGIN) {
+            // Vite compiles on first request, which can outlast the default idle timeout.
+            bunServer.timeout(request, 120)
+            return proxyClientDevRequest(request, CLIENT_DEV_ORIGIN, injectBridge)
           }
           return serveDesktopClient(request, CLIENT_ROOT, injectBridge)
         } catch {

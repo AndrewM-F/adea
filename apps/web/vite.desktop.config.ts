@@ -54,6 +54,17 @@ function protectClientGraph(): Plugin {
   }
 }
 
+/** Packages that ship Solid source and must pass through Vite in dev SSR. */
+const LIVE_SSR_INLINE = [
+  /^@adea-ai\//,
+  /^solid-js/,
+  /^@tanstack\/solid/,
+  /^lucide-solid/,
+  /^@kobalte\//,
+  /^@solid-primitives\//,
+]
+const livePort = Number(process.env.ADEA_LIVE_VITE_PORT ?? 5179)
+
 /**
  * Desktop build of the single UI. The shell serves this static TanStack Start
  * SPA output from loopback (`http://127.0.0.1:4789`), which is the trusted
@@ -65,7 +76,7 @@ function protectClientGraph(): Plugin {
  * validates it from the canonical `cloud-config.mjs` before invoking this
  * config, so no build can silently bake an unapproved origin.
  */
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const cloudOrigin = process.env.ADEA_DESKTOP_CLOUD_ORIGIN ?? ''
   if (mode === 'production' && !cloudOrigin) {
     throw new Error(
@@ -80,7 +91,27 @@ export default defineConfig(({ mode }) => {
     // The Cloudflare plugin externalizes `ssr` dependencies; without it the
     // prerender environment has to bundle them itself (the same `noExternal`
     // setting that plugin applies), or CSS `@import` resolution fails.
-    ssr: { noExternal: true },
+    //
+    // Live development (`bun run desktop:live`) serves the same config from Vite's
+    // dev server. There, inlining every dependency breaks CommonJS server packages
+    // (pg), so only the Solid source packages are inlined.
+    ssr: { noExternal: command === 'serve' ? LIVE_SSR_INLINE : true },
+    server: {
+      host: '127.0.0.1',
+      port: livePort,
+      strictPort: true,
+      // The window loads the shell origin, which proxies every request here; the
+      // HMR socket connects to this server directly.
+      hmr: { host: '127.0.0.1', port: livePort, clientPort: livePort },
+      // Compile the app shell while the desktop starts, so the first window loads sooner.
+      warmup: {
+        clientFiles: [
+          './src/start/client.tsx',
+          './src/start/router.tsx',
+          './src/start/routes/index.tsx',
+        ],
+      },
+    },
     resolve: {
       dedupe: ['solid-js'],
       alias: [

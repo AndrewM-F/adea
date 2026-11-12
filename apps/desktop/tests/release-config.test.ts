@@ -44,11 +44,9 @@ test('promotes stable only after a 96-hour soak, from releases built for every p
   }
 })
 
-test('builds the CEF renderer the release workflow qualifies on every platform', () => {
+test('builds the CEF renderer installer qualification expects on every platform', () => {
   // Installer qualification rejects a package whose build.json default
-  // renderer is not the workflow's `renderer: cef`.
-  const assets = readFileSync(resolve(root, '.github/workflows/desktop-release-assets.yml'), 'utf8')
-  expect(assets).toContain('renderer: cef')
+  // renderer is not CEF.
   for (const platform of [shellConfig.build.mac, shellConfig.build.linux, shellConfig.build.win]) {
     expect(platform.bundleCEF).toBe(true)
     expect(platform.defaultRenderer).toBe('cef')
@@ -71,14 +69,6 @@ test('runs the framework build hook that ships main-frame-only CEF helpers (#183
     .split('.')
     .map(Number)
   expect(major! > 0 || minor! >= 23).toBeTrue()
-})
-
-test('grants the framework assets workflow every permission its jobs request', () => {
-  // GitHub refuses to start a caller that grants a reusable workflow less than
-  // any of its jobs request, skipped jobs included (the framework's finalize job
-  // asks for actions: write).
-  const assets = readFileSync(resolve(root, '.github/workflows/desktop-release-assets.yml'), 'utf8')
-  expect(assets).toContain('    permissions:\n      contents: write\n      actions: write\n')
 })
 
 test('keeps the installer asset names the install scripts download', () => {

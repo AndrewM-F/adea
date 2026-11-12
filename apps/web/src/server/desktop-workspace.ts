@@ -5,14 +5,17 @@ const DESKTOP_CLIENT = 'desktop'
 const DESKTOP_SHELL_ORIGIN = 'http://127.0.0.1:4789'
 const PRODUCTION_DESKTOP_ORIGINS = Object.freeze([DESKTOP_SHELL_ORIGIN])
 const DEVELOPMENT_DESKTOP_ORIGIN = 'http://127.0.0.1:1420'
+// The live development desktop (`bun run desktop:live`, Adea (Dev)) runs its
+// shell on its own fixed loopback port so it can sit beside an installed Adea.
+const LIVE_DESKTOP_ORIGIN = 'http://127.0.0.1:4799'
 
 export function desktopTrustedOrigins(environment: NodeJS.ProcessEnv = process.env) {
   const configured = environment.DESKTOP_AUTH_TRUSTED_ORIGINS?.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean)
   const origins = configured?.length
-    ? [...configured, DEVELOPMENT_DESKTOP_ORIGIN]
-    : [...PRODUCTION_DESKTOP_ORIGINS, DEVELOPMENT_DESKTOP_ORIGIN]
+    ? [...configured, DEVELOPMENT_DESKTOP_ORIGIN, LIVE_DESKTOP_ORIGIN]
+    : [...PRODUCTION_DESKTOP_ORIGINS, DEVELOPMENT_DESKTOP_ORIGIN, LIVE_DESKTOP_ORIGIN]
   if (
     origins.some(
       (origin) =>
