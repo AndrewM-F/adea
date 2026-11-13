@@ -263,6 +263,8 @@ const initialLayout = () =>
 
 /** How long a projection observation stays fresh for selection rendering. */
 const PROJECTION_FRESHNESS_MS = 60_000
+/** How long a new session's pane says its first terminal is starting before offering the button. */
+const FIRST_TERMINAL_WAIT_MS = 20_000
 
 const RECOVERY_COPY: Record<DevSelectionReason, string> = {
   project_missing: 'That project link is no longer available. The first live project is selected.',
@@ -929,6 +931,20 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * host launcher, or when the harness cannot start, the device's default shell opens instead.
    */
   const [firstTerminalFor, setFirstTerminalFor] = createSignal<string>()
+  // While the first terminal is on its way (the session is listed, the grant arrives, the harness
+  // starts), the pane says so instead of offering "New terminal": a click there started a plain
+  // shell, and the harness launch then saw a terminal and stood down. A start that never gets
+  // going gives the button back.
+  const firstTerminalStarting = (runtimeSessionId: string) =>
+    firstTerminalFor() === runtimeSessionId || newTerminalPending()
+  createEffect(() => {
+    const pending = firstTerminalFor()
+    if (!pending) return
+    const timer = setTimeout(() => {
+      if (firstTerminalFor() === pending) setFirstTerminalFor(undefined)
+    }, FIRST_TERMINAL_WAIT_MS)
+    onCleanup(() => clearTimeout(timer))
+  })
   const openFirstTerminal = async (target: DevSessionChatTarget, leafId: string) => {
     const launch = props.launchHarnessTerminal
     let fallback = launch === undefined
@@ -1565,18 +1581,23 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                           if (!worktreeId) return <DevEmptyView circumstance="no-worktree" />
                           if (isTerminalPlaceholderLeaf(leaf))
                             return (
-                              <DevEmptyView
-                                circumstance={
-                                  terminalCloseOutcome() === 'freed'
-                                    ? 'terminal-freed'
-                                    : terminalCloseOutcome() === 'kept'
-                                      ? 'terminal-kept'
-                                      : 'no-terminal'
-                                }
-                                onNewTerminal={canManageTerminal() ? openNewTerminal : undefined}
-                                newTerminalPending={newTerminalPending()}
-                                onAddProject={addProjectFromEmptyState}
-                              />
+                              <Show
+                                when={!firstTerminalStarting(runtimeSessionId)}
+                                fallback={<DevEmptyView circumstance="terminal-starting" />}
+                              >
+                                <DevEmptyView
+                                  circumstance={
+                                    terminalCloseOutcome() === 'freed'
+                                      ? 'terminal-freed'
+                                      : terminalCloseOutcome() === 'kept'
+                                        ? 'terminal-kept'
+                                        : 'no-terminal'
+                                  }
+                                  onNewTerminal={canManageTerminal() ? openNewTerminal : undefined}
+                                  newTerminalPending={newTerminalPending()}
+                                  onAddProject={addProjectFromEmptyState}
+                                />
+                              </Show>
                             )
 
                           const terminalId =
@@ -1594,17 +1615,22 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             firstUnboundTerminalLeafId() === leaf.id
                           )
                             return (
-                              <DevEmptyView
-                                circumstance="no-terminal"
-                                // The new terminal takes this pane's place; this leaf is not a placeholder.
-                                onNewTerminal={
-                                  canManageTerminal()
-                                    ? () => void startTerminal('device-default', leaf.id)
-                                    : undefined
-                                }
-                                newTerminalPending={newTerminalPending()}
-                                onAddProject={addProjectFromEmptyState}
-                              />
+                              <Show
+                                when={!firstTerminalStarting(runtimeSessionId)}
+                                fallback={<DevEmptyView circumstance="terminal-starting" />}
+                              >
+                                <DevEmptyView
+                                  circumstance="no-terminal"
+                                  // The new terminal takes this pane's place; this leaf is not a placeholder.
+                                  onNewTerminal={
+                                    canManageTerminal()
+                                      ? () => void startTerminal('device-default', leaf.id)
+                                      : undefined
+                                  }
+                                  newTerminalPending={newTerminalPending()}
+                                  onAddProject={addProjectFromEmptyState}
+                                />
+                              </Show>
                             )
 
                           return (

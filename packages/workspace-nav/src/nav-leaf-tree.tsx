@@ -310,17 +310,6 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                         <Show when={!group.project.machine && props.projectActions}>
                           {(actions) => actions()(group.project)}
                         </Show>
-                        <Show when={props.onCreateLeaf && !group.project.machine}>
-                          <ActionButton
-                            variant="ghost"
-                            size="icon-xs"
-                            tooltip={props.tooltips === false ? undefined : createLabel()}
-                            aria-label={`${createLabel()} in ${projectLabel().text}`}
-                            onClick={() => props.onCreateLeaf?.(group.project)}
-                          >
-                            <Plus aria-hidden="true" />
-                          </ActionButton>
-                        </Show>
                         <Show when={props.onOpenProjectSettings && !group.project.machine}>
                           <ActionButton
                             variant="ghost"
@@ -334,6 +323,18 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                             onClick={() => props.onOpenProjectSettings?.(group.project)}
                           >
                             <Settings2 aria-hidden="true" />
+                          </ActionButton>
+                        </Show>
+                        {/* New session is always the row's right-most action. */}
+                        <Show when={props.onCreateLeaf && !group.project.machine}>
+                          <ActionButton
+                            variant="ghost"
+                            size="icon-xs"
+                            tooltip={props.tooltips === false ? undefined : createLabel()}
+                            aria-label={`${createLabel()} in ${projectLabel().text}`}
+                            onClick={() => props.onCreateLeaf?.(group.project)}
+                          >
+                            <Plus aria-hidden="true" />
                           </ActionButton>
                         </Show>
                       </span>

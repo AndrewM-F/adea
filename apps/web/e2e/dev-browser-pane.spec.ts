@@ -1454,3 +1454,16 @@ for (const [pane, title, description] of [
     await expect(page.getByText('dev runtime status')).toHaveCount(0)
   })
 }
+
+test('a session without a lane opens one through the host default policy', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.route('**' + BROWSER_PANE_HARNESS_PATH + '**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
+  )
+  await page.goto(`${BROWSER_PANE_HARNESS_PATH}?lanes=none`)
+  await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+  const pane = page.getByRole('region', { name: 'Browser' })
+  await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
+  await expect(pane.getByRole('button', { name: 'Screenshot' })).toBeEnabled()
+  await expect(pane.getByText('Opening a browser for this session…')).toHaveCount(0)
+})

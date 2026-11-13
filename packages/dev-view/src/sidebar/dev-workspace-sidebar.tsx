@@ -774,7 +774,30 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       startSessionInCheckout(project)
       return
     }
-    setDialog(next)
+    // Worktrees ON: New session starts at once on a fresh worktree with a suggested branch name,
+    // and its first terminal opens into the default harness. Naming a branch first is what the
+    // New worktree row is for.
+    startSessionInNewWorktree(next)
+  }
+
+  const takenBranchNames = (projectId: string) =>
+    worktrees()
+      .filter((record) => record.projectId === projectId)
+      .flatMap((record) => [record.branchRef, record.headRef])
+      .filter((ref): ref is string => typeof ref === 'string')
+
+  const startSessionInNewWorktree = (state: Extract<DialogState, { kind: 'new-worktree' }>) => {
+    const branchName = suggestWorktreeName(takenBranchNames(state.project.id))
+    props.announce(`Starting a session in ${state.project.name}…`)
+    void (async () => {
+      let problem = await submitNewWorktree(state, branchName)
+      // The first worktree needs the folder Adea keeps worktrees in: ask for it once, then go on.
+      if (problem && worktreeNeedsRoot()) {
+        setWorktreeNeedsRoot(false)
+        problem = await authorizeWorktreeRoot(state, branchName)
+      }
+      if (problem) fail(`A session could not start in ${state.project.name}: ${problem}`)
+    })()
   }
 
   /** Worktrees OFF: "New session" starts a session in the main checkout; the runtime branches it. */
@@ -855,10 +878,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const popoverTarget = () => {
     const state = popoverState()
     if (!state) return undefined
-    const taken = worktrees()
-      .filter((record) => record.projectId === state.project.id)
-      .flatMap((record) => [record.branchRef, record.headRef])
-      .filter((ref): ref is string => typeof ref === 'string')
+    const taken = takenBranchNames(state.project.id)
     return {
       projectName: state.project.name,
       baseRefs: state.baseRefs ?? [state.baseRef],

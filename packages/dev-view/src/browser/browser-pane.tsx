@@ -760,9 +760,19 @@ export function BrowserPane(props: BrowserPaneProps) {
       })
   }
 
+  // A lane request in flight: the empty viewport keeps saying it is opening, not the last error.
+  const [creatingLane, setCreatingLane] = createSignal(false)
   async function createLane(kind: BrowserLane['kind']): Promise<void> {
     const fence = captureSessionFence()
     if (!fence) return
+    setCreatingLane(true)
+    try {
+      await requestLane(fence, kind)
+    } finally {
+      setCreatingLane(false)
+    }
+  }
+  async function requestLane(fence: DevUtilityFence, kind: BrowserLane['kind']): Promise<void> {
     clearScreenshotContext()
     const session = fence.context.runtimeSessionId!
     // `profilePolicyId` is REQUIRED by the contract. Omitting it made the
@@ -776,9 +786,12 @@ export function BrowserPane(props: BrowserPaneProps) {
         {}
       )
       if (!fence.isCurrent()) return
-      const policy = policies.items.find((item) =>
-        sameDevUtilityScope(item.scope, fence.context.scope)
-      )
+      // A policy minted for this scope wins; otherwise the host's scope-free default for the
+      // lane kind. The desktop host only offers the defaults (nil scope), so matching on scope
+      // alone never found one and the pane stayed on "Opening a browser" for good.
+      const policy =
+        policies.items.find((item) => sameDevUtilityScope(item.scope, fence.context.scope)) ??
+        policies.items.find((item) => item.id === `default:${kind}`)
       if (!policy) {
         setError({
           code: 'capability_unavailable',
@@ -1709,7 +1722,28 @@ export function BrowserPane(props: BrowserPaneProps) {
             fallback={
               <div class="dev-browser__viewport" data-state="no-lane">
                 <div class="dev-browser__viewport-state" role="status">
-                  <span class="dev-terminal-muted">Opening a browser for this session…</span>
+                  <Show
+                    when={!creatingLane() && paneError()}
+                    fallback={
+                      <span class="dev-terminal-muted">Opening a browser for this session…</span>
+                    }
+                  >
+                    {(shown) => (
+                      <>
+                        <span class="dev-terminal-muted">
+                          The browser did not open: {shown().message}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void createLane('task_owned')}
+                        >
+                          Try again
+                        </Button>
+                      </>
+                    )}
+                  </Show>
                 </div>
               </div>
             }
