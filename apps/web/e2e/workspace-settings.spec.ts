@@ -119,6 +119,38 @@ test('every settings section survives missing desktop services and repeated navi
   expect(errors).toEqual([])
 })
 
+test('a profile photo and username are set in Account & app and kept on this device', async ({
+  page,
+}) => {
+  const errors = await openSettingsHarness(page)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('tab', { name: 'Account & app', exact: true }).click()
+  const panel = settingsPanel(page, 'Account & app')
+  const photoRow = panel.locator('[data-slot="profile-photo-setting"]')
+  // A 2x1 PNG: the upload is center-cropped to a square.
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII=',
+    'base64'
+  )
+  await photoRow
+    .getByLabel('Profile photo file', { exact: true })
+    .setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: png })
+  await expect(photoRow.getByTestId('profile-photo-preview')).toHaveAttribute(
+    'src',
+    /^data:image\/(?:webp|jpeg);base64,/
+  )
+  await expect(photoRow.getByRole('button', { name: 'Change', exact: true })).toBeVisible()
+  const username = panel.getByRole('textbox', { name: 'Username', exact: true })
+  await username.fill('octy')
+  await username.press('Enter')
+  const stored = await page.evaluate(() => localStorage.getItem('adea:local-profile:v1'))
+  expect(JSON.parse(stored ?? '{}')).toMatchObject({ name: 'octy' })
+  await photoRow.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(photoRow.getByTestId('profile-photo-preview')).toHaveCount(0)
+  await expect(photoRow.getByRole('button', { name: 'Upload', exact: true })).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test('the app icon choice sits in Account & app and saves from there', async ({ page }) => {
   const errors = await openSettingsHarness(page, undefined, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })

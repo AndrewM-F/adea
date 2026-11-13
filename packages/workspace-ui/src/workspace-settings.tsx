@@ -38,6 +38,7 @@ import { ChatTimesSetting } from './chat-times-setting'
 import { FilesEditorSettings } from './files-editor-settings'
 import { LaunchSelectionSetting } from './launch-selection-setting'
 import { ThreadNamingSetting } from './thread-naming-setting'
+import { ProfileSettings } from './profile-settings'
 import { WorkspaceSettingsSectionBody } from './workspace-settings-panels'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -446,6 +447,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               {props.accountAuthenticated ? 'Sign out' : 'Sign in'}
             </Button>
           </SettingsRow>
+          <ProfileSettings />
         </Section>
         <Section title="App">
           <SettingsRow
