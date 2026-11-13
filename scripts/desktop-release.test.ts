@@ -8,73 +8,117 @@ import { dirname, join, resolve } from 'node:path'
 const root = resolve(import.meta.dir, '..')
 const read = (path: string) => readFileSync(resolve(root, path), 'utf8')
 
+type Step = string | Record<string, { command?: string; name?: string } | undefined>
 type Job = {
-  extends?: string | string[]
-  tags?: string[]
-  variables?: Record<string, string>
-  image?: { name: string; docker?: { platform?: string; user?: string } }
-  before_script?: string[]
-  stage?: string
-  needs?: (string | { job: string; optional?: boolean })[]
-  rules?: { if?: string; when?: string }[]
-  script?: string[]
-  resource_group?: string
-  interruptible?: boolean
+  macos?: { xcode: string }
+  machine?: { image: string }
+  resource_class?: string
+  steps: Step[]
 }
+type WorkflowJob = Record<
+  string,
+  {
+    context?: string[]
+    'serial-group'?: string
+    requires?: (string | Record<string, string[]>)[]
+    filters?: { tags?: { only?: string } }
+  }
+>
 
-describe('GitLab desktop release', () => {
-  const ci = Bun.YAML.parse(read('.gitlab-ci.yml')) as { include: ({ local?: string } | object)[] }
-  const jobs = Bun.YAML.parse(read('.gitlab/desktop-release.yml')) as Record<string, Job>
-  const base = jobs['.desktop-release-job']!
-  const mac = jobs['.desktop-release']!
-  const daily = jobs['desktop-daily:macos-arm64']!
-  const linux = jobs['desktop-daily:linux-x64']!
-  const stable = jobs['desktop-stable']!
+describe('CircleCI desktop release', () => {
+  const config = Bun.YAML.parse(read('.circleci/config.yml')) as {
+    jobs: Record<string, Job>
+    'job-groups': Record<string, { jobs: WorkflowJob[] }>
+    workflows: Record<string, { when: unknown; jobs: WorkflowJob[] }>
+  }
+  const workflow = config.workflows['desktop-release']!
+  const lane = config['job-groups']['desktop-release-lane']!
+  const entry = (name: string) => lane.jobs.find((job) => name in job)![name]!
+  const commands = (job: Job) =>
+    job.steps.flatMap((step) =>
+      typeof step === 'string'
+        ? []
+        : Object.values(step).flatMap((v) => (v?.command ? [v.command] : []))
+    )
 
-  test('is included from the pipeline', () => {
-    expect(ci.include).toContainEqual({ local: '.gitlab/desktop-release.yml' })
+  test('GitLab no longer runs release jobs', () => {
+    expect(read('.gitlab-ci.yml')).not.toContain('desktop-release')
+    expect(existsSync(resolve(root, '.gitlab/desktop-release.yml'))).toBe(false)
+    expect(existsSync(resolve(root, '.gitlab/desktop-qualify.yml'))).toBe(false)
   })
 
-  test('runs only in an enabled release tag pipeline, one at a time', () => {
-    expect(mac.extends).toEqual(['.adea-macos', '.desktop-release-job'])
-    expect(linux.extends).toEqual(['.adea-linux', '.desktop-release-job'])
-    expect(base.interruptible).toBe(false)
-    expect(base.resource_group).toBe('desktop-release')
-    for (const job of [base, stable]) {
-      expect(job.rules).toHaveLength(1)
-      const rule = job.rules![0]!.if!
-      expect(rule).toStartWith('$CI_COMMIT_TAG =~ /^v[0-9]+\\.[0-9]+\\.[0-9]+$/')
-      expect(rule).toContain('$DESKTOP_RELEASE_ENABLED == "true"')
-      expect(rule).not.toContain('||')
-    }
-    expect(daily.extends).toBe('.desktop-release')
-    expect(daily.rules).toBeUndefined()
-    expect(linux.rules).toBeUndefined()
-  })
-
-  test('builds linux-x64 in an x86-64 container, releasing as the unprivileged user', () => {
-    expect(linux.tags).toEqual(['linux-x64', 'tests'])
-    expect(linux.image?.docker).toEqual({ platform: '$ADEA_RUNNER_PLATFORM', user: 'root' })
-    expect(linux.variables?.ADEA_RUNNER_PLATFORM).toBe('linux/amd64')
-    // vp's file-access tracker breaks exec of the native tsc under emulation, so tasks run untracked.
-    expect(linux.variables?.ADEA_TASK_CACHE).toBe('off')
-    expect(linux.variables?.NODE_OPTIONS).toBeUndefined()
-    expect(linux.before_script!.join('\n')).not.toContain('desktop-release.sh')
-    expect(linux.script).toHaveLength(1)
-    expect(linux.script![0]).toStartWith('setpriv --reuid=ci --regid=ci --init-groups ')
-    expect(linux.script![0]).toEndWith("bash scripts/desktop-release.sh daily'")
-  })
-
-  test('publishes the daily before promoting, and promotion can be held', () => {
-    expect(daily.script).toEqual(['bash scripts/desktop-release.sh daily'])
-    expect(stable.script).toEqual(['bash scripts/desktop-release.sh stable'])
-    // Stable waits for the Linux daily without depending on its success.
-    expect(stable.needs).toEqual([
-      'desktop-daily:macos-arm64',
-      { job: 'desktop-daily:linux-x64', optional: true },
+  test('runs only for release tags, one release job at a time', () => {
+    expect(workflow.when).toEqual({
+      matches: { pattern: '^v[0-9]+\\.[0-9]+\\.[0-9]+$', value: '<< pipeline.git.tag >>' },
+    })
+    // CircleCI takes serial-group only on workflow invocations, and one key at most once per
+    // workflow, so the whole lane is a job group serialized as a unit.
+    expect(workflow.jobs).toEqual([
+      {
+        'desktop-release-lane': {
+          'serial-group': '<< pipeline.project.slug >>/desktop-release',
+          filters: { tags: { only: '/^v[0-9]+\\.[0-9]+\\.[0-9]+$/' } },
+        },
+      },
     ])
-    expect(stable.rules![0]!.when).toBe('always')
-    expect(stable.rules![0]!.if).toContain('$STABLE_PROMOTION_HELD != "true"')
+    expect(read('.circleci/config.yml')).not.toMatch(/^    serial-group:/m)
+    for (const job of lane.jobs) {
+      const [name, settings] = Object.entries(job)[0]!
+      expect(config.jobs[name]).toBeDefined()
+      expect(settings.filters?.tags?.only).toBe('/^v[0-9]+\\.[0-9]+\\.[0-9]+$/')
+    }
+    // Jobs that write the feed's shared files run one after another, never side by side.
+    expect(entry('desktop-daily-linux').requires).toEqual([
+      { 'desktop-daily-macos': ['success', 'failed', 'canceled'] },
+    ])
+  })
+
+  test('builds macOS on Apple silicon and linux-x64 natively, never emulated', () => {
+    expect(config.jobs['desktop-daily-macos']!.macos).toBeDefined()
+    expect(config.jobs['desktop-daily-macos']!.resource_class).toStartWith('m4pro.')
+    const linux = config.jobs['desktop-daily-linux']!
+    expect(linux.machine?.image).toStartWith('ubuntu-')
+    expect(linux.resource_class).not.toContain('arm')
+    for (const name of ['desktop-daily-macos', 'desktop-daily-linux'])
+      expect(commands(config.jobs[name]!)).toContain('bash scripts/desktop-release.sh daily')
+    expect(commands(config.jobs['desktop-stable']!)).toContain(
+      'bash scripts/desktop-release.sh stable'
+    )
+  })
+
+  test('the dailies get the key and feed contexts, and stable waits for Linux without needing it', () => {
+    for (const name of ['desktop-daily-macos', 'desktop-daily-linux'])
+      expect(entry(name).context).toEqual([
+        'release-feed',
+        'adea-desktop-release',
+        'release-please',
+      ])
+    expect(entry('desktop-stable').context).toEqual(['release-feed', 'release-please'])
+    expect(entry('desktop-stable').requires).toEqual([
+      'desktop-daily-macos',
+      { 'desktop-daily-linux': ['success', 'failed', 'canceled'] },
+    ])
+    expect(entry('desktop-qualify-linux').requires).toEqual(['desktop-daily-linux'])
+    expect(entry('desktop-qualify-linux').context).toBeUndefined()
+  })
+
+  test('the script takes the tag, commit and run id from CircleCI or GitHub Actions too', () => {
+    const script = read('scripts/desktop-release.sh')
+    expect(script).toContain('CI_COMMIT_TAG=${CIRCLE_TAG:-}')
+    expect(script).toContain('CI_COMMIT_SHA=${CI_COMMIT_SHA:-${CIRCLE_SHA1:-${GITHUB_SHA:-}}}')
+    // Descriptor signing takes only a positive integer run id: CircleCI's build number, never its
+    // workflow id (a UUID).
+    expect(script).toContain(
+      'CI_PIPELINE_ID=${CI_PIPELINE_ID:-${CIRCLE_BUILD_NUM:-${GITHUB_RUN_ID:-}}}'
+    )
+    expect(script).not.toContain('CIRCLE_WORKFLOW_ID')
+    // The GitLab release token reaches bun through its environment, never its arguments.
+    const link = script.slice(
+      script.indexOf('link_release() {'),
+      script.indexOf('\n}\n', script.indexOf('link_release() {'))
+    )
+    expect(link).toContain('LINK_TOKEN="$token"')
+    expect(link).not.toMatch(/"\$(token|CI_JOB_TOKEN|GITLAB_RELEASE_TOKEN)" "\$1"/)
   })
 
   test('the release script parses and never traces its secrets', () => {
@@ -92,12 +136,15 @@ describe('GitLab desktop release', () => {
 const FAKE_AWS = `#!/usr/bin/env bash
 set -euo pipefail
 op=$2; shift 2
-key=; body=; target=
+key=; body=; target=; query=; meta=; absent_only=
 while [ $# -gt 0 ]; do
   case "$1" in
     --key) key=$2; shift 2 ;;
     --body) body=$2; shift 2 ;;
-    --query|--bucket|--endpoint-url|--output|--content-type|--cache-control) shift 2 ;;
+    --query) query=$2; shift 2 ;;
+    --metadata) meta=\${2#sha256=}; shift 2 ;;
+    --if-none-match) absent_only=1; shift 2 ;;
+    --bucket|--endpoint-url|--output|--content-type|--cache-control) shift 2 ;;
     *) target=$1; shift ;;
   esac
 done
@@ -108,11 +155,20 @@ fi
 case "$op" in
   head-object)
     [ -f "$object" ] || { echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2; exit 254; }
-    wc -c < "$object" | tr -d ' ' ;;
+    size=$(wc -c < "$object" | tr -d ' ')
+    case "$query" in
+      *Metadata*) printf '%s\\t%s\\n' "$size" "$(cat "$object.meta" 2>/dev/null || echo None)" ;;
+      *) echo "$size" ;;
+    esac ;;
   get-object)
     [ -f "$object" ] || { echo "An error occurred (NoSuchKey) when calling the GetObject operation" >&2; exit 254; }
     cp "$object" "$target" ;;
-  put-object) mkdir -p "$(dirname "$object")"; cp "$body" "$object" ;;
+  put-object)
+    if [ -n "$absent_only" ] && [ -f "$object" ]; then
+      echo "An error occurred (PreconditionFailed) when calling the PutObject operation: At least one of the pre-conditions you specified did not hold" >&2; exit 254
+    fi
+    mkdir -p "$(dirname "$object")"; cp "$body" "$object"; rm -f "$object.meta"
+    [ -z "$meta" ] || printf '%s' "$meta" > "$object.meta" ;;
 esac
 `
 
@@ -226,7 +282,7 @@ describe('desktop release feed upload', () => {
     feed.publish('adea/v1.0.0/app.zip', 'old-bytes')
     const pointer = feed.stage('adea/channels/daily.json', '{}', 'no-cache')
     feed.plan([staged, pointer])
-    const result = feed.run('upload')
+    const result = feed.run('upload content && upload live')
     expect(result.status).toBe(1)
     expect(result.output).toContain(
       'refusing: immutable adea/v1.0.0/app.zip exists with other bytes'
@@ -243,7 +299,7 @@ describe('desktop release feed upload', () => {
     const fresh = feed.stage('adea/v1.0.0/release.json', '{"tag":"v1.0.0"}')
     const pointer = feed.stage('adea/channels/daily.json', '{}', 'no-cache')
     feed.plan([kept, fresh, pointer])
-    const result = feed.run('upload')
+    const result = feed.run('upload content && upload live')
     expect(result.status).toBe(0)
     expect(result.output).toContain('  exists adea/v1.0.0/app.zip')
     expect(result.output).toContain('  uploaded adea/v1.0.0/release.json')
@@ -252,11 +308,62 @@ describe('desktop release feed upload', () => {
 
   test('a HEAD failure other than not-found fails instead of counting as absent', () => {
     const feed = feedFixture()
-    feed.plan([feed.stage('adea/v1.0.0/app.zip', 'bytes')])
-    const result = feed.run('upload', { FAKE_HEAD_ERROR: '403' })
+    const staged = feed.stage('adea/v1.0.0/app.zip', 'bytes')
+    feed.publish('adea/v1.0.0/app.zip', 'other')
+    feed.plan([staged])
+    const result = feed.run('upload content', { FAKE_HEAD_ERROR: '403' })
     expect(result.status).toBe(1)
     expect(result.output).toContain('refusing: could not tell whether adea/v1.0.0/app.zip exists')
-    expect(existsSync(join(feed.bucket, 'adea/v1.0.0/app.zip'))).toBe(false)
+    expect(readFileSync(join(feed.bucket, 'adea/v1.0.0/app.zip'), 'utf8')).toBe('other')
+  })
+
+  test('the content goes up first, and the pointers and installers only in the live phase', () => {
+    const feed = feedFixture()
+    const asset = feed.stage('adea/v1.0.0/app.zip', 'bytes')
+    const release = feed.stage('adea/v1.0.0/release.json', '{"tag":"v1.0.0"}', 'no-cache')
+    const ledger = feed.stage('adea/index.json', '{}', 'no-cache')
+    const installer = feed.stage('adea/install/install.sh', 'echo', 'no-cache')
+    const pointer = feed.stage('adea/channels/daily.json', '{}', 'no-cache')
+    feed.plan([asset, release, ledger, installer, pointer])
+    expect(feed.run('upload content').status).toBe(0)
+    for (const key of ['adea/v1.0.0/app.zip', 'adea/v1.0.0/release.json', 'adea/index.json'])
+      expect(existsSync(join(feed.bucket, key))).toBe(true)
+    for (const key of ['adea/install/install.sh', 'adea/channels/daily.json'])
+      expect(existsSync(join(feed.bucket, key))).toBe(false)
+    const live = feed.run('upload live')
+    expect(live.status).toBe(0)
+    expect(live.output).not.toContain('adea/v1.0.0/app.zip')
+    expect(existsSync(join(feed.bucket, 'adea/channels/daily.json'))).toBe(true)
+    // Each write carries its digest, so later checks compare bytes without downloading them.
+    expect(readFileSync(join(feed.bucket, 'adea/v1.0.0/app.zip.meta'), 'utf8')).toBe(asset.sha256)
+  })
+
+  test('an immutable file that appears during the upload is compared, never overwritten', () => {
+    const feed = feedFixture()
+    const staged = feed.stage('adea/v1.0.0/app.zip', 'new-bytes')
+    feed.plan([staged])
+    // Another runner wrote it first: the If-None-Match put is refused, and the bytes compared.
+    feed.publish('adea/v1.0.0/app.zip', 'racer-bytes')
+    const result = feed.run('upload content')
+    expect(result.status).toBe(1)
+    expect(result.output).toContain(
+      'refusing: immutable adea/v1.0.0/app.zip exists with other bytes'
+    )
+    expect(readFileSync(join(feed.bucket, 'adea/v1.0.0/app.zip'), 'utf8')).toBe('racer-bytes')
+  })
+
+  test('the daily and the promotion verify the feed before the live phase', () => {
+    const script = read('scripts/desktop-release.sh')
+    for (const end of [script.indexOf('\n  exit 0\nfi'), script.length]) {
+      const part = script.slice(0, end)
+      const content = part.lastIndexOf('upload content')
+      const verify = part.lastIndexOf('release-finalize-cli.js')
+      const live = part.lastIndexOf('upload live')
+      expect(content).toBeGreaterThan(-1)
+      expect(content).toBeLessThan(verify)
+      expect(verify).toBeLessThan(live)
+    }
+    expect(script).not.toMatch(/^\s*upload\s*$/m)
   })
 
   test('a retry of an already-published daily reads the published manifest for the release links', () => {

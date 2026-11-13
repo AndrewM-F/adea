@@ -5,8 +5,6 @@ include:
       - templates/base.yml
       - templates/security.yml
       - templates/bun.yml
-  - local: .gitlab/desktop-release.yml
-  - local: .gitlab/desktop-qualify.yml
 
 # Vite Task's cache (node_modules/.vite/task-cache), carried from one job to the next. Every job
 # starts from a clean checkout (GIT_CLEAN_FLAGS -ffdx), so without this every `vp run` in every job

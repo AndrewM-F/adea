@@ -8,12 +8,58 @@
 # publish: only after a release; builds the released commit and runs the repo's own publish
 #   script, which skips versions npm already has. npm trusted publishing (OIDC), no provenance.
 #   Publishes @adea-ai/audio and @adea-ai/spatial.
+#
+# desktop-release: on a release tag (v<version>, a GitLab "Tag Push" trigger), builds and publishes
+#   the desktop daily for macOS arm64 and linux-x64 (app and CLI) to the release feed
+#   (https://adea.dev/releases/) with scripts/desktop-release.sh, qualifies the Linux installer, then
+#   promotes the newest qualified daily to stable once its soak has passed. All the logic is in the
+#   scripts, so the jobs stay thin enough to move to another CI as they are. GitLab's own runners
+#   only test merge requests.
+#   Contexts: release-feed (CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, optional
+#   STABLE_PROMOTION_HELD=true), adea-desktop-release (DESKTOP_UPDATE_SIGNING_KEY_B64, base64 of the
+#   update key PEM, key id adea-desktop-2026b) and release-please (GITLAB_RELEASE_TOKEN, which links
+#   the files on the GitLab release).
 version: 2.1
 
 parameters:
   release_tooling_ref:
     type: string
     default: v1
+
+commands:
+  release-tools:
+    description: The toolchain .mise.toml pins, plus the aws CLI for the feed's R2 uploads
+    steps:
+      - run:
+          name: Install mise, the pinned tools and the aws CLI
+          command: |
+            curl -fsSL https://mise.run | MISE_VERSION=v2026.11.5 MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh
+            "$HOME/.local/bin/mise" trust --yes "$PWD/.mise.toml"
+            "$HOME/.local/bin/mise" install --yes
+            # A static PATH prefix: bun's script shells source BASH_ENV too, and a live `mise env`
+            # there replaces PATH (node_modules/.bin, or the tools in another directory, go missing).
+            echo "export PATH=\"$("$HOME/.local/bin/mise" bin-paths | paste -sd: -):\$PATH\"" >> "$BASH_ENV"
+            if ! command -v aws >/dev/null; then
+              if [ "$(uname -s)" = Darwin ]; then HOMEBREW_NO_AUTO_UPDATE=1 brew install awscli
+              else
+                curl -fsSL -o /tmp/awscli.zip "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip"
+                unzip -q /tmp/awscli.zip -d /tmp && sudo /tmp/aws/install
+              fi
+            fi
+  linux-desktop-packages:
+    description: The system libraries the Linux desktop build links and launches against
+    parameters:
+      extra:
+        type: string
+        default: ''
+    steps:
+      - run:
+          name: Install the Linux desktop build packages
+          command: |
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends unzip jq libx11-dev libxrandr-dev \
+              libxfixes-dev libxi-dev libxcursor-dev libxcomposite-dev libxdamage-dev libxext-dev \
+              libxrender-dev libxtst-dev libasound2-dev libnss3 libgbm1 << parameters.extra >> >/dev/null
 
 jobs:
   release:
@@ -110,6 +156,117 @@ jobs:
             export NPM_ID_TOKEN NPM_CONFIG_PROVENANCE=false
             bun scripts/publish-packages.mjs
 
+  desktop-daily-macos:
+    macos:
+      xcode: 26.2.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - release-tools
+      - run:
+          name: Build and publish the macOS arm64 daily
+          no_output_timeout: 60m
+          command: bash scripts/desktop-release.sh daily
+
+  # Native x86-64: Electrobun's linux-x64 Hutch cannot run under Rosetta emulation.
+  desktop-daily-linux:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
+    steps:
+      - checkout
+      - linux-desktop-packages
+      - release-tools
+      - run:
+          name: Build and publish the linux-x64 daily (app and CLI)
+          no_output_timeout: 60m
+          command: bash scripts/desktop-release.sh daily
+
+  # Installer qualification for the linux-x64 daily (adea#36): downloads the tag's linux-x64 files
+  # from the feed, runs the real installer on this disposable VM, observes the installed app with
+  # app-framework's `release-step qualify`, and keeps the receipts as job artifacts.
+  desktop-qualify-linux:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
+    environment:
+      FRAMEWORK_DISPOSABLE_RUNNER: 'true'
+    steps:
+      - checkout
+      - linux-desktop-packages:
+          extra: xvfb dbus dbus-x11
+      - release-tools
+      - run: git fetch -q origin main && bun install --frozen-lockfile
+      - run:
+          name: Download the tag's linux-x64 files from the feed
+          command: |
+            payloads="$HOME/payloads" && mkdir -p "$payloads"
+            base="https://adea.dev/releases/adea/$CIRCLE_TAG"
+            curl -fsS --retry 3 "$base/release.json" | jq -r '.assets[].name | select(test("linux-x64"))' |
+              while read -r name; do
+                echo "downloading $name"
+                curl -fsSL --retry 3 -o "$payloads/$name" "$base/$name"
+              done
+            [ -n "$(ls -A "$payloads")" ] || { echo "no linux-x64 files on release $CIRCLE_TAG"; exit 1; }
+      - run:
+          name: Qualify the installer
+          command: |
+            export RELEASE_TAG="$CIRCLE_TAG" SOURCE_SHA="$CIRCLE_SHA1"
+            cd apps/desktop
+            xvfb-run -a dbus-run-session -- bunx --bun adea-release-step qualify linux-x64 "$HOME/payloads"
+      - run:
+          name: Keep the receipts
+          when: always
+          command: mkdir -p /tmp/qualification && cp "$HOME"/payloads/*-test-*.json /tmp/qualification/ 2>/dev/null || true
+      - store_artifacts:
+          path: /tmp/qualification
+
+  # Promotes the newest qualified daily (not only this tag's) once its 96 h soak has passed;
+  # otherwise it promotes nothing and succeeds. STABLE_PROMOTION_HELD=true in release-feed holds it.
+  desktop-stable:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium
+    steps:
+      - run:
+          name: Stop when promotion is held
+          command: |
+            if [ "${STABLE_PROMOTION_HELD:-}" = true ]; then echo "stable promotion is held"; circleci-agent step halt; fi
+      - checkout
+      - release-tools
+      - run:
+          name: Promote to stable
+          command: bash scripts/desktop-release.sh stable
+
+# The release lane, serialized as one unit by the serial-group on its workflow invocation: one
+# tag's jobs finish before the next tag's start, and inside a tag the jobs that write the feed's
+# shared files (release.json, index.json, channels) run one after another.
+job-groups:
+  desktop-release-lane:
+    jobs:
+      - desktop-daily-macos:
+          context: [release-feed, adea-desktop-release, release-please]
+          filters: &release-tags
+            tags:
+              only: /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      # After macOS whatever its outcome: a broken macOS lane never holds back Linux.
+      - desktop-daily-linux:
+          context: [release-feed, adea-desktop-release, release-please]
+          requires:
+            - desktop-daily-macos: [success, failed, canceled]
+          filters: *release-tags
+      - desktop-qualify-linux:
+          requires: [desktop-daily-linux]
+          filters: *release-tags
+      # Stable waits for the Linux daily too (a tag promoted first refuses the Linux cut), but not on
+      # its success: a broken Linux lane never holds back stable.
+      - desktop-stable:
+          context: [release-feed, release-please]
+          requires:
+            - desktop-daily-macos
+            - desktop-daily-linux: [success, failed, canceled]
+          filters: *release-tags
+
 workflows:
   release:
     when:
@@ -120,3 +277,15 @@ workflows:
       - publish:
           requires: [release]
           context: npm-publish
+
+  desktop-release:
+    when:
+      matches:
+        pattern: ^v[0-9]+\.[0-9]+\.[0-9]+$
+        value: << pipeline.git.tag >>
+    jobs:
+      - desktop-release-lane:
+          serial-group: << pipeline.project.slug >>/desktop-release
+          filters:
+            tags:
+              only: /^v[0-9]+\.[0-9]+\.[0-9]+$/

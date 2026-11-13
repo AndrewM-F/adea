@@ -7,28 +7,37 @@ publication is deferred so source version updates cannot bypass platform qualifi
 
 ## Desktop release lane
 
-The desktop app releases from GitLab release tag pipelines, with the app-framework's local
-release mode (`.gitlab/desktop-release.yml`, `scripts/desktop-release.sh`):
+The desktop app releases from CircleCI on each release tag, with the app-framework's local
+release mode (`.circleci/config.yml` workflow `desktop-release`, `scripts/desktop-release.sh`).
+GitLab's runners only test merge requests. The jobs are thin wrappers around the script, which
+reads GitLab, CircleCI or GitHub Actions variable names, so the lane can move to another CI as is.
 
-- Release Please (CircleCI) tags each release `v<version>` on main. That tag's pipeline runs
-  `desktop-daily:macos-arm64` on the Mac shell runner: it cuts the daily for the tag's commit,
+- Release Please (CircleCI) tags each release `v<version>` on main, and CircleCI's GitLab
+  "Tag Push" trigger starts the `desktop-release` workflow for the tag.
+  `desktop-daily-macos` (CircleCI macOS, Apple silicon) cuts the daily for the tag's commit,
   builds the macOS ARM64 installer, update archive and CLI archive (ad-hoc signed; there is no
   Developer ID), signs the channel descriptors with the update key, uploads the staged tree to
-  the release feed (Cloudflare R2, served at `https://adea.dev/releases/adea/`) in plan order with
-  the channel pointers last, verifies the feed and links every file on the GitLab release.
+  the release feed (Cloudflare R2, served at `https://adea.dev/releases/adea/`), verifies the
+  release from the feed, and only then uploads the channel pointers and installers that clients
+  follow. Immutable files are written only if absent and must match by SHA-256. It then links
+  every file on the GitLab release.
+- `desktop-daily-linux` adds the Linux x64 app and CLI to the same release, on a native x86-64
+  VM. Electrobun's linux-x64 Hutch cannot run under Rosetta, which is why this left the Mac's
+  emulated Docker runner. `desktop-qualify-linux` then runs the real installer from the feed on a
+  disposable VM (`release-step qualify`) and keeps the receipts as job artifacts.
 - `desktop-stable` then promotes the newest qualified daily once 96 hours have passed since the
-  last stable, so stable moves about every four days. It signs nothing: each daily already
-  carries its stable descriptors. `STABLE_PROMOTION_HELD=true` holds promotion. It runs only in
-  a release tag's pipeline: when nothing has soaked yet it promotes nothing and succeeds, and no
-  later attempt is scheduled. After the soak, use Retry on `desktop-stable` in the newest release
-  tag's pipeline (or wait for the next release tag) to promote.
-- Both jobs run only when the protected project variable `DESKTOP_RELEASE_ENABLED` is `true`,
-  one at a time (`resource_group: desktop-release`). The update key and R2 token are protected,
-  masked project variables, so only protected tags see them; the script decodes the key into the
-  signing process's environment alone.
-- `desktop-daily:linux-x64` adds the Linux x64 build to the same release, in an x86-64
-  container on the Docker runner (emulated through Rosetta, so slow). It installs the build's
-  display libraries and the aws CLI as root, then releases as the image's unprivileged user.
+  last stable, so stable moves about every four days. It waits for both dailies, but not on the
+  Linux daily's success. It signs nothing: each daily already carries its stable descriptors.
+  `STABLE_PROMOTION_HELD=true` in the `release-feed` context holds promotion. When nothing has
+  soaked yet it promotes nothing and succeeds; after the soak, rerun `desktop-stable` in the
+  newest tag's workflow (or wait for the next release tag) to promote.
+- The jobs form one job group, `desktop-release-lane`, serialized as a unit by the `serial-group`
+  on its workflow invocation, so one tag's lane finishes before the next tag's starts. Inside a
+  tag, the Linux daily runs after the macOS daily (whatever its outcome), since both rewrite the
+  release's shared files. Secrets live in CircleCI contexts:
+  `release-feed` (R2 token), `adea-desktop-release` (update key) and `release-please`
+  (`GITLAB_RELEASE_TOKEN`, for the release links). The script decodes the key into the signing
+  process's environment alone.
 - Windows x64 has no release runner yet, so a release records it as skipped.
   `release-local.sh desktop` (adea-ai/misc/local-release) runs the same steps from a machine by
   hand and stays the fallback (daily and stable only; it refuses an Adea dev release). Off GitHub Actions the script
