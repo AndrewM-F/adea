@@ -1,11 +1,11 @@
 import { ClientOnly, createFileRoute } from '@tanstack/solid-router'
 import { createServerOnlyFn } from '@tanstack/solid-start'
 import { getRequestHeader } from '@tanstack/solid-start/server'
-import { Heading } from '@adea-ai/ui/components/ui/typography'
 
-import lazyComponent from '../../components/lazy-component'
+import { EarlyAccessNotice } from '../../components/early-access-notice'
 import { isDesktopRuntime } from '../../lib/desktop-bridge'
 import { ENTRY_ACCESS_HEADER } from '../http-policy.mjs'
+import { workspaceMount } from '../workspace-mount-lazy'
 
 function Loading() {
   return (
@@ -15,40 +15,21 @@ function Loading() {
   )
 }
 
-const WorkspaceMount = lazyComponent(() => import('../workspace-mount').then((m) => m.default), {
-  loading: Loading,
-  ssr: false,
-})
+// The desktop app and local development render the workspace here. The deployed site is Octy
+// alone: the worker sends its root to Today, and its build carries no workspace at all.
+const WorkspaceMount = workspaceMount(Loading)
 
 // Packaged desktop only: the workspace sits four lazy chunks below this route
 // (mount, navigation entry, desktop entry), and each one is otherwise found only
 // after the one above it has loaded and rendered. Starting all of them here lets
 // them download together. The specifiers match the lazy boundaries, so the
-// module map deduplicates the later imports.
+// module map deduplicates the later imports. The build-time constant lets
+// the server and web builds drop these imports.
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 if (__ADEA_DESKTOP_COMPONENTS__ && isDesktopRuntime()) {
   void import('../workspace-mount')
   void import('../../components/workspace-navigation-entry')
   void import('../../components/desktop-workspace-entry')
-}
-
-function EarlyAccessNotice() {
-  return (
-    <main class="auth-shell">
-      <section class="auth-panel" aria-labelledby="early-access-title">
-        <p class="auth-eyebrow">Adea</p>
-        <Heading as="h1" size="display" data-auth-title id="early-access-title">
-          Adea is in early access
-        </Heading>
-        <p class="auth-introduction" role="status">
-          Please reach out on github if you&apos;d like to contribute.
-        </p>
-        <a href="https://github.com/adea-ai/adea" target="_blank" rel="noreferrer">
-          Adea on GitHub
-        </a>
-      </section>
-    </main>
-  )
 }
 
 /**

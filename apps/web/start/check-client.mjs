@@ -7,10 +7,6 @@ import {
   forbiddenClientModule,
   PRIVATE_ENV_NAMES,
 } from './client-policy.mjs'
-import {
-  assertClientBundleBudgets,
-  inspectClientBundle,
-} from '../../../scripts/client-bundle-budgets.mjs'
 
 const clientDirectory = fileURLToPath(new URL('../dist/client/', import.meta.url))
 const modules = JSON.parse(
@@ -79,19 +75,34 @@ for (const path of await filesUnder(clientDirectory)) {
   })
 }
 if (chunks.length === 0) throw new Error('No built client JavaScript found; run start:build first')
-const bundle = inspectClientBundle(chunks)
-assertClientBundleBudgets(bundle)
+// octy.ink serves Octy alone. The workspace ships only in the desktop build, so no chunk of it
+// may reach this output (the workspace budgets measure the desktop lane's own graph).
+const workspaceChunks = chunks.filter(({ file }) =>
+  /(?:^|\/)(?:workspace-mount|workspace-navigation-entry|workspace-shell|conventional-workspace-entry)-/.test(
+    file
+  )
+)
+if (workspaceChunks.length)
+  throw new Error(
+    `Browser workspace in web output: ${workspaceChunks.map(({ file }) => file).join(', ')}`
+  )
+const total = chunks.reduce(
+  (sum, chunk) => ({
+    fileCount: sum.fileCount + 1,
+    rawBytes: sum.rawBytes + chunk.bytes,
+    gzipBytes: sum.gzipBytes + chunk.gzipBytes,
+  }),
+  { fileCount: 0, rawBytes: 0, gzipBytes: 0 }
+)
 // Static workspace documents would allow an unexpected route to evade the
 // per-request access check. This preview deliberately has no prerendered HTML.
 const html = (await filesUnder(clientDirectory)).filter((path) => path.endsWith('.html'))
 if (html.length) throw new Error(`Unexpected static HTML in gated preview: ${html.join(', ')}`)
 console.log(
   JSON.stringify({
-    clientJavaScriptFiles: bundle.total.fileCount,
-    clientJavaScriptBytes: bundle.total.rawBytes,
-    clientJavaScriptGzipBytes: bundle.total.gzipBytes,
-    startup: bundle.startup,
-    views: bundle.views,
+    clientJavaScriptFiles: total.fileCount,
+    clientJavaScriptBytes: total.rawBytes,
+    clientJavaScriptGzipBytes: total.gzipBytes,
     modules: modules.length,
   })
 )

@@ -1,0 +1,172 @@
+import { createResource, createSignal, Match, Show, Switch } from 'solid-js'
+import { Link } from '@tanstack/solid-router'
+import { ArrowLeft } from 'lucide-solid'
+import {
+  useAgentListQuery,
+  useArtifactListQuery,
+  useChannelListQuery,
+  useMarkChannelReadMutation,
+  useMarkThreadReadMutation,
+  useTaskListQuery,
+} from '@adea-ai/data'
+import { AgentHqQueryProvider, useWorkspaceEventStream } from '@adea-ai/data/provider'
+import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
+import { Callout, CalloutTitle } from '@adea-ai/ui/components/ui/callout'
+import { EmptyState } from '@adea-ai/ui/components/ui/empty'
+import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { ConversationSurface } from '@adea-ai/workspace-ui/conversation-surface'
+
+import { remoteClient, remoteUserId } from '../../lib/remote-client'
+import { connectRemoteWorkspace } from '../../lib/remote-relay'
+
+type ConversationProps = Readonly<{ workspaceId: string; channelId: string }>
+
+/**
+ * One conversation (Octy Mobile C2–C8): its history and the composer, the same surface the desktop
+ * app uses. The workspace's machine is connected first, so sealed messages open here and a turn
+ * runs on that machine, queued while it sleeps. Until the main machine approves this browser,
+ * messages stay sealed and the page offers to ask.
+ */
+export function ConversationPage(props: ConversationProps) {
+  return (
+    <AgentHqQueryProvider>
+      <Conversation workspaceId={props.workspaceId} channelId={props.channelId} />
+    </AgentHqQueryProvider>
+  )
+}
+
+function Conversation(props: ConversationProps) {
+  const client = remoteClient()
+  const [workspace] = createResource(
+    () => props.workspaceId,
+    async (id) => (await client.listWorkspaces()).find((entry) => entry.id === id) ?? null
+  )
+  const [access] = createResource(
+    () => workspace() ?? undefined,
+    (entry) => connectRemoteWorkspace(entry).catch(() => 'no_machine' as const)
+  )
+  const [userId] = createResource(remoteUserId)
+  const workspaceId = () => props.workspaceId
+  const channels = useChannelListQuery(client, workspaceId)
+  const agents = useAgentListQuery(client, workspaceId)
+  const artifacts = useArtifactListQuery(client, workspaceId)
+  const tasks = useTaskListQuery(client, workspaceId)
+  const markChannel = useMarkChannelReadMutation(client, workspaceId)
+  const markThread = useMarkThreadReadMutation(client, workspaceId)
+  useWorkspaceEventStream({
+    workspaceId,
+    url: () => client.workspaceEventStreamUrl(props.workspaceId),
+    headers: () => client.eventStreamHeaders(),
+  })
+  const channel = () => channels.data?.find((entry) => entry.id === props.channelId)
+  // Drafts live in the shared workspace store, keyed by conversation, as on the desktop.
+  const draft = useWorkspaceState((state) => state.drafts[props.channelId] ?? '')
+  const [threadDraft, setThreadDraft] = createSignal('')
+  const [threadRoot, setThreadRoot] = createSignal<string | null>(null)
+
+  return (
+    <div class="flex min-h-0 flex-1 flex-col gap-3">
+      <Switch>
+        <Match when={workspace.error || channels.isError}>
+          <EmptyState
+            announceAs="alert"
+            title="Can't load this conversation"
+            detail="Check your connection and try again."
+            actionLabel="Try again"
+            action={() => window.location.reload()}
+          />
+        </Match>
+        <Match when={workspace.state === 'ready' && workspace() === null}>
+          <EmptyState title="Conversation not found" detail="It may have been archived." />
+        </Match>
+        <Match when={access.loading || channels.isPending}>
+          <div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading conversation">
+            <Skeleton class="h-16 w-3/4" />
+            <Skeleton class="h-16 w-2/3 self-end" />
+            <Skeleton class="h-16 w-3/4" />
+          </div>
+        </Match>
+        <Match when={!channel()}>
+          <EmptyState title="Conversation not found" detail="It may have been archived." />
+        </Match>
+        <Match when={channel()}>
+          {(current) => (
+            <>
+              <Show when={access() === 'needs_approval'}>
+                <Callout variant="info" size="sm">
+                  <CalloutTitle>Approve this browser to read and send</CalloutTitle>
+                  <Link to="/approvals" class="text-primary font-medium">
+                    Ask your main machine
+                  </Link>
+                </Callout>
+              </Show>
+              <Show when={access() === 'no_machine'}>
+                <Callout variant="warning" size="sm">
+                  <CalloutTitle>No machine is online</CalloutTitle>
+                  Messages wait for one to wake.
+                </Callout>
+              </Show>
+              <div class="flex min-h-0 flex-1 flex-col">
+                <ConversationSurface
+                  agents={agents.data ?? []}
+                  artifacts={artifacts.data ?? []}
+                  channel={current()}
+                  client={client}
+                  currentUserId={userId()}
+                  draft={draft()}
+                  onDraftChange={(value) => workspaceStore.getState().setDraft(current().id, value)}
+                  headerLeading={
+                    <Link
+                      to="/chat"
+                      aria-label="All conversations"
+                      class="text-muted-foreground hover:bg-surface-hover -ms-2 flex size-10 shrink-0 items-center justify-center rounded-md"
+                    >
+                      <ArrowLeft class="size-5" aria-hidden="true" />
+                    </Link>
+                  }
+                  onOpenTask={() => {}}
+                  onMarkRead={(lastReadSequence) =>
+                    markChannel
+                      .mutateAsync({ action: 'read', channelId: current().id, lastReadSequence })
+                      .then(() => undefined)
+                  }
+                  onMarkUnread={() =>
+                    markChannel
+                      .mutateAsync({ action: 'unread', channelId: current().id })
+                      .then(() => undefined)
+                  }
+                  onMarkThreadRead={(rootId, lastReadSequence) =>
+                    markThread
+                      .mutateAsync({
+                        action: 'read',
+                        channelId: current().id,
+                        lastReadSequence,
+                        threadRootMessageId: rootId,
+                      })
+                      .then(() => undefined)
+                  }
+                  onMarkThreadUnread={(rootId) =>
+                    markThread
+                      .mutateAsync({
+                        action: 'unread',
+                        channelId: current().id,
+                        threadRootMessageId: rootId,
+                      })
+                      .then(() => undefined)
+                  }
+                  onThreadDraftChange={setThreadDraft}
+                  onThreadChange={setThreadRoot}
+                  searchTargetMessageId={null}
+                  tasks={tasks.data ?? []}
+                  threadDraft={threadDraft()}
+                  threadRootMessageId={threadRoot()}
+                  workspaceId={props.workspaceId}
+                />
+              </div>
+            </>
+          )}
+        </Match>
+      </Switch>
+    </div>
+  )
+}

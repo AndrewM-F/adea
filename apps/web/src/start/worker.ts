@@ -4,10 +4,11 @@ import handler, { createServerEntry } from '@tanstack/solid-start/server-entry'
 import { readRuntimeNodeServiceTrust } from '@adea-ai/db'
 import { PI_DEVICE_RELAY_CONNECT_PATH } from '@adea-ai/types/pi-device-relay'
 
+import { WORKSPACE_LANE } from '../lib/workspace-lane'
 import { captureWaitUntil } from '../server/background-task'
 import { applicationDatabase } from '../server/database'
 import { handlePiDeviceRelayConnect } from '../server/pi-device-relay-connect'
-import { readWorkspaceEntryAccess } from '../server/workspace-entry-access'
+import { readRemoteEntryAccess, readWorkspaceEntryAccess } from '../server/workspace-entry-access'
 import {
   captureWorkerBindings,
   hydrateSecretStoreBindings,
@@ -16,8 +17,11 @@ import {
 import { withRequestScope } from '../server/request-scope'
 import { runWithGateRequest } from '../server/gate-request-context'
 import {
+  documentGate,
   failure,
   finalizeDynamicResponse,
+  OCTY_HOME,
+  remoteDocumentPolicy,
   rootDocumentPolicy,
   stripEntryAccessHeader,
   withEntryAccess,
@@ -31,9 +35,9 @@ export { SimAuthorityEntrypoint as SimAuthority } from './sim-authority-entrypoi
  *
  * Cloudflare bindings are captured here for synchronous Hyperdrive
  * resolution, the migration-era dynamic response policy is applied to every
- * response, and the root document is gated: the account allowlist decides
- * before any workspace document is rendered. Unsigned visitors are redirected
- * to sign-in; denied accounts render the early-access notice inside the route
+ * response, and every Octy page is gated: a signed-in account (and the allowlist, when one is
+ * configured) decides before anything renders. Signed-out visitors are redirected
+ * to sign-in, whatever the path; denied accounts render the early-access notice inside the route
  * (the decision travels on an internal header that inbound requests cannot
  * forge because it is stripped first).
  */
@@ -58,30 +62,41 @@ export default createServerEntry({
         })
       )
     try {
-      const rejected = rootDocumentPolicy(request, process.env.ADEA_WEB_UI_ENABLED)
+      const remote = remoteDocumentPolicy(request)
+      if (remote) return remote
+      const rejected = rootDocumentPolicy(request)
       if (rejected) return rejected
 
       const stripped = stripEntryAccessHeader(request)
       const { pathname, search } = new URL(stripped.url)
       let forwarded = stripped
       let gateCookies: string[] = []
-      if (pathname === '/') {
+      const readable = stripped.method === 'GET' || stripped.method === 'HEAD'
+      const gated = readable ? documentGate(pathname, WORKSPACE_LANE) : null
+      if (gated) {
         // Start's request storage does not exist yet at entry time, so the gate
         // reads the session through its own request-bound context and returns
         // any refreshed session cookie for this response.
         const gate = await runWithGateRequest(stripped, () =>
-          withRequestScope(() => readWorkspaceEntryAccess())
+          withRequestScope(() =>
+            gated === 'workspace' ? readWorkspaceEntryAccess() : readRemoteEntryAccess()
+          )
         )
         gateCookies = gate.cookies
-        if (gate.result === 'sign-in') {
-          // Carry the requested search through sign-in so a deep link such as
-          // ?view=chat&scene=home still resolves after authenticating. Only the
-          // root document is gated, so the target is same-origin by
-          // construction and the sign-in page re-validates it anyway.
-          const returnTo = search ? `/?${search.slice(1)}` : '/'
+        // On octy.ink the root is only a way in: it opens Today.
+        const octyRoot = gated === 'octy' && pathname === '/'
+        if (gate.result === 'sign-in' || octyRoot) {
+          // Carry the requested page and search through sign-in so a deep link
+          // still resolves after authenticating. Only same-origin documents are
+          // gated, so the target is same-origin by construction and the sign-in
+          // page re-validates it anyway.
+          const target = octyRoot ? OCTY_HOME : `${pathname}${search}`
           const headers = new Headers({
             'Cache-Control': 'private, no-store',
-            Location: `/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`,
+            Location:
+              gate.result === 'sign-in'
+                ? `/auth/sign-in?returnTo=${encodeURIComponent(target)}`
+                : target,
           })
           for (const cookie of gateCookies) headers.append('Set-Cookie', cookie)
           return new Response(null, { status: 307, headers })

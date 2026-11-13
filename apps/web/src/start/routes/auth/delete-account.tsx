@@ -4,7 +4,7 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { DeleteAccountForm } from '../../../components/delete-account-form'
 
 export const Route = createFileRoute('/auth/delete-account')({
-  head: () => ({ meta: [{ title: 'Delete your account | Adea' }] }),
+  head: () => ({ meta: [{ title: 'Delete your account | Octy' }] }),
   component: DeleteAccountPage,
 })
 
@@ -16,7 +16,7 @@ function DeleteAccountPage() {
   return (
     <main class="auth-shell">
       <section class="auth-panel" aria-labelledby="delete-account-title">
-        <p class="auth-eyebrow">Adea account</p>
+        <p class="auth-eyebrow">Account</p>
         <Heading as="h1" size="display" data-auth-title id="delete-account-title">
           Delete your account
         </Heading>

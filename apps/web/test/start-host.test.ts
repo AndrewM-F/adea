@@ -6,7 +6,15 @@ import { join } from 'node:path'
 import lazyComponent from '../src/components/lazy-component'
 import forbiddenModuleFixtures from './start-client-denylist.json'
 import { evaluateEntryAccess } from '../src/lib/entry-access-policy.mjs'
-import { failure, finalizeDynamicResponse, rootDocumentPolicy } from '../src/start/http-policy.mjs'
+import {
+  documentGate,
+  failure,
+  finalizeDynamicResponse,
+  isRemoteDocumentPath,
+  REMOTE_DOCUMENT_PATHS,
+  remoteDocumentPolicy,
+  rootDocumentPolicy,
+} from '../src/start/http-policy.mjs'
 import { parseWorkspaceSearch, stringifyWorkspaceSearch } from '../src/start/search-codec.mjs'
 import { workspaceSelection } from '../src/start/workspace-selection.mjs'
 import {
@@ -161,43 +169,6 @@ describe('dynamic response policy', () => {
     assert.equal(rootDocumentPolicy(request('/', { method: 'GET' })), null)
     assert.equal(rootDocumentPolicy(request('/', { method: 'HEAD' })), null)
     assert.equal(rootDocumentPolicy(request('/other', { method: 'POST' })), null)
-  })
-  it('disables only the hosted root GET/HEAD document, including query deep links', async () => {
-    for (const path of ['/', '/?view=chat&workspaceId=example']) {
-      for (const method of ['GET', 'HEAD']) {
-        const response = rootDocumentPolicy(request(path, { method }), 'false')
-        assert.ok(response)
-        assert.equal(response.status, 503)
-        noStore(response)
-        assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8')
-        const body = await response.text()
-        if (method === 'HEAD') assert.equal(body, '')
-        else assert.match(body, /Please use the Adea desktop app/)
-      }
-      for (const value of [undefined, 'true', '', 'FALSE', '0']) {
-        assert.equal(rootDocumentPolicy(request(path), value), null)
-      }
-    }
-    assert.equal(rootDocumentPolicy(request('/', { method: 'POST' }), 'false')?.status, 405)
-  })
-  it('keeps guest bootstrap, authenticated APIs, relay, auth documents and assets unchanged', () => {
-    for (const path of [
-      '/api/workspaces/bootstrap',
-      '/api/workspaces',
-      '/api/v1/workspaces/example/events',
-      '/api/v1/pi-relay/connect',
-      '/api/auth/desktop/exchange',
-      '/api/web-entry',
-      '/auth/sign-in?returnTo=/',
-      '/auth/desktop/complete',
-      '/invite?token=example',
-      '/assets/index.js',
-      '/other',
-    ]) {
-      for (const method of ['GET', 'HEAD', 'POST', 'OPTIONS']) {
-        assert.equal(rootDocumentPolicy(request(path, { method }), 'false'), null)
-      }
-    }
   })
   it('rejects unsupported root PHP scripts before the document renderer', async () => {
     for (const path of ['/wp-login.php', '/xmlrpc.php', '/wp-login.php?probe=synthetic']) {
@@ -395,9 +366,8 @@ describe('entry-gate request context', () => {
 // Mirrors the worker entry's redirect construction.
 const redirectFor = (url: string) => {
   const { pathname, search } = new URL(url)
-  if (pathname !== '/') return null
-  const returnTo = search ? `/?${search.slice(1)}` : '/'
-  return `/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`
+  if (pathname !== '/' && !isRemoteDocumentPath(pathname)) return null
+  return `/auth/sign-in?returnTo=${encodeURIComponent(`${pathname}${search}`)}`
 }
 
 describe('entry-gate redirect target', () => {
@@ -412,5 +382,73 @@ describe('entry-gate redirect target', () => {
     // Round-trip through the sign-in page's validator keeps the search intact.
     const parsed = new URLSearchParams(new URL(deep, 'https://adea.test').search)
     assert.equal(parsed.get('returnTo'), '/?view=chat&scene=home')
+  })
+  it('returns a remote page to itself after sign-in', () => {
+    const target = redirectFor('https://adea.test/machines?focus=1')
+    assert.equal(
+      new URL(target!, 'https://adea.test').searchParams.get('returnTo'),
+      '/machines?focus=1'
+    )
+    assert.equal(redirectFor('https://adea.test/auth/sign-in'), null)
+  })
+})
+
+describe('remote access documents', () => {
+  it('lists only the remote pages, with or without a trailing slash', () => {
+    assert.deepEqual(
+      [...REMOTE_DOCUMENT_PATHS],
+      ['/today', '/approvals', '/chat', '/team', '/machines', '/me']
+    )
+    for (const path of REMOTE_DOCUMENT_PATHS) {
+      assert.equal(isRemoteDocumentPath(path), true)
+      assert.equal(isRemoteDocumentPath(`${path}/`), true)
+    }
+    for (const path of ['/', '/todays', '/api/today', '/me/other', '/auth/sign-in', '/invite'])
+      assert.equal(isRemoteDocumentPath(path), false)
+  })
+  it('includes one open conversation, and nothing deeper or shallower under chat', () => {
+    assert.equal(isRemoteDocumentPath('/chat/wsp_1/chn_1'), true)
+    assert.equal(isRemoteDocumentPath('/chat/wsp_1/chn_1/'), true)
+    for (const path of ['/chat/wsp_1', '/chat/wsp_1/chn_1/more', '/chat//chn_1', '/chats/a/b'])
+      assert.equal(isRemoteDocumentPath(path), false)
+  })
+  it('takes GET and HEAD only on Octy pages', () => {
+    for (const path of ['/today', '/chat/wsp_1/chn_1']) {
+      assert.equal(remoteDocumentPolicy(request(path)), null)
+      assert.equal(remoteDocumentPolicy(request(path, { method: 'HEAD' })), null)
+      const posted = remoteDocumentPolicy(request(path, { method: 'POST' }))
+      assert.equal(posted?.status, 405)
+      assert.equal(posted?.headers.get('allow'), 'GET, HEAD')
+      noStore(posted!)
+    }
+    for (const path of ['/', '/api/workspaces', '/auth/sign-in'])
+      assert.equal(remoteDocumentPolicy(request(path, { method: 'POST' })), null)
+  })
+  it('gates every page on octy.ink, so a signed-out visitor never sees a 404', () => {
+    for (const path of ['/', '/today', '/chat/wsp_1/chn_1', '/not-a-page', '/settings/deep/link'])
+      assert.equal(documentGate(path, false), 'octy')
+  })
+  it('leaves sign-in, callbacks, invitations, the API, framework endpoints and files open', () => {
+    for (const path of [
+      '/auth/sign-in',
+      '/auth/desktop/complete',
+      '/auth/reset-password',
+      '/invite',
+      '/invite/synthetic-token',
+      '/api',
+      '/api/workspaces',
+      '/api/v1/pi-relay/connect',
+      '/_serverFn/abc',
+      '/.well-known/security.txt',
+      '/icon.svg',
+      '/start-assets/index-abc12345.js',
+      '/wp-login.php',
+    ])
+      for (const lane of [false, true]) assert.equal(documentGate(path, lane), null)
+  })
+  it('keeps the desktop workspace at the root only in local development', () => {
+    assert.equal(documentGate('/', true), 'workspace')
+    assert.equal(documentGate('/today', true), 'octy')
+    assert.equal(documentGate('/not-a-page', true), null)
   })
 })

@@ -10,12 +10,19 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as RemoteRouteImport } from './routes/_remote'
 import { Route as InviteRouteImport } from './routes/invite'
+import { Route as RemoteApprovalsRouteImport } from './routes/_remote/approvals'
+import { Route as RemoteMachinesRouteImport } from './routes/_remote/machines'
+import { Route as RemoteMeRouteImport } from './routes/_remote/me'
+import { Route as RemoteTeamRouteImport } from './routes/_remote/team'
+import { Route as RemoteTodayRouteImport } from './routes/_remote/today'
 import { Route as ApiWebEntryRouteImport } from './routes/api/web-entry'
 import { Route as ApiWorkspacesRouteImport } from './routes/api/workspaces'
 import { Route as AuthDeleteAccountRouteImport } from './routes/auth/delete-account'
 import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
 import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
+import { Route as RemoteChatIndexRouteImport } from './routes/_remote/chat/index'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiMarketplaceCatalogRouteImport } from './routes/api/marketplace/catalog'
 import { Route as ApiMarketplaceInstallRouteImport } from './routes/api/marketplace/install'
@@ -32,6 +39,7 @@ import { Route as ApiWorkspacesBootstrapRouteImport } from './routes/api/workspa
 import { Route as ApiWorkspacesClaimRouteImport } from './routes/api/workspaces/claim'
 import { Route as ApiWorkspacesReorderRouteImport } from './routes/api/workspaces/reorder'
 import { Route as AuthDesktopCompleteRouteImport } from './routes/auth/desktop/complete'
+import { Route as RemoteChatWorkspaceIdChannelIdRouteImport } from './routes/_remote/chat/$workspaceId.$channelId'
 import { Route as ApiAuthDesktopAuthorizeRouteImport } from './routes/api/auth/desktop/authorize'
 import { Route as ApiAuthDesktopExchangeRouteImport } from './routes/api/auth/desktop/exchange'
 import { Route as ApiAuthDesktopLogoutRouteImport } from './routes/api/auth/desktop/logout'
@@ -137,10 +145,39 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RemoteRoute = RemoteRouteImport.update({
+  id: '/_remote',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const InviteRoute = InviteRouteImport.update({
   id: '/invite',
   path: '/invite',
   getParentRoute: () => rootRouteImport,
+} as any)
+const RemoteApprovalsRoute = RemoteApprovalsRouteImport.update({
+  id: '/approvals',
+  path: '/approvals',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteMachinesRoute = RemoteMachinesRouteImport.update({
+  id: '/machines',
+  path: '/machines',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteMeRoute = RemoteMeRouteImport.update({
+  id: '/me',
+  path: '/me',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteTeamRoute = RemoteTeamRouteImport.update({
+  id: '/team',
+  path: '/team',
+  getParentRoute: () => RemoteRoute,
+} as any)
+const RemoteTodayRoute = RemoteTodayRouteImport.update({
+  id: '/today',
+  path: '/today',
+  getParentRoute: () => RemoteRoute,
 } as any)
 const ApiWebEntryRoute = ApiWebEntryRouteImport.update({
   id: '/api/web-entry',
@@ -166,6 +203,11 @@ const AuthSignInRoute = AuthSignInRouteImport.update({
   id: '/auth/sign-in',
   path: '/auth/sign-in',
   getParentRoute: () => rootRouteImport,
+} as any)
+const RemoteChatIndexRoute = RemoteChatIndexRouteImport.update({
+  id: '/chat/',
+  path: '/chat/',
+  getParentRoute: () => RemoteRoute,
 } as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
@@ -252,6 +294,12 @@ const AuthDesktopCompleteRoute = AuthDesktopCompleteRouteImport.update({
   path: '/auth/desktop/complete',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RemoteChatWorkspaceIdChannelIdRoute =
+  RemoteChatWorkspaceIdChannelIdRouteImport.update({
+    id: '/chat/$workspaceId/$channelId',
+    path: '/chat/$workspaceId/$channelId',
+    getParentRoute: () => RemoteRoute,
+  } as any)
 const ApiAuthDesktopAuthorizeRoute = ApiAuthDesktopAuthorizeRouteImport.update({
   id: '/api/auth/desktop/authorize',
   path: '/api/auth/desktop/authorize',
@@ -855,6 +903,11 @@ const ApiV1WorkspacesWorkspaceIdChannelsChannelIdTurnsTurnIdCancelRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/invite': typeof InviteRoute
+  '/approvals': typeof RemoteApprovalsRoute
+  '/machines': typeof RemoteMachinesRoute
+  '/me': typeof RemoteMeRoute
+  '/team': typeof RemoteTeamRoute
+  '/today': typeof RemoteTodayRoute
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/delete-account': typeof AuthDeleteAccountRoute
@@ -876,6 +929,8 @@ export interface FileRoutesByFullPath {
   '/api/workspaces/claim': typeof ApiWorkspacesClaimRoute
   '/api/workspaces/reorder': typeof ApiWorkspacesReorderRoute
   '/auth/desktop/complete': typeof AuthDesktopCompleteRoute
+  '/chat/': typeof RemoteChatIndexRoute
+  '/chat/$workspaceId/$channelId': typeof RemoteChatWorkspaceIdChannelIdRoute
   '/api/auth/desktop/authorize': typeof ApiAuthDesktopAuthorizeRoute
   '/api/auth/desktop/exchange': typeof ApiAuthDesktopExchangeRoute
   '/api/auth/desktop/logout': typeof ApiAuthDesktopLogoutRoute
@@ -979,6 +1034,11 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/invite': typeof InviteRoute
+  '/approvals': typeof RemoteApprovalsRoute
+  '/machines': typeof RemoteMachinesRoute
+  '/me': typeof RemoteMeRoute
+  '/team': typeof RemoteTeamRoute
+  '/today': typeof RemoteTodayRoute
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/delete-account': typeof AuthDeleteAccountRoute
@@ -1000,6 +1060,8 @@ export interface FileRoutesByTo {
   '/api/workspaces/claim': typeof ApiWorkspacesClaimRoute
   '/api/workspaces/reorder': typeof ApiWorkspacesReorderRoute
   '/auth/desktop/complete': typeof AuthDesktopCompleteRoute
+  '/chat': typeof RemoteChatIndexRoute
+  '/chat/$workspaceId/$channelId': typeof RemoteChatWorkspaceIdChannelIdRoute
   '/api/auth/desktop/authorize': typeof ApiAuthDesktopAuthorizeRoute
   '/api/auth/desktop/exchange': typeof ApiAuthDesktopExchangeRoute
   '/api/auth/desktop/logout': typeof ApiAuthDesktopLogoutRoute
@@ -1103,7 +1165,13 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/_remote': typeof RemoteRouteWithChildren
   '/invite': typeof InviteRoute
+  '/_remote/approvals': typeof RemoteApprovalsRoute
+  '/_remote/machines': typeof RemoteMachinesRoute
+  '/_remote/me': typeof RemoteMeRoute
+  '/_remote/team': typeof RemoteTeamRoute
+  '/_remote/today': typeof RemoteTodayRoute
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/delete-account': typeof AuthDeleteAccountRoute
@@ -1125,6 +1193,8 @@ export interface FileRoutesById {
   '/api/workspaces/claim': typeof ApiWorkspacesClaimRoute
   '/api/workspaces/reorder': typeof ApiWorkspacesReorderRoute
   '/auth/desktop/complete': typeof AuthDesktopCompleteRoute
+  '/_remote/chat/': typeof RemoteChatIndexRoute
+  '/_remote/chat/$workspaceId/$channelId': typeof RemoteChatWorkspaceIdChannelIdRoute
   '/api/auth/desktop/authorize': typeof ApiAuthDesktopAuthorizeRoute
   '/api/auth/desktop/exchange': typeof ApiAuthDesktopExchangeRoute
   '/api/auth/desktop/logout': typeof ApiAuthDesktopLogoutRoute
@@ -1230,6 +1300,11 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/invite'
+    | '/approvals'
+    | '/machines'
+    | '/me'
+    | '/team'
+    | '/today'
     | '/api/web-entry'
     | '/api/workspaces'
     | '/auth/delete-account'
@@ -1251,6 +1326,8 @@ export interface FileRouteTypes {
     | '/api/workspaces/claim'
     | '/api/workspaces/reorder'
     | '/auth/desktop/complete'
+    | '/chat/'
+    | '/chat/$workspaceId/$channelId'
     | '/api/auth/desktop/authorize'
     | '/api/auth/desktop/exchange'
     | '/api/auth/desktop/logout'
@@ -1354,6 +1431,11 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/invite'
+    | '/approvals'
+    | '/machines'
+    | '/me'
+    | '/team'
+    | '/today'
     | '/api/web-entry'
     | '/api/workspaces'
     | '/auth/delete-account'
@@ -1375,6 +1457,8 @@ export interface FileRouteTypes {
     | '/api/workspaces/claim'
     | '/api/workspaces/reorder'
     | '/auth/desktop/complete'
+    | '/chat'
+    | '/chat/$workspaceId/$channelId'
     | '/api/auth/desktop/authorize'
     | '/api/auth/desktop/exchange'
     | '/api/auth/desktop/logout'
@@ -1477,7 +1561,13 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/_remote'
     | '/invite'
+    | '/_remote/approvals'
+    | '/_remote/machines'
+    | '/_remote/me'
+    | '/_remote/team'
+    | '/_remote/today'
     | '/api/web-entry'
     | '/api/workspaces'
     | '/auth/delete-account'
@@ -1499,6 +1589,8 @@ export interface FileRouteTypes {
     | '/api/workspaces/claim'
     | '/api/workspaces/reorder'
     | '/auth/desktop/complete'
+    | '/_remote/chat/'
+    | '/_remote/chat/$workspaceId/$channelId'
     | '/api/auth/desktop/authorize'
     | '/api/auth/desktop/exchange'
     | '/api/auth/desktop/logout'
@@ -1602,6 +1694,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  RemoteRoute: typeof RemoteRouteWithChildren
   InviteRoute: typeof InviteRoute
   ApiWebEntryRoute: typeof ApiWebEntryRoute
   ApiWorkspacesRoute: typeof ApiWorkspacesRouteWithChildren
@@ -1676,12 +1769,54 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_remote': {
+      id: '/_remote'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof RemoteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/invite': {
       id: '/invite'
       path: '/invite'
       fullPath: '/invite'
       preLoaderRoute: typeof InviteRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_remote/approvals': {
+      id: '/_remote/approvals'
+      path: '/approvals'
+      fullPath: '/approvals'
+      preLoaderRoute: typeof RemoteApprovalsRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/machines': {
+      id: '/_remote/machines'
+      path: '/machines'
+      fullPath: '/machines'
+      preLoaderRoute: typeof RemoteMachinesRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/me': {
+      id: '/_remote/me'
+      path: '/me'
+      fullPath: '/me'
+      preLoaderRoute: typeof RemoteMeRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/team': {
+      id: '/_remote/team'
+      path: '/team'
+      fullPath: '/team'
+      preLoaderRoute: typeof RemoteTeamRouteImport
+      parentRoute: typeof RemoteRoute
+    }
+    '/_remote/today': {
+      id: '/_remote/today'
+      path: '/today'
+      fullPath: '/today'
+      preLoaderRoute: typeof RemoteTodayRouteImport
+      parentRoute: typeof RemoteRoute
     }
     '/api/web-entry': {
       id: '/api/web-entry'
@@ -1717,6 +1852,13 @@ declare module '@tanstack/solid-router' {
       fullPath: '/auth/sign-in'
       preLoaderRoute: typeof AuthSignInRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_remote/chat/': {
+      id: '/_remote/chat/'
+      path: '/chat'
+      fullPath: '/chat/'
+      preLoaderRoute: typeof RemoteChatIndexRouteImport
+      parentRoute: typeof RemoteRoute
     }
     '/api/auth/$': {
       id: '/api/auth/$'
@@ -1829,6 +1971,13 @@ declare module '@tanstack/solid-router' {
       fullPath: '/auth/desktop/complete'
       preLoaderRoute: typeof AuthDesktopCompleteRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_remote/chat/$workspaceId/$channelId': {
+      id: '/_remote/chat/$workspaceId/$channelId'
+      path: '/chat/$workspaceId/$channelId'
+      fullPath: '/chat/$workspaceId/$channelId'
+      preLoaderRoute: typeof RemoteChatWorkspaceIdChannelIdRouteImport
+      parentRoute: typeof RemoteRoute
     }
     '/api/auth/desktop/authorize': {
       id: '/api/auth/desktop/authorize'
@@ -2526,6 +2675,29 @@ declare module '@tanstack/solid-router' {
   }
 }
 
+interface RemoteRouteChildren {
+  RemoteApprovalsRoute: typeof RemoteApprovalsRoute
+  RemoteMachinesRoute: typeof RemoteMachinesRoute
+  RemoteMeRoute: typeof RemoteMeRoute
+  RemoteTeamRoute: typeof RemoteTeamRoute
+  RemoteTodayRoute: typeof RemoteTodayRoute
+  RemoteChatIndexRoute: typeof RemoteChatIndexRoute
+  RemoteChatWorkspaceIdChannelIdRoute: typeof RemoteChatWorkspaceIdChannelIdRoute
+}
+
+const RemoteRouteChildren: RemoteRouteChildren = {
+  RemoteApprovalsRoute: RemoteApprovalsRoute,
+  RemoteMachinesRoute: RemoteMachinesRoute,
+  RemoteMeRoute: RemoteMeRoute,
+  RemoteTeamRoute: RemoteTeamRoute,
+  RemoteTodayRoute: RemoteTodayRoute,
+  RemoteChatIndexRoute: RemoteChatIndexRoute,
+  RemoteChatWorkspaceIdChannelIdRoute: RemoteChatWorkspaceIdChannelIdRoute,
+}
+
+const RemoteRouteWithChildren =
+  RemoteRoute._addFileChildren(RemoteRouteChildren)
+
 interface ApiWorkspacesWorkspaceIdSkillsProfilesRouteChildren {
   ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute
   ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute
@@ -2940,6 +3112,7 @@ const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  RemoteRoute: RemoteRouteWithChildren,
   InviteRoute: InviteRoute,
   ApiWebEntryRoute: ApiWebEntryRoute,
   ApiWorkspacesRoute: ApiWorkspacesRouteWithChildren,

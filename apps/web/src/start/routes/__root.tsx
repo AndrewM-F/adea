@@ -5,6 +5,7 @@ import { ThemeScript } from '@adea-ai/app-framework/appearance-host'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { restoreNativeHistoryScript } from '../../lib/native-history'
+import { PRODUCT } from '../../lib/product'
 import '../globals.css'
 
 /**
@@ -79,11 +80,8 @@ export const Route = createRootRoute({
     meta: [
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },
-      { title: 'Adea' },
-      {
-        name: 'description',
-        content: 'A durable workspace for Projects, Agents, Tasks, and conversations',
-      },
+      { title: PRODUCT.name },
+      { name: 'description', content: PRODUCT.description },
       { name: 'robots', content: 'noindex, nofollow, noarchive' },
       { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#ffffff' },
       { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#11161d' },
@@ -93,18 +91,18 @@ export const Route = createRootRoute({
   shellComponent: Document,
   notFoundComponent: () => (
     <RootStatePage
-      eyebrow="Adea"
+      eyebrow={PRODUCT.name}
       title="Page not found"
-      detail="This page doesn't exist."
-      actionLabel="Open Adea"
+      detail="This page doesn’t exist."
+      actionLabel={`Open ${PRODUCT.name}`}
     />
   ),
   errorComponent: () => (
     <RootStatePage
       alert
-      eyebrow="Adea"
-      title="Unable to open Adea"
-      detail="Adea couldn't open. Reload to try again."
+      eyebrow={PRODUCT.name}
+      title={`Unable to open ${PRODUCT.name}`}
+      detail={`${PRODUCT.name} couldn't open. Reload to try again.`}
       actionLabel="Try again"
     />
   ),
