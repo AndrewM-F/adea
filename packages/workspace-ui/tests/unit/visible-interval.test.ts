@@ -21,6 +21,10 @@ const setVisibility = (next: 'visible' | 'hidden') => {
   for (const listener of listeners) listener()
 }
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+async function until(done: () => boolean, ms = 5_000) {
+  const deadline = Date.now() + ms
+  while (!done() && Date.now() < deadline) await wait(10)
+}
 
 afterEach(() => {
   ;(globalThis as { document?: unknown }).document = original
@@ -32,7 +36,9 @@ test('ticks while visible, skips while hidden, and catches up once when shown ag
   installDocument()
   let ticks = 0
   const stop = visibleInterval(() => ticks++, 10)
-  await wait(35)
+  // Polls for the ticks instead of a fixed 35 ms: a saturated CI runner fires 10 ms timers
+  // late (a train car saw fewer than two ticks in 35 ms on Nov 13).
+  await until(() => ticks >= 2)
   const visibleTicks = ticks
   expect(visibleTicks).toBeGreaterThanOrEqual(2)
 

@@ -153,10 +153,17 @@ describe('stabilizeNavTree', () => {
     })
     // Warm the JIT so the measurement is the steady-state 30s poll.
     for (let round = 0; round < 3; round += 1) stabilizeNavTree(first, rebuilt)
-    const started = performance.now()
-    const equal = stabilizeNavTree(first, rebuilt)
-    const partial = stabilizeNavTree(first, changed)
-    const elapsed = performance.now() - started
+    // The fastest of five measured runs: a CPU-starved CI runner can stall any one run past the
+    // budget (237 ms in a train car on Nov 13), while a quadratic regression is slow every time.
+    let elapsed = Number.POSITIVE_INFINITY
+    let equal = first
+    let partial = first
+    for (let run = 0; run < 5; run += 1) {
+      const started = performance.now()
+      equal = stabilizeNavTree(first, rebuilt)
+      partial = stabilizeNavTree(first, changed)
+      elapsed = Math.min(elapsed, performance.now() - started)
+    }
     expect(equal).toBe(first)
     expect(projectsOf(partial)[0]).toBe(projectsOf(first)[0])
     expect(projectsOf(partial)[1]!.leaves[998]).toBe(projectsOf(first)[1]!.leaves[998])
