@@ -187,7 +187,7 @@ describe('signed native session inventory with the SQLite register', () => {
     } finally {
       world.dispose()
     }
-  }, 60_000)
+  }, 240_000)
 
   test('refuses scope, proof, replay, and revocation violations before dispatch', async () => {
     const world = fixture()

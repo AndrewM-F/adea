@@ -119,7 +119,10 @@ describe('test suite boundaries', () => {
 
   test('exposes Code Foundry entry points for every test category', () => {
     expect(packageJson.scripts.test).toBe('bun run test:unit')
-    expect(packageJson.scripts['test:unit']).toBe('vp run orch:unit')
+    // CI caps how many suites run at once to the unit container's CPUs (ADEA_TEST_CONCURRENCY).
+    expect(packageJson.scripts['test:unit']).toBe(
+      'vp run --concurrency-limit ${ADEA_TEST_CONCURRENCY:-4} orch:unit'
+    )
     expect(packageJson.scripts['test:integration']).toBe('bun scripts/integration-shard-entry.mjs')
     const localValidation = readFileSync(resolve(root, '.github/code-foundry.yml'), 'utf8')
     expect(localValidation).toContain('features: validation,release')

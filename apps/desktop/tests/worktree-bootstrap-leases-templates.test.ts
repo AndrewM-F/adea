@@ -682,19 +682,31 @@ describe('dependency-template cache', () => {
       // wide margin (APFS reference: ~2ms vs ~150ms).
       const large = join(readyDir, 'large.bin')
       writeFileSync(large, Buffer.alloc(32 * 1024 * 1024, 7))
-      const cloneStart = performance.now()
-      copyFileSync(
-        large,
-        join(dir, 'clone.bin'),
-        fsConstants.COPYFILE_FICLONE | fsConstants.COPYFILE_EXCL
-      )
-      const cloneMs = performance.now() - cloneStart
+      // Each timing is the best of a few runs: a CPU-starved runner can stall any single run for
+      // tens of milliseconds (a train car failed here on Nov 13 at load 29-46), while the fastest
+      // run still shows what the filesystem does. A byte copy never gets faster than a clone by
+      // being repeated, so taking the minimum of both keeps the comparison honest.
+      // Extra copies are removed between runs, untimed, so a filesystem without reflink holds
+      // one spare 32 MiB copy at a time.
+      const bestOf = (runs: number, target: string, once: (path: string) => void): number => {
+        let best = Number.POSITIVE_INFINITY
+        for (let run = 0; run < runs; run += 1) {
+          const path = join(dir, run === 0 ? target : `spare-${target}`)
+          const start = performance.now()
+          once(path)
+          best = Math.min(best, performance.now() - start)
+          if (run > 0) rmSync(path, { force: true })
+        }
+        return best
+      }
+      const cloneMs = bestOf(5, 'clone.bin', (path) => {
+        copyFileSync(large, path, fsConstants.COPYFILE_FICLONE | fsConstants.COPYFILE_EXCL)
+      })
       // Baseline: a real byte-copy loop (the reference implementation the CoW
       // rule forbids). Plain copyFileSync would clone on APFS too.
-      const byteStart = performance.now()
-      {
+      const byteMs = bestOf(3, 'byte.bin', (path) => {
         const inHandle = openSync(large, 'r')
-        const outHandle = openSync(join(dir, 'byte.bin'), 'w', 0o644)
+        const outHandle = openSync(path, 'w', 0o644)
         try {
           const chunk = Buffer.alloc(1024 * 1024)
           for (;;) {
@@ -706,8 +718,7 @@ describe('dependency-template cache', () => {
           closeSync(inHandle)
           closeSync(outHandle)
         }
-      }
-      const byteMs = performance.now() - byteStart
+      })
       // The clone must be byte-exact whether or not the filesystem shares extents.
       expect(readFileSync(join(dir, 'clone.bin')).equals(readFileSync(large))).toBe(true)
       // Capability gate: FICLONE is CoW only on reflink-capable filesystems

@@ -47,6 +47,9 @@ unit:
   cache: *adea-vp-task-cache
   variables:
     ADEA_TEST_TIMEOUT_MS: '30000'
+    # The unit container has 2 CPUs. Four suites at once on 2 CPUs pushed slow tests past their
+    # timeouts while the Mac was saturated (Nov 13), so CI runs as many suites as it has CPUs.
+    ADEA_TEST_CONCURRENCY: '2'
   # A failing test runs once; only a runner fault is retried (#242).
   retry:
     max: 1

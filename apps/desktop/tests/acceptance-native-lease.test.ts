@@ -23,13 +23,13 @@ test.skipIf(process.platform === 'win32')(
         env: { ...process.env, PYTHONPATH: resolve(root, 'scripts'), PYTHONDONTWRITEBYTECODE: '1' },
         stdout: 'pipe',
         stderr: 'pipe',
-        timeout: 10_000,
+        timeout: 60_000,
       }
     )
     expect({ exitCode: run.exitCode, stderr: run.stderr.toString() }).toMatchObject({ exitCode: 0 })
     expect(run.stderr.toString()).toMatch(/Ran [1-9]\d* tests?/)
-    // The Python controls take about 5s and spawnSync allows them 10s; the
-    // Bun timeout must outlast that budget rather than its 5s default.
+    // The Python controls take about 5s idle and over 10s on a saturated CI
+    // runner, so spawnSync allows them 60s and the Bun timeout outlasts it.
   },
-  15_000
+  90_000
 )
