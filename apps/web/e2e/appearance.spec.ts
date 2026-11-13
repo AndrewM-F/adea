@@ -236,9 +236,7 @@ test.describe('appearance', () => {
 
     await accent.getByRole('radio', { name: 'Blue', exact: true }).press('Space')
     await expect(page.locator('html')).toHaveAttribute('data-accent', 'blue')
-    await expect(
-      editor(panel).getByText('Blue · Controls, glyphs, selections, code, and activity.')
-    ).toBeVisible()
+    await expect(editor(panel).getByText('Blue · Controls, selections and code.')).toBeVisible()
 
     // The custom picker rejects unparseable input and normalizes valid colors.
     await editor(panel).locator('input[type="color"]').fill('#2563eb')
@@ -258,9 +256,7 @@ test.describe('appearance', () => {
     // the default selection is an accent override like any other preset.
     await accent.getByRole('radio', { name: 'Violet', exact: true }).press('Space')
     await expect(page.locator('html')).toHaveAttribute('data-accent', 'violet')
-    await expect(
-      editor(panel).getByText('Violet · Controls, glyphs, selections, code, and activity.')
-    ).toBeVisible()
+    await expect(editor(panel).getByText('Violet · Controls, selections and code.')).toBeVisible()
     await expect(editor(panel).getByRole('button', { name: 'Custom', exact: true })).toHaveCount(1)
 
     // The picker renders the designed swatch grid: exactly six preset
