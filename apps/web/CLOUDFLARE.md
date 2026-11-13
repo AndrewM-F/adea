@@ -65,6 +65,10 @@ same rules as `previewEnv`:
 
 `test/cloudflare-config.test.ts` pins the rules.
 
+The job runs only in merge requests that change the Cloudflare configuration,
+the guard's scripts, `package.json` or `bun.lock` (its `rules: changes` list).
+The Worker build and the two test files also run in `build` and `unit`.
+
 The production `wrangler.jsonc` keeps `main` pointed at the source entry
 (`src/start/worker.ts`) because the Cloudflare Vite plugin requires that file
 to exist while bundling. The plugin then writes the deploy-time manifest to

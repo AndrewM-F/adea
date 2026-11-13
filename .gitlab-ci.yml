@@ -271,13 +271,32 @@ sim-frame-host:
 # Cloudflare credential is present. The job proves that state: the Worker builds, the configuration
 # and guard tests pass, and a preview build is refused by the isolation guard. A partial or
 # production-valued ADEA_PREVIEW_* selection fails preview-availability instead.
+#
+# It runs only when a merge request changes what the refusal depends on. The rest is proven
+# elsewhere in the same pipeline: `build` runs the same apps/web `vite build`, and the unit lane
+# runs cloudflare-config.test.ts and preview-availability.test.ts. Before this it ran in every train
+# car (447 runner-minutes in its first 29 hours of merge trains) and never caught a change.
 cloudflare-preview-guard:
   extends: .adea-linux
   stage: test
   cache: *adea-vp-task-cache
   rules:
     - !reference [.adea-rules, skip-main-push]
-    - when: on_success
+    - changes:
+        - .gitlab-ci.yml
+        - .github/workflows/cloudflare-production.yml
+        - apps/web/cloudflare.config.ts
+        - apps/web/wrangler.config.ts
+        - apps/web/wrangler.jsonc
+        - apps/web/vite.config.ts
+        - apps/web/package.json
+        - apps/web/src/start/worker.ts
+        - apps/web/test/cloudflare-config.test.ts
+        - scripts/build-cloudflare.mjs
+        - scripts/preview-availability.mjs
+        - scripts/preview-availability.test.ts
+        - package.json
+        - bun.lock
   variables:
     # A test lane, run in the merge train pipeline only (see sim-frame-host).
     ADEA_TEST_LANE: '1'
