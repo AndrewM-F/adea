@@ -308,8 +308,23 @@ A profile name is 1–32 lowercase letters, digits or hyphens, starting with a
 letter or digit. `default`, `adea`, `dev-runtime`, `pi-device` and
 `local-content` are reserved (each would collide with a default service). An
 invalid name refuses to start; it never falls back to the default install. With
-no `ADEA_PROFILE` (or an empty one) every name is the default install's,
-unchanged. Keep the name short: Herdr Core's socket path contains it.
+no `ADEA_PROFILE` (or an empty one) the credential services are the default
+install's. The Herdr Core session is too, unless `ADEA_DATA_DIR` names a
+directory other than the default (`~/Library/Application Support/Adea`): that
+run gets `adea-d<12 hex digits of the data directory's SHA-256>`, so a run that
+sets only a data directory never reaches the default install's terminals (names
+of that shape are reserved, so no profile can take one). Its secrets are still
+the default install's: set a profile as well whenever the run signs in or
+stores keys. Keep the name short: Herdr Core's socket path contains it.
+
+**Lower spend limits for a test run.** The Pi host's local cap ($25) and alert
+($10) per workspace can be lowered to certify cap and alert behaviour without
+real spend: `ADEA_TEST_SPEND_CAP_USD` and `ADEA_TEST_SPEND_ALERT_USD` (positive
+dollar amounts, up to six decimals; the alert follows a lower cap down when
+unset). They are honoured only with a non-default `ADEA_DATA_DIR`, and only to
+lower the limits: a raise, an alert above the cap or an invalid amount is
+ignored whole. The shell logs a `pi-host:` line saying which limits apply or why
+the override was ignored.
 
 **Keep the real `HOME`.** A throwaway `HOME` makes the login keychain
 unavailable, so the vault and the Pi device seed cannot load and the Pi host

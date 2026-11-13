@@ -1,4 +1,5 @@
 import '../../src/start/globals.css'
+import { ApiClientError } from '@adea-ai/api-client'
 import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
@@ -67,6 +68,13 @@ const scmGeometry =
     .workspaceNavigationScmGeometry === true
 // Real desktop Chat loads this shared frame stylesheet; this fallback entry does not.
 if (scmGeometry) await import('@adea-ai/app-ui/dev-view.css')
+// A test may set `window.workspaceNavigationDeviceLocal` to mount the desktop's signed-out
+// device-local Home: the host's bootstrap is seeded, and the hosted bootstrap route refuses the
+// guest the way the cloud did in the live run (adea #270).
+const deviceLocal =
+  (window as unknown as { workspaceNavigationDeviceLocal?: boolean })
+    .workspaceNavigationDeviceLocal === true
+let hostedBootstrapRequests = 0
 let archivedSessionAvailable = true
 let delayNextArchiveList = false
 let waitingForArchiveList = false
@@ -312,6 +320,13 @@ const utilityOwner = createRoot((dispose) => {
   return createSharedDevUtilityOwner(runtime)
 })
 
+const hostedBootstrap = () => ({
+  activeWorkspace: workspace,
+  principal: { displayName: 'E2E', temporary: true, userId: 'e2e-user' },
+  sessionRotated: false,
+  workspaces: [workspace],
+})
+
 const client = {
   // The machine connection asks whether this device serves the Agent view itself (adea 8d1958f);
   // the harness has no local agent, so it keeps the hosted path.
@@ -319,12 +334,11 @@ const client = {
   localAgentPort: () => undefined,
   eventStreamHeaders: () => ({}),
   workspaceEventStreamUrl: () => undefined,
-  bootstrapWorkspace: async () => ({
-    activeWorkspace: workspace,
-    principal: { displayName: 'E2E', temporary: true, userId: 'e2e-user' },
-    sessionRotated: false,
-    workspaces: [workspace],
-  }),
+  bootstrapWorkspace: async () => {
+    hostedBootstrapRequests += 1
+    if (deviceLocal) throw new ApiClientError('Workspace unavailable', 403, 'workspace_unavailable')
+    return hostedBootstrap()
+  },
   getWorkspace: async () => ({ workspace, agents: [], tasks: [] }),
   // The Dev sidebar's New project flow names the cloud project first; the
   // production host resolves that through the mutation's client call.
@@ -384,8 +398,20 @@ const appRoute = createRoute({
           virtual={false}
           virtualProps={{} as WorkspaceShellProps}
           utilityOwner={utilityOwner}
-          activeWorkspace={scmGeometry ? workspace : undefined}
-          workspaces={scmGeometry ? [workspace] : []}
+          activeWorkspace={scmGeometry || deviceLocal ? workspace : undefined}
+          workspaces={scmGeometry || deviceLocal ? [workspace] : []}
+          {...(deviceLocal
+            ? {
+                deviceLocal: true,
+                accountPrincipalId: () => null,
+                initialBootstrap: () => ({
+                  activeWorkspace: workspace,
+                  principal: { temporary: true },
+                  sessionRotated: false,
+                  workspaces: [workspace],
+                }),
+              }
+            : {})}
         />
       </AgentHqQueryProvider>
     )
@@ -424,6 +450,7 @@ window.workspaceNavigationPresentationHarness = {
     const context = utilityOwner.context()
     return {
       calls: [...calls],
+      hostedBootstrapRequests,
       runtimeCalls: [...runtimeCalls],
       devCommands: [...devCommands],
       pendingArchiveList: waitingForArchiveList,
@@ -443,7 +470,7 @@ window.workspaceNavigationPresentationHarness = {
   releaseArchiveList: () => resolveArchiveList?.(),
   showAgent: () =>
     router.navigate({
-      search: { view: 'agent', ...(scmGeometry ? { scene: 'home' } : {}) } as never,
+      search: { view: 'agent', ...(scmGeometry || deviceLocal ? { scene: 'home' } : {}) } as never,
       replace: true,
     }),
   showVirtual: () => {
@@ -459,6 +486,7 @@ declare global {
     workspaceNavigationPresentationHarness: {
       report(): {
         calls: Array<{ command: string; sessionId: string | null }>
+        hostedBootstrapRequests: number
         runtimeCalls: string[]
         devCommands: Array<{
           operation: string

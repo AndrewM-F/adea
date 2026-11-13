@@ -3,6 +3,7 @@
 // session bootstrap. Anything desktop-only is a flag-guarded surface
 // (`updates`, account handlers, `platform`), never a forked render tree.
 import {
+  createComputed,
   createEffect,
   createMemo,
   createSignal,
@@ -48,6 +49,7 @@ import { PanelRightClose, PanelRightOpen } from 'lucide-solid'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { AGENT_THREADS_OVERLAY_QUERY } from '@adea-ai/workspace-ui/agent-threads-layout'
 import type { DevHarnessTerminalLaunch } from '../lib/dev-harness-terminal'
+import { answerWorkspaceMembershipLocally } from '../lib/device-local-bootstrap'
 import type { DevSessionChatTarget } from './dev-session-chat'
 import type {
   WorkspacePlatformServices,
@@ -747,6 +749,14 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       deviceLocalWorkspaceId:
         props.deviceLocal === true ? props.activeWorkspace?.id : ANONYMOUS_BROWSER_OWNER_ID,
     })
+  // A device-local Home has no hosted workspace: its bootstrap and workspace list are the host's
+  // already-authorized answer, so a stale-cache re-read (Agent view mounting after Dev view) never
+  // reaches Adea. Registered before the principal-scoped queries below mount.
+  createComputed(() => {
+    const client = props.client
+    if (props.deviceLocal !== true || !props.initialBootstrap) return
+    onCleanup(answerWorkspaceMembershipLocally(client, () => props.initialBootstrap?.()))
+  })
   return (
     <WorkspacePrincipalQueryProvider
       enabled={identityKnown}

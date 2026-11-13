@@ -13,16 +13,32 @@
 //                        state apart, so the profile reaches its own core)
 //   credential services  `com.adea.desktop[.<slot>]`     -> `com.adea.desktop[.<slot>].<name>`
 //
+// A run that sets only `ADEA_DATA_DIR` to a directory other than the default
+// (an isolated test or certification run, or the Adea (Dev) developer app)
+// still gets its own Herdr Core session, `adea-d<hash of the data directory>`,
+// so its terminals never land in the default install's session. Its credential
+// services stay the default install's: only a profile moves them.
+//
 // Every such name is built here and nowhere else.
+import { createHash } from 'node:crypto'
+import { join, resolve } from 'node:path'
 
 /** The environment variable that names a non-default profile. */
 export const DESKTOP_PROFILE_ENV = 'ADEA_PROFILE'
+
+/** The environment variable that moves every file the shell keeps. */
+export const DESKTOP_DATA_DIR_ENV = 'ADEA_DATA_DIR'
 
 /** The default install's Herdr Core session. */
 export const DEFAULT_CORE_SESSION = 'adea'
 
 /** Lowercase letters, digits and hyphens, starting with a letter or digit, at most 32. */
 const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/
+
+/** Hex digits of the data directory's digest in its Herdr Core session name. */
+const DATA_DIR_SESSION_DIGITS = 12
+/** The shape of a data directory's session suffix: no profile may take it. */
+const DATA_DIR_SESSION_SUFFIX = new RegExp(`^d[0-9a-f]{${DATA_DIR_SESSION_DIGITS}}$`)
 
 /**
  * Names a profile may not take. A profile's credential service is the default
@@ -53,7 +69,7 @@ export function parseDesktopProfile(value: string | undefined): string | null {
       `${DESKTOP_PROFILE_ENV} must be 1-32 lowercase letters, digits or hyphens, starting with a letter or digit`
     )
   }
-  if (RESERVED_PROFILE_NAMES.has(value)) {
+  if (RESERVED_PROFILE_NAMES.has(value) || DATA_DIR_SESSION_SUFFIX.test(value)) {
     throw new DesktopProfileError(`${DESKTOP_PROFILE_ENV}=${value} is reserved`)
   }
   return value
@@ -69,6 +85,43 @@ export function desktopProfileFromEnv(
 /** The Herdr Core session (`HC_SESSION`) a profile owns. */
 export function coreSessionName(profile: string | null): string {
   return profile === null ? DEFAULT_CORE_SESSION : `${DEFAULT_CORE_SESSION}-${profile}`
+}
+
+/** The default install's data directory (macOS), as the shell resolves it with no `ADEA_DATA_DIR`. */
+export function defaultDesktopDataDir(home: string = process.env.HOME ?? '.'): string {
+  return join(home, 'Library/Application Support/Adea')
+}
+
+/**
+ * The data directory `env` names when it is not the default install's, resolved; `null` when
+ * `ADEA_DATA_DIR` is unset, empty or names the default directory.
+ */
+export function isolatedDesktopDataDir(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string | null {
+  const dataDir = env[DESKTOP_DATA_DIR_ENV]
+  if (!dataDir) return null
+  const resolved = resolve(dataDir)
+  return resolved === resolve(defaultDesktopDataDir(env.HOME ?? '.')) ? null : resolved
+}
+
+/** The Herdr Core session an isolated data directory owns: stable for the same directory. */
+export function dataDirCoreSessionName(dataDir: string): string {
+  const digest = createHash('sha256').update(resolve(dataDir)).digest('hex')
+  return `${DEFAULT_CORE_SESSION}-d${digest.slice(0, DATA_DIR_SESSION_DIGITS)}`
+}
+
+/**
+ * The Herdr Core session this process reaches: the profile's when one is named, otherwise the
+ * isolated data directory's, otherwise the default install's `adea`.
+ */
+export function activeCoreSessionName(
+  profile: string | null,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string {
+  if (profile !== null) return coreSessionName(profile)
+  const isolated = isolatedDesktopDataDir(env)
+  return isolated === null ? DEFAULT_CORE_SESSION : dataDirCoreSessionName(isolated)
 }
 
 /** The OS credential-store service a profile uses for a default service name. */
