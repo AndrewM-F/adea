@@ -240,6 +240,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   const [screenshotBusy, setScreenshotBusy] = createSignal(false)
   let latestScreenshotRequest = 0
   const latestViewportRequests = new Map<string, number>()
+  const presetsInFlight = new Set<string>()
   let screenshotMounted = true
 
   // ── Annotation frame (#718) ────────────────────────────────────────────────
@@ -893,7 +894,9 @@ export function BrowserPane(props: BrowserPaneProps) {
    * responsive preset owns it. Failures stay quiet; the page keeps its last size.
    */
   function fitLaneViewport(lane: BrowserLane, size: Readonly<{ width: number; height: number }>) {
-    if (viewportForActiveLane()) return
+    // A preset owns the viewport once applied, and the Responsive tool owns it while open or while
+    // a preset request is in flight: a fit sent then could land after the preset and undo it.
+    if (viewportForActiveLane() || devTool() === 'viewport' || presetsInFlight.has(lane.id)) return
     const fence = captureSessionFence()
     if (!fence) return
     void executeDevUtilityCommand<BrowserLane>(
@@ -945,6 +948,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     const height = Math.round(viewport.height * nextZoomScale)
     const requestId = (latestViewportRequests.get(lane.id) ?? 0) + 1
     latestViewportRequests.set(lane.id, requestId)
+    presetsInFlight.add(lane.id)
     executeDevUtilityCommand<BrowserLane>(
       fence,
       'dev.browser.viewport',
@@ -1000,6 +1004,9 @@ export function BrowserPane(props: BrowserPaneProps) {
         if (currentLane?.generation === lane.generation) {
           setError(failure)
         }
+      })
+      .finally(() => {
+        if (requestId === latestViewportRequests.get(lane.id)) presetsInFlight.delete(lane.id)
       })
   }
 

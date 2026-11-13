@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, writeSync } from 'node:fs'
 
 const [mode, statePath, readyPath] = process.argv.slice(2)
 const previous = (() => {
@@ -40,7 +40,8 @@ if (mode === 'resolve-failure') {
   // Handlers first: the test signals as soon as the ready file exists, and a SIGTERM that lands
   // before the handler is installed ends the process without the message the test waits for.
   process.on('SIGTERM', () => {
-    process.stderr.write('fixture received termination\n')
+    // Synchronous: an async pipe write can be dropped by the exit right after it.
+    writeSync(2, 'fixture received termination\n')
     process.exit(0)
   })
   process.on('SIGINT', () => process.exit(0))
