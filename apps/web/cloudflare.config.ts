@@ -136,8 +136,6 @@ export function previewEnv(source: EnvSource = process.env) {
 
 export function productionEnv() {
   return {
-    // Hosted root document only; desktop APIs and auth callbacks stay available.
-    ADEA_WEB_UI_ENABLED: bindings.text('true'),
     AUTH_EMAIL: bindings.sendEmail({ allowedSenderAddresses: ['team@adea.dev'] }),
     AUTH_EMAIL_PROVIDER: bindings.text('resend'),
     AUTH_RESEND_API_KEY: bindings.secret(),

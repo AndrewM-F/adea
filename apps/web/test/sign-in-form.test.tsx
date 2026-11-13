@@ -337,7 +337,7 @@ describe('sign-in form submit', () => {
     await settle()
 
     expect(resendStatusText(container)).toBe(
-      'Adea could not send the email right now. Try again in a few minutes.'
+      "We couldn't send the email right now. Try again in a few minutes."
     )
   })
 

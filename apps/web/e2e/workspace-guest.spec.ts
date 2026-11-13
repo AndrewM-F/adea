@@ -178,8 +178,9 @@ test('a guest can use a workspace before opening the optional persistence flow',
   await settings.getByRole('tab', { name: 'Account & app' }).click()
   await signInButton.click()
   await expect(page).toHaveURL(/\/auth\/sign-in\?returnTo=%2F$/)
-  await expect(page.getByRole('heading', { name: 'Save your workspace' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Continue without an account' })).toBeVisible()
+  // Sign-in belongs to Octy now: no guest way back into a browser workspace.
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Continue without an account' })).toHaveCount(0)
 })
 
 test('settings opens over chat without changing the current view', async ({ page }) => {

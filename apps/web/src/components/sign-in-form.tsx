@@ -17,7 +17,7 @@ const RESEND_PENDING_MESSAGE = 'Requesting a verification link…'
 const RESEND_GENERIC_MESSAGE = 'Check your inbox for a verification link.'
 const RESEND_RATE_LIMIT_MESSAGE = 'Too many attempts. Wait a moment, then try again.'
 const RESEND_DELIVERY_FAILED_MESSAGE =
-  'Adea could not send the email right now. Try again in a few minutes.'
+  "We couldn't send the email right now. Try again in a few minutes."
 
 /**
  * Maps a provider failure to copy the person can act on. The provider's own

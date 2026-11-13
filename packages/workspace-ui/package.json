@@ -83,6 +83,27 @@
       "import": "./dist/relay-access.js",
       "default": "./dist/relay-access.js"
     },
+    "./machine-relay": {
+      "types": "./dist/machine-relay.d.ts",
+      "solid": "./src/machine-relay.ts",
+      "development": "./src/machine-relay.ts",
+      "import": "./dist/machine-relay.js",
+      "default": "./dist/machine-relay.js"
+    },
+    "./relay-session-panel": {
+      "types": "./dist/relay-session-panel.d.ts",
+      "solid": "./src/relay-session-panel.tsx",
+      "development": "./src/relay-session-panel.tsx",
+      "import": "./dist/relay-session-panel.js",
+      "default": "./dist/relay-session-panel.js"
+    },
+    "./conversation-surface": {
+      "types": "./dist/conversation-surface.d.ts",
+      "solid": "./src/conversation-surface.tsx",
+      "development": "./src/conversation-surface.tsx",
+      "import": "./dist/conversation-surface.js",
+      "default": "./dist/conversation-surface.js"
+    },
     "./approval-requests": {
       "types": "./dist/approval-requests.d.ts",
       "solid": "./src/approval-requests.tsx",

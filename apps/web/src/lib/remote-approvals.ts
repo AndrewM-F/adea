@@ -1,0 +1,193 @@
+import { ApiClientError } from '@adea-ai/api-client'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+import { pendingLeadApprovals } from '@adea-ai/workspace-ui/lead-approval-decision'
+
+import { remoteClient } from './remote-client'
+import { connectRemoteWorkspace, type RemoteWorkspaceAccess } from './remote-relay'
+import { RemoteSignedOutError } from './remote-machines'
+
+/**
+ * The approvals the remote access pages show: every governed effect a running lead turn waits on,
+ * across the account's workspaces. Reading them and deciding needs this browser approved on the
+ * workspace's main machine, because both cross the relay sealed; a workspace that is not yet
+ * approved is reported so the page can offer to ask.
+ */
+export type RemoteApproval = Readonly<{
+  workspaceId: string
+  workspaceName: string
+  channelId: string
+  channelTitle: string
+  dispatchId: string
+  approvalId: string
+  prompt: string
+  effectDigest: string
+}>
+
+export type RemoteWorkspaceStatus = Readonly<{
+  workspaceId: string
+  workspaceName: string
+  isPersonal: boolean
+  access: RemoteWorkspaceAccess
+}>
+
+export type RemoteApprovals = Readonly<{
+  approvals: readonly RemoteApproval[]
+  workspaces: readonly RemoteWorkspaceStatus[]
+}>
+
+type ApiLeadTurnStatus = Awaited<
+  ReturnType<ReturnType<typeof remoteClient>['getChannelLeadTurns']>
+>['leadTurns'][number]
+
+/** Turn states whose approvals can still be decided. */
+const LIVE_TURN_STATES: ReadonlySet<ApiLeadTurnStatus['state']> = new Set([
+  'starting',
+  'running',
+  'awaiting_input',
+])
+
+/** How many recent turns per conversation, and event pages per turn, one read looks at. */
+const TURNS_PER_CHANNEL = 5
+const MAX_EVENT_PAGES = 20
+
+type TurnEvents = Readonly<{
+  workspace: Readonly<{ id: string; name: string }>
+  channel: Readonly<{ id: string; title: string }>
+  dispatchId: string
+  events: readonly RuntimeEvent[]
+}>
+
+/** Every pending approval across the turns read, oldest turn first as listed, without repeats. */
+export function remoteApprovals(turns: readonly TurnEvents[]): RemoteApproval[] {
+  const approvals: RemoteApproval[] = []
+  const seen = new Set<string>()
+  for (const turn of turns)
+    for (const approval of pendingLeadApprovals(turn.events)) {
+      const key = `${turn.workspace.id}:${turn.dispatchId}:${approval.approvalId}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      approvals.push({
+        workspaceId: turn.workspace.id,
+        workspaceName: turn.workspace.name,
+        channelId: turn.channel.id,
+        channelTitle: turn.channel.title,
+        dispatchId: turn.dispatchId,
+        ...approval,
+      })
+    }
+  return approvals
+}
+
+/** Personal workspace first, then the rest by name. */
+export function sortWorkspaceStatuses(
+  workspaces: readonly RemoteWorkspaceStatus[]
+): RemoteWorkspaceStatus[] {
+  return workspaces.toSorted(
+    (left, right) =>
+      Number(right.isPersonal) - Number(left.isPersonal) ||
+      left.workspaceName.localeCompare(right.workspaceName)
+  )
+}
+
+/** Reads one turn's events from its machine until the page says it is complete or stops moving. */
+async function readTurnEvents(
+  source: Readonly<{
+    events(
+      afterSeq: number,
+      waitMs: number
+    ): Promise<Readonly<{ events: readonly RuntimeEvent[]; nextSeq: number; complete: boolean }>>
+  }>
+): Promise<RuntimeEvent[]> {
+  const events: RuntimeEvent[] = []
+  let afterSeq = 0
+  for (let page = 0; page < MAX_EVENT_PAGES; page += 1) {
+    const next = await source.events(afterSeq, 0)
+    events.push(...next.events)
+    if (next.complete || next.events.length === 0 || next.nextSeq <= afterSeq) break
+    afterSeq = next.nextSeq
+  }
+  return events
+}
+
+async function workspaceTurns(
+  workspace: Readonly<{ id: string; name: string }>
+): Promise<TurnEvents[]> {
+  const client = remoteClient()
+  const channels = (await client.listChannels(workspace.id)).filter(
+    (channel) => channel.lifecycleState === 'active'
+  )
+  const perChannel = await Promise.all(
+    channels.map(async (channel) => {
+      const { leadTurns } = await client
+        .getChannelLeadTurns(workspace.id, channel.id, { limit: TURNS_PER_CHANNEL })
+        .catch(() => ({ leadTurns: [] as readonly ApiLeadTurnStatus[] }))
+      const live = leadTurns.filter(
+        (turn): turn is ApiLeadTurnStatus & { dispatchId: string } =>
+          LIVE_TURN_STATES.has(turn.state) && typeof turn.dispatchId === 'string'
+      )
+      return Promise.all(
+        live.map(async (turn) => {
+          const source = client.leadTurnEvents(workspace.id, {
+            dispatchId: turn.dispatchId,
+            messageId: turn.messageId,
+          })
+          // A turn whose machine cannot be read right now shows nothing rather than failing the page.
+          const events = source ? await readTurnEvents(source).catch(() => []) : []
+          return {
+            workspace,
+            channel: { id: channel.id, title: channel.title },
+            dispatchId: turn.dispatchId,
+            events,
+          }
+        })
+      )
+    })
+  )
+  return perChannel.flat()
+}
+
+/** Loads every pending approval across the account's workspaces, and each workspace's access. */
+export async function loadRemoteApprovals(): Promise<RemoteApprovals> {
+  const client = remoteClient()
+  try {
+    const workspaces = (await client.listWorkspaces()).filter(
+      (workspace) => !workspace.deletionPending
+    )
+    const read = await Promise.all(
+      workspaces.map(async (workspace) => {
+        const access = await connectRemoteWorkspace(workspace).catch(
+          (): RemoteWorkspaceAccess => 'no_machine'
+        )
+        const turns = access === 'connected' ? await workspaceTurns(workspace) : []
+        const status: RemoteWorkspaceStatus = {
+          workspaceId: workspace.id,
+          workspaceName: workspace.name,
+          isPersonal: workspace.isPersonal === true,
+          access,
+        }
+        return { status, turns }
+      })
+    )
+    return {
+      approvals: remoteApprovals(read.flatMap((entry) => entry.turns)),
+      workspaces: sortWorkspaceStatuses(read.map((entry) => entry.status)),
+    }
+  } catch (error) {
+    if (error instanceof ApiClientError && error.status === 401)
+      throw new RemoteSignedOutError('Signed out')
+    throw error
+  }
+}
+
+/** Approves or denies one effect on the machine running its turn. Rejects with the machine's code. */
+export function decideRemoteApproval(
+  approval: RemoteApproval,
+  decision: 'approve' | 'deny'
+): Promise<unknown> {
+  return remoteClient().answerLeadApproval(approval.workspaceId, {
+    dispatchId: approval.dispatchId,
+    approvalId: approval.approvalId,
+    effectDigest: approval.effectDigest,
+    decision,
+  })
+}

@@ -1,12 +1,12 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 import { SignInForm } from '../../../components/sign-in-form'
 import { normalizeDesktopAuthorizationReturnTo } from '../../../lib/desktop-auth-navigation'
+import { OCTY_HOME } from '../../http-policy.mjs'
 
 export const Route = createFileRoute('/auth/sign-in')({
-  head: () => ({ meta: [{ title: 'Sign in | Adea' }] }),
+  head: () => ({ meta: [{ title: 'Sign in | Octy' }] }),
   // The sign-in document only reads returnTo; unknown parameters are ignored.
   validateSearch: (search: Record<string, unknown>) => ({
     returnTo: search.returnTo as string | string[] | undefined,
@@ -23,25 +23,25 @@ function SignInPage() {
   }
   const returnTo = () => normalizeDesktopAuthorizationReturnTo(requested())
   const desktopFlow = () => returnTo()?.startsWith('/api/auth/desktop/authorize?') ?? false
+  // Desktop sign-in connects the Adea app; everything else signs in to Octy.
+  const copy = () =>
+    desktopFlow()
+      ? {
+          eyebrow: 'Adea desktop',
+          title: 'Connect this desktop',
+          intro: 'Sign in to return to the desktop app.',
+        }
+      : { eyebrow: 'Octy', title: 'Sign in', intro: 'Your personal agent, wherever you are.' }
 
   return (
     <main class="auth-shell">
       <section class="auth-panel" aria-labelledby="browser-auth-title">
-        <p class="auth-eyebrow">{desktopFlow() ? 'Adea desktop' : 'Adea workspace'}</p>
+        <p class="auth-eyebrow">{copy().eyebrow}</p>
         <Heading as="h1" size="display" data-auth-title id="browser-auth-title">
-          {desktopFlow() ? 'Connect this desktop' : 'Save your workspace'}
+          {copy().title}
         </Heading>
-        <p class="auth-introduction">
-          {desktopFlow()
-            ? 'Sign in to return to the desktop app.'
-            : 'Sign in to keep this workspace across devices.'}
-        </p>
-        <SignInForm returnTo={returnTo() ?? '/'} />
-        {!desktopFlow() ? (
-          <p class="mt-4 text-center text-sm">
-            <TextLink href="/">Continue without an account</TextLink>
-          </p>
-        ) : null}
+        <p class="auth-introduction">{copy().intro}</p>
+        <SignInForm returnTo={returnTo() ?? OCTY_HOME} />
       </section>
     </main>
   )

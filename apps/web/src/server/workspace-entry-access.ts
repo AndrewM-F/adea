@@ -19,17 +19,32 @@ import { registerRequestCleanup } from './request-scope'
 export function readWorkspaceEntryAccess() {
   return evaluateEntryAccess({
     configured: emailAllowlistConfigured(),
-    resolveEmail: async () =>
-      (
-        await createAuthServerAdapter(
-          gateScope() ? createGateRequestContext : createStartRequestContext,
-          undefined,
-          {
-            registerCleanup: registerRequestCleanup,
-            databaseConnectionString: authDatabaseConnectionForRequest(),
-          }
-        ).getSession()
-      )?.profile.email,
+    resolveEmail: readSessionEmail,
     isAllowed: isAllowedEmail,
   })
+}
+
+/**
+ * The remote access pages always need a signed-in account, allowlist or not: they show the
+ * account's own machines. The allowlist, when configured, still decides who gets in.
+ */
+export function readRemoteEntryAccess() {
+  const allowlisted = emailAllowlistConfigured()
+  return evaluateEntryAccess({
+    configured: true,
+    resolveEmail: readSessionEmail,
+    isAllowed: (email) => !allowlisted || isAllowedEmail(email),
+  })
+}
+
+async function readSessionEmail() {
+  const session = await createAuthServerAdapter(
+    gateScope() ? createGateRequestContext : createStartRequestContext,
+    undefined,
+    {
+      registerCleanup: registerRequestCleanup,
+      databaseConnectionString: authDatabaseConnectionForRequest(),
+    }
+  ).getSession()
+  return session?.profile.email
 }

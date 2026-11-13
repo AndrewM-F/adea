@@ -12,7 +12,7 @@ function first(value: unknown): string | null {
 export const Route = createFileRoute('/auth/reset-password')({
   // The emailed token is in this page's address: never send it on as a referrer.
   head: () => ({
-    meta: [{ title: 'Reset your password | Adea' }, { name: 'referrer', content: 'no-referrer' }],
+    meta: [{ title: 'Reset your password | Octy' }, { name: 'referrer', content: 'no-referrer' }],
   }),
   // Better Auth lands here with `?token=` for a valid link or `?error=INVALID_TOKEN`.
   validateSearch: (search: Record<string, unknown>) => ({
@@ -29,7 +29,7 @@ function PasswordResetPage() {
   return (
     <main class="auth-shell">
       <section class="auth-panel" aria-labelledby="password-reset-title">
-        <p class="auth-eyebrow">Adea account</p>
+        <p class="auth-eyebrow">Account</p>
         <Heading as="h1" size="display" data-auth-title id="password-reset-title">
           {token() ? 'Choose a new password' : 'Reset your password'}
         </Heading>

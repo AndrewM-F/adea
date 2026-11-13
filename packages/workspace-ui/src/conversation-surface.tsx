@@ -28,6 +28,7 @@ import {
   onMount,
   Show,
   untrack,
+  type JSX,
 } from 'solid-js'
 
 import type { ConversationReadingPosition } from '@adea-ai/ui/components/conversation'
@@ -226,8 +227,12 @@ export function ConversationSurface(props: {
   /** Called when the opening message's first send fails or loses its answer. */
   onInitialSubmissionFailed?: (channelId: string) => void
   onDraftChange: (value: string) => void
-  onOpenDetails: () => void
-  onOpenSearch: () => void
+  /** Opens the details panel; without it the header leaves the button out. */
+  onOpenDetails?: () => void
+  /** Opens conversation search; without it the header leaves the button out. */
+  onOpenSearch?: () => void
+  /** Shown before the title, such as a back link on a page with no sidebar. */
+  headerLeading?: JSX.Element
   onOpenTask: (taskId: string) => void
   onMarkRead: (lastReadSequence: number) => Promise<void>
   onMarkThreadRead: (rootId: string, lastReadSequence: number) => Promise<void>
@@ -812,6 +817,7 @@ export function ConversationSurface(props: {
           header={
             <header class="border-border bg-card border-b px-5 pt-2.5 pb-2">
               <div class="flex min-h-16 items-center gap-3">
+                {props.headerLeading}
                 <div class="min-w-0 flex-1">
                   <Text variant="overline" as="p">
                     {channel().kind === 'project'
@@ -828,16 +834,20 @@ export function ConversationSurface(props: {
                   <Show when={directAgent()}>
                     {(agent) => <AgentStatusBadge agent={agent()} />}
                   </Show>
-                  <ActionButton
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Search this conversation"
-                    tooltip={`Search this conversation (${platformModifierKey()}+F)`}
-                    tooltipSide="top"
-                    onClick={() => props.onOpenSearch()}
-                  >
-                    <Search aria-hidden="true" />
-                  </ActionButton>
+                  <Show when={props.onOpenSearch}>
+                    {(openSearch) => (
+                      <ActionButton
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Search this conversation"
+                        tooltip={`Search this conversation (${platformModifierKey()}+F)`}
+                        tooltipSide="top"
+                        onClick={() => openSearch()()}
+                      >
+                        <Search aria-hidden="true" />
+                      </ActionButton>
+                    )}
+                  </Show>
                   <ActionButton
                     variant="ghost"
                     size="icon-sm"
@@ -848,16 +858,20 @@ export function ConversationSurface(props: {
                   >
                     <MailOpen aria-hidden="true" />
                   </ActionButton>
-                  <ActionButton
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Open conversation details"
-                    tooltip="Open conversation details"
-                    tooltipSide="top"
-                    onClick={() => props.onOpenDetails()}
-                  >
-                    <Info aria-hidden="true" />
-                  </ActionButton>
+                  <Show when={props.onOpenDetails}>
+                    {(openDetails) => (
+                      <ActionButton
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Open conversation details"
+                        tooltip="Open conversation details"
+                        tooltipSide="top"
+                        onClick={() => openDetails()()}
+                      >
+                        <Info aria-hidden="true" />
+                      </ActionButton>
+                    )}
+                  </Show>
                 </div>
               </div>
               <Show

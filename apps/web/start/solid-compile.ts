@@ -20,7 +20,7 @@ const SERVER_RENDERED_UI =
 
 /** The pages the server renders and the client adopts; they keep the hydratable compile. */
 const SERVER_RENDERED_PAGE =
-  /\/(?:sign-in-form|password-reset-form|delete-account-form|accept-invitation|desktop-auth-complete)\.tsx$/
+  /\/(?:sign-in-form|password-reset-form|delete-account-form|accept-invitation|desktop-auth-complete|early-access-notice)\.tsx$/
 
 export function isClientOnlySolidSource(id: string): boolean {
   const path = id.replaceAll('\\', '/').replace(/\?.*$/, '')

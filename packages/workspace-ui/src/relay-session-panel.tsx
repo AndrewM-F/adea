@@ -26,6 +26,8 @@ export function RelaySessionPanel(props: {
    * ask the main machine and compare codes.
    */
   hideWhenApproved?: boolean
+  /** The section's heading; by default "This browser", or "This app" with `hideWhenApproved`. */
+  title?: string
 }) {
   const [state, setState] = createSignal<RelaySessionApprovalState | null>(null)
   const [fingerprint, setFingerprint] = createSignal<string>()
@@ -94,7 +96,10 @@ export function RelaySessionPanel(props: {
     !props.hideWhenApproved || unreachable() || (state() !== null && state()?.state !== 'approved')
   return (
     <Show when={shown()}>
-      <SettingsSection title={props.hideWhenApproved ? 'This app' : 'This browser'} help={HELP}>
+      <SettingsSection
+        title={props.title ?? (props.hideWhenApproved ? 'This app' : 'This browser')}
+        help={HELP}
+      >
         <SettingsRow
           label="Relay approval"
           description={unreachable() ? undefined : relayApprovalCopy(state()?.state ?? 'unknown')}

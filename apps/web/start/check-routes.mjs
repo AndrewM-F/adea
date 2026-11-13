@@ -114,10 +114,10 @@ const child = spawn(
 child.stdout.pipe(log)
 child.stderr.pipe(log)
 try {
-  await waitFor(async () => (await localHttps(baseURL)).status === 200)
+  await waitFor(async () => (await localHttps(`${baseURL}/auth/sign-in`)).status === 200)
   const checks = {
-    // Anonymous visitor on an open (no allowlist) deployment gets the workspace.
-    root: (await localHttps(baseURL)).status,
+    // octy.ink is Octy alone: a signed-out visitor anywhere lands on sign-in, never a 404.
+    root: (await localHttps(baseURL)).headers.location ?? null,
     rootPost: (await localHttps(baseURL, 'POST')).status,
     signIn: (await localHttps(`${baseURL}/auth/sign-in`)).status,
     desktopComplete: (await localHttps(`${baseURL}/auth/desktop/complete`)).status,
@@ -125,7 +125,8 @@ try {
     authProxy: (await localHttps(`${baseURL}/api/auth/get-session`)).status,
     entryGate: (await localHttps(`${baseURL}/api/web-entry`)).status,
     unknownApi: (await localHttps(`${baseURL}/api/not-a-route`)).status,
-    unknownPage: (await localHttps(`${baseURL}/not-a-route`)).status,
+    unknownPage: (await localHttps(`${baseURL}/not-a-route`)).headers.location ?? null,
+    today: (await localHttps(`${baseURL}/today`)).headers.location ?? null,
     hashedAsset: hashedStylesheet,
     hashedAssetStatus: null,
     hashedAssetCaching: null,
@@ -146,14 +147,15 @@ try {
   checks.hashedAssetCaching = asset.headers['cache-control'] ?? null
   await writeFile(resolve(evidence, 'result.json'), JSON.stringify(checks, null, 2))
   console.log(JSON.stringify(checks, null, 2))
-  assert.equal(checks.root, 200)
+  assert.equal(checks.root, '/auth/sign-in?returnTo=%2Ftoday')
   assert.equal(checks.rootPost, 405)
   assert.equal(checks.signIn, 200)
   assert.equal(checks.desktopComplete, 200)
   assert.notEqual(checks.authProxy, 404)
   assert.equal(checks.entryGate, 200)
   assert.equal(checks.unknownApi, 404)
-  assert.equal(checks.unknownPage, 404)
+  assert.equal(checks.unknownPage, '/auth/sign-in?returnTo=%2Fnot-a-route')
+  assert.equal(checks.today, '/auth/sign-in?returnTo=%2Ftoday')
   assert.equal(
     checks.hashedAssetStatus,
     200,
