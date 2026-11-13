@@ -18,12 +18,13 @@ feed_s3() {
     --endpoint-url "https://$CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com" --output text
 }
 
-# Prints the stored size of <key>, or nothing when the feed has no such object. Any other HEAD
+# Prints "<size> <sha256>" for the stored <key> (the digest from its sha256 metadata, or "None"
+# for an object uploaded without it), or nothing when the feed has no such object. Any other HEAD
 # failure (credentials, network, throttling) is not evidence of absence, so it fails.
-feed_object_size() { # <key>
-  local size err
-  if size=$(feed_s3 head-object --key "$1" --query ContentLength 2>"$work/head.err"); then
-    printf '%s\n' "$size"
+feed_object_head() { # <key>
+  local head err
+  if head=$(feed_s3 head-object --key "$1" --query '[ContentLength, Metadata.sha256]' 2>"$work/head.err"); then
+    printf '%s\n' "$head" | tr '\t' ' '
     return 0
   fi
   err=$(cat "$work/head.err")
@@ -34,44 +35,75 @@ feed_object_size() { # <key>
   return 1
 }
 
-# True only when the stored <key> holds exactly the bytes whose SHA-256 is <digest>: an object of
-# the same size from an interrupted or different upload is not the staged file.
-feed_object_matches() { # <key> <digest>
-  local copy="$work/existing-object" actual
+# True only when the stored <key> holds exactly <size> bytes whose SHA-256 is <digest>. An object
+# of the same size from an interrupted or different upload is not the staged file: the digest is
+# compared from the object's sha256 metadata, or from its downloaded bytes when it has none.
+feed_object_matches() { # <key> <size> <digest>
+  local head stored_size stored_digest copy="$work/existing-object" actual
+  head=$(feed_object_head "$1") || return 1
+  [ -n "$head" ] || return 1
+  read -r stored_size stored_digest <<<"$head"
+  [ "$stored_size" = "$2" ] || return 1
+  if [ -n "$stored_digest" ] && [ "$stored_digest" != None ]; then
+    [ "$stored_digest" = "$3" ]
+    return
+  fi
   rm -f "$copy"
   feed_s3 get-object --key "$1" "$copy" >/dev/null || { say "refusing: could not read the existing $1"; return 1; }
   actual=$(sha256 "$copy")
   rm -f "$copy"
-  [ "$actual" = "$2" ]
+  [ "$actual" = "$3" ]
 }
 
-# Uploads the staged plan in order: immutable files first (an existing one must already hold the
-# same bytes, compared by SHA-256), channel pointers last, each verified by size after the upload.
-upload() {
-  local plan="$out/upload-plan.json" endpoint existing
+# What clients follow to find a release: the channel pointers and Adea's installers. They go up
+# only after the release they name has verified from the feed.
+feed_live_key() { # <key>
+  case "$1" in */channels/* | */install/*) return 0 ;; *) return 1 ;; esac
+}
+
+# Uploads one phase of the staged plan, in plan order. `content` is the release itself (immutable
+# files, release.json and the ledger); `live` is the channel pointers and installers, uploaded
+# after the content verified. An immutable file is written only if absent (If-None-Match), and an
+# existing one must already hold the same bytes. Every write stores its SHA-256 as metadata and is
+# read back by size and digest.
+upload() { # <content|live>
+  local phase=${1:?content|live} plan="$out/upload-plan.json" key size digest type cache file put_err
   bun -e '
     const plan = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
-    for (const o of plan.objects) console.log([o.key, o.size, o.sha256, o.contentType, o.cacheControl].join("\t"))' "$plan" > "$work/objects.tsv"
-  say "upload plan ($(wc -l < "$work/objects.tsv" | tr -d ' ') objects, in order) to s3://$bucket via R2 S3 API:"
-  cut -f1,2 "$work/objects.tsv" | sed 's/^/  /'
+    for (const o of plan.objects) console.log([o.key, o.size, o.sha256, o.contentType, o.cacheControl].join("\t"))' "$plan" |
+    while IFS=$'\t' read -r key rest; do
+      if feed_live_key "$key"; then [ "$phase" = live ] || continue; else [ "$phase" = content ] || continue; fi
+      printf '%s\t%s\n' "$key" "$rest"
+    done > "$work/objects-$phase.tsv"
+  say "upload $phase ($(wc -l < "$work/objects-$phase.tsv" | tr -d ' ') objects, in order) to s3://$bucket via R2 S3 API:"
+  cut -f1,2 "$work/objects-$phase.tsv" | sed 's/^/  /'
   [ -z "$dry" ] || { say "dry run: nothing uploaded"; return 0; }
   while IFS=$'\t' read -r key size digest type cache; do
     file="$out/$key"
     [ "$(wc -c < "$file" | tr -d ' ')" = "$size" ] && [ "$(sha256 "$file")" = "$digest" ] ||
       { say "refusing: $key changed after staging"; exit 1; }
     if [ "$cache" != no-cache ]; then
-      existing=$(feed_object_size "$key") || exit 1
-      if [ -n "$existing" ]; then
-        [ "$existing" = "$size" ] && feed_object_matches "$key" "$digest" ||
+      if feed_s3 put-object --key "$key" --body "$file" --content-type "$type" --cache-control "$cache" \
+        --metadata "sha256=$digest" --if-none-match '*' >/dev/null 2>"$work/put.err"; then
+        say "  uploaded $key"
+      else
+        put_err=$(cat "$work/put.err")
+        case "$put_err" in
+          *'(412)'* | *PreconditionFailed*) ;;
+          *) say "refusing: upload of $key failed: $put_err"; exit 1 ;;
+        esac
+        feed_object_matches "$key" "$size" "$digest" ||
           { say "refusing: immutable $key exists with other bytes"; exit 1; }
         say "  exists $key"
         continue
       fi
+    else
+      feed_s3 put-object --key "$key" --body "$file" --content-type "$type" --cache-control "$cache" \
+        --metadata "sha256=$digest" >/dev/null
+      say "  uploaded $key"
     fi
-    feed_s3 put-object --key "$key" --body "$file" --content-type "$type" --cache-control "$cache" >/dev/null
-    [ "$(feed_s3 head-object --key "$key" --query ContentLength)" = "$size" ] || { say "upload of $key did not verify"; exit 1; }
-    say "  uploaded $key"
-  done < "$work/objects.tsv"
+    feed_object_matches "$key" "$size" "$digest" || { say "upload of $key did not verify"; exit 1; }
+  done < "$work/objects-$phase.tsv"
 }
 
 # Puts the published release.json of <app>/<tag> where link_release reads it, when this process

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Desktop release from a GitLab release-tag pipeline (.gitlab/desktop-release.yml). It builds,
+# Desktop release from a release-tag pipeline (.circleci/config.yml, workflow desktop-release). It builds,
 # ad-hoc signs and publishes this machine's platform of a desktop release to the release feed
 # (Cloudflare R2 bucket adea-releases, served at https://adea.dev/releases/), with the
 # app-framework's local release mode, then links the published files on the GitLab release.
@@ -11,12 +11,16 @@
 # stays the fallback when CI cannot run. A second platform runner at the same tag adds its
 # platform to the same release; windows-x64 has no runner and is recorded as skipped.
 #
-# Environment (protected, masked GitLab CI variables; they reach only protected tags):
+# The script reads GitLab's CI variable names and falls back to CircleCI's and GitHub Actions' own
+# (tag, commit, run id), so the same script runs on any of them.
+#
+# Environment (CircleCI contexts release-feed, adea-desktop-release and release-please):
 #   DESKTOP_UPDATE_SIGNING_KEY_B64   base64 of the Ed25519 update key PEM (daily; refused when missing)
 #   CORTANA_ADDON_SIGNING_KEY_B64    base64 of Cortana's add-on key PEM (Cortana daily only)
 #   CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY   R2 S3 API token
 #   R2_BUCKET (default adea-releases), STABLE_PROMOTION_HELD (true holds promotion)
 #   DESKTOP_RELEASE_DRY_RUN=1        cut and plan only: builds, signs and uploads nothing
+#   GITLAB_RELEASE_TOKEN             links the files on the GitLab release (CI_JOB_TOKEN on GitLab)
 # Secrets are decoded into the environment of the one process that needs each, never to disk.
 set -euo pipefail
 channel=${1:?daily|stable}
@@ -24,6 +28,14 @@ case "$channel" in daily|stable) ;; *) echo "channel must be daily or stable"; e
 dry=${DESKTOP_RELEASE_DRY_RUN:-}
 bucket=${R2_BUCKET:-adea-releases}
 say() { printf '%s\n' "$*"; }
+if [ -z "${CI_COMMIT_TAG:-}" ]; then
+  CI_COMMIT_TAG=${CIRCLE_TAG:-}
+  [ -n "$CI_COMMIT_TAG" ] || [ "${GITHUB_REF_TYPE:-}" != tag ] || CI_COMMIT_TAG=${GITHUB_REF_NAME:-}
+fi
+CI_COMMIT_SHA=${CI_COMMIT_SHA:-${CIRCLE_SHA1:-${GITHUB_SHA:-}}}
+# The run id signs into the descriptors and must be a positive integer: CircleCI's build number,
+# not its workflow id (a UUID).
+CI_PIPELINE_ID=${CI_PIPELINE_ID:-${CIRCLE_BUILD_NUM:-${GITHUB_RUN_ID:-}}}
 sha256() { if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1; }
 b64d() { printf '%s' "$1" | base64 -d 2>/dev/null || printf '%s' "$1" | base64 -D; }
 
@@ -32,7 +44,8 @@ cd "$root"
 # upload, feed_fetch_manifest and the feed's other R2 steps.
 # shellcheck source=scripts/desktop-release-feed.sh
 source "$root/scripts/desktop-release-feed.sh"
-sha=${CI_COMMIT_SHA:-$(git rev-parse HEAD)}
+sha=${CI_COMMIT_SHA:-}
+[ -n "$sha" ] || sha=$(git rev-parse HEAD)
 [ "$sha" = "$(git rev-parse HEAD)" ] || { say "refusing: checkout is not at $sha"; exit 1; }
 # Provenance is checked against origin/main with a credential-free origin (the framework records
 # the GitLab project as owner/name). The runner sets its own fetch URL again for the next job.
@@ -103,21 +116,26 @@ add_installers() { # <released sha>
 # Links every published file of <tag> on its GitLab release (creating the release when release
 # tooling has not), pointing at the feed. Links that already exist are kept.
 link_release() { # <tag>
-  [ -z "$dry" ] && [ -n "${CI_JOB_TOKEN:-}" ] && [ -n "${CI_API_V4_URL:-}" ] || { say "GitLab release links skipped"; return 0; }
+  local header= token=
+  if [ -n "${CI_JOB_TOKEN:-}" ]; then header=JOB-TOKEN token=$CI_JOB_TOKEN
+  elif [ -n "${GITLAB_RELEASE_TOKEN:-}" ]; then header=PRIVATE-TOKEN token=$GITLAB_RELEASE_TOKEN; fi
+  [ -z "$dry" ] && [ -n "$header" ] || { say "GitLab release links skipped"; return 0; }
   # An already-published daily retried in a fresh process staged nothing: read what was published.
   [ -f "$out/$repo/$1/release.json" ] || feed_fetch_manifest "$repo" "$1" || exit 1
-  bun -e '
-    const [api, project, token, tag, base, app, outDir] = process.argv.slice(1)
+  # The token reaches bun through its environment, never its arguments.
+  LINK_TOKEN="$token" LINK_HEADER="$header" bun -e '
+    const [api, project, tag, base, app, outDir] = process.argv.slice(1)
+    const auth = { [process.env.LINK_HEADER]: process.env.LINK_TOKEN }
     const fs = require("node:fs")
     const release = JSON.parse(fs.readFileSync(`${outDir}/${app}/${tag}/release.json`, "utf8"))
     const url = `${api}/projects/${project}/releases/${encodeURIComponent(tag)}`
     const call = (method, path, body) => fetch(url + path, { method,
-      headers: { "JOB-TOKEN": token, "content-type": "application/json" },
+      headers: { ...auth, "content-type": "application/json" },
       body: body && JSON.stringify(body) })
     let res = await call("GET", "")
     if (res.status === 404) {
       res = await fetch(`${api}/projects/${project}/releases`, { method: "POST",
-        headers: { "JOB-TOKEN": token, "content-type": "application/json" },
+        headers: { ...auth, "content-type": "application/json" },
         body: JSON.stringify({ tag_name: tag, name: tag, description: `Desktop release ${tag}.` }) })
       if (!res.ok) throw new Error(`creating release ${tag}: ${res.status} ${await res.text()}`)
       res = await call("GET", "")
@@ -131,7 +149,8 @@ link_release() { # <tag>
         link_type: /\.(json)$/.test(name) ? "other" : "package" })
       if (!link.ok) throw new Error(`linking ${name}: ${link.status} ${await link.text()}`)
       console.log(`  linked ${name}`)
-    }' "$CI_API_V4_URL" "$CI_PROJECT_ID" "$CI_JOB_TOKEN" "$1" "https://adea.dev/releases/" "$repo" "$out"
+    }' "${CI_API_V4_URL:-https://gitlab.com/api/v4}" "${CI_PROJECT_ID:-adea-ai%2Fade%2F$repo}" "$1" \
+    "https://adea.dev/releases/" "$repo" "$out"
 }
 
 if [ "$channel" = stable ]; then
@@ -144,8 +163,9 @@ if [ "$channel" = stable ]; then
   # before the installers existed; the feed then keeps the installers the newest daily uploaded.
   if release_has_installers "$released"; then add_installers "$released"
   else say "installers: $released does not carry them; keeping the feed's current installers"; fi
-  upload
+  upload content
   [ -n "$dry" ] || bun "$cli/release-finalize-cli.js" --local release-config.json "$tag"
+  upload live
   exit 0
 fi
 
@@ -207,7 +227,8 @@ if [ "$repo" = cortana ]; then
     if (missing.length) { console.error("refusing: add-on missing from the plan: " + missing.join(", ")); process.exit(1) }' \
     "$out/upload-plan.json" "$tag" "$platform"
 fi
-upload
+upload content
 verified=$(bun "$cli/release-finalize-cli.js" --local release-config.json "$tag")
 say "verified from the feed: $verified"
+upload live
 link_release "$tag"
