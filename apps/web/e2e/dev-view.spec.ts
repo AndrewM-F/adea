@@ -721,7 +721,9 @@ test('leaves show their harness status and the checkout keeps its house row', as
   await page.keyboard.press('Escape')
 })
 
-test('the project + names a new branch for a new session worktree', async ({ page }) => {
+test('the project + starts a new session at once instead of asking for a branch', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/?view=dev&devE2e=preserved')
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
@@ -729,20 +731,12 @@ test('the project + names a new branch for a new session worktree', async ({ pag
   await expect(project).toBeVisible({ timeout: 30_000 })
   await project.hover()
   await project.getByRole('button', { name: 'New session in Example project' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New worktree in Example project' })
-  await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('Creates a branch from main')
-  const branch = dialog.getByRole('textbox', { name: 'Branch name' })
-  await expect(branch).toBeFocused()
-  await expect(dialog.getByRole('button', { name: 'Create worktree' })).toBeDisabled()
-  await branch.fill('feature/sidebar')
-  await dialog.getByRole('button', { name: 'Create worktree' }).click()
-  // The E2E fixture has no runtime authority: the refusal stays in the dialog
-  // beside the typed name instead of pretending to create a worktree.
-  await expect(dialog.getByRole('alert')).toBeVisible()
-  await expect(branch).toHaveValue('feature/sidebar')
-  await page.keyboard.press('Escape')
-  await expect(dialog).toHaveCount(0)
+  // No branch dialog: the session starts on a suggested branch. The E2E fixture has no runtime
+  // authority, so the refusal is reported in the sidebar instead of pretending to start.
+  await expect(page.getByRole('dialog', { name: 'New worktree in Example project' })).toHaveCount(0)
+  await expect(sidebar.getByRole('alert')).toContainText(
+    'A session could not start in Example project'
+  )
 })
 
 test('center panes move by keyboard while keeping one primary session', async ({ page }) => {

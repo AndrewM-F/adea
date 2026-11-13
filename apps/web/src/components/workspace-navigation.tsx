@@ -1707,10 +1707,16 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // Settings never waits on a workspace: with none reachable it opens on a local placeholder, so
   // Appearance, Account and the rest of the device-local sections work with no account or cloud.
   const settingsOnDevice = () => props.deviceLocal === true || !props.activeWorkspace
-  const settingsWorkspace = () =>
-    settingsOnDevice()
-      ? deviceLocalIdentity.apply(props.activeWorkspace ?? unreachableWorkspace)
-      : props.activeWorkspace!
+  // A hosted save refreshes the workspace list, but the host's activeWorkspace is the bootstrap
+  // snapshot, so Settings kept the old icon (and version) while the top bar showed the new one.
+  // The listed copy of the same workspace is the fresh one.
+  const settingsWorkspace = () => {
+    if (settingsOnDevice())
+      return deviceLocalIdentity.apply(props.activeWorkspace ?? unreachableWorkspace)
+    const active = props.activeWorkspace!
+    const listed = orderedWorkspaces().find(({ id }) => id === active.id)
+    return listed && listed.version >= active.version ? listed : active
+  }
   const settingsSectionPanel = (section: SettingsSection) => (
     <Show when={settingsWorkspace()}>
       {(workspace) => (

@@ -81,11 +81,11 @@ async function openSessionTerminal(page: Page, branch: string) {
     .getByRole('treeitem', { name: new RegExp(project()) })
     .first()
     .hover()
-  await page.getByRole('button', { name: `New session in ${project()}` }).click()
+  await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
   const worktree = page.getByRole('dialog', { name: new RegExp(`New worktree in ${project()}`) })
   await worktree.getByRole('textbox', { name: 'Branch name' }).fill(branch)
   await createWorktree(worktree)
-  await page.getByRole('button', { name: 'New terminal' }).click()
+  // The new session's first terminal opens on its own.
   await expect(page.locator('.xterm-screen')).toBeVisible()
 }
 
@@ -130,7 +130,7 @@ for (const window of MAC_WINDOWS) {
         .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: `New session in ${project()}` }).click()
+      await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
       const worktree = page.getByRole('dialog', {
         name: new RegExp(`New worktree in ${project()}`),
       })
@@ -169,7 +169,7 @@ for (const window of MAC_WINDOWS) {
         .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: `New session in ${project()}` }).click()
+      await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
       const worktree = page.getByRole('dialog', {
         name: new RegExp(`New worktree in ${project()}`),
       })
@@ -198,7 +198,7 @@ for (const window of MAC_WINDOWS) {
         .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: `New session in ${project()}` }).click()
+      await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
       const worktree = page.getByRole('dialog', {
         name: new RegExp(`New worktree in ${project()}`),
       })
@@ -303,18 +303,16 @@ for (const window of MAC_WINDOWS) {
         .getByRole('treeitem', { name: new RegExp(project()) })
         .first()
         .hover()
-      await page.getByRole('button', { name: `New session in ${project()}` }).click()
+      await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
       const worktree = page.getByRole('dialog', {
         name: new RegExp(`New worktree in ${project()}`),
       })
-      await expect(worktree).toContainText('Creates a branch from main')
       await expectInsideWindow(page, worktree, 8)
       await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/hello')
       await createWorktree(worktree)
       await expect(page.getByRole('tree').getByText('feature/hello')).toBeVisible()
 
-      await page.getByRole('button', { name: 'New terminal' }).click()
-      // The shell is already running: no chooser claiming that nothing has started.
+      // The first terminal opens on its own: no chooser claiming that nothing has started.
       await expect(page.locator('.xterm-screen')).toBeVisible()
       await expect(page.getByText('nothing starts until you choose one')).toHaveCount(0)
       await page.locator('.xterm-screen').click()

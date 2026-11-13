@@ -10,10 +10,22 @@ import { createSignal, Show } from 'solid-js'
 import { useWorkspaceState } from '@adea-ai/state'
 import lazyComponent from './lazy-component'
 
-const ResourcesSheet = lazyComponent(
-  () => import('@adea-ai/dev-view/resources/sheet').then((module) => module.ResourcesSheet),
-  { loading: () => null }
-)
+// The sheet and its pane are two chunks; both load before the sheet mounts so
+// it opens once and stays open (a pane chunk that arrived after the pending
+// sheet swapped in a second panel, which read as close and reopen).
+const loadResourcesSheet = () =>
+  import('@adea-ai/dev-view/resources/sheet').then(async (module) => {
+    await module.preloadResourcesPane()
+    return module.ResourcesSheet
+  })
+const ResourcesSheet = lazyComponent(loadResourcesSheet, { loading: () => null })
+let prefetched: Promise<unknown> | undefined
+// Hover or focus on the trigger starts the download, so the click opens at once.
+const prefetchResourcesSheet = () => {
+  prefetched ??= loadResourcesSheet().catch(() => {
+    prefetched = undefined
+  })
+}
 
 export function RuntimeResourcesControl(props: {
   runtime?: DevRuntimeService
@@ -55,6 +67,8 @@ export function RuntimeResourcesControl(props: {
         aria-pressed={open()}
         aria-expanded={open()}
         onClick={toggle}
+        onPointerEnter={prefetchResourcesSheet}
+        onFocus={prefetchResourcesSheet}
       >
         <Gauge aria-hidden="true" />
       </ActionButton>

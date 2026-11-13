@@ -38,6 +38,7 @@ import {
   onCleanup,
   Show,
   Switch,
+  type Resource,
 } from 'solid-js'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -117,6 +118,17 @@ type View =
 type Page<T> = { items?: readonly T[] }
 
 const MAX_CPU_POINTS = 30
+
+/**
+ * A resource's last value without suspending. Reading a resource (or its
+ * `latest` before the first answer) throws to the nearest Suspense, which is
+ * the sheet's: the whole panel was swapped for its pending shape and back, so
+ * the sheet looked like it closed while loading and reopened. The pane shows
+ * its own loading rows instead.
+ */
+function settled<T>(resource: Resource<T>): T | undefined {
+  return resource.state === 'ready' || resource.state === 'refreshing' ? resource.latest : undefined
+}
 
 export function ResourcesPane(props: ResourcesPaneProps) {
   const runtime = () => props.runtime
@@ -273,7 +285,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   }
 
   const preferences = (): ResourcePreferencesInput => {
-    const stored = storedPreferences()
+    const stored = settled(storedPreferences)
     return stored ? preferencesInput(stored) : FALLBACK_PREFERENCES
   }
 
@@ -291,7 +303,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       if (snapshot.loading || stopIntent()) return
       void refetchSnapshot()
-      const records = storage()
+      const records = settled(storage)
       if (storageWanted() && records?.some((record) => record.state !== 'measured'))
         void refetchStorage()
     }, seconds * 1000)
@@ -306,11 +318,11 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   }
 
   // ── Derived ───────────────────────────────────────────────────────────
-  const current = () => snapshot.latest
+  const current = () => settled(snapshot)
   const groups = createMemo(() =>
     serverGroups({
       snapshot: current(),
-      worktrees: worktrees.latest ?? [],
+      worktrees: settled(worktrees) ?? [],
       alerts: preferences().alerts,
       ...(props.runtimeSessionId ? { currentSessionId: props.runtimeSessionId } : {}),
       rememberedWorktreeTitles,
@@ -318,14 +330,16 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   )
   const machine = () => current()?.machine
   const memory = createMemo(() => memoryBreakdown(groups(), machine()))
-  const storageList = createMemo(() => storageRows(worktrees.latest ?? [], storage.latest ?? []))
+  const storageList = createMemo(() =>
+    storageRows(settled(worktrees) ?? [], settled(storage) ?? [])
+  )
   const totals = createMemo(() => storageTotals(storageList(), current()?.retainedData ?? []))
   const candidates = createMemo(() =>
     preferences().cleanup.mode === 'off'
       ? []
       : cleanupCandidates({
           groups: groups(),
-          worktrees: worktrees.latest ?? [],
+          worktrees: settled(worktrees) ?? [],
           storage: storageList(),
           preferences: preferences(),
         })
@@ -416,7 +430,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     saveTimer = setTimeout(() => void saveSettings(next), 400)
   }
   async function saveSettings(next: ResourcePreferencesInput): Promise<boolean> {
-    const stored = storedPreferences()
+    const stored = settled(storedPreferences)
     if (!stored) return false
     setSavingSettings(true)
     try {
@@ -559,7 +573,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                 <Match when={view().kind === 'settings'}>
                   <ResourceSettings
                     preferences={settingsValue()}
-                    editable={storedPreferences() !== undefined}
+                    editable={settled(storedPreferences) !== undefined}
                     saving={savingSettings()}
                     {...(settingsError() ? { error: settingsError() } : {})}
                     onChange={changeSettings}
@@ -774,7 +788,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                         rows={storageList()}
                         totals={totals()}
                         retained={current()?.retainedData ?? []}
-                        available={storage.latest !== undefined || storage.loading}
+                        available={settled(storage) !== undefined || storage.loading}
                         {...(machine()?.diskFreeBytes !== undefined
                           ? { diskFreeBytes: Number(machine()?.diskFreeBytes) }
                           : {})}
@@ -811,7 +825,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                               }}
                               onDone={(message) => setNotice(message)}
                               searchFolders={preferences().janitorSearchFolders ?? []}
-                              canEditFolders={storedPreferences() !== undefined}
+                              canEditFolders={settled(storedPreferences) !== undefined}
                               onChangeFolders={(folders) => void changeSearchFolders(folders)}
                               {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
                             />
@@ -820,7 +834,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                       </Show>
                     </TabsContent>
                     <TabsContent value="usage">
-                      <UsageTab cards={usageCards(usage.latest?.items ?? [], Date.now())} />
+                      <UsageTab cards={usageCards(settled(usage)?.items ?? [], Date.now())} />
                     </TabsContent>
                   </Tabs>
                 </Match>

@@ -95,6 +95,11 @@ export type DevSessionChatHost = Readonly<{
   workspaceId: string
 }>
 
+/** How long a chat waits for its session to attach before offering Retry. */
+const CHAT_ATTACH_DEADLINE_MS = 20_000
+const CHAT_ATTACH_TIMEOUT_MESSAGE =
+  'This conversation is taking too long to open. Retry, or show the session as a terminal.'
+
 /**
  * One Dev session shown as chat: the RuntimeSession's structured transcript
  * and composer, with the workspace lead's handoff, stop and child sessions
@@ -142,8 +147,19 @@ export function DevSessionChat(
     setAttachmentError('')
     const next = modelHost.get(target.scope)
     setModel(next)
-    void next
-      .attach(target.runtimeSessionId)
+    // The attach reads the project list and pages the session list through the host, and that
+    // channel has no deadline of its own: a request the host never answers left the pane on
+    // "Opening conversation…" for good. Past the deadline it says so and offers Retry.
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<never>((_, reject) => {
+      deadline = setTimeout(
+        () => reject(new Error(CHAT_ATTACH_TIMEOUT_MESSAGE)),
+        CHAT_ATTACH_DEADLINE_MS
+      )
+    })
+    onCleanup(() => clearTimeout(deadline))
+    void Promise.race([next.attach(target.runtimeSessionId), timedOut])
+      .finally(() => clearTimeout(deadline))
       .then((attached) => {
         if (!lifecycle.isCurrent(request)) return
         if (
@@ -157,12 +173,14 @@ export function DevSessionChat(
         next.switchTo(attached.runtimeSessionId)
         setConversation(attached)
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         // A failed read (the runtime is restarting or unreachable) is not a session without a
         // transcript: say it could not open, so Retry reads as the way forward.
         if (lifecycle.isCurrent(request))
           setAttachmentError(
-            'This conversation could not be opened. Retry, or show the session as a terminal.'
+            error instanceof Error && error.message === CHAT_ATTACH_TIMEOUT_MESSAGE
+              ? error.message
+              : 'This conversation could not be opened. Retry, or show the session as a terminal.'
           )
       })
   })

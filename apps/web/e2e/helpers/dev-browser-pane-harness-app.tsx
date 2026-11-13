@@ -375,10 +375,13 @@ const [canonicalSession, setCanonicalSession] = createSignal({
   revision: 1,
 })
 
+// `lanes=none` starts the session without a lane, like a fresh session on the desktop host: the
+// pane must create one through the host's scope-free default policy.
+let laneCreated = false
 function browserLanes(): readonly BrowserLane[] {
-  return new URLSearchParams(window.location.search).get('lanes') === 'multiple'
-    ? [lane, alternateLane]
-    : [lane]
+  const mode = new URLSearchParams(window.location.search).get('lanes')
+  if (mode === 'none' && !laneCreated) return []
+  return mode === 'multiple' ? [lane, alternateLane] : [lane]
 }
 
 function cookiesFixtureMode() {
@@ -571,6 +574,24 @@ const runtime = {
           })
         }
         return reply(command, { items: browserLanes() })
+      case 'dev.browser.profilePolicies':
+        // The desktop host offers only its defaults, minted with the nil scope.
+        return reply(command, {
+          items: (['human_embedded', 'task_owned', 'user_context'] as const).map((kind) => ({
+            id: `default:${kind}`,
+            scope: {
+              accountId: '00000000-0000-4000-8000-000000000000',
+              workspaceId: '00000000-0000-4000-8000-000000000000',
+              runtimeNodeId: '00000000-0000-4000-8000-000000000000',
+            },
+            label: `default-${kind.replaceAll('_', '-')}`,
+            allowedPermissions: [],
+            version: 1,
+          })),
+        })
+      case 'dev.browser.laneCreate':
+        laneCreated = true
+        return reply(command, lane)
       case 'dev.browser.targets': {
         const worker: BrowserTarget = {
           id: 'browser-pane-fixture-worker',

@@ -33,6 +33,15 @@ const ResourcesPane = lazy(() =>
   import('./resources-pane').then((module) => ({ default: module.ResourcesPane }))
 )
 
+/**
+ * Loads the pane chunk. The host waits on it before mounting the sheet, so the
+ * sheet opens once with its full chrome instead of mounting the pending shape
+ * and then swapping in a second panel (which replayed the open animation).
+ */
+export function preloadResourcesPane(): Promise<unknown> {
+  return ResourcesPane.preload()
+}
+
 // Lanes without a Dev runtime channel (the browser lane) still get the sheet;
 // the pane reports the typed unavailable state instead of fabricating data.
 const unavailableRuntime = createUnavailableDevRuntimeService({
