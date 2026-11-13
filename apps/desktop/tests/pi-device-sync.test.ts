@@ -851,7 +851,8 @@ describe('desktop synced folder', () => {
           stderr: 'pipe',
         }
       )
-      const timer = setTimeout(() => child.kill('SIGKILL'), 8_000)
+      // The child is a whole `bun test` process; on a saturated CI runner it took over 8s to start (Nov 13).
+      const timer = setTimeout(() => child.kill('SIGKILL'), 60_000)
       try {
         const [exit, stdout, stderr] = await Promise.all([
           child.exited,
@@ -887,7 +888,7 @@ describe('desktop synced folder', () => {
       log: () => undefined,
     })
     const until = async (done: () => boolean) => {
-      const deadline = Date.now() + 3_000
+      const deadline = Date.now() + 15_000
       while (!done() && Date.now() < deadline) await Bun.sleep(20)
       expect(done()).toBe(true)
     }
@@ -916,7 +917,7 @@ describe('desktop synced folder', () => {
     } finally {
       engine.stop()
     }
-  }, 10_000)
+  }, 90_000)
 
   for (const nativeWatch of [false, true])
     test(`local reconciliation syncs before the remote pull interval (native watch: ${nativeWatch})`, async () => {

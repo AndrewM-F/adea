@@ -53,8 +53,13 @@ function fakeClient(states: GitButlerState[]) {
   } as unknown as Parameters<typeof trackGitButlerInstall>[0]
 }
 
-const settle = (rounds: number) =>
-  new Promise((resolve) => setTimeout(resolve, GITBUTLER_INSTALL_POLL_MS * rounds + 50))
+// Waits for a polled outcome instead of a fixed number of poll intervals: a saturated CI runner
+// delays the poll's timers well past their interval (an empty toast list after 2.4 s, Nov 13).
+async function until(done: () => boolean, ms = GITBUTLER_INSTALL_POLL_MS * 20) {
+  const deadline = Date.now() + ms
+  while (!done() && Date.now() < deadline) await Bun.sleep(10)
+  expect(done()).toBe(true)
+}
 
 describe('GitButler install tracking', () => {
   test('success means idle with GitButler installed', () => {
@@ -70,11 +75,12 @@ describe('GitButler install tracking', () => {
       fakeClient([installing(30), installing(80), installed]),
       (s) => heard.push(s.install.state === 'installing' ? s.install.percent : 100)
     )
-    await settle(1)
+    // The first poll lands one interval after tracking starts, the next one interval later.
+    await until(() => heard.length > 0)
     expect(heard).toEqual([30])
     // "Hide": the card leaves; the poll continues and reports the outcome itself.
     stop()
-    await settle(2)
+    await until(() => toasts.length > 0)
     expect(heard).toEqual([30])
     expect(toasts).toEqual([
       {

@@ -18,7 +18,8 @@ test('continues SQLite pagination after the seeding Bun process exits', () => {
     function runChild(mode: 'seed' | 'continue'): unknown {
       const result = spawnSync(process.execPath, [fixture, mode, dataDir], {
         encoding: 'utf8',
-        timeout: 90_000,
+        // Each child takes seconds idle; a saturated CI runner took over 90s (Nov 13).
+        timeout: 240_000,
         maxBuffer: 1_048_576,
       })
       // spawnSync returns after child exit. The second invocation cannot share
@@ -58,4 +59,4 @@ test('continues SQLite pagination after the seeding Bun process exits', () => {
   } finally {
     rmSync(dataDir, { recursive: true, force: true })
   }
-}, 180_000)
+}, 600_000)
