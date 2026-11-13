@@ -35,6 +35,7 @@ import {
 import { dirname, join } from 'node:path'
 
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
+import { DESKTOP_DATA_DIR_ENV, isolatedDesktopDataDir } from '../desktop-profile'
 import { buildComponentEnv } from '../supervision/process-adapter'
 import { piHostAssertionIssuer } from './assertion'
 import {
@@ -51,6 +52,14 @@ import type { PiDevicePairing } from './pairing'
 /** The local spend limits, per workspace, enforced by the host itself. */
 export const PI_HOST_SPEND_CAP_USD = '25'
 export const PI_HOST_SPEND_ALERT_USD = '10'
+/**
+ * A test or certification run on its own data directory may lower the limits above so it can reach
+ * them without real spend. Ignored, with a log line, anywhere else.
+ */
+export const TEST_SPEND_CAP_ENV = 'ADEA_TEST_SPEND_CAP_USD'
+export const TEST_SPEND_ALERT_ENV = 'ADEA_TEST_SPEND_ALERT_USD'
+/** A positive amount in dollars with at most six decimals (the host counts microdollars). */
+const SPEND_AMOUNT = /^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const
 /** A launched host not ready within this long is reported not ready; it keeps being polled. */
 export const PI_HOST_READY_TIMEOUT_MS = 30_000
@@ -246,6 +255,52 @@ export function verifyPiHostBundle(bundle: PiHostBundle): boolean {
   }
 }
 
+export type PiHostSpendLimits = Readonly<{ capUsd: string; alertUsd: string }>
+
+/**
+ * The spend limits the host runs with: the defaults, or a lower test override. The override is
+ * honoured only when `ADEA_DATA_DIR` names a directory other than the default install's, so it can
+ * only ever govern a store an isolated run created. It can only lower the limits: each value must
+ * be a positive amount, the cap at most $25, the alert at most $10 and at most the cap. An alert
+ * left unset follows a lower cap down. Anything else is ignored whole and logged.
+ */
+export function piHostSpendLimits(
+  env: Readonly<Record<string, string | undefined>>,
+  log: (line: string) => void = (line) => console.warn(line)
+): PiHostSpendLimits {
+  const defaults = { capUsd: PI_HOST_SPEND_CAP_USD, alertUsd: PI_HOST_SPEND_ALERT_USD }
+  const cap = env[TEST_SPEND_CAP_ENV]
+  const alert = env[TEST_SPEND_ALERT_ENV]
+  if (!cap && !alert) return defaults
+  const ignore = (reason: string) => {
+    log(
+      `pi-host: ignoring ${TEST_SPEND_CAP_ENV}/${TEST_SPEND_ALERT_ENV}: ${reason}; spend cap $${defaults.capUsd}, alert $${defaults.alertUsd}`
+    )
+    return defaults
+  }
+  if (isolatedDesktopDataDir(env) === null)
+    return ignore(`only a test run on its own ${DESKTOP_DATA_DIR_ENV} may lower the limits`)
+  for (const [name, value] of [
+    [TEST_SPEND_CAP_ENV, cap],
+    [TEST_SPEND_ALERT_ENV, alert],
+  ] as const) {
+    if (value && (!SPEND_AMOUNT.test(value) || Number(value) <= 0))
+      return ignore(`${name}=${JSON.stringify(value)} is not a positive dollar amount`)
+  }
+  const capUsd = cap || defaults.capUsd
+  if (Number(capUsd) > Number(defaults.capUsd))
+    return ignore(`the cap may only be lowered (at most $${defaults.capUsd})`)
+  const alertUsd =
+    alert || (Number(capUsd) < Number(defaults.alertUsd) ? capUsd : defaults.alertUsd)
+  if (Number(alertUsd) > Number(defaults.alertUsd))
+    return ignore(`the alert may only be lowered (at most $${defaults.alertUsd})`)
+  if (Number(alertUsd) > Number(capUsd)) return ignore('the alert must not exceed the cap')
+  log(
+    `pi-host: test run on its own ${DESKTOP_DATA_DIR_ENV}: spend cap $${capUsd}, alert $${alertUsd}`
+  )
+  return { capUsd, alertUsd }
+}
+
 export function piHostEnvironment(
   input: Readonly<{
     dataDir: string
@@ -262,10 +317,14 @@ export function piHostEnvironment(
     /** The Cortana add-on's lane for this workspace, while the add-on runs. */
     cortana?: CortanaWorkspaceAccess
     inherited?: Record<string, string | undefined>
+    /** Where an ignored or applied test spend override is reported. */
+    log?: (line: string) => void
   }>
 ): Record<string, string> {
   const { pairing, cortana } = input
-  return buildComponentEnv(input.inherited ?? (process.env as Record<string, string | undefined>), {
+  const inherited = input.inherited ?? (process.env as Record<string, string | undefined>)
+  const spend = piHostSpendLimits(inherited, input.log)
+  return buildComponentEnv(inherited, {
     PI_DURABLE_HOSTED: '1',
     PI_HOST_MACHINE: input.machine ?? 'desktop',
     PI_HOST_INITIALIZE_STATE: '1',
@@ -274,8 +333,8 @@ export function piHostEnvironment(
     CONTROL_PLANE_BIND_HOST: '127.0.0.1',
     LOCAL_CONTROL_PLANE_PORT: String(input.port),
     PI_HOST_CHILD_WORKSPACE_ID: pairing.controlPlaneWorkspaceId,
-    PI_HOST_SPEND_CAP_USD,
-    PI_HOST_SPEND_ALERT_USD,
+    PI_HOST_SPEND_CAP_USD: spend.capUsd,
+    PI_HOST_SPEND_ALERT_USD: spend.alertUsd,
     // Only this machine signs the calls its Pi host takes directly: the keys entered here. Every
     // other caller reaches it through the end-to-end relay.
     CONTROL_PLANE_SERVICE_AUTH_ISSUER: piHostAssertionIssuer(pairing),

@@ -12,6 +12,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
+import { dataDirCoreSessionName } from '../../../desktop/shell/src/desktop-profile'
+
 const root = process.cwd()
 const clientIndex = resolve(root, 'apps/web/dist-desktop/client/index.html')
 const coreBinary = resolve(root, 'apps/desktop/shell/build/herdr-core/herdr-core')
@@ -163,7 +165,8 @@ export async function startHeadlessShell(
     }
     // Core outlives the shell by design; stop the one this run started, which lives under this HOME.
     spawnSync(coreBinary, ['server', 'stop'], {
-      env: { ...process.env, HOME: home, HC_SESSION: 'adea' },
+      // The shell runs on its own data directory, so its core is that directory's session.
+      env: { ...process.env, HOME: home, HC_SESSION: dataDirCoreSessionName(dataDir) },
       stdio: 'ignore',
       timeout: 10_000,
     })

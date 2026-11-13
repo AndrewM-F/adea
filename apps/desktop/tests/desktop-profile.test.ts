@@ -10,12 +10,17 @@ import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 
 import {
+  activeCoreSessionName,
   assertProfileDataDir,
   coreSessionName,
   credentialServiceName,
+  dataDirCoreSessionName,
   DEFAULT_CORE_SESSION,
+  defaultDesktopDataDir,
+  DESKTOP_DATA_DIR_ENV,
   DESKTOP_PROFILE_ENV,
   desktopProfileFromEnv,
+  isolatedDesktopDataDir,
   DesktopProfileError,
   parseDesktopProfile,
 } from '../shell/src/desktop-profile'
@@ -26,8 +31,11 @@ import { PI_DEVICE_SEED_SERVICE } from '../shell/src/pi-device/identity'
 
 const SHELL_SRC = join(import.meta.dir, '..', 'shell', 'src')
 
-/** The names the shell's modules settle on when loaded under `profile`. */
-function loadedNames(profile: string | undefined): {
+/** The names the shell's modules settle on when loaded under `profile` and `dataDir`. */
+function loadedNames(
+  profile: string | undefined,
+  dataDir?: string
+): {
   code: number
   stdout: string
   stderr: string
@@ -41,16 +49,18 @@ function loadedNames(profile: string | undefined): {
   `
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && key !== DESKTOP_PROFILE_ENV) env[key] = value
+    if (value !== undefined && key !== DESKTOP_PROFILE_ENV && key !== DESKTOP_DATA_DIR_ENV)
+      env[key] = value
   }
   if (profile !== undefined) env[DESKTOP_PROFILE_ENV] = profile
+  if (dataDir !== undefined) env[DESKTOP_DATA_DIR_ENV] = dataDir
   const run = Bun.spawnSync([process.execPath, '-e', script], { env, cwd: SHELL_SRC })
   return { code: run.exitCode, stdout: run.stdout.toString(), stderr: run.stderr.toString() }
 }
 
 test('the loaded modules name what the helper names for this process', () => {
   const profile = desktopProfileFromEnv()
-  expect(ADEA_CORE_SESSION).toBe(coreSessionName(profile))
+  expect(ADEA_CORE_SESSION).toBe(activeCoreSessionName(profile))
   expect(VAULT_KEY_SERVICE).toBe(credentialServiceName('com.adea.desktop.dev-runtime', profile))
   expect(PI_DEVICE_SEED_SERVICE).toBe(credentialServiceName('com.adea.desktop.pi-device', profile))
   expect(DESKTOP_AUTH_SERVICE).toBe(credentialServiceName('com.adea.desktop', profile))
@@ -129,6 +139,74 @@ describe('a named profile gets its own names', () => {
     expect(() => assertProfileDataDir('acc', { ADEA_DATA_DIR: '' })).toThrow('ADEA_DATA_DIR')
     expect(() => assertProfileDataDir('acc', { ADEA_DATA_DIR: '/tmp/acc' })).not.toThrow()
     expect(() => assertProfileDataDir(null, {})).not.toThrow()
+  })
+})
+
+describe('an isolated data directory gets its own Herdr Core session (adea #272)', () => {
+  const HOME = '/Users/a'
+  const DEFAULT_DIR = `${HOME}/Library/Application Support/Adea`
+  const CERT_DIR = '/private/tmp/adea-live-cert/data'
+
+  test('the default data directory is the one the shell falls back to', () => {
+    expect(defaultDesktopDataDir(HOME)).toBe(DEFAULT_DIR)
+  })
+
+  test('no, an empty or the default data directory keeps the default session', () => {
+    for (const env of [
+      { HOME },
+      { HOME, ADEA_DATA_DIR: '' },
+      { HOME, ADEA_DATA_DIR: DEFAULT_DIR },
+      { HOME, ADEA_DATA_DIR: `${DEFAULT_DIR}/` },
+      { HOME, ADEA_DATA_DIR: `${HOME}/Library/Application Support/../Application Support/Adea` },
+    ]) {
+      expect(isolatedDesktopDataDir(env)).toBeNull()
+      expect(activeCoreSessionName(null, env)).toBe('adea')
+    }
+  })
+
+  test('another data directory derives a short, stable session of its own', () => {
+    const env = { HOME, ADEA_DATA_DIR: CERT_DIR }
+    expect(isolatedDesktopDataDir(env)).toBe(CERT_DIR)
+    const session = activeCoreSessionName(null, env)
+    expect(session).toMatch(/^adea-d[0-9a-f]{12}$/)
+    expect(session).toBe(dataDirCoreSessionName(CERT_DIR))
+    // The same directory, however it is spelled, reaches the same session.
+    expect(activeCoreSessionName(null, { HOME, ADEA_DATA_DIR: `${CERT_DIR}/` })).toBe(session)
+    expect(activeCoreSessionName(null, { HOME, ADEA_DATA_DIR: `${CERT_DIR}/../data` })).toBe(
+      session
+    )
+    expect(activeCoreSessionName(null, { HOME, ADEA_DATA_DIR: `${CERT_DIR}-2` })).not.toBe(session)
+  })
+
+  test('a profile names its own session whatever the data directory', () => {
+    expect(activeCoreSessionName('acc', { HOME, ADEA_DATA_DIR: CERT_DIR })).toBe('adea-acc')
+  })
+
+  test('no profile can take a data directory session', () => {
+    const suffix = dataDirCoreSessionName(CERT_DIR).slice('adea-'.length)
+    expect(() => parseDesktopProfile(suffix)).toThrow('is reserved')
+    expect(() => parseDesktopProfile('d0123456789ab')).toThrow('is reserved')
+    // Other names starting with `d` are ordinary profiles.
+    expect(parseDesktopProfile('dev')).toBe('dev')
+    expect(parseDesktopProfile('d0123456789abc')).toBe('d0123456789abc')
+  })
+
+  test('the shell modules load the derived session, and keep the default credential services', () => {
+    const run = loadedNames(undefined, CERT_DIR)
+    expect(run.stderr).toBe('')
+    expect(run.code).toBe(0)
+    expect(JSON.parse(run.stdout)).toEqual({
+      ADEA_CORE_SESSION: dataDirCoreSessionName(CERT_DIR),
+      VAULT_KEY_SERVICE: 'com.adea.desktop.dev-runtime',
+      PI_DEVICE_SEED_SERVICE: 'com.adea.desktop.pi-device',
+      DESKTOP_AUTH_SERVICE: 'com.adea.desktop',
+    })
+  })
+
+  test('the shell modules keep the default session on the default data directory', () => {
+    const run = loadedNames(undefined, defaultDesktopDataDir(process.env.HOME ?? '.'))
+    expect(run.code).toBe(0)
+    expect(JSON.parse(run.stdout).ADEA_CORE_SESSION).toBe('adea')
   })
 })
 
