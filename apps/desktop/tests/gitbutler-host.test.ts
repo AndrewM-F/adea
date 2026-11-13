@@ -240,7 +240,10 @@ describe('GitButler driver wrapper', () => {
       rawInput: { file_path: join(dir, 'new.txt') },
     })
     emit({ sessionUpdate: 'prompt_response' })
-    await new Promise((r) => setTimeout(r, 300))
+    // The turn-end commit runs the fake `but` as a child process, so wait for its outcome rather
+    // than a fixed delay that a loaded runner can outlast.
+    for (let waited = 0; outcomes.length === 0 && waited < 4_000; waited += 50)
+      await new Promise((r) => setTimeout(r, 50))
     expect(seen).toHaveLength(2)
     // The fake `but` reports `new.txt` uncommitted (real 0.23.2 fixture), so it lands on the branch.
     expect(outcomes).toContainEqual(

@@ -31,6 +31,27 @@ async function devTool(
 // the default timeout.
 const HARNESS_MOUNT_TIMEOUT_MS = 60_000
 
+// The pane also sends `dev.browser.viewport` to fit the lane to its own size, debounced after
+// mount, a lane switch or a resize. Those fits stop while the Responsive tool is open, so each test
+// marks the log once that tool is open and counts only the commands after the mark.
+function viewportCommandLog(page: import('@playwright/test').Page) {
+  const read = () =>
+    page.evaluate(() =>
+      window.browserPaneHarness
+        .report()
+        .commands.filter((command) => command.operation === 'dev.browser.viewport')
+    )
+  let mark = 0
+  return {
+    async mark() {
+      mark = (await read()).length
+    },
+    async commands() {
+      return (await read()).slice(mark)
+    },
+  }
+}
+
 async function mountBrowserPane(page: import('@playwright/test').Page, query = '') {
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.route('**' + BROWSER_PANE_HARNESS_PATH + '**', (route) =>
@@ -280,14 +301,11 @@ test('MiniPreview projects the designed lane label and its header contains the M
 
 test('BrowserPane applies the viewport size it reports when zoom changes', async ({ page }) => {
   const pane = await mountBrowserPane(page)
-  const viewportCommands = () =>
-    page.evaluate(() =>
-      window.browserPaneHarness
-        .report()
-        .commands.filter((command) => command.operation === 'dev.browser.viewport')
-    )
+  const log = viewportCommandLog(page)
+  const viewportCommands = () => log.commands()
 
   await devTool(pane, 'Responsive')
+  await log.mark()
   await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
   await expect.poll(async () => (await viewportCommands()).length).toBe(1)
   expect((await viewportCommands())[0].body).toMatchObject({ width: 393, height: 852 })
@@ -323,15 +341,12 @@ test('BrowserPane preserves independent viewport results when switching lanes', 
   const laneButtons = pane.getByRole('group', { name: 'Browser lanes' }).getByRole('button')
   await expect(laneButtons.nth(0)).toHaveAttribute('aria-current', 'true')
   await expect(laneButtons.nth(1)).not.toHaveAttribute('aria-current')
-  const viewportCommands = () =>
-    page.evaluate(() =>
-      window.browserPaneHarness
-        .report()
-        .commands.filter((command) => command.operation === 'dev.browser.viewport')
-    )
+  const log = viewportCommandLog(page)
+  const viewportCommands = () => log.commands()
 
-  const firstRequest = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
   await devTool(pane, 'Responsive')
+  await log.mark()
+  const firstRequest = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
   await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
   await expect.poll(async () => (await viewportCommands()).length).toBe(1)
   expect((await viewportCommands())[0].body).toMatchObject({
@@ -342,11 +357,12 @@ test('BrowserPane preserves independent viewport results when switching lanes', 
   await laneButtons.nth(1).click()
   await expect(laneButtons.nth(1)).toHaveAttribute('aria-current', 'true')
   await expect(laneButtons.nth(0)).not.toHaveAttribute('aria-current')
-  const secondRequest = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
   await devTool(pane, 'Responsive')
+  await log.mark()
+  const secondRequest = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
   await pane.getByRole('button', { name: 'Pixel 8' }).click()
-  await expect.poll(async () => (await viewportCommands()).length).toBe(2)
-  expect((await viewportCommands())[1].body).toMatchObject({
+  await expect.poll(async () => (await viewportCommands()).length).toBe(1)
+  expect((await viewportCommands())[0].body).toMatchObject({
     browserLaneId: 'browser-pane-fixture-lane-2',
   })
 
@@ -372,19 +388,12 @@ test('BrowserPane refreshes before surfacing a stale viewport generation error',
   page,
 }) => {
   const pane = await mountBrowserPane(page)
-  const requestId = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
+  const log = viewportCommandLog(page)
   await devTool(pane, 'Responsive')
+  await log.mark()
+  const requestId = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
   await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
-  await expect
-    .poll(async () =>
-      page.evaluate(
-        () =>
-          window.browserPaneHarness
-            .report()
-            .commands.filter((command) => command.operation === 'dev.browser.viewport').length
-      )
-    )
-    .toBe(1)
+  await expect.poll(async () => (await log.commands()).length).toBe(1)
 
   await page.evaluate(() => window.browserPaneHarness.advanceLaneGeneration())
   await page.evaluate(({ id, error }) => window.browserPaneHarness.rejectViewport(id, error), {
@@ -405,19 +414,12 @@ test('BrowserPane preserves a newer command error while refreshing a stale viewp
   page,
 }) => {
   const pane = await mountBrowserPane(page)
-  const requestId = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
+  const log = viewportCommandLog(page)
   await devTool(pane, 'Responsive')
+  await log.mark()
+  const requestId = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
   await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
-  await expect
-    .poll(async () =>
-      page.evaluate(
-        () =>
-          window.browserPaneHarness
-            .report()
-            .commands.filter((command) => command.operation === 'dev.browser.viewport').length
-      )
-    )
-    .toBe(1)
+  await expect.poll(async () => (await log.commands()).length).toBe(1)
 
   await page.evaluate(() => window.browserPaneHarness.deferLaneListRefresh())
   await page.evaluate(() => window.browserPaneHarness.advanceLaneGeneration())

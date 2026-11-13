@@ -185,7 +185,12 @@ describe('createDeviceSync', () => {
     expect(await code(w.desktop.pull(5))).toBe('SYNC_LOG_ROLLED_BACK')
 
     const tampered = w.server.log[0]!
-    tampered.ciphertext = `${tampered.ciphertext.slice(0, -2)}AA`
+    // Change one full character mid-string: the last characters can already be `AA`, or carry only
+    // padding bits, and then the decoded bytes would not change.
+    const middle = Math.floor(tampered.ciphertext.length / 2)
+    const swapped = tampered.ciphertext[middle] === 'A' ? 'B' : 'A'
+    tampered.ciphertext =
+      tampered.ciphertext.slice(0, middle) + swapped + tampered.ciphertext.slice(middle + 1)
     const pulled = await w.desktop.pull(0)
     expect(pulled.entries).toHaveLength(1)
     expect(pulled.rejected).toEqual([

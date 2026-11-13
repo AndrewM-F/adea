@@ -11,6 +11,7 @@ import {
 test('ignores a deferred onboarding callback after the rendered scope is disposed', async ({
   page,
 }) => {
+  test.setTimeout(180_000)
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.route('**' + DESKTOP_FIRST_RUN_CHAT_HARNESS_PATH, (route) =>
@@ -19,9 +20,19 @@ test('ignores a deferred onboarding callback after the rendered scope is dispose
   await page.goto(DESKTOP_FIRST_RUN_CHAT_HARNESS_PATH)
   await page.addScriptTag({ type: 'module', content: desktopFirstRunChatHarnessModuleSource() })
 
-  await expect(page.getByRole('heading', { name: 'Start a conversation' })).toBeVisible({
-    timeout: 30_000,
-  })
+  // The harness module imports the chat source through the dev server, which transforms that graph
+  // on first request; on a loaded runner that alone can take most of a minute. Wait for the harness
+  // to mount, and report a page error at once instead of as a missing heading.
+  await expect
+    .poll(
+      async () =>
+        pageErrors.length > 0 ||
+        (await page.evaluate(() => window.desktopFirstRunChatHarness !== undefined)),
+      { timeout: 90_000 }
+    )
+    .toBe(true)
+  expect(pageErrors).toEqual([])
+  await expect(page.getByRole('heading', { name: 'Start a conversation' })).toBeVisible()
   await page.getByLabel('Your first message').fill('old scope prompt')
   await page.getByRole('button', { name: 'Start conversation' }).click()
 
