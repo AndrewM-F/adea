@@ -6,6 +6,7 @@ import type {
   SpendAlertNotice,
   SpendAlertService,
 } from './platform'
+import { visibleInterval } from './visible-interval'
 
 /** How often the open workspace asks the main machine for waiting requests. */
 const POLL_MS = 2_000
@@ -41,8 +42,7 @@ export function useRelayApprovals(service: RelayApprovalService | undefined): Re
   onMount(() => {
     if (!service) return
     void refresh()
-    const timer = setInterval(() => void refresh(), POLL_MS)
-    onCleanup(() => clearInterval(timer))
+    onCleanup(visibleInterval(() => void refresh(), POLL_MS))
   })
   return {
     approvals,
@@ -74,8 +74,7 @@ export function useSpendAlert(service: SpendAlertService | undefined): Readonly<
       }
     }
     void refresh()
-    const timer = setInterval(() => void refresh(), SPEND_POLL_MS)
-    onCleanup(() => clearInterval(timer))
+    onCleanup(visibleInterval(() => void refresh(), SPEND_POLL_MS))
   })
   return {
     notice: () => {
