@@ -15,6 +15,7 @@ import {
   projectRoleModel,
   projectSelectableModels,
   roleModelChoice,
+  threadsFollowLead,
 } from '../../src/lead-model-state'
 
 const connectionRef = `mconn_${'a'.repeat(32)}`
@@ -335,8 +336,13 @@ test('the lead model also becomes the child default until a child is chosen', ()
     child: choice,
   })
   expect(modelDefaultsChoices(null, 'lead', choice)).toEqual({ lead: choice, child: choice })
-  // A saved child choice is never replaced by a lead change.
+  // An explicitly different child choice is never replaced by a lead change.
   expect(modelDefaultsChoices({ revision: 3, child: other }, 'lead', choice)).toEqual({
+    lead: choice,
+    child: other,
+  })
+  const third = { connectionRef, providerModel: 'third-model' }
+  expect(modelDefaultsChoices({ revision: 3, lead: third, child: other }, 'lead', choice)).toEqual({
     lead: choice,
     child: other,
   })
@@ -345,4 +351,46 @@ test('the lead model also becomes the child default until a child is chosen', ()
     modelDefaultsChoices({ revision: 3, lead: other, direct: other }, 'child', choice)
   ).toEqual({ lead: other, child: choice, direct: other })
   expect(modelDefaultsChoices({ revision: 3 }, 'direct', choice)).toEqual({ direct: choice })
+})
+
+test('Threads follow the lead until a different Threads model is picked', () => {
+  const connect = { connectionRef, providerModel: 'deepseek-v4.1-flash' }
+  const mimo = { connectionRef, providerModel: 'mimo-v2.6-flash' }
+  // Connect gave the lead and Threads the same model: Threads follows.
+  const connected = { revision: 1, lead: connect, child: connect }
+  expect(threadsFollowLead(connected)).toBe(true)
+  expect(threadsFollowLead(null)).toBe(true)
+  expect(threadsFollowLead({ revision: 1, lead: connect })).toBe(true)
+  // Changing the lead moves Threads with it.
+  expect(modelDefaultsChoices(connected, 'lead', mimo)).toEqual({ lead: mimo, child: mimo })
+  // An explicit, different Threads pick sticks across lead changes.
+  const picked = { revision: 2, lead: connect, child: mimo }
+  expect(threadsFollowLead(picked)).toBe(false)
+  expect(modelDefaultsChoices(picked, 'lead', choice)).toEqual({ lead: choice, child: mimo })
+  // Picking the lead's model for Threads returns it to following.
+  expect(threadsFollowLead({ revision: 3, lead: mimo, child: mimo })).toBe(true)
+})
+
+test('a Threads model picked on purpose survives the lead passing through it (A → B → C)', () => {
+  const a = { connectionRef, providerModel: 'model-a' }
+  const b = { connectionRef, providerModel: 'model-b' }
+  const c = { connectionRef, providerModel: 'model-c' }
+  // Lead A, Threads explicitly pinned to B.
+  const pin = b
+  let saved: Parameters<typeof modelDefaultsChoices>[0] = { revision: 1, lead: a, child: b }
+  expect(threadsFollowLead(saved, pin)).toBe(false)
+  // Lead → B: Threads stay B, and the equal pair is still pinned, not following.
+  saved = { revision: 2, ...modelDefaultsChoices(saved, 'lead', b, pin) }
+  expect(saved).toEqual({ revision: 2, lead: b, child: b })
+  expect(threadsFollowLead(saved, pin)).toBe(false)
+  // Re-read: a fresh copy of the saved defaults and the stored pin decide the same way.
+  const reread = JSON.parse(JSON.stringify(saved)) as typeof saved
+  const storedPin = JSON.parse(JSON.stringify(pin)) as typeof pin
+  expect(threadsFollowLead(reread, storedPin)).toBe(false)
+  // Lead → C: the pinned Threads model is not overwritten.
+  expect(modelDefaultsChoices(reread, 'lead', c, storedPin)).toEqual({ lead: c, child: b })
+  // Without the pin the same saved pair reads as following.
+  expect(modelDefaultsChoices(reread, 'lead', c, null)).toEqual({ lead: c, child: c })
+  // A pin for a model Threads no longer use does not hold.
+  expect(threadsFollowLead({ revision: 4, lead: c, child: c }, b)).toBe(true)
 })

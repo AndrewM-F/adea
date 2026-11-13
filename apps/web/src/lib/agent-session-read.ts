@@ -1,7 +1,7 @@
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
 import { executeChatCommand, readRuntimeEventHistory } from '@adea-ai/dev-view/chat/model'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
-import type { RuntimeEvent, Scope } from '@adea-ai/types/dev-runtime'
+import { isPiRuntimeSessionId, type RuntimeEvent, type Scope } from '@adea-ai/types/dev-runtime'
 
 /** A session Octy's durable agent runs on this machine: it belongs to the workspace, not a project. */
 export type AgentSession = Readonly<{
@@ -84,4 +84,39 @@ export async function readAgentSession(
     events: page.items,
     truncated: page.nextCursor !== undefined || page.historyStart === 'retention_boundary',
   }
+}
+
+/**
+ * The scope in which Dev shows `runtimeSessionId` in its Octy session view, or undefined when the
+ * session is a project's own and opens through the project deep link instead.
+ *
+ * A Pi durable session (a lead turn or a child job, by its id grammar) belongs to the workspace:
+ * Dev's project lists never contain it (the shell lists it only when named), so the project deep
+ * link can only land on "Select a project". It always opens in the Octy session view, which reads
+ * it and shows its own failure and retry; a runtime still binding is waited for first. Any other
+ * id is read once to learn whether it has a project.
+ */
+export async function agentSessionScope(
+  runtime: Pick<DevRuntimeService, 'execute' | 'preferenceScope' | 'state' | 'ready'>,
+  runtimeSessionId: string
+): Promise<Scope | undefined> {
+  if (!runtime.preferenceScope?.() && runtime.ready) await runtime.ready.catch(() => undefined)
+  const scope = runtime.preferenceScope?.()
+  if (!scope) return undefined
+  if (isPiRuntimeSessionId(runtimeSessionId)) return scope
+  if (runtime.state().status !== 'ready') return undefined
+  const session = await readAgentSessionRecord(runtime, scope, runtimeSessionId)
+  return session.projectId ? undefined : scope
+}
+
+/**
+ * The workspace session a Dev link names (`?view=dev&devSession=…`) when it is a Pi durable
+ * session, which only the Octy session view can show; undefined for a project's own session.
+ */
+export function linkedAgentSessionId(href: string): string | undefined {
+  const url = new URL(href)
+  const sessionId = url.searchParams.get('devSession')
+  return url.searchParams.get('view') === 'dev' && sessionId && isPiRuntimeSessionId(sessionId)
+    ? sessionId
+    : undefined
 }

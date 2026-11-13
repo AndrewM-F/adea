@@ -7,6 +7,7 @@ import {
   apiKeyProviderOptions,
   connectedKeys,
   firstOpenProvider,
+  leadNoticeCurrent,
   needsLeadModel,
   signInRows,
   signInStatusText,
@@ -89,5 +90,24 @@ describe('Add provider', () => {
     expect(
       needsLeadModel({ revision: 1, lead: { connectionRef: 'mcn_x', providerModel: 'm' } })
     ).toBe(false)
+  })
+})
+
+describe('the connect notice names the lead only while it is current', () => {
+  const ref = `mconn_${'b'.repeat(32)}`
+  const lead = (providerModel: string) => ({
+    revision: 2,
+    lead: { connectionRef: ref, providerModel },
+    child: { connectionRef: ref, providerModel },
+  })
+  test('holds while the lead is the announced model, or before defaults are read', () => {
+    expect(leadNoticeCurrent('deepseek-v4.1-flash', lead('deepseek-v4.1-flash'))).toBe(true)
+    expect(leadNoticeCurrent('deepseek-v4.1-flash', undefined)).toBe(true)
+    expect(leadNoticeCurrent(undefined, lead('mimo-v2.6-flash'))).toBe(true)
+  })
+  test('clears once the lead moves to another model or loses its default', () => {
+    expect(leadNoticeCurrent('deepseek-v4.1-flash', lead('mimo-v2.6-flash'))).toBe(false)
+    expect(leadNoticeCurrent('deepseek-v4.1-flash', { revision: 3 })).toBe(false)
+    expect(leadNoticeCurrent('deepseek-v4.1-flash', null)).toBe(false)
   })
 })

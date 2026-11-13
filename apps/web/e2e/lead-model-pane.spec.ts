@@ -192,10 +192,14 @@ test('an eligible model can be chosen for a role, and the saved default names it
   await defaultTrigger(page, 'Lead').click()
   await page.getByRole('option', { name: /^fixture-model/ }).click()
 
-  await expect(page.getByText('Saved. Lead now uses fixture-model.', { exact: true })).toBeVisible()
+  await expect(
+    page.getByText('Saved. Lead now uses fixture-model. Threads follow the lead.', { exact: true })
+  ).toBeVisible()
   await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-model')
   await expect(defaultTrigger(page, 'Lead')).toContainText('fixture-provider')
-  // The lead's first model also becomes the child default, so the lead can delegate.
+  // The lead's first model also becomes the child default, so the lead can delegate; Threads
+  // follow the lead until a different Threads model is picked.
+  await expect(defaultTrigger(page, 'Threads')).toContainText('Same as lead')
   await expect(defaultTrigger(page, 'Threads')).toContainText('fixture-model')
   await expect(page.getByText('Choose a model')).toHaveCount(1)
   const calls = await callsOf(page, 'setWorkspaceModelDefaults')
@@ -285,7 +289,10 @@ test('a saved default that names a connection no longer listed reads as unavaila
 
   await expect(page.getByText('Saved model unavailable', { exact: true })).toBeVisible()
   await expect(defaultTrigger(page, 'Lead')).toContainText('Saved model unavailable')
-  await expect(page.getByText('Choose a model')).toHaveCount(2)
+  // Threads has no saved model of its own, so it follows the lead's (unavailable) model; only
+  // Direct is still unset.
+  await expect(defaultTrigger(page, 'Threads')).toContainText('Same as lead')
+  await expect(page.getByText('Choose a model')).toHaveCount(1)
   expect(errors).toEqual([])
 })
 

@@ -80,7 +80,7 @@ import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-
 import { DevFirstRun, DevSessionChat, type DevSessionChatHost } from './dev-session-chat'
 import { AgentSessionDevView, type AgentSessionSelection } from './agent-session-dev-view'
 import { RemoteChildDevView, type RemoteChildSelection } from './remote-child-dev-view'
-import { readAgentSessionRecord } from '../lib/agent-session-read'
+import { agentSessionScope, linkedAgentSessionId } from '../lib/agent-session-read'
 import { createDesktopChatModelHost } from '../lib/desktop-chat-host'
 import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
 import { setSessionSurface } from '@adea-ai/dev-view/session-surface'
@@ -755,14 +755,17 @@ function DesktopWorkspace(props: {
   const openAgentSession = async (runtimeSessionId: string) => {
     const authority = mountedAuthority
     if (!isCurrentSelectionAuthority(authority)) return false
-    const scope = devRuntime.preferenceScope?.()
-    if (!scope || devRuntime.state().status !== 'ready') return false
-    const session = await readAgentSessionRecord(devRuntime, scope, runtimeSessionId)
-    if (!isCurrentSelectionAuthority(authority)) return false
-    if (session.projectId) return false
+    const scope = await agentSessionScope(devRuntime, runtimeSessionId)
+    if (!scope || !isCurrentSelectionAuthority(authority)) return false
     showRemoteDev({ kind: 'agent-session', scope, runtimeSessionId }, authority)
     return true
   }
+  // A Dev link that names a lead's or child's session (a reload, or a link opened from elsewhere)
+  // shows that session too, instead of Dev's project picker.
+  onMount(() => {
+    const linked = linkedAgentSessionId(window.location.href)
+    if (linked) void openAgentSession(linked).catch(() => undefined)
+  })
   const chatHost = (): DevSessionChatHost => ({
     client: props.client,
     runtime: devRuntime,

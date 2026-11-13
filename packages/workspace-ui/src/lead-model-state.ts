@@ -153,22 +153,46 @@ export function projectModelReadiness(value: unknown): ProjectedModelReadiness {
   return { ready: assessment.ready, reasonCode: code, remedy: modelReadinessRemedy(code) }
 }
 
+const sameModelChoice = (left: ApiModelChoice, right: ApiModelChoice) =>
+  left.connectionRef === right.connectionRef && left.providerModel === right.providerModel
+
+/**
+ * Whether Threads (the child role) follow the lead. The control plane funds a child only from a
+ * concrete child default (`override ?? defaults.child`), so following is stored as the lead's
+ * choice copied into the child role, and a lead change moves it along.
+ *
+ * `pinned` is the Threads model picked on purpose (see `threads-model-pin`). While the saved
+ * Threads default is still that model, Threads are pinned even when the lead uses the same model,
+ * so a later lead change never overwrites it. Without a matching pin, Threads follow when no child
+ * default is saved or the saved one is the lead's own model.
+ */
+export function threadsFollowLead(
+  saved: ApiWorkspaceModelDefaults | null | undefined,
+  pinned?: ApiModelChoice | null
+): boolean {
+  if (!saved?.child) return true
+  if (pinned && pinned.providerModel === saved.child.providerModel) return false
+  return Boolean(saved.lead && sameModelChoice(saved.child, saved.lead))
+}
+
 /**
  * The role choices to save when one role's default changes. The saved choices of the other
- * roles are kept. The lead delegates to children only when a child default exists, so the lead's
- * first model also becomes the child default; a saved child choice is never replaced.
+ * roles are kept. The lead delegates to children only when a child default exists, so a lead
+ * change also moves Threads while Threads follow the lead (see `threadsFollowLead`); a pinned
+ * Threads model is never replaced.
  */
 export function modelDefaultsChoices(
   saved: ApiWorkspaceModelDefaults | null | undefined,
   role: ApiModelRole,
-  choice: ApiModelChoice
+  choice: ApiModelChoice,
+  pinned?: ApiModelChoice | null
 ): Partial<Record<ApiModelRole, ApiModelChoice>> {
   return {
     ...(saved?.lead ? { lead: saved.lead } : {}),
     ...(saved?.child ? { child: saved.child } : {}),
     ...(saved?.direct ? { direct: saved.direct } : {}),
     [role]: choice,
-    ...(role === 'lead' && !saved?.child ? { child: choice } : {}),
+    ...(role === 'lead' && threadsFollowLead(saved, pinned) ? { child: choice } : {}),
   }
 }
 
