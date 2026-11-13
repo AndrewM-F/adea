@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.125.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.124.1...v0.125.0) (2026-11-13)
+
+
+### Features
+
+* **desktop:** Adea (Dev) on the framework developer app; daily and stable only ([451ee97](https://gitlab.com/adea-ai/ade/adea/commit/451ee972e719bbd5f638a9362a586666fc9d3692))
+* **settings:** profile photo and optional username under Account ([e6b17d5](https://gitlab.com/adea-ai/ade/adea/commit/e6b17d57215c5185d5b979166e06d13d98e11346))
+* **web:** octy.ink is Octy (Today, Approvals, Chat, Team, Me), signed in on every page ([69fbb7c](https://gitlab.com/adea-ai/ade/adea/commit/69fbb7c84d173382d374c485b1f81123a20ca17c))
+* **workspace-ui:** sync the Agent view to the App design canvas ([325631d](https://gitlab.com/adea-ai/ade/adea/commit/325631d60b5fcb5bc736cb0b26863d4eeff179a4))
+
+
+### Bug Fixes
+
+* **deps:** upgrade better-auth, undici and open past open advisories ([18a1d10](https://gitlab.com/adea-ai/ade/adea/commit/18a1d10d71993a73263ce09ff5e0d7d60f594929))
+* **desktop:** local guest Agent view without the cloud; isolated cert runs (spend override, data-dir Herdr session) ([69cb165](https://gitlab.com/adea-ai/ade/adea/commit/69cb165c3e676a86020bf14488ce1a79081e89f0))
+* **desktop:** pin pi-host workspace-v9.6.1 ([5c0228b](https://gitlab.com/adea-ai/ade/adea/commit/5c0228b3fbef5d2886c34aa241eb53a048ecb5a6))
+* **dev:** new sessions start at once, browser and chat panes stop hanging, resources sheet stays open ([c60af27](https://gitlab.com/adea-ai/ade/adea/commit/c60af274a1180982360126dd97ee06270d771d73))
+* **test:** stop browser pane fits racing presets, steady four train flakes ([7df1dec](https://gitlab.com/adea-ai/ade/adea/commit/7df1dec0109d921d8c9d74362bc6ab8e09d214ea))
+* **web:** keep every page route in the boot chunk so pages hydrate ([bf7e229](https://gitlab.com/adea-ai/ade/adea/commit/bf7e22930f9d2920d880d31e36105d7f9af2b65c))
+* **workspace-ui:** Threads follow the lead, Setup required after revoke, shared child jobs, Open in Dev ([e99fc08](https://gitlab.com/adea-ai/ade/adea/commit/e99fc0856e0cfcae29da2ab3979fa3db7b41f092))
+
+
+### Performance
+
+* **desktop:** open the window earlier and stop polling while hidden ([55d81f6](https://gitlab.com/adea-ai/ade/adea/commit/55d81f6f71bad42a958a36c0a959a31c23fa4bcf))
+
+
+### Tests
+
+* stop load flakes failing train cars ([8a3ba71](https://gitlab.com/adea-ai/ade/adea/commit/8a3ba71c42d0a18d13854ad271a62126a0dd9260))
+
+
+### CI
+
+* **release:** move desktop builds and releases to CircleCI ([433e3e9](https://gitlab.com/adea-ai/ade/adea/commit/433e3e969b063b2561d9ac12be478a5338083d97))
+* run the Cloudflare preview guard only when its inputs change ([2f0619c](https://gitlab.com/adea-ai/ade/adea/commit/2f0619cf47ebf53673765a6439eb3e7dbfdd2d6a))
+
+
+### Maintenance
+
+* **deps:** bump @adea-ai/ui to 0.152.2 for the faster Tailwind source walk ([c69e712](https://gitlab.com/adea-ai/ade/adea/commit/c69e7124fa914fe4a03b91495b6a4058d28f9497))
+
 ## [0.124.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.124.0...v0.124.1) (2026-11-12)
 
 
