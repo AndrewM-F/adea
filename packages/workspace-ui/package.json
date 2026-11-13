@@ -209,6 +209,13 @@
       "import": "./dist/cost-latency-preference.js",
       "default": "./dist/cost-latency-preference.js"
     },
+    "./local-profile": {
+      "types": "./dist/local-profile.d.ts",
+      "solid": "./src/local-profile.ts",
+      "development": "./src/local-profile.ts",
+      "import": "./dist/local-profile.js",
+      "default": "./dist/local-profile.js"
+    },
     "./lead-model-ranking": {
       "types": "./dist/lead-model-ranking.d.ts",
       "solid": "./src/lead-model-ranking.ts",
