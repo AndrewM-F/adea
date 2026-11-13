@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import type { DevCommand, DevReply, RuntimeEvent } from '@adea-ai/types/dev-runtime'
-import { readAgentSession, readAgentSessionRecord } from '../src/lib/agent-session-read'
+import {
+  agentSessionScope,
+  linkedAgentSessionId,
+  readAgentSession,
+  readAgentSessionRecord,
+} from '../src/lib/agent-session-read'
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -113,5 +118,68 @@ describe('Octy session read', () => {
         sessionId
       )
     ).rejects.toThrow()
+  })
+})
+
+const service = (
+  options: {
+    bound?: boolean
+    ready?: Promise<void>
+    status?: 'ready' | 'unavailable'
+    get?: unknown
+  },
+  seen: DevCommand[] = []
+) => {
+  let bound = options.bound ?? true
+  void options.ready?.then(() => {
+    bound = true
+  })
+  return {
+    ...runtime({ get: options.get }, seen),
+    ...(options.ready ? { ready: options.ready } : {}),
+    preferenceScope: () => (bound ? scope : undefined),
+    state: () =>
+      options.status === 'unavailable'
+        ? ({ status: 'unavailable', reason: 'channel_unauthenticated' } as const)
+        : ({ status: 'ready' } as const),
+  }
+}
+
+describe('Open in Dev for a lead or child session', () => {
+  test("a Pi session opens in the Octy session view even when Dev's read of it fails", async () => {
+    // The project deep link cannot show it: Dev's project lists never contain a Pi session.
+    const seen: DevCommand[] = []
+    expect(await agentSessionScope(service({ status: 'unavailable' }, seen), sessionId)).toEqual(
+      scope
+    )
+    expect(seen).toEqual([])
+  })
+
+  test('waits for a runtime that is still binding instead of falling back', async () => {
+    let finish!: () => void
+    const ready = new Promise<void>((resolve) => (finish = resolve))
+    const pending = agentSessionScope(service({ bound: false, ready }), sessionId)
+    finish()
+    expect(await pending).toEqual(scope)
+  })
+
+  test('without a runtime scope nothing can show it', async () => {
+    expect(await agentSessionScope(service({ bound: false }), sessionId)).toBeUndefined()
+  })
+
+  test("a project's own session keeps the project deep link", async () => {
+    const id = 'harness-session-1'
+    expect(
+      await agentSessionScope(service({ get: session({ id, projectId: 'project-a' }) }), id)
+    ).toBeUndefined()
+    expect(await agentSessionScope(service({ get: session({ id }) }), id)).toEqual(scope)
+  })
+
+  test('a Dev link naming a Pi session is recognised; other links are left to Dev', () => {
+    const base = 'http://127.0.0.1:4791/?scene=home'
+    expect(linkedAgentSessionId(`${base}&view=dev&devSession=${sessionId}`)).toBe(sessionId)
+    expect(linkedAgentSessionId(`${base}&view=agent&devSession=${sessionId}`)).toBeUndefined()
+    expect(linkedAgentSessionId(`${base}&view=dev&devSession=harness-1`)).toBeUndefined()
+    expect(linkedAgentSessionId(`${base}&view=dev`)).toBeUndefined()
   })
 })

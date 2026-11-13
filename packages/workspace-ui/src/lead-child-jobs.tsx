@@ -1,7 +1,7 @@
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import {
   DESCENDANT_CANCEL_UNAVAILABLE,
   leadChildCancelMessage,
@@ -11,6 +11,25 @@ import {
   type LeadChildJobsPort,
   type LeadChildJobsRead,
 } from './lead-child-jobs-state'
+
+/**
+ * The latest child-jobs read per lead turn, shared by every mounted block for that turn: the
+ * conversation's inline block and the Threads panel show the same read. A read is ordered by when
+ * it was asked, so a slow answer still lands unless a later-asked read already did; a newer read
+ * is never replaced by an older one.
+ */
+const [sharedReads, setSharedReads] = createSignal<
+  Readonly<Record<string, Readonly<{ asked: number; read: LeadChildJobsRead }>>>
+>({})
+let asked = 0
+const readKey = (workspaceId: string, intentId: string) => `${workspaceId}\u0000${intentId}`
+function recordRead(key: string, order: number, read: LeadChildJobsRead) {
+  setSharedReads((current) => {
+    const held = current[key]
+    if (held && held.asked > order) return current
+    return { ...current, [key]: { asked: order, read } }
+  })
+}
 
 /** Child jobs of one dispatched lead turn, each with its own cancel. Stopping the lead is separate. */
 export function LeadChildJobs(props: {
@@ -22,22 +41,24 @@ export function LeadChildJobs(props: {
   /** Opens a child's own session in Dev, the same way the lead's thread does. */
   onOpenSession?: (runtimeSessionId: string) => void
 }) {
-  const [read, setRead] = createSignal<LeadChildJobsRead | null>(null)
+  const read = (): LeadChildJobsRead | null =>
+    sharedReads()[readKey(props.workspaceId, props.intentId)]?.read ?? null
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
   const [notice, setNotice] = createSignal<string | null>(null)
-  let epoch = 0
+  let disposed = false
   const refresh = async () => {
-    const current = ++epoch
-    const key = `${props.workspaceId}:${props.intentId}`
+    const workspaceId = props.workspaceId
+    const intentId = props.intentId
+    const key = readKey(workspaceId, intentId)
+    const order = ++asked
     try {
-      const response = await props.client.getLeadTurnChildren(props.workspaceId, props.intentId, {
+      const response = await props.client.getLeadTurnChildren(workspaceId, intentId, {
         limit: 50,
       })
-      if (current === epoch && key === `${props.workspaceId}:${props.intentId}`)
-        setRead(leadChildJobsRead(response))
+      if (!disposed) recordRead(key, order, leadChildJobsRead(response))
     } catch {
-      if (current === epoch)
-        setRead({
+      if (!disposed)
+        recordRead(key, order, {
           availability: 'unavailable',
           message: 'Child jobs could not be read right now. Refresh to try again.',
         })
@@ -46,10 +67,9 @@ export function LeadChildJobs(props: {
   createEffect(() => {
     void props.workspaceId
     void props.intentId
-    setRead(null)
     setPending(new Set<string>())
     setNotice(null)
-    void refresh()
+    void untrack(refresh)
   })
   createEffect(() => {
     if (!props.live) return
@@ -57,7 +77,7 @@ export function LeadChildJobs(props: {
     onCleanup(() => clearInterval(timer))
   })
   onCleanup(() => {
-    epoch += 1
+    disposed = true
   })
   const cancel = async (delegationId: string, role: string) => {
     if (pending().has(delegationId)) return

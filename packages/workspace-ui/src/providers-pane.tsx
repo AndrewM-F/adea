@@ -46,7 +46,7 @@ import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { KeyRound, LogIn } from 'lucide-solid'
-import { For, Match, Show, Switch, createSignal, onMount } from 'solid-js'
+import { For, Match, Show, Switch, createEffect, createSignal, onMount } from 'solid-js'
 
 import {
   canChangeConnection,
@@ -69,6 +69,7 @@ import {
   apiKeyProviderOptions,
   connectedKeys,
   firstOpenProvider,
+  leadNoticeCurrent,
   providerConnections,
   signInRows,
   signInStatusText,
@@ -77,7 +78,11 @@ import {
 import { createClientRequestId } from './request-id'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
 
-type Notice = Readonly<{ tone: 'alert' | 'status'; text: string }>
+/**
+ * `leadModel`: the lead model the notice announces. The notice is about that lead only, so it
+ * clears once the saved lead default names a different model (see `leadNoticeCurrent`).
+ */
+type Notice = Readonly<{ tone: 'alert' | 'status'; text: string; leadModel?: string }>
 type ReadyResult = Extract<ModelSetupResult, { kind: 'ready' }>
 
 const ROLE_NAMES = { lead: 'the lead', child: 'threads', direct: 'direct sessions' } as const
@@ -219,7 +224,11 @@ function ProvidersContent(props: {
         return false
       }
       markUnset(key.credentialId, false)
-      setNotice({ tone: 'status', text: done(result) })
+      setNotice({
+        tone: 'status',
+        text: done(result),
+        ...(result.leadModel ? { leadModel: result.leadModel } : {}),
+      })
       return true
     } catch (error) {
       markWorkspaceLeadChanged(props.workspaceId)
@@ -356,6 +365,13 @@ function ProvidersContent(props: {
   }
 
   const signedIn = () => signInRows(harnesses()).filter((row) => row.state === 'signed_in')
+  // A notice naming the lead's model is withdrawn once the lead moves to another model (Agent
+  // models saves the default; the shared defaults query re-reads it here).
+  createEffect(() => {
+    const current = notice()
+    if (current && !leadNoticeCurrent(current.leadModel, settledData(defaults)?.defaults))
+      setNotice(undefined)
+  })
 
   return (
     <>

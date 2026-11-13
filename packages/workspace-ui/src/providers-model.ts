@@ -118,3 +118,16 @@ export function providerConnections(
     (connection) => connection.provider === provider && connection.status === 'active'
   )
 }
+
+/**
+ * Whether a notice that announced the lead's model ("The lead now uses X.") still holds. A notice
+ * naming no model always holds. Until the defaults are read it holds; once read, it holds only
+ * while the saved lead default is that model.
+ */
+export function leadNoticeCurrent(
+  announced: string | undefined,
+  defaults: ApiWorkspaceModelDefaults | null | undefined
+): boolean {
+  if (announced === undefined || defaults === undefined) return true
+  return defaults?.lead?.providerModel === announced
+}

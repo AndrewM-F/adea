@@ -21,11 +21,13 @@ import {
   SelectValue,
 } from '@adea-ai/ui/components/ui/select'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { RefreshCw } from 'lucide-solid'
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { createClientRequestId } from './request-id'
-import { modelDefaultsChoices, projectModelReadiness } from './lead-model-state'
+import { modelDefaultsChoices, projectModelReadiness, threadsFollowLead } from './lead-model-state'
+import { pinnedThreadsModel, pinThreadsModel } from './threads-model-pin'
 import { ModelPaneNotice, type ModelPaneNoticeTone } from './model-pane-notice'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
 import { WorkspaceLeadStatus } from './workspace-lead-status'
@@ -48,7 +50,12 @@ type ModelOption = Readonly<{
   choice: ApiModelChoice
   /** A saved default whose connection can no longer be chosen: shown, never offered. */
   disabled?: boolean
+  /** Threads only: the entry that keeps Threads on whatever model the lead uses. */
+  followsLead?: boolean
 }>
+
+/** The value of the Threads entry that follows the lead; never a connection's value. */
+const FOLLOW_LEAD_VALUE = '\u0000follow-lead'
 
 type Notice = Readonly<{
   tone: ModelPaneNoticeTone
@@ -56,9 +63,12 @@ type Notice = Readonly<{
   action?: { label: string; onClick: () => void }
 }>
 
+const sameModel = (left: ApiModelChoice, right: ApiModelChoice) =>
+  left.connectionRef === right.connectionRef && left.providerModel === right.providerModel
+
+/** A concrete model entry for the choice; the follow-the-lead entry is never one. */
 const sameChoice = (option: ModelOption, choice: ApiModelChoice) =>
-  option.choice.connectionRef === choice.connectionRef &&
-  option.choice.providerModel === choice.providerModel
+  !option.followsLead && sameModel(option.choice, choice)
 
 export default function LeadModelPane(props: { client?: AgentHqApiClient; workspaceId: string }) {
   const scope = createMemo(() =>
@@ -100,7 +110,11 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
   const save = useSetWorkspaceModelDefaultsMutation(props.client, () => props.workspaceId)
   const [saved, setSaved] = createSignal<string>()
-  const [failed, setFailed] = createSignal<{ role: ApiModelRole; choice: ApiModelChoice }>()
+  const [failed, setFailed] = createSignal<{
+    role: ApiModelRole
+    choice: ApiModelChoice
+    follow: boolean
+  }>()
   const [savingRole, setSavingRole] = createSignal<ApiModelRole>()
   // A refetch hides its earlier successful result until current metadata settles.
   const inventory = () => (connections.isFetching ? undefined : settledData(connections))
@@ -125,7 +139,13 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     void connections.refetch()
     void defaults.refetch()
   }
-  const setDefault = async (role: ApiModelRole, choice: ApiModelChoice) => {
+  /** The Threads model picked on purpose for this workspace, if any (see `threads-model-pin`). */
+  const pinned = () => pinnedThreadsModel(props.workspaceId)
+  /**
+   * Saves `choice` for `role`. For Threads, `follow` is the "Same as lead" entry: Threads follow
+   * the lead from now on. Any other Threads pick is pinned, even when it is the lead's model.
+   */
+  const setDefault = async (role: ApiModelRole, choice: ApiModelChoice, follow = false) => {
     const page = configured()
     const connection = inventory()?.connections.find(
       (item) => item.connectionRef === choice.connectionRef
@@ -139,23 +159,42 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     )
       return
     const workspaceId = props.workspaceId
+    const verb = roles.find((item) => item.role === role)!.verb
+    const message =
+      role === 'child' && follow
+        ? 'Saved. Threads now follow the lead.'
+        : role === 'lead' && threadsFollowLead(page?.defaults, pinned())
+          ? `Saved. ${verb} ${choice.providerModel}. Threads follow the lead.`
+          : `Saved. ${verb} ${choice.providerModel}.`
+    // Threads intent is kept beside the saved defaults, which have no room for it.
+    const settleThreads = () => {
+      if (role === 'child') pinThreadsModel(workspaceId, follow ? null : choice)
+    }
+    const current = page?.defaults?.[role]
+    // The saved model is already this one: only the Threads intent (if any) changes.
+    if (current && sameModel(current, choice)) {
+      const wasFollowing = threadsFollowLead(page?.defaults, pinned())
+      if (role !== 'child' || wasFollowing === follow) return
+      settleThreads()
+      setFailed(undefined)
+      setSaved(message)
+      return
+    }
     setSaved(undefined)
     setFailed(undefined)
     setSavingRole(role)
     try {
       await save.mutateAsync({
-        ...modelDefaultsChoices(page?.defaults, role, choice),
+        ...modelDefaultsChoices(page?.defaults, role, choice, pinned()),
         expectedRevision: page?.defaults?.revision ?? 0,
         idempotencyKey: createClientRequestId(),
       })
+      settleThreads()
       // Marked even if this pane was disposed mid-save: the default is persisted.
       markWorkspaceLeadChanged(workspaceId)
-      if (workspaceId === props.workspaceId) {
-        const verb = roles.find((item) => item.role === role)!.verb
-        setSaved(`Saved. ${verb} ${choice.providerModel}.`)
-      }
+      if (workspaceId === props.workspaceId) setSaved(message)
     } catch {
-      if (workspaceId === props.workspaceId) setFailed({ role, choice })
+      if (workspaceId === props.workspaceId) setFailed({ role, choice, follow })
     } finally {
       if (workspaceId === props.workspaceId) setSavingRole(undefined)
     }
@@ -201,6 +240,20 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       disabled: true,
     }
   }
+  /** Threads' entry that follows the lead: offered while the lead has a model. */
+  const followOption = (): ModelOption | undefined => {
+    const lead = configured()?.defaults?.lead
+    if (!lead) return undefined
+    const leadOption = rowOptions('lead').find((option) => sameChoice(option, lead))
+    return {
+      value: FOLLOW_LEAD_VALUE,
+      label: 'Same as lead',
+      provider: lead.providerModel,
+      choice: lead,
+      ...(leadOption && !leadOption.disabled ? {} : { disabled: true }),
+      followsLead: true,
+    }
+  }
   const rowOptions = (role: ApiModelRole): ModelOption[] => {
     const kept = savedOption(role)
     const eligible = options()
@@ -208,10 +261,42 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       ? [...eligible, kept]
       : eligible
   }
+  const listedOptions = (role: ApiModelRole): ModelOption[] => {
+    const follow = role === 'child' ? followOption() : undefined
+    return follow ? [follow, ...rowOptions(role)] : rowOptions(role)
+  }
   const selectedOption = (role: ApiModelRole) => {
     const choice = configured()?.defaults?.[role]
+    if (
+      role === 'child' &&
+      configured()?.defaults?.lead &&
+      threadsFollowLead(configured()?.defaults, pinned())
+    )
+      return followOption()
     if (!choice) return undefined
     return rowOptions(role).find((option) => sameChoice(option, choice))
+  }
+  /**
+   * A role whose saved model can no longer run: its connection was revoked or removed, or the
+   * model is not ready. The row keeps naming the model and says setup is required.
+   */
+  const setupRequired = (role: ApiModelRole): { detail: string } | undefined => {
+    if (loading() || loadFailed()) return undefined
+    const choice = configured()?.defaults?.[role]
+    if (!choice) return undefined
+    const connection = savedConnection(role)
+    if (!connection)
+      return { detail: 'This model’s connection is gone. Add its provider or pick another model.' }
+    if (connection.status === 'revoked')
+      return {
+        detail: `${providerName(connection.provider)} was removed. Add it again or pick another model.`,
+      }
+    const model = connection.models.find((item) => item.providerModel === choice.providerModel)
+    const readiness = projectModelReadiness(model?.readiness)
+    if (!model) return { detail: 'This model is no longer offered. Pick another model.' }
+    return readiness.ready
+      ? undefined
+      : { detail: readiness.remedy?.message ?? 'Pick another model.' }
   }
   const placeholder = (role: ApiModelRole) => {
     if (loadFailed()) return 'Unavailable'
@@ -239,7 +324,10 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       return {
         tone: 'bad',
         text: 'Couldn’t save. Try again.',
-        action: { label: 'Retry', onClick: () => void setDefault(lost.role, lost.choice) },
+        action: {
+          label: 'Retry',
+          onClick: () => void setDefault(lost.role, lost.choice, lost.follow),
+        },
       }
     const message = saved()
     if (message) return { tone: 'ok', text: message }
@@ -295,15 +383,18 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
             {({ role, label }) => (
               <ModelDefaultRow
                 label={label}
-                options={rowOptions(role)}
+                options={listedOptions(role)}
                 selected={selectedOption(role)}
+                setupRequired={setupRequired(role)}
                 placeholder={placeholder(role)}
                 loading={loading() && !loadFailed()}
                 saving={savingRole() === role}
                 // Not disabled while a save is in flight: the trigger keeps focus, so Escape
                 // still reaches the dialog. setDefault ignores a second choice until it settles.
                 disabled={!canManage()}
-                onSelect={(option) => void setDefault(role, option.choice)}
+                onSelect={(option) =>
+                  void setDefault(role, option.choice, option.followsLead === true)
+                }
               />
             )}
           </For>
@@ -419,12 +510,24 @@ function ModelDefaultRow(props: {
   placeholder: string
   loading?: boolean
   saving?: boolean
+  /** The saved model cannot run until its provider is set up again. */
+  setupRequired?: { detail: string } | undefined
   disabled: boolean
   onSelect: (option: ModelOption) => void
 }) {
   return (
     <div class="flex min-h-12 items-center gap-3 py-1.5 ps-3.5 pe-2" data-slot="model-default-row">
       <span class="flex-1 text-sm font-medium">{props.label}</span>
+      <Show when={props.setupRequired}>
+        {(state) => (
+          <StatusChip
+            tone="warning"
+            label="Setup required"
+            detail={state().detail}
+            data-slot="model-setup-required"
+          />
+        )}
+      </Show>
       <Show when={props.saving}>
         <span role="status" class="text-xs text-muted-foreground">
           Saving
