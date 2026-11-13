@@ -48,15 +48,22 @@ function lucideDevShimAlias() {
 // data/state: a workspace-union comparison alone cannot establish that boundary.
 // Dependencies are never included recursively; requalify individual entries
 // and actual auth/guest requests when changing these pinned module cohorts.
+/**
+ * Every page route module the route tree imports, outside `routes/api/`. They must all sit in the
+ * boot chunk with routeTree.gen.ts: a route module left out lands in the entry chunk, which
+ * imports boot, so boot's route tree reads that route before it exists and every page fails to
+ * hydrate. That broke the desktop sign-in hand-off on octy.ink (adea-ai/adea#267). The pattern
+ * matches the route file itself, never its `?tsr-split` component, which stays lazy.
+ */
+export const BOOT_PAGE_ROUTE_MODULES = /\/apps\/web\/src\/start\/routes\/(?!api\/)[^?]*\.tsx$/
+
 const entryFoundationGroups = [
   {
     name: 'boot',
     modules: [
       /\/apps\/web\/src\/lib\/desktop-bridge\.ts$/,
       /\/apps\/web\/src\/start\/(?:client\.tsx|routeTree\.gen\.ts|router\.tsx|search-codec\.mjs)$/,
-      /\/apps\/web\/src\/start\/routes\/(?:__root\.tsx|index\.tsx|invite\.tsx)$/,
-      /\/apps\/web\/src\/start\/routes\/auth\/sign-in\.tsx$/,
-      /\/apps\/web\/src\/start\/routes\/auth\/desktop\/complete\.tsx$/,
+      BOOT_PAGE_ROUTE_MODULES,
       /\/node_modules\/@adea-ai\/ui\/src\/components\/ui\/text-link\/text-link\.tsx$/,
       /\/node_modules\/@adea-ai\/ui\/src\/components\/ui\/typography\/typography\.tsx$/,
       /\/node_modules\/@solidjs\/meta\/dist\/index\.jsx$/,
