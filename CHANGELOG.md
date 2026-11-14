@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.131.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.130.0...v0.131.0) (2026-11-14)
+
+
+### Features
+
+* composable view layouts, transparent Octy, GitLab project source ([8f58f84](https://gitlab.com/adea-ai/ade/adea/commit/8f58f84358ba2c28975b2b88c438b6774708d4fd))
+* **dev-view:** colour code in the roles VS Code themes use ([cdfc03c](https://gitlab.com/adea-ai/ade/adea/commit/cdfc03c9b4d960723adcd5d116eb6cc6a31812d8))
+* **dev-view:** composer pills, icon turn actions and Copy in dev chat and agent view ([7133816](https://gitlab.com/adea-ai/ade/adea/commit/7133816c6c847ee944fc1a083dc7bcc3c366c8fe))
+* **workspace-ui:** each agent in Threads is its own chat, with a reply box ([ef4c4b4](https://gitlab.com/adea-ai/ade/adea/commit/ef4c4b4be1752346c474ace2e9d000cdf40a1d9b))
+
+
+### Bug Fixes
+
+* **deps:** move to app-framework 0.43.0 ([33a4631](https://gitlab.com/adea-ai/ade/adea/commit/33a46312c5c2ef15f3b92d125005849423334ce5))
+* **release:** install zstd on the macOS release runner ([9f2d082](https://gitlab.com/adea-ai/ade/adea/commit/9f2d08218bda29183531fbc8684847aa729bdba6))
+* **release:** pass the renderer to the Linux installer qualification ([6c7f263](https://gitlab.com/adea-ai/ade/adea/commit/6c7f2630503cbcfab2278f59ab027cdf38903d3b))
+
+
+### Tests
+
+* **release:** guard macOS zstd provisioning across steps ([3c841a5](https://gitlab.com/adea-ai/ade/adea/commit/3c841a50ec4da264ebfe0a73372a7c8d8775e838))
+
 ## [0.130.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.129.1...v0.130.0) (2026-11-14)
 
 
