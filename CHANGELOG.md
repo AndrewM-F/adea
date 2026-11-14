@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.132.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.131.0...v0.132.0) (2026-11-14)
+
+
+### Features
+
+* **workspace-ui:** agent cards, request rows and notices on Card, Item and Alert ([fa25e1e](https://gitlab.com/adea-ai/ade/adea/commit/fa25e1ed6d7902e410c1941ad358b6bf4b5f8ed2))
+
 ## [0.131.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.130.0...v0.131.0) (2026-11-14)
 
 
