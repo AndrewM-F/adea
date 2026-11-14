@@ -228,7 +228,8 @@ jobs:
       - run:
           name: Qualify the installer
           command: |
-            export RELEASE_TAG="$CIRCLE_TAG" SOURCE_SHA="$CIRCLE_SHA1"
+            # The adea app ships the CEF renderer (scripts/desktop-release.sh); qualify reads it.
+            export RELEASE_TAG="$CIRCLE_TAG" SOURCE_SHA="$CIRCLE_SHA1" ADEA_APP_RENDERER=cef
             cd apps/desktop
             xvfb-run -a dbus-run-session -- bunx --bun adea-release-step qualify linux-x64 "$HOME/payloads"
       - run:
