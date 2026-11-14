@@ -1,4 +1,5 @@
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Item } from '@adea-ai/ui/components/ui/item'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createSignal, For, Show } from 'solid-js'
 import {
@@ -42,71 +43,80 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
   const items = () => proposalsNeedingOwner(props.proposals)
   return (
     <Show when={items().length > 0}>
-      <section aria-label="Memories to review" class="workspace-threads__requests">
+      <section
+        aria-label="Memories to review"
+        class="flex flex-col gap-2 border-b border-border pb-3"
+      >
         <h3 class="text-sm font-medium">Memories to review</h3>
-        <ul>
+        <ul class="flex flex-col gap-2">
           <For each={items()}>
             {(view) => {
               const proposal = view.record.proposal
               const id = proposal.proposal_id
               const state = () => view.record.state.state
               return (
-                <li class="workspace-threads__request">
-                  <p class="text-sm font-medium">{proposal.title}</p>
-                  <p class="text-sm">{proposal.content}</p>
-                  <Show when={props.canDecide}>
-                    <p class="text-muted-foreground text-xs">
-                      {cortanaProposalStatusCopy(state())}
-                    </p>
-                  </Show>
-                  <Show when={failure() === id}>
-                    <EmptyDescription role="alert">
-                      That did not work. Nothing changed. Try again.
-                    </EmptyDescription>
-                  </Show>
-                  <Show
-                    when={props.canDecide}
-                    fallback={
-                      <p class="text-muted-foreground text-xs">Waiting for the workspace owner.</p>
-                    }
-                  >
-                    <Show when={state() === 'pending_approval' && props.onDecide}>
-                      {(decide) => (
-                        <div class="flex gap-2">
-                          <Button
-                            size="sm"
-                            disabled={busy() !== undefined}
-                            aria-label={`Save memory: ${proposal.title}`}
-                            onClick={() => void run(id, () => decide()(view, 'approved'))}
-                          >
-                            Save
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busy() !== undefined}
-                            aria-label={`Reject memory: ${proposal.title}`}
-                            onClick={() => void run(id, () => decide()(view, 'rejected'))}
-                          >
-                            Reject
-                          </Button>
-                        </div>
-                      )}
-                    </Show>
-                    <Show when={state() === 'reconciliation_required' && props.onReconcile}>
-                      {(reconcile) => (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy() !== undefined}
-                          aria-label={`Check whether it saved: ${proposal.title}`}
-                          onClick={() => void run(id, () => reconcile()(view))}
-                        >
-                          Check whether it saved
-                        </Button>
-                      )}
-                    </Show>
-                  </Show>
+                <li>
+                  <Item variant="outline" size="sm" class="items-start">
+                    <div class="flex min-w-0 flex-col gap-1.5">
+                      <p class="text-sm font-medium">{proposal.title}</p>
+                      <p class="text-sm">{proposal.content}</p>
+                      <Show when={props.canDecide}>
+                        <p class="text-muted-foreground text-xs">
+                          {cortanaProposalStatusCopy(state())}
+                        </p>
+                      </Show>
+                      <Show when={failure() === id}>
+                        <EmptyDescription role="alert">
+                          That did not work. Nothing changed. Try again.
+                        </EmptyDescription>
+                      </Show>
+                      <Show
+                        when={props.canDecide}
+                        fallback={
+                          <p class="text-muted-foreground text-xs">
+                            Waiting for the workspace owner.
+                          </p>
+                        }
+                      >
+                        <Show when={state() === 'pending_approval' && props.onDecide}>
+                          {(decide) => (
+                            <div class="flex gap-2">
+                              <Button
+                                size="sm"
+                                disabled={busy() !== undefined}
+                                aria-label={`Save memory: ${proposal.title}`}
+                                onClick={() => void run(id, () => decide()(view, 'approved'))}
+                              >
+                                Save
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={busy() !== undefined}
+                                aria-label={`Reject memory: ${proposal.title}`}
+                                onClick={() => void run(id, () => decide()(view, 'rejected'))}
+                              >
+                                Reject
+                              </Button>
+                            </div>
+                          )}
+                        </Show>
+                        <Show when={state() === 'reconciliation_required' && props.onReconcile}>
+                          {(reconcile) => (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy() !== undefined}
+                              aria-label={`Check whether it saved: ${proposal.title}`}
+                              onClick={() => void run(id, () => reconcile()(view))}
+                            >
+                              Check whether it saved
+                            </Button>
+                          )}
+                        </Show>
+                      </Show>
+                    </div>
+                  </Item>
                 </li>
               )
             }}

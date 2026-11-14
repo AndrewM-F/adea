@@ -23,11 +23,8 @@ export function devWorkspaceRuntimeTerminalHtml(options?: { themeTokens?: boolea
   ].join('')
 }
 
-export function devWorkspaceRuntimeTerminalModuleSource(): string {
-  const harnessPath = resolve(
-    process.cwd(),
-    'apps/web/e2e/helpers/dev-workspace-runtime-terminal-app.tsx'
-  )
+export function devWorkspaceRuntimeTerminalModuleSource(entry: string): string {
+  const harnessPath = resolve(process.cwd(), 'apps/web/e2e/helpers', entry)
   if (!harnessPath.startsWith(process.cwd()))
     throw new Error('Dev Runtime terminal harness path escaped the repository root')
   return `import '${'/@fs' + harnessPath}'`

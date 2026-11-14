@@ -4,7 +4,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
 import { controlPlaneQueryOptions } from '@adea-ai/data/control-plane'
 import { useQuery } from '@tanstack/solid-query'
-import { CircleAlert, MessageCircle, Pencil, Plus, X } from 'lucide-solid'
+import { MessageCircle, Pencil, Plus, X } from 'lucide-solid'
 import { createMemo, createSignal, For, Show, type Accessor } from 'solid-js'
 
 import { AgentStatusBadge } from './agent-status'
@@ -32,10 +32,17 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@adea-ai/ui/components/ui/alert-dialog'
-import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
+import { Avatar, AvatarFallback, AvatarImage } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Card, CardContent, CardHeader } from '@adea-ai/ui/components/ui/card'
+import {
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@adea-ai/ui/components/ui/card'
+import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -96,9 +103,10 @@ function AgentAvatar(props: { agent: AgentSummary }) {
         </Avatar>
       }
     >
-      <span class="conventional-agent-card__octy" aria-hidden="true">
-        <img src={OCTY_FACE_SRC} alt="" />
-      </span>
+      <Avatar size="lg" aria-hidden="true">
+        <AvatarImage src={OCTY_FACE_SRC} alt="" />
+        <AvatarFallback name={props.agent.name} />
+      </Avatar>
     </Show>
   )
 }
@@ -131,123 +139,151 @@ function AgentRosterCard(props: {
         : 'Unassigned'
   const profile = () => agentProfileLabel(agent().profile)
   return (
-    <article class="conventional-agent-card">
-      <div class="conventional-agent-card__head">
-        <AgentAvatar agent={agent()} />
-        <div class="conventional-agent-card__identity">
-          <h2 class="conventional-agent-card__name" title={agent().name}>
-            {agent().name}
-          </h2>
-          <span class="conventional-agent-card__status">
-            <Show when={agent().isWorkspaceLead === true}>
-              <Badge variant="subtle" title="Workspace lead">
-                Lead
-              </Badge>
-            </Show>
-            <AgentStatusBadge agent={agent()} short />
-          </span>
+    <Card role="article" aria-labelledby={`agent-card-${agent().id}`} class="min-w-0">
+      <CardHeader>
+        <div class="flex min-w-0 items-center gap-3">
+          <AgentAvatar agent={agent()} />
+          <div class="flex min-w-0 flex-1 flex-col gap-1">
+            <CardTitle id={`agent-card-${agent().id}`} role="heading" aria-level="2">
+              <span class="block truncate" title={agent().name}>
+                {agent().name}
+              </span>
+            </CardTitle>
+            <span class="flex min-w-0 items-center gap-2">
+              <Show when={agent().isWorkspaceLead === true}>
+                <Badge variant="subtle" title="Workspace lead">
+                  Lead
+                </Badge>
+              </Show>
+              <AgentStatusBadge agent={agent()} short />
+            </span>
+          </div>
         </div>
-      </div>
-      <p class="conventional-agent-card__role" title={role()}>
-        {role()}
-      </p>
-      <dl class="conventional-agent-card__facts">
-        <dt>Project</dt>
-        <dd title={project()}>{project()}</dd>
-        <dt>Profile</dt>
-        <dd title={`${profile()} (${agentProfileIds(agent().profile)})`}>{profile()}</dd>
-      </dl>
-      <Show when={agent().profile.state !== 'available'}>
-        <p class="conventional-agent-card__note" title={agentProfileStateNotice(agent().profile)}>
-          <CircleAlert aria-hidden="true" />
-          <span>{profileProblem(agent().profile)}</span>
-        </p>
-      </Show>
-      <Show
-        when={naming()}
-        fallback={
-          <div class="conventional-agent-card__actions">
-            <Button
-              type="button"
-              variant="outline"
-              class="min-w-0 flex-1 basis-0"
-              onClick={() => props.onMessage(agent())}
-            >
-              <MessageCircle aria-hidden="true" />
-              <span class="truncate">Open chat</span>
-            </Button>
-            <ActionButton
-              type="button"
-              variant="outline"
-              size="icon-md"
-              aria-label={`New conversation with ${agent().name}`}
-              tooltip="New conversation"
-              onClick={() => setNaming(true)}
-            >
-              <Plus aria-hidden="true" />
-            </ActionButton>
-            <ActionButton
-              type="button"
-              variant="outline"
-              size="icon-md"
-              aria-label={`Customize ${agent().name}`}
-              tooltip="Customize"
-              onClick={() => props.onCustomize(agent())}
-            >
-              <Pencil aria-hidden="true" />
-            </ActionButton>
-          </div>
-        }
-      >
-        <form
-          class="conventional-agent-card__topic"
-          onSubmit={async (event) => {
-            event.preventDefault()
-            const title = String(new FormData(event.currentTarget).get('topic') ?? '').trim()
-            if (!title || starting()) return
-            setStarting(true)
-            setStartError(null)
-            try {
-              pendingRequestId ??= createClientRequestId()
-              await props.onNewConversation(agent(), { requestId: pendingRequestId, title })
-              pendingRequestId = undefined
-              setNaming(false)
-            } catch {
-              setStartError('The conversation could not be started. Try again.')
-            } finally {
-              setStarting(false)
-            }
-          }}
+      </CardHeader>
+      <CardContent>
+        <div class="flex min-w-0 flex-col gap-3">
+          <p class="line-clamp-2 min-h-10 text-sm" title={role()}>
+            {role()}
+          </p>
+          <dl class="flex min-w-0 flex-col gap-1 text-xs">
+            <div class="flex min-w-0 gap-3">
+              <dt class="w-14 shrink-0 text-muted-foreground">Project</dt>
+              <dd class="min-w-0 truncate" title={project()}>
+                {project()}
+              </dd>
+            </div>
+            <div class="flex min-w-0 gap-3">
+              <dt class="w-14 shrink-0 text-muted-foreground">Profile</dt>
+              <dd
+                class="min-w-0 truncate"
+                title={`${profile()} (${agentProfileIds(agent().profile)})`}
+              >
+                {profile()}
+              </dd>
+            </div>
+          </dl>
+          <Show when={agent().profile.state !== 'available'}>
+            <StatusChip
+              tone="warning"
+              label={profileProblem(agent().profile)}
+              title={agentProfileStateNotice(agent().profile)}
+            />
+          </Show>
+        </div>
+      </CardContent>
+      <CardFooter class="mt-auto min-w-0">
+        <Show
+          when={naming()}
+          fallback={
+            <div class="flex min-w-0 flex-1 items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                class="min-w-0 flex-1 basis-0"
+                onClick={() => props.onMessage(agent())}
+              >
+                <MessageCircle aria-hidden="true" />
+                <span class="truncate">Open chat</span>
+              </Button>
+              <ActionButton
+                type="button"
+                variant="outline"
+                size="icon-md"
+                aria-label={`New conversation with ${agent().name}`}
+                tooltip="New conversation"
+                onClick={() => setNaming(true)}
+              >
+                <Plus aria-hidden="true" />
+              </ActionButton>
+              <ActionButton
+                type="button"
+                variant="outline"
+                size="icon-md"
+                aria-label={`Customize ${agent().name}`}
+                tooltip="Customize"
+                onClick={() => props.onCustomize(agent())}
+              >
+                <Pencil aria-hidden="true" />
+              </ActionButton>
+            </div>
+          }
         >
-          <Input
-            id={`new-topic-${agent().id}`}
-            name="topic"
-            maxLength={120}
-            required
-            autofocus
-            aria-label={`Topic for ${agent().name}`}
-            placeholder={`Topic for ${agent().name}`}
-          />
-          <Show when={startError()}>{(message) => <p role="alert">{message()}</p>}</Show>
-          <div class="conventional-agent-card__actions">
-            <Button type="submit" class="min-w-0 flex-1 basis-0" disabled={starting()}>
-              {starting() ? 'Starting…' : 'Start'}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={starting()}
-              onClick={() => {
+          <form
+            class="flex min-w-0 flex-1 flex-col gap-2"
+            onSubmit={async (event) => {
+              event.preventDefault()
+              const title = String(new FormData(event.currentTarget).get('topic') ?? '').trim()
+              if (!title || starting()) return
+              setStarting(true)
+              setStartError(null)
+              try {
+                pendingRequestId ??= createClientRequestId()
+                await props.onNewConversation(agent(), { requestId: pendingRequestId, title })
+                pendingRequestId = undefined
                 setNaming(false)
-                setStartError(null)
-              }}
-            >
-              Cancel
-            </Button>
-          </div>
-        </form>
-      </Show>
-    </article>
+              } catch {
+                setStartError('The conversation could not be started. Try again.')
+              } finally {
+                setStarting(false)
+              }
+            }}
+          >
+            <Input
+              id={`new-topic-${agent().id}`}
+              name="topic"
+              maxLength={120}
+              required
+              autofocus
+              aria-label={`Topic for ${agent().name}`}
+              placeholder={`Topic for ${agent().name}`}
+            />
+            <Show when={startError()}>
+              {(message) => (
+                <p role="alert" class="text-xs text-destructive">
+                  {message()}
+                </p>
+              )}
+            </Show>
+            <div class="flex min-w-0 flex-1 items-center gap-1.5">
+              <Button type="submit" class="min-w-0 flex-1 basis-0" disabled={starting()}>
+                {starting() ? 'Starting…' : 'Start'}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={starting()}
+                onClick={() => {
+                  setNaming(false)
+                  setStartError(null)
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Show>
+      </CardFooter>
+    </Card>
   )
 }
 

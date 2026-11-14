@@ -1,4 +1,6 @@
+import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Item } from '@adea-ai/ui/components/ui/item'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createSignal, For, Show } from 'solid-js'
 
@@ -74,42 +76,48 @@ export function ApprovalRequests(props: {
   }
   return (
     <Show when={props.requests.length > 0}>
-      <section aria-label="Requests" class="workspace-threads__requests">
+      <section aria-label="Requests" class="flex flex-col gap-2 border-b border-border pb-3">
         <h3 class="text-sm font-medium">Requests</h3>
-        <ul>
+        <ul class="flex flex-col gap-2">
           <For each={props.requests}>
             {(request) => (
-              <li class="workspace-threads__request">
-                <p class="text-sm">{requestLine(request)}</p>
-                <Show when={request.access === 'content'}>
-                  <p class="text-muted-foreground text-xs">Read history only.</p>
-                </Show>
-                <p class="text-muted-foreground text-xs">
-                  Approve only if their screen shows{' '}
-                  <code class="font-mono text-foreground">{request.code}</code>
-                </p>
-                <Show when={failed() === request.id}>
-                  <EmptyDescription role="alert">That did not work. Try again.</EmptyDescription>
-                </Show>
-                <div class="flex gap-2">
-                  <Button
-                    size="sm"
-                    disabled={busy() !== undefined}
-                    aria-label={`Approve ${request.name}`}
-                    onClick={() => void decide(request.id, props.onApprove)}
-                  >
-                    Approve
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={busy() !== undefined}
-                    aria-label={`Deny ${request.name}`}
-                    onClick={() => void decide(request.id, props.onDeny)}
-                  >
-                    Deny
-                  </Button>
-                </div>
+              <li>
+                <Item variant="outline" size="sm" class="items-start">
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <p class="text-sm">{requestLine(request)}</p>
+                    <Show when={request.access === 'content'}>
+                      <p class="text-muted-foreground text-xs">Read history only.</p>
+                    </Show>
+                    <p class="text-muted-foreground text-xs">
+                      Approve only if their screen shows{' '}
+                      <code class="font-mono text-foreground">{request.code}</code>
+                    </p>
+                    <Show when={failed() === request.id}>
+                      <EmptyDescription role="alert">
+                        That did not work. Try again.
+                      </EmptyDescription>
+                    </Show>
+                    <div class="flex gap-2">
+                      <Button
+                        size="sm"
+                        disabled={busy() !== undefined}
+                        aria-label={`Approve ${request.name}`}
+                        onClick={() => void decide(request.id, props.onApprove)}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy() !== undefined}
+                        aria-label={`Deny ${request.name}`}
+                        onClick={() => void decide(request.id, props.onDeny)}
+                      >
+                        Deny
+                      </Button>
+                    </div>
+                  </div>
+                </Item>
               </li>
             )}
           </For>
@@ -135,16 +143,18 @@ export function ApprovalPending(props: {
   onReview?: () => void
 }) {
   return (
-    <section aria-label="History access" class="workspace-threads__requests">
-      <EmptyDescription role="status">{ACCESS_COPY[props.state]}</EmptyDescription>
+    <Alert variant="info" role="status" aria-label="History access">
+      <AlertDescription>{ACCESS_COPY[props.state]}</AlertDescription>
       <Show when={props.onReview}>
         {(review) => (
-          <Button size="sm" variant="outline" onClick={() => review()()}>
-            {props.state === 'confirm_primary' ? 'Compare codes' : 'Ask in Settings'}
-          </Button>
+          <AlertAction>
+            <Button size="xs" variant="outline" onClick={() => review()()}>
+              {props.state === 'confirm_primary' ? 'Compare codes' : 'Ask in Settings'}
+            </Button>
+          </AlertAction>
         )}
       </Show>
-    </section>
+    </Alert>
   )
 }
 
@@ -163,11 +173,13 @@ export function spendAlertMessage(notice: SpendAlertNotice): string {
 /** The spend alert above Threads: amount and limit, with a way to dismiss until the next report. */
 export function SpendAlertBanner(props: { notice: SpendAlertNotice; onDismiss: () => void }) {
   return (
-    <section aria-label="Spend alert" class="workspace-threads__requests">
-      <EmptyDescription role="status">{spendAlertMessage(props.notice)}</EmptyDescription>
-      <Button size="sm" variant="outline" onClick={() => props.onDismiss()}>
-        Dismiss
-      </Button>
-    </section>
+    <Alert variant="warning" role="status" aria-label="Spend alert">
+      <AlertDescription>{spendAlertMessage(props.notice)}</AlertDescription>
+      <AlertAction>
+        <Button size="xs" variant="outline" onClick={() => props.onDismiss()}>
+          Dismiss
+        </Button>
+      </AlertAction>
+    </Alert>
   )
 }

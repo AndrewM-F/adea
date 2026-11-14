@@ -101,7 +101,7 @@ test.describe('several conversations with one Agent', () => {
     })
     await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
     const card = page
-      .locator('article')
+      .getByRole('article')
       .filter({
         has: page.getByRole('heading', { level: 2, name: 'Topic Research Agent', exact: true }),
       })
