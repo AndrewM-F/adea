@@ -504,9 +504,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             <Button
               type="button"
               variant="outline"
-              onClick={() => props.onSelectSection('workspace-connections')}
+              onClick={() => props.onSelectSection('workspace-providers')}
             >
-              Open Connections
+              Open Providers
             </Button>
           </SettingsRow>
         </Section>

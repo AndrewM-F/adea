@@ -1,5 +1,5 @@
-// Workspace settings › Connections (ADR 0012). Lazy: loaded only when the
-// section opens. Reads and writes go through the injected desktop service
+// Workspace settings › Providers (harnesses) and › Connections (git hosting) (ADR 0012). Lazy:
+// loaded only when the section opens. Reads and writes go through the injected desktop service
 // (the authenticated Dev Runtime command path); ids and labels only — no
 // secret ever enters this view. Without the service (web-only) the pane
 // renders the typed unavailable state instead of dead controls.
@@ -30,7 +30,16 @@ type PaneState =
 
 type Notice = Readonly<{ tone: 'status' | 'alert'; text: string }>
 
-export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }) {
+/**
+ * `part` picks what this device's connections show: the harnesses (Settings › Providers) or the
+ * git hosts (Settings › Connections). Both by default.
+ */
+export function ConnectionsPane(props: {
+  service?: WorkspaceConnectionsService
+  part?: 'harnesses' | 'git'
+}) {
+  const showGit = () => props.part !== 'harnesses'
+  const showHarnesses = () => props.part !== 'git'
   const [state, setState] = createSignal<PaneState>(
     props.service
       ? { kind: 'loading' }
@@ -120,7 +129,10 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
       ?.label.slice(0, 80)
       .trim()
     if (!label) {
-      setNotice({ tone: 'alert', text: 'Choose the key this account uses first.' })
+      setNotice({
+        tone: 'alert',
+        text: 'Choose the key this account uses first.',
+      })
       return
     }
     void mutate(
@@ -150,7 +162,15 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
           : undefined
       }
       fallback={
-        <SettingsSection title="Device connections">
+        <SettingsSection
+          title={
+            props.part === 'harnesses'
+              ? 'Harnesses'
+              : props.part === 'git'
+                ? 'Git hosting'
+                : 'Device connections'
+          }
+        >
           <SettingsRow label="Status">
             <span role="status" class="text-sm text-muted-foreground">
               {state().kind === 'loading' ? 'Loading…' : (state() as { text: string }).text}
@@ -161,76 +181,80 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
     >
       {(ready) => (
         <>
-          <SettingsSection title="Git hosting" help="Used for clone, push and pull requests.">
-            <For each={gitHostingRows(ready().snapshot)}>
-              {(row) => (
-                <SettingsRow label={row.host}>
-                  <NativeSelect
-                    aria-label={`Credential for ${row.host}`}
-                    value={row.value}
-                    disabled={busy()}
-                    options={row.options}
-                    onChange={(event) => bindGitHosting(row.host, event.currentTarget.value)}
-                  />
-                </SettingsRow>
-              )}
-            </For>
-          </SettingsSection>
-          <SettingsSection
-            title="Harness accounts"
-            help="The harnesses installed on this machine, found automatically. The top one starts new sessions: drag to reorder, or use Make default. Each row picks the account that harness uses in this workspace."
-          >
-            <Show
-              when={harnessAccountRows(ready().snapshot).length > 0}
-              fallback={<EmptyDescription role="status">No harness installed.</EmptyDescription>}
-            >
-              <HarnessAccountsList
-                rows={harnessAccountRows(ready().snapshot)}
-                busy={busy()}
-                onBind={bindAccount}
-                onAddAccount={openAdd}
-                addForm={(row) => (
-                  <Show when={addingFor() === row.harnessId}>
-                    <div class="flex flex-col gap-2 border-t border-border bg-muted/30 p-3 sm:pl-20">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <Show
-                          when={row.accountCredentials.length > 0}
-                          fallback={
-                            <span class="text-sm text-muted-foreground">
-                              No API key in this device’s vault for {row.displayName} yet.
-                            </span>
-                          }
-                        >
-                          <NativeSelect
-                            aria-label="Account credential"
-                            value={draftCredential()}
-                            options={row.accountCredentials}
-                            onChange={(event) => setDraftCredential(event.currentTarget.value)}
-                          />
-                        </Show>
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={busy() || row.accountCredentials.length === 0}
-                          onClick={() => saveAccount(row)}
-                        >
-                          Save
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setAddingFor(undefined)}
-                        >
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  </Show>
+          <Show when={showGit()}>
+            <SettingsSection title="Git hosting" help="Used for clone, push and pull requests.">
+              <For each={gitHostingRows(ready().snapshot)}>
+                {(row) => (
+                  <SettingsRow label={row.host}>
+                    <NativeSelect
+                      aria-label={`Credential for ${row.host}`}
+                      value={row.value}
+                      disabled={busy()}
+                      options={row.options}
+                      onChange={(event) => bindGitHosting(row.host, event.currentTarget.value)}
+                    />
+                  </SettingsRow>
                 )}
-              />
-            </Show>
-          </SettingsSection>
+              </For>
+            </SettingsSection>
+          </Show>
+          <Show when={showHarnesses()}>
+            <SettingsSection
+              title="Harnesses"
+              help="Found on this machine. The top one starts new sessions: drag to reorder, or use Make default. Each row picks the account it uses here."
+            >
+              <Show
+                when={harnessAccountRows(ready().snapshot).length > 0}
+                fallback={<EmptyDescription role="status">No harness installed.</EmptyDescription>}
+              >
+                <HarnessAccountsList
+                  rows={harnessAccountRows(ready().snapshot)}
+                  busy={busy()}
+                  onBind={bindAccount}
+                  onAddAccount={openAdd}
+                  addForm={(row) => (
+                    <Show when={addingFor() === row.harnessId}>
+                      <div class="flex flex-col gap-2 border-t border-border bg-muted/30 p-3 sm:pl-20">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <Show
+                            when={row.accountCredentials.length > 0}
+                            fallback={
+                              <span class="text-sm text-muted-foreground">
+                                No API key in this device’s vault for {row.displayName} yet.
+                              </span>
+                            }
+                          >
+                            <NativeSelect
+                              aria-label="Account credential"
+                              value={draftCredential()}
+                              options={row.accountCredentials}
+                              onChange={(event) => setDraftCredential(event.currentTarget.value)}
+                            />
+                          </Show>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={busy() || row.accountCredentials.length === 0}
+                            onClick={() => saveAccount(row)}
+                          >
+                            Save
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setAddingFor(undefined)}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    </Show>
+                  )}
+                />
+              </Show>
+            </SettingsSection>
+          </Show>
           <Show when={notice()}>
             {(current) => (
               <Alert

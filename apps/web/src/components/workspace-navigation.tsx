@@ -2367,7 +2367,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   isOwner={viewerOwnsWorkspace()}
                   access={{
                     state: relayAccess(),
-                    onReview: () => openSettings('workspace-connections'),
+                    onReview: () => openSettings('workspace-machines'),
                   }}
                   onOpenSession={
                     resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'

@@ -569,7 +569,7 @@ test('every workspace settings section renders standalone and keeps its deep lin
   }
   await tablist.getByRole('tab', { name: 'General', exact: true }).focus()
   await page.keyboard.press('ArrowDown')
-  await expect(tablist.getByRole('tab', { name: 'Memory', exact: true })).toBeFocused()
+  await expect(tablist.getByRole('tab', { name: 'Providers', exact: true })).toBeFocused()
   await page.keyboard.press('End')
   await expect(tablist.getByRole('tab', { name: 'Permissions', exact: true })).toBeFocused()
   await page.keyboard.press('Home')
@@ -708,7 +708,7 @@ const KEY_SECRET_CANARY = 'canary-provider-key-0b7e'
 async function openControlPlaneHarness(
   page: Page,
   mode: 'scoped' | 'unavailable',
-  section: 'connections' | 'skills',
+  section: 'providers' | 'skills',
   options: { connections?: boolean; modelSeed?: 'registered' } = {}
 ): Promise<Error[]> {
   const path = '/__workspace-settings'
@@ -720,7 +720,7 @@ async function openControlPlaneHarness(
       body: '<html><body><div id="harness-root"></div></body></html>',
     })
   )
-  await page.goto(`${path}#settings/workspace-${section === 'skills' ? 'connections' : section}`)
+  await page.goto(`${path}#settings/workspace-${section === 'skills' ? 'providers' : section}`)
   await page.locator('#harness-root').evaluate(
     (element, [value, skills, connections, seed]) => {
       element.setAttribute('data-control-plane', value!)
@@ -796,8 +796,8 @@ test('Skills lists workspace and read-only system skills and deprecates after co
 test('Providers replaces and removes a key, then adds one picked from the list with a write-only key', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'connections')
-  const panel = settingsPanel(page, 'Connections')
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers')
+  const panel = settingsPanel(page, 'Providers')
   await expect(panel.getByRole('heading', { name: 'Providers' })).toBeVisible()
   await expect(panel.getByText('API key · added 2026-10-06')).toBeVisible()
   // Nobody names a connector or types a provider.
@@ -832,10 +832,10 @@ test('Providers replaces and removes a key, then adds one picked from the list w
   await form.getByRole('button', { name: 'Connect' }).click()
   await expect(panel.getByRole('status').filter({ hasText: 'Anthropic connected.' })).toBeVisible()
   await expect(page.getByRole('dialog', { name: 'Add an API key' })).toHaveCount(0)
-  // The provider's own row; Agent models also lists the connection by provider name.
-  await expect(
-    panel.locator('[data-slot="settings-row-label"]').getByText('Anthropic', { exact: true })
-  ).toBeVisible()
+  // The provider's own row, with its company mark.
+  const anthropic = panel.locator('[data-slot="provider-row"]').filter({ hasText: 'Anthropic' })
+  await expect(anthropic.getByText('Anthropic', { exact: true })).toBeVisible()
+  await expect(anthropic.locator('[data-provider-mark="anthropic"]')).toBeVisible()
 
   const created = (await recordedRequests(page)).find(
     ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys')
@@ -885,14 +885,14 @@ async function failModelCalls(page: Page, ...names: string[]) {
 }
 
 async function replaceOpenAiKey(page: Page) {
-  const panel = settingsPanel(page, 'Connections')
+  const panel = settingsPanel(page, 'Providers')
   await panel.getByRole('button', { name: 'Replace the OpenAI key' }).click()
   await panel.getByRole('textbox', { name: 'New OpenAI key' }).fill(`${KEY_SECRET_CANARY}-2`)
   await panel.getByRole('button', { name: 'Replace', exact: true }).click()
 }
 
 async function addAnthropicKey(page: Page) {
-  const panel = settingsPanel(page, 'Connections')
+  const panel = settingsPanel(page, 'Providers')
   await panel.getByRole('button', { name: 'Add provider' }).click()
   await page
     .getByRole('dialog', { name: 'Add provider' })
@@ -908,8 +908,8 @@ async function addAnthropicKey(page: Page) {
 test('a key saved before automatic setup is set up from its row and becomes the lead model', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'connections')
-  const panel = settingsPanel(page, 'Connections')
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers')
+  const panel = settingsPanel(page, 'Providers')
   await expect(panel.getByText('API key · added 2026-10-06 · Models not set up')).toBeVisible()
   expect((await modelState(page)).connections).toEqual([])
 
@@ -934,10 +934,10 @@ test('a key saved before automatic setup is set up from its row and becomes the 
 test('replacing a key moves the lead, threads and direct sessions to it with their models', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'connections', {
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
-  const panel = settingsPanel(page, 'Connections')
+  const panel = settingsPanel(page, 'Providers')
   await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toBeVisible()
   await replaceOpenAiKey(page)
   await expect(
@@ -965,10 +965,10 @@ test('replacing a key moves the lead, threads and direct sessions to it with the
 })
 
 test('replacing a key leaves roles on other providers as they were', async ({ page }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'connections', {
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
-  const panel = settingsPanel(page, 'Connections')
+  const panel = settingsPanel(page, 'Providers')
   // Put the lead on Anthropic first, in Agent models, as a person would.
   await panel.getByRole('button', { name: /^Lead\b/u }).click()
   await page
@@ -1000,10 +1000,10 @@ test('replacing a key leaves roles on other providers as they were', async ({ pa
 test('a failed model registration is reported, and Set up models finishes it without a duplicate', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'connections', {
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
-  const panel = settingsPanel(page, 'Connections')
+  const panel = settingsPanel(page, 'Providers')
   await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toBeVisible()
   // A second Anthropic key cannot be added while one is connected, so remove it first.
   await panel.getByRole('button', { name: 'Remove Anthropic' }).click()
@@ -1041,8 +1041,8 @@ test('a failed model registration is reported, and Set up models finishes it wit
 test('a model inventory that cannot be read is a failed setup, not a silent success', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'connections')
-  const panel = settingsPanel(page, 'Connections')
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers')
+  const panel = settingsPanel(page, 'Providers')
   await expect(panel.getByRole('button', { name: 'Set up OpenAI models' })).toBeVisible()
   await failModelCalls(page, 'inventory')
   await addAnthropicKey(page)
@@ -1064,10 +1064,10 @@ test('a model inventory that cannot be read is a failed setup, not a silent succ
 })
 
 test('a defaults save that loses a race is retried on the new revision', async ({ page }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'connections', {
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
-  const panel = settingsPanel(page, 'Connections')
+  const panel = settingsPanel(page, 'Providers')
   await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toBeVisible()
   await failModelCalls(page, 'race')
   await replaceOpenAiKey(page)
@@ -1088,10 +1088,10 @@ test('a defaults save that loses a race is retried on the new revision', async (
 test('defaults that cannot be saved keep the old connection working until the retry moves them', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'connections', {
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
     modelSeed: 'registered',
   })
-  const panel = settingsPanel(page, 'Connections')
+  const panel = settingsPanel(page, 'Providers')
   await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toBeVisible()
   await failModelCalls(page, 'save')
   await replaceOpenAiKey(page)
@@ -1128,7 +1128,7 @@ async function reopenSettings(page: Page) {
   await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Open settings fixture' }).click()
   await expect(
-    settingsPanel(page, 'Connections').getByRole('heading', { name: 'Providers' })
+    settingsPanel(page, 'Providers').getByRole('heading', { name: 'Providers' })
   ).toBeVisible()
 }
 
@@ -1136,10 +1136,10 @@ for (const failure of ['register', 'save'] as const)
   test(`a replacement whose ${failure === 'register' ? 'registration' : 'defaults save'} failed still offers Set up models after Settings reopens`, async ({
     page,
   }) => {
-    const errors = await openControlPlaneHarness(page, 'scoped', 'connections', {
+    const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
       modelSeed: 'registered',
     })
-    const panel = settingsPanel(page, 'Connections')
+    const panel = settingsPanel(page, 'Providers')
     await expect(panel.getByRole('button', { name: 'Replace the OpenAI key' })).toBeVisible()
     await expect(panel.getByRole('button', { name: 'Set up OpenAI models' })).toHaveCount(0)
     await failModelCalls(page, failure)
@@ -1150,7 +1150,7 @@ for (const failure of ['register', 'save'] as const)
 
     // A fresh pane knows nothing of the failure; the machine's state still says setup is due.
     await reopenSettings(page)
-    const reopened = settingsPanel(page, 'Connections')
+    const reopened = settingsPanel(page, 'Providers')
     await expect(
       reopened.getByText('API key · replaced 2026-10-07 · Models not set up')
     ).toBeVisible()
@@ -1179,7 +1179,7 @@ for (const failure of ['register', 'save'] as const)
     // Once finished, it stays finished across another reopen.
     await reopenSettings(page)
     await expect(
-      settingsPanel(page, 'Connections').getByRole('button', { name: 'Set up OpenAI models' })
+      settingsPanel(page, 'Providers').getByRole('button', { name: 'Set up OpenAI models' })
     ).toHaveCount(0)
     expect(errors).toEqual([])
   })
@@ -1187,10 +1187,10 @@ for (const failure of ['register', 'save'] as const)
 test('Sign in runs the harness sign-in and lists the subscription as signed in', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'connections', {
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers', {
     connections: true,
   })
-  const panel = settingsPanel(page, 'Connections')
+  const panel = settingsPanel(page, 'Providers')
   await panel.getByRole('button', { name: 'Add provider' }).click()
   await page
     .getByRole('dialog', { name: 'Add provider' })
@@ -1208,9 +1208,9 @@ test('Sign in runs the harness sign-in and lists the subscription as signed in',
 test('outside the desktop app providers say they stay on the workspace machine', async ({
   page,
 }) => {
-  const errors = await openControlPlaneHarness(page, 'unavailable', 'connections')
-  const connections = settingsPanel(page, 'Connections')
-  await expect(connections.getByText('Manage providers in Adea Desktop.')).toBeVisible()
+  const errors = await openControlPlaneHarness(page, 'unavailable', 'providers')
+  const providers = settingsPanel(page, 'Providers')
+  await expect(providers.getByText('Manage providers in Adea Desktop.')).toBeVisible()
   expect(errors).toEqual([])
 })
 
@@ -1316,7 +1316,7 @@ test('opening another workspace settings section resets its panel scroll positio
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 540 })
-  const errors = await openControlPlaneHarness(page, 'scoped', 'connections')
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers')
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   // The shared settings layout scrolls its panels in one viewport beside the navigation.
   const scrollport = dialog.locator('[data-slot="settings-layout-panels"]')
@@ -1353,8 +1353,8 @@ test('harness accounts list the installed harnesses, reorder them and make one t
   page,
 }) => {
   await page.addInitScript(() => localStorage.removeItem('adea:harness-order:v1'))
-  const errors = await openWorkspaceSettingsHarness(page, 'connections', false, false, true)
-  const panel = settingsPanel(page, 'Connections')
+  const errors = await openWorkspaceSettingsHarness(page, 'providers', false, false, true)
+  const panel = settingsPanel(page, 'Providers')
   const list = panel.getByRole('list', { name: 'Harnesses' })
   const rows = list.getByRole('listitem')
   await expect(rows).toHaveCount(3)
@@ -1403,8 +1403,8 @@ test('harness accounts list the installed harnesses, reorder them and make one t
 })
 
 test('a harness account is picked from its row and saved for the workspace', async ({ page }) => {
-  const errors = await openWorkspaceSettingsHarness(page, 'connections', false, false, true)
-  const panel = settingsPanel(page, 'Connections')
+  const errors = await openWorkspaceSettingsHarness(page, 'providers', false, false, true)
+  const panel = settingsPanel(page, 'Providers')
   const account = panel.getByRole('combobox', { name: 'Account for Claude Code' })
   await expect(account).toHaveValue('')
   await account.selectOption({ label: 'Work' })

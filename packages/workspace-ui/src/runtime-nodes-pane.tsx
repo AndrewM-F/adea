@@ -96,11 +96,6 @@ function RuntimeNodesContent(props: {
   const selectedNode = () => inventory()?.nodes.find((node) => node.id === selectedId())
   return (
     <>
-      <RelaySessionPanel
-        client={props.client}
-        hideWhenApproved={props.selfApprovesRelaySession}
-        workspaceId={props.workspaceId}
-      />
       <SettingsSection
         title="Machines"
         help={HELP}
@@ -160,6 +155,11 @@ function RuntimeNodesContent(props: {
           )}
         </Show>
       </SettingsSection>
+      <RelaySessionPanel
+        client={props.client}
+        hideWhenApproved={props.selfApprovesRelaySession}
+        workspaceId={props.workspaceId}
+      />
       <Show when={selectedNode()} keyed>
         {(node) => (
           <RuntimeConnectionsContent

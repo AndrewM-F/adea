@@ -1,9 +1,5 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import type {
-  ApiModelChoice,
-  ApiModelConnection,
-  ApiModelRole,
-} from '@adea-ai/api-client/model-connections'
+import type { ApiModelChoice, ApiModelRole } from '@adea-ai/api-client/model-connections'
 import { settledData } from '@adea-ai/data'
 import {
   useModelConnectionsQuery,
@@ -24,11 +20,11 @@ import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { RefreshCw } from 'lucide-solid'
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
-import { cn } from '@adea-ai/app-ui/lib/utils'
 import { createClientRequestId } from './request-id'
 import { modelDefaultsChoices, projectModelReadiness, threadsFollowLead } from './lead-model-state'
 import { pinnedThreadsModel, pinThreadsModel } from './threads-model-pin'
 import { ModelPaneNotice, type ModelPaneNoticeTone } from './model-pane-notice'
+import { ProviderMark } from './provider-mark'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
 import { WorkspaceLeadStatus } from './workspace-lead-status'
 
@@ -47,6 +43,8 @@ type ModelOption = Readonly<{
   /** The model's name; the provider is its sub-label. */
   label: string
   provider: string
+  /** The provider's catalog id, for its mark. */
+  providerId?: string
   choice: ApiModelChoice
   /** A saved default whose connection can no longer be chosen: shown, never offered. */
   disabled?: boolean
@@ -119,7 +117,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   // A refetch hides its earlier successful result until current metadata settles.
   const inventory = () => (connections.isFetching ? undefined : settledData(connections))
   const configured = () => (defaults.isFetching ? undefined : settledData(defaults))
-  // The connection list keeps its last rows while it refreshes, marked as updating.
+  // The connection list keeps its last rows while it refreshes.
   const listed = () => settledData(connections)
   const loading = () => !inventory() || !configured()
   const loadFailed = () =>
@@ -210,6 +208,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
             value: `${connection.connectionRef}\u0000${model.providerModel}`,
             label: model.providerModel,
             provider: providerName(connection.provider),
+            providerId: connection.provider,
             choice: {
               connectionRef: connection.connectionRef,
               providerModel: model.providerModel,
@@ -236,6 +235,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       value: `${choice.connectionRef}\u0000${choice.providerModel}`,
       label: choice.providerModel,
       provider: providerName(connection.provider),
+      providerId: connection.provider,
       choice,
       disabled: true,
     }
@@ -399,41 +399,16 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
             )}
           </For>
         </ModelRows>
-        <Show when={!loadFailed()}>
-          <h3 class="mt-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            Connections
-          </h3>
-          <Show
-            when={listed()?.availability === 'available' ? listed() : undefined}
-            fallback={
-              <div class="flex min-h-13 items-center gap-3 rounded-lg border border-border px-3">
-                <Skeleton class="size-7.5" />
-                <Skeleton class="h-2.5 w-44" />
-              </div>
-            }
-          >
-            {(page) => (
-              <Show
-                when={page().connections.length}
-                fallback={
-                  <p
-                    role="status"
-                    class="rounded-lg border border-dashed border-border px-3.5 py-3 text-sm text-muted-foreground"
-                  >
-                    No model connections yet
-                  </p>
-                }
-              >
-                <ul aria-label="Model connections" class="flex flex-col gap-2">
-                  <For each={page().connections}>
-                    {(connection) => (
-                      <ConnectionRow connection={connection} updating={connections.isFetching} />
-                    )}
-                  </For>
-                </ul>
-              </Show>
-            )}
-          </Show>
+        <Show
+          when={
+            !loadFailed() &&
+            listed()?.availability === 'available' &&
+            listed()?.connections.length === 0
+          }
+        >
+          <p role="status" class="text-sm text-muted-foreground">
+            No model connections yet
+          </p>
         </Show>
       </div>
     </SettingsSection>
@@ -445,57 +420,6 @@ function ModelRows(props: { children: JSX.Element }) {
     <div class="flex flex-col overflow-hidden rounded-lg border border-border divide-y divide-border">
       {props.children}
     </div>
-  )
-}
-
-/** One connection: provider initial, name, "account · N models", and a status tag. */
-function ConnectionRow(props: { connection: ApiModelConnection; updating: boolean }) {
-  const name = () => providerName(props.connection.provider)
-  const notReady = () =>
-    props.connection.models.filter((model) => !projectModelReadiness(model.readiness).ready).length
-  const models = () =>
-    props.connection.models.length === 1
-      ? props.connection.models[0]!.providerModel
-      : `${props.connection.models.length} models`
-  const tag = (): { text: string; class: string } =>
-    props.connection.status === 'revoked'
-      ? { text: 'Revoked', class: 'bg-destructive/14 text-destructive' }
-      : notReady()
-        ? { text: `${notReady()} needs setup`, class: 'bg-warning/14 text-warning' }
-        : { text: 'Ready', class: 'bg-success/14 text-success' }
-  return (
-    <li
-      class={cn(
-        'flex min-h-13 items-center gap-3 rounded-lg border border-border py-1.5 ps-3 pe-2',
-        {
-          'opacity-75': props.updating,
-        }
-      )}
-      aria-busy={props.updating || undefined}
-    >
-      <span
-        aria-hidden="true"
-        class="grid size-7.5 shrink-0 place-items-center rounded-lg bg-foreground/8 text-sm font-bold"
-      >
-        {name().charAt(0).toUpperCase()}
-      </span>
-      <span class="flex min-w-0 flex-1 flex-col">
-        <span class="text-sm font-medium">{name()}</span>
-        <span class="truncate text-xs text-muted-foreground">
-          {props.connection.accountRef} · {models()}
-        </span>
-      </span>
-      <Show
-        when={!props.updating}
-        fallback={<span class="shrink-0 text-xs text-muted-foreground">Updating</span>}
-      >
-        <span
-          class={`h-5.5 shrink-0 rounded-full px-2.5 text-xs leading-5.5 font-medium ${tag().class}`}
-        >
-          {tag().text}
-        </span>
-      </Show>
-    </li>
   )
 }
 
@@ -549,10 +473,19 @@ function ModelDefaultRow(props: {
         disabled={props.disabled}
         itemComponent={(item) => (
           <SelectItem item={item.item}>
-            <span class="flex min-w-0 flex-col">
-              <span class="truncate">{item.item.rawValue.label}</span>
-              <span class="truncate text-xs text-muted-foreground">
-                {item.item.rawValue.provider}
+            <span class="flex min-w-0 items-center gap-2">
+              <Show when={item.item.rawValue.providerId && !item.item.rawValue.followsLead}>
+                <ProviderMark
+                  providerId={item.item.rawValue.providerId!}
+                  name={item.item.rawValue.provider}
+                  class="size-4"
+                />
+              </Show>
+              <span class="flex min-w-0 flex-col">
+                <span class="truncate">{item.item.rawValue.label}</span>
+                <span class="truncate text-xs text-muted-foreground">
+                  {item.item.rawValue.provider}
+                </span>
               </span>
             </span>
           </SelectItem>
@@ -563,7 +496,14 @@ function ModelDefaultRow(props: {
             {(state) => {
               const option = () => state.selectedOption() as ModelOption | undefined
               return (
-                <span class="flex min-w-0 items-baseline gap-2">
+                <span class="flex min-w-0 items-center gap-2">
+                  <Show when={option()?.providerId && !option()?.followsLead}>
+                    <ProviderMark
+                      providerId={option()!.providerId!}
+                      name={option()!.provider}
+                      class="size-4"
+                    />
+                  </Show>
                   <span class="truncate font-medium">{option()?.label}</span>
                   <span class="shrink-0 text-xs text-muted-foreground">{option()?.provider}</span>
                 </span>

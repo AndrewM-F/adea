@@ -51,8 +51,8 @@ test('no account: add a provider from the list, and its models are ready to choo
   await page.getByRole('menuitem', { name: /^Settings/ }).click()
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   await expect(dialog).toBeVisible()
-  await dialog.getByRole('tab', { name: 'Connections', exact: true }).click()
-  const panel = dialog.getByRole('tabpanel', { name: 'Connections', exact: true })
+  await dialog.getByRole('tab', { name: 'Providers', exact: true }).click()
+  const panel = dialog.getByRole('tabpanel', { name: 'Providers', exact: true })
   await expect(panel.getByRole('heading', { name: 'Providers' })).toBeVisible()
   // Nothing in this flow asks for an account.
   await expect(dialog).not.toContainText(/sign in again|signed out|session expired/i)

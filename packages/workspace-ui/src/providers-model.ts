@@ -1,4 +1,4 @@
-// Pure view model for Workspace settings › Connections › Providers.
+// Pure view model for Workspace settings › Providers.
 //
 // Two ways in, and nothing to type but a key: sign in with a subscription (the harness's own CLI
 // sign-in, which Adea runs) or paste an API key for a provider picked from the catalog. A new key

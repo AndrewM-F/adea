@@ -5,14 +5,16 @@ import type { WorkspaceSettingsSection } from './workspace-settings-section'
  * navigation, `#settings/<section>` deep links and the Appearance section; these
  * are the app-owned destinations it lists. App-wide and account settings come
  * first; the Workspaces group holds the directory of the member's workspaces and
- * the selected workspace's own settings (identity, Memory, Connections).
+ * the selected workspace's own settings (identity, Providers, Machines, Connections, Memory).
  */
 export const settingsSections = [
   'account',
   'workspaces',
   'workspace-general',
-  'workspace-memory',
+  'workspace-providers',
+  'workspace-machines',
   'workspace-connections',
+  'workspace-memory',
   'agents',
   'source-control',
   'input-notifications',
@@ -31,8 +33,10 @@ export const appearanceSettingsPlacement = { position: 1, group: 'Account' } as 
 /** The sections that configure the selected workspace, and the workspace section each opens. */
 export const workspaceScopedSettingsSections = {
   'workspace-general': 'general',
-  'workspace-memory': 'memory',
+  'workspace-providers': 'providers',
+  'workspace-machines': 'machines',
   'workspace-connections': 'connections',
+  'workspace-memory': 'memory',
 } as const satisfies Readonly<Record<string, WorkspaceSettingsSection>>
 
 export type WorkspaceScopedSettingsSection = keyof typeof workspaceScopedSettingsSections
@@ -47,8 +51,10 @@ export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = 
   account: 'Account',
   workspaces: 'Workspaces',
   'workspace-general': 'Workspaces',
-  'workspace-memory': 'Workspaces',
+  'workspace-providers': 'Workspaces',
+  'workspace-machines': 'Workspaces',
   'workspace-connections': 'Workspaces',
+  'workspace-memory': 'Workspaces',
   agents: 'Workflows',
   'source-control': 'Workflows',
   'input-notifications': 'Workflows',
@@ -71,8 +77,10 @@ export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = 
   permissions: 'Permissions',
   workspaces: 'Your workspaces',
   'workspace-general': 'General',
-  'workspace-memory': 'Memory',
+  'workspace-providers': 'Providers',
+  'workspace-machines': 'Machines',
   'workspace-connections': 'Connections',
+  'workspace-memory': 'Memory',
 }
 
 /** The Settings section for a workspace-scoped workspace section. */

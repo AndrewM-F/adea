@@ -352,7 +352,7 @@ export function serveStatusLine(status: string, reach: ServeReach = 'relay'): st
     case 'relay_primary_changed':
       return 'not serving: the workspace’s primary device changed since this machine paired; re-pair deliberately'
     case 'pairing_revoked':
-      return 'not serving: this machine was revoked in Settings › Connections'
+      return 'not serving: this machine was revoked in Settings › Machines'
     case 'pairing_update_required':
       return 'not serving: this Adea version is too old for the workspace; update the desktop app or the adea CLI to the latest release, then restart it'
     default:

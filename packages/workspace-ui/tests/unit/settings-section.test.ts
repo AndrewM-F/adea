@@ -29,8 +29,10 @@ describe('Adea settings sections', () => {
       'account',
       'workspaces',
       'workspace-general',
-      'workspace-memory',
+      'workspace-providers',
+      'workspace-machines',
       'workspace-connections',
+      'workspace-memory',
       'agents',
       'source-control',
       'input-notifications',
@@ -42,8 +44,10 @@ describe('Adea settings sections', () => {
     ])
     expect(Object.keys(workspaceScopedSettingsSections)).toEqual([
       'workspace-general',
-      'workspace-memory',
+      'workspace-providers',
+      'workspace-machines',
       'workspace-connections',
+      'workspace-memory',
     ])
     expect(isWorkspaceScopedSection('workspace-memory')).toBe(true)
     expect(isWorkspaceScopedSection('workspaces')).toBe(false)
@@ -116,10 +120,16 @@ describe('Adea settings sections', () => {
 })
 
 describe('workspace settings sections', () => {
-  test('lists General, Memory and Connections in order', () => {
-    expect(workspaceSettingsSections).toEqual(['general', 'memory', 'connections'])
+  test('lists General, Providers, Machines, Connections and Memory in order', () => {
+    expect(workspaceSettingsSections).toEqual([
+      'general',
+      'providers',
+      'machines',
+      'connections',
+      'memory',
+    ])
     expect(
       workspaceSettingsSections.map((section) => workspaceSettingsSectionLabels[section])
-    ).toEqual(['General', 'Memory', 'Connections'])
+    ).toEqual(['General', 'Providers', 'Machines', 'Connections', 'Memory'])
   })
 })

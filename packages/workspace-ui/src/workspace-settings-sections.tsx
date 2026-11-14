@@ -3,13 +3,15 @@ import {
   Bot,
   Boxes,
   Brain,
+  Cable,
   EyeOff,
   GitBranch,
   Keyboard,
   Link2,
-  LockKeyhole,
+  MessagesSquare,
   Mic,
   RefreshCw,
+  Server,
   Settings2,
   ShieldCheck,
   UserRound,
@@ -29,7 +31,7 @@ import type { WorkspaceSettingsSection } from './workspace-settings-section'
 
 const sectionIcons = {
   account: UserRound,
-  agents: Bot,
+  agents: MessagesSquare,
   'source-control': GitBranch,
   'input-notifications': Mic,
   keyboard: Keyboard,
@@ -39,8 +41,10 @@ const sectionIcons = {
   permissions: ShieldCheck,
   workspaces: Boxes,
   'workspace-general': Settings2,
+  'workspace-providers': Bot,
+  'workspace-machines': Server,
+  'workspace-connections': Cable,
   'workspace-memory': Brain,
-  'workspace-connections': LockKeyhole,
 } satisfies Record<SettingsSection, typeof UserRound>
 
 const sectionDescriptions: Record<
@@ -61,7 +65,7 @@ const sectionDescriptions: Record<
 
 /**
  * What a workspace-scoped settings section says about itself above its panel.
- * General and Connections say nothing: the workspace box pinned at the top of
+ * General, Providers, Machines and Connections say nothing: the workspace box pinned at the top of
  * the panel and the rows below already do. Memory keeps its line because it
  * states the rule that nothing becomes memory until the person accepts it.
  */
