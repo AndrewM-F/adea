@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.127.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.126.0...v0.127.0) (2026-11-14)
+
+
+### Features
+
+* **home:** Home view with looping WebP backgrounds ([58ea4e0](https://gitlab.com/adea-ai/ade/adea/commit/58ea4e07fa59190d1eabf7cdc5714fb9a3fb0aae))
+
+
+### Bug Fixes
+
+* **ui:** canvas drift sweep: accent folder icons, Usage and project settings spacing, App Library copy ([6dbf67c](https://gitlab.com/adea-ai/ade/adea/commit/6dbf67ccbc188baf59e843014502b77661ab027b))
+
+
+### CI
+
+* Postgres through the Dependency Proxy, and run the cache qualification only when its inputs change ([9924e54](https://gitlab.com/adea-ai/ade/adea/commit/9924e54fdd39e286c52f688c1d4c03ae6a49a296))
+* run the database proofs only when a change can reach them ([426b30f](https://gitlab.com/adea-ai/ade/adea/commit/426b30f3a8d9d467eaa35313bc7935687d3c0d7b))
+
 ## [0.126.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.125.0...v0.126.0) (2026-11-14)
 
 
