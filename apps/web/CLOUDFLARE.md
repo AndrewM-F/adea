@@ -135,7 +135,7 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    `bindings.secret()` declarations retain them on subsequent cf deployments.
    Public origins, provider, signer key ID and issuer are text bindings, mirrored
    in `wrangler.jsonc`. Never put credential values in either configuration.
-   Follow the [production rotation checklist](../../docs/production-credential-rotation.md)
+   Follow the [production rotation checklist](https://adea.dev/docs/reference/adea/)
    and [signer runbook](../../docs/control-plane-credentials.md).
    `ADEA_ALLOWED_EMAILS`, when configured, restricts sign-in/workspace access and
    disables guest sessions. Unset or empty retains the default behavior.
@@ -177,7 +177,7 @@ audio, runtime code) lives in the private `agent-sim` repo and is never built
 into, packed with, or served from this app's assets, on the web or on desktop.
 Agent Sim is an optional online-first surface served by a separately hosted
 origin behind a session gate; see
-[`docs/guides/hosted-agent-sim.md`](../../docs/guides/hosted-agent-sim.md) for the
+[`docs/guides/hosted-agent-sim.md`](https://adea.dev/docs/reference/adea/) for the
 launch, session and private-asset boundaries.
 
 - **No engine in the build:** asset sync stages scene manifests only, and
@@ -251,7 +251,7 @@ configuration changes rather than suppressing its warnings.
 
 The account Secrets Store is shared with R2, vault and Turnstile records.
 Moving this Worker's bindings does not authorize deleting the entire store.
-The [rotation checklist](../../docs/production-credential-rotation.md) defines the
+The [rotation checklist](https://adea.dev/docs/reference/adea/) defines the
 required inventory, tests and credential retirement evidence.
 
 ## Deliberate gaps / follow-ups

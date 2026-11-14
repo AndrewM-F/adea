@@ -1,4 +1,4 @@
-# M12 — Daily Driver: Dev View (Dev Control Plane)
+# M12: Daily Driver: Dev View (Dev Control Plane)
 
 - Milestone: [#23](https://github.com/adea-ai/adea/milestone/23)
 - Status at planning acceptance: 12 open, 0 closed
@@ -57,8 +57,8 @@ safe cleanup.
 The milestone is complete only when this journey works on the packaged macOS
 desktop, including recovery from disconnects and partial failure. Remote
 RuntimeConnection certification is outside M12: the owner moved it to
-M14 — Remote Runtime Integration (executes after M13 — Chat View closes and
-gates M17 — Spatial; decision 2026-09-16). M12 keeps one shared adapter code
+M14, Remote Runtime Integration (executes after M13, Chat View closes and
+gates M17: Spatial; decision 2026-09-16). M12 keeps one shared adapter code
 path and no second wire contract so the remote host consumes it unchanged.
 
 ## Product contract
@@ -84,8 +84,8 @@ path and no second wire contract so the remote host consumes it unchanged.
 - Reuse licensed donor units first; independently invent only where no suitable
   licensed donor exists. Warp/OpenGrok restrictions are absolute.
 - **Visual conformance is donor-sourced too:** every donor-derived surface ports
-  the donor's UI composition — layout, widget structure, previews, and
-  interaction flow — reimplemented in Solid against Adea tokens. Donor
+  the donor's UI composition, layout, widget structure, previews, and
+  interaction flow, reimplemented in Solid against Adea tokens. Donor
   composition is the visual spec; conformance is checked by tests + the visual
   lane, not by owner design review (owner directive 2026-09-18; see #425's
   Zeron composition checklist for the pattern).
@@ -94,10 +94,10 @@ path and no second wire contract so the remote host consumes it unchanged.
 
 Explicitly outside M12 scope (owner-confirmed 2026-09-16):
 
-- GitHub Projects/Kanban/automation surfaces — they belong in App Library, not
+- GitHub Projects/Kanban/automation surfaces: they belong in App Library, not
   the core sidebar (#423); the owner classifies these as later App Library
   add-ons, not MVP;
-- terminal cloud share links — deferred until a redaction/expiry policy exists
+- terminal cloud share links: deferred until a redaction/expiry policy exists
   (#396, Dev Runtime spec);
 - a real-browser extension lane (#422, Dev Runtime spec).
 
@@ -108,15 +108,15 @@ Owned by other milestones, consumed here:
   #424 owns only the usage/limit cards and adapters;
 - the remote runtime-node host loads the same
   `apps/desktop/shell/src/dev-runtime/**` adapter sources and exposes the same
-  registry over an authorized `RuntimeConnection` — M12 does not define a
+  registry over an authorized `RuntimeConnection`: M12 does not define a
   second remote wire contract;
-- remote RuntimeConnection production certification is M14 — Remote Runtime
+- remote RuntimeConnection production certification is M14: Remote Runtime
   Integration's authority (owner decision 2026-09-16: it runs after M12 and M13
-  close, and gates M17 — Spatial Workspace). M12 exercises the shared adapter
+  close, and gates M17: Spatial Workspace). M12 exercises the shared adapter
   and registry through authorized fake RuntimeConnection, revocation, and
   scope-isolation fixtures, but does not certify remote production behavior;
 - M10 must still define the authorized-root (`RootBookmark`) mint/revoke flow
-  and vault `CredentialRef` enrollment that the Dev Runtime DTOs consume — M12
+  and vault `CredentialRef` enrollment that the Dev Runtime DTOs consume: M12
   reads them but cannot mint either.
 
 Committed scope that must not be reclassified as non-goals without an owner
@@ -126,7 +126,7 @@ harness/dirty/PR-check/server-port state (#395), tab hover/detail cards
 
 Owner reclassification 2026-09-16: the planning pass had recorded computer use
 and macOS permissions onboarding as non-goals; the owner returned both to M12
-scope as #471 (needed — the Orca permissions page is the Apple Note's model)
+scope as #471 (needed; the Orca permissions page is the Apple Note's model)
 and #472 (critical). Automations and GitHub Projects/Kanban stay outside M12
 as later App Library add-ons.
 
@@ -249,7 +249,7 @@ Only after this gate is recorded as satisfied may #397/#396/#399/#400/#422
 register or exercise privileged host behavior. Pure reducers, typed fixtures,
 contract tests, and unavailable UI states may continue before the gate.
 
-## Task 1 — Architecture, source audit, and contract
+## Task 1: Architecture, source audit, and contract
 
 Issue: [#394](https://github.com/adea-ai/adea/issues/394)
 
@@ -273,7 +273,7 @@ Acceptance:
 - [ ] Docs links/routing tests pass; implementation can proceed without a new
       architectural decision.
 
-## Task 2 — Shell, navigation, and panes
+## Task 2: Shell, navigation, and panes
 
 Issue: [#395](https://github.com/adea-ai/adea/issues/395)
 Depends on: #394
@@ -313,7 +313,7 @@ Acceptance:
 - [ ] 320/768/1280/1920 px, 80/100/200% zoom, keyboard-only, focus restoration,
       and WCAG 2.2 AA checks pass.
 
-## Task 3 — Worktree lifecycle service
+## Task 3: Worktree lifecycle service
 
 Issue: [#397](https://github.com/adea-ai/adea/issues/397)
 May start after: #394, #395, and M10 #33/#34/#185. Must use those authorities to close.
@@ -354,7 +354,7 @@ Acceptance:
       idempotency keys are tested across real processes, not one promise queue.
 - [ ] Trash pagination persists/resumes beyond one sweep cap and restart.
 
-## Task 4 — Project registry and sidebar
+## Task 4: Project registry and sidebar
 
 Issue: [#398](https://github.com/adea-ai/adea/issues/398)
 Depends on: #394, #395, #397; consumes M10 RuntimeConnection inventory #30/#37.
@@ -390,7 +390,7 @@ Acceptance:
 - [ ] The per-project dependency-template default is settable, shows template
       state, and rebuild/clear never runs automatically during scan/import.
 
-## Task 5 — Terminal runtime
+## Task 5: Terminal runtime
 
 Issue: [#396](https://github.com/adea-ai/adea/issues/396)
 May start after: #394, #395, and M10 #33/#34/#185. Closure also requires #397 and M10 #30–#32 runtime-node routing.
@@ -423,7 +423,7 @@ Acceptance:
 - [ ] 24-hour/high-output soak stays within measured memory/disk/fd/listener/
       process budgets and terminal input-to-paint meets the spec.
 
-## Task 6 — Files, editor, search, and local source control
+## Task 6: Files, editor, search, and local source control
 
 Issue: [#399](https://github.com/adea-ai/adea/issues/399)
 Depends on: #394, #395, #397 and M10 #33 filesystem/process authority.
@@ -452,7 +452,7 @@ Acceptance:
       node, and unavailable behavior.
 - [ ] Remote URLs redact credentials and retain nested namespace paths.
 
-## Task 7 — Harness/runtime sessions
+## Task 7: Harness/runtime sessions
 
 Issue: [#400](https://github.com/adea-ai/adea/issues/400)
 Depends on: #394, #396, #397, M10 #30–#32/#34/#185, and M11 #36–#41/#43.
@@ -486,7 +486,7 @@ Acceptance:
 - [ ] Sequence gaps, duplicate/out-of-order events, disconnect/revoke/resume,
       generation crossover, and forged OSC/hook tests pass.
 
-## Task 8 — Browser & Devices
+## Task 8: Browser & Devices
 
 Issue: [#422](https://github.com/adea-ai/adea/issues/422)
 Depends on: #394, #395, M10 #33/#34/#185, and RuntimeConnection #30/#37. #422 may close before #400; agent-event attachment stays explicitly unavailable until #400, and #426 requires both.
@@ -518,7 +518,7 @@ Acceptance:
       satisfy completion. A 30-minute navigation/resize/takeover soak and
       measured frame/input/CPU/memory budgets pass.
 
-## Task 9 — GitHub source control
+## Task 9: GitHub source control
 
 Issue: [#423](https://github.com/adea-ai/adea/issues/423)
 Depends on: #394, #397, #398, #399 and M10 #33. Task/event links consume M11 #36/#38/#39; M11 remains execution authority.
@@ -547,7 +547,7 @@ Acceptance:
 - [ ] At least one opt-in disposable integration repository exercises real API
       pagination, draft PR, checks, and cleanup without touching production.
 
-## Task 10 — Resources, usage, and cleanup
+## Task 10: Resources, usage, and cleanup
 
 Issue: [#424](https://github.com/adea-ai/adea/issues/424)
 Depends on: #394, #396, #397, #398, #400, #422; consumes M10 #34/#185 and M11 #36/#39/#43 contracts, events, and external-session projections.
@@ -594,7 +594,7 @@ resource/cleanup soak record; those acceptance proofs remain open.
       cleanup candidates; clearing one never touches worktrees or the primary
       checkout.
 
-## Task 11 — Appearance and App Library
+## Task 11: Appearance and App Library
 
 Issue: [#425](https://github.com/adea-ai/adea/issues/425)
 Depends on: #394, #395
@@ -626,7 +626,7 @@ Acceptance:
 - [ ] KiroCrew provenance and NOTICE rows are exact; imported theme license is
       never inferred from “User supplied.”
 
-## Task 12 — Integration and release gate
+## Task 12: Integration and release gate
 
 Issue: [#426](https://github.com/adea-ai/adea/issues/426)
 Depends on: every other M12 issue, M10 #33/#30–#34/#185, and M11 #36–#41/#43.
@@ -644,7 +644,7 @@ Acceptance:
       reconnect/resume and partial-failure recovery. M12 exercises the shared
       remote-ready adapter with authorized fake RuntimeConnection and revocation
       fixtures, but production remote-node certification is explicitly owned by
-      M14 — Remote Runtime Integration (owner decision 2026-09-16).
+      M14: Remote Runtime Integration (owner decision 2026-09-16).
 - [ ] Account/workspace/node/resource/generation/channel/path/process/browser/
       credential crossover suite passes.
 - [ ] Every adversarial and failure case in the Dev Runtime spec has evidence.
@@ -666,7 +666,7 @@ Acceptance:
 - [ ] All required docs and routed specs are current and all predecessor issues
       are closed with current test evidence.
 
-## Task 13 — macOS permissions onboarding
+## Task 13: macOS permissions onboarding
 
 Issue: [#471](https://github.com/adea-ai/adea/issues/471)
 Depends on: #394, #395; consumes M10 #33 capability reporting.
@@ -686,7 +686,7 @@ Acceptance:
 - [ ] Denied permissions visibly disable dependent features; nothing is
       auto-granted or nagged; the web lane renders unavailable truthfully.
 
-## Task 14 — Computer use lanes
+## Task 14: Computer use lanes
 
 Issue: [#472](https://github.com/adea-ai/adea/issues/472)
 Depends on: #394, #395, #400, #422, #471, and M10 #33. The planning slice
@@ -806,7 +806,7 @@ server booted exactly like the E2E web server (compose-Postgres
 `DATABASE_URL` defaults). Fixture: the real app in guest mode; the Dev View
 uses `?view=dev&devE2e=preserved`. Output: the JSON artifact named above
 (per-surface violations, repro selectors, severity totals). Thresholds: the
-lane is a report gate — exit 0 when the scan completes, with every violation
+lane is a report gate, exit 0 when the scan completes, with every violation
 class either fixed or filed as its own tracked issue before #426 closes;
 `--strict` additionally exits nonzero while any serious/critical node remains.
 Tags: `wcag2a, wcag2aa, wcag21a, wcag21aa, wcag22aa`. Scope: automated axe

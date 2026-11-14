@@ -7,7 +7,7 @@ PostgreSQL (Railway) instance; `/auth/client` is the browser client that talks t
 
 Authentication is optional for guest use. It proves a provider credential when a user chooses to
 persist a temporary workspace, but it never grants workspace access by itself. See [the
-authentication operations guide](../../docs/authentication.md) for temporary users, workspace
+authentication operations guide](https://adea.dev/docs/reference/adea/) for temporary users, workspace
 claiming, authorization, security, callbacks, observability, and provider-migration conventions.
 
 ## Self-hosted Better Auth

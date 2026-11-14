@@ -15,7 +15,7 @@ Read this page before touching any routed Dev Runtime path in `AGENTS.md`.
 - Browser caller and frame-transport boundary: [browser caller gaps](../research/dev-browser-caller-gaps.md)
 - Threat model: [Dev View threat model](../security/dev-view-threat-model.md)
 - Delivery order: [M12 implementation plan](../plans/m12-dev-view.md)
-- Redesign in progress: [ADR 0011](../decisions/0011-unified-workspace-projects.md).
+- Redesign in progress: [ADR 0011](https://adea.dev/docs/reference/adea/).
   The sections below stay normative until each change lands with its
   amendment. The device workspace scope (the Dev scope bound to the selected
   cloud workspace), the primary checkout worktree record, and the removal of
@@ -3380,7 +3380,7 @@ host admission establish owned typed facts. Legacy data is never upgraded and
 new legacy appends are refused. No production adapter currently emits these
 six kinds; no runner, terminal parser, UI renderer, queue or reasoning producer
 is added. The integration handoff lists the shared aggregation conflicts in
-[the #1394 evidence note](../evidence/runtime-activity-contract-refs1394.md).
+[the #1394 evidence note](https://adea.dev/docs/reference/adea/).
 
 ### Structured questions and correlated outcomes (#1395)
 
@@ -3651,7 +3651,7 @@ type RuntimeCallData =
   byte-for-byte against `encodeCbor`, so decoders do not carry the full encoder. A producer must use
   bounded references or less inline data when the whole event does not fit;
   individual field budgets never justify increasing the transport cap.
-  The [aggregate budget evidence](../evidence/runtime-call-frame-budget-refs1387.md)
+  The [aggregate budget evidence](https://adea.dev/docs/reference/adea/)
   pins the combined-field, exact-limit, UTF-8 and real-channel cases.
 - References contain an opaque ID, optional nonnegative safe-integer byte
   length and optional lowercase SHA-256 digest. They grant no file/network
@@ -4225,7 +4225,7 @@ host admission establish owned typed facts. Legacy data is never upgraded and
 new legacy appends are refused. No production adapter currently emits these
 six kinds; no runner, terminal parser, UI renderer, queue or reasoning producer
 is added. The integration handoff lists the shared aggregation conflicts in
-[the #1394 evidence note](../evidence/runtime-activity-contract-refs1394.md).
+[the #1394 evidence note](https://adea.dev/docs/reference/adea/).
 
 ## Terminal protocol
 
@@ -4558,8 +4558,7 @@ emission and crash-storm bound tests),
 `apps/desktop/tests/supervision-env-contract.test.ts`,
 `apps/desktop/tests/supervision-failure-injection.test.ts`,
 `apps/desktop/tests/dev-runtime-vault-key-roles.test.ts`,
-`apps/desktop/tests/shell-injection-adversarial.test.ts`, and
-`apps/desktop/tests/updater-rollback.test.ts`; the packaged supervision
+and `apps/desktop/tests/shell-injection-adversarial.test.ts`; the packaged supervision
 smoke's proofs 5 and 6 prove the same bound and the managed-Pi registration
 on real processes.
 
@@ -6792,7 +6791,7 @@ with unavailable/demo providers. No second transcript store or scroll authority
 is introduced. The #1385 owner must connect these methods to the shared
 `MessageScroller` (`hasOlder`, `loadingOlder`, awaited `onLoadOlder`) and retain
 stable message anchors and reset scope; this branch does not edit that canvas.
-See [implementation evidence and the exact integration handoff](../evidence/runtime-transcript-history-1396.md).
+See [implementation evidence and the exact integration handoff](https://adea.dev/docs/reference/adea/).
 
 ## Browser and device lanes
 
@@ -8475,7 +8474,7 @@ Collapsed contextual navigation is excluded from keyboard focus and the
 accessibility tree at desktop and narrow widths; collapsing its grid column
 alone is insufficient.
 
-[Owner correction #757](../research/shell-app-library-owner-corrections.md)
+[Owner correction #757](https://adea.dev/docs/reference/adea/)
 separates **App Library** from the external **Plugins** marketplace. Library is
 an always-reachable full-screen destination directly below the rail's app
 icons. Fresh installs enable Chat and Dev only. Virtual, Kanban and Source
@@ -8496,7 +8495,7 @@ load callbacks, so a stale failure cannot clear a newer task selection. Neither
 is in Chat's initial graph.
 Library retains rail reorder and reset controls.
 Add-ons are Library entries without a rail destination. The first is Cortana
-([ADR 0019](../decisions/0019-cortana-app-library-add-on.md)): installing it is the
+([ADR 0019](https://adea.dev/docs/reference/adea/)): installing it is the
 opt-in, it activates only through the compiled add-on registry, and every state
 other than an active add-on leaves agents on the no-provider baseline. The desktop host installs
 only a release it verifies, supervises it as the optional `cortana` component, serves its context
@@ -9410,9 +9409,7 @@ can distinguish intentional spec evolution from drift:
   (containment re-proof, same-directory tombstone rename, unlink; crashed
   tombstones are swept); quarantined bytes are never GC'd. The scope pass
   evicts the oldest eligible session whole after retention protection
-  (active writer and live floors ineligible). Retention constants are
-  exported from `terminal/retention.ts` (`CHECKPOINT_RETENTION`); no wire,
-  durable-format, or registry change. Alongside it, the git status lane
+  (active writer and live floors ineligible). Alongside it, the git status lane
   gained its watcher-driven invalidation contract ("Watcher-driven status
   invalidation"): one bounded recursive watcher per ready worktree root
   (deprecation-safe handle factory, one-time degrade to a ≤60-second
@@ -10077,16 +10074,12 @@ files in the same commit:
   fixture capability states;
 - desktop Dev Runtime unit/integration tests — filesystem, worktree, terminal,
   process, browser, provider, cleanup;
-  `apps/desktop/tests/terminal-pty-adapter.test.ts`,
-  `apps/desktop/tests/terminal-manager.test.ts`,
-  `apps/desktop/tests/terminal-checkpoints.test.ts`,
+  `apps/desktop/tests/terminal-channel.test.ts`,
   `apps/desktop/tests/terminal-input-authority.test.ts`,
-  `apps/desktop/tests/terminal-shell-integration.test.ts`,
-  `apps/desktop/tests/terminal-sidecar.test.ts`,
-  `apps/desktop/tests/terminal-channel.test.ts`, and the real-PTY packaged
-  smoke `apps/desktop/tests/terminal-pty-smoke.test.ts` pin the Terminal
-  protocol, sidecar adoption, shell integration, and input authority sections
-  (issue #396);
+  `apps/desktop/tests/terminal-stream-relay.test.ts`,
+  `apps/desktop/tests/external-terminals.test.ts` and
+  `apps/desktop/shell/src/herdr-core/core.test.ts` pin the Terminal protocol,
+  Herdr Core transport, and input authority sections;
   `packages/dev-view/tests/terminal-transport.test.ts` and
   `packages/dev-view/tests/terminal-renderer-editor.test.ts` pin the client
   transport, renderer fallback policy, command blocks, and bottom editor;

@@ -5,7 +5,7 @@ host surface styles. Reusable controls come from the published
 `@adea-ai/ui` package. Import its component subpaths directly; do not add another
 local primitive or a forwarding barrel here. Scene branding and Three.js runtime
 behavior stay in their owning packages. The Solid stack is recorded in
-[decision 0007](../../docs/decisions/0007-solid-tanstack-start.md).
+[decision 0007](https://adea.dev/docs/reference/adea/).
 
 The root lint configuration also enforces the published consumer rules for
 inline CSS and icon actions. Use shared `ActionButton` with a nonblank tooltip
@@ -130,7 +130,7 @@ same schema), `custom-theme-library` (imported themes and their own recovery
 key), `appearance-host` (the provider configuration plus the V2
 `update`/`preview` seam the appearance editor writes through) and
 `theme-registry`, which keeps the 34-theme catalogue in the lazy editor chunk
-rather than start-up. This package no longer carries copies of them. Shell code
+rather than start-up. This package keeps no copies of them. Shell code
 reads the shared context (`useOptionalTheme` from
 `@adea-ai/ui/components/theme/lazy`), and a workspace accent is derived by its
 `accentRolesFor`. The pre-paint script resolves the saved theme attribute
@@ -138,7 +138,7 @@ without embedding palette data. Native surface capability and reduced
 transparency are provider options. Unknown or removed catalogue IDs resolve to
 the default of the same appearance and the original stored record is preserved.
 
-The unused AccountDrawer, SceneSettings, and OnScreenControls copies and their test-only harnesses are removed. The global account menu is the framework's shared account menu (`@adea-ai/app-framework/app-utilities`). The external Agent Sim scene engine owns its live scene settings and movement controls and depends on published UI, not this private package. The app retains its `data-agent-hq-on-screen-controls` viewport positioning hook for that engine. Do not restore these unused copies or add generic controls to the host adapter package.
+The account menu comes from the framework (`@adea-ai/app-framework/app-utilities`). Scene settings and movement controls belong to the Agent Sim engine, which depends on the published UI rather than this package. The app keeps only the `data-agent-hq-on-screen-controls` hook that positions those controls. Don't add an account drawer, scene settings or generic controls here.
 
 The appearance adapter opts into published `@adea-ai/ui/fonts.css` so every offered non-System family has a self-hosted face. System remains the default for UI, content, and code; browser evidence must show it downloads no font assets and that selecting a bundled family loads that actual face. The host does not copy font files or declarations.
 

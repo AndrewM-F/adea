@@ -42,8 +42,8 @@ substantially translated unit is entered in the file-level provenance ledger.
 
 ## Reuse classifications
 
-- **Adaptable:** a coherent MIT/Apache implementation unit—including its tests
-  and supporting reducers/parsers—SHOULD be copied or substantially translated
+- **Adaptable:** a coherent MIT/Apache implementation unit: including its tests
+  and supporting reducers/parsers, SHOULD be copied or substantially translated
   after dependency review, header preservation, and a ledger plus `NOTICE`
   entry. Prefer the complete proven behavior over a novel local replacement;
   keep the unit as small as integration permits, not smaller than correctness.
@@ -279,7 +279,7 @@ bypass literal scans.
 
 ### Shared UI reconciliation inventory
 
-[The traceability inventory](dev-view-ui-traceability.json) extends this ledger
+[The traceability inventory](https://adea.dev/docs/reference/adea/) extends this ledger
 and the pinned source manifest for the donor-first shared UI migration. It is an
 in-progress inventory, not a replacement architecture or a completion certificate.
 It records inspection bases, issue/PR coverage and retrieval limits, accepted
@@ -316,7 +316,7 @@ peers. These findings are tracked separately from donor adoption.
 
 ### Shared migration continuation (2026-09-30)
 
-The `migrationContinuation` section of [the existing inventory](dev-view-ui-traceability.json)
+The `migrationContinuation` section of [the existing inventory](https://adea.dev/docs/reference/adea/)
 records current implementation and acceptance separately from the historical
 reference snapshot. Adea [#811](https://github.com/adea-ai/adea/issues/811) requires
 shared primitives and reusable compositions throughout the app;
@@ -882,7 +882,7 @@ are already implemented.
 
 Ledger rows above are append-only history; this section records where their
 named destinations live today. No provenance, pinned revision, license, or
-NOTICE obligation changed — only paths.
+NOTICE obligation changed, only paths.
 
 - The #425 appearance row names
   `packages/dev-view/src/appearance/appearance-dialog.tsx` and
@@ -904,7 +904,7 @@ NOTICE obligation changed — only paths.
   `dev-runtime/project-session/register.ts` with run history in
   `dev-runtime/harness/runs.ts`, and the PR/checks/work-item UI is
   `packages/dev-view/src/source-control-app/**` (#1003). The full report with
-  per-file evidence is [the drift report](./dev-view-donor-drift-2026-10-04.md).
+  per-file evidence is [the drift report](https://adea.dev/docs/reference/adea/).
 - Adea now consumes `@adea-ai/ui` 0.110.0, which publishes the shared Tree
   (`components/composites/tree`), CatalogBrowser, appearance-editor, and the
   conversation paste-token/atomic-composer/transcript-composition entries the

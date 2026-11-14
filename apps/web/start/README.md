@@ -1,8 +1,7 @@
 # TanStack Start web host
 
-The canonical web host for the Adea browser workspace. Next.js and OpenNext
-have been removed; this workspace builds and deploys a TanStack Start Worker
-with Vite and the Cloudflare Vite plugin.
+The web host for the Adea browser workspace: a TanStack Start Worker built with
+Vite and the Cloudflare Vite plugin.
 
 **Deploy paths:** `bun run build:cloudflare` (repository root) then
 `wrangler deploy` from `apps/web`. See [CLOUDFLARE.md](../CLOUDFLARE.md) for
@@ -20,19 +19,18 @@ Worker setup, secrets, and caching.
   not all upstream Worker work. HEAD returns the same status/private headers
   with an empty body; GET and POST retain the small text response.
 - `src/start/routes/` holds the route tree: the root document, the auth
-  documents, and every API route that previously lived in the Next app. API
-  routes are ordinary `createFileRoute(...)` files with `server.handlers`
-  (`GET`/`POST`/`PATCH`/`DELETE`/`OPTIONS`), so the URLs and HTTP contracts are
-  unchanged: `/api/workspaces/bootstrap`, `/api/v1/workspaces/...`,
-  `/api/auth/desktop/...`, and the auth proxy at `/api/auth/*`.
+  documents and every API route. API routes are ordinary `createFileRoute(...)`
+  files with `server.handlers` (`GET`/`POST`/`PATCH`/`DELETE`/`OPTIONS`), for
+  example `/api/workspaces/bootstrap`, `/api/v1/workspaces/...`,
+  `/api/auth/desktop/...` and the auth proxy at `/api/auth/*`.
 - `packages/auth` wraps the framework-neutral Better Auth service.
   `src/server/auth-request-context.ts` adapts TanStack Start's
-  request storage to the toolkit's `RequestContext`, so the server-side
-  session/cookie contract is the same one the Next adapter implemented.
-- `src/server/` keeps the existing workspace principal, authorization,
-  temporary-session, desktop, and marketplace code. `request-scope.ts`
-  replaces Next's `after()`: per-request database connections register a
-  cleanup callback and are closed once the response is produced.
+  request storage to the toolkit's `RequestContext`, which carries the
+  server-side session and cookie contract.
+- `src/server/` holds the workspace principal, authorization,
+  temporary-session, desktop and marketplace code. In `request-scope.ts`,
+  per-request database connections register a cleanup callback and close once
+  the response is produced.
 - The workspace UI is browser-only: the same shared state (TanStack Query's
   Solid bindings plus the Solid workspace store), theme/audio providers,
   settings, plugins, conventional workspace, and optional spatial entry
@@ -219,7 +217,7 @@ cleanup is required. Do not reset or delete user data.
 - [TanStack Start](https://tanstack.com/start/latest/docs/framework/solid/overview)
 - [TanStack Solid Router search params](https://tanstack.com/router/latest/docs/framework/solid/guide/search-params)
 - [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/)
-- [Decision 0007: SolidJS on TanStack Start](../../../docs/decisions/0007-solid-tanstack-start.md)
+- [Decision 0007: SolidJS on TanStack Start](https://adea.dev/docs/reference/adea/)
 
 ## Stream disconnect qualification
 
@@ -247,7 +245,7 @@ loopback, and removes only its own processes, database and compose volume.
 `start:test:local` includes this regression after the existing browser checks.
 
 The timestamped evidence is in
-[`docs/evidence/worker-disconnect-2026-10-18.json`](../../../docs/evidence/worker-disconnect-2026-10-18.json).
+[`docs/evidence/worker-disconnect-2026-10-18.json`](https://adea.dev/docs/reference/adea/).
 The captured 12:09 UTC deployment used for diagnosis predates the later release
 #1463 deployment. These local results do not establish current production CPU,
 Hyperdrive usage, hosted-database cost reductions, or browser hidden/resume behavior.

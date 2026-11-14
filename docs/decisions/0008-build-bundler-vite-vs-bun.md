@@ -7,7 +7,7 @@
 
 Adea keeps Vite 8 for its Solid/TanStack Start application and the library build
 surfaces that use Vite transforms. Vite+ owns workspace task orchestration, as
-specified in [ADR 0015](0015-task-runner-vite-plus.md).
+specified in [ADR 0015](https://adea.dev/docs/reference/adea/).
 
 Bun owns package installation, script execution, tests, and native type checking.
 Package build scripts own JavaScript and declaration output. A package that only
@@ -42,5 +42,5 @@ native acceptance checks. Compare output contracts and measured behavior on the
 candidate commit; old benchmark results do not qualify a new toolchain.
 
 The application framework decision remains in
-[ADR 0007](0007-solid-tanstack-start.md), and the desktop shell contract remains in
+[ADR 0007](https://adea.dev/docs/reference/adea/), and the desktop shell contract remains in
 [ADR 0006](0006-browser-lanes-and-desktop-shell.md).

@@ -1,4 +1,4 @@
-# Installed desktop and UI acceptance — Lane G (CP1048)
+# Installed desktop and UI acceptance: Lane G (CP1048)
 
 The lane was designed to answer the question no other lane answers: **does the
 installed macOS application actually work?** Unit rows, source guards and
@@ -7,7 +7,7 @@ _installation_: the bundle as it is packaged, copied into an install root,
 registered with LaunchServices, launched as a real macOS application, and
 exercised over the surfaces that installation owns.
 
-**Historical evidence only — reconciled 2026-10-26.** This page preserves the
+**Historical evidence only, reconciled 2026-10-26.** This page preserves the
 original installed-application run and later source-only evidence; it does not
 establish native acceptance for the final head or merge of PR #1522. The PR is
 closed and merged: its final head was
@@ -31,11 +31,11 @@ reconciliation.
 | Candidate's integration base `main` at run time    | `333b948d4c5fba1f88d98d764c075b790be6ee22` (the original candidate base)                                                             |
 | This lane's branch at run time                     | `test/installed-desktop-ui-acceptance-20261020`                                                                                      |
 | Pull request base at that snapshot                 | `1098c658300beec7e49f1a2143aabd971aefbcfe` (then moved forward from `333b948d4`)                                                     |
-| Earlier published head                             | `a18e35ff2e213133480811435b47107a68c6e2b3` — 13 commits on that historical base; **not** PR #1522's final head                       |
+| Earlier published head                             | `a18e35ff2e213133480811435b47107a68c6e2b3`: 13 commits on that historical base; **not** PR #1522's final head                        |
 | Source snapshot for this record's earlier receipts | merged tree `7919444cfe08ff48df2b37590121800bccbba1b2`; these receipts are historical and are not receipts for final head `df17866c` |
-| B — CI, no vendor dependency at assembly           | `codex/20261020-ci-release-w7` @ `fcb20c08bafad0940330dd5728175a52f334beb3` (#1516, draft at that time)                              |
-| C — provider coupling removed at assembly          | `codex/20261020-efficiency-audit-w8` @ `7fa24f2ee991d672cb6ed1373b63f125a6e206e1` (#1515, draft at that time)                        |
-| D — Railway qualification lane at assembly         | `feat/railway-postgres-qualification-lane-a` @ `82addf079` (#1514, draft at that time)                                               |
+| B: CI, no vendor dependency at assembly            | `codex/20261020-ci-release-w7` @ `fcb20c08bafad0940330dd5728175a52f334beb3` (#1516, draft at that time)                              |
+| C: provider coupling removed at assembly           | `codex/20261020-efficiency-audit-w8` @ `7fa24f2ee991d672cb6ed1373b63f125a6e206e1` (#1515, draft at that time)                        |
+| D: Railway qualification lane at assembly          | `feat/railway-postgres-qualification-lane-a` @ `82addf079` (#1514, draft at that time)                                               |
 | Integration candidate for the original run         | `integration/cp1048-g-20261020` @ `49cb6e19c`                                                                                        |
 | Bundle                                             | `apps/desktop/shell/build/dev-macos-arm64/Adea-dev.app`                                                                              |
 | Bundle identity                                    | `Adea-dev` 0.98.0, channel `dev`, identifier `dev.adea.desktop`                                                                      |
@@ -59,7 +59,7 @@ plus this lane's then-current head. The following facts describe that
 historical candidate and its packaged artifact only:
 
 - **The conflicted files are not build inputs.** Merging C and D conflicts in
-  five paths — `README.md`, `apps/web/CLOUDFLARE.md`,
+  five paths, `README.md`, `apps/web/CLOUDFLARE.md`,
   `docs/database-operations.md`, `scripts/database-config.mjs`,
   `scripts/test-integration.mjs`. None of them is an input to the desktop
   client build (`vite build --config vite.desktop.config.ts` over
@@ -85,8 +85,8 @@ and performed no live activation. Live activation remains root-owned.
 application. It:
 
 1. copies the candidate bundle into a **disposable install root** with
-   `ditto` — the tool macOS itself uses to copy an application bundle, so the
-   bundle's code signature still matches its contents — and registers it with
+   `ditto`; the tool macOS itself uses to copy an application bundle, so the
+   bundle's code signature still matches its contents, and registers it with
    LaunchServices the way an installer does;
 2. launches the installed application with a **disposable profile** (a
    disposable `HOME` and a disposable application data directory);
@@ -129,17 +129,17 @@ current packaged build (§4).
 For the historical proposed change, the repository's `Visual gate` selected
 its pixel suites by path; because `scripts/` is one of that lane's inputs, both
 the workspace suite and the chat suite were applicable. The change touched no
-rendered surface — no `apps/web/` path, no `packages/` path, no lockfile and no
-configuration — so the committed `-darwin` and `-linux` baselines were not to
+rendered surface, no `apps/web/` path, no `packages/` path, no lockfile and no
+configuration, so the committed `-darwin` and `-linux` baselines were not to
 change. A refresh would have been a regression, not a fix; the repository's
 rule is to refresh baselines only when a UI change moves pixels, and never by
 hand. This applicability note does not report that the suites passed for the
 final head or merge.
 
 The gate was not exercised on the workstation that produced the original
-revision. The Cloudflare Vite plugin's worker did not start there — the
+revision. The Cloudflare Vite plugin's worker did not start there; the
 plugin's export-types fetch was refused while `workerd` itself served
-correctly — and the same failure reproduced in an unrelated checkout at a
+correctly, and the same failure reproduced in an unrelated checkout at a
 different commit. The original workstation note therefore did not establish
 the pixel result; a passing CI `Visual gate` would be the authority, and the
 `-darwin` side was unverified on that workstation.
@@ -154,17 +154,17 @@ not qualify the final PR head or merge.
 
 ## 3. Environment of the original run
 
-| Fact                     | Value                                                                                                                                                                                                |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Host                     | macOS (darwin/arm64), Aqua session, `amf`                                                                                                                                                            |
-| Bun / Node               | Bun 1.4.4, Node 24.21.0 (the versions `.mise.toml` pins)                                                                                                                                             |
-| Browser                  | Playwright Chromium **1248** (headless shell 156.0.8078.4) for the candidate; **1243** (153.0.8010.12) for the `main`-based build — the pin the earlier notes recorded as never tested was exercised |
-| Database                 | disposable PostgreSQL 18 container (`w3adea-postgres-1`, loopback 127.0.0.1:55500, canonical local roles), 60 migrations applied and verified                                                        |
-| Cloud                    | `apps/web` dev server on `http://localhost:3000`, **started with no provider endpoint configured at all**                                                                                            |
-| Credential store         | **unavailable** (§6.1)                                                                                                                                                                               |
-| Native window automation | **not granted** (§2)                                                                                                                                                                                 |
+| Fact                     | Value                                                                                                                                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host                     | macOS (darwin/arm64), Aqua session, `amf`                                                                                                                                                           |
+| Bun / Node               | Bun 1.4.4, Node 24.21.0 (the versions `.mise.toml` pins)                                                                                                                                            |
+| Browser                  | Playwright Chromium **1248** (headless shell 156.0.8078.4) for the candidate; **1243** (153.0.8010.12) for the `main`-based build; the pin the earlier notes recorded as never tested was exercised |
+| Database                 | disposable PostgreSQL 18 container (`w3adea-postgres-1`, loopback 127.0.0.1:55500, canonical local roles), 60 migrations applied and verified                                                       |
+| Cloud                    | `apps/web` dev server on `http://localhost:3000`, **started with no provider endpoint configured at all**                                                                                           |
+| Credential store         | **unavailable** (§6.1)                                                                                                                                                                              |
+| Native window automation | **not granted** (§2)                                                                                                                                                                                |
 
-## 4. Original run matrix — expected and actual
+## 4. Original run matrix: expected and actual
 
 `bun scripts/installed-app-acceptance.ts --app-bundle
 apps/desktop/shell/build/dev-macos-arm64/Adea-dev.app --artifact
@@ -177,8 +177,8 @@ apps/desktop/shell/build/dev-macos-arm64/Adea-dev.app --artifact
 | 1   | `installed-bundle-identity`                                          | the installed bundle declares the `adea` scheme and carries its target record                                         | the scheme is declared; the recorded target is `local` (`http://localhost:3000`)                                       | host                 | pass     |
 | 2   | `installed-application-serves-its-own-client`                        | the installed application answers on its own loopback origin                                                          | the installed application answered on its own loopback origin                                                          | installed-app        | pass     |
 | 3   | `the-served-client-is-the-installed-build`                           | the served document is the packaged client with the desktop bridge injected                                           | the served document carries the desktop bridge script                                                                  | installed-app        | pass     |
-| 4   | `the-installed-bridge-is-served`                                     | the installed application serves its bridge script                                                                    | the bridge script answered 200 (and 403 without the same-origin headers — the channel surface's own guard)             | installed-app        | pass     |
-| 5   | `the-installed-cloud-proxy-answers`                                  | the installed application's same-origin proxy forwards to the cloud it recorded                                       | the proxied request answered 401 — the cloud's own answer for an unauthenticated request                               | installed-app        | pass     |
+| 4   | `the-installed-bridge-is-served`                                     | the installed application serves its bridge script                                                                    | the bridge script answered 200 (and 403 without the same-origin headers; the channel surface's own guard)              | installed-app        | pass     |
+| 5   | `the-installed-cloud-proxy-answers`                                  | the installed application's same-origin proxy forwards to the cloud it recorded                                       | the proxied request answered 401; the cloud's own answer for an unauthenticated request                                | installed-app        | pass     |
 | 6   | `the-operating-system-hands-the-callback-to-the-installed-app`       | the operating system routes an `adea://` callback into the installed application, which answers with a typed decision | the installed application never answered the callback the operating system delivered (§6.2)                            | installed-app        | **FAIL** |
 | 7   | `the-installed-application-traffic-stayed-on-the-loopback-interface` | every TCP peer of the installed application is on the loopback interface                                              | the installed application held no connected TCP socket while it talked to its cloud; none off the loopback interface   | installed-app        | pass     |
 | 8   | `the-acceptance-environment-names-no-neon-endpoint`                  | no environment variable of the acceptance run names a Neon endpoint                                                   | no Neon endpoint is configured in the acceptance environment                                                           | host                 | pass     |
@@ -199,8 +199,8 @@ apps/desktop/shell/build/dev-macos-arm64/Adea-dev.app --artifact
 
 Screenshots: every row that asked for a capture left the screen it produced
 behind. They are committed with this record under
-`docs/evidence/installed-desktop-ui-acceptance-2026-10-20/screenshots/`
-— eleven files, not the fifteen an earlier revision of this record claimed —
+`docs/evidence/installed-desktop-ui-acceptance-2026-10-20/screenshots/`,
+eleven files, not the fifteen an earlier revision of this record claimed,
 together with the run's own artifact, the expected/actual record of every row,
 under
 [`installed-app-acceptance.json`](./installed-desktop-ui-acceptance-2026-10-20/installed-app-acceptance.json).
@@ -221,7 +221,7 @@ not one ordered capture sequence: the directory accumulates files across runs
 and each run numbers its captures from `01`, so the directory held the ten
 captures this artifact references **plus** five leftovers from an earlier
 capture. Every one of those five leftovers collided by index with a referenced
-file's index — `05`, `06`, `07`, `08` and `09` each named two different
+file's index, `05`, `06`, `07`, `08` and `09` each named two different
 captures. Four of the leftovers were byte-identical copies of referenced
 files and were removed; the fifth was the only capture of its screen, so it
 was kept and renamed. No unique bytes were lost, and no two files in the
@@ -232,7 +232,7 @@ that identity is itself evidence rather than duplication: the harness writes a
 capture for every row that asks for one, whether or not the screen changed.
 `05-app-library-defaults.png` and `06-app-library-optional.png` are the App
 Library screen already in `04-app-library.png`, and that one screen shows both
-facts those rows assert — Chat and Dev checked and marked "In sidebar", and
+facts those rows assert: Chat and Dev checked and marked "In sidebar", and
 Virtual, Kanban and Source control listed and marked "Not in sidebar".
 `09-interrupted-navigation.png` is the Dev view already in `03-dev-view.png`,
 which is the defect §15(2) found and repaired: the interrupted-navigation row
@@ -311,18 +311,18 @@ are byte-for-byte what the run wrote.
 `scripts/installed-app-acceptance-evidence.test.ts` guards this section, so
 the provenance cannot drift away from the artifact it annotates:
 
-- the artifact's own run fields are intact — its counts still agree with its
+- the artifact's own run fields are intact: its counts still agree with its
   rows, and every row still carries its id, expectation, outcome and evidence;
 - the provenance block agrees with the artifact: its row count is the artifact's
   own row count, its planned-row count is the **source's** row count, and the
   rows it names are exactly the rows the source plans and the artifact does
-  not carry — computed live, so the block fails until it is updated if the
+  not carry, computed live, so the block fails until it is updated if the
   source's rows change;
 - every capture the artifact names exists; no two captures in the directory
   share an index; and every capture in the directory is either one the
   artifact names or one explicitly labelled as an earlier capture;
 - every approved capture still carries its approved bytes, and a capture that
-  is not in the approved set fails — so a quiet re-render cannot pass
+  is not in the approved set fails, so a quiet re-render cannot pass
   unnoticed and cannot be used to make a check pass;
 - the record carries the captures' base and the source surface they depend on,
   so a stale capture is answerable from the evidence alone.
@@ -369,7 +369,7 @@ by is:
 | `apps/web/src/lib/account-directory.ts`              | 2026-10-12                        |
 
 **Verified for the recorded source snapshot:** no commit in that snapshot had
-touched any of those paths since the capture's base — not the components that
+touched any of those paths since the capture's base, not the components that
 render the captured views, not the shared kit (`packages/ui/src`), not the app
 shell (`apps/web/src/start`), not the styles, and not the types. The captures
 therefore describe the rendered content of that historical source snapshot;
@@ -377,10 +377,10 @@ they do not establish installed behavior on final head `df17866c` or merge
 `dcd66352`.
 
 And **nothing in this increment moves a pixel**: the change touches no
-rendered surface at all — no `apps/web/` path, no `packages/` path, no
+rendered surface at all, no `apps/web/` path, no `packages/` path, no
 lockfile and no configuration. The repository's own `Visual gate` selects both
 pixel suites for this pull request anyway, because `scripts/` is one of that
-lane's inputs, so the gate will run — against baselines that must not change.
+lane's inputs, so the gate will run, against baselines that must not change.
 
 A change to any of the paths above makes the captures stale, and the repair is
 a deliberate re-capture on a Mac with the hashes here updated in the same
@@ -398,8 +398,8 @@ guard below fails it.
 - The candidate bundles C's provider-coupling removal
   (`codex/20261020-efficiency-audit-w8` @ `7fa24f2ee`) and B's
   no-vendor CI lane (`codex/20261020-ci-release-w7` @ `fcb20c08b`), and the
-  full guest-workspace journey — first run, chat, dev, app library, reload,
-  relaunch — passes with **no provider configured**.
+  full guest-workspace journey, first run, chat, dev, app library, reload,
+  relaunch, passes with **no provider configured**.
 - No Neon fallback, compatibility path or rollback exists in this lane, and
   none is needed: the desktop shell has no provider-specific code (no
   `neon` reference in `apps/desktop/**`).
@@ -426,7 +426,7 @@ application down.
 
 - the boot resolves the credential store through `resolveBootCredentialStore`,
   which uses the OS store when it answers and otherwise returns a store that
-  **fails closed** — every operation throws the typed `auth_required` error,
+  **fails closed**; every operation throws the typed `auth_required` error,
   and the read path never answers "absent" (an absent answer would let the
   vault generate a replacement key and strand the sealed content behind the
   real one);
@@ -437,11 +437,11 @@ application down.
 The failure is not weakened: no content becomes readable, and the reason the
 boot reports is a fixed, secret-free string.
 
-**Proof**: `bun test tests/boot-credential-store.test.ts` (apps/desktop) — 12
+**Proof**: `bun test tests/boot-credential-store.test.ts` (apps/desktop), 12
 cases, 0 failures, 36 assertions. §21 records the two defects the publication
 review found in this decision, and the repair.
 
-## 6. The blocked boundary — recorded, not passed
+## 6. The blocked boundary: recorded, not passed
 
 ### 6.1 The OS credential store is unavailable here, and no credential was written or read
 
@@ -456,8 +456,8 @@ credential operation itself, and no authorization dialog was raised (no
 
 The consequence: the desktop-auth vault entries (`com.adea.desktop`), the
 guest credential's persistence and the sign-in session cannot be exercised
-here. The **native** lane that covers them — the prepared probe in
-`apps/desktop/shell/scripts/packaged-native-auth-probe.ts` — needs the
+here. The **native** lane that covers them; the prepared probe in
+`apps/desktop/shell/scripts/packaged-native-auth-probe.ts`, needs the
 native-credential clearance this environment does not have. The exact
 commands are the runbook's A7/A8/A10 rows; nothing in this record claims
 them.
@@ -484,7 +484,7 @@ desktop shell: refused an adea://auth/callback (no-pending-attempt)
 ```
 
 The installed application received the operating system's URL and answered it
-with a typed decision — it refused it because no PKCE attempt was pending,
+with a typed decision; it refused it because no PKCE attempt was pending,
 which is correct. That refusal is also the boundary of §6.1: the pending
 attempt lives in the OS credential store.
 
@@ -510,7 +510,7 @@ installed application reports that state instead of pretending to work.
 
 | Finding                                                                                                                                                                                                        | Owner it belongs to                                                             | Why it is not fixed here                                                                                           |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| The vault's boot-time credential write takes ten seconds and then reports `auth_required` — an authorization that was never granted and a timeout are indistinguishable in the classification                  | the Dev Runtime vault lane (`apps/desktop/shell/src/dev-runtime/vault.ts`)      | the vault's failure classification is that lane's contract; this lane changed the SHELL's boot, not the vault's    |
+| The vault's boot-time credential write takes ten seconds and then reports `auth_required`; an authorization that was never granted and a timeout are indistinguishable in the classification                   | the Dev Runtime vault lane (`apps/desktop/shell/src/dev-runtime/vault.ts`)      | the vault's failure classification is that lane's contract; this lane changed the SHELL's boot, not the vault's    |
 | The macOS bundle renders through the native (WKWebView) renderer, so the installed window has no programmatic channel: an installed-app UI lane cannot drive the shipped widget without an accessibility grant | the desktop shell / Electrobun lane (`apps/desktop/shell/electrobun.config.ts`) | changing the shipped renderer is a product decision, not a test-harness decision                                   |
 | The Dev Runtime host is unavailable without the OS credential store, so the terminal, browser and worktree lanes are typed unavailable in the installed application on this host                               | the Dev Runtime lane                                                            | the credential store's availability is an environment fact, not a product defect                                   |
 | The installed application has no way to be launched with a _unique bundle identifier_, so two installations of the same build compete for the `adea://` handler (row 6)                                        | the desktop release lane (`electrobun.config.ts`)                               | a unique identifier is a packaging decision; the lane works around it by naming the installed copy in the delivery |
@@ -523,21 +523,21 @@ result states. They are not a single run and are not results for final PR head
 the 2026-10-22 row is only a side-effect-free source preflight. The PR body's
 later local checks on `b80d1a3a` are separated after the table.
 
-| Command                                                                                  | Result                                                                                                                                                                                                                                                                                |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun install --frozen-lockfile`                                                          | 823 packages, exit 0 (both the lane tree and the integration tree); on the merged tree of §1 the lockfile's twenty changed packages install clean, exit 0                                                                                                                             |
-| `bun run --cwd apps/desktop shell:client:build`                                          | client built (local target, `http://localhost:3000`)                                                                                                                                                                                                                                  |
-| `bunx --bun electrobun build` (apps/desktop/shell)                                       | `dev-macos-arm64/Adea-dev.app` built — Electrobun 2.0.4, CEF and Bun 1.4.4 bundled                                                                                                                                                                                                    |
-| `bun run --cwd packages/db db:migrate`                                                   | 60 migrations applied and verified                                                                                                                                                                                                                                                    |
-| `bun run --cwd apps/web dev` (no provider endpoint configured)                           | local cloud on `http://localhost:3000`; server log contains no `neon`                                                                                                                                                                                                                 |
-| `bun scripts/installed-app-acceptance.ts --app-bundle … --artifact … --profile-parent …` | **Original installed run: 21 passed, 1 failed, 22 rows** (row 6, §6.2) — predates the safety repair of §13; not run on `b80d1a3a`, final head `df17866c` or merge `dcd66352`                                                                                                          |
-| Native-gate preflight recorded on 2026-10-22                                             | **1 passed, 0 failed, 24 pending, 25 rows** — source-only, side-effect-free preflight refused because no supported native profile isolation contract was in force; the app was **not installed, registered or launched**. See `m13-536-chat-readiness-acceptance-2026-10-22.md` §1–§2 |
-| `bun test tests/boot-credential-store.test.ts` (apps/desktop)                            | 12 pass, 0 fail, 36 assertions                                                                                                                                                                                                                                                        |
-| `bun test scripts/installed-app-acceptance.test.ts`                                      | 74 pass, 0 fail, 288 assertions on the §1 historical receipt snapshot (59 pass / 168 assertions at the earlier published head `a18e35ff`); not a receipt for final head or merge                                                                                                      |
-| `bun test scripts/installed-app-acceptance-evidence.test.ts`                             | 8 pass, 0 fail, 203 assertions                                                                                                                                                                                                                                                        |
-| `bun check -p shell/tsconfig.json` (apps/desktop)                                        | no type errors in 229 files at the revision that receipt was taken — re-checked on the merged tree with `tsc --noEmit -p shell/tsconfig.json`: exit 0, no diagnostics, 264 own files in the program                                                                                   |
-| pre-commit hook (`vp run orch:typecheck`)                                                | 33/33 successful, no type errors in 325 files on the merged tree                                                                                                                                                                                                                      |
-| `bunx oxlint --deny-warnings` on the changed files                                       | exit 0                                                                                                                                                                                                                                                                                |
+| Command                                                                                  | Result                                                                                                                                                                                                                                                                               |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bun install --frozen-lockfile`                                                          | 823 packages, exit 0 (both the lane tree and the integration tree); on the merged tree of §1 the lockfile's twenty changed packages install clean, exit 0                                                                                                                            |
+| `bun run --cwd apps/desktop shell:client:build`                                          | client built (local target, `http://localhost:3000`)                                                                                                                                                                                                                                 |
+| `bunx --bun electrobun build` (apps/desktop/shell)                                       | `dev-macos-arm64/Adea-dev.app` built: Electrobun 2.0.4, CEF and Bun 1.4.4 bundled                                                                                                                                                                                                    |
+| `bun run --cwd packages/db db:migrate`                                                   | 60 migrations applied and verified                                                                                                                                                                                                                                                   |
+| `bun run --cwd apps/web dev` (no provider endpoint configured)                           | local cloud on `http://localhost:3000`; server log contains no `neon`                                                                                                                                                                                                                |
+| `bun scripts/installed-app-acceptance.ts --app-bundle … --artifact … --profile-parent …` | **Original installed run: 21 passed, 1 failed, 22 rows** (row 6, §6.2), predates the safety repair of §13; not run on `b80d1a3a`, final head `df17866c` or merge `dcd66352`                                                                                                          |
+| Native-gate preflight recorded on 2026-10-22                                             | **1 passed, 0 failed, 24 pending, 25 rows**, source-only, side-effect-free preflight refused because no supported native profile isolation contract was in force; the app was **not installed, registered or launched**. See `m13-536-chat-readiness-acceptance-2026-10-22.md` §1–§2 |
+| `bun test tests/boot-credential-store.test.ts` (apps/desktop)                            | 12 pass, 0 fail, 36 assertions                                                                                                                                                                                                                                                       |
+| `bun test scripts/installed-app-acceptance.test.ts`                                      | 74 pass, 0 fail, 288 assertions on the §1 historical receipt snapshot (59 pass / 168 assertions at the earlier published head `a18e35ff`); not a receipt for final head or merge                                                                                                     |
+| `bun test scripts/installed-app-acceptance-evidence.test.ts`                             | 8 pass, 0 fail, 203 assertions                                                                                                                                                                                                                                                       |
+| `bun check -p shell/tsconfig.json` (apps/desktop)                                        | no type errors in 229 files at the revision that receipt was taken, re-checked on the merged tree with `tsc --noEmit -p shell/tsconfig.json`: exit 0, no diagnostics, 264 own files in the program                                                                                   |
+| pre-commit hook (`vp run orch:typecheck`)                                                | 33/33 successful, no type errors in 325 files on the merged tree                                                                                                                                                                                                                     |
+| `bunx oxlint --deny-warnings` on the changed files                                       | exit 0                                                                                                                                                                                                                                                                               |
 
 **Local checks reported in the PR body at the 2026-10-26 inspection for
 `b80d1a3a461f1b704cac9fa129b676ceecd0bdcb` (2026-10-24).** These are
@@ -574,7 +574,7 @@ Nothing of the operator's:
 ## 10. Production operations that need root approval
 
 None were performed, and none are requested by this lane. For the record, the
-operations this lane would need — and does not perform — are: installing the
+operations this lane would need, and does not perform, are: installing the
 candidate into `/Applications` (it installs into a disposable root instead),
 registering it with LaunchServices permanently (it deregisters at teardown),
 and reading or writing the production OS credential service (it never issues
@@ -666,10 +666,10 @@ what is deliberately **not** yet proven.
 | Defect                                                                                                                                                               | Repair                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | The lane recursively removed an arbitrary caller-selected `--profile` root before creating it, and removed it again after writing the default artifact **inside** it | the run now creates a **uniquely named** directory (`mkdtemp`) inside a caller-named **parent** (`--profile-parent`). The parent is never removed and never written into outside the unique child. The unique child carries an ownership marker (`.adea-acceptance-owner`, a per-run token). The teardown removes it **only** when that marker still matches the run's token, and refuses a directory with no marker, with a foreign marker, or that is the parent itself. The default artifact path is now **outside** the directory the teardown removes, so a run's evidence outlives the run |
-| Application-support cleanup inferred ownership from before/after entry names, so any directory that merely appeared during the run would be deleted                  | ownership is no longer inferred. Exactly **one** path is ever a candidate — the renderer's own profile directory for this application's identity **and** the channel the installed bundle was built for — and only when that exact path did not exist before the run. A path that existed before is never touched, a path outside the identity directory is never touched, and no other entry is ever read for cleanup. The artifact records the decision and states that no other entry was touched                                                                                             |
+| Application-support cleanup inferred ownership from before/after entry names, so any directory that merely appeared during the run would be deleted                  | ownership is no longer inferred. Exactly **one** path is ever a candidate, the renderer's own profile directory for this application's identity **and** the channel the installed bundle was built for, and only when that exact path did not exist before the run. A path that existed before is never touched, a path outside the identity directory is never touched, and no other entry is ever read for cleanup. The artifact records the decision and states that no other entry was touched                                                                                               |
 | `launchInstalledApp` passed `writeFileSync`'s `void` result to `writeSync`, and swallowed the log failure                                                            | the log now has an **explicit descriptor lifecycle**: `openSync` opens it, the tee writes to that descriptor, `close` closes it once, and a failed write is **counted** and reported in the artifact as `logWriteFailures` instead of being swallowed                                                                                                                                                                                                                                                                                                                                            |
 | The "interrupted navigation" row could pass by observing the permanent Dev rail entry, which is present before and after any navigation                              | the row now compares the **rendered** view's signature with the signature the Dev view produced when it was opened on its own, and requires the settled view to match it and to differ from the interrupted view. The rail is no longer part of the observation. When the Dev and Chat renderings are indistinguishable, the row is `pending`, never a pass                                                                                                                                                                                                                                      |
-| The "folder command" row passed when the command list was unavailable                                                                                                | the row passes only when the installed application's own command surface **exposes** the folder-pick command. When the list is not exposed, the row is `pending` with the reason recorded — invoking the pick would open the native panel, which needs a UI grant this run does not have, so it cannot be proved by calling it either                                                                                                                                                                                                                                                            |
+| The "folder command" row passed when the command list was unavailable                                                                                                | the row passes only when the installed application's own command surface **exposes** the folder-pick command. When the list is not exposed, the row is `pending` with the reason recorded, invoking the pick would open the native panel, which needs a UI grant this run does not have, so it cannot be proved by calling it either                                                                                                                                                                                                                                                             |
 
 A row that cannot be verified is now a first-class outcome: every row carries
 a `status` of `pass`, `fail` or `pending`; `pending` is **never** a pass, and a
@@ -723,12 +723,12 @@ with the expectation that the run creates a uniquely named child, writes the
 artifact outside it, removes only that child, and leaves every other path on
 the machine untouched.
 
-## 14. The second safety repair — the real user profile is never written
+## 14. The second safety repair: the real user profile is never written
 
 Root reviewed the §13 repair and found a remaining hazard: the Application
 Support path `dev.adea.desktop/<channel>` is **shared**. Its absence before a
-run does not prove exclusive ownership — a real installation can create or
-use it concurrently — and, more seriously, **launching the application writes
+run does not prove exclusive ownership; a real installation can create or
+use it concurrently, and, more seriously, **launching the application writes
 into the real user's profile even when nothing is deleted**. The §13 cleanup
 fixed the deletion; it did not stop the write.
 
@@ -749,12 +749,12 @@ exact contract that is missing.
 
 ### The repair
 
-| Concern                                                                        | Repair                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A launch writes into the real user's Application Support directory             | `assessNativeProfileIsolation` decides, before anything is launched, whether the native profile root is provably **outside** the real user's Application Support directory. It is not, so `runInstalledAppAcceptance` returns **without launching** and records every launch-dependent row as `pending` with the missing contract named. The lane writes, marks and removes **nothing** under the real user's Application Support directory — not the profile, not a marker, not a deletion. The `applicationSupport` block of the artifact states `touchedByThisRun: false` |
-| The shared path could be deleted on the strength of its absence before the run | the deletion path is **gone**. The lane removes exactly one thing: the unique directory it created and owns. `planApplicationSupportCleanup` survives as a pure, tested decision, but nothing acts on it, because acting on it was the hazard                                                                                                                                                                                                                                                                                                                                |
-| An empty or failed socket discovery counted as a pass                          | `assessSocketObservation` returns `pending` when no peer was seen ("the traffic was not observed"), `fail` when a peer is off the loopback interface, and `pass` only when peers were observed and all are loopback                                                                                                                                                                                                                                                                                                                                                          |
-| The no-provider proof only matched Neon by variable NAME                       | `inspectProviderEnvironment` makes **two independent observations**: the names of variables that mention a Neon identifier, and the names of variables whose **value** names a Neon host — a `DATABASE_URL` pointing at `*.neon.tech` is caught by the second check even though its name says nothing. Only names are reported; a value may carry a credential and the artifact is published                                                                                                                                                                                 |
+| Concern                                                                        | Repair                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A launch writes into the real user's Application Support directory             | `assessNativeProfileIsolation` decides, before anything is launched, whether the native profile root is provably **outside** the real user's Application Support directory. It is not, so `runInstalledAppAcceptance` returns **without launching** and records every launch-dependent row as `pending` with the missing contract named. The lane writes, marks and removes **nothing** under the real user's Application Support directory, not the profile, not a marker, not a deletion. The `applicationSupport` block of the artifact states `touchedByThisRun: false` |
+| The shared path could be deleted on the strength of its absence before the run | the deletion path is **gone**. The lane removes exactly one thing: the unique directory it created and owns. `planApplicationSupportCleanup` survives as a pure, tested decision, but nothing acts on it, because acting on it was the hazard                                                                                                                                                                                                                                                                                                                               |
+| An empty or failed socket discovery counted as a pass                          | `assessSocketObservation` returns `pending` when no peer was seen ("the traffic was not observed"), `fail` when a peer is off the loopback interface, and `pass` only when peers were observed and all are loopback                                                                                                                                                                                                                                                                                                                                                         |
+| The no-provider proof only matched Neon by variable NAME                       | `inspectProviderEnvironment` makes **two independent observations**: the names of variables that mention a Neon identifier, and the names of variables whose **value** names a Neon host; a `DATABASE_URL` pointing at `*.neon.tech` is caught by the second check even though its name says nothing. Only names are reported; a value may carry a credential and the artifact is published                                                                                                                                                                                 |
 
 ### The new tests (37 cases, 101 assertions)
 
@@ -765,7 +765,7 @@ exact contract that is missing.
   there;
 - a profile that appears **concurrently** (a real installation creating it
   while the lane runs) is never removed;
-- the lane **does not launch** without a proved isolation route — the case
+- the lane **does not launch** without a proved isolation route; the case
   injects a launcher that throws if called, and the lane never calls it;
 - every launch-dependent and every UI row is `pending` in that case, and none
   of them is a pass;
@@ -781,9 +781,9 @@ its row verdicts are that run's. After this repair the lane does not launch
 without a proved isolation route, so the installed-application rows are
 `pending` until one exists. **The exact missing contract is:**
 
-> a supported per-run native profile root — an environment override or a
+> a supported per-run native profile root: an environment override or a
 > supported per-run bundle identity that the Electrobun native core honours for
-> its Application Support, CEF cache and log roots — so that launching the
+> its Application Support, CEF cache and log roots: so that launching the
 > installed application writes nothing into the operator's own profile.
 
 Until that contract exists, this lane asserts **no** installed-application
@@ -793,7 +793,7 @@ exists, is the same command as in §13 with `--profile-parent`, and the
 expectation is that the run launches, writes only under the isolated root, and
 removes only the unique directory it created.
 
-## 15. The review repair — three evidence-correctness defects
+## 15. The review repair: three evidence-correctness defects
 
 Root's review of the §13/§14 repair (review `5588909120`, against the
 published head `5ac039904`) found three remaining evidence-correctness
@@ -808,13 +808,13 @@ descriptor closed; the first launch's failures were discarded entirely.
 
 - **One ledger for the whole run.** Every launch reports into it, and the
   ledger outlives every launch. A write that arrives **after** a descriptor
-  closed is counted too — that failure used to be invisible.
+  closed is counted too; that failure used to be invisible.
 - **One log file per launch** (`installed-app-<n>.log`). The second launch no
   longer truncates the first launch's evidence with a second `openSync(…,
   'w')`.
 - **A failure now decides a row.** `assessLogCompleteness` turns the
   aggregate count into the row `the-run-log-recorded-everything`: `pass` only
-  when no write failed in any launch, and `fail` otherwise — so a run whose
+  when no write failed in any launch, and `fail` otherwise, so a run whose
   evidence could not be written is never green.
 
 ### (2) The interrupted-navigation row proved ordinary navigation
@@ -825,8 +825,8 @@ exercased a sequential navigation, not an interruption.
 - The two requests are now dispatched in **one evaluation**, so the second is
   issued before the first can settle. `assessInterruptedNavigation` requires
   that overlap: without it the row is **pending**, never a pass.
-- The row's claim is narrowed to what is observable — _two overlapping
-  requests settle on the view the second request named_ — and the broad claim
+- The row's claim is narrowed to what is observable, _two overlapping
+  requests settle on the view the second request named_, and the broad claim
   ("an interruption leaves no half-open intermediate view in the client's own
   state") is a **separate, pending row**, because the rendered view cannot
   show whether an intermediate request left state behind.
@@ -835,7 +835,7 @@ exercased a sequential navigation, not an interruption.
 
 The row now requires the **exact** command identity the shell registers,
 `desktop_folder_pick`. A surface that exposes `desktop_folder_pick_extra`,
-`pick_folder`, `folder` or `pickDesktopFolder` does **not** prove the row —
+`pick_folder`, `folder` or `pickDesktopFolder` does **not** prove the row,
 those are failures, not passes. A surface that exposes no command list at all
 is pending (calling the pick would open the native panel, which needs a UI
 grant this run does not have), and a surface with no invoke at all fails.
@@ -865,7 +865,7 @@ after this repair. The §14 safety decision stands: without a supported per-run
 native profile root, the lane does not launch, and the installed-application
 rows stay pending rather than asserted.
 
-## 16. The fail-closed repair — a label is not evidence, and the decision comes first
+## 16. The fail-closed repair: a label is not evidence, and the decision comes first
 
 Root's review confirmed that the §14 repair addressed the immediate hazard by
 **refusing execution** rather than by proving isolation, and that every
@@ -879,15 +879,15 @@ The previous assessor accepted a _descriptive label_ (`isolationRoute:
 route at all. A label is not evidence: nothing checks it against anything the
 native side honours.
 
-- **Evidence, not labels.** The assessor now takes `IsolationEvidence` — the
+- **Evidence, not labels.** The assessor now takes `IsolationEvidence`: the
   native profile root, the real user's Application Support root, and the
-  contract the caller _claims_ — and resolves the claim against
+  contract the caller _claims_, and resolves the claim against
   `SUPPORTED_ISOLATION_CONTRACTS`, a registry of contracts this repository
   recognises and can **validate**.
 - **The registry is empty on purpose.** The Electrobun native core resolves
   the CEF profile root from the real user's home and the devkit exposes no
   per-run root, so no contract can be validated here. A claim naming any
-  other identifier — including the old labels — is refused with the reason
+  other identifier, including the old labels, is refused with the reason
   that a label, a bundle channel or a computed path is not evidence.
 - **An outside path is not evidence by itself.** Without a validated
   supported contract the assessor fails closed even when the path is outside
@@ -901,7 +901,7 @@ The entry point copied the bundle with `ditto` and registered it with
 LaunchServices **before** it decided not to launch.
 
 - **A side-effect-free preflight.** `runInstalledAppPreflight` answers one
-  question — may this run launch? — by reading the bundle's own identity and
+  question, may this run launch?, by reading the bundle's own identity and
   nothing else. It performs **no** install, **no** registration, **no**
   launch and **no** real-user-profile access, and its artifact records
   `installed: false`, `registered: false`, `launched: false`.
@@ -931,8 +931,8 @@ assertions)**, all pure and synthetic:
 
 > A **supported, validated** per-run native profile root: a contract the
 > Electrobun native core honours for its Application Support, CEF-cache and
-> log roots — for example an environment override it reads, or a per-run
-> bundle identity it resolves — that this lane can check is in force, and that
+> log roots: for example an environment override it reads, or a per-run
+> bundle identity it resolves: that this lane can check is in force, and that
 > establishes a profile root outside the real user's Application Support
 > directory.
 
@@ -941,7 +941,7 @@ Until such a contract exists and is registered in
 launch, and the installed-application rows stay pending. The §15 log,
 navigation and exact-command repairs are unchanged.
 
-## 17. The logging-order repair — the verdict is taken after the evidence is closed
+## 17. The logging-order repair: the verdict is taken after the evidence is closed
 
 Root's complete review at `1097e41fa` found one remaining concrete defect:
 `ledger.count()` and `assessLogCompleteness` ran **before**
@@ -974,12 +974,12 @@ run uses, with the **real** log machinery, and inject the failure at the
 moment root described:
 
 - a first launch whose stop emits trailing output, closes its descriptor, and
-  then takes one more byte **after** the close — the failure is counted, the
+  then takes one more byte **after** the close; the failure is counted, the
   finalization reports `fail`, and the composed run verdict is red;
-- a failure injected **after an await** inside the stop — a verdict taken
+- a failure injected **after an await** inside the stop; a verdict taken
   before the stop resolved would have missed it;
-- a stop that **throws** — recorded as a failure of the evidence;
-- a clean finalization of two launches — a pass, and the row names both
+- a stop that **throws**: recorded as a failure of the evidence;
+- a clean finalization of two launches: a pass, and the row names both
   launches.
 
 Every launch is asserted to have been finalized, in order, before the ledger
@@ -1003,7 +1003,7 @@ devkit exposes no per-run Application Support root, so
 preflight therefore refuses to install, register or launch, and every row that
 needs the running application stays pending.
 
-## 18. The teardown-timeout repair — a timeout is a failed teardown
+## 18. The teardown-timeout repair: a timeout is a failed teardown
 
 Root found one more concrete defect in the §17 finalization: `waitForProcessExit`
 resolved after ten seconds **without confirming the exit**, and `drainOutput`
@@ -1016,19 +1016,19 @@ logging verdict while output was still possible after the descriptor closed.
 - **The waits report outcomes, not just completion.**
   `waitForProcessExit` and `drainOutputStreams` now return a `TeardownOutcome`
   with the fixed reasons the step did not complete. A timeout is a **failed**
-  wait and a **failed** drain — never a successful one.
+  wait and a **failed** drain, never a successful one.
 - **The helpers are injectable**, so their timeout behaviour is exercised with
   bounded probes: a process that never exits, a process that exits, a stream
   that never ends, a stream that ends.
 - **The teardown is one shared, idempotent finalization.** `createFinalizingStop`
-  owns the order — signal, wait for the exit, drain the output, close the
-  descriptor, record whatever did not complete — and returns **one in-flight
+  owns the order, signal, wait for the exit, drain the output, close the
+  descriptor, record whatever did not complete, and returns **one in-flight
   promise**: repeated and concurrent `stop()` callers await the SAME
   finalization, so the descriptor is closed once and the teardown's failures
   are recorded once.
 - **A failed teardown reaches the verdict.** The recorded problems go into the
-  run's log-failure ledger, so the ledger snapshot — taken after every launch
-  has been finalized — counts them, `the-run-log-recorded-everything` fails,
+  run's log-failure ledger, so the ledger snapshot, taken after every launch
+  has been finalized, counts them, `the-run-log-recorded-everything` fails,
   and the run is not green. The artifact also records the teardown problems
   themselves.
 
@@ -1039,7 +1039,7 @@ helpers themselves with bounded injected probes, not only a stubbed `stop()`:
 
 - a process that does not exit within the bound is a failed wait, with the
   bound named;
-- a process that exits — and one that already exited — are completed waits;
+- a process that exits: and one that already exited, are completed waits;
 - a stream that does not end within the bound is a failed drain, one problem
   per stream;
 - streams that end are a completed drain;
@@ -1058,7 +1058,7 @@ are unchanged. The lane's entry point, the native launch path and every
 real-profile operation remain unexecuted, and the installed-application rows
 stay pending while no supported per-run native profile contract exists.
 
-## 19. The stream-finalization repair — only a confirmed end is a successful drain
+## 19. The stream-finalization repair: only a confirmed end is a successful drain
 
 Root's review of the preserved local branch found one remaining defect in
 `drainOutputStreams`: a stream whose `destroyed` flag was already set counted
@@ -1083,11 +1083,11 @@ fail-closed validated isolation gate are unchanged.
 **The tests.** The cases grew from 67 to **73 (210 assertions)**, with bounded
 injected streams for: a stream that has already ended (drained), a stream
 destroyed before it ended, a stream that closes before it ends, and a stream
-that fails — whose fixed reason carries no error text. The existing timeout
+that fails, whose fixed reason carries no error text. The existing timeout
 case is retained, and a failing stream is shown to reach the verdict through
 the teardown.
 
-## 20. The row-log repair — the lane's own report is not a test runner's verdict
+## 20. The row-log repair: the lane's own report is not a test runner's verdict
 
 The publication review of this pull request found one source-owned defect in
 the lane's own harness. It is corrected here; the shipped product is
@@ -1107,7 +1107,7 @@ PEND  installed-application-serves-its-own-client: not launched: …
 That is the shape a Jest or Vitest reporter prints for a failing test, and
 the shape a CI log scanner greps for. The rows came from the negative case
 that proves the lane refuses to launch without a proved isolation contract,
-so the suite itself passed — 73 pass, 0 fail — while its own output read as a
+so the suite itself passed, 73 pass, 0 fail, while its own output read as a
 failure. A reader, and every log scanner, was told the opposite of the truth.
 
 ### The repair
@@ -1128,7 +1128,7 @@ is unchanged, and the artifact the run writes is unchanged.
 `scripts/installed-app-acceptance.test.ts` gained one case; the suite grew
 from 73 cases to **74 (288 assertions)**:
 
-- **the lane's own row log is not a test runner's verdict** — the harness's
+- **the lane's own row log is not a test runner's verdict**; the harness's
   `console.log` is captured while the refusal case runs, and no printed line
   may open with the bare token `FAIL` or with Bun's `(fail)`; a line that
   names one of the run's rows must be one of the lane's own namespaced row
@@ -1137,7 +1137,7 @@ from 73 cases to **74 (288 assertions)**:
 The case fails against the pre-fix row log and passes against the repair, so
 the row log cannot drift back into a runner's verdict shape.
 
-## 21. The boot-credential-store repair — one failure, and not another
+## 21. The boot-credential-store repair: one failure, and not another
 
 The publication review of this pull request found two defects in the shell's
 own boot-time credential store. Both are corrected here, inside the files this
@@ -1148,7 +1148,7 @@ source is touched, and no migration or security state changes.**
 
 **The legacy path still took the application down.** `createBunSecretsVaultKeyStore`
 returns the raw legacy store when the runtime does not expose `Bun.secrets` or
-is older than `1.4.0`, and it returns it **without reading the key** — the key
+is older than `1.4.0`, and it returns it **without reading the key**; the key
 is read later, while the Dev Runtime host composes. A keychain that refuses at
 that moment failed with the vault's own message, which is not the boot's fixed
 reason, so `isUnavailableCredentialStoreError` did not match it and
@@ -1162,7 +1162,7 @@ credential store is unavailable" for all of them. Two key stores that
 disagree is not an absent store: it is a fault the vault classifies as
 `corrupt_state`, and an operator told "the OS credential store is unavailable"
 goes and unlocks a keychain that is already unlocked, while the fault that
-actually needs repair — the two stores holding different keys — is hidden.
+actually needs repair, the two stores holding different keys, is hidden.
 
 ### The repair
 
@@ -1172,13 +1172,13 @@ actually needs repair — the two stores holding different keys — is hidden.
   failure's cause, so its diagnosis is not lost, and the fixed reason still
   carries no store detail.
 - The resolver **degrades only on the store being unable to answer**. A typed
-  fault that is anything else — `corrupt_state`, and the vault's own
-  classification of it — is an integrity condition, and it now fails loudly,
+  fault that is anything else, `corrupt_state`, and the vault's own
+  classification of it, is an integrity condition, and it now fails loudly,
   with the vault's own diagnosis, instead of being relabelled.
 
 The boot's contract is unchanged: an unanswerable store still leaves the
 application booting, the Dev Runtime's surfaces still typed unavailable, and
-the fallback still fails closed — every operation throws, and the read path
+the fallback still fails closed; every operation throws, and the read path
 still never answers "absent".
 
 ### The focused tests
@@ -1187,17 +1187,17 @@ still never answers "absent".
 **12 (36 assertions)**, all with injected fakes and no credential store of any
 kind:
 
-- **it is the boot's own failure, so the boot degrades instead of dying** — a
+- **it is the boot's own failure, so the boot degrades instead of dying**; a
   legacy-path refusal surfaces as the boot's fixed reason and is recognised by
   `isUnavailableCredentialStoreError`;
 - **the fixed reason carries no store detail, and the refusal is kept as the
   cause**;
 - **a store that answers still answers through the reported store**;
-- **two key stores that disagree fail loudly, with the vault's own diagnosis**
-  — the fault is not the boot's unavailability, so the boot does not degrade
+- **two key stores that disagree fail loudly, with the vault's own diagnosis**,
+  the fault is not the boot's unavailability, so the boot does not degrade
   on it;
 - **the store the resolver returns does not relabel an integrity fault
-  either** — the same rule at the other boundary: the store the boot keeps
+  either**; the same rule at the other boundary: the store the boot keeps
   reports a refusal with the boot's fixed reason, and it must not rewrite a
   fault that is not a refusal, or the boot would relabel an integrity fault as
   an absent store exactly where the operator has to read it.

@@ -91,7 +91,7 @@ if a route is pulled into the startup graph.
 
 These measurements were taken from the production build of the Adea source at
 the time of the rebaseline, now consuming `@adea-ai/ui@0.72.3`. See
-[`docs/evidence/client-bundle-budget-rebaseline-2026-09-27.md`](../evidence/client-bundle-budget-rebaseline-2026-09-27.md)
+[`docs/evidence/client-bundle-budget-rebaseline-2026-09-27.md`](https://adea.dev/docs/reference/adea/)
 for the build identity, attribution method, and exact output.
 
 ## Go/no-go gates

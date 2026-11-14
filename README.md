@@ -1,24 +1,19 @@
 # Adea
 
-Adea is the company and **The Adea ADE** is its core product: a direct
-development workspace. **Octy** is Adea's mascot and user-facing personal
-assistant and lead agent powering Pi Durable. Octy coordinates work and agents.
-The octopus metaphor describes orchestration; it does not prescribe eight
-workers or a fixed team size.
+Adea is a free, open-source agentic development environment. Run Claude Code, Codex, OpenCode
+and Pi side by side, with Octy to plan and delegate the work. Octy is the lead agent (built on
+Pi Durable) and Adea's mascot. It is local first: no account is required, and provider keys stay
+on your machine.
 
-The proposed consumer mobile and web direction is Octy-first, centered on
-conversational delegation rather than full remote ADE administration. This is
-planned product direction, not a delivered interface. OpenAI's Codex and Dots
-are explanatory category analogies only; they imply no affiliation or feature
-equivalence. Cortana remains an independent product and context provider. See
-[ADR 0016](docs/decisions/0016-product-positioning.md) for the product decision.
+This repository holds the web app, the Electrobun desktop shell, and the shared packages behind
+them. The 3D scenes live in the private Agent Sim repo and run in an optional, separately hosted
+Sim frame; this repo ships the scene-manifest protocol, the Sim frame bridge, and the fallback
+shown when no Sim host is approved. Cortana is a separate product that Adea can use as a context
+provider. See [ADR 0016](https://adea.dev/docs/reference/adea/) for positioning.
 
-The existing web app provides Home and Work workspaces, chat, tasks, and a
-plugin marketplace. The spatial 3D scenes (home/work worlds, character and
-interior content, room designer) live in the private Agent Sim engine repo and
-mount here through an entitlement-gated remote; this repository ships the
-shell, scene-manifest protocol, engine loader, and fallback for builds without
-an engine pack.
+Issues, milestones, merge requests, CI and releases live on
+[GitLab](https://gitlab.com/adea-ai/ade/adea). GitHub is a read-only mirror with issues and pull
+requests turned off.
 
 ## Stack
 
@@ -30,7 +25,7 @@ an engine pack.
   client-only coordination
 - Shared Solid components from published `@adea-ai/ui`, with theme contracts
   from `@adea-ai/themes` and app-owned adapters in `@adea-ai/app-ui`
-  ([decision 0007](docs/decisions/0007-solid-tanstack-start.md))
+  ([decision 0007](https://adea.dev/docs/reference/adea/))
 - Vite 8 (Rolldown) for the app and library builds, `tsc` for declarations and
   type-only packages ([decision 0008](docs/decisions/0008-build-bundler-vite-vs-bun.md))
 
@@ -78,8 +73,8 @@ Portless name.
 
 The asset sync step stages tracked scene manifests from
 `@adea-ai/spatial` into `apps/web/public/assets`, an ignored build directory.
-The spatial engine itself lives in the private Agent Sim repository and is
-delivered through the entitlement-gated engine remote.
+The spatial engine itself lives in the private Agent Sim repository and runs
+in the separately hosted Sim frame.
 
 ## Plugin marketplace
 
@@ -91,7 +86,7 @@ and catalog ID match the verified catalog. Icons can load from publication,
 upstream, or third-party URLs. These display paths do not download plugin
 source or grant installation or execution authority. The registry's
 stable latest pointer is
-[`catalog-latest.v1.json`](https://raw.githubusercontent.com/adea-ai/plugins/catalog-assets/catalog-latest.v1.json),
+[`catalog-latest.v1.json`](https://gitlab.com/adea-ai/ade/plugins/-/raw/catalog-assets/catalog-latest.v1.json),
 and each verified catalog is pinned by its `catalogId`, which is also its
 immutable snapshot path.
 
@@ -110,16 +105,16 @@ Plane. It does not claim local installation state, download upstream content,
 or execute plugin content. Control Plane owns authorization, connector and
 credential resolution, server-side release verification, installation state,
 and execution records. A returned `installed` state does not prove that plugin
-files have been materialized or a harness has been activated. See [`docs/marketplace-consumer.md`](docs/marketplace-consumer.md)
+files have been materialized or a harness has been activated. See [`docs/marketplace-consumer.md`](https://adea.dev/docs/reference/adea/)
 for the integration contract and required environment variables.
 
-## Architecture references
+## Documentation
 
-- [`docs/architecture/diagram-sources.md`](docs/architecture/diagram-sources.md) contains the version-controlled Mermaid definitions for Adea-owned product, architecture, data, trust, runtime, Artifact, and event diagrams.
-- [`.github/labels.yml`](.github/labels.yml) defines the shared issue-label taxonomy without installing a synchronization workflow.
-- Repository-facing product names and direction are recorded in
-  [ADR 0016](docs/decisions/0016-product-positioning.md). Canonical PRDs,
-  TDDs, and roadmap decisions remain in the separate Adea Google Docs corpus.
+[`docs/README.md`](docs/README.md) lists every spec, guide, decision and record in this
+repository. The architecture diagrams live in
+[`docs/architecture/diagram-sources.md`](docs/architecture/diagram-sources.md), and product
+names and direction are in [ADR 0016](https://adea.dev/docs/reference/adea/). PRDs, TDDs
+and the roadmap live in the Adea Google Docs folder, not here.
 
 ## Runtime and asset performance
 
@@ -129,7 +124,12 @@ the private Agent Sim repository. This repository stages only the tracked scene
 manifests from `@adea-ai/spatial` into `apps/web/public/assets`. Public build
 inputs and the conventional UI do not require a private engine pack. Install
 the pinned dependencies and configure local PostgreSQL for persistence-backed
-workspace flows and integration tests as described above. The app now uses an optional separately hosted Sim frame. Its private host consumes a prepared engine export; desktop builds exclude that export. Without an approved launch authority the app shows the unavailable state. See [hosted Sim integration](docs/guides/hosted-agent-sim.md) for local acceptance and remaining rollout decisions.
+workspace flows and integration tests as described above. The app shows the
+Sim in an optional, separately hosted frame. Its private host consumes a
+prepared engine export, and desktop builds exclude that export. Without an
+approved launch authority the app shows the unavailable state. See
+[hosted Sim integration](https://adea.dev/docs/reference/adea/) for local acceptance
+and remaining rollout decisions.
 
 ## Verification
 
@@ -148,11 +148,12 @@ bun run test:browser:desktop-client
 PLAYWRIGHT_HEADLESS=1 bun run test:e2e
 ```
 
-Merge request CI runs on GitLab (`.gitlab-ci.yml`). Its three Database Proof
-jobs (`db-proof-disposable`, `db-proof-fresh-account`, `db-proof-built-worker`)
-each prove a disposable PostgreSQL 18 service with TLS, reached on the loopback
-interface.
-Package unit tests fan out through Vite+ (`vp run`).
+CI runs on GitLab (`.gitlab-ci.yml`, built on the shared `adea-ai/misc/ci-templates`).
+Merge request pipelines run the static, build and security checks. The tests (unit,
+integration, E2E, the three database proofs on a disposable PostgreSQL 18 service, Sim and
+the Cloudflare preview guard) run on the merge train against the merged result. Drafts run
+nothing. Package unit tests fan out through Vite+ (`vp run`). CircleCI runs release-please and
+publishes packages from `main`.
 
 `bun run test:unit` includes an 80% line-and-function coverage gate for the
 durable authentication, persistence, and repository-boundary code exercised by

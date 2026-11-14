@@ -1,19 +1,19 @@
 # Browser Lanes and the Engine-Bundling Desktop Shell
 
 - Status: Accepted (2026-09-12). **Final shell selection: Electrobun 2.0.1 +
-  Bun 1.4 + bundled CEF** — measured in M5.2 and locked here; see "Final
+  Bun 1.4 + bundled CEF**, measured in M5.2 and locked here; see "Final
   selection" below.
 - Date: 2026-09-12
 - Tracks: #368 (this decision), #369 (shell benchmark), #370 (implementation),
-  #371 (cleanup) — milestone M5, Desktop Shell Re-evaluation. The M5.2
+  #371 (cleanup): milestone M5, Desktop Shell Re-evaluation. The M5.2
   benchmark harness and its raw runs live only in PR #373's history
   (<https://github.com/adea-ai/adea/pull/373>); the milestone's final commit
   removes them, and this page is the durable record.
-- Scope: desktop browser capability — agent browser-use, previews, screenshots,
+- Scope: desktop browser capability: agent browser-use, previews, screenshots,
   and the surface they render in. Supersedes the implicit assumption that the
   OS webview can host product browsing. The web stack in
-  [0001](./0001-frontend-stack-and-scene-runtime.md) is unaffected; the
-  credential discipline in [0003](./0003-local-private-content-authority.md)
+  [0001](https://adea.dev/docs/reference/adea/) is unaffected; the
+  credential discipline in [0003](https://adea.dev/docs/reference/adea/)
   carries over into the lane identity rules below.
 
 ## Context
@@ -21,7 +21,7 @@
 Browser-use is core agent utility until APIs, CLIs, and MCPs cover the flows
 agents need, and every direct competitor ships a browser surface (Codex,
 Cursor, Orca, Kiro Crew among them). Meanwhile the Tauri shell renders in the
-OS webview — WKWebView on macOS — which cannot be an automation target: no
+OS webview, WKWebView on macOS, which cannot be an automation target: no
 CDP, no headless mode, and no way to host a second engine. A seven-product
 teardown (2026-09-12) found every surveyed product either embeds a full engine
 (Electron `WebContentsView`/IAB, or a vendored Chromium) or attaches to the
@@ -38,8 +38,8 @@ Adopt a **lane-based browser architecture**:
 2. **External for user context and compatibility.** When a task needs the
    user's existing authenticated context, or when a site's compatibility
    demands it, the agent drives an external browser: the user's installed
-   Chrome/Edge over CDP with a dedicated automation profile, or — for the most
-   hostile sites — an extension into the user's real browser with per-origin
+   Chrome/Edge over CDP with a dedicated automation profile, or, for the most
+   hostile sites; an extension into the user's real browser with per-origin
    consent.
 3. **The pane is a view onto a lane, not a browser.** Embedded lanes render
    natively in the window; external lanes render as a mirrored screencast with
@@ -84,9 +84,9 @@ boot, and rendering cost. Same machine, same client build, cold + warm.
 | Electron 44                    | 4.3 s     | +1.5 s                | 533 MB            | 1,052 MB                         | 313 MB     |
 | CEF-in-Rust (cef-rs)           | 0.7 s     | +1.5 s                | 905 MB            | not run                          | 330 MB     |
 | NW.js                          | 0.7 s     | +1.1 s                | 970 MB            | not run                          | 404 MB     |
-| Deno Desktop + CEF             | 4.0 s     | —                     | 709 MB            | not run                          | 314 MB     |
+| Deno Desktop + CEF             | 4.0 s     | -                     | 709 MB            | not run                          | 314 MB     |
 | Chrome `--app` (floor)         | 0.5 s     | +1.6 s                | 1,435–1,700 MB    | not run                          | 0          |
-| Tauri 2 (no engine, reference) | 0.5 s     | can't host the scene¹ | 105 MB            | —                                | 8.9 MB     |
+| Tauri 2 (no engine, reference) | 0.5 s     | can't host the scene¹ | 105 MB            | -                                | 8.9 MB     |
 
 Why Electrobun: with the full Agent Sim world mounted it uses ~⅓ of Electron's
 memory and reaches ready ~4× faster, on our own runtime (Bun is already the
@@ -99,7 +99,7 @@ Rejected: **Electron** (fallback; scene doubles its memory, slowest first
 paint), **CEF-in-Rust** (native control but 905 MB), **NW.js** (Electron's
 slot, heavier), **Deno Desktop** (4.0 s startup for the same CEF cost), **Chrome
 `--app`** (no shell bridge by definition), **Electrobun + Rust** (wgpu-native
-surface — structurally cannot host the web client). ¹ **Tauri cannot serve the
+surface, structurally cannot host the web client). ¹ **Tauri cannot serve the
 Agent Sim pack**: desktop entitlement requires the engine manifest and entry at
 the page origin (same-origin guard in `@adea-ai/spatial`) and the
 engine resolves ~300 MB of world assets relative to `engine.js`; an embedded
@@ -123,12 +123,12 @@ desktop build and cloud origin. `bun run test:browser:desktop-client` checks its
 entry/retry against that artifact with a synthetic bridge, not native authority. The production web module gate rejects native
 workspace entry/onboarding modules. Variant rationale and rejected alternatives:
 `apps/desktop/README.md`.
-That single client is Solid as of M6 ([0007](./0007-solid-tanstack-start.md));
+That single client is Solid as of M6 ([0007](https://adea.dev/docs/reference/adea/));
 the pipeline, origins, and the no-second-client rule are unchanged. The shell
 also fronts the client's cloud traffic: `/api/*` is proxied same-origin to the
 canonical cloud origin (`apps/desktop/shell/src/cloud-proxy.ts`). Agent Sim is
 not served by the shell: it is a separately hosted frame
-([hosted Agent Sim guide](../guides/hosted-agent-sim.md)).
+([hosted Agent Sim guide](https://adea.dev/docs/reference/adea/)).
 
 ## Prior art (verified against installed apps, 2026-09-12)
 
@@ -154,14 +154,14 @@ Playwright browser, with empirically recorded conflict rules.
 ## Alternatives considered
 
 - **Keep Tauri; mirror an external Chromium into the window.** Rejected as the
-  default pane — synthetic input, no native downloads or video, latency; the
+  default pane, synthetic input, no native downloads or video, latency; the
   transport Kiro Crew demoted to remote-only. Retained as the render path for
   external lanes and remote dashboards.
 - **Tauri + sidecar Chromium, no pane.** Rejected: previews and task-owned
   browsing lose the in-window surface and the annotate-to-agent UX.
 - **Status quo (no browser).** Rejected: browser-use remains core agent
   utility, and the competitive set treats it as table stakes.
-- **Own-Chromium native shell (Atlas-style).** Rejected for now — build cost
+- **Own-Chromium native shell (Atlas-style).** Rejected for now: build cost
   out of proportion; revisit only if the CEF benchmarks fail their budgets.
 
 ## Security requirements
@@ -179,7 +179,7 @@ Implementation criteria for #370, following the Kiro Crew checklist:
 - Remote takeover surfaces bind loopback only; input capture is explicit and
   escapable.
 - Cookie jars and imported storage states are credentials under the
-  [0003](./0003-local-private-content-authority.md) authority: vault storage,
+  [0003](https://adea.dev/docs/reference/adea/) authority: vault storage,
   per-task scoping, audit trail on import/export.
 
 ## Migration and cleanup

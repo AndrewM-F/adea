@@ -122,7 +122,7 @@ The **built-Worker desktop authorization qualification**
   outcome is unknown is never replayed;
 - the Worker is stopped and its process group confirmed gone before the runtime
   material and the container are removed, and the material is kept when the
-  group is still alive — including when a signal arrives during the startup;
+  group is still alive, including when a signal arrives during the startup;
 - the receipt is published only after that teardown succeeded, and the Worker
   and the disposable instance are removed on success and on failure. An
   interruption is a bounded best-effort: the Worker is asked to stop, the

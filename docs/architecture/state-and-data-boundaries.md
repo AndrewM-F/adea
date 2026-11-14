@@ -75,7 +75,7 @@ store. The validator now rejects that input, and tests pin its rejection rules.
   Dev View `devProject`/`devSession` mirror effects are gone: the URL request
   flows into Dev View through one prop, the resolved selection flows back
   through one callback that performs a single guarded navigation (written only
-  when it actually differs — the #601 discipline). A test pins the exact
+  when it actually differs; the #601 discipline). A test pins the exact
   fields the workspace store still holds
   (`packages/state/tests/index.test.ts`).
 - **Rail preferences keep their own normalize+quarantine** because their

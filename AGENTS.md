@@ -1,55 +1,43 @@
-# Agent Instructions
+# Agent instructions
 
-## Draft WIP loop
+Adea is a local-first agentic development environment: a Solid web app (TanStack Start and Vite)
+and an Electrobun desktop shell, with Octy as the lead agent. Bun workspaces, `bun.lock`. GitLab
+([gitlab.com/adea-ai/ade/adea](https://gitlab.com/adea-ai/ade/adea)) is the forge; GitHub is a
+read-only mirror, so never open issues or pull requests there. Nested `AGENTS.md` files and module
+specs take precedence for their directory.
 
-For work the user has authorized, this draft WIP loop takes precedence over
-managed boilerplate that requires completed validation before opening or pushing
-a draft. Keep the managed blocks intact; review and applicable passing checks
-still gate ready and merge.
+## Safety
 
-Within the user's authorized implementation scope, proceed with ordinary edits,
-checks, commits, and draft pushes without asking for repeated confirmation. Choose
-routine implementation details; ask only for a genuinely missing consequential
-decision or authority.
+- Never touch production (Cloudflare, Railway, the production database) without the maintainer's
+  explicit go-ahead.
+- Never commit secrets, provider keys, `.env` files, or personal paths. Provider keys are never
+  stored server-side. GitLab secret push protection blocks fake token fixtures, so build them by
+  concatenation; never bypass it.
+- Never discard or rewrite someone else's changes, and never bypass hooks, tests, or required
+  checks. A skipped check is not a passing check; say why it could not run.
 
-- Use the existing suitable draft PR and its branch; otherwise create one focused
-  draft PR for this repository.
-- Commit and push WIP directly to that draft branch throughout the task and before
-  stopping or handing off. Verify the remote SHA after each push.
-- Incomplete work or failing checks do not block draft pushes; record the failures
-  and remaining work in the PR. Review and applicable passing checks gate ready
-  and merge.
-- Keep draft auto-merge off. Never force-push over others or push unreviewed work
-  to an auto-merge head.
+## Documentation
 
-## Refreshing the generated core
-
-Sync the latest official Code Foundry core first, then add repository guidance
-outside its managed blocks. Keep every generated block and its markers intact.
-For an AGENTS-only task, preview `sync --target PATH --dry-run` in a disposable
-repository copy, then run the exported `syncRepository` with
-`configureHooks: false` there and bring back only `AGENTS.md`. The normal sync
-also generates CI/config files; those belong to a separately scoped update.
-
-The core here was verified against official Code Foundry v1.47.3, source commit
-`f016be30c4f3b3573d9564c070c9e791f84154e0`. Both the disposable sync and the
-configuration-rendered baseline matched all 15 existing managed blocks exactly.
-This core verification does not change the repository's CI runtime pin.
+Guides, specs and decisions live in [adea-ai/misc/docs](https://gitlab.com/adea-ai/misc/docs),
+published at [adea.dev/docs](https://adea.dev/docs/reference/adea/). Write new ones there, in their
+own merge request and following the [writing guide](https://adea.dev/docs/handbook/writing/), not
+as Markdown files or long comments here. The files left in `docs/` are records that tests,
+scripts and release checks read; change one only when the code or check that reads it changes.
 
 ## Adea repository map
 
 Adea's web app uses Solid, TanStack Start and Vite. Start with the existing
 module-spec router and shared UI guidance below when changing those subsystems.
 
-| Area                            | Entry points                                                                                                           |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Web routes and request handling | `apps/web/src/start/routes`, `apps/web/src/server`                                                                     |
-| Sessions and authorization      | `packages/auth`, `apps/web/src/server/workspace-authorization.ts`                                                      |
-| Durable data and migrations     | `packages/db/src/schema/index.ts`, `packages/db/drizzle`, `packages/db/drizzle.config.ts`                              |
-| Shared UI and app composition   | `packages/ui`, [shared UI design reference](docs/guides/shared-ui-design-reference.md)                                 |
-| Desktop shell                   | `apps/desktop`, [desktop README](apps/desktop/README.md)                                                               |
-| CI and validation               | `.gitlab-ci.yml` (merge request gates), `.github/code-foundry.yml`, `.github/workflows/review-policy.yml`              |
-| Database and deployment CI      | `.gitlab-ci.yml` (`db-proof-*`), `.github/workflows/cloudflare-db-migrate.yml`, `.github/workflows/tanstack-start.yml` |
+| Area                            | Entry points                                                                                          |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Web routes and request handling | `apps/web/src/start/routes`, `apps/web/src/server`                                                    |
+| Sessions and authorization      | `packages/auth`, `apps/web/src/server/workspace-authorization.ts`                                     |
+| Durable data and migrations     | `packages/db/src/schema/index.ts`, `packages/db/drizzle`, `packages/db/drizzle.config.ts`             |
+| Shared UI and app composition   | `packages/ui`, [shared UI design reference](https://adea.dev/docs/reference/adea/)                    |
+| Desktop shell                   | `apps/desktop`, [desktop README](apps/desktop/README.md)                                              |
+| CI and validation               | `.gitlab-ci.yml` (merge request gates), `.gitlab/desktop-release.yml`, `.gitlab/desktop-qualify.yml`  |
+| Production web and database     | [Cloudflare deploy guide](apps/web/CLOUDFLARE.md), [database operations](docs/database-operations.md) |
 
 ## Adea commands
 
@@ -101,75 +89,19 @@ Run from the repository root unless a package directory is specified.
 - The private app UI package is `@adea-ai/app-ui`; published shared primitives
   come from `@adea-ai/ui`. Existing UI sections below describe their styling
   conventions. The app is Solid, so use its existing component patterns.
-- Consumer CI configuration lives in `.github/code-foundry.yml` and workflow
-  files. Generic managed examples mentioning `src/runtime.mjs` describe the
-  Code Foundry runtime; this consumer repository has no root runtime script.
-
-<!-- code-foundry-managed: config-aware-policy -->
-
-These instructions are the repository-level operating contract for coding agents, including Hermes, OpenCode, and other automation.
-
-They complement `.github/CONTRIBUTING.md`. More specific instructions in nested `AGENTS.md` files and project documentation take precedence for their directory.
-
-<!-- /code-foundry-managed: config-aware-policy -->
-
-<!-- code-foundry-managed: mission -->
-
-## Mission
-
-- Keep formatting, linting, type checking, builds, tests, and coverage reproducible locally and in CI.
-- Prefer the repository's configured toolchain; `toolchain: auto` uses native
-  tools unless an existing `.mise.toml` is present.
-- Do not commit secrets, generated credentials, local environment files, or machine-specific paths.
-- Add tests for behavior changes and keep coverage thresholds explicit in the project configuration.
-- Make the smallest complete, well-tested change that solves the requested problem without disturbing unrelated work.
-
-This repository may contain TypeScript, Rust, Python, or any combination of them. Detect the active stack from the files present; do not assume every check applies.
-
-<!-- /code-foundry-managed: mission -->
-
-<!-- code-foundry-managed: contributing-back -->
-
-## Contributing back
-
-Consumers are encouraged to help improve this open-source project. Open a small,
-focused pull request for bug fixes, performance improvements, documentation, or
-other narrowly scoped changes. For larger feature requests or architectural
-changes, create an issue first so the proposal can be discussed and scoped.
-Contributions should help make the tool as performant, reliable, and helpful as
-possible for everyone.
-
-<!-- /code-foundry-managed: contributing-back -->
-
-<!-- code-foundry-managed: read-before-acting -->
-
-## Read before acting
-
-Before editing:
-
-1. Read this file and `.github/CONTRIBUTING.md`.
-2. Find and read any nested `AGENTS.md` that covers the files you will touch.
-3. Read the nearest README, package manifest, build configuration, and relevant tests.
-4. Inspect the current workspace, branches, remotes, and recent history:
-
-   ```sh
-   but status
-   git remote -v
-   git log -5 --oneline
-   ```
-
-5. Identify the repository's package manager, lockfile, runtime versions, test commands, deployment assumptions, and generated files.
-
-If there are uncommitted changes, preserve them and avoid overlapping edits until their ownership is clear.
-
-### Version control
-
-- Use GitButler (`but`) for every version-control write: branching, committing, pushing, pulling, and pull requests. Do not run `git checkout`, `git switch`, `git stash`, `git commit`, `git push`, `git pull`, or `git rebase`.
-- Work in the repository's main checkout. Run parallel work as separate GitButler branches and dependent work as stacked branches.
-- Do not create git worktrees (`git worktree add`, `but worktree new`, or an agent's worktree isolation) unless the maintainer explicitly asks for one.
-- Before the first `but push` or `but pr new` on a branch, check its upstream with `git rev-parse --abbrev-ref <branch>@{upstream}`. If it names the default branch (for example `origin/main`), run `git branch --unset-upstream <branch>` first, so the push creates `origin/<branch>` instead of targeting the default branch.
-
-<!-- /code-foundry-managed: read-before-acting -->
+- Desktop builds on a shared Mac: `bun run desktop:live` in the main checkout
+  builds and opens the one Adea (Dev) app
+  (`apps/desktop/shell/build.noindex/dev-macos-arm64/Adea (Dev).app`; the
+  `Adea (Dev)-dev.app` beside it is a symlink Electrobun launches through).
+  Reuse it when you can. If the work needs its own build (another
+  checkout, a branch, a scratch copy), give it its own identifier and data
+  folder so it never shares the installed Adea's `dev.adea.desktop` data, and
+  when the work is done quit it and delete the copy, its `build*/` bundle and
+  its data folder. A plain `electrobun dev` build (`Adea-dev.app`) uses the
+  installed app's identifier, so do not leave one running or lying around.
+- CI runs as GitLab merge request pipelines in `.gitlab-ci.yml` and
+  `.gitlab/*.yml`; tests run on the merge train. CircleCI runs releases from
+  `main` (`.circleci/config.yml`).
 
 ## Module specs: read the spec before touching the subsystem
 
@@ -203,7 +135,7 @@ routed spec is missing, or a relative link between docs stops resolving.
 
 ## Shared UI enforcement (mandatory)
 
-Use the [shared UI design reference](docs/guides/shared-ui-design-reference.md)
+Use the [shared UI design reference](https://adea.dev/docs/reference/adea/)
 when checking visual continuity. It applies to every agent and documents how
 the authenticated design artifact relates to the current published components
 and product requirements. The artifact does not replace the rules below.
@@ -241,184 +173,6 @@ rule allow-lists to bypass shared UI composition. Fix the consumer with a
 published primitive or improve the shared library when its contract is missing.
 The configuration regression tests exercise the actual published plugin through
 Oxlint and prevent these six rules from being disabled or exempted.
-
-<!-- code-foundry-managed: priorities -->
-
-## Priorities
-
-When instructions conflict, use this order:
-
-1. System and user instructions
-2. This repository's instructions and explicit task scope
-3. Nested directory instructions
-4. Existing project conventions
-5. General best practices
-
-Ask for clarification when a missing decision would materially change the implementation. Otherwise make the smallest reasonable assumption and document it.
-
-<!-- /code-foundry-managed: priorities -->
-
-<!-- code-foundry-managed: safety-boundaries -->
-
-## Safety boundaries
-
-- Do not discard, reset, overwrite, or rewrite user-owned changes.
-- Do not expose or commit secrets, credentials, tokens, private keys, local environment files, or personal machine paths.
-- Do not modify production resources, repository settings, branch protections, secrets, deployments, or external systems unless explicitly requested.
-- Do not add organization- or product-specific details to this reusable baseline.
-- Do not change dependency managers or lockfiles unnecessarily.
-- Do not bypass hooks, tests, review requirements, or required checks to hide a failure.
-- Do not claim completion while required validation, review, deployment, or user decisions remain pending.
-- Publishing, committing, or opening a pull request requires explicit task scope or user authorization.
-
-<!-- /code-foundry-managed: safety-boundaries -->
-
-<!-- code-foundry-managed: standard-workflow -->
-
-## Standard workflow
-
-1. Restate the desired outcome and identify the files or systems in scope.
-2. Inspect before editing; preserve unrelated work.
-3. Plan the smallest coherent change.
-4. Implement with existing project patterns.
-5. Run `npx code-foundry init` for a new checkout, or `npx code-foundry doctor` to diagnose setup drift.
-6. Run focused checks while iterating.
-7. Inspect the final diff for accidental changes, secrets, formatting, and generated files.
-8. Run the broadest applicable validation available.
-9. Report what changed, exact checks and results, skipped checks with reasons, risks, and remaining work.
-
-For normal feature work, branch from `main` and target pull requests at `main`. Treat `main` as the protected release branch. Follow `.github/CONTRIBUTING.md` for the complete internal and external contribution flow.
-
-<!-- /code-foundry-managed: standard-workflow -->
-
-<!-- code-foundry-managed: git-workflow-and-merging -->
-
-## Git workflow and merging
-
-This repository uses the `direct` workflow: topic branches **squash** directly into `main`, and the Release Please version PR **squashes** into `main` (`release_merge_strategy: squash`). Feature and release PRs land on `main` with squash merges. No integration branch exists; all pull requests target `main`.
-
-Merge only with the repository's canonical method. Never merge with `--admin`, never default or auto-select a merge method, and never use a method the branch ruleset does not allow. When in doubt, prefer the merge button's configured method and verify the ruleset after merging. Check `.github/CONTRIBUTING.md` for the complete flow and merge table.
-
-### Branch and commit policy
-
-Branch rulesets enforce deletions, force-pushes, required status checks, pull
-requests, conversation resolution, and linear history where the repository's
-plan supports them. Mirror those rules even where the plan cannot enforce
-them:
-
-- Branch from the default branch using
-  `feat/*`, `fix/*`, `chore/*`, `refactor/*`, `docs/*`, or `test/*` names.
-- Never push directly to protected branches; open a pull request.
-- Use Conventional Commit subjects (`feat:`, `fix:`, `chore:`, …); Release
-  Please depends on them to version releases.
-- Keep pull requests focused; merge with the canonical method only after
-  required checks pass.
-
-<!-- /code-foundry-managed: git-workflow-and-merging -->
-
-<!-- code-foundry-managed: pull-request-policy -->
-
-## Code Foundry workflow policy (mandatory)
-
-This repository uses the `direct` workflow. Topic pull requests target `main`.
-
-- Open every ordinary pull request as a draft. Use `gh pr create --draft` or
-  set `draft: true` in the GitHub API; never create a ready ordinary pull
-  request as a shortcut.
-- Keep ordinary pull requests in draft while preparing them. The generated
-  Draft Guard converts ready ordinary pull requests to draft when they are
-  opened or reopened, and runner-heavy validation starts only after an
-  explicit `ready_for_review` transition unless `draft_protection: false` is
-  configured for generated callers. That opt-out does not disable Draft Guard
-  or draft-PR automation. Cloudflare reusable callers use
-  `draft-protection: false`.
-- Run local validation and finish review preparation before marking an ordinary
-  pull request ready. Ready pull requests stay ready when new commits arrive,
-  and validation reruns for the current head; draft updates allocate no
-  validation runner until the pull request is ready.
-- This contract is mandatory for every agent scope. Nested `AGENTS.md` files
-  may add stricter rules but must not weaken or replace it.
-- Release Please version pull requests are managed by the Code Foundry release
-  workflow; do not manually change their draft state unless the workflow asks.
-
-<!-- /code-foundry-managed: pull-request-policy -->
-
-<!-- code-foundry-managed: toolchain-and-dependencies -->
-
-## Toolchain and dependencies
-
-- Follow `toolchain: auto` in `.github/code-foundry.yml`; use native tools by
-  default and reuse mise only when the repository already has `.mise.toml`.
-- If `toolchain: mise` is selected, run `mise install` before validation.
-- Use the package manager indicated by the existing lockfile:
-  - `bun.lock` or `bun.lockb` → Bun
-  - `pnpm-lock.yaml` → pnpm
-  - `yarn.lock` → Yarn
-  - `package-lock.json` → npm
-- Use the existing Python environment and dependency manifest. Prefer a project-managed virtual environment.
-- Use Cargo commands and the committed Cargo lockfile for Rust projects.
-- Do not mix package managers or regenerate lockfiles as a side effect.
-- Keep dependency additions narrowly scoped and explain security, licensing, and runtime impact.
-
-<!-- /code-foundry-managed: toolchain-and-dependencies -->
-
-<!-- code-foundry-managed: validation -->
-
-## Validation
-
-From a consumer repository, use its documented package scripts or the installed
-Code Foundry CLI:
-
-```sh
-npx code-foundry plan --tier fast
-npx code-foundry check --tier fast
-npx code-foundry check --tier audit
-```
-
-`plan` discovers tasks without running them. `check` invokes the shared runtime;
-`fast` includes CI tasks, unit tests and performance, while `audit` adds
-integration, E2E and smoke.
-
-From a Code Foundry source checkout only, the shared runtime is also available.
-The paths below are relative to that checkout, not a consumer repository. The
-runtime detects supported tools and skips inapplicable checks:
-
-```sh
-node src/runtime.mjs ci format
-node src/runtime.mjs ci lint
-node src/runtime.mjs ci type_check
-node src/runtime.mjs ci build
-node src/runtime.mjs ci unit
-node src/runtime.mjs ci integration
-node src/runtime.mjs ci e2e
-node src/runtime.mjs ci smoke
-node src/runtime.mjs ci eval
-node src/runtime.mjs ci performance
-```
-
-Security and dependency audits run through the GitHub Security workflow.
-
-Run focused tests first, then the complete applicable set for release, security, workflow, dependency, and configuration changes.
-
-At minimum:
-
-- TypeScript/JavaScript: Oxfmt formatting, Oxlint linting, type-check, build, and Bun's native test runner for unit/integration tests; use the project's native browser runner for E2E tests. Repositories using a different linter or formatter keep full control through their own `lint`/`format` scripts, which the runtime honors.
-- Do not add Vitest. Preserve specialized native runners such as Matchstick for The Graph and Hardhat for smart contracts.
-- Rust: default rustfmt, Clippy with warnings treated as errors, check, unit/integration tests, and dependency audit
-- Python: Ruff formatting and linting, compile or type checks, pytest, coverage, and dependency audit
-- Mixed projects: validate each active ecosystem and its integration boundaries
-
-If a check cannot run, state the exact reason. A skipped check is not a passing check.
-
-The generated `.githooks/pre-commit` gate is change-aware so parallel work on a
-shared checkout is not serialized behind repository-wide checks. It blocks
-whitespace errors, formats and lints only staged files, runs the project's
-type-check command only when typed sources or compiler configuration are
-staged, and does not build unless `pre_commit_build: true` is set. Passing the
-hook is not full validation: run the broader checks above before opening or
-readying a pull request.
-
-<!-- /code-foundry-managed: validation -->
 
 ## Design-system styling (enforced by `@shadcn/lint`)
 
@@ -483,66 +237,6 @@ source comments so an inline disable cannot silently bypass these checks.
   `no-underscore-dangle` allow list in `.oxlintrc.json` — they are external
   contracts (vite defines, shell bridge), so name them deliberately.
 
-<!-- code-foundry-managed: tests-and-coverage -->
-
-## Tests and coverage
-
-- Add or update tests for behavior changes and regressions.
-- Keep unit, performance, integration, E2E, and smoke coverage in the suite where each applies.
-- Preserve project-specific coverage thresholds; do not lower them to make CI green.
-- Keep test data deterministic and remove secrets from logs and fixtures.
-- Use the narrowest test command while iterating, then run the affected package or workspace suite.
-
-<!-- /code-foundry-managed: tests-and-coverage -->
-
-<!-- code-foundry-managed: github-workflows-and-configuration -->
-
-## GitHub workflows and configuration
-
-- Keep workflows concise, independently runnable, and safe to re-run.
-- Use `push` for `main` and `pull_request` for `main` unless a workflow has a documented event-specific reason.
-- Give workflows clear names and jobs concise names; avoid repeating the workflow name in the job name.
-- Use per-workflow concurrency groups keyed by pull request or ref that cancel superseded pull-request runs while allowing independent workflows to run in parallel. Do not cancel in progress for pushes to `main`, release, publication, or deployment runs; let them queue.
-- Do not put `always()` on heavy jobs: it keeps a cancelled run alive and holding its concurrency group. Use `!cancelled()` for jobs that must run after upstream failures, and keep `always()` for lightweight aggregate gates only.
-- Keep setup language-aware and cache dependency downloads by lockfile; do not cache secrets, `node_modules`, virtual environments, or broad build output without a measured reason.
-- Use least-privilege permissions and pin action versions consistently with the template.
-- Keep CI, Test, Security, CodeQL, Draft Guard, Draft PR, Release PR, and Release concerns separated.
-- Security and CodeQL may skip when repository visibility or GitHub plan support does not permit them. Do not make an unavailable check required.
-- Optional Turborepo Remote Caching uses `TURBO_TOKEN` and `TURBO_TEAM`; do not add Vercel deployment behavior just to enable caching.
-- Update branch protection when adding or renaming required job checks; verify the actual GitHub status context.
-
-<!-- /code-foundry-managed: github-workflows-and-configuration -->
-
-<!-- code-foundry-managed: documentation-and-generated-files -->
-
-## Documentation and generated files
-
-- Update documentation when behavior, setup, configuration, commands, or operational procedures change.
-- Keep `.env.example` limited to variable names and safe placeholders.
-- Do not commit build output, caches, coverage output, dependency directories, generated credentials, or temporary files.
-- Preserve formatting and line-ending conventions from `.editorconfig` and `.gitattributes`.
-
-<!-- /code-foundry-managed: documentation-and-generated-files -->
-
-<!-- code-foundry-managed: completion-report -->
-
-## Completion report
-
-End every agent task with:
-
-```text
-Summary:
-Files changed:
-Validation:
-Skipped checks:
-Risks or follow-up:
-Branch/PR:
-```
-
-Use exact command names and outcomes. Mention external changes separately from local changes, and distinguish completed work from recommendations.
-
-<!-- /code-foundry-managed: completion-report -->
-
 ## Design canvas sync
 
 This repository's Claude design canvas is the Adea App canvas
@@ -554,3 +248,57 @@ fill in the **Design canvas** section of the MR template: list each changed view
 with its verbatim copy and the source files. After the MR merges, the canvas is
 republished from `main`. MRs with no user-visible change tick the "No
 user-visible change" box instead.
+
+## Merge requests
+
+GitLab is the forge: issues, merge requests, CI and releases all live at
+[gitlab.com/adea-ai/ade/adea](https://gitlab.com/adea-ai/ade/adea). GitHub is a read-only mirror.
+Never push branches or open pull requests there.
+
+- Check the open merge requests before you open one. Small fixes, docs and
+  chores go as commits on the repo's `chore/batch` merge request.
+- Open every merge request as a draft. Drafts get no CI, so push work in
+  progress as often as you like.
+- Use a Conventional Commits title. Merge requests are squashed, and
+  release-please builds the changelog from the squash commit.
+- Before you mark it ready, make sure it has no conflicts with `main` and every
+  review thread is resolved. CI should never run twice on the same change.
+- Marking ready is all you do. The ready queue starts the pipeline and adds the
+  merge request to the merge train, and the tests run on the train. Never merge
+  outside the train.
+- If a train run fails, push a fix. The queue arms it again but never retries a
+  failed run on its own.
+
+### Review threads
+
+- Reviewers (people, Codex, GitLab Duo) post each change request as its own
+  resolvable thread: a diff-line comment, "Start thread", or a submitted review.
+  With glab:
+  `glab api --method POST projects/<id>/merge_requests/<iid>/discussions -f body=...`,
+  adding `position[...]` from the merge request's `diff_refs` for a line comment.
+  `glab mr note` posts a comment that can't be resolved, so don't use it.
+- Read every note before you mark a merge request ready, after every push, and
+  before you call it done:
+  `glab api projects/<id>/merge_requests/<iid>/discussions`. `glab mr view`
+  misses them. Codex posts from the maintainer's account, so a note that looks
+  like yours may be a review.
+- Fix P1, P2 and "blocker" findings. For each thread, fix it and reply with the
+  commit, or reply with why not, then resolve it. Never resolve a thread without
+  a reply.
+- Reviewers sometimes post after the merge. Fix findings that still apply in a
+  new merge request.
+
+## Version control
+
+- Use GitButler (`but`) for every version-control write: branching, committing,
+  pushing, pulling and merge requests. Don't run `git checkout`, `git switch`,
+  `git stash`, `git commit`, `git push`, `git pull` or `git rebase`.
+- Work in the repository's main checkout. Run parallel work as separate
+  GitButler branches and dependent work as stacked branches. Don't create git
+  worktrees unless the maintainer asks for one.
+- Before the first `but push` or `but pr new` on a branch, check its upstream
+  with `git rev-parse --abbrev-ref <branch>@{upstream}`. If it names the default
+  branch (for example `origin/main`), run `git branch --unset-upstream <branch>`
+  first so the push creates `origin/<branch>`.
+- Leave uncommitted changes you didn't make alone, and don't edit the same
+  files until you know whose they are.

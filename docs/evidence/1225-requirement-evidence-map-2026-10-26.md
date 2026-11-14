@@ -1,4 +1,4 @@
-# #1225 requirement and A01–A40 evidence map — 2026-10-26 (rev. 2026-10-27)
+# #1225 requirement and A01–A40 evidence map: 2026-10-26 (rev. 2026-10-27)
 
 **Filename kept, date explained.** `2026-10-26` is the local authoring date (America/Puerto_Rico,
 AST, UTC−4) of this map and its base: base commit `6a7d360c…` was authored
@@ -21,17 +21,17 @@ snapshot; certifies nothing; closes no issue. [#1225](https://github.com/adea-ai
 and parent [#1183](https://github.com/adea-ai/adea/issues/1183) stay open. No production or live
 user data, credentials, or deployed or packaged artifacts were read.
 
-- **Evidence base:** `6a7d360cfdf38b05fd1a8336ddca013698f1f35e` —
+- **Evidence base:** `6a7d360cfdf38b05fd1a8336ddca013698f1f35e`:
   `feat(auth): add optional Resend email transport (#1667)`, 2026-10-26, branch
   `codex/opencode-1225-evidence-map-20261027` (from `main` at the same commit).
-- **Map head:** `2cca108f0f4a666ffdea1f25e066819b3840cb82` — parent of this revision on draft PR
+- **Map head:** `2cca108f0f4a666ffdea1f25e066819b3840cb82`: parent of this revision on draft PR
   [#1670](https://github.com/adea-ai/adea/pull/1670).
 - **Canonical mapping:**
   [docs/plans/m18-evidence-manifest.json](../plans/m18-evidence-manifest.json), repo `adea` pinned
   to `e8b75daa5cc996a4c0d84489a3885535c3045a2f` (`test(web): … (#1251)`, 2026-10-10), root
-  `663f2bd9133cd8bd3b4576224eb1caabf96cc34b`. The base is **383 commits ahead of that pin** —
+  `663f2bd9133cd8bd3b4576224eb1caabf96cc34b`. The base is **383 commits ahead of that pin**,
   GitHub compare of the same two commits: `status: ahead`, `ahead_by: 383`, `behind_by: 0`,
-  merge base = the pin — so the pin is an ancestor and the manifest is `stale: true`. The runner
+  merge base = the pin, so the pin is an ancestor and the manifest is `stale: true`. The runner
   prints `behind: 35` only because this checkout is shallow
   (`git rev-parse --is-shallow-repository` = `true`; local boundary `e00e5b41`,
   `docs(product): … (#1628)`): 35 is the local window, not the history between the two commits.
@@ -66,7 +66,7 @@ manifest's own gap text are what the repository can support.
   `packaged` or `deployed`.
 - **Disposition** was read **without `--run`**, so `passed`/`failed` are `0` by construction,
   no journey ran (`journeys: []`) and lexical discovery did not run (`discovered: []` on every
-  row). `untestable` is the runner's default for an evidence-less row whose discovery did not run —
+  row). `untestable` is the runner's default for an evidence-less row whose discovery did not run,
   **not** a finding that the behavior cannot be tested. The three `unavailable` rows
   (`REQ-150`, `REQ-151`, `REQ-155`) carry a readiness criterion whose method kind is
   `unavailable` or `not-claimed`.
@@ -77,7 +77,7 @@ manifest's own gap text are what the repository can support.
   own JUnit counts, sha256 and citing ids. **None of the 27 exists at the pin, and none was produced
   at the base.** Receipts live in `docs/plans/m18-evidence-runs/` (committed by
   [#1236](https://github.com/adea-ai/adea/pull/1236)); each receipt's name is its test path with
-  `/` replaced by `__` plus `.execution.json` — for example
+  `/` replaced by `__` plus `.execution.json`, for example
   [T01's receipt](../../docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-deny-policy.test.execution.json):
   `T01` apps__desktop__tests__dev-runtime-deny-policy · `T02` apps__desktop__tests__workspace-local-data · `T03` apps__web__test__account-directory-pages · `T04` apps__web__test__agent-profile-availability · `T05` apps__web__test__agent-profile-pin · `T06` apps__web__test__desktop-workspace-deletion · `T07` apps__web__test__integration__artifact-reference-routes · `T08` apps__web__test__lead-product-reader · `T09` apps__web__test__lead-turn-runtime · `T10` apps__web__test__lead-turn-sdk-adapter · `T11` apps__web__test__workspace-deletion · `T12` packages__api-client__tests__unit__lead-turns · `T13` packages__api-client__tests__unit__model-connections · `T14` packages__api-client__tests__unit__runtime-node-delivery · `T15` packages__data__tests__unit__account-directory-keys · `T16` packages__data__tests__unit__events-audience · `T17` packages__data__tests__unit__mutations-audience · `T18` packages__db__tests__integration__artifact-reference-service · `T19` packages__db__tests__unit__artifact-reference-policy · `T20` packages__db__tests__unit__group-participation-policy · `T21` packages__db__tests__unit__migration-snapshot-comparator · `T22` packages__types__tests__runtime-node-delivery · `T23` packages__workspace-ui__tests__unit__composer-submission-identity · `T24` packages__workspace-ui__tests__unit__lead-conversation-model · `T25` packages__workspace-ui__tests__unit__lead-model-state · `T26` packages__workspace-ui__tests__unit__lead-turn-presentation · `T27` packages__workspace-ui__tests__unit__lead-turn-state
 - **Provenance** cites readiness-criteria ids from
@@ -104,72 +104,72 @@ matching the manifest-declared sha256, **30/30** `sourceReferences` present. **T
 none** for this map. These are this run's output, not a restatement of the historical counts on
 [#1225](https://github.com/adea-ai/adea/issues/1225).
 
-## Matrix — 64 ids
+## Matrix: 64 ids
 
 | Id        | Status  | Disposition   | Evidence      | Provenance        | Open |
 | --------- | ------- | ------------- | ------------- | ----------------- | ---- |
 | `REQ-005` | carried | `skipped`     | `T04`         | `COST-01`         | 2    |
-| `REQ-012` | pending | `untestable`  | —             | —                 | 2    |
-| `REQ-033` | pending | `untestable`  | —             | —                 | 2    |
-| `REQ-059` | stale   | `skipped`     | `T02`         | —                 | 3    |
-| `REQ-108` | stale   | `skipped`     | `T25/T27`     | —                 | 3    |
-| `REQ-118` | stale   | `skipped`     | `T13/T25`     | —                 | 3    |
-| `REQ-119` | stale   | `skipped`     | `T04/T27`     | —                 | 3    |
-| `REQ-120` | pending | `untestable`  | —             | —                 | 1    |
-| `REQ-130` | stale   | `skipped`     | `T03/T26`     | —                 | 3    |
-| `REQ-131` | stale   | `skipped`     | `T12/T23`     | —                 | 3    |
-| `REQ-132` | stale   | `skipped`     | `T27`         | —                 | 3    |
-| `REQ-133` | pending | `untestable`  | —             | —                 | 2    |
-| `REQ-134` | stale   | `skipped`     | `T09/T27`     | —                 | 3    |
-| `REQ-135` | pending | `untestable`  | —             | `ACC-02/07`       | 2    |
-| `REQ-136` | pending | `untestable`  | —             | `ACC-01/03/04/05` | 2    |
-| `REQ-150` | pending | `unavailable` | —             | `COST-03/08`      | 1    |
-| `REQ-151` | pending | `unavailable` | —             | `COST-04/06`      | 1    |
-| `REQ-153` | pending | `untestable`  | —             | `OPS-02`          | 2    |
-| `REQ-154` | pending | `untestable`  | —             | `OPS-03`          | 2    |
-| `REQ-155` | pending | `unavailable` | —             | `COST-05/07`      | 1    |
-| `REQ-174` | stale   | `skipped`     | `T21`         | —                 | 3    |
-| `REQ-175` | pending | `untestable`  | —             | `OPS-05`          | 2    |
-| `REQ-176` | pending | `untestable`  | —             | `OPS-06`          | 2    |
-| `REQ-177` | pending | `untestable`  | —             | —                 | 1    |
-| `A01`     | carried | `skipped`     | `T24`         | —                 | 2    |
-| `A02`     | pending | `untestable`  | —             | —                 | 1    |
-| `A03`     | pending | `untestable`  | —             | —                 | 2    |
-| `A04`     | stale   | `skipped`     | `T03/T15`     | —                 | 2    |
-| `A05`     | pending | `untestable`  | —             | `COST-01`         | 1    |
-| `A06`     | pending | `untestable`  | —             | —                 | 1    |
-| `A07`     | stale   | `skipped`     | `T16/T20`     | —                 | 2    |
-| `A08`     | pending | `untestable`  | —             | —                 | 1    |
-| `A09`     | stale†  | `skipped`     | `T07/T18/T19` | —                 | 1    |
-| `A10`     | pending | `untestable`  | —             | `COST-01`         | 1    |
+| `REQ-012` | pending | `untestable`  | -             | -                 | 2    |
+| `REQ-033` | pending | `untestable`  | -             | -                 | 2    |
+| `REQ-059` | stale   | `skipped`     | `T02`         | -                 | 3    |
+| `REQ-108` | stale   | `skipped`     | `T25/T27`     | -                 | 3    |
+| `REQ-118` | stale   | `skipped`     | `T13/T25`     | -                 | 3    |
+| `REQ-119` | stale   | `skipped`     | `T04/T27`     | -                 | 3    |
+| `REQ-120` | pending | `untestable`  | -             | -                 | 1    |
+| `REQ-130` | stale   | `skipped`     | `T03/T26`     | -                 | 3    |
+| `REQ-131` | stale   | `skipped`     | `T12/T23`     | -                 | 3    |
+| `REQ-132` | stale   | `skipped`     | `T27`         | -                 | 3    |
+| `REQ-133` | pending | `untestable`  | -             | -                 | 2    |
+| `REQ-134` | stale   | `skipped`     | `T09/T27`     | -                 | 3    |
+| `REQ-135` | pending | `untestable`  | -             | `ACC-02/07`       | 2    |
+| `REQ-136` | pending | `untestable`  | -             | `ACC-01/03/04/05` | 2    |
+| `REQ-150` | pending | `unavailable` | -             | `COST-03/08`      | 1    |
+| `REQ-151` | pending | `unavailable` | -             | `COST-04/06`      | 1    |
+| `REQ-153` | pending | `untestable`  | -             | `OPS-02`          | 2    |
+| `REQ-154` | pending | `untestable`  | -             | `OPS-03`          | 2    |
+| `REQ-155` | pending | `unavailable` | -             | `COST-05/07`      | 1    |
+| `REQ-174` | stale   | `skipped`     | `T21`         | -                 | 3    |
+| `REQ-175` | pending | `untestable`  | -             | `OPS-05`          | 2    |
+| `REQ-176` | pending | `untestable`  | -             | `OPS-06`          | 2    |
+| `REQ-177` | pending | `untestable`  | -             | -                 | 1    |
+| `A01`     | carried | `skipped`     | `T24`         | -                 | 2    |
+| `A02`     | pending | `untestable`  | -             | -                 | 1    |
+| `A03`     | pending | `untestable`  | -             | -                 | 2    |
+| `A04`     | stale   | `skipped`     | `T03/T15`     | -                 | 2    |
+| `A05`     | pending | `untestable`  | -             | `COST-01`         | 1    |
+| `A06`     | pending | `untestable`  | -             | -                 | 1    |
+| `A07`     | stale   | `skipped`     | `T16/T20`     | -                 | 2    |
+| `A08`     | pending | `untestable`  | -             | -                 | 1    |
+| `A09`     | stale†  | `skipped`     | `T07/T18/T19` | -                 | 1    |
+| `A10`     | pending | `untestable`  | -             | `COST-01`         | 1    |
 | `A11`     | carried | `skipped`     | `T05`         | `ACC-06`          | 2    |
-| `A12`     | pending | `untestable`  | —             | `COST-01`         | 1    |
-| `A13`     | pending | `untestable`  | —             | —                 | 1    |
-| `A14`     | pending | `untestable`  | —             | —                 | 2    |
-| `A15`     | pending | `untestable`  | —             | —                 | 1    |
-| `A16`     | stale   | `skipped`     | `T09`         | —                 | 2    |
-| `A17`     | pending | `untestable`  | —             | —                 | 1    |
-| `A18`     | stale   | `skipped`     | `T09/T27`     | —                 | 1    |
-| `A19`     | pending | `untestable`  | —             | —                 | 1    |
-| `A20`     | stale   | `skipped`     | `T09/T10`     | —                 | 2    |
-| `A21`     | pending | `untestable`  | —             | —                 | 1    |
-| `A22`     | pending | `untestable`  | —             | —                 | 1    |
-| `A23`     | stale   | `skipped`     | `T14/T17/T22` | —                 | 2    |
-| `A24`     | stale   | `skipped`     | `T16/T27`     | —                 | 2    |
-| `A25`     | pending | `untestable`  | —             | `ACC-01/02/07`    | 1    |
-| `A26`     | pending | `untestable`  | —             | —                 | 2    |
+| `A12`     | pending | `untestable`  | -             | `COST-01`         | 1    |
+| `A13`     | pending | `untestable`  | -             | -                 | 1    |
+| `A14`     | pending | `untestable`  | -             | -                 | 2    |
+| `A15`     | pending | `untestable`  | -             | -                 | 1    |
+| `A16`     | stale   | `skipped`     | `T09`         | -                 | 2    |
+| `A17`     | pending | `untestable`  | -             | -                 | 1    |
+| `A18`     | stale   | `skipped`     | `T09/T27`     | -                 | 1    |
+| `A19`     | pending | `untestable`  | -             | -                 | 1    |
+| `A20`     | stale   | `skipped`     | `T09/T10`     | -                 | 2    |
+| `A21`     | pending | `untestable`  | -             | -                 | 1    |
+| `A22`     | pending | `untestable`  | -             | -                 | 1    |
+| `A23`     | stale   | `skipped`     | `T14/T17/T22` | -                 | 2    |
+| `A24`     | stale   | `skipped`     | `T16/T27`     | -                 | 2    |
+| `A25`     | pending | `untestable`  | -             | `ACC-01/02/07`    | 1    |
+| `A26`     | pending | `untestable`  | -             | -                 | 2    |
 | `A27`     | stale   | `skipped`     | `T02/T11`     | `OPS-09`          | 2    |
-| `A28`     | pending | `untestable`  | —             | —                 | 1    |
-| `A29`     | stale   | `skipped`     | `T08`         | —                 | 2    |
-| `A30`     | stale   | `skipped`     | `T21`         | —                 | 3    |
-| `A31`     | pending | `untestable`  | —             | `OPS-06`          | 1    |
-| `A32`     | pending | `untestable`  | —             | —                 | 2    |
-| `A33`     | pending | `untestable`  | —             | —                 | 2    |
+| `A28`     | pending | `untestable`  | -             | -                 | 1    |
+| `A29`     | stale   | `skipped`     | `T08`         | -                 | 2    |
+| `A30`     | stale   | `skipped`     | `T21`         | -                 | 3    |
+| `A31`     | pending | `untestable`  | -             | `OPS-06`          | 1    |
+| `A32`     | pending | `untestable`  | -             | -                 | 2    |
+| `A33`     | pending | `untestable`  | -             | -                 | 2    |
 | `A34`     | stale   | `skipped`     | `T04/T25/T27` | `COST-02`         | 2    |
 | `A35`     | carried | `skipped`     | `T06/T11`     | `OPS-08`          | 2    |
-| `A36`     | pending | `untestable`  | —             | `OPS-09`          | 1    |
-| `A37`     | pending | `untestable`  | —             | —                 | 2    |
-| `A38`     | stale   | `skipped`     | `T01/T02`     | —                 | 2    |
+| `A36`     | pending | `untestable`  | -             | `OPS-09`          | 1    |
+| `A37`     | pending | `untestable`  | -             | -                 | 2    |
+| `A38`     | stale   | `skipped`     | `T01/T02`     | -                 | 2    |
 | `A39`     | stale   | `skipped`     | `T13/T25`     | `COST-02`         | 3    |
 | `A40`     | stale   | `skipped`     | `T09/T27`     | `COST-02`         | 3    |
 
@@ -182,7 +182,7 @@ at [docs/evidence/m12-541-manual-a11y-certification-2026-10-06.md](m12-541-manua
 ## Packaged and deployed candidates
 
 Candidate references: **0**; `compatibility.contractVersions`: **empty**. No committed JSON here
-carries `schema: "adea.evidence.candidate.v1"` — the literal appears only in the manifest's prose
+carries `schema: "adea.evidence.candidate.v1"`; the literal appears only in the manifest's prose
 record, never as a candidate envelope. The runner reports `candidates.status: missing` (“No
 candidate artifact manifest was supplied, so no packaged or deployed candidate can be bound to a
 commit.”). The source candidate line is
@@ -191,7 +191,7 @@ packaged or deployed artifact. So **all 64 ids are `unavailable` for packaged an
 evidence** and `candidate-compatible` stays **0 of 64**; gates `packaged-native` and `deployed`
 are open.
 
-## External gates (9) — all open
+## External gates (9): all open
 
 | Gate                      | Owner                | Why it stays open                                                                                              |
 | ------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -264,16 +264,16 @@ Neither runner executes product tests without `--run`, and `--run` was not used 
 
 ## Checks for this document
 
-- `bun run format:check` — **pass**, “All matched files use the correct format” (oxfmt, 3203
+- `bun run format:check`: **pass**, “All matched files use the correct format” (oxfmt, 3203
   files). This file was written, then normalised with
   `oxfmt --write docs/evidence/1225-requirement-evidence-map-2026-10-26.md`.
-- `bun test scripts/docs-boundary.test.ts` — **pass**, 4 pass, 0 fail, 15 expect() calls. The link
+- `bun test scripts/docs-boundary.test.ts`: **pass**, 4 pass, 0 fail, 15 expect() calls. The link
   check first rejected a directory link to `docs/plans/m18-evidence-runs/`; the doc now links T01's
   concrete receipt file instead.
-- Cross-check of this matrix against parent blob `2cca108f…` — **pass**, 15/15: 64 rows (24 REQ +
+- Cross-check of this matrix against parent blob `2cca108f…`: **pass**, 15/15: 64 rows (24 REQ +
   40 A) in original order; per-row status, disposition, evidence T-codes, provenance ids and open
   counts all match; A09 alone carries the †; all 27 receipt codes and all 21 criteria present; 117
   open items; 9 external gates; 22 dependency/reuse ids; 8 exact SHAs; no completion claims; 7
   relative links resolve; filename note present.
-- `bun run lint`, `typecheck`, `build`, product tests — **not run**: this revision is
+- `bun run lint`, `typecheck`, `build`, product tests: **not run**: this revision is
   documentation only and changes no product code, test or snapshot; no suite was re-run for this map.

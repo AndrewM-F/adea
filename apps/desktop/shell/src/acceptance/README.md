@@ -76,7 +76,7 @@ operation or browser-profile access. The installed-app acceptance guard remains
 closed. Full installed Chat/Dev, persistent-restart, accessibility, performance
 and soak acceptance remain open. The [Chat certification evidence map](../../../../../docs/guides/chat-certification-evidence-map.md)
 tracks each #536 row and the executable work still needed.
-The [first native canary review checklist](../../../../../docs/guides/isolated-native-canary-review.md)
+The [first native canary review checklist](https://adea.dev/docs/reference/adea/)
 identifies the separate no-LaunchServices operation and its unresolved source
 gates; it does not authorize or provide a runnable native command.
 

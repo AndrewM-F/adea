@@ -3,27 +3,27 @@
 **Scope:** issue #1560. This is the adapter-side contract that PR #1559's
 offline, fail-closed Railway production-source planner binds to: the
 authoritative, non-secret schema provenance, the normalized shape, and the
-refusal rules. It is **offline qualification only** — it is not live provider
+refusal rules. It is **offline qualification only**; it is not live provider
 acceptance, and nothing here authorizes a Railway login, a credential read, a
 production read, a deployment, or any change to production configuration.
 
 ## Provenance (non-secret, internal contract)
 
-| Field                    | Value                                                                                                         |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| Provider                 | Railway                                                                                                       |
-| Contract                 | **this repository's own normalized adapter contract** — an internal contract, not a published provider schema |
-| Schema citation          | **none** — a generic API overview is not a schema citation, and no fixture here matches a captured one        |
-| Reference overview       | <https://docs.railway.com/reference/public-api> — a pointer for a later owner, **not evidence**               |
-| Provider qualification   | **pending** — qualifying the adapter needs a recorded provider capture, which this repository has not taken   |
-| Retrieved                | 2026-10-21                                                                                                    |
-| Captured provider output | **no** — the fixtures are normalized placeholders                                                             |
-| Identity evidence        | **none** — the production project, service and environment are not established in this repository             |
+| Field                    | Value                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| Provider                 | Railway                                                                                                      |
+| Contract                 | **this repository's own normalized adapter contract**: an internal contract, not a published provider schema |
+| Schema citation          | **none**: a generic API overview is not a schema citation, and no fixture here matches a captured one        |
+| Reference overview       | <https://docs.railway.com/reference/public-api>: a pointer for a later owner, **not evidence**               |
+| Provider qualification   | **pending**: qualifying the adapter needs a recorded provider capture, which this repository has not taken   |
+| Retrieved                | 2026-10-21                                                                                                   |
+| Captured provider output | **no**: the fixtures are normalized placeholders                                                             |
+| Identity evidence        | **none**: the production project, service and environment are not established in this repository             |
 
 The normalized deployment shape binds the deployment identifier, the project,
 the service, the environment, the **status** and the creation timestamp. The
 status is a normalized field: this repository's own vocabulary, in which
-`success`, `running` and `active` are the in-service statuses — the same
+`success`, `running` and `active` are the in-service statuses; the same
 three the planner's rule reads. Normalization never invents a field: a
 payload that does not carry the declared fields is reported as malformed, and
 a status outside the vocabulary is malformed too, because a status the
@@ -57,7 +57,7 @@ deliberately does not.
 
 ## The binding rule and the refusals
 
-A plan binds the deployment history to **all three** identifiers — project,
+A plan binds the deployment history to **all three** identifiers, project,
 service and environment. A source in which any deployment does not match all
 three is refused in full; a partial match never yields a plan.
 
@@ -104,8 +104,8 @@ deployment that names another project, another service or another environment.
 
 The boundary is **proven, not asserted**: `scripts/railway-production-source-contract.test.ts`
 runs the planner over the contract's own output and shows the **genuine
-positive** — the verdict is `planned` and the plan carries no refusal at all,
-not merely the absence of one particular refusal — and alongside it, that the
+positive**; the verdict is `planned` and the plan carries no refusal at all,
+not merely the absence of one particular refusal, and alongside it, that the
 provider's field names are refused on the content (the deployments name no
 identity the plan can bind), that a payload that is not the normalized shape is
 refused as unnormalized, that a deployment of another project, service or

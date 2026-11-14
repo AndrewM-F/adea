@@ -2,7 +2,7 @@
 
 This is the HTTP contract the group Agent view (#1825) and the manage-group dialog build on. It covers who can
 see and act in a group, and the routes that read and change that. The roster routes themselves (create a group,
-replace its roster from a selection) are described in [group-audience-ui.md](group-audience-ui.md).
+replace its roster from a selection) are described in [group-audience-ui.md](https://adea.dev/docs/reference/adea/).
 
 All routes live under `/api/v1/workspaces/{workspaceId}` and use the session cookie. The typed client methods are
 in `packages/api-client/src/index.ts`.

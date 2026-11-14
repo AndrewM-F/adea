@@ -151,9 +151,9 @@ its withdrawal digest. The clean member keeps its admission, its channel and its
 important finding. The restored pre-cutover image has no fence columns at all, so the fence the
 window wrote is gone; the forward-only recovery re-adds the columns as null, so the migrated
 database cannot tell that the window was ever declared. **After any point-in-time restore the
-cohort has to be fenced again.** The evidence the fence classified did survive the restore — the
+cohort has to be fenced again.** The evidence the fence classified did survive the restore; the
 uncertain attempt is still uncertain, the in-flight attempt is still in flight, the terminal
-attempt is still terminal — so the second declaration produces exactly the same four dispositions.
+attempt is still terminal, so the second declaration produces exactly the same four dispositions.
 The populated data survives the restore and the recovery unchanged: the same five admissions, the
 same five runtime rows and exactly the same seven messages.
 
@@ -177,7 +177,7 @@ the two planned database names and then dropped them by name:
   succeeded, and
 - the teardown dropped **both planned names** with `DROP DATABASE IF EXISTS ... WITH (FORCE)`.
 
-So a `CREATE DATABASE` that failed — a duplicate name being the obvious case — would still leave
+So a `CREATE DATABASE` that failed, a duplicate name being the obvious case, would still leave
 the teardown holding a name it never created, and the teardown would then issue a force-drop
 against a database it did not own. The repair is in the same test file; no production code, schema
 or data was involved.
@@ -201,14 +201,14 @@ Ownership is now a record, not a name:
 - `CREATE DATABASE` runs through one helper that records `created` only after the server confirms
   it, and records `refused` or `unresolved` **before** the failure propagates, so a failed
   creation is never recorded as a creation.
-- A SQLSTATE is a definite server answer and is a refusal; every other failure shape — a dropped
-  connection, a timeout, an unknown error — leaves the outcome unresolved, and an unresolved
+- A SQLSTATE is a definite server answer and is a refusal; every other failure shape; a dropped
+  connection, a timeout, an unknown error, leaves the outcome unresolved, and an unresolved
   outcome is never read as "not created".
 - The teardown drops **only** the names the record says are `created`. The planned name and its
   prefix are never ownership evidence; the prefix is still checked on an already-owned name as a
   second guard.
-- The point-in-time rollback inside the scenario — which drops and re-creates the scratch
-  database — goes through the same ownership check, so a mis-planned name can never reach a drop
+- The point-in-time rollback inside the scenario: which drops and re-creates the scratch
+  database, goes through the same ownership check, so a mis-planned name can never reach a drop
   there either.
 - An unresolved creation is reported, and the cleanup **fails** on it rather than passing
   silently: a run that cannot prove what it left behind is not a clean cleanup.
@@ -220,7 +220,7 @@ Ownership is now a record, not a name:
 Eleven deterministic tests, in the `the disposable database ownership boundary (no database needed)`
 block, drive the ownership record, the cleanup and the teardown with the exact failures the server
 can raise. They use a fake drop and a fake `CREATE`, so they need no instance and run wherever the
-suite runs — including in a lane that never provisions a database.
+suite runs, including in a lane that never provisions a database.
 
 | Test                                                                                             | Claim                                                                                                                                          |
 | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -238,7 +238,7 @@ suite runs — including in a lane that never provisions a database.
 
 The eleven run in the ordinary lane, where no database is provisioned at all: with
 `MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL` absent and `CI` unset, the file runs **13 pass, 0 fail,
-15 skipped** — the 15 skipped are the database-backed cases, and a skip is not a proof of them.
+15 skipped**; the 15 skipped are the database-backed cases, and a skip is not a proof of them.
 
 ### The review round on `8ef6e286d`
 
@@ -259,7 +259,7 @@ evaluates the ledger **always**:
   collected together with the shared disposal's own failures, so one failed step does not hide the
   next;
 - a **refused** creation is now reported by name as well as an unresolved one. A refusal is a
-  definite answer — the server rejected the statement, so this run created nothing — but the name
+  definite answer, the server rejected the statement, so this run created nothing, but the name
   is one this run does not own, and saying so by name is what makes the cleanup honest. Both a
   refusal and an unresolved outcome fail the cleanup, because neither leaves a provably clean state
   behind;
@@ -270,14 +270,14 @@ evaluates the ledger **always**:
 five-character SQLSTATE as a definite refusal. That is too wide: `08007` (connection failure) and
 `40003` (statement completion unknown) mean the server may have **committed** the statement before
 the client lost the answer, so neither is a refusal, and an unrecognised code or an unrecognised
-error shape is unknown as well. The refusal set is now narrow and justified — `3D000`
+error shape is unknown as well. The refusal set is now narrow and justified, `3D000`
 (invalid_catalog_name), `42501` (insufficient_privilege), `42601` (syntax_error) and `42P04`
 (duplicate_database): the four cases where the statement was rejected and created nothing.
 Everything else is unresolved.
 
 The safety property does not depend on that classification at all: **only a confirmed success is
 ever droppable**, so a mis-classified outcome still cannot reach a drop. The classification decides
-only what the cleanup _reports_ — a definite refusal or an open question — never what it destroys.
+only what the cleanup _reports_, a definite refusal or an open question, never what it destroys.
 
 Neither issue was ever observed live: no duplicate name collided, no database outside this run's
 own throwaway instance was dropped, and no statement's outcome was ever lost. They are harness
@@ -296,7 +296,7 @@ edges, found by review, and **no live exploit and no production defect is claime
   operator identity system, so who may declare the window and how the cohort is chosen are
   operational decisions this record does not make. Production lock durations and production-sized
   data volumes are not measured here; the synthetic timings in
-  [m18-1222-legacy-audience-quarantine-qualification.md](m18-1222-legacy-audience-quarantine-qualification.md)
+  [m18-1222-legacy-audience-quarantine-qualification.md](https://adea.dev/docs/reference/adea/)
   are not production estimates either.
 - **Native gate.** The runtime's native session inventory is not a database family. No user's
   native session file is read, no runtime host is contacted, and the native-session family stays
@@ -315,9 +315,9 @@ edges, found by review, and **no live exploit and no production defect is claime
   database. It is not a logical dump, it carries no role or privilege model, and it does not
   model a partially-written or torn restore, a restore onto a different PostgreSQL major version,
   or a restore that carries a partially applied migration.
-- **Scope of the fence slice.** The fence's own mechanics — attribution immutability, the refusal
+- **Scope of the fence slice.** The fence's own mechanics, attribution immutability, the refusal
   of a partial attribution, the outsider's isolation, the lock order, the publication block and the
-  archived-history rules — are owned by #1244 and were not re-proved here.
+  archived-history rules, are owned by #1244 and were not re-proved here.
 
 ## Validation
 
@@ -364,7 +364,7 @@ passed **18 pass, 0 fail** as well, 4.09 s, on the repaired tree.
 
 Earlier, while the shared machine was under heavy load (load averages 57–91 with several lanes
 running), the same default-timeout run reported **15 pass, 3 fail**, exit 1, and all three
-failures were `this test timed out after 5000ms` rather than an assertion failure — among them
+failures were `this test timed out after 5000ms` rather than an assertion failure, among them
 `A31 fencing a terminal admission records attribution and blocks unpublished results without
 rewriting history` at 5009.96 ms. Those timeouts are load-induced, and the file is not touched by
 this change; both observations are recorded here rather than waived.

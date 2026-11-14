@@ -138,7 +138,7 @@ What this source does **not** decide, and what the deployment must therefore sup
 
 - the access control list that makes the location private, so that no other principal and no
   unsigned request can read the objects;
-- the absence of a public alias for the same objects — a public URL, a public CDN route, a public
+- the absence of a public alias for the same objects; a public URL, a public CDN route, a public
   bucket or prefix, or any other route the storage provider may expose for them;
 - the expiry of any signed URL or temporary credential the storage adapter may use.
 

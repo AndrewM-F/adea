@@ -26,7 +26,7 @@ Plane and runtime-node authority established by M10/M11.
 The existing app is one SolidJS UI served by `apps/web` and wrapped by
 Electrobun 2.0.1 using Bun 1.4 and bundled CEF. ADRs
 [0006](./0006-browser-lanes-and-desktop-shell.md),
-[0007](./0007-solid-tanstack-start.md), and
+[0007](https://adea.dev/docs/reference/adea/), and
 [0008](./0008-build-bundler-vite-vs-bun.md) remain controlling. The existing
 HTTP invoke/SSE desktop bridge is generic request/event plumbing; it is neither
 a PTY transport nor an authorization boundary.

@@ -25,7 +25,7 @@ working production ACP stream or successful assistant response.
   The memory preamble never enters this projection; legacy/memory-only receipts
   remain textless. It is a content-bearing delivery fact, never evidence of
   harness consumption or an assistant response. See the
-  [history/prompt evidence](runtime-transcript-history-1396.md).
+  [history/prompt evidence](https://adea.dev/docs/reference/adea/).
 - The register appends lifecycle facts and observed run transitions. Process
   exit or run completion does not prove a final assistant answer. Without an
   injected ACP driver, it uses the typed unavailable fallback. The production

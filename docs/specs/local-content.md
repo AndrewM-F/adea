@@ -3,7 +3,7 @@
 The encrypted local store for private Task and Message content. This page is the
 contract to read before touching
 `apps/desktop/shell/src/commands.ts`; the decision behind it is
-[ADR 0003](../decisions/0003-local-private-content-authority.md).
+[ADR 0003](https://adea.dev/docs/reference/adea/).
 
 > **Implementation note (2026-09-12):** the desktop shell is now Electrobun
 > (Bun + CEF); see [ADR 0006](../decisions/0006-browser-lanes-and-desktop-shell.md).
@@ -119,7 +119,7 @@ verifies under the new key. `local_content_rotate_key` resumes from the row.
 
 ## Workspace memory
 
-[ADR 0012](../decisions/0012-workspace-memory-connections-sharing.md) adds the
+[ADR 0012](https://adea.dev/docs/reference/adea/) adds the
 `memory_entry` content type: short plain-text notes owned by exactly one
 workspace and injected into harness sessions that launch there
 ([dev-runtime.md](./dev-runtime.md), "Initial prompt delivery"). This section

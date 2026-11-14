@@ -4,10 +4,6 @@ Scene and asset manifest contracts plus the shell-to-engine spatial protocol
 for Adea workspaces. It provides types, mount manifests, URL helpers, and
 telemetry validation without a rendering engine, binaries, or secrets.
 
-Consolidates the former `@adea-ai/asset-manifests` and `@adea-ai/spatial-protocol`
-packages, which always released together; both are deprecated in favor of this
-package.
-
 - `asset-manifests.ts`: typed scene data shapes: `SceneManifest`, `SceneZone`,
   `SceneStartPosition`, assigned-props manifests, static-field asset URLs.
 - `manifests.ts`: `hqHomeManifest` / `hqWorkManifest` mount constants (mirrors

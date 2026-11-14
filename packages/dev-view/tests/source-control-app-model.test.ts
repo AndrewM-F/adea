@@ -702,7 +702,7 @@ describe('file kinds', () => {
   test('names map to a broad type for the file icon', () => {
     expect(fileKind('src/app.tsx')).toBe('code')
     expect(fileKind('package.json')).toBe('data')
-    expect(fileKind('docs/README.md')).toBe('doc')
+    expect(fileKind('notes/README.md')).toBe('doc')
     expect(fileKind('assets/logo.png')).toBe('image')
     expect(fileKind('.github/workflows/ci.yml')).toBe('config')
     expect(fileKind('Dockerfile')).toBe('config')

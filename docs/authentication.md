@@ -96,8 +96,8 @@ Server modules and Better Auth server entry points are excluded from the client 
 - The service and its PostgreSQL connection are request-owned. Nothing is cached at module scope,
   and each request closes its connection (or registers `close` with the request scope's cleanup),
   so a Cloudflare Worker never reuses one request's socket in another.
-- Every `Set-Cookie` Better Auth returns — signup, sign-in, renewal/refresh, account switch,
-  revocation, logout — is persisted through the caller's request context. A credential call reads
+- Every `Set-Cookie` Better Auth returns: signup, sign-in, renewal/refresh, account switch,
+  revocation, logout, is persisted through the caller's request context. A credential call reads
   its session back through the cookie it just issued, never the request's incoming cookie, so a
   sign-in or account switch cannot resolve the pre-login account.
 - Mailbox proof precedes email-based authority. `profile.email` is populated only for a verified
@@ -212,8 +212,8 @@ permission.
   token, whatever has changed in the workspace since. Previewing requires sign-in: a guest gets
   `401` and no workspace details, and the page sends them through sign-in first. Where the
   workspace's work runs is not part of an invitation, so the page says the location is unknown.
-- `POST /api/workspace-invitations/accept { token }` requires a signed-in account — temporary
-  guests get `401` and the page sends them through sign-in — whose provider email matches the
+- `POST /api/workspace-invitations/accept { token }` requires a signed-in account, temporary
+  guests get `401` and the page sends them through sign-in, whose provider email matches the
   invitation (case-insensitive). The first acceptance creates the membership, appended to the end of
   the joiner's own workspace order, and settles the invitation; a replay by the same user returns
   the same workspace and changes nothing. Unknown, expired, revoked, already-used and wrong-email
@@ -265,7 +265,7 @@ The self-hosted move follows the same rules:
 1. Initialize the provider-owned Better Auth tables on the fresh PostgreSQL instance using the
    provider's supported process. (Remaining work: the schema-init command is not yet wired into a
    deploy step. The service already uses Better Auth's built-in Kysely PostgreSQL adapter through
-   the auth-owned `pg.Pool` from `createPostgresAuthDatabase()` — see `packages/auth/README.md`.)
+   the auth-owned `pg.Pool` from `createPostgresAuthDatabase()`, see `packages/auth/README.md`.)
 2. `createBetterAuthDriver` implements `AuthDriver` and retains the provider/subject identity key
    under the `better-auth` provider name.
 3. The `@adea-ai/auth/client` and `@adea-ai/auth/server` constructors are backed by Better Auth.

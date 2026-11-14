@@ -8,7 +8,7 @@ mapping in `packages/workspace-ui/src/virtual-scene-wire.ts`. The engine side li
 Agent Sim repository and implements the frame half described here.
 
 **Changelog discipline:** a change to the behaviour described here lands in the same commit as the
-update to this page (see `.github/CONTRIBUTING.md`).
+update to this page (see [CONTRIBUTING.md](../../CONTRIBUTING.md)).
 
 ## Purpose and boundary
 
