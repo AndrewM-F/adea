@@ -58,17 +58,27 @@ test('an unopened picker loads nothing and asks the runtime nothing', async ({ p
   expect(pickerRequests.get(page)).toEqual([])
 })
 
-test('the sources list New project, Local folder, GitHub and Git URL, and search narrows them', async ({
+test('the sources list New project, Local folder, GitHub, GitLab and Git URL, and search narrows them', async ({
   page,
 }) => {
   await openNewProject(page)
-  for (const name of ['New project', 'Local folder', 'GitHub repository', 'Git URL'])
-    await expect(option(page, name)).toBeVisible()
+  const sources = page.getByRole('group', { name: 'Sources' }).getByRole('option')
+  await expect(sources).toHaveText([
+    /New project/,
+    /Local folder/,
+    /GitHub repository/,
+    /GitLab repository/,
+    /Git URL/,
+  ])
+  // Each hosted source is named by its forge's logo; Git URL is the any-host catch-all.
+  await expect(option(page, 'GitHub repository').locator('svg path')).toHaveCount(1)
+  await expect(option(page, 'GitLab repository').locator('svg path')).toHaveCount(1)
   // Authorized folders are offered as recent folders; a revoked one is not.
   await expect(option(page, 'platform')).toBeVisible()
   await expect(option(page, 'revoked')).toHaveCount(0)
   await search(page).fill('git')
   await expect(option(page, 'GitHub repository')).toBeVisible()
+  await expect(option(page, 'GitLab repository')).toBeVisible()
   await expect(option(page, 'Git URL')).toBeVisible()
   await expect(option(page, 'Local folder')).toHaveCount(0)
 })
@@ -146,6 +156,27 @@ test('GitHub lists the account repositories and clones one named after the repo'
       host: 'github.com',
       ownerPath: 'fixture',
       repository: 'repository',
+    },
+  })
+})
+
+test('GitLab lists the account projects and clones one with its nested group path', async ({
+  page,
+}) => {
+  await openNewProject(page)
+  await option(page, 'GitLab repository').click()
+  await expect(search(page)).toHaveAttribute('placeholder', 'Search your GitLab projects…')
+  await expect(option(page, 'widgets')).toBeVisible()
+  await option(page, 'widgets').click()
+  await expect(page.getByTestId('created-names')).toHaveText('["widgets"]')
+  const clones = JSON.parse((await page.getByTestId('clones').textContent()) ?? '[]')
+  expect(clones[0]).toMatchObject({
+    mode: 'managed',
+    remote: {
+      provider: 'gitlab',
+      host: 'gitlab.com',
+      ownerPath: 'fixture-group/platform',
+      repository: 'widgets',
     },
   })
 })

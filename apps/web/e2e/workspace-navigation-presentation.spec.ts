@@ -112,6 +112,48 @@ test('WorkspaceNavigation releases the shared utility identity in Agent and Virt
   expect((await report()).utility.runtimeSessionId).toBeUndefined()
 })
 
+test('the top bar draws only the sidebar toggles the open view composes', async ({ page }) => {
+  await page.route('**' + path, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<html><head></head><body><div id="harness-root"></div></body></html>',
+    })
+  )
+  await page.goto(path)
+  const app = resolve(
+    process.cwd(),
+    'apps/web/e2e/helpers/workspace-navigation-presentation-harness-app.tsx'
+  )
+  await page.addScriptTag({ type: 'module', content: `import '${'/@fs' + app}'` })
+  await page.waitForFunction(() => Boolean(window.workspaceNavigationPresentationHarness))
+  await expect(page.getByRole('treeitem', { name: 'main', exact: true })).toBeVisible()
+
+  const sidebarToggle = page.getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
+  const utilityToggle = page.getByRole('button', { name: /^(Expand|Collapse) utility sidebar$/ })
+  const divider = page.locator('[data-topbar-sidebar-divider]')
+  // Dev composes both sidebars, so both toggles and the trailing divider show.
+  await expect(sidebarToggle).toHaveCount(1)
+  await expect(utilityToggle).toHaveCount(1)
+  await expect(divider).toHaveCount(1)
+
+  // The App Library is a full-width page: no sidebar, so no toggle on either side.
+  await page
+    .getByRole('navigation', { name: 'ADEA navigation' })
+    .getByRole('button', { name: 'App Library', exact: true })
+    .click()
+  await expect(page.getByRole('searchbox', { name: 'Search apps' })).toBeVisible()
+  await expect(sidebarToggle).toHaveCount(0)
+  await expect(utilityToggle).toHaveCount(0)
+  await expect(divider).toHaveCount(0)
+
+  await page
+    .getByRole('navigation', { name: 'ADEA navigation' })
+    .getByRole('button', { name: 'Dev view', exact: true })
+    .click()
+  await expect(sidebarToggle).toHaveCount(1)
+  await expect(divider).toHaveCount(1)
+})
+
 test('Agent view puts Threads in the right sidebar instead of the developer utilities', async ({
   page,
 }) => {

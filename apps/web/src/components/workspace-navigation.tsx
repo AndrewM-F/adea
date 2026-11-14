@@ -2,6 +2,7 @@
 // entry feeds it the cookie bootstrap, the desktop entry feeds it the shell
 // session bootstrap. Anything desktop-only is a flag-guarded surface
 // (`updates`, account handlers, `platform`), never a forked render tree.
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import {
   createComputed,
   createEffect,
@@ -124,6 +125,7 @@ import {
   resolveWorkspaceApp,
   setWorkspaceAppEnabled,
   workspaceApps,
+  workspaceFrameLayout,
   type WorkspaceAppId,
 } from '@adea-ai/workspace-ui/workspace-apps'
 import {
@@ -1026,12 +1028,22 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const view = (): WorkspaceView => activeApp()?.view ?? 'agent'
   const designerActive = () =>
     view() === 'virtual' && (roomDesignerEnabled() || characterDesignerEnabled())
-  const contextualUtilitiesAvailable = () =>
-    ['dev', 'agent', 'virtual'].includes(activeAppId()) &&
-    !libraryOpen() &&
-    !homeOpen() &&
-    !designerActive() &&
-    !(view() === 'dev' && props.remoteDevActive?.())
+  // The open view's composed frame: which sidebars it has. The top bar draws a
+  // toggle only for a region the layout includes, so a full-width page (the App
+  // Library, Home, Kanban, Usage, the designers) shows neither toggle. A plain accessor,
+  // not a memo: it reads the URL search, which is declared further down.
+  const frameLayout = () =>
+    workspaceFrameLayout({
+      app: activeApp(),
+      libraryOpen: libraryOpen(),
+      homeOpen: homeOpen(),
+      designerActive: designerActive(),
+      // The Agent shell's skeleton or error state mounts no sidebar yet.
+      sidebarUnavailable: agentShellBootstrapFallback(),
+      // Remote Dev brings its own utilities.
+      utilitiesUnavailable: view() === 'dev' && Boolean(props.remoteDevActive?.()),
+    })
+  const contextualUtilitiesAvailable = () => frameLayout().utilities
   // Dev's utilities (history, files, …) sit beside Dev only; Agent and Virtual
   // view put the open conversation's Threads there instead.
   const devUtilitiesVisible = () =>
@@ -2058,7 +2070,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     <ApplicationUtilities
       identity={{
         name: props.services.app?.name ?? 'ADEA',
-        icon: '/icon.svg',
+        icon: OCTY_FACE_SRC,
         version: props.services.app?.version,
         platform: props.platform,
         copyright: 'Copyright © 2026 0xPlayerOne',
@@ -2246,19 +2258,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       searchKeys={[platformModifierKey(), 'K']}
       draggable={props.platform === 'desktop'}
       macosInset={macosInset}
-      // Edit views and the task board run without a contextual sidebar, so the toggle has
-      // nothing to control.
+      // The leading toggle exists only while the open view's layout has a sidebar.
       pane={
-        designerActive() ||
-        agentShellBootstrapFallback() ||
-        activeAppId() === 'kanban' ||
-        homeOpen()
-          ? undefined
-          : {
+        frameLayout().sidebar
+          ? {
               open: sidebarOpen(),
               onOpenChange: (open) => workspaceStore.getState().setMobileSidebarOpen(open),
               label: 'contextual sidebar',
             }
+          : undefined
       }
       // Each view renders its own main; the skip link lands on the active one.
       viewLandmark={view() === 'dev' ? 'dev-center' : 'workspace-main'}

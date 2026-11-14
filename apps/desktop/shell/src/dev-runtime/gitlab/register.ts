@@ -33,6 +33,7 @@ import type {
   GitHubPullRequest,
   GitHubPullRequestSummary,
   GitHubRepository,
+  GitHubRepositorySummary,
   GitHubRerunResult,
   GitHubTimelineItem,
   MutationPlan,
@@ -41,7 +42,16 @@ import { devOperationDecoders } from '../../../../../../packages/types/src/dev-r
 import { glabTokenEnv, hostnameArg } from '../connections/transport-env'
 import { runGit } from '../worktrees/git-run'
 import { BODY_MAX, cleanText, graphqlData } from '../github/graphql'
-import { arr, gitSha, num, obj, optStr, requiredIsoTimestamp, str } from '../github/untrusted'
+import {
+  arr,
+  gitSha,
+  literal,
+  num,
+  obj,
+  optStr,
+  requiredIsoTimestamp,
+  str,
+} from '../github/untrusted'
 import {
   CACHE_TTL_MS,
   COMMITS_QUERY,
@@ -94,6 +104,9 @@ import type {
 } from './register-support'
 export { parseGitLabRemote, pipelineState, displayTitle } from './register-support'
 export type { GlabRunner, GitLabRegistrarInput } from './register-support'
+
+/** One `dev.gitlab.repositories` page: GitLab's REST ceiling. */
+const REPOSITORIES_PAGE_MAX = 100
 
 export function registerGitlabRuntime(input: GitLabRegistrarInput): {
   commands: readonly DevOperation[]
@@ -528,6 +541,45 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
         ...(profileUrl ? { profileUrl } : {}),
         observedAt: iso(now()),
       } satisfies GitHubAccount
+    },
+
+    // The authenticated account's projects: the project picker's "GitLab"
+    // source, mirroring `dev.github.repositories`. Membership projects (owned,
+    // group and shared) on gitlab.com, most recently active first, in at most
+    // REPOSITORIES_PAGE_MAX-sized pages. No user text reaches argv.
+    'dev.gitlab.repositories': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.gitlab.repositories'].request(command.body)
+      const limit = Math.max(1, Math.min(Number(body.limit ?? 200), 200))
+      const entries: unknown[] = []
+      const perPage = Math.min(REPOSITORIES_PAGE_MAX, limit)
+      for (let page = 1; entries.length < limit; page += 1) {
+        const items = arr(
+          await rest(
+            DEFAULT_HOST,
+            `projects?membership=true&archived=false&order_by=last_activity_at&sort=desc&per_page=${perPage}&page=${page}`,
+            { operation: 'project list' }
+          ),
+          'projects'
+        )
+        entries.push(...items)
+        if (items.length < perPage) break
+      }
+      return entries.slice(0, limit).map((entry): GitHubRepositorySummary => {
+        const item = obj(entry, 'project')
+        return {
+          nameWithOwner: str(item.path_with_namespace, 'project.path_with_namespace', 201),
+          url: str(item.web_url, 'project.web_url', 512),
+          visibility: literal(
+            String(item.visibility ?? ''),
+            ['public', 'private', 'internal'] as const,
+            'project.visibility'
+          ),
+          updatedAt: requiredIsoTimestamp(item.last_activity_at, 'project.last_activity_at'),
+          isFork: item.forked_from_project !== undefined && item.forked_from_project !== null,
+          observedAt: iso(now()),
+        }
+      })
     },
 
     'dev.gitlab.repository': async (command) => {

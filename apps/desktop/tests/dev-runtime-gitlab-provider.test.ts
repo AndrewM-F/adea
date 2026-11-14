@@ -370,6 +370,62 @@ describe('GitLab registration and remotes', () => {
     // The scripted runner cannot set spawnCode, so the stderr classifies.
     expect(errorCode(await run('dev.gitlab.account', {}))).toBeDefined()
   })
+
+  test.each([101, 201])(
+    'lists ordered, distinct account projects with %i available',
+    async (available) => {
+      const project = (index: number, overrides: Record<string, unknown> = {}) => ({
+        path_with_namespace: `acme/platform/widgets-${index}`,
+        web_url: `https://gitlab.com/acme/platform/widgets-${index}`,
+        visibility: 'internal',
+        last_activity_at: '2026-10-03T12:00:00.000Z',
+        ...overrides,
+      })
+      const projects = Array.from({ length: available }, (_, index) =>
+        project(
+          index + 1,
+          index === 0
+            ? { forked_from_project: { id: 3 } }
+            : index === 100
+              ? { visibility: 'public' }
+              : {}
+        )
+      )
+      const { run, calls } = harness((path) => {
+        if (!path.startsWith('projects?membership=true')) return undefined
+        const params = new URLSearchParams(path.slice(path.indexOf('?') + 1))
+        const page = Number(params.get('page'))
+        const perPage = Number(params.get('per_page'))
+        const offset = (page - 1) * perPage
+        return json(projects.slice(offset, offset + perPage))
+      })
+      const items = valueOf<Record<string, unknown>[]>(
+        await run('dev.gitlab.repositories', { limit: 150 })
+      )
+      const expectedCount = Math.min(available, 150)
+      expect(items).toHaveLength(expectedCount)
+      const names = items.map((item) => item.nameWithOwner)
+      expect(names).toEqual(
+        Array.from({ length: expectedCount }, (_, index) => `acme/platform/widgets-${index + 1}`)
+      )
+      expect(new Set(names).size).toBe(expectedCount)
+      expect(items[0]).toMatchObject({
+        nameWithOwner: 'acme/platform/widgets-1',
+        visibility: 'internal',
+        isFork: true,
+      })
+      expect(items[100]).toMatchObject({
+        nameWithOwner: 'acme/platform/widgets-101',
+        visibility: 'public',
+        isFork: false,
+      })
+      const listCalls = calls.filter((call) => call.args[1]?.startsWith('projects?'))
+      expect(listCalls.map((call) => call.args[1]?.replace(/^.*per_page=/, ''))).toEqual([
+        '100&page=1',
+        '100&page=2',
+      ])
+    }
+  )
 })
 
 describe('merge request read models', () => {

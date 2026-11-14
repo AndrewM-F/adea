@@ -1,4 +1,4 @@
-// The mark is two images, one per appearance. It is decorative only when the
+// The mark is Octy on a transparent background, one image for every theme. It is decorative only when the
 // caller says so in Booleanish terms: `aria-hidden="false"` still exposes it.
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
@@ -27,12 +27,11 @@ function mark(hidden?: boolean | 'true' | 'false') {
 }
 
 describe('workspace logo', () => {
-  test('renders the white and black icons, one per appearance', () => {
-    const [light, dark] = mark()
-    expect(light?.getAttribute('src')).toBe('/brand/adea-icon-white.png')
-    expect(light?.className).toContain('dark:hidden')
-    expect(dark?.getAttribute('src')).toBe('/brand/adea-icon-black.png')
-    expect(dark?.className).toContain('hidden dark:block')
+  test('renders transparent Octy once, for every appearance', () => {
+    const images = mark()
+    expect(images).toHaveLength(1)
+    expect(images[0]?.getAttribute('src')).toBe('/brand/octy-face.webp')
+    expect(images[0]?.className).not.toContain('dark:')
   })
 
   test.each([
@@ -43,7 +42,7 @@ describe('workspace logo', () => {
     [undefined, 'ADEA', null],
   ] as const)('aria-hidden=%p gives alt %p', (hidden, alt, ariaHidden) => {
     const images = mark(hidden)
-    expect(images).toHaveLength(2)
+    expect(images).toHaveLength(1)
     for (const image of images) {
       expect(image.getAttribute('alt')).toBe(alt)
       expect(image.getAttribute('aria-hidden')).toBe(ariaHidden)

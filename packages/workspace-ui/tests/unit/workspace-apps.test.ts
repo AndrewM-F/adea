@@ -10,6 +10,8 @@ import {
   reorderWorkspaceAppsRelativeTo,
   resolveWorkspaceApp,
   setWorkspaceAppEnabled,
+  workspaceApps,
+  workspaceFrameLayout,
 } from '../../src/workspace-apps'
 
 test('Agent/Dev start enabled and extra destinations require explicit enablement', () => {
@@ -106,4 +108,39 @@ test('unknown external contribution IDs cannot register destinations and survive
   expect(enabledWorkspaceApps(restored).some((app) => (app.id as string) === 'app:untrusted')).toBe(
     false
   )
+})
+
+const layoutOf = (id: string) => workspaceApps.find((app) => app.id === id)?.layout
+
+test('each view composes its frame, and full-width pages have no sidebar to toggle', () => {
+  expect(layoutOf('agent')).toEqual({ sidebar: true, utilities: true })
+  expect(layoutOf('dev')).toEqual({ sidebar: true, utilities: true })
+  expect(layoutOf('virtual')).toEqual({ sidebar: true, utilities: true })
+  expect(layoutOf('source-control')).toEqual({ sidebar: true, utilities: false })
+  expect(layoutOf('kanban')).toEqual({ sidebar: false, utilities: false })
+  expect(layoutOf('usage')).toEqual({ sidebar: false, utilities: false })
+
+  const agent = workspaceApps.find((app) => app.id === 'agent')
+  const none = { sidebar: false, utilities: false }
+  // The App Library is a page of its own, whatever app was open before it.
+  expect(workspaceFrameLayout({ app: agent, libraryOpen: true })).toEqual(none)
+  expect(workspaceFrameLayout({ app: undefined, libraryOpen: false })).toEqual(none)
+  expect(workspaceFrameLayout({ app: agent, libraryOpen: false, designerActive: true })).toEqual(
+    none
+  )
+  // Home lays over the Agent route but is a full-width page.
+  expect(workspaceFrameLayout({ app: agent, libraryOpen: false, homeOpen: true })).toEqual(none)
+  expect(workspaceFrameLayout({ app: agent, libraryOpen: false })).toEqual({
+    sidebar: true,
+    utilities: true,
+  })
+  // A region that is not mounted yet offers no toggle.
+  expect(
+    workspaceFrameLayout({
+      app: agent,
+      libraryOpen: false,
+      sidebarUnavailable: true,
+      utilitiesUnavailable: true,
+    })
+  ).toEqual(none)
 })
