@@ -206,6 +206,7 @@ export const devOperationMetadata = {
   'dev.gitlab.pullRequest': { capabilities: capabilities20, resource: resource8 },
   'dev.gitlab.pullRequestSummaries': { capabilities: capabilities20, resource: resource7 },
   'dev.gitlab.pullRequestSummary': { capabilities: capabilities20, resource: resource8 },
+  'dev.gitlab.repositories': { capabilities: capabilities20, resource: null },
   'dev.gitlab.repository': { capabilities: capabilities20, resource: resource7 },
   'dev.gitlab.rerunFailedJobs': { capabilities: capabilities21, resource: resource8 },
   'dev.gitlab.submitReview': { capabilities: capabilities21, resource: resource8 },

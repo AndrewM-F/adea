@@ -82,6 +82,21 @@ describe('github import model', () => {
     expect(JSON.stringify(body)).not.toContain('https://')
   })
 
+  test('a GitLab project keeps its nested group path as the owner', () => {
+    expect(
+      managedCloneBodyFor(summary({ nameWithOwner: 'acme/platform/widgets' }), 'p-2', 'gitlab')
+    ).toEqual({
+      projectId: 'p-2',
+      mode: 'managed',
+      remote: {
+        provider: 'gitlab',
+        host: 'gitlab.com',
+        ownerPath: 'acme/platform',
+        repository: 'widgets',
+      },
+    })
+  })
+
   test('a summary without an owner part is unpickable', () => {
     expect(managedCloneBodyFor(summary({ nameWithOwner: 'widgets' }), 'p-1')).toBeUndefined()
     expect(managedCloneBodyFor(summary({ nameWithOwner: 'acme/' }), 'p-1')).toBeUndefined()

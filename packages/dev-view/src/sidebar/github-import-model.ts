@@ -2,8 +2,8 @@
  * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
  * Licensed under the Apache License, Version 2.0.
  *
- * The add surface's "From GitHub" source (ADR 0011): the bounded
- * `dev.github.repositories` listing, its search filter, and the
+ * The add surface's hosted sources (ADR 0011): the bounded
+ * `dev.github.repositories` / `dev.gitlab.repositories` listings, their search filter, and the
  * `dev.project.clone` (managed) request body for one picked repository.
  *
  * Pure model: no Solid, no I/O. The reply items were already decoded once by
@@ -42,7 +42,7 @@ function repositoryRow(raw: Record<string, unknown>): GitHubImportRow | undefine
   return { nameWithOwner, url, visibility, updatedAt, isFork }
 }
 
-/** Flatten a `dev.github.repositories` reply value into pickable rows,
+/** Flatten a `dev.github.repositories` or `dev.gitlab.repositories` reply value into pickable rows,
  *  newest-updated first regardless of the transport's ordering. */
 export function repositoryRows(items: readonly unknown[]): GitHubImportRow[] {
   const rows: GitHubImportRow[] = []
@@ -71,36 +71,47 @@ export function filterRepositories(
   })
 }
 
+/** The hosted forges the picker lists repositories from, by their default host. */
+const HOSTED_FORGE_HOSTS = Object.freeze({
+  github: 'github.com',
+  gitlab: 'gitlab.com',
+} as const)
+
+export type HostedForge = keyof typeof HOSTED_FORGE_HOSTS
+
 /**
  * The `dev.project.clone` (managed) body that binds `projectId` to the picked
- * repository: github remotes always rebuild to `https://<host>/<owner>/<repo>.git`
- * host-side, so the body names the remote only by its redacted parts.
+ * repository: hosted remotes always rebuild to `https://<host>/<owner>/<repo>.git`
+ * host-side, so the body names the remote only by its redacted parts. GitLab
+ * paths may nest groups (`group/subgroup/project`): everything before the last
+ * segment is the owner path.
  * Returns undefined for a summary whose name has no owner part (the host would
  * refuse it; the row is simply unpickable).
  */
 export function managedCloneBodyFor(
   repository: Pick<GitHubImportRow, 'nameWithOwner'>,
-  projectId: string
+  projectId: string,
+  provider: HostedForge = 'github'
 ):
   | Readonly<{
       projectId: string
       mode: 'managed'
       remote: Readonly<{
-        provider: 'github'
+        provider: HostedForge
         host: string
         ownerPath: string
         repository: string
       }>
     }>
   | undefined {
-  const separator = repository.nameWithOwner.indexOf('/')
+  const separator = repository.nameWithOwner.lastIndexOf('/')
   if (separator <= 0 || separator === repository.nameWithOwner.length - 1) return undefined
   return {
     projectId,
     mode: 'managed',
     remote: {
-      provider: 'github',
-      host: 'github.com',
+      provider,
+      host: HOSTED_FORGE_HOSTS[provider],
       ownerPath: repository.nameWithOwner.slice(0, separator),
       repository: repository.nameWithOwner.slice(separator + 1),
     },

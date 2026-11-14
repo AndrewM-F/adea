@@ -7233,6 +7233,16 @@ Issue, PR, review, and check text/logs are untrusted display content. They are
 sanitized, bounded, and never automatically inserted into a privileged prompt
 or shell command.
 
+`dev.gitlab.repositories` mirrors it for the project picker's GitLab source:
+a fixed-argv `glab api projects?membership=true&archived=false&order_by=last_activity_at`
+read on gitlab.com (owned, group and shared projects, most recently active
+first, at most 100 per page, 200 in all), mapped to the same
+`GitHubRepositorySummary` rows with `path_with_namespace` as `nameWithOwner`.
+Nested group paths stay whole: the clone body's owner path is everything before
+the last segment. The REST page size stays fixed across requests so that numbered
+page offsets do not overlap; only the final result is truncated to the requested
+limit.
+
 `dev.github.repositories` is the provider's one account-scoped read: it lists
 the authenticated `gh` account's repositories (the add surface's "From
 GitHub" import source) without a repository resource. The listing covers the

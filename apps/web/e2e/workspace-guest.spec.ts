@@ -123,8 +123,8 @@ test('a guest can use a workspace before opening the optional persistence flow',
   await expect(about.getByText(/^Version \d+\.\d+\.\d+$/)).toBeVisible()
   await expect(about.getByRole('button', { name: 'Copy version info' })).toBeVisible()
   await expect(about.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
-  // The shared About dialog carries the real app icon.
-  await expect(about.locator('img[src="/icon.svg"]')).toBeAttached()
+  // The shared About dialog carries Octy on a transparent background.
+  await expect(about.locator('img[src="/brand/octy-face.webp"]')).toBeAttached()
   await about.getByRole('button', { name: 'Close', exact: true }).click()
   // Let the dialog (and its inert overlay) fully detach before opening the
   // next one; without the scene's render load this races close animations.

@@ -1009,6 +1009,13 @@ export const devOperationDefinitions = {
     resource: { kind: 'pull_request', idField: 'pullRequestId' },
     stream: null,
   },
+  'dev.gitlab.repositories': {
+    body: '{ limit?: integer(1..200) }',
+    capabilities: ['dev.gitlab.read'],
+    reply: 'GitHubRepositorySummary[]<=200',
+    resource: null,
+    stream: null,
+  },
   'dev.gitlab.repository': {
     body: '{ repoId: string; refresh?: boolean }',
     capabilities: ['dev.gitlab.read'],

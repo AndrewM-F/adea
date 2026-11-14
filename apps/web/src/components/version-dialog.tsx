@@ -1,3 +1,4 @@
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type { Accessor } from 'solid-js'
 import { createEffect, createSignal, Show } from 'solid-js'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
@@ -39,7 +40,7 @@ export function VersionDialog(props: {
     <Show when={hasOpened()}>
       <ApplicationUpdateSurface
         adapter={desktopUpdateAdapter}
-        identity={{ name: 'ADEA', icon: '/icon.svg', version: packageVersion }}
+        identity={{ name: 'ADEA', icon: OCTY_FACE_SRC, version: packageVersion }}
         channel={props.channelService}
         channelLabels={channelLabels}
         // Every updater answer feeds the rail's pending-update dot: the dialog

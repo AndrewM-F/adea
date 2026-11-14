@@ -12,10 +12,12 @@
  *
  * Changes from upstream: Solid and @adea-ai/ui Command / Button / Kbd in place
  * of React and Base UI; one device (no environment picker); sources are New
- * project, Local folder, GitHub repository and Git URL; and every call goes
+ * project, Local folder, GitHub repository, GitLab repository and Git URL (the
+ * catch-all for any other forge); and every call goes
  * through the Dev Runtime: `dev.project.browse` lists folder names,
- * `dev.project.authorizeRoot` + `dev.project.import` add a folder, and
- * `dev.github.repositories` + `dev.project.clone` add a repository, and
+ * `dev.project.authorizeRoot` + `dev.project.import` add a folder,
+ * `dev.github.repositories` / `dev.gitlab.repositories` + `dev.project.clone` add a
+ * hosted repository, and
  * `dev.project.createNew` starts New project's Git repository on the host. Folders
  * this device already authorized are offered first, so a search finds them.
  *
@@ -42,7 +44,7 @@ import {
   FolderGit2,
   FolderOpen,
   FolderPlus,
-  Link,
+  Globe,
   Plus,
 } from 'lucide-solid'
 import {
@@ -57,11 +59,13 @@ import {
 } from 'solid-js'
 
 import { buildDevCommand } from '../browser/command'
+import { GitHubMark, GitLabMark } from './forge-marks'
 import {
   filterRepositories,
   managedCloneBodyFor,
   repositoryRows,
   type GitHubImportRow,
+  type HostedForge,
 } from './github-import-model'
 import {
   clampProjectName,
@@ -106,7 +110,7 @@ export type ProjectPickerProps = Readonly<{
   onClose(): void
 }>
 
-type View = 'sources' | 'new' | 'github' | 'url'
+type View = 'sources' | 'new' | HostedForge | 'url'
 
 type Listing<T> =
   | Readonly<{ status: 'loading' }>
@@ -116,8 +120,26 @@ type Listing<T> =
 const VIEW_TITLES: Readonly<Record<Exclude<View, 'sources'>, string>> = {
   new: 'New project',
   github: 'GitHub repository',
+  gitlab: 'GitLab repository',
   url: 'Git URL',
 }
+
+/** The hosted forges' names, listing reads and marks, in the order the picker offers them. */
+const FORGES: Readonly<
+  Record<
+    HostedForge,
+    Readonly<{
+      name: string
+      operation: 'dev.github.repositories' | 'dev.gitlab.repositories'
+      Mark: (props: { class?: string }) => JSX.Element
+    }>
+  >
+> = {
+  github: { name: 'GitHub', operation: 'dev.github.repositories', Mark: GitHubMark },
+  gitlab: { name: 'GitLab', operation: 'dev.gitlab.repositories', Mark: GitLabMark },
+}
+
+const isForgeView = (view: View): view is HostedForge => view === 'github' || view === 'gitlab'
 
 /** T3's add-project starting point: the home directory. */
 const INITIAL_BROWSE_QUERY = '~/'
@@ -125,6 +147,8 @@ const INITIAL_BROWSE_QUERY = '~/'
 const ITEM_ICON = 'size-4 shrink-0 text-muted-foreground'
 /** Folder and project icons carry the accent, like the sidebar's project rows. */
 const FOLDER_ICON = 'size-4 shrink-0 text-primary'
+/** Forge marks follow the text colour. */
+const MARK_ICON = 'size-4 shrink-0 text-foreground'
 
 const isMac = () => typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 
@@ -166,12 +190,35 @@ function PickerItem(props: {
   )
 }
 
+/** A typed remote's row mark: its forge's logo when known, else the any-host globe. */
+function RemoteMark(props: { remote: PickerRemote }) {
+  return (
+    <Show
+      when={props.remote.provider !== 'other' && (props.remote.provider as HostedForge)}
+      keyed
+      fallback={<Globe class={ITEM_ICON} aria-hidden="true" />}
+    >
+      {(forge) => {
+        const Mark = FORGES[forge].Mark
+        return <Mark class={MARK_ICON} />
+      }}
+    </Show>
+  )
+}
+
 export function ProjectPicker(props: ProjectPickerProps) {
   const [view, setView] = createSignal<View>('sources')
   const [query, setQuery] = createSignal(props.initialQuery ?? '')
   const [highlighted, setHighlighted] = createSignal('')
   const [folders, setFolders] = createSignal<Listing<ScanBookmarkRow>>({ status: 'loading' })
-  const [repositories, setRepositories] = createSignal<Listing<GitHubImportRow>>()
+  const [repositoryListings, setRepositoryListings] = createSignal<
+    Partial<Record<HostedForge, Listing<GitHubImportRow>>>
+  >({})
+  /** The open forge view's listing; undefined outside one or before it loads. */
+  const repositories = () => {
+    const current = view()
+    return isForgeView(current) ? repositoryListings()[current] : undefined
+  }
   /** Folder listings by directory path, as `dev.project.browse` answered them. */
   const [browseCache, setBrowseCache] = createSignal<
     ReadonlyMap<string, Listing<FilesystemBrowseEntry> & { parentPath?: string }>
@@ -224,16 +271,18 @@ export function ProjectPicker(props: ProjectPickerProps) {
     })
   }
 
-  const loadRepositories = async () => {
-    const state = repositories()
+  const loadRepositories = async (forge: HostedForge) => {
+    const state = repositoryListings()[forge]
     if (state?.status === 'ready' || state?.status === 'loading') return
-    setRepositories({ status: 'loading' })
-    const reply = await run('dev.github.repositories', {})
+    const put = (listing: Listing<GitHubImportRow>) =>
+      setRepositoryListings((current) => ({ ...current, [forge]: listing }))
+    put({ status: 'loading' })
+    const reply = await run(FORGES[forge].operation, {})
     if (!reply.ok) {
-      setRepositories({ status: 'failed', message: reply.error.message })
+      put({ status: 'failed', message: reply.error.message })
       return
     }
-    setRepositories({ status: 'ready', rows: repositoryRows(reply.value as readonly unknown[]) })
+    put({ status: 'ready', rows: repositoryRows(reply.value as readonly unknown[]) })
   }
 
   /** List one directory once; later keystrokes in it filter the cached names. */
@@ -300,7 +349,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
     replaceQuery('')
     setHighlighted('')
     setView(next)
-    if (next === 'github') void loadRepositories()
+    if (isForgeView(next)) void loadRepositories(next)
   }
   const back = () => {
     setError('')
@@ -389,11 +438,11 @@ export function ProjectPicker(props: ProjectPickerProps) {
       )
   }
 
-  const cloneRepository = (row: GitHubImportRow) =>
+  const cloneRepository = (row: GitHubImportRow, forge: HostedForge) =>
     add(
       projectNameFromRepository(row.nameWithOwner),
       async (projectId) => {
-        const body = managedCloneBodyFor(row, projectId)
+        const body = managedCloneBodyFor(row, projectId, forge)
         return body ? run('dev.project.clone', { ...body }) : unavailable('dev.project.clone')
       },
       `Cloned ${row.nameWithOwner}.`
@@ -484,17 +533,26 @@ export function ProjectPicker(props: ProjectPickerProps) {
       {
         value: 'source:github',
         terms: 'github repository repo clone remote git',
-        icon: <FolderGit2 class={FOLDER_ICON} aria-hidden="true" />,
+        icon: <GitHubMark class={MARK_ICON} />,
         title: 'GitHub repository',
         description: 'Clone owner/repo from GitHub',
         run: () => open('github'),
       },
       {
+        value: 'source:gitlab',
+        terms: 'gitlab repository repo project group clone remote git',
+        icon: <GitLabMark class={MARK_ICON} />,
+        title: 'GitLab repository',
+        description: 'Clone group/project from GitLab',
+        run: () => open('gitlab'),
+      },
+      {
         value: 'source:url',
-        terms: 'git url clone remote repository repo gitlab ssh https',
-        icon: <Link class={ITEM_ICON} aria-hidden="true" />,
+        terms:
+          'git url clone remote repository repo any forge host bitbucket gitea codeberg ssh https',
+        icon: <Globe class={ITEM_ICON} aria-hidden="true" />,
         title: 'Git URL',
-        description: 'Clone from a remote URL',
+        description: 'Clone from any Git host',
         run: () => open('url'),
       },
     ]
@@ -511,8 +569,10 @@ export function ProjectPicker(props: ProjectPickerProps) {
         return 'Project name'
       case 'github':
         return 'Search your GitHub repositories…'
+      case 'gitlab':
+        return 'Search your GitLab projects…'
       case 'url':
-        return 'https://github.com/owner/repo.git'
+        return 'https://git.example.com/owner/repo.git'
       default:
         return 'Search sources and folders, or type a path…'
     }
@@ -645,7 +705,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
               <CommandGroup heading="Repository">
                 <PickerItem
                   value="remote:typed"
-                  icon={<Link class={ITEM_ICON} aria-hidden="true" />}
+                  icon={<RemoteMark remote={remote()} />}
                   title={projectNameFromRemote(remote())}
                   description={`Clone ${remote().ownerPath}/${remote().repository}`}
                   onSelect={() => void cloneRemote(remote())}
@@ -697,20 +757,25 @@ export function ProjectPicker(props: ProjectPickerProps) {
           </CommandGroup>
         </Show>
 
-        <Show when={view() === 'github'}>
-          <CommandGroup heading="Repositories">
-            <For each={matchingRepositories()}>
-              {(row) => (
-                <PickerItem
-                  value={`github:${row.nameWithOwner}`}
-                  icon={<FolderGit2 class={FOLDER_ICON} aria-hidden="true" />}
-                  title={projectNameFromRepository(row.nameWithOwner)}
-                  description={`${row.nameWithOwner} · ${row.visibility}${row.isFork ? ' · fork' : ''}`}
-                  onSelect={() => void cloneRepository(row)}
-                />
-              )}
-            </For>
-          </CommandGroup>
+        <Show when={isForgeView(view()) && (view() as HostedForge)} keyed>
+          {(forge) => {
+            const Mark = FORGES[forge].Mark
+            return (
+              <CommandGroup heading="Repositories">
+                <For each={matchingRepositories()}>
+                  {(row) => (
+                    <PickerItem
+                      value={`${forge}:${row.nameWithOwner}`}
+                      icon={<Mark class={MARK_ICON} />}
+                      title={projectNameFromRepository(row.nameWithOwner)}
+                      description={`${row.nameWithOwner} · ${row.visibility}${row.isFork ? ' · fork' : ''}`}
+                      onSelect={() => void cloneRepository(row, forge)}
+                    />
+                  )}
+                </For>
+              </CommandGroup>
+            )
+          }}
         </Show>
 
         <Show when={view() === 'url' && typedRemote()}>
@@ -718,7 +783,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
             <CommandGroup heading="Repository">
               <PickerItem
                 value="remote:typed"
-                icon={<Link class={ITEM_ICON} aria-hidden="true" />}
+                icon={<RemoteMark remote={remote()} />}
                 title={projectNameFromRemote(remote())}
                 description={`Clone ${remote().ownerPath}/${remote().repository}`}
                 onSelect={() => void cloneRemote(remote())}
@@ -754,7 +819,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
                 Nothing matches “{query().trim()}”. Type a path like ~/projects/app.
               </CommandStatus>
             </Show>
-            <Show when={view() === 'github'}>
+            <Show when={isForgeView(view())}>
               <Show when={repositories()?.status === 'loading'}>
                 <CommandStatus role="status">Loading your repositories…</CommandStatus>
               </Show>
@@ -768,14 +833,14 @@ export function ProjectPicker(props: ProjectPickerProps) {
               >
                 <CommandStatus role="status">
                   {query().trim() === ''
-                    ? 'This GitHub account has no repositories to clone.'
+                    ? `This ${FORGES[view() as HostedForge].name} account has no repositories to clone.`
                     : `No repository matches “${query().trim()}”.`}
                 </CommandStatus>
               </Show>
             </Show>
             <Show when={view() === 'url' && query().trim() !== '' && !typedRemote()}>
               <CommandStatus role="status">
-                Paste an https or ssh Git URL, or owner/repo for GitHub.
+                Paste an https or ssh Git URL from any host, or owner/repo for GitHub.
               </CommandStatus>
             </Show>
           </>

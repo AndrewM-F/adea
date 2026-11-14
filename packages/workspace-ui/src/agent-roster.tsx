@@ -1,3 +1,4 @@
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
@@ -84,8 +85,6 @@ type Props = Readonly<{
   onUpdate: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
 }>
-
-const OCTY_FACE_SRC = '/brand/octy-face.webp'
 
 function AgentAvatar(props: { agent: AgentSummary }) {
   return (

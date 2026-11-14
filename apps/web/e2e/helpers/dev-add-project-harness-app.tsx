@@ -139,6 +139,16 @@ function Harness() {
             },
           ]
         )
+      case 'dev.gitlab.repositories':
+        return ok([
+          {
+            nameWithOwner: 'fixture-group/platform/widgets',
+            url: 'https://gitlab.com/fixture-group/platform/widgets',
+            visibility: 'internal',
+            updatedAt: '2026-10-09T00:00:00Z',
+            isFork: false,
+          },
+        ])
       case 'dev.project.clone':
         setClones((current) => [...current, body])
         return ok({ id: body.projectId })

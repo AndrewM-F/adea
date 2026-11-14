@@ -7,12 +7,32 @@ import {
 import type { WorkspaceView } from './workspace-view-toggle'
 
 export type WorkspaceAppId = WorkspaceView | 'kanban' | 'source-control' | 'usage'
+
+/**
+ * How a view composes the workspace frame. A view opts into each region; the top
+ * bar reads the layout rather than knowing views by name, so a view without a
+ * sidebar never shows a sidebar toggle.
+ */
+export type WorkspaceViewLayout = Readonly<{
+  /** A contextual sidebar beside the rail, behind the top bar's leading toggle. */
+  sidebar: boolean
+  /** A right utility sidebar (Threads or Dev's utilities), behind the bar's trailing toggle. */
+  utilities: boolean
+}>
+
 export type WorkspaceApp = Readonly<{
   id: WorkspaceAppId
   name: string
   description: string
   view: WorkspaceView
+  layout: WorkspaceViewLayout
 }>
+
+/** A full-width page: no sidebar on either side. */
+export const fullWidthLayout: WorkspaceViewLayout = Object.freeze({
+  sidebar: false,
+  utilities: false,
+})
 
 /** Build-owned destinations. Only Agent/Dev are defaults; every extra requires
  * its explicit stored ID, including future registry entries. External plugin
@@ -23,36 +43,42 @@ export const workspaceApps: readonly WorkspaceApp[] = Object.freeze([
     name: 'Virtual',
     description: 'Rooms and the spatial workspace.',
     view: 'virtual',
+    layout: { sidebar: true, utilities: true },
   },
   {
     id: 'agent',
     name: 'Agent',
     description: 'Chat with your agents.',
     view: 'agent',
+    layout: { sidebar: true, utilities: true },
   },
   {
     id: 'dev',
     name: 'Dev',
     description: 'Projects, worktrees, terminals and developer tools.',
     view: 'dev',
+    layout: { sidebar: true, utilities: true },
   },
   {
     id: 'kanban',
     name: 'Kanban',
     description: 'Plan and track tasks on a full-width board.',
     view: 'agent',
+    layout: fullWidthLayout,
   },
   {
     id: 'source-control',
     name: 'Source control',
     description: 'Pull requests across your projects.',
     view: 'dev',
+    layout: { sidebar: true, utilities: false },
   },
   {
     id: 'usage',
     name: 'Usage',
     description: 'Tokens and cost for agents on this Mac.',
     view: 'dev',
+    layout: fullWidthLayout,
   },
 ])
 
@@ -142,4 +168,26 @@ export function resolveWorkspaceApp(
     enabled.find((app) => app.id === 'agent') ??
     enabled.find((app) => app.id === 'dev')
   )
+}
+
+/**
+ * The frame layout the shell draws for what is open now. The App Library, Home and
+ * the edit-mode designers are full-width; a view that is still bootstrapping has no
+ * sidebar mounted yet, and remote Dev brings its own utilities, so neither offers
+ * a toggle for a region that is not there.
+ */
+export function workspaceFrameLayout(input: {
+  app: WorkspaceApp | undefined
+  libraryOpen: boolean
+  homeOpen?: boolean
+  designerActive?: boolean
+  sidebarUnavailable?: boolean
+  utilitiesUnavailable?: boolean
+}): WorkspaceViewLayout {
+  if (input.libraryOpen || !input.app) return fullWidthLayout
+  if (input.homeOpen || input.designerActive) return fullWidthLayout
+  return {
+    sidebar: input.app.layout.sidebar && !input.sidebarUnavailable,
+    utilities: input.app.layout.utilities && !input.utilitiesUnavailable,
+  }
 }

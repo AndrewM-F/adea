@@ -1,3 +1,4 @@
+import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
 import { useModelConnectionsQuery } from '@adea-ai/data/model-connections'
@@ -32,7 +33,6 @@ import {
 } from './new-conversation-model'
 import type { TranscriptionProvider } from './platform'
 
-const OCTY_FACE_SRC = '/brand/octy-face.webp'
 const DEFAULT_MODEL = 'workspace-default'
 
 export type NewConversationStart = Readonly<{

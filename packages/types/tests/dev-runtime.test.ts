@@ -136,8 +136,9 @@ describe('Dev Runtime operation registry', () => {
     // GitButler adds dev.gitbutler.status, install, cancelInstall, setPreferences and openApp.
     // The project picker adds dev.project.browse (folder typeahead) and dev.project.createNew (New
     // project), both ported from T3 Code.
+    // The project picker's GitLab source adds dev.gitlab.repositories.
     // Terminal path completion adds dev.terminal.pathComplete.
-    expect(devOperations).toHaveLength(273)
+    expect(devOperations).toHaveLength(274)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({
