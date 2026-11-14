@@ -5,7 +5,7 @@ import type { SelectableModel } from './lead-model-state'
 const FUNDING_LABELS: Readonly<Record<ApiModelFundingSource, string>> = {
   byo_api: 'Your API key',
   external_subscription: 'Your subscription',
-  hq_managed: 'Adea credits',
+  hq_managed: 'ADEA credits',
 }
 const FUNDING_ORDER: readonly ApiModelFundingSource[] = [
   'byo_api',
