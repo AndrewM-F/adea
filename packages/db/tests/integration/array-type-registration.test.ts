@@ -3,9 +3,10 @@
  *
  * The application schema has exactly one array column, `tasks.artifact_refs` (`text[]`,
  * PostgreSQL OID 1009, element OID 25). Postgres.js discovers the array OIDs of the whole
- * database on every new connection and registers a parser for each one. That discovery is
- * one `pg_catalog.pg_type` round trip per connection, and the application opens a fresh
- * client per request.
+ * database once per connection and registers a parser for each one. Since 4.1 it does so
+ * lazily, the first time a statement meets a type it does not know. That discovery is one
+ * `pg_catalog.pg_type` round trip per connection, and the application opens a fresh client
+ * per request.
  *
  * This file characterizes what happens when that discovery is switched off
  * (`fetch_types: false`) and proves the one registration strategy that keeps the values
@@ -393,7 +394,13 @@ describe.skipIf(!connectionUrl)('text[] array type registration', () => {
     const client = postgres(connectionUrl!, { ...databaseConnectionOptions() })
     const catalogQueries = countCatalogQueries(client)
     try {
+      // Postgres.js 4.1 discovers lazily: built-in types never ask the catalog.
       await client`select 1`
+      await client`select ${['a']}::text[] as refs`
+      expect(catalogQueries()).toBe(0)
+      // The first column of a type the driver does not know asks once, and never again.
+      await client`select null::app.workspace_role`
+      await client`select null::app.task_priority`
       expect(catalogQueries()).toBe(1)
     } finally {
       await client.end({ timeout: 2 })

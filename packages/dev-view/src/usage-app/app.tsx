@@ -292,11 +292,12 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label="Refresh usage"
                 disabled={report.loading}
                 onClick={() => setRefreshToken((token) => token + 1)}
               >
                 <RefreshCw aria-hidden="true" />
+                {/* The name keeps the visible status text, so a spoken "Updated…" still finds it. */}
+                <span class="sr-only">Refresh usage. </span>
                 <Show when={!report.loading} fallback="Reading transcripts…">
                   <Show when={shownReport()} fallback="Refresh">
                     {(current) => <>Updated {relative(current().generatedAt, now())}</>}

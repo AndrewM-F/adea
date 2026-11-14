@@ -409,7 +409,9 @@ describe.skipIf(!connectionUrl)('current conversation event audiences', () => {
       prepare: false,
     })
     try {
-      await counting`select 1`
+      // Postgres.js 4.1 discovers types lazily, on the first column of a type it does not know;
+      // an app enum triggers that one catalog read here, so it is not counted as the read's cost.
+      await counting`select null::app.workspace_role`
       const db = drizzle(counting, { schema })
       queries = 0
       const small = await classifyWorkspaceEventsForUser(

@@ -40,8 +40,8 @@ function options(client: unknown) {
 }
 
 describe('createDatabase construction', () => {
-  test('was written against drizzle-orm 0.45.3; any other version needs the copy re-read', () => {
-    expect(drizzleVersion).toBe('0.45.3')
+  test('was written against drizzle-orm 0.45.4; any other version needs the copy re-read', () => {
+    expect(drizzleVersion).toBe('0.45.4')
   })
 
   test('derives the same relational config as drizzle(client, { schema })', async () => {

@@ -135,6 +135,8 @@ function exercise(options: {
         return { status: 0, signal: null }
       } }),
       './test-target-guard.mjs': stub({ assertLocalTestTargets() {} }),
+      // A fixed worker count, so the scenarios do not depend on the host's CPUs.
+      './ci-cpus.mjs': stub({ ciCpus: () => 2 }),
       './self-hosted-auth-lifecycle.ts': stub({
         // The qualification is exercised by its own test; here the runner only
         // has to call it, so the stub records the URL it was handed.
@@ -633,6 +635,7 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
     join(scripts, 'test-target-guard.mjs'),
     'export function assertLocalTestTargets() {}'
   )
+  writeFileSync(join(scripts, 'ci-cpus.mjs'), 'export function ciCpus() { return 2 }')
   writeFileSync(
     join(scripts, 'self-hosted-auth-lifecycle.ts'),
     `${fixtureLog}
@@ -861,6 +864,7 @@ async function exerciseRealLifecycle(
     join(scripts, 'test-target-guard.mjs'),
     'export function assertLocalTestTargets() {}'
   )
+  writeFileSync(join(scripts, 'ci-cpus.mjs'), 'export function ciCpus() { return 2 }')
   writeFileSync(
     join(scripts, 'self-hosted-auth-lifecycle.ts'),
     'export function proveSelfHostedAuthLifecycle() {}'

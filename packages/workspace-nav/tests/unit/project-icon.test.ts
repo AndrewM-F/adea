@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { Briefcase, Folder, Server, Utensils } from 'lucide-solid'
 
+import { resolveShellIcon } from '@adea-ai/ui/components/composites/icon-picker'
 import { DEFAULT_PROJECT_ICON_KEY } from '../../src/project-identity-fields'
 import { projectIconFor } from '../../src/project-icon'
 
@@ -14,7 +15,10 @@ describe('projectIconFor', () => {
   })
 
   test('a machine wears the server glyph', () => {
-    expect(projectIconFor('server')).toBe(Server)
+    // "server" is in the curated set, so it is the picker's own (fast) glyph;
+    // a free-text machine key falls back to lucide's Server.
+    expect(projectIconFor('server')).toBe(resolveShellIcon('server'))
+    expect(projectIconFor('machine-room')).toBe(Server)
   })
 
   test('older free-text keys keep their themed glyph', () => {

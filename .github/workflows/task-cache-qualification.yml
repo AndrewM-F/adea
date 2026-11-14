@@ -139,4 +139,4 @@ jobs:
           path: |
             node_modules/.vite/task-cache
             **/node_modules/.vite/task-cache
-          key: vite-plus-v1-${{ runner.os }}-${{ runner.arch }}-nodev24.22.2-bun1.4.4-vp1.4.0-qualified-${{ hashFiles('bun.lock', 'vite.config.ts') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: vite-plus-v1-${{ runner.os }}-${{ runner.arch }}-nodev24.22.2-bun1.4.4-vp1.5.1-qualified-${{ hashFiles('bun.lock', 'vite.config.ts') }}-${{ github.run_id }}-${{ github.run_attempt }}
