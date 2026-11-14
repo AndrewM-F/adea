@@ -1,0 +1,23 @@
+// Specs that load modules or stylesheets from the app's Vite dev server itself (`/@fs/...` imports,
+// `/src/...` stylesheets), so they cannot run against the e2e build. With E2E_SERVER=build (CI) they
+// run in playwright.config.ts's `dev-server` project, against a dev server that starts only in a run
+// that includes one of them, and scripts/e2e-playwright.mjs keeps them together in one shard so a
+// train car boots that dev server once.
+export const E2E_DEV_SERVER_SPECS = [
+  // Their harnesses are served by the dev server, not the bundled harness build
+  // (scripts/test-suite-boundary.test.ts): dev-add-project and workspace-updates count the dev
+  // server's own module requests, and the other four fail on the bundled build.
+  'apps/web/e2e/dev-add-project.spec.ts',
+  'apps/web/e2e/workspace-updates.spec.ts',
+  'apps/web/e2e/chat-transcript-composition.spec.ts',
+  'apps/web/e2e/source-control-app.spec.ts',
+  'apps/web/e2e/source-control-shell.spec.ts',
+  'apps/web/e2e/workspace-navigation-presentation.spec.ts',
+  // Bundled harnesses that still import a module from the dev server beside them (the desktop
+  // bridge, the thread-title and launch-selection stores) or link its compiled globals.css.
+  'apps/web/e2e/dev-add-project-bridge-fallback.spec.ts',
+  'apps/web/e2e/dev-session-chat.spec.ts',
+  'apps/web/e2e/dev-browser-pane.spec.ts',
+  // Its no-session harness page links the dev server's compiled globals.css for the theme tokens.
+  'apps/web/e2e/dev-view-runtime-terminal.spec.ts',
+]

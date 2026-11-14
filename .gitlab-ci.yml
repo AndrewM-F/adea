@@ -187,7 +187,37 @@ integration:
   script:
     - bun run test:integration
 
-# E2E, in four shards on the test runner, inside the Playwright image whose version matches the
+# The app the E2E shards test, built once per pipeline (apps/web/start/build-e2e.mjs) instead of a
+# Vite dev server booted and warmed in every shard: about 2 m 20 s of each shard's 2 test CPUs went to
+# that before its first test (pipeline 3065617552), and the dev server compiled every module again on
+# its first request. The build runs here on the general runner, beside build, so it costs no test
+# slot and is ready before the shards start. Its output is a local-only Worker (another name, no
+# route, no account), so it can never be deployed. A test lane, like sim-frame-host: train only.
+e2e-build:
+  extends: .adea-linux
+  stage: build
+  cache:
+    <<: *adea-vp-task-cache
+    key:
+      prefix: vp-task-e2e-build
+      files: [bun.lock, vite.config.ts]
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - when: on_success
+  variables:
+    ADEA_TEST_LANE: '1'
+  before_script:
+    - !reference [.adea-linux, before_script]
+    - !reference [.adea-e2e-selection, script]
+    - bun install --frozen-lockfile
+  script:
+    - bun run build:web-deps
+    - bun run --cwd apps/web build:e2e
+  artifacts:
+    paths: [apps/web/.e2e-build/dist]
+    expire_in: 1 day
+
+# E2E, in four shards on the test runner, against e2e-build's output, inside the Playwright image whose version matches the
 # locked @playwright/test (the browsers come with the image; scripts/e2e-browser-server.mjs pins the
 # same digest for local Linux runs). The image runs as root and has no mise, so the job installs
 # mise and the repository's node and bun into folders on the builds volume that only these jobs
@@ -203,10 +233,11 @@ e2e:
   timeout: 45m
   parallel: 4
   # Unit first: it takes a test slot before the shards, and a failing pipeline stops there. build is
-  # listed so the shards still get its artifacts.
+  # listed so the shards still get its artifacts; e2e-build carries the app they test.
   needs:
     - job: build
       optional: true
+    - job: e2e-build
     - job: unit
       optional: true
   image:
@@ -218,6 +249,8 @@ e2e:
     - when: on_success
   variables:
     ADEA_E2E_PREINSTALLED_BROWSERS: '1'
+    # Serve e2e-build's output instead of starting a dev server (playwright.config.ts).
+    E2E_SERVER: build
     E2E_SHARD_INDEX: $CI_NODE_INDEX
     E2E_TOTAL_SHARDS: '4'
     MISE_VERSION: v2026.11.5

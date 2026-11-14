@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
+import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.mjs'
+
 // Runs the Playwright half of the E2E lane after scripts/e2e-run.mjs has
 // prepared the database, browser, and web build. When the Code Foundry E2E lane
 // fans out into shards (E2E_TOTAL_SHARDS > 1), the main spec run is partitioned
@@ -211,13 +213,36 @@ if (total > 1) {
   // Shard 1 also runs the event-listener probe below, in the same Playwright run.
   const bins = Array.from({ length: total }, (_, i) => ({ seconds: i === 0 ? 15 : 0, specs: [] }))
   const weight = (spec) => measuredSeconds[spec.slice('apps/web/e2e/'.length)] ?? 30
-  const ordered = specs.toSorted((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0))
-  for (const spec of ordered) {
+  // Against the e2e build (E2E_SERVER=build), the specs that need the dev server are placed as one
+  // unit, so one shard boots a dev server for them and the others never do. The unit also carries
+  // the dev server's start, about 100 s on a loaded runner.
+  const devServerGroup =
+    process.env.E2E_SERVER === 'build'
+      ? specs.filter((spec) => E2E_DEV_SERVER_SPECS.includes(spec))
+      : []
+  const units = [
+    ...(devServerGroup.length
+      ? [
+          {
+            specs: devServerGroup,
+            seconds: 100 + devServerGroup.reduce((sum, s) => sum + weight(s), 0),
+          },
+        ]
+      : []),
+    ...specs
+      .filter((spec) => !devServerGroup.includes(spec))
+      .map((spec) => ({ specs: [spec], seconds: weight(spec) })),
+  ]
+  const ordered = units.toSorted(
+    (a, b) =>
+      b.seconds - a.seconds || (a.specs[0] < b.specs[0] ? -1 : a.specs[0] > b.specs[0] ? 1 : 0)
+  )
+  for (const unit of ordered) {
     const bin = bins.reduce((best, candidate) =>
       candidate.seconds < best.seconds ? candidate : best
     )
-    bin.specs.push(spec)
-    bin.seconds += weight(spec)
+    bin.specs.push(...unit.specs)
+    bin.seconds += unit.seconds
   }
   selectedSpecs = specs.filter((spec) => bins[index - 1].specs.includes(spec))
   if (!selectedSpecs.length) throw new Error(`E2E shard ${index} has no specs`)

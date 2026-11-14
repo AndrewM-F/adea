@@ -86,6 +86,12 @@ Run from the repository root unless a package directory is specified.
   `DATABASE_MIGRATION_URL`, apply migrations twice and compare history. Neither
   command is a read-only schema check; `db:check` invokes Drizzle's check command.
 - `scripts/test-integration.mjs` owns integration setup.
+- `test:e2e` runs against the app's Vite dev server by default. CI sets `E2E_SERVER=build`: the
+  `e2e-build` job builds the app once (`bun run --cwd apps/web build:e2e`) and every shard serves
+  that build in workerd, so no shard boots or warms a dev server. The build is local-only (its
+  own output folder and Worker name, no route) and never deployed. To reproduce CI, build it, then
+  run with `E2E_SERVER=build`; specs that import modules from the dev server
+  (`scripts/e2e-dev-server-specs.mjs`) still run against one, started only when needed.
 - Web type checking runs Cloudflare type generation before TypeScript. The web
   build also synchronizes assets and checks UI sources; a plain TypeScript
   invocation does not exercise those build steps.

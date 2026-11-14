@@ -463,10 +463,15 @@ test('Dev shell stays usable while its central layout loads', async ({ page }) =
   const pending = new Promise<void>((resolve) => {
     release = resolve
   })
-  await page.route(/\/layout\/layout-view\.tsx(?:\?|$)/, async (route) => {
-    await pending
-    await route.continue()
-  })
+  // The dev server serves the module as /layout/layout-view.tsx; the e2e build (E2E_SERVER=build) as
+  // its chunk, /start-assets/layout-view-<hash>.js.
+  await page.route(
+    /\/(?:layout\/layout-view\.tsx|start-assets\/layout-view-[\w-]+\.js)(?:\?|$)/,
+    async (route) => {
+      await pending
+      await route.continue()
+    }
+  )
   try {
     await page.goto('/?view=dev&devE2e=preserved')
     // Every new page loads the Dev shell's ~1,200 dev-server modules (about 8 s locally), which a

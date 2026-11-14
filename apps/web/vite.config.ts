@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, type ConfigEnv, type Plugin, type UserConfig } from 'vite'
 import { cloudflare } from '@cloudflare/vite-plugin'
 import { tanstackStart } from '@tanstack/solid-start/plugin/vite'
 import tailwindcss from '@tailwindcss/postcss'
@@ -203,7 +203,17 @@ function betterAuthBrowserEnv(): Plugin {
   }
 }
 
-export default defineConfig(({ command }) => ({
+/**
+ * What the browser suite's build (vite.e2e.config.ts) changes in the Worker the plugin writes: a
+ * local-only name with no route or account, and its own local state. The app build passes none.
+ */
+export type WebConfigOptions = {
+  /** Renames the Worker and removes its route, account and public URLs. */
+  localWorkerName?: string
+  persistState?: string
+}
+
+export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}): UserConfig => ({
   root,
   // No automatic environment-variable prefixes: public values are enumerated below.
   envPrefix: [],
@@ -376,6 +386,8 @@ export default defineConfig(({ command }) => ({
     ),
     __ADEA_DESKTOP_CLOUD_ORIGIN__: JSON.stringify(''),
     __ADEA_DESKTOP_COMPONENTS__: JSON.stringify(command === 'serve'),
+    // Only the browser suite's server build (vite.e2e.config.ts) sets it (src/lib/workspace-lane.ts).
+    __ADEA_E2E_WORKSPACE_LANE__: 'false',
   },
   css: { postcss: { plugins: [tailwindcss()] } },
   build: { assetsDir: 'start-assets', sourcemap: false },
@@ -387,8 +399,20 @@ export default defineConfig(({ command }) => ({
     cloudflare({
       configPath: fileURLToPath(new URL('./wrangler.jsonc', import.meta.url)),
       viteEnvironment: { name: 'ssr' },
-      persistState: { path: fileURLToPath(new URL('./.wrangler/state', import.meta.url)) },
+      persistState: {
+        path: options.persistState ?? fileURLToPath(new URL('./.wrangler/state', import.meta.url)),
+      },
       remoteBindings: false,
+      ...(options.localWorkerName
+        ? {
+            config: (worker: Record<string, unknown>) => {
+              worker.name = options.localWorkerName
+              for (const key of ['routes', 'route', 'account_id']) delete worker[key]
+              worker.workers_dev = false
+              worker.preview_urls = false
+            },
+          }
+        : {}),
     }),
     tanstackStart({ srcDirectory: './src/start' }),
     ...solidPlugins(),
@@ -402,4 +426,6 @@ export default defineConfig(({ command }) => ({
     }),
     protectClientGraph(),
   ],
-}))
+})
+
+export default defineConfig((environment) => webConfig(environment))

@@ -11,3 +11,4 @@
 /start/.checks/
 /start/test-results/
 /start/playwright-report/
+/.e2e-build/
