@@ -15,7 +15,16 @@ import {
   MessageText,
 } from '@adea-ai/ui/components/ui/message'
 import { LockKeyhole, MessageSquareReply, Pencil, RotateCcw, Trash2 } from 'lucide-solid'
-import { createEffect, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  Show,
+  untrack,
+  type JSX,
+} from 'solid-js'
 
 import type { PrivateContentResolver } from './platform'
 import { artifactAttachment } from './artifact-attachment'
@@ -49,17 +58,50 @@ function samePrivateContentIdentity(left: PrivateContentIdentity, right: Private
   )
 }
 
+// Opened private bodies, per resolver, so a remounted row (a channel switch
+// back, a transcript re-render) shows its text at once instead of flashing the
+// lock placeholder and making another IPC round trip. Bounded, oldest first;
+// a new resolver (sign-out, authority change) starts an empty cache.
+const PRIVATE_BODY_CACHE_LIMIT = 500
+const openedPrivateBodies = new WeakMap<PrivateContentResolver, Map<string, string>>()
+
+function privateBodyKey(identity: PrivateContentIdentity) {
+  return `${identity.workspaceId}\u0000${identity.contentRefId}`
+}
+
+function cachedPrivateBody(identity: PrivateContentIdentity): string | undefined {
+  return openedPrivateBodies.get(identity.resolver)?.get(privateBodyKey(identity))
+}
+
+function rememberPrivateBody(identity: PrivateContentIdentity, plaintext: string) {
+  let bodies = openedPrivateBodies.get(identity.resolver)
+  if (!bodies) openedPrivateBodies.set(identity.resolver, (bodies = new Map()))
+  const key = privateBodyKey(identity)
+  bodies.delete(key)
+  bodies.set(key, plaintext)
+  if (bodies.size > PRIVATE_BODY_CACHE_LIMIT) bodies.delete(bodies.keys().next().value!)
+}
+
 function PrivateMessageBody(props: {
   message: OpenedMessage
   privateContent?: PrivateContentResolver
 }) {
   const [resolution, setResolution] = createSignal<PrivateContentResolution>()
-  const currentIdentity = (): PrivateContentIdentity | undefined => {
-    const contentRefId = props.message.bodyContentRefId
-    const resolver = props.privateContent
-    if (!contentRefId || props.message.bodyText || !resolver) return
-    return { contentRefId, resolver, workspaceId: props.message.workspaceId }
-  }
+  // Compared by value: a refetched message object with the same content
+  // reference must not reset the row to loading.
+  const currentIdentity = createMemo<PrivateContentIdentity | undefined>(
+    () => {
+      const contentRefId = props.message.bodyContentRefId
+      const resolver = props.privateContent
+      if (!contentRefId || props.message.bodyText || !resolver) return
+      return { contentRefId, resolver, workspaceId: props.message.workspaceId }
+    },
+    undefined,
+    {
+      equals: (left, right) =>
+        left === right || (!!left && !!right && samePrivateContentIdentity(left, right)),
+    }
+  )
   const currentResolution = () => {
     const identity = currentIdentity()
     const value = resolution()
@@ -84,10 +126,16 @@ function PrivateMessageBody(props: {
       setResolution(undefined)
       return
     }
+    const cached = cachedPrivateBody(identity)
+    if (cached !== undefined) {
+      setResolution({ ...identity, plaintext: cached, status: 'resolved' })
+      return
+    }
     setResolution({ ...identity, status: 'loading' })
     void identity.resolver
       .read({ contentId: identity.contentRefId, workspaceId: identity.workspaceId })
       .then(({ plaintext }) => {
+        rememberPrivateBody(identity, plaintext)
         if (!active) return
         setResolution({ ...identity, plaintext, status: 'resolved' })
       })

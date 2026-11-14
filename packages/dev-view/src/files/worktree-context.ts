@@ -28,44 +28,101 @@ type WorktreeListItem = {
   repoId?: string
 }
 
-type Page<T> = { items: readonly T[] }
+/** Bounded paging: a scope never has more live worktrees than this walks. */
+const WORKTREE_PAGE_LIMIT = 500
+const WORKTREE_MAX_PAGES = 4
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** The reply fields this module reads, checked rather than cast: a malformed
+ *  item is skipped instead of crashing a pane on an undefined property. */
+function worktreeListItem(value: unknown): WorktreeListItem | undefined {
+  if (!isRecord(value)) return undefined
+  const { id, generation, lifecycle, archived, rootIdentity, headRef, repoId } = value
+  if (typeof id !== 'string' || typeof lifecycle !== 'string') return undefined
+  if (!Number.isSafeInteger(generation)) return undefined
+  if (
+    !isRecord(rootIdentity) ||
+    typeof rootIdentity.mtimeNs !== 'string' ||
+    typeof rootIdentity.size !== 'string'
+  ) {
+    return undefined
+  }
+  return {
+    id,
+    generation: generation as number,
+    lifecycle,
+    archived: archived === true,
+    rootIdentity: rootIdentity as WorktreeContext['rootIdentity'],
+    ...(typeof headRef === 'string' ? { headRef } : {}),
+    ...(typeof repoId === 'string' ? { repoId } : {}),
+  }
+}
+
+const usable = (item: WorktreeListItem): boolean => item.lifecycle === 'ready' && !item.archived
 
 /**
  * Resolve the worktree a pane should act on.
  *
- * `preferredWorktreeId` is the selected session's own worktree. It is honoured
- * first: the previous shape always took the FIRST ready worktree on the node,
- * so with two or more ready worktrees the Files and Source Control panes
- * showed one worktree's tree while staging and committing against another.
+ * `preferredWorktreeId` is the selected session's own worktree. When it is
+ * given it is the ONLY acceptable answer: the pane resolves to that worktree
+ * once it is ready, and to `undefined` (the pane's not-ready state) until then.
+ * It never falls back to another ready worktree, because every later stage,
+ * commit, create or delete would then land on a worktree the person did not
+ * select. Only a pane with no selected worktree takes the first ready one.
+ *
+ * The list is paged (bounded) so a worktree past the first page is still found.
  */
 export async function resolveWorktreeContext(
   runtime: DevRuntimeService,
   scope: Scope,
   preferredWorktreeId?: string
 ): Promise<WorktreeContext | undefined> {
-  const reply = await runtime.execute(
-    buildDevCommand({
-      operation: 'dev.worktree.list',
-      scope,
-      body: { archived: false, limit: 50 },
-    })
-  )
-  if (!reply.ok) return undefined
-  const page = reply.value as Page<WorktreeListItem>
-  const items = page.items ?? []
-  const ready =
-    (preferredWorktreeId
-      ? items.find(
-          (item) => item.id === preferredWorktreeId && item.lifecycle === 'ready' && !item.archived
-        )
-      : undefined) ?? items.find((item) => item.lifecycle === 'ready' && !item.archived)
-  if (!ready) return undefined
+  let chosen: WorktreeListItem | undefined
+  let cursor: string | undefined
+  const seen = new Set<string>()
+  for (let page = 0; page < WORKTREE_MAX_PAGES && !chosen; page += 1) {
+    const reply = await runtime.execute(
+      buildDevCommand({
+        operation: 'dev.worktree.list',
+        scope,
+        body: {
+          archived: false,
+          limit: WORKTREE_PAGE_LIMIT,
+          ...(cursor === undefined ? {} : { cursor }),
+        },
+      })
+    )
+    if (!reply.ok || !isRecord(reply.value) || !Array.isArray(reply.value.items)) return undefined
+    for (const raw of reply.value.items) {
+      const item = worktreeListItem(raw)
+      if (!item) continue
+      if (preferredWorktreeId !== undefined) {
+        if (item.id !== preferredWorktreeId) continue
+        // Found but not ready (preparing, archived): not-ready, never another worktree.
+        if (!usable(item)) return undefined
+        chosen = item
+        break
+      }
+      if (usable(item)) {
+        chosen = item
+        break
+      }
+    }
+    const next = reply.value.nextCursor
+    if (typeof next !== 'string' || seen.has(next)) break
+    seen.add(next)
+    cursor = next
+  }
+  if (!chosen) return undefined
   return {
-    worktreeId: ready.id,
-    generation: ready.generation,
-    rootIdentity: ready.rootIdentity,
-    ...(ready.headRef !== undefined ? { branchLabel: ready.headRef } : {}),
-    ...(ready.repoId !== undefined ? { repoId: ready.repoId } : {}),
+    worktreeId: chosen.id,
+    generation: chosen.generation,
+    rootIdentity: chosen.rootIdentity,
+    ...(chosen.headRef !== undefined ? { branchLabel: chosen.headRef } : {}),
+    ...(chosen.repoId !== undefined ? { repoId: chosen.repoId } : {}),
   }
 }
 

@@ -171,6 +171,9 @@ export type TerminalPaneProps = {
 /** One encoder for every input path: typing runs per keystroke. */
 const ENCODER = new TextEncoder()
 
+/** How long a surface size must hold before the PTY is told about it. */
+const PTY_RESIZE_SETTLE_MS = 100
+
 export function TerminalPane(props: TerminalPaneProps) {
   const [surface, setSurface] = createSignal<HTMLDivElement | null>(null)
   const policy = createRendererPolicy()
@@ -443,7 +446,19 @@ export function TerminalPane(props: TerminalPaneProps) {
   })
 
   let resizeReported = false
-  function fitAndReportResize(updateFont?: () => void): void {
+  // A drag of a split resizes the surface every frame. The refit runs at most
+  // once per animation frame, and the PTY hears the size once it settles: each
+  // intermediate size made full-screen programs redraw.
+  let fitFrame: number | undefined
+  let ptyResizeTimer: ReturnType<typeof setTimeout> | undefined
+  function scheduleFit(): void {
+    if (fitFrame !== undefined || terminalDisposed) return
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = undefined
+      if (surface()) fitAndReportResize(undefined, { settle: true })
+    })
+  }
+  function fitAndReportResize(updateFont?: () => void, options: { settle?: boolean } = {}): void {
     if (terminalDisposed) return
     const cols = terminal.cols
     const rows = terminal.rows
@@ -461,7 +476,16 @@ export function TerminalPane(props: TerminalPaneProps) {
       resizeReported = true
       // The transport retains the latest dimensions until an authenticated
       // current-generation connection can send the resize control frame.
-      transport.resize(terminal.cols, terminal.rows)
+      if (ptyResizeTimer !== undefined) clearTimeout(ptyResizeTimer)
+      ptyResizeTimer = undefined
+      if (!options.settle) {
+        transport.resize(terminal.cols, terminal.rows)
+        return
+      }
+      ptyResizeTimer = setTimeout(() => {
+        ptyResizeTimer = undefined
+        if (!terminalDisposed) transport.resize(terminal.cols, terminal.rows)
+      }, PTY_RESIZE_SETTLE_MS)
     }
   }
 
@@ -572,10 +596,12 @@ export function TerminalPane(props: TerminalPaneProps) {
   })
 
   const observer = new ResizeObserver(() => {
-    if (surface()) fitAndReportResize()
+    if (surface()) scheduleFit()
   })
   onCleanup(() => {
     terminalDisposed = true
+    if (fitFrame !== undefined) cancelAnimationFrame(fitFrame)
+    if (ptyResizeTimer !== undefined) clearTimeout(ptyResizeTimer)
     observer.disconnect()
     transport.dispose()
     terminal.dispose()

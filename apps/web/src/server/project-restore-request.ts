@@ -13,6 +13,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from './workspace-response'
+import { readJsonRequest } from './bounded-request-body'
 
 export type ProjectRestoreRequestContext = {
   params: { projectId: string; workspaceId: string }
@@ -29,7 +30,7 @@ export async function restoreProjectRequest(
   if (!resolution) return workspaceUnavailableResponse(request, 401)
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

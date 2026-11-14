@@ -107,7 +107,13 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   own mapped workspace. Any member may read; publish, deprecate and revoke
   need `workspace.update` (owners and admins). Proxy failures log one
   `control_plane.admin.failed` line with the operation, status, a sanitized
-  code and the request id — never a body.
+  code and the request id — never a body. The hosted Control Plane composes
+  no workspace catalog or profile resolver, so these routes, Agent profile
+  pin admission and the per-read Agent profile availability check answer
+  `503 CONTROL_PLANE_UNAVAILABLE` (or `unavailable`) without a round trip
+  unless the deployment sets `CONTROL_PLANE_WORKSPACE_CATALOG=enabled` for a
+  Control Plane that serves them. The device lead pin never needs the
+  catalog.
 - **Provider keys never reach a hosted Control Plane.** Model provider API
   keys (Workspace settings › Connections › Providers) live only in the
   vault of the Pi host on the workspace's machine. No Adea web route accepts

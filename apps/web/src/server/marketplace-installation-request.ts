@@ -13,6 +13,7 @@ import {
 } from './marketplace-proxy'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
+import { readJsonRequest } from './bounded-request-body'
 
 /**
  * The `/api/marketplace/installations/{get,uninstall}` boundary (ADR 0013).
@@ -91,7 +92,7 @@ export async function handleMarketplaceInstallationRequest(
   if (!resolution) return workspaceUnavailableResponse(request, 401)
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return invalidRequest(request)
   }

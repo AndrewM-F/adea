@@ -1,4 +1,10 @@
-import { serveClient } from '@adea-ai/app-framework/client-assets'
+import { join } from 'node:path'
+import {
+  CLIENT_ASSET_MANIFEST_FILE,
+  createClientAssetVerificationCache,
+  loadClientAssetManifest,
+  serveClient,
+} from '@adea-ai/app-framework/client-assets'
 
 /**
  * The private Agent Sim pack is never part of the public client, but a stale
@@ -7,11 +13,54 @@ import { serveClient } from '@adea-ai/app-framework/client-assets'
  */
 const deniedClientPaths = ['/assets/agent-sim'] as const
 
-/** Serve the bundled single UI with Adea's private-asset policy. */
-export function serveDesktopClient(
+/**
+ * Successful digest checks kept per client root. The client has roughly 300
+ * hashed files; the framework default (256) would evict and re-hash some of
+ * them on every launch.
+ */
+const VERIFICATION_CACHE_ENTRIES = 1024
+
+type ClientCachePolicy = {
+  immutableAssets: Promise<ReadonlyMap<string, string>>
+  verificationCache: ReturnType<typeof createClientAssetVerificationCache>
+}
+
+const policies = new Map<string, ClientCachePolicy>()
+
+/**
+ * The build's `client-assets-manifest.json` is read once per client root. A
+ * missing or malformed manifest disables immutable caching (every file is then
+ * `no-store`) without affecting what is served. The framework still checks each
+ * listed file against its SHA-256 before marking it immutable, so a client tree
+ * rebuilt in place under a running shell is never pinned in the webview cache.
+ */
+function cachePolicy(clientRoot: string): ClientCachePolicy {
+  let policy = policies.get(clientRoot)
+  if (!policy) {
+    policy = {
+      immutableAssets: loadClientAssetManifest(join(clientRoot, CLIENT_ASSET_MANIFEST_FILE)),
+      verificationCache: createClientAssetVerificationCache(VERIFICATION_CACHE_ENTRIES),
+    }
+    policies.set(clientRoot, policy)
+  }
+  return policy
+}
+
+/** Serve the bundled single UI with Adea's private-asset and cache policy. */
+export async function serveDesktopClient(
   request: Request,
   clientRoot: string,
   transformHtml?: (html: string, request: Request) => string
 ): Promise<Response> {
-  return serveClient(request, { root: clientRoot, deniedPaths: deniedClientPaths, transformHtml })
+  const policy = cachePolicy(clientRoot)
+  return serveClient(request, {
+    root: clientRoot,
+    deniedPaths: deniedClientPaths,
+    transformHtml,
+    // Documents are still read whole so the bridge can be injected (and stay
+    // `no-store`); every other file streams instead of being buffered.
+    streamAssets: true,
+    immutableAssets: await policy.immutableAssets,
+    verificationCache: policy.verificationCache,
+  })
 }

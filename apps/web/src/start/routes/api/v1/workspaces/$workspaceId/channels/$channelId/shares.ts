@@ -22,6 +22,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 
 /**
  * POST an audience-aware share (#1178): earlier history or earlier summary, one scope at a time,
@@ -43,7 +44,7 @@ async function post(
     return workspaceUnavailableResponse(request)
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

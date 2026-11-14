@@ -16,7 +16,7 @@ export function devWorkspaceRuntimeTerminalHtml(options?: { themeTokens?: boolea
     // read, but its webfonts change the harness page's text metrics, so the
     // terminal runtime scenarios stay on the tokenless page they were written
     // against. Only the no-project scenario reads token colors.
-    ...(options?.themeTokens ? ['<link rel="stylesheet" href="/src/start/globals.css" />'] : []),
+    ...(options?.themeTokens ? ['<link rel="stylesheet" href="/e2e/helpers/harness.css" />'] : []),
     `<link rel="stylesheet" href="${xtermCss}" />`,
     '<style>html,body{margin:0;min-height:100%;}#harness-root{min-height:100vh;}</style>',
     '</head><body><div id="harness-root"></div></body></html>',

@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { AgentHqApiClient, type ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createSignal } from 'solid-js'

@@ -13,19 +13,32 @@ import { and, eq } from 'drizzle-orm'
 
 import { applicationDatabase } from './database'
 
+type WorkspaceMembership = Awaited<ReturnType<typeof findWorkspaceMembership>>
+
 export async function authorizeWorkspace(
   principal: UserPrincipalRef,
   permission: WorkspacePermission,
   workspaceId: string | null,
-  options: Readonly<{ includeArchived?: boolean }> = {}
+  options: Readonly<{
+    includeArchived?: boolean
+    /**
+     * A membership this request already read for the same principal and
+     * workspace (with the same `includeArchived`), so several permission checks
+     * cost one lookup.
+     */
+    membership?: WorkspaceMembership
+  }> = {}
 ) {
   const database = applicationDatabase()
+  const { membership } = options
   return authorizeWorkspaceAction(
     { permission, principal, workspaceId },
     {
       audit: (record) => recordWorkspaceAuthorizationDecision(database, record),
       findMembership: ({ principal: member, workspaceId: id }) =>
-        findWorkspaceMembership(database, id, member, options),
+        membership !== undefined
+          ? Promise.resolve(membership)
+          : findWorkspaceMembership(database, id, member, options),
     }
   )
 }
@@ -43,12 +56,15 @@ export async function authorizeConversationWrite(
   workspaceId: string,
   target: Readonly<{ channelId: string } | { messageId: string }>
 ): Promise<boolean> {
+  // One membership read serves all three checks; they used to read it three times.
+  const membership = await findWorkspaceMembership(applicationDatabase(), workspaceId, principal)
+  if (membership?.deletionPending) return false
   if (
-    (await findWorkspaceMembership(applicationDatabase(), workspaceId, principal))?.deletionPending
+    (await authorizeWorkspace(principal, 'workspace.update', workspaceId, { membership })).allowed
   )
+    return true
+  if (!(await authorizeWorkspace(principal, 'workspace.read', workspaceId, { membership })).allowed)
     return false
-  if ((await authorizeWorkspace(principal, 'workspace.update', workspaceId)).allowed) return true
-  if (!(await authorizeWorkspace(principal, 'workspace.read', workspaceId)).allowed) return false
   if (
     'channelId' in target &&
     (await isLiveGroupParticipant(principal, workspaceId, target.channelId))

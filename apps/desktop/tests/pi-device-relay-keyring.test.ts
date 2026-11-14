@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -19,6 +19,7 @@ import { contentKeyStatePath } from '../shell/src/pi-device/relay-content-keys'
 import {
   answerRelaySessionApprovals,
   approvedOwnSessionPrimary,
+  keyringBackupPath,
   publishPrimaryRelayKeyring,
   revokeDepartedMembers,
   requestRelayDeviceApproval,
@@ -152,6 +153,57 @@ describe('primary device sender keyring', () => {
       expect(await publish(statePath, { fetchImpl: target.fetchImpl })).toBe('refused')
       expect(readFileSync(statePath, 'utf8')).toBe('{"keyringVersion":1}')
       expect(target.sent).toHaveLength(0)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('primary device keyring on disk', () => {
+  test('each revision is kept with a last-good copy that a damaged or lost file falls back to', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-bak-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      expect(await publish(statePath, { fetchImpl: cloud().fetchImpl })).toBe('published')
+      const good = readFileSync(statePath, 'utf8')
+      expect(readFileSync(keyringBackupPath(statePath), 'utf8')).toBe(good)
+
+      // A torn write: half the file. The copy is used, the file restored, and the same signed
+      // revision is published rather than a new first one.
+      writeFileSync(statePath, good.slice(0, Math.floor(good.length / 2)))
+      const torn = cloud()
+      expect(await publish(statePath, { fetchImpl: torn.fetchImpl })).toBe('published')
+      expect(`${String(torn.sent[0]!.init.body)}\n`).toBe(good)
+      expect(readFileSync(statePath, 'utf8')).toBe(good)
+
+      // A lost file is restored the same way.
+      rmSync(statePath)
+      const lost = cloud()
+      expect(await publish(statePath, { fetchImpl: lost.fetchImpl })).toBe('published')
+      expect(`${String(lost.sent[0]!.init.body)}\n`).toBe(good)
+
+      // With both damaged, nothing is replaced and nothing is published.
+      writeFileSync(statePath, '{"keyringVersion":1}')
+      writeFileSync(keyringBackupPath(statePath), '{')
+      const both = cloud()
+      expect(await publish(statePath, { fetchImpl: both.fetchImpl })).toBe('refused')
+      expect(readFileSync(statePath, 'utf8')).toBe('{"keyringVersion":1}')
+      expect(both.sent).toHaveLength(0)
+      // No temporary file is ever left behind.
+      expect(readdirSync(directory).filter((name) => name.endsWith('.tmp'))).toEqual([])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('cloud requests carry a deadline and refuse redirects', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-deadline-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const target = cloud()
+      expect(await publish(statePath, { fetchImpl: target.fetchImpl })).toBe('published')
+      expect(target.sent[0]!.init.redirect).toBe('error')
+      expect(target.sent[0]!.init.signal).toBeInstanceOf(AbortSignal)
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

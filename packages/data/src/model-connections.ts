@@ -163,17 +163,6 @@ export function useWorkspaceModelDefaultsQuery(
   return useQuery(() => modelConnectionsQueryOptions.defaults(client, workspaceId(), enabled()))
 }
 
-export function useModelSelectionFundingQuery(
-  client: AgentHqModelConnectionsClient,
-  workspaceId: Accessor<string | undefined>,
-  binding: Accessor<ApiModelFundingBinding | undefined>,
-  enabled: Accessor<boolean> = () => true
-) {
-  return useQuery(() =>
-    modelConnectionsQueryOptions.funding(client, workspaceId(), binding(), enabled())
-  )
-}
-
 export function useSetWorkspaceModelDefaultsMutation(
   client: AgentHqModelConnectionsClient,
   workspaceId: Accessor<string>

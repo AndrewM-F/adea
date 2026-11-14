@@ -62,6 +62,16 @@ try {
     events.map(({ reason, generation }) => ({ reason, generation })),
     [{ reason: 'tree_changed', generation: 1 }]
   )
+  // A build-output name proves nothing on its own (dist/index.js may be
+  // tracked): with no git answer the edit still invalidates.
+  callback('change', 'dist/index.js')
+  assert.ok(coalesced, 'a dist/ edit must reach the coalescer')
+  ;(coalesced as () => void)()
+  coalesced = undefined
+  assert.equal(events.filter(({ reason }) => reason === 'tree_changed').length, 2)
+  // Git's own object writes never do.
+  callback('change', '.git/objects/ab/cdef')
+  assert.equal(coalesced, undefined)
   assert.ok(failed)
   failed()
   assert.equal(watcher.snapshot().mode, 'degraded')

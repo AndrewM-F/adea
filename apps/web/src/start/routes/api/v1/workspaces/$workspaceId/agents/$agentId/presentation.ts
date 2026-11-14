@@ -16,6 +16,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 async function patch(
   request: Request,
   { params }: { params: { agentId: string; workspaceId: string } }
@@ -31,7 +32,7 @@ async function patch(
   try {
     if (Number(request.headers.get('content-length') ?? 0) > 16_384)
       return workspaceInvalidRequestResponse(request)
-    input = parseAgentPresentationChange(await request.json())
+    input = parseAgentPresentationChange(await readJsonRequest(request))
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

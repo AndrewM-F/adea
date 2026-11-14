@@ -14,23 +14,6 @@
     "base": "https://adea.dev/releases/",
     "app": "adea"
   },
-  "historyRewrite": [
-    {
-      "from": "50d9e7e0888af6cea0213e29fd4966a156fe635c",
-      "to": "b70767b272209cd704c15e17a3baef0ae328005f",
-      "tree": "f288f732c538270d77b1fd267b9563117c4f3ada"
-    },
-    {
-      "from": "fe1ce97533881e01183b69b22c74a62f1143c9fd",
-      "to": "311e26ed2990c1cc18e0fc77ab634d921779bc2e",
-      "tree": "6e4ffb807d8968ea82863af6915937eb620d4e07"
-    },
-    {
-      "from": "0b801b5f82640fdb8435e7832969efaf3e148fc4",
-      "to": "7a263344deebe59fbf20c21a4543cff6ef962457",
-      "tree": "47cc19e38006e04248ec85456ec9c879f9804815"
-    }
-  ],
   "offlinePolicy": {
     "kind": "local-bootstrap",
     "marker": "Couldn’t reach Adea.",

@@ -12,6 +12,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../../server/bounded-request-body'
 async function post(request: Request, { params }: { params: { workspaceId: string } }) {
   const rejected = guardDesktopWorkspaceRequest(request)
   if (rejected) return rejected
@@ -20,7 +21,7 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
   if (!resolution) return workspaceUnavailableResponse(request, 401)
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

@@ -105,16 +105,65 @@ function eventIdsOf(entry: ChatTurnEntry): readonly string[] {
     : [entry.id]
 }
 
+/**
+ * Structural equality over the plain data a presented turn is made of.
+ * Runtime events are shared by reference across passes (the accumulator keeps
+ * the same objects), so most comparisons end on the identity check. Anything
+ * that is not a plain object or array (a Map, a byte array, a Date) is equal
+ * only to itself, so a reuse is never wrong, at worst missed.
+ */
+function sameData(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null)
+    return false
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false
+    for (let index = 0; index < left.length; index += 1)
+      if (!sameData(left[index], right[index])) return false
+    return true
+  }
+  if (Array.isArray(right)) return false
+  const prototype = Object.getPrototypeOf(left)
+  if (
+    prototype !== Object.getPrototypeOf(right) ||
+    (prototype !== Object.prototype && prototype !== null)
+  )
+    return false
+  const leftKeys = Object.keys(left)
+  if (leftKeys.length !== Object.keys(right).length) return false
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key)) return false
+    if (!sameData((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]))
+      return false
+  }
+  return true
+}
+
+/**
+ * The previous pass's object for `key` when it holds exactly the same data,
+ * otherwise `next`. A finished turn (and an unchanged segment of the live
+ * turn) keeps its object across a streamed delta, so the views bound to it
+ * see no change at all.
+ */
+function reuse<T>(previous: ReadonlyMap<string, T>, key: string, next: T): T {
+  const known = previous.get(key)
+  return known !== undefined && sameData(known, next) ? known : next
+}
+
 export function createChatPresentationIdentity(): ChatPresentationIdentity {
   const turns = new Level()
   const segments = new Level()
   const entries = new Level()
+  let previousTurns: ReadonlyMap<string, PresentedTurn> = new Map()
+  let previousSegments: ReadonlyMap<string, PresentedSegment> = new Map()
 
   return {
     present(projection) {
       turns.begin()
       segments.begin()
       entries.begin()
+      const nextTurns = new Map<string, PresentedTurn>()
+      const nextSegments = new Map<string, PresentedSegment>()
       const presented = projection.turns.map((turn): PresentedTurn => {
         const keyed = turn.entries.map((entry): PresentedEntry => ({
           ...entry,
@@ -124,34 +173,45 @@ export function createChatPresentationIdentity(): ChatPresentationIdentity {
         const key = turns.name(turn.id, turnEvents)
         // The entries carry their keys, so the segments built from them hold the keyed objects.
         const laidOut = segmentTurnEntries(keyed).map((segment): PresentedSegment => {
+          let built: PresentedSegment
           if (segment.type === 'activity') {
             const column = segment.entries as readonly PresentedColumnEntry[]
-            return {
+            built = {
               type: 'activity',
               id: segment.id,
               key: segments.name(segment.id, column.flatMap(eventIdsOf)),
               entries: column,
             }
+          } else {
+            const entry = segment.entry as PresentedStandaloneEntry
+            built = {
+              type: 'entry',
+              id: segment.id,
+              key: segments.name(segment.id, eventIdsOf(entry)),
+              entry,
+            }
           }
-          const entry = segment.entry as PresentedStandaloneEntry
-          return {
-            type: 'entry',
-            id: segment.id,
-            key: segments.name(segment.id, eventIdsOf(entry)),
-            entry,
-          }
+          const kept = reuse(previousSegments, built.key, built)
+          nextSegments.set(kept.key, kept)
+          return kept
         })
-        return {
+        const built: PresentedTurn = {
           id: turn.id,
           key,
           ...(turn.user ? { user: turn.user } : {}),
           entries: keyed,
           segments: laidOut,
         }
+        const kept = reuse(previousTurns, key, built)
+        nextTurns.set(key, kept)
+        return kept
       })
       turns.end()
       segments.end()
       entries.end()
+      // Only this pass's objects are remembered, so the memory never outgrows the window.
+      previousTurns = nextTurns
+      previousSegments = nextSegments
       return { turns: presented, entryByEventId: projection.entryByEventId }
     },
   }

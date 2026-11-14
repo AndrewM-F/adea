@@ -244,6 +244,25 @@ test('a body without plain text is passed to the private content reader', async 
   expect(root.textContent).toContain('opened privately')
 })
 
+test('a remounted private row shows its opened body at once without reading again', async () => {
+  let reads = 0
+  const privateContent = {
+    read: async () => {
+      reads++
+      return { plaintext: 'opened once' }
+    },
+  }
+  const privateMessage = message({ bodyText: undefined, bodyContentRefId: 'content-remount' })
+  mount({ message: privateMessage, privateContent })
+  await settle()
+  dispose?.()
+  document.body.innerHTML = ''
+  const root = mount({ message: { ...privateMessage }, privateContent })
+  expect(root.textContent).toContain('opened once')
+  await settle()
+  expect(reads).toBe(1)
+})
+
 test('a rebuilt row reserves the size it last had and reports its own', () => {
   const observed: string[] = []
   const stopped: string[] = []

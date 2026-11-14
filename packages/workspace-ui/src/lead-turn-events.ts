@@ -19,6 +19,12 @@ export type LeadTurnEventsState = 'loading' | 'live' | 'complete' | 'unavailable
 /** How long the machine may hold one read; under the contract's 8 s bound. */
 export const LEAD_TURN_EVENTS_WAIT_MS = 7_000
 const BACKOFF_MIN_MS = 1_000
+/**
+ * The shortest interval between two reads that bring nothing new. A machine that holds the read
+ * answers an empty page only after its wait, so this only spaces out reads a machine (an older
+ * one, or one that ignores `waitMs`) answers at once.
+ */
+export const LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS = 1_000
 const BACKOFF_MAX_MS = 30_000
 
 type MaybeAccessor<T> = T | Accessor<T>
@@ -34,6 +40,8 @@ export function useLeadTurnEvents(input: {
   dispatchId: MaybeAccessor<string | undefined>
   /** Test seam: runs `run` after `ms` and returns its cancel. */
   schedule?: (run: () => void, ms: number) => () => void
+  /** Test seam: the clock that times a read. */
+  now?: () => number
 }): {
   events: Accessor<readonly RuntimeEvent[]>
   state: Accessor<LeadTurnEventsState>
@@ -46,6 +54,7 @@ export function useLeadTurnEvents(input: {
       const timer = setTimeout(run, ms)
       return () => clearTimeout(timer)
     })
+  const now = input.now ?? Date.now
   const [events, setEvents] = createSignal<readonly RuntimeEvent[]>([])
   const [state, setState] = createSignal<LeadTurnEventsState>('loading')
 
@@ -67,6 +76,7 @@ export function useLeadTurnEvents(input: {
         const bySeq = new Map<number, RuntimeEvent>()
         const poll = async () => {
           cancelTimer = undefined
+          const startedAt = now()
           try {
             const page = await source.events(cursor, LEAD_TURN_EVENTS_WAIT_MS)
             if (!active) return
@@ -87,7 +97,12 @@ export function useLeadTurnEvents(input: {
               return
             }
             setState('live')
-            cancelTimer = schedule(() => void poll(), 0)
+            // New events read again at once; an empty page that came back early waits out the rest
+            // of the interval, so a machine that does not hold reads is not polled in a tight loop.
+            const delay = added
+              ? 0
+              : Math.max(0, LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS - (now() - startedAt))
+            cancelTimer = schedule(() => void poll(), delay)
           } catch {
             if (!active) return
             // Keep what arrived; try again later from the same seq.

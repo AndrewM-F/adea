@@ -1,9 +1,20 @@
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import { tanstackStart } from '@tanstack/solid-start/plugin/vite'
 import viteSolid from 'vite-plugin-solid'
 import tailwindcss from '@tailwindcss/postcss'
+import {
+  CLIENT_ASSET_ASSET_PATTERN,
+  CLIENT_ASSET_CHUNK_PATTERN,
+  CLIENT_ASSET_MANIFEST_FILE,
+  clientAssetAssetEvidenceKey,
+  clientAssetChunkEvidenceKey,
+  createClientAssetManifest,
+} from '@adea-ai/app-framework/client-asset-manifest'
 import { forbiddenClientModule, PUBLIC_ENV_NAMES } from './start/client-policy.mjs'
 import { adeaTailwindSources } from './start/tailwind-sources.ts'
 
@@ -54,6 +65,87 @@ function protectClientGraph(): Plugin {
   }
 }
 
+type ChunkNaming = {
+  name: string
+  isEntry: boolean
+  facadeModuleId?: string | null
+  moduleIds?: readonly string[]
+}
+
+/**
+ * Hashed client output names plus the generated `client-assets-manifest.json`
+ * (`{ path, sha256 }` per hashed file) that lets the desktop shell serve them
+ * with `immutable` caching after verifying each digest. The framework's
+ * manifest only admits `/assets/<name>-<hash>` files produced through these
+ * exact naming callbacks, which is why the desktop client emits to `assets/`.
+ */
+function clientAssetManifest() {
+  // Vite evaluates this config module more than once per build, and the
+  // resolved output callbacks and the plugin can come from different copies,
+  // so the evidence lives on one process-wide map, cleared at each client build.
+  const evidenceKey = Symbol.for('adea.desktop.client-asset-naming-evidence')
+  const shared = globalThis as typeof globalThis & { [key: symbol]: Map<string, number> }
+  const namingEvidence = (shared[evidenceKey] ??= new Map<string, number>())
+  const record = (key: string) => namingEvidence.set(key, (namingEvidence.get(key) ?? 0) + 1)
+  const output = {
+    assetFileNames(asset: { name?: string | null }) {
+      record(clientAssetAssetEvidenceKey(asset))
+      return CLIENT_ASSET_ASSET_PATTERN
+    },
+    chunkFileNames(chunk: ChunkNaming) {
+      record(clientAssetChunkEvidenceKey(chunk))
+      return CLIENT_ASSET_CHUNK_PATTERN
+    },
+    entryFileNames(chunk: ChunkNaming) {
+      record(clientAssetChunkEvidenceKey(chunk))
+      return CLIENT_ASSET_CHUNK_PATTERN
+    },
+  }
+  let outputDirectory: string | undefined
+  const plugin: Plugin = {
+    name: 'adea-desktop-client-asset-manifest',
+    apply: 'build',
+    enforce: 'post',
+    applyToEnvironment: (environment) => environment.name === 'client',
+    configResolved(config) {
+      if (config.publicDir && existsSync(join(config.publicDir, CLIENT_ASSET_MANIFEST_FILE)))
+        throw new Error('The client asset manifest path is reserved for generated build output')
+    },
+    buildStart() {
+      namingEvidence.clear()
+      const config = this.environment.config
+      outputDirectory = resolve(config.root, config.build.outDir)
+    },
+    async writeBundle(options, bundle) {
+      const candidate = createClientAssetManifest(
+        bundle,
+        {
+          assetFileNames: CLIENT_ASSET_ASSET_PATTERN,
+          chunkFileNames: CLIENT_ASSET_CHUNK_PATTERN,
+          entryFileNames: CLIENT_ASSET_CHUNK_PATTERN,
+        },
+        namingEvidence
+      )
+      const directory = options.dir ? resolve(options.dir) : outputDirectory
+      if (!directory) throw new Error('The client asset output directory is unavailable')
+      // Hash what was written, after every plugin's final transform.
+      const assets = await Promise.all(
+        candidate.assets.map(async ({ path }) => ({
+          path,
+          sha256: createHash('sha256')
+            .update(await readFile(join(directory, path.slice(1))))
+            .digest('hex'),
+        }))
+      )
+      await writeFile(
+        join(directory, CLIENT_ASSET_MANIFEST_FILE),
+        JSON.stringify({ ...candidate, assets })
+      )
+    },
+  }
+  return { output, plugin }
+}
+
 /** Packages that ship Solid source and must pass through Vite in dev SSR. */
 const LIVE_SSR_INLINE = [
   /^@adea-ai\//,
@@ -63,6 +155,8 @@ const LIVE_SSR_INLINE = [
   /^@kobalte\//,
   /^@solid-primitives\//,
 ]
+const clientAssets = clientAssetManifest()
+
 const livePort = Number(process.env.ADEA_LIVE_VITE_PORT ?? 5179)
 
 /**
@@ -134,9 +228,18 @@ export default defineConfig(({ command, mode }) => {
     css: { postcss: { plugins: [tailwindcss()] } },
     build: {
       outDir: 'dist-desktop',
-      assetsDir: 'start-assets',
+      // `assets/`, not the web build's `start-assets/`: the shell serves these
+      // hashed files `immutable` from the manifest, which only admits `/assets/`,
+      // and answers a missing `/assets/*` path 404 rather than with index.html.
+      assetsDir: 'assets',
       sourcemap: false,
       emptyOutDir: true,
+      // A font subset inlined as a data URL is parsed with the render-blocking
+      // stylesheet on every launch; as a file it loads only when the face is used.
+      assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined),
+    },
+    environments: {
+      client: { build: { rolldownOptions: { output: clientAssets.output } } },
     },
     plugins: [
       // SPA mode prerenders the static shell the shell's local server serves;
@@ -148,6 +251,7 @@ export default defineConfig(({ command, mode }) => {
       viteSolid({ ssr: true }),
       adeaTailwindSources(root),
       protectClientGraph(),
+      clientAssets.plugin,
     ],
   }
 })

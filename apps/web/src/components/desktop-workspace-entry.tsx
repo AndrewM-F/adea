@@ -7,11 +7,12 @@ import {
   createComputed,
   createEffect,
   createMemo,
+  createResource,
   createSignal,
-  lazy,
   onCleanup,
   onMount,
   Show,
+  Suspense,
 } from 'solid-js'
 import type { AgentHqApiClient, ApiWorkspaceDeleteResponse } from '@adea-ai/api-client'
 import { DesktopAuthorizationDeniedError, type DesktopSession } from '@adea-ai/auth/desktop'
@@ -77,14 +78,16 @@ import {
 } from '../lib/desktop-workspace-session'
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
-import { DevFirstRun, DevSessionChat, type DevSessionChatHost } from './dev-session-chat'
-import { AgentSessionDevView, type AgentSessionSelection } from './agent-session-dev-view'
-import { RemoteChildDevView, type RemoteChildSelection } from './remote-child-dev-view'
+import type { DevSessionChatHost } from './dev-session-chat'
+import type { AgentSessionSelection } from './agent-session-dev-view'
+import type { RemoteChildSelection } from './remote-child-dev-view'
 import { agentSessionScope, linkedAgentSessionId } from '../lib/agent-session-read'
-import { createDesktopChatModelHost } from '../lib/desktop-chat-host'
+import type { DesktopChatModelHost } from '../lib/desktop-chat-host'
 import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
 import { setSessionSurface } from '@adea-ai/dev-view/session-surface'
 import type { WorkspaceShellProps } from './workspace-shell'
+import lazyComponent from './lazy-component'
+import { WorkspaceEntryLoading } from './workspace-entry-loading'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
@@ -94,9 +97,28 @@ import {
   type PendingWorkspaceCleanup,
 } from '../lib/desktop-workspace-deletion'
 
-const WorkspaceEmpty = lazy(() =>
-  import('./workspace-empty').then((module) => ({ default: module.WorkspaceEmpty }))
+// The Dev chat kit and the session views render only inside Dev's slots, so
+// they load on first use instead of on every desktop launch.
+const DevSessionChat = lazyComponent(() =>
+  import('./dev-session-chat').then((module) => module.DevSessionChat)
 )
+const DevFirstRun = lazyComponent(() =>
+  import('./dev-session-chat').then((module) => module.DevFirstRun)
+)
+const AgentSessionDevView = lazyComponent(() =>
+  import('./agent-session-dev-view').then((module) => module.AgentSessionDevView)
+)
+const RemoteChildDevView = lazyComponent(() =>
+  import('./remote-child-dev-view').then((module) => module.RemoteChildDevView)
+)
+
+// Not Solid `lazy()`: nothing above it has a Suspense boundary, so suspending
+// here blanked the window while the chunk loaded.
+const WorkspaceEmpty = lazyComponent(
+  () => import('./workspace-empty').then((module) => module.WorkspaceEmpty),
+  { loading: () => <WorkspaceEntryLoading /> }
+)
+const prefetchDevSessionChat = () => void DevSessionChat.preload()
 
 type AppStatus =
   | 'authenticated'
@@ -336,10 +358,17 @@ export function DesktopWorkspaceEntry(props: {
     }
   }
 
-  createEffect(() => {
+  // Startup and the shell event subscriptions run once per mount. (An effect's
+  // return value is not a cleanup in Solid: the listeners used to outlive it.)
+  onMount(() => {
     let disposed = false
     let unlisten: (() => void) | undefined
     let unlistenSettings: (() => void) | undefined
+    onCleanup(() => {
+      disposed = true
+      unlisten?.()
+      unlistenSettings?.()
+    })
 
     const startupRequestIsCurrent = workspaceRequestGuard.begin()
     const startupIsCurrent = () => !disposed && !authCallbackObserved && startupRequestIsCurrent()
@@ -390,11 +419,6 @@ export function DesktopWorkspaceEntry(props: {
       unlisten = dispose
       void receiveCallback()
     })
-    return () => {
-      disposed = true
-      unlisten?.()
-      unlistenSettings?.()
-    }
   })
 
   createEffect(() => {
@@ -720,13 +744,21 @@ function DesktopWorkspace(props: {
   // A new launched conversation starts on the stored direct default; a failed read blocks it.
   // On its own (no account or no network) there is no stored default to read: the harness's own
   // model applies, and nothing is blocked for a service this Mac is not using.
-  const chatModelHost = createDesktopChatModelHost(devRuntime, {
-    initialModel: async () => {
-      if (!props.hostedWorkspaceReachable) return { kind: 'harness_default' }
-      const { readDirectLaunchModel } = await import('@adea-ai/workspace-ui/direct-session-model')
-      return readDirectLaunchModel(props.client, props.devScopeWorkspaceId)
-    },
-  })
+  // The chat model is Dev's alone: it loads with the session chat (once the workspace is idle, or
+  // when Dev first shows a chat), not with the workspace.
+  const [chatModelWanted, setChatModelWanted] = createSignal(false)
+  const [chatModelHost] = createResource(chatModelWanted, () =>
+    import('../lib/desktop-chat-host').then(({ createDesktopChatModelHost }) =>
+      createDesktopChatModelHost(devRuntime, {
+        initialModel: async () => {
+          if (!props.hostedWorkspaceReachable) return { kind: 'harness_default' }
+          const { readDirectLaunchModel } =
+            await import('@adea-ai/workspace-ui/direct-session-model')
+          return readDirectLaunchModel(props.client, props.devScopeWorkspaceId)
+        },
+      })
+    )
+  )
   const utilityOwner = createSharedDevUtilityOwner(
     devRuntime,
     typeof window === 'undefined' ? undefined : window.localStorage
@@ -766,10 +798,14 @@ function DesktopWorkspace(props: {
     const linked = linkedAgentSessionId(window.location.href)
     if (linked) void openAgentSession(linked).catch(() => undefined)
   })
-  const chatHost = (): DevSessionChatHost => ({
+  const chatModel = () => {
+    if (!chatModelWanted()) setChatModelWanted(true)
+    return chatModelHost()
+  }
+  const chatHost = (modelHost: DesktopChatModelHost): DevSessionChatHost => ({
     client: props.client,
     runtime: devRuntime,
-    modelHost: chatModelHost,
+    modelHost,
     onOpenRemoteDev: openRemoteDev,
     onSignIn: props.onBeginSignIn,
     temporary: !signedIn(),
@@ -781,6 +817,17 @@ function DesktopWorkspace(props: {
   // and on a shell that cannot, there is no provider and the app says dictation is not available.
   const [transcription, setTranscription] = createSignal<TranscriptionProvider | undefined>()
   onMount(() => void loadDesktopTranscriptionProvider().then(setTranscription))
+  // The Dev session chat is off the first screen's path; fetch it once the workspace is idle so
+  // opening Dev does not wait on it.
+  const prefetchDevChat = () => {
+    prefetchDevSessionChat()
+    setChatModelWanted(true)
+  }
+  onMount(() => {
+    if (typeof requestIdleCallback === 'function')
+      requestIdleCallback(prefetchDevChat, { timeout: 5_000 })
+    else setTimeout(prefetchDevChat, 2_000)
+  })
   const accountDeletion = createDesktopAccountDeletion({
     // Read on open only: building Settings never touches the runtime's cloud origin.
     url: () => desktopRuntime().deleteAccountUrl(),
@@ -852,18 +899,22 @@ function DesktopWorkspace(props: {
         remoteDevEntry={() => {
           const selection = remoteDevSelection()
           if (!selection) return undefined
-          return selection.kind === 'agent-session' ? (
-            <AgentSessionDevView
-              runtime={devRuntime}
-              selection={selection}
-              onClose={() => setRemoteDevSelection(undefined)}
-            />
-          ) : (
-            <RemoteChildDevView
-              runtime={devRuntime}
-              selection={selection}
-              onClose={() => setRemoteDevSelection(undefined)}
-            />
+          return (
+            <Suspense>
+              {selection.kind === 'agent-session' ? (
+                <AgentSessionDevView
+                  runtime={devRuntime}
+                  selection={selection}
+                  onClose={() => setRemoteDevSelection(undefined)}
+                />
+              ) : (
+                <RemoteChildDevView
+                  runtime={devRuntime}
+                  selection={selection}
+                  onClose={() => setRemoteDevSelection(undefined)}
+                />
+              )}
+            </Suspense>
           )
         }}
         devSessionChat={{
@@ -878,39 +929,51 @@ function DesktopWorkspace(props: {
               })
             ),
           renderSessionChat: (target) => (
-            <DevSessionChat
-              {...chatHost()}
-              target={target}
-              onShowTerminal={() => {
-                if (!isCurrentSelectionAuthority(mountedAuthority)) return
-                setSessionSurface(target.runtimeSessionId, 'terminal')
-              }}
-              onLaunched={(conversation) => {
-                if (!isCurrentSelectionAuthority(mountedAuthority)) return
-                setSessionSurface(conversation.runtimeSessionId, 'chat')
-                const store = workspaceStore.getState()
-                store.setSelectedDevProjectId(conversation.projectId)
-                store.setSelectedRuntimeSessionId(conversation.runtimeSessionId)
-              }}
-            />
+            <Suspense>
+              <Show when={chatModel()}>
+                {(modelHost) => (
+                  <DevSessionChat
+                    {...chatHost(modelHost())}
+                    target={target}
+                    onShowTerminal={() => {
+                      if (!isCurrentSelectionAuthority(mountedAuthority)) return
+                      setSessionSurface(target.runtimeSessionId, 'terminal')
+                    }}
+                    onLaunched={(conversation) => {
+                      if (!isCurrentSelectionAuthority(mountedAuthority)) return
+                      setSessionSurface(conversation.runtimeSessionId, 'chat')
+                      const store = workspaceStore.getState()
+                      store.setSelectedDevProjectId(conversation.projectId)
+                      store.setSelectedRuntimeSessionId(conversation.runtimeSessionId)
+                    }}
+                  />
+                )}
+              </Show>
+            </Suspense>
           ),
           renderFirstRun: (context) => (
-            <DevFirstRun
-              {...chatHost()}
-              fallback={context.fallback}
-              onAddProject={context.onAddProject}
-              onNewSession={context.onNewSession}
-              projectCount={context.projectCount}
-              onAttached={(conversation) => {
-                if (!isCurrentSelectionAuthority(mountedAuthority)) return
-                setSessionSurface(conversation.runtimeSessionId, 'chat')
-                const store = workspaceStore.getState()
-                store.setSelectedDevProjectId(conversation.projectId)
-                store.setSelectedRuntimeSessionId(conversation.runtimeSessionId)
-                // The new session is not in Dev's list yet; until it is, first run stays on screen.
-                void context.refresh()
-              }}
-            />
+            <Suspense fallback={context.fallback}>
+              <Show when={chatModel()} fallback={context.fallback}>
+                {(modelHost) => (
+                  <DevFirstRun
+                    {...chatHost(modelHost())}
+                    fallback={context.fallback}
+                    onAddProject={context.onAddProject}
+                    onNewSession={context.onNewSession}
+                    projectCount={context.projectCount}
+                    onAttached={(conversation) => {
+                      if (!isCurrentSelectionAuthority(mountedAuthority)) return
+                      setSessionSurface(conversation.runtimeSessionId, 'chat')
+                      const store = workspaceStore.getState()
+                      store.setSelectedDevProjectId(conversation.projectId)
+                      store.setSelectedRuntimeSessionId(conversation.runtimeSessionId)
+                      // The new session is not in Dev's list yet; until it is, first run stays on screen.
+                      void context.refresh()
+                    }}
+                  />
+                )}
+              </Show>
+            </Suspense>
           ),
         }}
         client={props.client}

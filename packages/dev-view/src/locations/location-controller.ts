@@ -19,7 +19,7 @@ import {
   devOperationMetadataFor_dev_machine_terminalCreate,
   devOperationMetadataFor_dev_terminal_list,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
-import { createEffect, createSignal, on, onCleanup } from 'solid-js'
+import { createEffect, createSignal, on, onCleanup, untrack } from 'solid-js'
 
 import {
   buildDevCommandFromMetadata,
@@ -46,6 +46,26 @@ export function terminalStatusLabel(status: TerminalAgentStatus | undefined): st
   if (!status) return undefined
   if (status.state === 'blocked') return status.kind ? `Needs you (${status.kind})` : 'Needs you'
   return { idle: 'Idle', working: 'Working', done: 'Done', error: 'Error' }[status.state]
+}
+
+/**
+ * The next terminal list, reusing each previous record whose data did not change, and the
+ * previous array itself when nothing changed: a poll that observed the same terminals is not a
+ * change, so nothing re-renders.
+ */
+export function reconcileTerminals(
+  previous: readonly TerminalRecord[],
+  next: readonly TerminalRecord[]
+): readonly TerminalRecord[] {
+  const byId = new Map(previous.map((terminal) => [terminal.id, terminal]))
+  let changed = previous.length !== next.length
+  const merged = next.map((terminal, index) => {
+    const known = byId.get(terminal.id)
+    const kept = known && JSON.stringify(known) === JSON.stringify(terminal) ? known : terminal
+    if (kept !== previous[index]) changed = true
+    return kept
+  })
+  return changed ? merged : previous
 }
 
 export function createLocationController(input: {
@@ -84,8 +104,12 @@ export function createLocationController(input: {
         limit: 500,
       })) as { items: readonly TerminalRecord[] }
       if (!stillHere(ref)) return
-      const live = page.items.filter((terminal) => terminal.state !== 'exited')
-      setTerminals(live)
+      const live = reconcileTerminals(
+        untrack(terminals),
+        page.items.filter((terminal) => terminal.state !== 'exited')
+      )
+      // An unchanged list keeps its array, so the toolbar's buttons (and focus on them) stay put.
+      if (live !== untrack(terminals)) setTerminals(live)
       const selected = selectedId()
       if (!selected || !live.some((terminal) => terminal.id === selected))
         setSelectedId(live.at(-1)?.id)
@@ -117,11 +141,30 @@ export function createLocationController(input: {
         setError(undefined)
         void refresh()
         void readHarnesses()
-        const timer = setInterval(() => void refresh(), POLL_MS)
-        onCleanup(() => clearInterval(timer))
       }
     )
   )
+
+  // The poll reaches a remote machine, so it runs only while the window is visible; coming back
+  // reads at once rather than waiting for the next tick.
+  const [visible, setVisible] = createSignal(
+    typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  )
+  if (typeof document !== 'undefined') {
+    const onVisibility = () => {
+      const next = document.visibilityState !== 'hidden'
+      if (next && !untrack(visible)) void refresh()
+      setVisible(next)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    onCleanup(() => document.removeEventListener('visibilitychange', onVisibility))
+  }
+  createEffect(() => {
+    void input.location().rootId
+    if (!visible()) return
+    const timer = setInterval(() => void refresh(), POLL_MS)
+    onCleanup(() => clearInterval(timer))
+  })
 
   async function open(
     metadata: BoundDevOperationMetadata,

@@ -12,6 +12,7 @@ import {
   createSyncedLibrary,
   type SyncedLibrary,
 } from '@adea-ai/api-client/synced-library'
+import { cloudFetch } from '../../cloud-fetch'
 import type { PiDeviceLocalHost } from '../local-credentials'
 import { desktopHeaders, requestRelayDeviceApproval, type KeyringInput } from '../relay-keyring'
 import { keptSyncContentKeys, piSyncWrapsPath, syncContentKeys } from './content-keys'
@@ -79,7 +80,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
     const syncClient = (hlc?: SyncHlc, queue?: PiSyncOutbox) =>
       createDeviceSync({
         ...(queue ? { outbox: queue } : {}),
-        ...(input.fetchImpl ? { fetch: input.fetchImpl } : {}),
+        fetch: cloudFetch(input.fetchImpl),
         baseUrl: `${input.cloudOrigin}/api`,
         authHeaders: headers,
         workspaceId: input.workspaceId,

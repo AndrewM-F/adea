@@ -4,12 +4,22 @@ import {
   type ShellProfile,
   type TerminalRecord,
 } from '@adea-ai/types/dev-runtime'
-import { Show, Suspense, createEffect, createMemo, createSignal, lazy, onCleanup } from 'solid-js'
+import {
+  Show,
+  Suspense,
+  createEffect,
+  createMemo,
+  createSignal,
+  lazy,
+  onCleanup,
+  untrack,
+} from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
 
 import type { DevRuntimeService } from '../platform'
+import type { ClipboardOutcome } from './clipboard'
 import { createTerminalRuntimeConnection } from './runtime-connection'
-import { listShellProfiles } from './shell-profiles'
+import { cachedShellProfiles } from './shell-profiles'
 import { resolveSelectedTerminal } from './selected-terminal'
 
 // The new-terminal flow ships with the pane chunk so the Dev View shell stays
@@ -48,6 +58,8 @@ export type RuntimeTerminalPaneProps = Readonly<{
   canManage?: boolean
   /** Opens a new terminal started with the chosen shell profile. */
   onNewTerminalWithShell?: (profileId: string) => void
+  /** The consented external-open seam for terminal links; see `TerminalPaneProps.openExternal`. */
+  openExternal?: (url: string) => Promise<ClipboardOutcome>
 }>
 
 function messageFor(reason: DevErrorCode): string {
@@ -94,6 +106,9 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
         previous.canInput === next.canInput,
     }
   )
+  // What the ready state was resolved for, so a re-run for the same terminal keeps it.
+  let readyIdentity: string | undefined
+  let readyRuntime: DevRuntimeService | undefined
   const readyState = createMemo(() => {
     const current = state()
     return current.status === 'ready' ? current : undefined
@@ -123,8 +138,15 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       canInput,
     } = request()
     retrySequence()
+    // A capability re-read (ready, loading, ready again) for the terminal this
+    // pane already shows keeps it: dropping to "Connecting…" unmounted the
+    // terminal and replayed its whole scrollback.
+    const identity = `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}|${runtimeSessionId}|${worktreeId}|${terminalId ?? ''}`
+    const shown = untrack(state)
+    const showing =
+      shown.status === 'ready' && readyIdentity === identity && readyRuntime === runtime
     if (capabilityStatus === 'loading') {
-      setState({ status: 'loading' })
+      if (!showing) setState({ status: 'loading' })
       return
     }
     if (capabilityStatus !== 'ready') {
@@ -164,15 +186,18 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       return
     }
 
+    if (showing) return
+
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     setState({ status: 'loading' })
     // The shell menu is offered only with host-confirmed profiles, and a failed
-    // read leaves it out rather than blocking the terminal.
-    void listShellProfiles({
+    // read leaves it out rather than blocking the terminal. The list is shared
+    // by every pane on this runtime and scope.
+    void cachedShellProfiles({
+      runtime,
       execute: (command) => runtime.execute(command),
       scope,
-      signal: controller.signal,
     }).then((profiles) => {
       if (!controller.signal.aborted) setShellProfiles(profiles)
     })
@@ -192,6 +217,8 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
           })
           return
         }
+        readyIdentity = identity
+        readyRuntime = runtime
         setState({
           status: 'ready',
           terminal: result.terminal,
@@ -252,6 +279,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             onNewTerminalWithShell={
               props.canManage === true ? props.onNewTerminalWithShell : undefined
             }
+            openExternal={props.openExternal}
           />
         </Suspense>
       )}

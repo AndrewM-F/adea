@@ -15,6 +15,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../../../../server/bounded-request-body'
 
 type Params = Readonly<{ projectId: string; userId: string; workspaceId: string }>
 
@@ -34,7 +35,7 @@ async function put(request: Request, params: Params) {
   if (!resolution) return response
   let body: Record<string, unknown>
   try {
-    body = (await request.json()) as Record<string, unknown>
+    body = (await readJsonRequest(request)) as Record<string, unknown>
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

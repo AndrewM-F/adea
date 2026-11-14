@@ -88,6 +88,19 @@ describe('workspace streamed responses', () => {
     expect(new TextDecoder().decode((await reader!.read()).value)).toBe('"catalog-1"}')
   })
 
+  test('passes an empty 304 revalidation through with its entity tag', () => {
+    const streamed = workspaceStreamResponse(
+      new Response(null, { status: 304 }),
+      resolution,
+      desktopRequest(),
+      { headers: { etag: 'W/"a.b"', 'access-control-expose-headers': 'ETag' } }
+    )
+    expect(streamed.status).toBe(304)
+    expect(streamed.body).toBeNull()
+    expect(streamed.headers.get('etag')).toBe('W/"a.b"')
+    expect(streamed.headers.get('access-control-expose-headers')).toBe('ETag')
+  })
+
   test('preserves the upstream status so a rejected read still fails', async () => {
     const streamed = workspaceStreamResponse(
       new Response('{"code":"CONTROL_PLANE_UNAVAILABLE"}', {

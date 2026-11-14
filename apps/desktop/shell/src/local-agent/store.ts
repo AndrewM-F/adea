@@ -120,7 +120,11 @@ CREATE TABLE IF NOT EXISTS messages (
   UNIQUE (channel_id, sequence),
   UNIQUE (channel_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS messages_by_channel ON messages (channel_id, sequence);
+-- A page of the main timeline or of one thread: channel, thread root (NULL for the timeline), then
+-- order. Paging by channel and sequence alone uses the UNIQUE (channel_id, sequence) index, which
+-- is why the older messages_by_channel index on the same columns is dropped below.
+CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (channel_id, thread_root_message_id, sequence);
+DROP INDEX IF EXISTS messages_by_channel;
 CREATE TABLE IF NOT EXISTS lead_turns (
   intent_id TEXT PRIMARY KEY,
   channel_id TEXT NOT NULL REFERENCES channels(id),
@@ -131,6 +135,7 @@ CREATE TABLE IF NOT EXISTS lead_turns (
   created_seq INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS lead_turns_by_channel ON lead_turns (channel_id, created_seq);
+CREATE INDEX IF NOT EXISTS lead_turns_by_message ON lead_turns (message_id);
 CREATE TABLE IF NOT EXISTS read_state (
   channel_id TEXT PRIMARY KEY REFERENCES channels(id),
   last_read_sequence INTEGER NOT NULL,
@@ -197,7 +202,12 @@ export class LocalStoreConflict extends Error {
 export function openLocalAgentStore(path: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const db = new Database(path)
+  // Another process (the CLI, a second window) may hold a write briefly: wait rather than fail.
+  db.exec('PRAGMA busy_timeout = 2000')
   db.exec('PRAGMA journal_mode = WAL')
+  // With WAL, NORMAL syncs at checkpoints, not on every commit; a power loss can drop the last
+  // commits but never corrupts the file.
+  db.exec('PRAGMA synchronous = NORMAL')
   db.exec('PRAGMA foreign_keys = ON')
   db.exec(SCHEMA)
 

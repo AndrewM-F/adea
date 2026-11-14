@@ -202,3 +202,49 @@ describe('presentation keys across the retention window', () => {
     expect(new Set(entryKeys).size).toBe(entryKeys.length)
   })
 })
+
+describe('object identity while a reply streams', () => {
+  test('a finished turn keeps its object, and the live turn keeps its unchanged segments', () => {
+    const next = eventFactory()
+    const log = transcript()
+    const identity = createChatPresentationIdentity()
+    log.push(next('turn.user_input', { text: 'first' }, 'u1'))
+    log.push(next('turn.assistant_message', { text: 'Done.' }, 'a1'))
+    log.push(next('turn.user_input', { text: 'second' }, 'u2'))
+    log.push(next('tool.started', { name: 'bash' }, 't2'))
+    log.push(next('turn.assistant_delta', { text: 'Work' }, 'd1'))
+    const before = present(identity, log.events())
+    log.push(next('turn.assistant_delta', { text: 'ing' }, 'd2'))
+    const after = present(identity, log.events())
+
+    // The finished turn is the very same object: its views see no change.
+    expect(after.turns[0]).toBe(before.turns[0]!)
+    // The streaming turn is new, its tool column is not; only the reply segment changed.
+    expect(after.turns[1]).not.toBe(before.turns[1]!)
+    expect(after.turns[1]?.segments[0]).toBe(before.turns[1]?.segments[0] as object)
+    expect(after.turns[1]?.segments.at(-1)).not.toBe(before.turns[1]?.segments.at(-1) as object)
+    // Output is unchanged by the reuse: a fresh identity presents equal data.
+    expect(after).toEqual(present(createChatPresentationIdentity(), log.events()))
+  })
+
+  test('the accumulator still dedupes and refuses a sequence collision', () => {
+    const next = eventFactory()
+    let state = createTranscriptAccumulator({ runtimeSessionId: 'session-1', generation: 1 })
+    const first = next('turn.user_input', { text: 'go' }, 'u1')
+    const second = next('turn.assistant_message', { text: 'x' }, 'a1')
+    state = acceptRuntimeEvent(state, first)
+    const window = state.events
+    // A replay of the same event is a no-op.
+    expect(acceptRuntimeEvent(state, first).events).toBe(window)
+    // A different event under an existing sequence is a conflict, never projected.
+    const collision = { ...next('turn.user_input', { text: 'other' }, 'u2'), seq: first.seq }
+    const conflicted = acceptRuntimeEvent(state, collision)
+    expect(conflicted.availability.status).toBe('conflict')
+    expect(conflicted.events).toBe(window)
+    // An older state accepted onto again still sees its own window.
+    const appended = acceptRuntimeEvent(state, second)
+    expect(appended.events).toHaveLength(2)
+    expect(acceptRuntimeEvent(state, first).events).toBe(window)
+    expect(acceptRuntimeEvent(state, collision).availability.status).toBe('conflict')
+  })
+})

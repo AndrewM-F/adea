@@ -36,9 +36,9 @@ function hop(answer: () => Response, origin = 'https://control-plane.example') {
 }
 
 describe('published SDK administration boundary', () => {
-  test('emits contract 4 for both reads and commands without changing scope', () => {
+  test('emits contract 4 for both reads and commands without changing scope', async () => {
     expect(request().contractVersion).toEqual({ major: 4, minor: 0 })
-    const command = commandEnvelope(
+    const command = await commandEnvelope(
       credential,
       { requestId, traceId },
       {

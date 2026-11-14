@@ -170,8 +170,6 @@ export type FollowUpQueueController = Readonly<{
   dispose(): void
 }>
 
-export const FOLLOW_UP_UNAVAILABLE_TEXT = 'Queue isn’t available here.'
-
 function errorCode(error: unknown): DevError['code'] | undefined {
   if (error instanceof ChatRuntimeError) return error.code
   if (typeof error === 'object' && error !== null && 'code' in error)

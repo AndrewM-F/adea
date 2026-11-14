@@ -15,6 +15,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../server/bounded-request-body'
 
 /**
  * Accept a workspace invitation (ADR 0012). Not scoped to a workspace: the
@@ -30,7 +31,7 @@ async function post(request: Request) {
   if (!resolution || resolution.temporary) return workspaceUnavailableResponse(request, 401)
   let body: Record<string, unknown>
   try {
-    body = (await request.json()) as Record<string, unknown>
+    body = (await readJsonRequest(request)) as Record<string, unknown>
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

@@ -1,0 +1,137 @@
+// A capability re-read (ready, loading, ready again) for the terminal a pane already shows must
+// not tear it down: the pane used to drop to "Connecting…", which unmounted the terminal and
+// replayed its whole scrollback. Shell profiles are read once per runtime and scope and shared by
+// every pane. The DOM is registered before the components load because Solid's browser build
+// decides what it is when it is imported.
+import { afterAll, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { DevCommand, DevReply, Scope, TerminalRecord } from '@adea-ai/types/dev-runtime'
+
+import type { DevRuntimeService } from '../src/platform'
+
+GlobalRegistrator.register()
+// happy-dom has no font loading; the terminal waits on it before measuring glyphs.
+if (!('fonts' in document))
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { check: () => true, load: async () => [] },
+  })
+
+const { render } = await import('solid-js/web')
+const { createSignal } = await import('solid-js')
+const { RuntimeTerminalPane } = await import('../src/terminal/runtime-terminal-pane')
+const { cachedShellProfiles } = await import('../src/terminal/shell-profiles')
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const scope: Scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+const session = '00000000-0000-4000-8000-000000000004'
+const worktree = '00000000-0000-4000-8000-000000000005'
+const terminalId = '00000000-0000-4000-8000-000000000006'
+const terminal: TerminalRecord = {
+  id: terminalId,
+  scope,
+  runtimeSessionId: session,
+  worktreeId: worktree,
+  sidecarId: 'sidecar',
+  processRecordId: 'process',
+  state: 'running',
+  health: 'healthy',
+  generation: 12,
+  lastSeq: '33',
+}
+
+function reply(command: DevCommand, value: unknown): DevReply {
+  return {
+    schemaVersion: 1,
+    operation: command.operation,
+    requestId: command.requestId,
+    ok: true,
+    observedAt: '2026-11-12T00:00:00.000Z',
+    value,
+  } as DevReply
+}
+
+function fakeRuntime() {
+  const operations: string[] = []
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    execute: async (command: DevCommand) => {
+      operations.push(command.operation)
+      if (command.operation === 'dev.terminal.list')
+        return reply(command, { items: [terminal], observedAt: '2026-11-12T00:00:00.000Z' })
+      if (command.operation === 'dev.terminal.shellProfiles')
+        return reply(command, { items: [{ id: 'zsh', label: 'zsh' }] })
+      return { ok: false, error: { code: 'unsupported', message: command.operation } } as DevReply
+    },
+  } as unknown as DevRuntimeService
+  return { runtime, operations }
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+
+describe('RuntimeTerminalPane across a capability re-read', () => {
+  test('a ready, loading, ready flip for the same terminal neither reconnects nor shows Connecting', async () => {
+    const { runtime, operations } = fakeRuntime()
+    const [status, setStatus] = createSignal<'loading' | 'ready' | 'unavailable'>('ready')
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const dispose = render(
+      () => (
+        <RuntimeTerminalPane
+          runtime={runtime}
+          scope={scope}
+          runtimeSessionId={session}
+          worktreeId={worktree}
+          terminalId={terminalId}
+          capabilityStatus={status()}
+          canAttach
+          canInput
+        />
+      ),
+      container
+    )
+    await settle()
+    const lists = () => operations.filter((operation) => operation === 'dev.terminal.list').length
+    expect(lists()).toBe(1)
+    setStatus('loading')
+    expect(container.querySelector('[data-state="loading"]')?.textContent ?? '').not.toContain(
+      'Connecting'
+    )
+    setStatus('ready')
+    await settle()
+    expect(lists()).toBe(1)
+    dispose()
+  })
+})
+
+describe('shell profile cache', () => {
+  test('panes on one runtime and scope share one read, and an empty answer is not kept', async () => {
+    let reads = 0
+    let answer: unknown[] = []
+    const runtime = {}
+    const execute = async (command: DevCommand) => {
+      reads += 1
+      return reply(command, { items: answer })
+    }
+    expect(await cachedShellProfiles({ runtime, execute, scope })).toEqual([])
+    answer = [{ id: 'zsh', label: 'zsh' }]
+    const [first, second] = await Promise.all([
+      cachedShellProfiles({ runtime, execute, scope }),
+      cachedShellProfiles({ runtime, execute, scope }),
+    ])
+    expect(first).toEqual(answer)
+    expect(second).toBe(first)
+    await cachedShellProfiles({ runtime, execute, scope })
+    expect(reads).toBe(2)
+    // Another runtime is its own cache.
+    await cachedShellProfiles({ runtime: {}, execute, scope })
+    expect(reads).toBe(3)
+  })
+})

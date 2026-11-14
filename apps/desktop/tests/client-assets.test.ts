@@ -28,3 +28,60 @@ test('injects the bridge into each served document', async () => {
   )
   expect(await html.text()).toBe('<main>Chat and Dev</main>/workspace')
 })
+
+const IMMUTABLE = 'public, max-age=31536000, immutable'
+const roots: string[] = []
+afterAll(() => Promise.all(roots.map((path) => rm(path, { recursive: true, force: true }))))
+
+async function hashedClient(manifest: (digest: string) => unknown) {
+  const client = await mkdtemp(join(tmpdir(), 'hashed-desktop-client-'))
+  roots.push(client)
+  const chunk = 'export const ready = true\n'
+  await mkdir(join(client, 'assets'), { recursive: true })
+  await writeFile(join(client, 'index.html'), '<main>Adea</main>')
+  await writeFile(join(client, 'assets/index-AbC123.js'), chunk)
+  const digest = new Bun.CryptoHasher('sha256').update(chunk).digest('hex')
+  await writeFile(join(client, 'client-assets-manifest.json'), JSON.stringify(manifest(digest)))
+  return client
+}
+
+test('serves verified hashed assets immutable and documents no-store', async () => {
+  const client = await hashedClient((sha256) => ({
+    format: 'adea-client-assets-v1',
+    assets: [{ path: '/assets/index-AbC123.js', sha256 }],
+  }))
+  for (let load = 0; load < 2; load += 1) {
+    const asset = await serveDesktopClient(
+      new Request('http://localhost/assets/index-AbC123.js'),
+      client
+    )
+    expect(asset.status).toBe(200)
+    expect(asset.headers.get('cache-control')).toBe(IMMUTABLE)
+    expect(asset.headers.get('content-type')).toBe('text/javascript')
+    expect(await asset.text()).toBe('export const ready = true\n')
+  }
+  const document = await serveDesktopClient(new Request('http://localhost/'), client)
+  expect(document.headers.get('cache-control')).toBe('no-store')
+})
+
+test('does not cache an asset whose bytes differ from the manifest', async () => {
+  const client = await hashedClient(() => ({
+    format: 'adea-client-assets-v1',
+    assets: [{ path: '/assets/index-AbC123.js', sha256: '0'.repeat(64) }],
+  }))
+  const asset = await serveDesktopClient(
+    new Request('http://localhost/assets/index-AbC123.js'),
+    client
+  )
+  expect(asset.status).toBe(200)
+  expect(asset.headers.get('cache-control')).toBe('no-store')
+})
+
+test('answers a missing hashed asset 404 instead of the document', async () => {
+  const client = await hashedClient(() => ({ format: 'adea-client-assets-v1', assets: [] }))
+  const missing = await serveDesktopClient(
+    new Request('http://localhost/assets/index-Gone99.js'),
+    client
+  )
+  expect(missing.status).toBe(404)
+})

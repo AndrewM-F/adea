@@ -42,6 +42,7 @@ import {
 import { conflictPath, isIgnoredName, PiSyncPathError, resolveInRoot } from './paths'
 import {
   readPiSyncState,
+  serializePiSyncState,
   writePiSyncState,
   type PiSyncState,
   type SyncedItem,
@@ -54,6 +55,8 @@ import type { PiSyncApproval, PiSyncPhase, PiSyncStatus, PiSyncUsage } from './s
 
 export const PI_SYNC_INTERVAL_MS = 60_000
 export const PI_SYNC_DEBOUNCE_MS = 2_000
+/** The most often the state is saved between the network writes of one step. */
+export const PI_SYNC_CHECKPOINT_MS = 1_000
 /** How long a replaced or deleted version stays recoverable before its object is released. */
 export const PI_SYNC_HISTORY_MS = 30 * 24 * 60 * 60_000
 
@@ -151,10 +154,30 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     return { root, state, client }
   }
 
+  // The state text last written, so a save that changes nothing writes nothing.
+  let savedText: string | undefined
+  // When the state was last written (monotonic), for checkpoints between network writes.
+  let savedAt = Number.NEGATIVE_INFINITY
+
+  /** Writes the state when it differs from what is on disk. */
   function save() {
     if (!state) return
     state.hlc = client?.clock() ?? state.hlc
-    writePiSyncState(options.statePath, state)
+    const text = serializePiSyncState(state)
+    savedAt = performance.now()
+    if (text === savedText) return
+    writePiSyncState(options.statePath, state, text)
+    savedText = text
+  }
+
+  /**
+   * After a network write that changed what this device sent: saved at most once per
+   * PI_SYNC_CHECKPOINT_MS, and in full at the end of the step. A crash in between loses at most
+   * that long of `sent` markers, which the next pull restores (a landed write comes back and the
+   * file on disk is adopted as its item).
+   */
+  function checkpoint() {
+    if (performance.now() - savedAt >= PI_SYNC_CHECKPOINT_MS) save()
   }
 
   function forget(item: SyncedItem) {
@@ -278,11 +301,17 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     if (item.copies?.some((copy) => copy.entryId === version.entryId)) return
     const target = copyTarget(current, folder, version)
     if (!target) throw new PiSyncPathError('SYNC_PATH_INVALID')
-    if (!target.present)
-      writeFileAtomic(folder, target.path, await sync.getObject(version), version.mtimeMs)
+    const file = target.present
+      ? statFile(folder, target.path)
+      : writeFileAtomic(folder, target.path, await sync.getObject(version), version.mtimeMs)
     item.copies = [
       ...(item.copies ?? []),
-      { entryId: version.entryId, path: target.path, sha256: version.plaintextSha256 },
+      {
+        entryId: version.entryId,
+        path: target.path,
+        sha256: version.plaintextSha256,
+        ...(file ? { metadata: file.metadata } : {}),
+      },
     ]
   }
 
@@ -372,8 +401,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         ).entryId
       } else item.sent = (await sync.deleteItem('files', item.itemId, { parents: heads })).entryId
       item.resolved = [...(item.resolved ?? []), ...mine.map((version) => version.entryId)]
-      save()
+      checkpoint()
     }
+    save()
   }
 
   /** Sends local adds, edits and deletes; true when anything was sent. */
@@ -382,15 +412,22 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     folder: string,
     sync: PiSyncClient
   ): Promise<boolean> {
-    const files = scanFolder(folder)
+    const files = await scanFolder(folder)
     const handled = new Set<string>()
     let sent = false
     for (const item of Object.values(current.items)) {
       for (const copy of item.copies ?? []) {
         const file = files.get(copy.path)
         // An untouched copy stays local; an edited one becomes an item below; a removed one is gone.
-        if (file && sha256Hex(readFile(folder, copy.path)) === copy.sha256) handled.add(copy.path)
-        else item.copies = item.copies?.filter((entry) => entry !== copy)
+        // Its stat identity is compared first, so an untouched copy is not read and hashed again.
+        if (
+          file &&
+          (file.metadata === copy.metadata ||
+            sha256Hex(readFile(folder, copy.path)) === copy.sha256)
+        ) {
+          handled.add(copy.path)
+          copy.metadata = file.metadata
+        } else item.copies = item.copies?.filter((entry) => entry !== copy)
       }
       if (!item.path) continue
       handled.add(item.path)
@@ -435,7 +472,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       } catch (error) {
         log(codeOf(error))
       }
-      save()
+      checkpoint()
     }
     for (const file of files.values()) {
       if (handled.has(file.path)) continue
@@ -457,8 +494,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       } catch (error) {
         log(codeOf(error))
       }
-      save()
+      checkpoint()
     }
+    save()
     return sent
   }
 

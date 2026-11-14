@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1621,5 +1622,107 @@ describe('the shell around the running add-on', () => {
     cortana.terminateOnExit()
     expect(await children[0]!.exited).not.toBe(0)
     expect(children[0]!.signalCode).toBe('SIGTERM')
+  })
+})
+
+describe('the installed release is verified at every start and never goes backwards', () => {
+  /** Two releases under one key, an older and a newer one. */
+  function releasePair() {
+    const signer = releaseSigner()
+    const older = fakeRelease({ version: '1.0.0' }, '#!/bin/sh\necho cortana 1.0.0\n', signer)
+    const newer = fakeRelease({ version: '1.1.0' }, '#!/bin/sh\necho cortana 1.1.0\n', signer)
+    return { key: signer.key, signer, older, newer }
+  }
+
+  test('a binary swapped while running is not restarted by the supervisor', async () => {
+    const release = fakeRelease()
+    const { host: cortana, adapter } = host(tempRoot(), release.key)
+    cortana.install({ ...release, approvedPermissions: ALL_PERMISSIONS })
+    expect((await cortana.activate({ lanes: [LANE] })).ok).toBe(true)
+    writeFileSync(cortana.paths.executable, 'tampered')
+    adapter.live.clear()
+    await cortana.observe()
+    expect(adapter.launched).toHaveLength(1)
+    await cortana.stop()
+  })
+
+  test('an install record whose version is not the signed one fails activation closed', async () => {
+    const release = fakeRelease()
+    const { host: cortana, adapter } = host(tempRoot(), release.key)
+    cortana.install({ ...release, approvedPermissions: ALL_PERMISSIONS })
+    const record = JSON.parse(readFileSync(cortana.paths.install, 'utf8'))
+    writeFileSync(cortana.paths.install, JSON.stringify({ ...record, version: '9.9.9' }))
+    expect(await cortana.activate({ lanes: [LANE] })).toEqual({
+      ok: false,
+      code: 'integrity_failure',
+    })
+    expect(adapter.launched).toHaveLength(0)
+  })
+
+  test('an older release, or the same version with other bytes, never installs again', async () => {
+    const { key, signer, older, newer } = releasePair()
+    const dataDir = tempRoot()
+    const { host: cortana } = host(dataDir, key)
+    expect(cortana.install({ ...newer, approvedPermissions: ALL_PERMISSIONS }).ok).toBe(true)
+    expect(JSON.parse(readFileSync(cortana.paths.floor, 'utf8'))).toEqual({
+      version: '1.1.0',
+      manifest_digest: cortanaManifestDigest(newer.signedManifest.manifest),
+    })
+    expect((await cortana.uninstall()).ok).toBe(true)
+    // The floor outlives the add-on root.
+    expect(existsSync(cortana.paths.floor)).toBe(true)
+    expect(cortana.install({ ...older, approvedPermissions: ALL_PERMISSIONS })).toEqual({
+      ok: false,
+      code: 'update_not_newer',
+    })
+    const rebuilt = fakeRelease({ version: '1.1.0' }, '#!/bin/sh\necho other bytes\n', signer)
+    expect(cortana.install({ ...rebuilt, approvedPermissions: ALL_PERMISSIONS })).toEqual({
+      ok: false,
+      code: 'update_not_newer',
+    })
+    expect(cortana.availability()).toBe('not_installed')
+    // The release the floor names installs again.
+    expect(cortana.install({ ...newer, approvedPermissions: ALL_PERMISSIONS }).ok).toBe(true)
+  })
+
+  test('an older signed release put back under the add-on root does not start', async () => {
+    const { key, older, newer } = releasePair()
+    const dataDir = tempRoot()
+    const { host: cortana, adapter } = host(dataDir, key)
+    cortana.install({ ...newer, approvedPermissions: ALL_PERMISSIONS })
+    // A complete, validly signed 1.0.0 install, made elsewhere and copied over this one.
+    const { host: elsewhere } = host(tempRoot(), key)
+    elsewhere.install({ ...older, approvedPermissions: ALL_PERMISSIONS })
+    rmSync(cortana.paths.root, { recursive: true, force: true })
+    cpSync(elsewhere.paths.root, cortana.paths.root, { recursive: true })
+    expect(cortana.installedVersion()).toBe('1.0.0')
+    expect(await cortana.activate({ lanes: [LANE] })).toEqual({
+      ok: false,
+      code: 'integrity_failure',
+    })
+    expect(adapter.launched).toHaveLength(0)
+  })
+
+  test('an install from before the floor sets it at activation; a committed update raises it', async () => {
+    const { key, older, newer } = releasePair()
+    const { host: cortana } = host(tempRoot(), key)
+    cortana.install({ ...older, approvedPermissions: ALL_PERMISSIONS })
+    rmSync(cortana.paths.floor)
+    expect((await cortana.activate({ lanes: [LANE] })).ok).toBe(true)
+    expect(JSON.parse(readFileSync(cortana.paths.floor, 'utf8')).version).toBe('1.0.0')
+    expect((await cortana.update({ ...newer, approvedPermissions: ALL_PERMISSIONS })).ok).toBe(true)
+    expect(JSON.parse(readFileSync(cortana.paths.floor, 'utf8')).version).toBe('1.1.0')
+    await cortana.stop()
+  })
+
+  test('an unreadable floor refuses installs rather than dropping the protection', () => {
+    const { key, older } = releasePair()
+    const { host: cortana } = host(tempRoot(), key)
+    mkdirSync(join(cortana.paths.floor, '..'), { recursive: true })
+    writeFileSync(cortana.paths.floor, 'not json')
+    expect(cortana.install({ ...older, approvedPermissions: ALL_PERMISSIONS })).toEqual({
+      ok: false,
+      code: 'update_not_newer',
+    })
   })
 })

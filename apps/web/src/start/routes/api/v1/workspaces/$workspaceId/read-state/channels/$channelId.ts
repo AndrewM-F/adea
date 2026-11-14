@@ -20,6 +20,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 
 type Context = { params: { channelId: string; workspaceId: string } }
 async function post(request: Request, { params }: Context) {
@@ -33,7 +34,7 @@ async function post(request: Request, { params }: Context) {
     return workspaceUnavailableResponse(request)
   let input
   try {
-    input = parseReadStateInput(await request.json())
+    input = parseReadStateInput(await readJsonRequest(request))
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

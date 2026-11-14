@@ -88,6 +88,8 @@ export const VIRTUAL_SCENE_REFRESH_MS = 15_000
 export const VIRTUAL_SCENE_LIVE_REFRESH_MS = 5_000
 /** The same window Threads reads, cut to what the map shows per area. */
 const MAP_TURNS = 6
+/** How long a burst of conversation list refetches settles before the map reads lead turns. */
+const LEAD_TURN_COALESCE_MS = 200
 
 /**
  * Virtual view's workspace map (M26.02–M26.05): Agent view's workspace drawn as a spatial scene.
@@ -170,6 +172,7 @@ export function VirtualSceneMap(props: {
     onCleanup(() => clearInterval(timer))
   })
   let epoch = 0
+  let lastRead = ''
   createEffect(() => {
     void tick()
     // Every message and channel event, and every resync, refetches the conversation list, so the
@@ -180,11 +183,17 @@ export function VirtualSceneMap(props: {
     const ids = focus() ? focus().split('\u0000') : []
     const current = ++epoch
     if (!id || ids.length === 0) {
-      setLeadTurns(new Map())
-      setChildJobs(new Map())
+      setLeadTurns((previous) => (previous.size === 0 ? previous : new Map()))
+      setChildJobs((previous) => (previous.size === 0 ? previous : new Map()))
       return
     }
-    void (async () => {
+    // A burst of message events refetches the conversation list several times in a row; reading
+    // once after the burst settles keeps one round of lead turn reads per burst. The first read
+    // after a workspace or focus change is not delayed.
+    const readKey = `${id}\u0001${focus()}`
+    const delay = readKey === lastRead ? LEAD_TURN_COALESCE_MS : 0
+    lastRead = readKey
+    const readLeadTurns = async () => {
       const turns = new Map<string, readonly ApiLeadTurnStatus[]>()
       const children = new Map<string, readonly ApiLeadTurnChild[]>()
       await Promise.all(
@@ -208,9 +217,13 @@ export function VirtualSceneMap(props: {
         })
       )
       if (current !== epoch) return
-      setLeadTurns(turns)
-      setChildJobs(children)
-    })()
+      // A poll that reads the same turns keeps the same map, so the scene is not rebuilt and laid
+      // out again for nothing.
+      setLeadTurns((previous) => (sameEntries(previous, turns) ? previous : turns))
+      setChildJobs((previous) => (sameEntries(previous, children) ? previous : children))
+    }
+    const timer = setTimeout(() => void readLeadTurns(), delay)
+    onCleanup(() => clearTimeout(timer))
   })
 
   const lead = () => agents().find((agent) => agent.isWorkspaceLead)
@@ -492,6 +505,17 @@ const LIVE_TURN_STATES: ReadonlySet<ApiLeadTurnStatus['state']> = new Set([
   'awaiting_input',
   'cancelling',
 ])
+/** Whether two reads hold the same entries, so the newer one can be dropped. */
+function sameEntries<T>(a: ReadonlyMap<string, T>, b: ReadonlyMap<string, T>): boolean {
+  if (a === b) return true
+  if (a.size !== b.size) return false
+  for (const [key, value] of a) {
+    if (!b.has(key)) return false
+    if (JSON.stringify(value) !== JSON.stringify(b.get(key))) return false
+  }
+  return true
+}
+
 function liveTurn(turn: ApiLeadTurnStatus) {
   return LIVE_TURN_STATES.has(turn.state)
 }

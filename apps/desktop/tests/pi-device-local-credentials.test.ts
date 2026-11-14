@@ -5,6 +5,8 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import {
+  boundedText,
+  MAX_BODY_BYTES,
   PI_DEVICE_LOCAL_KEY_ID,
   handlePiDeviceCredentialRequest,
   type PiDeviceLocalHost,
@@ -463,5 +465,30 @@ describe('provider keys stay on the machine', () => {
       { ...owner.context, session: () => undefined }
     )
     expect(proxied?.status).toBe(401)
+  })
+})
+
+describe('request bodies on loopback', () => {
+  test('a chunked body with no declared length is cut off at the cap, not buffered whole', async () => {
+    let pulled = 0
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1
+        controller.enqueue(new Uint8Array(16 * 1024))
+      },
+    })
+    const streamed = new Request('http://127.0.0.1/x', {
+      method: 'POST',
+      body: endless,
+    })
+    expect(streamed.headers.get('content-length')).toBeNull()
+    expect(await boundedText(streamed)).toBeNull()
+    expect(pulled * 16 * 1024).toBeLessThan(MAX_BODY_BYTES + 64 * 1024)
+  })
+
+  test('a body within the cap reads whole', async () => {
+    const small = new Request('http://127.0.0.1/x', { method: 'POST', body: '{"a":1}' })
+    expect(await boundedText(small)).toBe('{"a":1}')
+    expect(await boundedText(new Request('http://127.0.0.1/x'))).toBe('')
   })
 })

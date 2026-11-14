@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { render } from 'solid-js/web'
 
 import { DesktopStartSurface } from '../../src/components/desktop-workspace-entry'

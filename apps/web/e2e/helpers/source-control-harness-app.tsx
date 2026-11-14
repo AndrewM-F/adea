@@ -3,7 +3,7 @@
 // (dev.gitlab.* answers from the same fixtures for the GitLab project)
 // shaped like the design's artboards, records every command, and applies
 // mutations to its in-memory state so the UI's re-reads observe them.
-import '../../src/start/globals.css'
+import './harness.css'
 import type {
   DevCommand,
   DevReply,

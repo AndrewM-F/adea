@@ -25,6 +25,7 @@ import {
 import {
   PI_DEVICE_RELAY_HOST_ENVELOPES_PATH,
   PI_DEVICE_RELAY_HOST_KEYRING_PATH,
+  PI_DEVICE_RELAY_TIMEOUT_MS,
 } from '../../../../../packages/types/src/pi-device-relay'
 import type { PiDeviceIdentity } from '../pi-device/identity'
 import type { PiDevicePairing } from '../pi-device/pairing'
@@ -34,6 +35,11 @@ import type { PiDevicePairing } from '../pi-device/pairing'
  * only when the entries do: 1 listed the device alone, 2 adds the approver session.
  */
 const LOCAL_KEYRING_REVISION = 2
+
+/** How long the loopback host may take to accept the keyring. */
+export const LOCAL_HOST_KEYRING_TIMEOUT_MS = 5_000
+/** How long one envelope may take on loopback: the same bound the relay gives a remote one. */
+export const LOCAL_HOST_ENVELOPE_TIMEOUT_MS = PI_DEVICE_RELAY_TIMEOUT_MS
 
 /** The first keyring revision is fixed, so every start signs the same bytes. */
 const FIRST_REVISION_AT = '2026-01-01T00:00:00.000Z'
@@ -170,6 +176,7 @@ export async function openLocalHostSession(
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(keyring),
       redirect: 'manual',
+      signal: AbortSignal.timeout(LOCAL_HOST_KEYRING_TIMEOUT_MS),
     })
   } catch {
     throw new LocalHostError('LOCAL_HOST_DOWN')
@@ -185,6 +192,8 @@ export async function openLocalHostSession(
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(envelope),
       redirect: 'manual',
+      // A host that accepted the connection but stalls fails the call instead of hanging it.
+      signal: AbortSignal.timeout(LOCAL_HOST_ENVELOPE_TIMEOUT_MS),
     })
   const primaryPin = {
     workspaceId: pairing.controlPlaneWorkspaceId,

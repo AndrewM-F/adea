@@ -51,8 +51,18 @@ const settle = async () => {
 function mount(setup: () => void) {
   const queryClient = new QueryClient()
   const invalidated: unknown[] = []
-  queryClient.invalidateQueries = ((filters: { queryKey?: unknown }) => {
+  const refetched: (readonly unknown[])[] = []
+  const cached = [
+    ['workspaces', 'ws', 'channels', 'list'],
+    ['workspaces', 'ws', 'channels', 'channel-1', 'messages'],
+    ['workspaces', 'ws', 'channels', 'channel-1', 'addressed-turns'],
+  ] as const
+  queryClient.invalidateQueries = ((filters: {
+    queryKey?: unknown
+    predicate?: (query: { queryKey: readonly unknown[] }) => boolean
+  }) => {
     invalidated.push(filters.queryKey)
+    refetched.push(...cached.filter((queryKey) => filters.predicate?.({ queryKey }) ?? true))
     return Promise.resolve()
   }) as typeof queryClient.invalidateQueries
   let dispose: (() => void) | undefined
@@ -66,7 +76,7 @@ function mount(setup: () => void) {
       },
     })
   })
-  return { invalidated, dispose: () => dispose?.() }
+  return { invalidated, refetched, dispose: () => dispose?.() }
 }
 
 const client = {
@@ -77,7 +87,7 @@ const client = {
 
 test('connects the workspace machine on its own and publishes what it resolved', async () => {
   const connected: string[] = []
-  const { invalidated, dispose } = mount(() =>
+  const { invalidated, refetched, dispose } = mount(() =>
     createMachineConnection({
       client,
       workspaceId: () => 'ws-virtual-first',
@@ -97,6 +107,8 @@ test('connects the workspace machine on its own and publishes what it resolved',
   expect(connected).toEqual(['ws-virtual-first'])
   expect(machineSelection('ws-virtual-first')?.choice?.machine?.name).toBe('Desk')
   expect(invalidated).toEqual([['workspaces', 'ws-virtual-first', 'channels']])
+  // Only message pages hold sealed bodies; the list and addressed turns are not refetched.
+  expect(refetched).toEqual([['workspaces', 'ws', 'channels', 'channel-1', 'messages']])
   dispose()
 })
 
@@ -255,4 +267,16 @@ test('serves a workspace this machine hosts with no account, no relay and no pre
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(relayCalls).toBe(0)
   dispose()
+})
+
+test('a presence read that shows nothing new keeps the published selection', () => {
+  const first = connection(deskId, 'Desk')
+  publishMachineSelection('ws-same', { machines: first.machines, choice: first.choice })
+  const before = machineSelection('ws-same')
+  const again = connection(deskId, 'Desk')
+  publishMachineSelection('ws-same', { machines: again.machines, choice: again.choice })
+  expect(machineSelection('ws-same')).toBe(before)
+  const renamed = connection(deskId, 'Desk 2')
+  publishMachineSelection('ws-same', { machines: renamed.machines, choice: renamed.choice })
+  expect(machineSelection('ws-same')?.choice?.machine?.name).toBe('Desk 2')
 })

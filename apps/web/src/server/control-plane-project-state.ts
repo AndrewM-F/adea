@@ -1,5 +1,3 @@
-import { createHash, randomBytes } from 'node:crypto'
-
 import {
   CONTROL_PLANE_SERVICE_PRINCIPAL_ID,
   controlPlaneCredential,
@@ -38,8 +36,12 @@ export const PROJECT_STATE_INITIALIZE_PATH = '/v1/project-states/initialize'
 const PROJECT_STATE_INITIALIZE_TIMEOUT_MS = 5000
 
 const contractVersion = { major: 4, minor: 0 } as const
-/** sha256 of the canonical empty payload `{}` the contract requires. */
-const EMPTY_PAYLOAD_HASH = createHash('sha256').update('{}').digest('hex')
+/**
+ * sha256 of the canonical empty payload `{}` the contract requires. A constant,
+ * so this module needs no node:crypto (it is reachable from the client route
+ * graph); a test pins it to the digest.
+ */
+const EMPTY_PAYLOAD_HASH = '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a'
 
 export type ProjectStateInitializationOutcome =
   | 'initialized'
@@ -201,7 +203,9 @@ async function errorCode(response: Response): Promise<string | undefined> {
 }
 
 function identifier(prefix: 'cmd' | 'req' | 'trc'): string {
-  return `${prefix}_${randomBytes(13).toString('hex').toUpperCase()}`
+  const bytes = crypto.getRandomValues(new Uint8Array(13))
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${prefix}_${hex.toUpperCase()}`
 }
 
 function defaultLog(level: 'debug' | 'warn', entry: Readonly<Record<string, unknown>>): void {

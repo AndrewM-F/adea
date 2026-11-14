@@ -8,7 +8,9 @@ import { useWorkspaceState } from '@adea-ai/state'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
 import { createBrowserSettingsProvider } from '@adea-ai/workspace-ui/preferences'
 import { isDesktopRuntime } from '../lib/desktop-bridge'
-import { createMemo, lazy } from 'solid-js'
+import { createMemo } from 'solid-js'
+import lazyComponent from './lazy-component'
+import { WorkspaceEntryLoading } from './workspace-entry-loading'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
 import type { WorkspaceShellProps } from './workspace-shell'
 import { version as appVersion } from '../../package.json'
@@ -16,6 +18,19 @@ import { version as appVersion } from '../../package.json'
 // Both lanes remain available in local development. The production web build
 // excludes the native bootstrap; the packaged desktop build retains it.
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
+const desktopComponents =
+  typeof __ADEA_DESKTOP_COMPONENTS__ !== 'undefined' && __ADEA_DESKTOP_COMPONENTS__
+
+// Created once at module scope: a `lazy()` built in the component body has no
+// local Suspense, so the route's boundary (with no pending component) blanked
+// the window until the chunk arrived. This loader keeps the placeholder up and
+// shares one import with the warm request in workspace-entry.tsx.
+const DesktopWorkspaceEntry = desktopComponents
+  ? lazyComponent(
+      () => import('./desktop-workspace-entry').then((module) => module.DesktopWorkspaceEntry),
+      { loading: () => <WorkspaceEntryLoading /> }
+    )
+  : undefined
 
 const requestedScene = () =>
   typeof window === 'undefined'
@@ -28,12 +43,7 @@ export function WorkspaceNavigationEntry(props: {
   characterDesigner?: boolean
   roomDesigner?: boolean
 }) {
-  if (__ADEA_DESKTOP_COMPONENTS__ && isDesktopRuntime()) {
-    const DesktopWorkspaceEntry = lazy(() =>
-      import('./desktop-workspace-entry').then((module) => ({
-        default: module.DesktopWorkspaceEntry,
-      }))
-    )
+  if (DesktopWorkspaceEntry && isDesktopRuntime()) {
     return (
       <DesktopWorkspaceEntry
         characterDesigner={props.characterDesigner ?? false}

@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { AboutDialog } from '@adea-ai/ui/components/composites/about-dialog'

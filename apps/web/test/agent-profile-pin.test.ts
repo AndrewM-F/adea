@@ -44,6 +44,7 @@ async function fixture(
       ),
       CONTROL_PLANE_SIGNING_KEY_ID: 'test-profile-pin',
       CONTROL_PLANE_SIGNING_ISSUER: 'https://adea.example',
+      CONTROL_PLANE_WORKSPACE_CATALOG: 'enabled',
     },
     fetch: (async (_url, init) => {
       const jwt = new Headers(init?.headers).get('authorization')!.split(' ')[1]!

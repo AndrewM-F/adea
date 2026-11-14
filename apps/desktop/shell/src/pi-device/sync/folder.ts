@@ -8,7 +8,6 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -16,6 +15,7 @@ import {
   writeSync,
   type BigIntStats,
 } from 'node:fs'
+import { lstat, readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { isIgnoredName, resolveInRoot, syncPathSegments, SYNC_TEMP_PREFIX } from './paths'
@@ -36,27 +36,41 @@ function localFile(path: string, stat: BigIntStats): LocalFile {
   }
 }
 
-/** Every regular file under `root`, by relative POSIX path. Links and ignored names are skipped. */
-export function scanFolder(root: string): Map<string, LocalFile> {
+/** How many entries are listed or stat'ed between yields to the event loop. */
+const SCAN_BATCH = 64
+
+/**
+ * Every regular file under `root`, by relative POSIX path. Links and ignored names are skipped.
+ * The walk uses the asynchronous filesystem calls, a batch of stats at a time, so a large folder
+ * never blocks the desktop's main thread for the length of the walk.
+ */
+export async function scanFolder(root: string): Promise<Map<string, LocalFile>> {
   const files = new Map<string, LocalFile>()
-  const walk = (directory: string, prefix: string) => {
+  const directories: Array<readonly [string, string]> = [[root, '']]
+  while (directories.length > 0) {
+    const [directory, prefix] = directories.pop()!
     // Missing/unreadable directories are not empty: abort the complete scan before
     // pushLocal can publish any puts/deletes based on an incomplete listing.
-    const entries = readdirSync(directory, { withFileTypes: true })
+    const entries = await readdir(directory, { withFileTypes: true })
+    const candidates: Array<readonly [string, string]> = []
     for (const entry of entries) {
       if (isIgnoredName(entry.name) || entry.isSymbolicLink()) continue
       const absolute = join(directory, entry.name)
       const path = prefix ? `${prefix}/${entry.name}` : entry.name
       // A name another device could not take as it is (a drive letter, say) stays local.
       if (!syncPathSegments(path)) continue
-      if (entry.isDirectory()) walk(absolute, path)
-      else if (entry.isFile()) {
-        const stat = lstatSync(absolute, { bigint: true })
+      if (entry.isDirectory()) directories.push([absolute, path])
+      else if (entry.isFile()) candidates.push([absolute, path])
+    }
+    for (let start = 0; start < candidates.length; start += SCAN_BATCH) {
+      const batch = candidates.slice(start, start + SCAN_BATCH)
+      const stats = await Promise.all(batch.map(([absolute]) => lstat(absolute, { bigint: true })))
+      stats.forEach((stat, index) => {
+        const path = batch[index]![1]
         if (stat.isFile()) files.set(path, localFile(path, stat))
-      }
+      })
     }
   }
-  walk(root, '')
   return files
 }
 

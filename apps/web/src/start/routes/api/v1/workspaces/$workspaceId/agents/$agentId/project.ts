@@ -16,6 +16,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 async function post(
   request: Request,
   { params }: { params: { agentId: string; workspaceId: string } }
@@ -29,7 +30,7 @@ async function post(
     return workspaceUnavailableResponse(request)
   let input: ApiAgentProjectInput | null
   try {
-    input = parseAgentProjectChange(await request.json())
+    input = parseAgentProjectChange(await readJsonRequest(request))
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

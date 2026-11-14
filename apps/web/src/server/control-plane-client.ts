@@ -1,7 +1,7 @@
 /**
  * The shared hop for workspace-scoped Control Plane metadata APIs
- * (ADR 0013): the workspace catalog (`/v1/catalog/*`) and the credential
- * vault (`/v1/credentials/*`) and runtime discovery. They speak contract major 4 and name
+ * (ADR 0013): the workspace catalog (`/v1/catalog/*`), profile resolution
+ * and runtime discovery. They speak contract major 4 and name
  * exactly one envelope workspace, so a request may only ever run under a
  * per-request signed credential minted for the caller's own mapped `wsp_`.
  *
@@ -11,7 +11,6 @@
  * No `server-only` marker: Bun-run unit tests import this module directly,
  * and the compiled client-boundary guard keeps `src/server` out of browsers.
  */
-import { createHash } from 'node:crypto'
 import { ControlPlaneClient, ControlPlaneClientError } from '@adea-ai/sdk'
 
 import { callControlPlaneOperation } from './control-plane-sdk'
@@ -24,7 +23,7 @@ import {
   type ControlPlaneServiceScope,
 } from './control-plane-credential'
 
-/** Catalog and credential administration use the pinned public SDK contract major 4. */
+/** Catalog administration and discovery use the pinned public SDK contract major 4. */
 const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 
 const CROCKFORD_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -96,11 +95,39 @@ export function adminCorrelation(request: Request | undefined, now = Date.now())
   }
 }
 
+/**
+ * Scopes whose routes the hosted Control Plane does not serve: its managed
+ * composition wires no workspace catalog or profile resolver, so every
+ * `/v1/catalog/*` and `/v1/profiles/resolve` call answers 503. Only a Control
+ * Plane that composes them (the local profile) can, and a deployment says so
+ * with `CONTROL_PLANE_WORKSPACE_CATALOG=enabled`.
+ */
+const WORKSPACE_CATALOG_SCOPES: ReadonlySet<ControlPlaneServiceScope> = new Set([
+  'catalog:manage',
+  'catalog:publish',
+  'catalog:read',
+  'profile:resolve',
+])
+
+/** Whether the configured Control Plane serves the workspace catalog and profile resolution. */
+function workspaceCatalogEnabled(
+  environment: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  return environment.CONTROL_PLANE_WORKSPACE_CATALOG?.trim() === 'enabled'
+}
+
 /** The signed credential for one administration hop, or a refusal. */
 export async function scopedAdminCredential(
   scopes: readonly ControlPlaneServiceScope[],
   dependencies: ControlPlaneHopDependencies
 ): Promise<ControlPlaneCredential> {
+  // Refuse a hop the Control Plane can only answer with 503 before minting a
+  // credential or spending a round trip on it.
+  if (
+    scopes.some((scope) => WORKSPACE_CATALOG_SCOPES.has(scope)) &&
+    !workspaceCatalogEnabled(dependencies.environment ?? process.env)
+  )
+    throw new ControlPlaneProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is unavailable')
   try {
     return await controlPlaneCredential(
       { resolveScope: dependencies.resolveControlPlaneScope, scopes },
@@ -137,7 +164,7 @@ export function readEnvelope(
  * digests; callers pass the payload without any write-only secret, matching
  * the Control Plane, which recomputes its own hash and never trusts ours.
  */
-export function commandEnvelope(
+export async function commandEnvelope(
   credential: ControlPlaneCredential,
   correlation: AdminCorrelation,
   input: Readonly<{
@@ -163,7 +190,7 @@ export function commandEnvelope(
     issuedAt: input.issuedAt ?? new Date(input.now).toISOString(),
     operation: input.operation,
     payload: input.payload,
-    payloadHash: sha256Hex(canonicalJson(input.hashedPayload ?? input.payload)),
+    payloadHash: await sha256Hex(canonicalJson(input.hashedPayload ?? input.payload)),
     requestId: correlation.requestId,
     workspaceId: credential.workspaceId,
   }
@@ -300,8 +327,10 @@ function reportFailure(operation: string, status: number, code: string, requestI
   )
 }
 
-function sha256Hex(value: string): string {
-  return createHash('sha256').update(value).digest('hex')
+/** WebCrypto, not node:crypto: this module is reachable from the client route graph. */
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 export function canonicalJson(value: unknown): string {

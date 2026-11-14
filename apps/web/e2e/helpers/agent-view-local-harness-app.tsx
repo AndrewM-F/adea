@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { AgentHqApiClient } from '@adea-ai/api-client'
 import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'

@@ -159,7 +159,10 @@ execution's configuration or current compatibility.
   answers `resync_required`. Frames carry the cursor in `id:`, never the
   sequence.
 - **Start position.** A fresh subscriber receives current state plus live events
-  from the head. A cursor inside the retained window replays every missed event
+  from the head. Its first frame is `event: workspace.position` with
+  `data: {"workspaceSequence": n}` (the head) and a signed cursor for it in `id:`,
+  so its next reconnect replays what it missed instead of starting cursorless at
+  a later head. Without a usable secret the frame is omitted. A cursor inside the retained window replays every missed event
   in sequence order before live delivery. A cursor outside the window, expired,
   foreign, or ahead of the head produces `resync_required` with its reason and a
   fresh cursor — never a silent gap.
@@ -287,14 +290,17 @@ access-scope and group-standing reads. Idle polls read nothing extra.
 **Client refresh.** `project.visibility_changed` and `project.members_changed` refresh the whole
 workspace scope, because access to the project's channels, tasks, read state and search changes
 with them; they also refresh the account-wide inbox, whose rows include visible project channels.
-Agent-family events refresh both workspace Agent queries and the account-wide directory. Channel,
-message and thread events refresh the account-wide inbox because channel membership, titles,
-recency and unread state are projected there. A detected sequence gap or `resync_required` refreshes
-both account page families along with the workspace scope. These are prefix invalidations: each
+Agent-family events refresh both workspace Agent queries and the account-wide directory. Channel
+events, new and deleted messages, and the reader's own read marks refresh the account-wide inbox
+because channel membership, titles, recency and unread state are projected there. A detected
+sequence gap or `resync_required` refreshes both account page families along with the workspace
+scope, except the Control Plane catalog and model-connection subtrees, which no event describes
+and which keep their own staleness. These are prefix invalidations: each
 mounted directory/inbox walk rebuilds successor cursors from refreshed predecessors, preserving its
 loaded depth unless the refreshed results are exhausted. Its search and action controls stay
-mounted and retain focus while the keyset pages rebase. `workspace.member_*` events fall in the
-`workspace` family and refresh the member and invitation queries under the workspace prefix.
+mounted and retain focus while the keyset pages rebase. `workspace.member_invited` and
+`workspace.invitation_revoked` refresh the invitation query; `workspace.member_joined` also
+refreshes the member, Project member and account directory queries.
 
 ## Verifying it locally
 
@@ -322,20 +328,46 @@ SSE parser, so cookie-authenticated web sessions and bearer-authenticated
 desktop sessions share one path, and the cursor travels explicitly.
 
 - Events apply by `workspace_sequence`; duplicates and replays are ignored and
-  the cursor is persisted, so a reload resumes where the previous session
-  stopped. Malformed event frames stop the stream before their cursor or any
+  the cursor is kept, so a restarted subscription (a workspace switch and back,
+  a hidden document, a remount) resumes where the previous one stopped. The
+  hosted provider keeps it in memory per query client and principal; a reload
+  starts fresh. Malformed event frames stop the stream before their cursor or any
   later cursor is accepted; reconnect starts from the last applied frame.
-- Each event family maps to the query groups it changes; an unknown family
-  refreshes the workspace rather than being dropped. The `workspace` family
-  (including `workspace.updated`, emitted when a member changes the name, logo,
-  accent or Virtual world) also refreshes the workspace list and detail
-  queries, which sit outside the per-workspace key prefix. The `message`,
-  `channel` and `thread` families also refresh the account summary
-  (`['account', 'summary']`, see below), which sits outside that prefix too.
-  The bootstrap query
+- A connect without a cursor starts at the server's head, so an event committed
+  between a list read and the connect is never delivered. After such a connect
+  the client refreshes, once, the active event-covered workspace queries whose
+  data predates the connect; the `workspace.position` frame then gives later
+  reconnects a cursor.
+- Each event family maps to the query groups it changes, narrowed by the
+  payload's ids when it carries them; without them a family keeps its broad
+  mapping, and an unknown family refreshes the workspace rather than being
+  dropped. A `message.*` event refreshes the message pages and addressed turns of
+  its channel only (`payload.channelId`, or for updates and deletions the
+  channel of a cached page holding `payload.messageId`; a message no cached page
+  holds refreshes no page), plus the channel list, which Virtual view uses as its
+  cue to re-read lead turns. New and deleted messages also refresh read state.
+  Message events never refresh Tasks: a message that reopens a Task appends its
+  own `task.*` event. `channel.*` events refresh the channel list and read state,
+  never transcripts or Projects. Read marks (`channel.read`, `channel.unread`,
+  `thread.*`, `workspace.read_all`) refresh only read state and its account
+  projections, and only for the reader who made them (`payload.actorUserId`); the
+  reader's own mark is skipped when settled cached read state already shows it,
+  which is the case after the read-state mutation wrote the server's answer.
+  `workspace.updated` (a member changed the name, logo, accent or Virtual world)
+  refreshes only the workspace list and detail queries, which sit outside the
+  per-workspace key prefix; the other `workspace` lifecycle events also refresh
+  the workspace. New and deleted messages, channel events and the reader's own
+  read marks also refresh the account summary (`['account', 'summary']`, see
+  below), which sits outside that prefix too. The bootstrap query
   establishes the session and is never refetched by an event. Refreshes are coalesced:
   the keys a stream chunk produces are deduplicated and invalidated once per
   chunk, so a burst of events costs one refetch per group, not one per event.
+- A `stream_unavailable` frame naming `session-revoked` or
+  `membership-revoked`, or a 401, 403 or 404 answer, stops the subscription
+  (diagnostic `stopped`) instead of retrying a credential that cannot succeed. A
+  revoked membership also refreshes the workspace list. The document becoming
+  visible again or an explicit `reconnect()` makes one new attempt, since the
+  credential may have been refreshed. `draining` reconnects with normal backoff.
 - A sequence gap or `resync_required` refetches authoritative current state
   while still advancing the cursor. A server resync resets the local sequence
   baseline so live events after an ahead-of-head cursor are not ignored. The
@@ -362,8 +394,10 @@ desktop sessions share one path, and the cursor travels explicitly.
 
 ## The account summary
 
-Only the active workspace has a stream, and leaving a workspace releases its
-cached queries (`releaseWorkspaceCache`). Unread status for the other
+Only the active workspace has a stream. Leaving a workspace keeps the cached
+queries of the two most recently left workspaces, so returning paints from the
+cache while stale entries revalidate on mount and the stream resumes from its
+cursor; older ones are released (`releaseWorkspaceCache`). Unread status for the other
 workspaces comes from a counts-only account summary instead
 ([ADR 0011](../decisions/0011-unified-workspace-projects.md), "Counts-only
 cross-workspace status").
@@ -430,8 +464,8 @@ cross-workspace status").
 - **Client.** `accountSummary()` in `/api-client`; `useAccountSummaryQuery`
   in `/data` polls every 60 seconds and on window focus, under
   `['account', 'summary']`, which a workspace switch keeps. The active stream's
-  `message`, `channel` and `thread` families and the read-state mutations
-  invalidate it, so the active workspace is current immediately and the others
+  new and deleted messages, `channel` events, the reader's own read marks and
+  the read-state mutations invalidate it, so the active workspace is current immediately and the others
   within a minute.
 
 ## Control Plane execution event privacy boundary
@@ -502,13 +536,16 @@ browser code. These tests require no Control Plane checkout or service.
   (withheld, redacted, narrowed reorder) for outsiders, viewers, editors, admins
   and owners, replay after removal, and the end of delivery for non-members.
 - `apps/web/test/event-stream.test.ts`: cursor round-trip and every rejection
-  reason, wire frames and their exact field set, the withheld frame, the
+  reason, wire frames and their exact field set, the withheld and position frames, the
   replay decision table, the
   revalidation outcome (allowed, session-revoked, membership-revoked), and
   stream-connection accounting.
 - `packages/data/tests/unit/events.test.ts`: frame parsing, family-to-query
   mapping, withheld frames advancing without a gap, backoff, apply-once semantics with cursor persistence, gap and resync
-  recovery, and the server-retry floor.
+  recovery, and the server-retry floor. `events-refresh.test.ts` counts the
+  refetches one incoming message causes against a real cache, the reader's own
+  read-mark skip, the cursorless-connect refresh and position cursor, revocation
+  stopping retries, and gap recovery leaving uncovered subtrees alone.
 - `packages/db/tests/integration/event-audience.test.ts`: current channel audience and archived
   replay, ID-free visibility narrowing, and private/hidden/missing reference denial.
 - `packages/data/tests/unit/events-audience.test.ts` and `mutations-audience.test.ts`: real

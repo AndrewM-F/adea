@@ -37,9 +37,16 @@ Reads, updates and deletes also require the stored record to belong to that work
 and deletes require the current positive revision; a missing record is a revision
 conflict for those mutations. In one shell process the check and file writes
 are synchronous, so another command cannot interleave between them. This is not
-a cross-process lock or a crash-atomic storage transaction. Create refuses an existing
+a cross-process lock or a crash-atomic storage transaction: each file write is
+atomic on its own (temporary file, fsync, then rename, or a hard link for a new
+sealed file), so a crash leaves the previous or the new `index.json` and
+ciphertext, never a truncated one, but a create, update or delete can still stop
+between its ciphertext and index writes. A malformed `index.json` is logged by
+name and moved aside as `index.json.corrupt-<time>` instead of being silently
+treated as empty and then overwritten. Create refuses an existing
 content ID rather than replacing it; an existing orphaned ciphertext file also
-blocks creation. If scope selection is
+blocks creation. Search returns at most the caller's `limit` (100 when absent or
+larger) and stops decrypting once that many results match. If scope selection is
 unavailable, those operations fail closed. Record creation currently leaves
 `digestSha256` empty, and `local_content_health` returns a constant successful
 result rather than checking the repository and key.
@@ -244,6 +251,42 @@ for a fresh empty queue. The precise bounded queue, replay, Stop and delivery se
 in [Dev Runtime](./dev-runtime.md#authorized-queued-follow-ups-1393). This is
 transitional device-key storage, not the OS-keyring/SQLite local-content target.
 
+## Primary device relay state
+
+The primary device keeps the workspace's signed sender keyring in
+`<workspace>.keyring.json`, a last-good copy in `<workspace>.keyring.json.bak`, and
+its content-key versions (no key, only version numbers, rotation time, the revoked
+key ids already excluded, and which versions each recipient received) in
+`<workspace>.keyring.json.content-keys.json`. Every one of these files, and the
+synced-folder state files, is written in full to a temporary file in the same
+directory, flushed, and renamed over the old one (`shell/src/durable-file.ts`), so
+a crash leaves either the old file or the new one.
+
+The last-good keyring copy is written before the keyring itself, so it is never
+older than the file. A keyring file that is damaged or missing falls back to a
+copy that still verifies against the primary key, and the file is restored from
+it; with both unusable the primary refuses every keyring round rather than sign a
+new first revision.
+
+Content-key versions are derived from the device seed, so restarting the counter
+would reproduce a version a revoked key already holds. The state file is fully
+validated on read. When it is missing or damaged and the keyring already lists a
+revoked key, the primary refuses to publish content-key wraps (and therefore to
+complete an approval or revocation round) instead of restarting at version 1.
+With no revoked key every holder of an earlier version is still approved, so it
+starts over. A refused primary stays refused until its state is restored.
+
+Cloud API requests from pairing, the keyring, content keys and device sync go
+through `shell/src/cloud-fetch.ts`: each credentialed request has a 15-second
+deadline (`CLOUD_FETCH_TIMEOUT_MS`) and refuses redirects; a presigned object
+transfer, which carries no credential, has a 10-minute deadline. A request that
+runs out of time fails like an unreachable server.
+
+The shared `desktop-state/device.key` is minted the same way (a flushed temporary
+file linked into place, which never replaces a key another process minted first),
+is refused unless it is exactly 32 bytes, and is remembered in memory per path
+while the file's identity (device, inode, size, mtime) is unchanged.
+
 ## Cloud boundary
 
 The cloud holds `ContentRef` metadata only: identity, digest, policies and
@@ -387,6 +430,15 @@ complete listing before publishing any local puts or deletions. A read failure
 therefore preserves remote versions and recorded local file identities for retry;
 it is not evidence that files were deleted. Native-only and periodic rounds use
 the same guard.
+
+`scanFolder` walks the folder with the asynchronous filesystem calls, a batch of
+64 stats at a time, so a large folder does not block the desktop's main thread
+for the length of the walk. The engine writes its state file only when its
+content changed: once at the end of each step of a round, and between the
+network writes of a step at most once per second (`PI_SYNC_CHECKPOINT_MS`). A
+crash inside that second loses only `sent` markers, which the next pull restores
+by adopting the landed write's file. An untouched conflict copy is recognised by
+its recorded stat identity before its bytes are read and hashed again.
 
 Resource limits are in `PI_RECONCILE_LIMITS`: one traversal at a time, one open
 directory handle with a 32-entry buffer, a yield every 128 entries, and a hard

@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'

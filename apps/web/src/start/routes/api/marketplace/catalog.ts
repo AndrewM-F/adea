@@ -11,6 +11,7 @@ import {
   workspaceUnavailableResponse,
 } from '../../../../server/workspace-response'
 import {
+  catalogIfNoneMatch,
   inboundCorrelation,
   marketplaceCatalogPage,
   proxyMarketplaceCatalog,
@@ -21,6 +22,7 @@ import {
   marketplaceInvalidRequest,
   marketplaceProxyErrorResponse,
 } from '../../../../server/marketplace-route'
+import { readJsonRequest } from '../../../../server/bounded-request-body'
 
 async function post(request: Request) {
   const rejected = guardDesktopWorkspaceRequest(request)
@@ -29,7 +31,7 @@ async function post(request: Request) {
   if (!resolution) return workspaceUnavailableResponse(request, 401)
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return marketplaceInvalidRequest(request)
   }
@@ -43,12 +45,14 @@ async function post(request: Request) {
     workspaceId
   )
   if (!authorization.allowed) return workspaceUnavailableResponse(request, 403)
+  const ifNoneMatch = catalogIfNoneMatch(request)
   try {
     const response = await proxyMarketplaceCatalog(
       {
         ...page,
         userId: resolution.principal.userId,
         workspaceId,
+        ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
       },
       inboundCorrelation(request),
       { resolveControlPlaneScope: controlPlaneScopeResolver(workspaceId) }
@@ -58,8 +62,16 @@ async function post(request: Request) {
     // in the worker at once, which trips Cloudflare's resource limits
     // (error 1102) and reaches the client as a failed read of a healthy
     // request. `workspaceJsonResponse` is for the small payloads below.
+    //
+    // The Control Plane's weak ETag rides along so the client can revalidate
+    // with `If-None-Match`; a match is an empty 304 and the client keeps the
+    // catalog it already verified.
+    const etag = response.headers.get('etag')
     return workspaceStreamResponse(response, resolution, request, {
-      headers: { 'cache-control': 'no-store' },
+      headers: {
+        'cache-control': 'no-store',
+        ...(etag ? { etag, 'access-control-expose-headers': 'ETag' } : {}),
+      },
     })
   } catch (error) {
     return marketplaceProxyErrorResponse(request, error)

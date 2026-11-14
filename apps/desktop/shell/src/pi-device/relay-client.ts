@@ -7,7 +7,9 @@
 //
 // The socket is opened with a connect assertion signed by the node key and lives only until that
 // assertion expires, so the client opens the next socket before then; Adea replaces the old one.
-// A dropped socket reconnects with capped backoff. A keyring frame is a barrier: frames that
+// A dropped socket reconnects with capped backoff, and so does one whose handshake neither opens
+// nor fails within RELAY_CONNECT_TIMEOUT_MS. Adea fails every frame still pending on a socket it
+// replaces, so an answer that arrives after the replacement is dropped. A keyring frame is a barrier: frames that
 // arrive after it reach the host only once the host has answered it, so a command that follows a
 // revocation is always checked against the keyring that carries the revocation. The client bounds each answer a second time,
 // never logs a frame, and holds nothing after a frame is answered. While the host is not ready
@@ -31,6 +33,8 @@ import type { PiDevicePairing } from './pairing'
 export const RELAY_ASSERTION_LIFETIME_MS = 240_000
 export const RELAY_ROTATE_BEFORE_MS = 60_000
 export const RELAY_MAX_IN_FLIGHT = 32
+/** A handshake that has neither opened nor failed by then is abandoned and retried. */
+export const RELAY_CONNECT_TIMEOUT_MS = 15_000
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const
 
 /** The part of a WebSocket the client uses, so a test can stand in for the network. */
@@ -153,7 +157,16 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
       return
     }
     let opened = false
+    let abandoned = false
+    const handshake = setTimer(() => {
+      if (opened || stopped) return
+      abandoned = true
+      socket.close(1000)
+      retry()
+    }, RELAY_CONNECT_TIMEOUT_MS)
     socket.addEventListener('open', () => {
+      clearTimer(handshake)
+      if (abandoned) return socket.close(1000)
       opened = true
       if (stopped) return socket.close(1000)
       const previous = current
@@ -188,6 +201,8 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
         })
     })
     socket.addEventListener('close', () => {
+      clearTimer(handshake)
+      if (abandoned) return
       if (socket === current) {
         current = undefined
         options.onState?.('disconnected')

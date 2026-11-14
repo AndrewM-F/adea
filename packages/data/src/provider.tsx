@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/soli
 import { createEffect, createMemo, onCleanup, Show, type JSX, type ParentProps } from 'solid-js'
 
 import { setWorkspaceEventStreamStatus } from './event-stream-status'
-import { createWorkspaceEventSubscription } from './events'
+import { type CursorStorage, createWorkspaceEventSubscription } from './events'
 
 // Equal to `workspaceQueryKeys.bootstrap`; imported there it would pull the whole
 // data module (and its query hooks) into this provider.
@@ -18,8 +18,6 @@ function resolveAccessor<T>(value: MaybeAccessor<T>): T {
 
 /**
  * Releases every cached query and in-flight request belonging to one workspace.
- * Workspaces are fully isolated contexts, so leaving one must drop its data
- * instead of keeping it resident until the garbage-collection window closes.
  * User-scoped entries (bootstrap, workspace list) live outside this key and
  * survive the release.
  */
@@ -27,6 +25,27 @@ export function releaseWorkspaceCache(queryClient: QueryClient, workspaceId: str
   if (!workspaceId) return
   void queryClient.cancelQueries({ queryKey: ['workspaces', workspaceId] })
   queryClient.removeQueries({ queryKey: ['workspaces', workspaceId] })
+}
+
+/** Workspaces whose cache survives a switch: the open one and the two before it. */
+export const RETAINED_WORKSPACE_CACHES = 3
+
+/**
+ * Records a workspace selection and releases the caches that fall out of the
+ * retained set. Returns the new most-recent-first list.
+ */
+export function retainRecentWorkspaceCache(
+  queryClient: QueryClient,
+  recentWorkspaceIds: readonly string[],
+  selectedWorkspaceId: string
+): string[] {
+  const recent = [
+    selectedWorkspaceId,
+    ...recentWorkspaceIds.filter((id) => id !== selectedWorkspaceId),
+  ]
+  for (const evicted of recent.splice(RETAINED_WORKSPACE_CACHES))
+    releaseWorkspaceCache(queryClient, evicted)
+  return recent
 }
 
 function createWorkspaceQueryClient(): QueryClient {
@@ -38,14 +57,21 @@ function createWorkspaceQueryClient(): QueryClient {
       },
     },
   })
-  let previousWorkspaceId: string | null = null
+  // Most recently selected first. Returning to a recent workspace paints from
+  // its cache while stale entries revalidate on mount and the event stream
+  // resumes from its cursor; older workspaces are released so the cache stays
+  // bounded. Principal isolation does not depend on this: every principal gets
+  // its own client (`WorkspacePrincipalQueryProvider`).
+  let recentWorkspaceIds: string[] = []
 
   createEffect(() => {
     const selectedWorkspaceId = workspaceStore.getState().selectedWorkspaceId
-    if (previousWorkspaceId && selectedWorkspaceId && previousWorkspaceId !== selectedWorkspaceId) {
-      releaseWorkspaceCache(queryClient, previousWorkspaceId)
-    }
-    previousWorkspaceId = selectedWorkspaceId
+    if (!selectedWorkspaceId) return
+    recentWorkspaceIds = retainRecentWorkspaceCache(
+      queryClient,
+      recentWorkspaceIds,
+      selectedWorkspaceId
+    )
   })
 
   onCleanup(() => queryClient.clear())
@@ -159,19 +185,32 @@ export function useWorkspaceEventStream(
   }>
 ) {
   const queryClient = useQueryClient()
+  // Callers commonly derive these from an object (`activeWorkspace?.id`). The
+  // memos compare the strings, so a new object for the same workspace (a
+  // rename refetch) does not restart the stream.
+  const enabled = createMemo(() =>
+    options.enabled === undefined ? true : resolveAccessor(options.enabled)
+  )
+  // A disabled (device-local) stream reads no hosted target at all.
+  const workspaceIdMemo = createMemo(() =>
+    enabled() ? resolveAccessor(options.workspaceId) : undefined
+  )
+  const urlMemo = createMemo(() => (enabled() ? resolveAccessor(options.url) : undefined))
+  const identityMemo = createMemo(() =>
+    !enabled() || options.identity === undefined ? undefined : resolveAccessor(options.identity)
+  )
 
   // Callers build the header callback inline; reading it through the options
   // object keeps the subscription identity tied to the workspace rather than to
   // a render.
   createEffect(() => {
-    if (options.enabled !== undefined && !resolveAccessor(options.enabled)) return
-    const workspaceId = resolveAccessor(options.workspaceId)
-    const url = resolveAccessor(options.url)
+    if (!enabled()) return
+    const workspaceId = workspaceIdMemo()
+    const url = urlMemo()
     // A connected stream keeps the authorization headers used for its current
     // request. Reading this identity here makes a same-workspace sign-in or
     // sign-out stop that stream and reconnect with the current headers.
-    const identity = options.identity === undefined ? undefined : resolveAccessor(options.identity)
-    void identity
+    const identity = identityMemo()
     if (!workspaceId || !url) return
     // The stream's own connect/drop diagnostics feed a status views read, so a transcript can
     // say it is reconnecting instead of silently going stale. Only a stream that was live can
@@ -182,6 +221,11 @@ export function useWorkspaceEventStream(
     const subscription = createWorkspaceEventSubscription({
       headers: () => options.headers?.() ?? {},
       queryClient,
+      selfUserId: () => identity ?? undefined,
+      // A restarted subscription (a workspace switch and back, a hidden
+      // document, a remount) resumes from the cursor it last held instead of
+      // starting cursorless at the head and losing what it missed.
+      storage: cursorStorageFor(queryClient, identity),
       onAudienceChanged: () =>
         workspaceStore.getState().invalidateConversationAudience(workspaceId),
       onDiagnostic: ({ event }) => {
@@ -201,6 +245,30 @@ export function useWorkspaceEventStream(
       setWorkspaceEventStreamStatus(workspaceId, undefined)
     })
   })
+}
+
+/**
+ * In-memory cursor storage, one per query client and identity: a cursor stays
+ * with the cache it describes and never crosses a principal. A reload starts a
+ * new client, and so a fresh subscription, with freshly fetched lists.
+ */
+const cursorStores = new WeakMap<QueryClient, Map<string, CursorStorage>>()
+
+function cursorStorageFor(queryClient: QueryClient, identity: string | null | undefined) {
+  let byIdentity = cursorStores.get(queryClient)
+  if (!byIdentity) cursorStores.set(queryClient, (byIdentity = new Map()))
+  const scope = principalScopeKey(identity)
+  let storage = byIdentity.get(scope)
+  if (!storage) {
+    const values = new Map<string, string>()
+    storage = {
+      getItem: (key) => values.get(key) ?? null,
+      removeItem: (key) => void values.delete(key),
+      setItem: (key, value) => void values.set(key, value),
+    }
+    byIdentity.set(scope, storage)
+  }
+  return storage
 }
 
 export { workspaceEventStreamStatus, type WorkspaceEventStreamStatus } from './event-stream-status'

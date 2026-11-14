@@ -85,14 +85,54 @@ function sequence(value: string): bigint {
   }
 }
 
+/**
+ * Lookups over an accumulator window: the dedupe key and the sequences it
+ * holds. Accepting a streamed event used to scan the whole window twice (up to
+ * CHAT_EVENT_RETENTION_LIMIT events) for every delta.
+ *
+ * The accumulator stays an immutable value, so the index lives beside it, keyed
+ * by the window array. An append hands the index on to the new window (and the
+ * old window forgets it); a window seen without one (a sort, a caller that kept
+ * an older state and accepted onto it) builds its own. A lookup is therefore
+ * always against exactly the array it is asked about.
+ */
+type WindowIndex = { keys: Map<string, RuntimeEvent>; seqs: Set<string> }
+const windowIndexes = new WeakMap<readonly RuntimeEvent[], WindowIndex>()
+
 /** The host event log's dedupe key: session, generation, source and source event id. */
-function sameEventKey(left: RuntimeEvent, right: RuntimeEvent): boolean {
-  return (
-    left.sourceEventId === right.sourceEventId &&
-    left.source === right.source &&
-    left.generation === right.generation &&
-    left.runtimeSessionId === right.runtimeSessionId
-  )
+function eventKey(event: RuntimeEvent): string {
+  return `${event.runtimeSessionId}\u0000${event.generation}\u0000${event.source}\u0000${event.sourceEventId}`
+}
+
+function indexOf(events: readonly RuntimeEvent[]): WindowIndex {
+  const known = windowIndexes.get(events)
+  if (known) return known
+  const built: WindowIndex = { keys: new Map(), seqs: new Set() }
+  for (const event of events) {
+    built.keys.set(eventKey(event), event)
+    built.seqs.add(event.seq)
+  }
+  windowIndexes.set(events, built)
+  return built
+}
+
+/** Moves the previous window's index onto the appended window, dropping evicted events. */
+function handOnIndex(
+  previous: readonly RuntimeEvent[],
+  next: readonly RuntimeEvent[],
+  added: RuntimeEvent,
+  evicted: readonly RuntimeEvent[]
+): void {
+  const index = windowIndexes.get(previous)
+  if (!index) return
+  windowIndexes.delete(previous)
+  index.keys.set(eventKey(added), added)
+  index.seqs.add(added.seq)
+  for (const event of evicted) {
+    index.keys.delete(eventKey(event))
+    index.seqs.delete(event.seq)
+  }
+  windowIndexes.set(next, index)
 }
 
 // Both records already matched the full session/generation/source event key.
@@ -174,7 +214,8 @@ export function acceptRuntimeEvent(
   if (event.runtimeSessionId !== state.runtimeSessionId || event.generation !== state.generation)
     return state
 
-  const existing = state.events.find((candidate) => sameEventKey(candidate, event))
+  const index = indexOf(state.events)
+  const existing = index.keys.get(eventKey(event))
   if (existing) {
     if (sameEvent(existing, event)) {
       // A resync can replay an event already held by backfill. It still
@@ -190,8 +231,7 @@ export function acceptRuntimeEvent(
     }
   }
 
-  const sequenceCollision = state.events.find((candidate) => candidate.seq === event.seq)
-  if (sequenceCollision) {
+  if (index.seqs.has(event.seq)) {
     return {
       ...state,
       availability: { status: 'conflict', sourceEventId: event.sourceEventId },
@@ -211,16 +251,18 @@ export function acceptRuntimeEvent(
   // order the sort would, without re-sorting the whole window for every streamed delta; anything
   // else (an earlier sequence, an unparsable one) still takes the full sort.
   const last = state.events.at(-1)
-  const events =
-    last === undefined || (eventSequence >= 0n && sequence(last.seq) < eventSequence)
-      ? [...state.events, event]
-      : [...state.events, event].toSorted((left, right) =>
-          sequence(left.seq) < sequence(right.seq) ? -1 : 1
-        )
+  const appended = last === undefined || (eventSequence >= 0n && sequence(last.seq) < eventSequence)
+  const events = appended
+    ? [...state.events, event]
+    : [...state.events, event].toSorted((left, right) =>
+        sequence(left.seq) < sequence(right.seq) ? -1 : 1
+      )
   const nextSequence = (eventSequence + 1n).toString()
   const bounded =
     events.length > CHAT_EVENT_RETENTION_LIMIT ? events.slice(-CHAT_EVENT_RETENTION_LIMIT) : events
   const dropped = events.length - bounded.length
+  // An in-order append keeps the index current in O(1); a re-sorted window builds its own on demand.
+  if (appended) handOnIndex(state.events, bounded, event, events.slice(0, dropped))
   const assistantContextLost =
     bounded[0]?.kind === 'turn.assistant_delta' &&
     (dropped > 0

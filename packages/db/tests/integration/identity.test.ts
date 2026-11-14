@@ -58,6 +58,29 @@ describe.skipIf(!connectionUrl)('identity mapping integration', () => {
     await connection.db.delete(users).where(eq(users.id, principal.userId))
   })
 
+  test('reports which matched users already store a display name, in the same lookup', async () => {
+    const named = { provider: 'better-auth', subject: `named-${crypto.randomUUID()}` }
+    const unnamed = { provider: 'better-auth', subject: `unnamed-${crypto.randomUUID()}` }
+    const withName = await createUserWithAuthIdentity(connection.db, {
+      identity: named,
+      profile: { displayName: 'Operator' },
+    })
+    const withoutName = await createUserWithAuthIdentity(connection.db, { identity: unnamed })
+    const reported: string[] = []
+    const onNamed = (userId: string) => reported.push(userId)
+
+    expect(await findUserPrincipalsByAuthIdentity(connection.db, named, { onNamed })).toEqual([
+      withName,
+    ])
+    expect(await findUserPrincipalsByAuthIdentity(connection.db, unnamed, { onNamed })).toEqual([
+      withoutName,
+    ])
+    expect(reported).toEqual([withName.userId])
+
+    await connection.db.delete(users).where(eq(users.id, withName.userId))
+    await connection.db.delete(users).where(eq(users.id, withoutName.userId))
+  })
+
   test('allows only one winner in a concurrent provider identity race', async () => {
     const [{ value: initialUserCount }] = await connection.db.select({ value: count() }).from(users)
     const identity = {

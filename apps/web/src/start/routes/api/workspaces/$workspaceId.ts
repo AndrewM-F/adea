@@ -17,6 +17,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../server/bounded-request-body'
 async function get(request: Request, { params }: { params: { workspaceId: string } }) {
   const rejected = guardDesktopWorkspaceRequest(request)
   if (rejected) return rejected
@@ -67,7 +68,7 @@ async function patch(request: Request, { params }: { params: { workspaceId: stri
 
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

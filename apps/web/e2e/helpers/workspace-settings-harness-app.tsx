@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
 import { createSignal, Show, onCleanup, onMount } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'

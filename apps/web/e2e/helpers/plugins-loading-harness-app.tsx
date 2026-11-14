@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { render } from 'solid-js/web'
 import { PluginsDialog } from '@adea-ai/workspace-ui/plugins-dialog'
 import type { WorkspacePlugin, WorkspacePluginsProvider } from '@adea-ai/workspace-ui/platform'

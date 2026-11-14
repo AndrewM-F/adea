@@ -1,7 +1,15 @@
 import lazyComponent from './lazy-component'
+import { WorkspaceEntryLoading } from './workspace-entry-loading'
+import { isDesktopRuntime } from '../lib/desktop-bridge'
 import { readRailPreferences } from '@adea-ai/workspace-ui/rail-preferences'
 import { resolveWorkspaceApp } from '@adea-ai/workspace-ui/workspace-apps'
 import type { WorkspaceShellProps } from './workspace-shell'
+
+// Only the desktop build retains the native entry; the web build defines this
+// false and drops the import below. Unit tests run without the define.
+declare const __ADEA_DESKTOP_COMPONENTS__: boolean
+const desktopComponents =
+  typeof __ADEA_DESKTOP_COMPONENTS__ !== 'undefined' && __ADEA_DESKTOP_COMPONENTS__
 
 // Warm the chunks the mounted lane is about to need. Without this, the boot
 // path is a waterfall: the navigation chunk finishes, renders, mounts, and only
@@ -12,6 +20,9 @@ import type { WorkspaceShellProps } from './workspace-shell'
 if (typeof window !== 'undefined') {
   const params = new URLSearchParams(window.location.search)
   void import('./workspace-navigation-entry')
+  // The desktop entry is the largest boot chunk and the navigation entry only
+  // requests it once it renders; start it now so both download in parallel.
+  if (desktopComponents && isDesktopRuntime()) void import('./desktop-workspace-entry')
   const roomDesigner = params.get('roomDesigner')
   const characterDesigner = params.get('characterDesigner')
   // The dev view keeps its single dynamic boundary in workspace-navigation
@@ -51,14 +62,6 @@ const WorkspaceNavigationEntry = lazyComponent(
   () => import('./workspace-navigation-entry').then(({ WorkspaceNavigationEntry: Entry }) => Entry),
   { loading: () => <WorkspaceEntryLoading /> }
 )
-
-function WorkspaceEntryLoading() {
-  return (
-    <main class="conventional-workspace conventional-workspace--loading" aria-busy="true">
-      <p>Opening workspace…</p>
-    </main>
-  )
-}
 
 export function WorkspaceEntry({
   virtual,

@@ -82,6 +82,23 @@ export function deliveryFrame(delivery: WorkspaceEventDelivery, cursor: string):
     : eventFrame(delivery.event, cursor)
 }
 
+/**
+ * A fresh (cursorless) subscriber's starting position: the head it will be
+ * served live from, with a signed cursor for it. Carrying that cursor, the
+ * client's next reconnect replays whatever it missed instead of starting
+ * cursorless at a later head. Only the sequence travels, which any later frame
+ * reveals too.
+ */
+export function positionFrame(workspaceSequence: number, cursor: string): string {
+  return [
+    `id: ${cursor}`,
+    'event: workspace.position',
+    `data: ${JSON.stringify({ workspaceSequence })}`,
+    '',
+    '',
+  ].join('\n')
+}
+
 export type ResyncReason =
   | 'cursor-expired'
   | 'cursor-foreign-workspace'

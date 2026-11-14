@@ -8,10 +8,12 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } fro
 import type { NavMenuItemId, ViewAdapter } from './adapters'
 import {
   groupTree,
+  reuseGrouping,
   navTimeAgo,
   projectCollapsedSummary,
   type LeafStatus,
   type NavGroupMode,
+  type NavGrouping,
   type NavLeaf,
   type NavProject,
 } from './model'
@@ -90,7 +92,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     props.onProjectExpandedChange?.(id, expanded)
   }
 
-  const grouping = createMemo(() => groupTree(props.projects, props.groupBy))
+  const grouping = createMemo<NavGrouping>((previous) =>
+    reuseGrouping(previous, groupTree(props.projects, props.groupBy))
+  )
   const projectsById = createMemo(
     () => new Map(props.projects.map((project) => [project.id, project]))
   )

@@ -14,6 +14,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -253,6 +254,49 @@ describe.if(unix)('adea update', () => {
       `${FEED}channels/stable.json`,
       `${FEED}v0.113.0/cli-stable-${PLATFORM}.json`,
       `${FEED}v0.113.0/adea-cli-v0.113.0-${PLATFORM}.tar.gz`,
+    ])
+  })
+
+  test('sweeps what an interrupted update left and keeps a release a service unit still names', async () => {
+    const { keys, privateKey } = keyPair()
+    const server = releaseServer({
+      version: '0.113.0',
+      archive: buildArchive('0.113.0'),
+      privateKey,
+    })
+    const { base, install } = installed()
+    const now = Date.now()
+    // A Ctrl-C skips the cleanup: an old staging directory and an old half-moved release stay.
+    const stale = join(install.releasesDir, '.adea-update-abc123')
+    const half = join(install.releasesDir, `.adea-cli-v0.110.0-${PLATFORM}.new`)
+    const running = join(install.releasesDir, '.adea-update-running')
+    for (const path of [stale, half, running]) mkdirSync(path)
+    const old = new Date(now - 2 * 60 * 60_000)
+    for (const path of [stale, half]) utimesSync(path, old, old)
+    // A unit written before units named the launcher still names the older release.
+    const home = join(base, 'home')
+    mkdirSync(join(home, '.config', 'systemd', 'user'), { recursive: true })
+    writeFileSync(
+      join(home, '.config', 'systemd', 'user', 'adea.service'),
+      `[Service]\nExecStart=${join(install.releasesDir, `adea-cli-v0.111.0-${PLATFORM}`, 'lib', 'bun')} serve\n`
+    )
+    const result = await updateCli({
+      currentVersion: '0.112.0',
+      channel: 'stable',
+      platform: PLATFORM,
+      install,
+      keys,
+      fetchImpl: server.fetch,
+      home,
+      now: () => now,
+    })
+    expect(result.status).toBe('updated')
+    // A leftover younger than an hour may be another update still running, and stays.
+    expect(readdirSync(install.releasesDir).toSorted()).toEqual([
+      '.adea-update-running',
+      `adea-cli-v0.111.0-${PLATFORM}`,
+      `adea-cli-v0.112.0-${PLATFORM}`,
+      `adea-cli-v0.113.0-${PLATFORM}`,
     ])
   })
 

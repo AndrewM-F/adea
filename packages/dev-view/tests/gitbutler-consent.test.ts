@@ -12,8 +12,13 @@ void mock.module('@adea-ai/ui/components/ui/toast', () => ({
   },
 }))
 
-const { gitButlerInstallSucceeded, trackGitButlerInstall, GITBUTLER_INSTALL_POLL_MS } =
-  await import('../src/gitbutler/consent-card')
+const {
+  gitButlerInstallSucceeded,
+  gitButlerPollDelay,
+  trackGitButlerInstall,
+  GITBUTLER_INSTALL_POLL_MS,
+  GITBUTLER_INSTALL_POLL_MAX_MS,
+} = await import('../src/gitbutler/consent-card')
 
 const base: GitButlerState = {
   gitbutler: { state: 'missing' },
@@ -89,5 +94,13 @@ describe('GitButler install tracking', () => {
         description: 'Sessions now share one checkout, each on its own branch.',
       },
     ])
+  })
+
+  test('failed reads back off exponentially to a cap instead of retrying at the steady rate', () => {
+    expect(gitButlerPollDelay(0)).toBe(GITBUTLER_INSTALL_POLL_MS)
+    expect(gitButlerPollDelay(1)).toBe(GITBUTLER_INSTALL_POLL_MS * 2)
+    expect(gitButlerPollDelay(2)).toBe(GITBUTLER_INSTALL_POLL_MS * 4)
+    expect(gitButlerPollDelay(5)).toBe(GITBUTLER_INSTALL_POLL_MAX_MS)
+    expect(gitButlerPollDelay(40)).toBe(GITBUTLER_INSTALL_POLL_MAX_MS)
   })
 })

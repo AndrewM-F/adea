@@ -36,7 +36,18 @@ export function createSelfRelaySessions(
     approvedBy.delete(fingerprint)
     return false
   }
+  /** Forgets every registration past its lifetime, so fingerprints never looked up again go too. */
+  const sweep = () => {
+    const at = now()
+    for (const [fingerprint, registeredAt] of registered)
+      if (at - registeredAt > SELF_RELAY_SESSION_TTL_MS) {
+        registered.delete(fingerprint)
+        approvedBy.delete(fingerprint)
+      }
+  }
   return {
+    /** How many registrations are held; expired ones are swept on each registration. */
+    registrations: () => registered.size,
     /**
      * The window's own session asks to be approved. Answers this machine's fingerprint once the
      * keyring loop has approved it, so the window can pin it; null until then.
@@ -45,6 +56,7 @@ export function createSelfRelaySessions(
       sessionFingerprint: string
     ): Promise<Readonly<{ primaryFingerprint: string | null }>> {
       if (!FINGERPRINT.test(sessionFingerprint)) throw new Error('relay_self_session_invalid')
+      sweep()
       if (!live(sessionFingerprint)) registered.set(sessionFingerprint, now())
       const approved = approvedBy.get(sessionFingerprint)
       if (approved !== undefined) return { primaryFingerprint: approved }

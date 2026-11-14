@@ -85,7 +85,18 @@ import {
   replaceLeaf,
   terminatesOnLastClose,
 } from './terminal/terminal-close'
-import { resolveDevSelection, type DevSelection, type DevSelectionReason } from './selection'
+import type { ClipboardOutcome } from './terminal/clipboard'
+import {
+  resolveTerminalLeafView,
+  sameSessionBinding,
+  sameTerminalLeafView,
+} from './terminal/terminal-leaf-view'
+import {
+  resolveDevSelection,
+  sameDevSelection,
+  type DevSelection,
+  type DevSelectionReason,
+} from './selection'
 import { ArchiveShelf } from './sidebar/archive-shelf'
 import {
   devBindingsFromProjection,
@@ -194,6 +205,13 @@ export type DevWorkspaceEntryProps = Readonly<{
   openInTerminal?: () => Readonly<{ id: string; label: string }> | undefined
   /** Offers "Open externally" on Files rows (desktop); see `FilesExternalOpen`. */
   externalOpen?: FilesExternalOpen
+  /**
+   * The host's consented external-link handoff (desktop: the shell opens the
+   * URL in the system browser). Terminal links (URLs and OSC 8) open through
+   * it; only http and https links are offered. Absent, links report that
+   * opening is unavailable.
+   */
+  openExternalUrl?: (url: string) => Promise<void>
   /**
    * The host's chat surface for one session: the same RuntimeSession's
    * structured transcript, composer and lead handoff. It replaces the
@@ -577,18 +595,25 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   })
 
   const capabilityOf = (pane: DevUtilityPane) => capabilities().get(PANE_CAPABILITY[pane])
+  /** The scope the capability map on screen was read for. */
+  let capabilitiesScope: Scope | undefined
 
   createEffect(() => {
     if (props.runtime.ready && !runtimeBindingReady()) return
     const scope = activeScope()
     if (!scope || fixtureMode()) {
+      capabilitiesScope = undefined
       setCapabilities(new Map())
       setCapabilitySnapshotStatus('unavailable')
       return
     }
     let current = true
-    setCapabilities(new Map())
-    setCapabilitySnapshotStatus('loading')
+    // Revalidating the same scope keeps the last snapshot on screen: blanking it
+    // dropped every terminal pane to "Connecting…" until the read returned.
+    if (!capabilitiesScope || !sameRuntimeScope(capabilitiesScope, scope)) {
+      setCapabilities(new Map())
+      setCapabilitySnapshotStatus('loading')
+    }
     onCleanup(() => {
       current = false
     })
@@ -597,6 +622,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       .then((snapshot) => {
         if (!current || !sameRuntimeScope(scope, activeScope())) return
         if (!sameRuntimeScope(scope, snapshot.scope)) {
+          capabilitiesScope = undefined
           setCapabilities(new Map())
           setCapabilitySnapshotStatus('unavailable')
           return
@@ -605,11 +631,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         for (const capability of snapshot.granted) next.set(capability, { granted: true })
         for (const entry of snapshot.unavailable)
           next.set(entry.capability, { granted: false, reason: entry.reason })
+        capabilitiesScope = scope
         setCapabilities(next)
         setCapabilitySnapshotStatus('ready')
       })
       .catch(() => {
         if (!current || !sameRuntimeScope(scope, activeScope())) return
+        capabilitiesScope = undefined
         setCapabilities(new Map())
         setCapabilitySnapshotStatus('unavailable')
       })
@@ -618,22 +646,25 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // Selection always resolves inside the active scope's projection; a stale,
   // archived, revoked, or cross-project ID recovers visibly and is corrected
   // once. Fixture selections resolve against the fixture projection.
-  const selection = createMemo<DevSelection>(() =>
-    resolveDevSelection({
-      projects: projects().map((project) => ({
-        id: project.id,
-        sessions: project.sessions.map((session) => ({
-          id: session.id,
-          archived: session.state === 'archived',
-          generation: session.generation,
+  const selection = createMemo(
+    (): DevSelection =>
+      resolveDevSelection({
+        projects: projects().map((project) => ({
+          id: project.id,
+          sessions: project.sessions.map((session) => ({
+            id: session.id,
+            archived: session.state === 'archived',
+            generation: session.generation,
+          })),
         })),
-      })),
-      requestedProjectId: requestedProjectId(),
-      requestedSessionId: requestedSessionId(),
-      scope: activeScope(),
-      observedAt: projection()?.observedAt,
-      staleAfterMs: PROJECTION_FRESHNESS_MS,
-    })
+        requestedProjectId: requestedProjectId(),
+        requestedSessionId: requestedSessionId(),
+        scope: activeScope(),
+        observedAt: projection()?.observedAt,
+        staleAfterMs: PROJECTION_FRESHNESS_MS,
+      }),
+    undefined,
+    { equals: sameDevSelection }
   )
   const selectedProject = () => {
     const result = selection()
@@ -648,16 +679,24 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // their worktree from this rather than taking the first ready one on the
   // node, which staged and committed against a different worktree than the one
   // being displayed whenever a node had more than one.
-  const selectedSessionRecord = createMemo(() => {
-    const sessionId = selectedSession()
-    if (!sessionId) return undefined
-    // The record comes from the same list the selection resolved against, so
-    // fixture mounts (no runtime projection) still publish a canonical
-    // binding with the session's generation.
-    for (const project of projects())
-      for (const session of project.sessions) if (session.id === sessionId) return session
-    return undefined
-  })
+  const selectedSessionRecord = createMemo(
+    () => {
+      const sessionId = selectedSession()
+      if (!sessionId) return undefined
+      // The record comes from the same list the selection resolved against, so
+      // fixture mounts (no runtime projection) still publish a canonical
+      // binding with the session's generation.
+      for (const project of projects())
+        for (const session of project.sessions) if (session.id === sessionId) return session
+      return undefined
+    },
+    undefined,
+    {
+      // A projection reload hands back a new record for the same session; only
+      // the fields the panes bind to count as a change.
+      equals: sameSessionBinding,
+    }
+  )
   const selectedSessionWorktreeId = createMemo(
     () => selectedSessionRecord()?.worktreeId || undefined
   )
@@ -1214,6 +1253,109 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // not a terminal pane with chrome around an empty state. A runtime that is
   // not ready yet keeps the pane layout, whose own state explains why.
   const centerHasNoSession = () => !fixtureMode() && Boolean(activeScope()) && !selectedSession()
+  /** A terminal link through the host's handoff; a refusal reads as unavailable, never thrown. */
+  const openTerminalLink = async (url: string): Promise<ClipboardOutcome> => {
+    const open = props.openExternalUrl
+    if (!open) return 'unavailable'
+    try {
+      await open(url)
+      return 'granted'
+    } catch {
+      return 'unavailable'
+    }
+  }
+  const renderRuntimeTerminalLeaf = (leaf: PaneLeaf): JSX.Element => {
+    // The leaf renderer re-renders only when what the leaf shows changes, so a
+    // projection reload, a rename or a capability refresh never tears down a
+    // mounted RuntimeTerminalPane (which re-attached and replayed its scrollback).
+    const view = createMemo(
+      () =>
+        resolveTerminalLeafView({
+          scope: activeScope(),
+          runtimeSessionId: selectedSession(),
+          worktreeId: selectedSessionWorktreeId(),
+          placeholder: isTerminalPlaceholderLeaf(leaf),
+          resourceId: leaf.resourceId,
+          firstUnbound: firstUnboundTerminalLeafId() === leaf.id,
+          primaryTerminalId: () => selectedSessionRecord()?.terminalId,
+        }),
+      undefined,
+      { equals: sameTerminalLeafView }
+    )
+    return (
+      <Show when={view()} keyed>
+        {(current) => {
+          switch (current.kind) {
+            case 'no-runtime':
+              return <DevEmptyView circumstance="no-runtime" />
+            case 'no-session':
+              return centerPlaceholder()
+            case 'no-worktree':
+              return <DevEmptyView circumstance="no-worktree" />
+            case 'placeholder':
+              return (
+                <Show
+                  when={!firstTerminalStarting(selectedSession() ?? '')}
+                  fallback={<DevEmptyView circumstance="terminal-starting" />}
+                >
+                  <DevEmptyView
+                    circumstance={
+                      terminalCloseOutcome() === 'freed'
+                        ? 'terminal-freed'
+                        : terminalCloseOutcome() === 'kept'
+                          ? 'terminal-kept'
+                          : 'no-terminal'
+                    }
+                    onNewTerminal={canManageTerminal() ? openNewTerminal : undefined}
+                    newTerminalPending={newTerminalPending()}
+                    onAddProject={addProjectFromEmptyState}
+                  />
+                </Show>
+              )
+            case 'unbound':
+              return (
+                <Show
+                  when={!firstTerminalStarting(selectedSession() ?? '')}
+                  fallback={<DevEmptyView circumstance="terminal-starting" />}
+                >
+                  <DevEmptyView
+                    circumstance="no-terminal"
+                    // The new terminal takes this pane's place; this leaf is not a placeholder.
+                    onNewTerminal={
+                      canManageTerminal()
+                        ? () => void startTerminal('device-default', leaf.id)
+                        : undefined
+                    }
+                    newTerminalPending={newTerminalPending()}
+                    onAddProject={addProjectFromEmptyState}
+                  />
+                </Show>
+              )
+            case 'terminal':
+              return (
+                <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
+                  <RuntimeTerminalPane
+                    runtime={props.runtime}
+                    scope={current.scope}
+                    runtimeSessionId={current.runtimeSessionId}
+                    worktreeId={current.worktreeId}
+                    terminalId={current.terminalId}
+                    worktreeLabel={selectedProjectLabel()}
+                    capabilityStatus={capabilitySnapshotStatus()}
+                    canAttach={capabilities().get('dev.terminal.attach')?.granted}
+                    canInput={capabilities().get('dev.terminal.input')?.granted}
+                    canManage={capabilities().get('dev.terminal.manage')?.granted}
+                    onNewTerminalWithShell={(profileId) => void startTerminal(profileId)}
+                    openExternal={props.openExternalUrl ? openTerminalLink : undefined}
+                  />
+                </Suspense>
+              )
+          }
+        }}
+      </Show>
+    )
+  }
+
   const centerPlaceholder = (): JSX.Element => {
     const empty = (
       <DevEmptyView
@@ -1571,89 +1713,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                               </Suspense>
                             )
 
-                          const scope = activeScope()
-                          const runtimeSessionId = selectedSession()
-                          const worktreeId = selectedSessionWorktreeId()
-                          if (!scope) return <DevEmptyView circumstance="no-runtime" />
-                          // With no session the center is the placeholder, not a terminal (see
-                          // `centerHasNoSession`); this only keeps the types honest.
-                          if (!runtimeSessionId) return centerPlaceholder()
-                          if (!worktreeId) return <DevEmptyView circumstance="no-worktree" />
-                          if (isTerminalPlaceholderLeaf(leaf))
-                            return (
-                              <Show
-                                when={!firstTerminalStarting(runtimeSessionId)}
-                                fallback={<DevEmptyView circumstance="terminal-starting" />}
-                              >
-                                <DevEmptyView
-                                  circumstance={
-                                    terminalCloseOutcome() === 'freed'
-                                      ? 'terminal-freed'
-                                      : terminalCloseOutcome() === 'kept'
-                                        ? 'terminal-kept'
-                                        : 'no-terminal'
-                                  }
-                                  onNewTerminal={canManageTerminal() ? openNewTerminal : undefined}
-                                  newTerminalPending={newTerminalPending()}
-                                  onAddProject={addProjectFromEmptyState}
-                                />
-                              </Show>
-                            )
-
-                          const terminalId =
-                            leaf.resourceId !== undefined
-                              ? leaf.resourceId
-                              : firstUnboundTerminalLeafId() === leaf.id
-                                ? selectedSessionRecord()?.terminalId
-                                : undefined
-                          // A session whose primary terminal does not exist yet (a new session starts
-                          // preparing with none) used to end on "No terminal is selected for this pane"
-                          // with nothing to press. It offers a new terminal instead.
-                          if (
-                            terminalId === undefined &&
-                            leaf.resourceId === undefined &&
-                            firstUnboundTerminalLeafId() === leaf.id
-                          )
-                            return (
-                              <Show
-                                when={!firstTerminalStarting(runtimeSessionId)}
-                                fallback={<DevEmptyView circumstance="terminal-starting" />}
-                              >
-                                <DevEmptyView
-                                  circumstance="no-terminal"
-                                  // The new terminal takes this pane's place; this leaf is not a placeholder.
-                                  onNewTerminal={
-                                    canManageTerminal()
-                                      ? () => void startTerminal('device-default', leaf.id)
-                                      : undefined
-                                  }
-                                  newTerminalPending={newTerminalPending()}
-                                  onAddProject={addProjectFromEmptyState}
-                                />
-                              </Show>
-                            )
-
-                          return (
-                            <Suspense
-                              fallback={<p class="dev-pane-state__line">Loading terminal…</p>}
-                            >
-                              <RuntimeTerminalPane
-                                runtime={props.runtime}
-                                scope={scope}
-                                runtimeSessionId={runtimeSessionId}
-                                worktreeId={worktreeId}
-                                terminalId={terminalId}
-                                worktreeLabel={selectedProjectLabel()}
-                                capabilityStatus={capabilitySnapshotStatus()}
-                                canAttach={capabilities().get('dev.terminal.attach')?.granted}
-                                canInput={capabilities().get('dev.terminal.input')?.granted}
-                                canManage={capabilities().get('dev.terminal.manage')?.granted}
-                                onNewTerminalWithShell={(profileId) =>
-                                  void startTerminal(profileId)
-                                }
-                              />
-                            </Suspense>
-                          )
+                          return renderRuntimeTerminalLeaf(leaf)
                         }}
                         renderEditorLeaf={() => {
                           const file = activeEditorFile()

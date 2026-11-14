@@ -161,8 +161,13 @@ async function connect(workspaceId: string, cursor?: string): Promise<Stream> {
 }
 
 const count = (text: string, needle: string) => text.split(needle).length - 1
+/** Sequences of delivered events; a fresh subscriber's position frame delivers none. */
 const sequences = (text: string) =>
-  [...text.matchAll(/"workspaceSequence":(\d+)/g)].map((match) => Number(match[1]))
+  text
+    .split('\n\n')
+    .filter((frame) => !frame.includes('event: workspace.position'))
+    .flatMap((frame) => [...frame.matchAll(/"workspaceSequence":(\d+)/g)])
+    .map((match) => Number(match[1]))
 
 beforeEach(() => {
   process.env.DATABASE_URL = 'postgresql://app:secret@127.0.0.1:1/agent_hq'
@@ -290,8 +295,9 @@ describe('reconnect continuity', () => {
     ctl.head = 3
     const first = await connect(workspaceId)
     await advance(2_000)
-    // A fresh subscriber starts at the head: nothing replayed.
+    // A fresh subscriber starts at the head: nothing replayed, only its position.
     expect(sequences(first.text())).toEqual([])
+    expect(first.text()).toContain('event: workspace.position\ndata: {"workspaceSequence":3}')
 
     ctl.head = 7
     await advance(6_000)

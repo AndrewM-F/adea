@@ -681,7 +681,8 @@ describe('desktop synced folder', () => {
     }
     // A child-process-only filesystem fault: no global mock leaks to other tests.
     const filesystem = await import('node:fs')
-    const readDirectory = filesystem.readdirSync
+    const promises = await import('node:fs/promises')
+    const readDirectory = promises.readdir
     const w = await world()
     w.a.write('root.txt', 'root before')
     w.a.write('nested/keep.txt', 'nested before')
@@ -691,11 +692,12 @@ describe('desktop synced folder', () => {
     w.a.write('nested/keep.txt', 'nested after')
     const refusedDirectory = filesystem.realpathSync(join(w.a.root, 'nested'))
     let refuse = true
-    mock.module('node:fs', () => ({
-      ...filesystem,
-      readdirSync: (...args: Parameters<typeof readDirectory>) => {
+    // The folder scan lists directories asynchronously.
+    mock.module('node:fs/promises', () => ({
+      ...promises,
+      readdir: (...args: Parameters<typeof readDirectory>) => {
         if (refuse && String(args[0]) === refusedDirectory)
-          throw Object.assign(new Error('private path'), { code: 'EACCES' })
+          return Promise.reject(Object.assign(new Error('private path'), { code: 'EACCES' }))
         return readDirectory(...args)
       },
     }))
@@ -1087,7 +1089,15 @@ describe('sync keys and codes', () => {
       },
     })
     const keyringStatePath = join(directory, 'ws.keyring.json')
-    writeFileSync(`${keyringStatePath}.content-keys.json`, JSON.stringify({ ckv: 3 }))
+    writeFileSync(
+      `${keyringStatePath}.content-keys.json`,
+      JSON.stringify({
+        ckv: 3,
+        rotatedAt: '2026-10-31T00:00:00.000Z',
+        revokedKeyIds: [],
+        wrapped: {},
+      })
+    )
     const own = await syncContentKeys({
       cloudOrigin: 'https://octy.ink',
       workspaceId: ADEA_WORKSPACE,

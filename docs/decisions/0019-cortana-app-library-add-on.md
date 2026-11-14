@@ -88,6 +88,20 @@ holds accounts, configuration, and relay brokering only.
   shell's main process does not load `workspace-ui`. Its `CORTANA_RELEASE_KEYS`
   holds the same published `cortana-addon-2026` key as `cortanaAddOnTrustedKey`,
   and a desktop test keeps the two equal.
+- The gate is not only an install step. Every activation and every spawn the supervisor makes
+  (including a restart after an unexpected exit) re-reads `manifest.json` and the installed
+  binary and re-verifies the signature and the artifact digest, and refuses unless the result
+  is the release the unsigned `install.json` names (same digest and version). Cortana itself
+  does not verify at load, so this host check is the only one.
+- Releases never go backwards. `<data>/desktop-state/cortana-add-on-floor.json` keeps the newest
+  release this machine accepted (version and manifest digest). An install (also after an
+  uninstall, since the floor lives outside the add-on root), an update, an activation and every
+  spawn refuse a release older than the floor, or the floor's version with a different digest,
+  so a replayed feed or an older signed release copied under the add-on root does not run. A
+  successful install or committed update raises the floor, and so does an activation of an
+  install made before the floor existed. An update raises it only once it commits, so an
+  interrupted update can still restore the release it replaced. A floor that cannot be read
+  refuses every release until it is removed.
 - The App Library's Cortana entry installs through the shell. The shell reads the release's
   `release.json` (or, for the newest release, the channel pointer for the channel the app
   updates on, which copies it) from `https://adea.dev/releases/cortana/`, downloads the signed

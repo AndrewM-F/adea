@@ -98,7 +98,7 @@ export async function publishWorkspaceSkill(
   const data = await postControlPlane(
     credential,
     `${paths.skill}/publish`,
-    commandEnvelope(credential, correlation, {
+    await commandEnvelope(credential, correlation, {
       idempotencyKey: `catalog-skill-publish:${input.idempotencyKey}`,
       now,
       operation,
@@ -149,7 +149,7 @@ export async function changeWorkspaceCatalogLifecycle(
   const data = await postControlPlane(
     credential,
     `${paths[kind]}/${action}`,
-    commandEnvelope(credential, correlation, {
+    await commandEnvelope(credential, correlation, {
       idempotencyKey: `catalog-${kind}-${action}:${input.idempotencyKey}`,
       now,
       operation,

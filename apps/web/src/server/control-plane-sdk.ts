@@ -50,20 +50,6 @@ export function callControlPlaneOperation(
       return client.revokeWorkspaceProfile(
         ControlApiOperations.revokeWorkspaceProfile.requestSchema.parse(body)
       )
-    case ControlApiOperations.createCredential.path:
-      return client.createCredential(
-        ControlApiOperations.createCredential.requestSchema.parse(body)
-      )
-    case ControlApiOperations.rotateCredential.path:
-      return client.rotateCredential(
-        ControlApiOperations.rotateCredential.requestSchema.parse(body)
-      )
-    case ControlApiOperations.revokeCredential.path:
-      return client.revokeCredential(
-        ControlApiOperations.revokeCredential.requestSchema.parse(body)
-      )
-    case ControlApiOperations.listCredentials.path:
-      return client.listCredentials(ControlApiOperations.listCredentials.requestSchema.parse(body))
     case ControlApiOperations.uploadDeviceSyncObject.path:
       return client.uploadDeviceSyncObject(
         ControlApiOperations.uploadDeviceSyncObject.requestSchema.parse(body)

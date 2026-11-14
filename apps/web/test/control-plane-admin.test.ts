@@ -42,6 +42,7 @@ async function scopedEnvironment(): Promise<Record<string, string>> {
     CONTROL_PLANE_SIGNING_ISSUER: 'https://adea.example/control-plane',
     CONTROL_PLANE_SIGNING_KEY: await signingKey(),
     CONTROL_PLANE_SIGNING_KEY_ID: 'adea-web-test-signer',
+    CONTROL_PLANE_WORKSPACE_CATALOG: 'enabled',
   }
 }
 
@@ -50,6 +51,7 @@ const unsignedEnvironment = {
   CONTROL_PLANE_ORIGIN: ORIGIN,
   CONTROL_PLANE_SCOPE_WORKSPACE_ID: WSP,
   CONTROL_PLANE_SERVICE_TOKEN: 'static-fallback-token',
+  CONTROL_PLANE_WORKSPACE_CATALOG: 'enabled',
 }
 
 function claims(authorization: string): Record<string, unknown> {
@@ -452,6 +454,20 @@ describe('fail closed', () => {
       expect(body.code).toBe('CONTROL_PLANE_UNAVAILABLE')
       expect(JSON.stringify(body)).not.toContain(CANARY)
     }
+    expect(upstream.requests).toEqual([])
+  })
+
+  test('a Control Plane without the workspace catalog is never called', async () => {
+    const upstream = controlPlane()
+    const { CONTROL_PLANE_WORKSPACE_CATALOG: _enabled, ...hosted } = await scopedEnvironment()
+    const response = await handleCatalogList(
+      'skill',
+      request('/api/workspaces/adea-ws-1/skills'),
+      'adea-ws-1',
+      dependencies('member', { environment: hosted, fetchImpl: upstream.fetchImpl })
+    )
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({ code: 'CONTROL_PLANE_UNAVAILABLE' })
     expect(upstream.requests).toEqual([])
   })
 

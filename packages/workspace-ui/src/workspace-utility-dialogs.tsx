@@ -67,6 +67,24 @@ const searchResultIcon = (kind: SearchResult['kind']) =>
 const searchResultKey = (result: SearchResult) =>
   encodeURIComponent(`${result.kind}:${result.id}`).replaceAll('_', '_5F').replaceAll('%', '_')
 
+const quickResultLimit = 30
+
+/** Filters the in-memory destinations first and caps only what is shown. */
+export function matchQuickResults(
+  all: readonly SearchResult[],
+  query: string,
+  limit = quickResultLimit
+): readonly SearchResult[] {
+  if (!query) return all.slice(0, limit)
+  const matches: SearchResult[] = []
+  for (const result of all) {
+    if (!fuzzySearchMatch(`${result.label} ${result.secondary}`, query)) continue
+    matches.push(result)
+    if (matches.length === limit) break
+  }
+  return matches
+}
+
 export function WorkspaceSearchDialog(props: {
   agents: readonly AgentSummary[]
   artifacts: readonly ArtifactSummary[]
@@ -202,6 +220,8 @@ export function WorkspaceSearchDialog(props: {
     })
   })
 
+  // Every in-memory destination. Filtering runs over the whole list and only the shown rows are
+  // capped, so a match past the first screenful (or the palette actions at the end) stays findable.
   const quickResults = createMemo(() => {
     const all: SearchResult[] = [
       ...props.projects.map((project) => ({
@@ -264,7 +284,7 @@ export function WorkspaceSearchDialog(props: {
         workspaceId: props.workspaceId,
       },
     ]
-    return all.slice(0, 30)
+    return all
   })
 
   const results = createMemo(() => {
@@ -301,11 +321,7 @@ export function WorkspaceSearchDialog(props: {
       ]
     }
     if (props.scopeChannelId) return []
-    if (live)
-      return quickResults().filter((result) =>
-        fuzzySearchMatch(`${result.label} ${result.secondary}`, live)
-      )
-    return quickResults()
+    return matchQuickResults(quickResults(), live)
   })
   // Result sets churn per keystroke; keying rows keeps DOM (and selection
   // scroll position) stable for results that survive the merge.

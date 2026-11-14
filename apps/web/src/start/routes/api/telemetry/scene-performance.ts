@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/solid-router'
+import { readBoundedJson } from '../../../../server/bounded-request-body'
 import { withRequestScope } from '../../../../server/request-scope'
 import {
   createSceneTelemetryEnvelope,
@@ -7,9 +8,6 @@ import {
   SCENE_TELEMETRY_LOG_PREFIX,
 } from '@adea-ai/spatial'
 async function post(request: Request): Promise<Response> {
-  const contentLength = Number(request.headers.get('content-length') ?? 0)
-  if (contentLength > MAX_SCENE_TELEMETRY_BYTES)
-    return Response.json({ error: 'payload_too_large' }, { status: 413 })
   const requestUrl = new URL(request.url)
   const origin = request.headers.get('origin')
   const fetchSite = request.headers.get('sec-fetch-site')
@@ -19,22 +17,19 @@ async function post(request: Request): Promise<Response> {
   ) {
     return Response.json({ error: 'origin_not_allowed' }, { status: 403 })
   }
-  let text: string
-  try {
-    text = await request.text()
-  } catch {
-    return Response.json({ error: 'invalid_body' }, { status: 400 })
-  }
-  if (new TextEncoder().encode(text).byteLength > MAX_SCENE_TELEMETRY_BYTES)
-    return Response.json({ error: 'payload_too_large' }, { status: 413 })
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    return Response.json({ error: 'invalid_json' }, { status: 400 })
-  }
+  // The endpoint is unauthenticated, so the body is read with a hard bound on
+  // the bytes actually streamed: a chunked or understated body cannot make the
+  // isolate buffer more than the report limit.
+  const read = await readBoundedJson(request, MAX_SCENE_TELEMETRY_BYTES)
+  if (!read.ok)
+    return read.reason === 'too_large'
+      ? Response.json({ error: 'payload_too_large' }, { status: 413 })
+      : Response.json({ error: 'invalid_json' }, { status: 400 })
+  const value = read.value
   const report = parseScenePerformanceReport(value)
   if (!report) return Response.json({ error: 'invalid_report' }, { status: 422 })
+  // Only the validated, size-bounded envelope is logged (it is this endpoint's
+  // sink), never the raw body.
   console.info(
     `${SCENE_TELEMETRY_LOG_PREFIX}${JSON.stringify(createSceneTelemetryEnvelope(report))}`
   )

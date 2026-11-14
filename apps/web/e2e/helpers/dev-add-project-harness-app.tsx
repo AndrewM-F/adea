@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import type { DevCommand, DevReply } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Show, Suspense, createSignal, lazy } from 'solid-js'

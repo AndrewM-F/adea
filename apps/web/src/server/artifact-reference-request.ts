@@ -14,6 +14,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from './workspace-response'
+import { readJsonRequest } from './bounded-request-body'
 
 /**
  * Request shaping for cross-workspace artifact-reference publication and
@@ -140,7 +141,7 @@ export async function publishArtifactReferenceResponse(
 ): Promise<Response> {
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

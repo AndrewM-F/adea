@@ -5,7 +5,7 @@
 // is ever written to disk. A revocation, and every 30 days, starts a new version that the revoked
 // key never receives.
 import { hkdfSync } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 
 import {
   contentKeyRecipients,
@@ -17,6 +17,8 @@ import type {
   RelaySigningKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
+import { cloudFetch } from '../cloud-fetch'
+import { writeFileDurably } from '../durable-file'
 import type { PiDeviceIdentity } from './identity'
 
 /** How long one content key version is used before the next one starts. */
@@ -63,6 +65,12 @@ export function primaryContentKey(
  * revoked or the current version is 30 days old, and publishes the new wraps through Adea. The
  * state is saved only after Adea kept them, so a failed publication is retried in full, and
  * `onRotated` hears of a new version only then.
+ *
+ * Versions are derived from the seed, so restarting the counter would hand out again a version a
+ * revoked key already holds. When the state file is missing or damaged and the keyring already
+ * revoked a key, this device therefore refuses to publish (`refused`) instead of starting over at
+ * version 1. With no revocation every holder of an earlier version is still approved, so starting
+ * over leaks nothing.
  */
 export async function publishContentKeyWraps(
   input: Readonly<{
@@ -79,10 +87,15 @@ export async function publishContentKeyWraps(
   }>
 ): Promise<ContentKeyPublication> {
   const now = input.now?.() ?? new Date()
-  const stored = readState(input.statePath)
+  const read = readState(input.statePath)
   const revoked = input.keyring.entries
     .filter((entry) => entry.revokedAt !== undefined)
     .map((entry) => entry.senderKeyId)
+  if (typeof read === 'string' && revoked.length > 0) {
+    console.warn(`[pi-device] content key state ${read}; refusing to restart its versions`)
+    return 'refused'
+  }
+  const stored = typeof read === 'string' ? undefined : read
   const rotate =
     !stored ||
     revoked.some((keyId) => !stored.revokedKeyIds.includes(keyId)) ||
@@ -130,7 +143,7 @@ export async function publishContentKeyWraps(
   }
   let response: Response
   try {
-    response = await (input.fetchImpl ?? fetch)(
+    response = await cloudFetch(input.fetchImpl)(
       `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/content-keys`,
       { method: 'PUT', headers: input.headers, body: JSON.stringify({ wraps }) }
     )
@@ -149,18 +162,46 @@ export function contentKeyStatePath(keyringPath: string): string {
 
 /** The newest content key version this primary device made, from its state file. */
 export function currentContentKeyVersion(statePath: string): number | undefined {
-  return readState(statePath)?.ckv
+  const state = readState(statePath)
+  return typeof state === 'string' ? undefined : state.ckv
 }
 
-function readState(path: string): ContentKeyState | undefined {
+/** The stored state; `missing` when there is no file, `invalid` when it is damaged. */
+function readState(path: string): ContentKeyState | 'missing' | 'invalid' {
+  let text: string
   try {
-    const value = JSON.parse(readFileSync(path, 'utf8')) as ContentKeyState
-    return Number.isSafeInteger(value.ckv) && value.ckv > 0 ? value : undefined
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'invalid'
+  }
+  try {
+    return parseState(JSON.parse(text)) ?? 'invalid'
   } catch {
+    return 'invalid'
+  }
+}
+
+const isVersion = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
+function parseState(value: unknown): ContentKeyState | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const { ckv, rotatedAt, revokedKeyIds, wrapped } = value as Record<string, unknown>
+  if (!isVersion(ckv)) return undefined
+  if (typeof rotatedAt !== 'string' || !Number.isFinite(Date.parse(rotatedAt))) return undefined
+  if (!Array.isArray(revokedKeyIds) || !revokedKeyIds.every((id) => typeof id === 'string'))
     return undefined
+  if (wrapped === null || typeof wrapped !== 'object' || Array.isArray(wrapped)) return undefined
+  for (const versions of Object.values(wrapped))
+    if (!Array.isArray(versions) || !versions.every(isVersion)) return undefined
+  return {
+    ckv,
+    rotatedAt,
+    revokedKeyIds: revokedKeyIds as string[],
+    wrapped: wrapped as Record<string, number[]>,
   }
 }
 
 function writeState(path: string, state: ContentKeyState): void {
-  writeFileSync(path, `${JSON.stringify(state)}\n`, { mode: 0o600 })
+  writeFileDurably(path, `${JSON.stringify(state)}\n`)
 }

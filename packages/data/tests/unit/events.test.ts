@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import type { QueryClient } from '@tanstack/solid-query'
+import { QueryClient } from '@tanstack/solid-query'
 
+import { addressedTurnQueryKeys } from '../../src/addressed-turns'
 import {
+  cachedMessageChannel,
+  cachedReadStateCovers,
   createWorkspaceEventSubscription,
   INITIAL_RECONNECT_DELAY_MS,
   MAX_RECONNECT_DELAY_MS,
@@ -11,7 +14,15 @@ import {
   workspaceScopeKeys,
   type WorkspaceEventEnvelope,
 } from '../../src/events'
-import { accountQueryKeys } from '../../src/index'
+import {
+  accountQueryKeys,
+  channelQueryKeys,
+  messageQueryKeys,
+  projectQueryKeys,
+  readStateQueryKeys,
+  taskQueryKeys,
+} from '../../src/index'
+import { sharingQueryKeys } from '../../src/sharing'
 
 const workspaceId = 'aaaaaaaa-1111-4111-8111-111111111111'
 const url = `https://workspace.test/api/v1/workspaces/${workspaceId}/events`
@@ -26,6 +37,8 @@ function fakeQueryClient() {
       invalidated.push(JSON.stringify(queryKey))
       return Promise.resolve()
     },
+    // An empty cache: nothing was read before the stream connected.
+    getQueryCache: () => ({ find: () => undefined, findAll: () => [] }),
   } as unknown as QueryClient
   return { client, invalidated }
 }
@@ -98,6 +111,29 @@ function manualScheduler() {
       await new Promise((resolve) => setTimeout(resolve, 20))
     },
     pendingCount: () => pending.length,
+  }
+}
+
+/** One channel's cached read state, fully read at sequence 5 with an unread thread. */
+function readState(entry: Record<string, unknown>) {
+  return {
+    readState: [
+      {
+        channelId: 'c',
+        lastReadSequence: 5,
+        latestTopLevelSequence: 5,
+        manuallyUnread: false,
+        threads: [
+          {
+            lastReadSequence: 3,
+            latestSequence: 4,
+            manuallyUnread: false,
+            threadRootMessageId: 'root',
+          },
+        ],
+        ...entry,
+      },
+    ],
   }
 }
 
@@ -334,15 +370,12 @@ describe('workspace event client', () => {
   })
 
   test('maps each event family to the query groups it changes', () => {
+    // Without the ids a narrow mapping needs, message events keep the broad
+    // prefix that sweeps every channel's pages.
     expect(queryKeysForEvent(workspaceId, 'message.created')).toContainEqual([
       'workspaces',
       workspaceId,
       'channels',
-    ])
-    expect(queryKeysForEvent(workspaceId, 'channel.archived')).toContainEqual([
-      'workspaces',
-      workspaceId,
-      'projects',
     ])
     expect(queryKeysForEvent(workspaceId, 'thread.read')).toContainEqual([
       'workspaces',
@@ -374,6 +407,169 @@ describe('workspace event client', () => {
     expect(workspaceScopeKeys(workspaceId)).toEqual([['workspaces', workspaceId]])
   })
 
+  test('a message event refreshes only its own channel, the list and unread state', () => {
+    const channelId = 'channel-open'
+    const keys = queryKeysForEvent(workspaceId, 'message.created', {
+      actorUserId: 'someone-else',
+      channelId,
+      messageId: 'm-1',
+      sequence: 41,
+    })
+    expect(keys).toEqual([
+      messageQueryKeys.all(workspaceId, channelId),
+      addressedTurnQueryKeys.list(workspaceId, channelId),
+      channelQueryKeys.list(workspaceId),
+      readStateQueryKeys.detail(workspaceId),
+      accountQueryKeys.summary,
+      accountQueryKeys.inboxAll,
+    ])
+    // Nothing that is a prefix of another channel's transcript, and no Task or
+    // Project refresh: a reopened Task appends its own task event.
+    for (const key of keys) {
+      expect(key).not.toEqual(channelQueryKeys.all(workspaceId))
+      expect(key).not.toEqual(taskQueryKeys.all(workspaceId))
+      expect(key).not.toEqual(projectQueryKeys.all(workspaceId))
+    }
+  })
+
+  test('message updates and deletions find their channel in the cache', () => {
+    const context = {
+      channelIdForMessage: (messageId: string) =>
+        messageId === 'cached' ? 'channel-a' : undefined,
+    }
+    expect(
+      queryKeysForEvent(
+        workspaceId,
+        'message.updated',
+        { messageId: 'cached', version: 2 },
+        context
+      )
+    ).toEqual([
+      messageQueryKeys.all(workspaceId, 'channel-a'),
+      addressedTurnQueryKeys.list(workspaceId, 'channel-a'),
+      channelQueryKeys.list(workspaceId),
+    ])
+    // A message no cached page holds is shown by no page.
+    expect(
+      queryKeysForEvent(workspaceId, 'message.deleted', { messageId: 'elsewhere' }, context)
+    ).toEqual([
+      channelQueryKeys.list(workspaceId),
+      readStateQueryKeys.detail(workspaceId),
+      accountQueryKeys.summary,
+      accountQueryKeys.inboxAll,
+    ])
+    // Without a resolver the broad mapping stays.
+    expect(
+      queryKeysForEvent(workspaceId, 'message.updated', { messageId: 'cached' })
+    ).toContainEqual(channelQueryKeys.all(workspaceId))
+  })
+
+  test("read marks touch only the reader's unread state", () => {
+    const unread = [
+      readStateQueryKeys.detail(workspaceId),
+      accountQueryKeys.summary,
+      accountQueryKeys.inboxAll,
+    ]
+    for (const type of [
+      'channel.read',
+      'channel.unread',
+      'thread.read',
+      'thread.unread',
+      'workspace.read_all',
+    ]) {
+      expect(queryKeysForEvent(workspaceId, type, { actorUserId: 'me', channelId: 'c' })).toEqual(
+        unread
+      )
+      // Another reader's mark changes nothing for this subscriber.
+      expect(
+        queryKeysForEvent(
+          workspaceId,
+          type,
+          { actorUserId: 'someone-else', channelId: 'c' },
+          { selfUserId: 'me' }
+        )
+      ).toEqual([])
+      // The principal's own mark refreshes, unless the cache already holds it.
+      expect(
+        queryKeysForEvent(
+          workspaceId,
+          type,
+          { actorUserId: 'me', channelId: 'c' },
+          { selfUserId: 'me' }
+        )
+      ).toEqual(unread)
+      expect(
+        queryKeysForEvent(
+          workspaceId,
+          type,
+          { actorUserId: 'me', channelId: 'c' },
+          { readStateCovers: () => true, selfUserId: 'me' }
+        )
+      ).toEqual([])
+    }
+  })
+
+  test('channel events refresh the list exactly, never transcripts or Projects', () => {
+    for (const type of [
+      'channel.created',
+      'channel.updated',
+      'channel.archived',
+      'channel.restored',
+    ])
+      expect(queryKeysForEvent(workspaceId, type, { channelId: 'c' })).toEqual([
+        channelQueryKeys.list(workspaceId),
+        readStateQueryKeys.detail(workspaceId),
+        accountQueryKeys.summary,
+        accountQueryKeys.inboxAll,
+      ])
+  })
+
+  test('workspace events refresh only what they change', () => {
+    expect(queryKeysForEvent(workspaceId, 'workspace.updated')).toEqual([
+      ['workspaces', 'list'],
+      ['workspaces', 'detail', workspaceId],
+    ])
+    expect(queryKeysForEvent(workspaceId, 'workspace.member_invited')).toEqual([
+      sharingQueryKeys.invitations(workspaceId),
+    ])
+    expect(queryKeysForEvent(workspaceId, 'workspace.member_joined')).toContainEqual(
+      sharingQueryKeys.workspaceMembers(workspaceId)
+    )
+    expect(queryKeysForEvent(workspaceId, 'workspace.archived')).toContainEqual([
+      'workspaces',
+      workspaceId,
+    ])
+  })
+
+  test('reads read state and message channels from the cache conservatively', () => {
+    const queries = new QueryClient()
+    queries.setQueryData(messageQueryKeys.list(workspaceId, 'channel-a'), {
+      messages: [{ id: 'm-1' }],
+    })
+    queries.setQueryData(addressedTurnQueryKeys.list(workspaceId, 'channel-b'), {
+      messages: [{ id: 'm-2' }],
+    })
+    expect(cachedMessageChannel(queries, workspaceId, 'm-1')).toBe('channel-a')
+    expect(cachedMessageChannel(queries, workspaceId, 'm-2')).toBeUndefined()
+
+    queries.setQueryData(readStateQueryKeys.detail(workspaceId), readState({}))
+    const covers = (type: string, payload: Record<string, unknown> = { channelId: 'c' }) =>
+      cachedReadStateCovers(queries, workspaceId, type, payload)
+    expect(covers('channel.read')).toBe(true)
+    expect(covers('channel.unread')).toBe(false)
+    expect(covers('thread.read', { channelId: 'c', threadRootMessageId: 'root' })).toBe(false)
+    expect(covers('channel.read', { channelId: 'other' })).toBe(false)
+    queries.setQueryData(readStateQueryKeys.detail(workspaceId), readState({ lastReadSequence: 4 }))
+    expect(covers('channel.read')).toBe(false)
+    // Invalidated data may predate the mark.
+    queries.setQueryData(readStateQueryKeys.detail(workspaceId), readState({}))
+    void queries.invalidateQueries({
+      queryKey: readStateQueryKeys.detail(workspaceId),
+      refetchType: 'none',
+    })
+    expect(covers('channel.read')).toBe(false)
+  })
+
   test('refreshes the account summary for unread-changing families only', () => {
     // The summary key sits outside the per-workspace prefix so it survives a
     // workspace switch; the active stream still has to refresh it.
@@ -388,6 +584,9 @@ describe('workspace event client', () => {
       expect(queryKeysForEvent(workspaceId, eventType)).toContainEqual(accountQueryKeys.summary)
     for (const eventType of ['agent.updated', 'task.completed', 'artifact.created'])
       expect(queryKeysForEvent(workspaceId, eventType)).not.toContainEqual(accountQueryKeys.summary)
+    expect(
+      queryKeysForEvent(workspaceId, 'message.updated', { channelId: 'c', messageId: 'm' })
+    ).not.toContainEqual(accountQueryKeys.summary)
     expect(accountQueryKeys.summary[0]).not.toBe('workspaces')
   })
 
@@ -627,10 +826,6 @@ describe('workspace event client', () => {
         ...workspaceScopeKeys(workspaceId),
         accountQueryKeys.inboxAll,
       ])
-    expect(queryKeysForEvent(workspaceId, 'workspace.member_joined')).toContainEqual([
-      'workspaces',
-      workspaceId,
-    ])
   })
 
   // The server mints a FRESH signed cursor on the resync frame. This test used

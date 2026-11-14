@@ -8,6 +8,7 @@ import type { DevCommand, DevReply, Scope, TerminalRecord } from '@adea-ai/types
 import type { DevRuntimeService } from '../src/platform'
 import {
   createLocationController,
+  reconcileTerminals,
   terminalStatusLabel,
   type LocationRef,
 } from '../src/locations/location-controller'
@@ -108,6 +109,42 @@ async function withController(
     }
   })
 }
+
+describe('the polled terminal list', () => {
+  test('a poll that observed the same terminals keeps the same list and records', async () => {
+    const state = world({
+      terminals: [
+        { id: 'a', worktreeId: 'root-1', state: 'running' },
+        { id: 'b', worktreeId: 'root-1', state: 'running' },
+      ],
+    })
+    await withController(state, async (controller) => {
+      const before = controller.terminals()
+      // The runtime answers with fresh objects every time, as the bridge does.
+      state.terminals = state.terminals.map((terminal) => ({ ...terminal }))
+      await controller.refresh()
+      expect(controller.terminals()).toBe(before)
+      state.terminals = state.terminals.map((terminal) =>
+        terminal.id === 'b' ? { ...terminal, title: 'renamed' } : { ...terminal }
+      )
+      await controller.refresh()
+      const after = controller.terminals()
+      expect(after).not.toBe(before)
+      expect(after[0]).toBe(before[0]!)
+      expect(after[1]).not.toBe(before[1]!)
+    })
+  })
+
+  test('reconciles by id, keeping unchanged records and dropping gone ones', () => {
+    const a = { id: 'a', state: 'running' } as TerminalRecord
+    const b = { id: 'b', state: 'running' } as TerminalRecord
+    const previous = [a, b]
+    expect(reconcileTerminals(previous, [{ ...a }, { ...b }])).toBe(previous)
+    const next = reconcileTerminals(previous, [{ ...b }])
+    expect(next).toEqual([b])
+    expect(next[0]).toBe(b)
+  })
+})
 
 describe('a location', () => {
   test('lists the root’s terminals by the root and its derived session, never by a project', async () => {

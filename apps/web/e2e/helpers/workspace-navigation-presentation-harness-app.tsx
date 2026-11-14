@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { ApiClientError } from '@adea-ai/api-client'
 import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
@@ -181,6 +181,7 @@ const runtime = {
             headRef: 'feature/example',
             lifecycle: 'ready',
             generation: 1,
+            rootIdentity: { mtimeNs: '0', size: '0' },
           },
         ],
         observedAt: new Date().toISOString(),

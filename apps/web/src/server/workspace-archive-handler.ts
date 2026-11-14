@@ -7,6 +7,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from './workspace-response'
+import { readJsonRequest } from './bounded-request-body'
 
 /**
  * Archives one optional workspace through the shared management inventory.
@@ -29,7 +30,7 @@ export async function workspaceArchivePost(
 
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

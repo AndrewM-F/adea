@@ -20,6 +20,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../../server/bounded-request-body'
 
 type Context = { params: { contentId: string; workspaceId: string } }
 async function get(request: Request, { params }: Context) {
@@ -55,7 +56,7 @@ async function patch(request: Request, { params }: Context) {
     return workspaceUnavailableResponse(request)
   let input
   try {
-    input = parseContentRefUpdateInput(await request.json())
+    input = parseContentRefUpdateInput(await readJsonRequest(request))
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

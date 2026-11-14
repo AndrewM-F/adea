@@ -13,7 +13,7 @@
 // generation, exactly as it would against a restarted sidecar.
 import { render } from 'solid-js/web'
 // Production provides canonical terminal roles through this theme stylesheet.
-import '../../src/start/globals.css'
+import './harness.css'
 import {
   applyAppearanceFontSettings,
   DEFAULT_APPEARANCE_EDITOR_FONT_SETTINGS,

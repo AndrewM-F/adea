@@ -75,8 +75,26 @@ export function marketplaceCatalogPage(
   }
 }
 
+const ENTITY_TAGS_MAX = 1024
+const ENTITY_TAGS_PATTERN = /^(?:W\/)?"[\x21\x23-\x7e]*"(?:\s*,\s*(?:W\/)?"[\x21\x23-\x7e]*")*$/u
+const ENTITY_TAG_PATTERN = /^(?:W\/)?"[\x21\x23-\x7e]{0,1022}"$/u
+
+/**
+ * The caller's `If-None-Match` for a catalog read, when it is a well-formed,
+ * bounded list of entity tags; anything else is dropped so the read is an
+ * ordinary full read.
+ */
+export function catalogIfNoneMatch(request: Request | undefined): string | undefined {
+  const value = request?.headers.get('if-none-match')?.trim()
+  return value && value.length <= ENTITY_TAGS_MAX && ENTITY_TAGS_PATTERN.test(value)
+    ? value
+    : undefined
+}
+
 export async function proxyMarketplaceCatalog(
-  input: Readonly<{ workspaceId: string; userId: string } & MarketplaceCatalogPage>,
+  input: Readonly<
+    { workspaceId: string; userId: string; ifNoneMatch?: string } & MarketplaceCatalogPage
+  >,
   inbound: InboundCorrelation = {},
   dependencies: MarketplaceProxyDependencies = {}
 ): Promise<Response> {
@@ -106,8 +124,13 @@ export async function proxyMarketplaceCatalog(
     },
     requestId,
     // The catalog is tens of megabytes; buffer-free streaming keeps the
-    // worker under Cloudflare's resource limits.
-    { streamThrough: true }
+    // worker under Cloudflare's resource limits. The Control Plane tags each
+    // snapshot and installations page with a weak ETag and answers a
+    // matching `If-None-Match` with an empty 304, which passes through.
+    {
+      streamThrough: true,
+      ...(input.ifNoneMatch === undefined ? {} : { ifNoneMatch: input.ifNoneMatch }),
+    }
   )
 }
 
@@ -338,7 +361,7 @@ async function proxyControlPlane(
   path: string,
   body: Record<string, unknown>,
   requestId: string,
-  options: Readonly<{ streamThrough?: boolean }> = {}
+  options: Readonly<{ streamThrough?: boolean; ifNoneMatch?: string }> = {}
 ): Promise<Response> {
   const origin = process.env.CONTROL_PLANE_ORIGIN?.trim()
   const token = credential.token
@@ -360,9 +383,18 @@ async function proxyControlPlane(
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
         'X-Request-ID': requestId,
+        ...(options.ifNoneMatch === undefined ? {} : { 'If-None-Match': options.ifNoneMatch }),
       },
       method: 'POST',
     })
+    if (response.status === 304 && options.ifNoneMatch !== undefined) {
+      // The caller's copy is current: answer with no body so it keeps it.
+      await response.body?.cancel()
+      return new Response(null, {
+        status: 304,
+        headers: { ...entityTagHeader(response), 'x-request-id': requestId },
+      })
+    }
     if (!response.ok) {
       const status = response.status >= 500 ? 503 : response.status
       throw new MarketplaceProxyError(
@@ -379,12 +411,18 @@ async function proxyControlPlane(
     // exceeds Cloudflare's resource limits. The request id rides back on the
     // response either way, so a caller can correlate its retry with the hop
     // that is already in flight.
+    //
+    // `fetch` already decoded a gzip body (Workers and Bun both send
+    // `Accept-Encoding` and decompress), so the upstream `content-encoding`
+    // and `content-length` describe bytes this body no longer has and are
+    // not copied; the edge compresses the hop to the browser again.
     if (options.streamThrough) {
       return new Response(response.body, {
         headers: {
           'content-type': response.headers.get('content-type') ?? 'application/json',
           'cache-control': 'no-store',
           'x-request-id': requestId,
+          ...entityTagHeader(response),
         },
       })
     }
@@ -419,6 +457,12 @@ export class MarketplaceProxyError extends Error {
     super(message)
     this.name = 'MarketplaceProxyError'
   }
+}
+
+/** The upstream `ETag`, when it is one well-formed entity tag. */
+function entityTagHeader(response: Response): Record<string, string> {
+  const tag = response.headers.get('etag')?.trim()
+  return tag && ENTITY_TAG_PATTERN.test(tag) ? { etag: tag } : {}
 }
 
 async function upstreamErrorCode(response: Response): Promise<string | undefined> {

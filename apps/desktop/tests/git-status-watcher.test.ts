@@ -40,7 +40,7 @@ import {
   type WatcherHandle,
 } from '../shell/src/dev-runtime/git/status-watcher'
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
-import { initRepo, scope } from './worktree-fixtures'
+import { git, initRepo, scope } from './worktree-fixtures'
 
 /** Deterministic clock + timer wheel: no real sleeps anywhere. */
 function manualClock() {
@@ -1018,4 +1018,55 @@ describe('production construction (git registrar lane)', () => {
       rmSync(fixture.base, { recursive: true, force: true })
     }
   })
+})
+
+describe('build-output filtering (git registrar lane)', () => {
+  test('a tracked dist/ edit keeps invalidating while git-ignored build output is dropped', async () => {
+    const clock = manualClock()
+    let onEvent: ((filename?: string | Buffer | null) => void) | undefined
+    const fixture = watcherFixture({
+      openWatcher: (handlers) => {
+        onEvent = handlers.onEvent
+        return { close: () => undefined }
+      },
+      schedule: clock.schedule,
+    })
+    const repo = fixture.repoPath
+    try {
+      // dist/ is ignored, yet dist/index.js is tracked (force-added), so git
+      // status reports its edits; out/dist/ holds only ignored output.
+      writeFileSync(join(repo, '.gitignore'), 'dist/\n')
+      mkdirSync(join(repo, 'dist'))
+      writeFileSync(join(repo, 'dist', 'index.js'), 'export {}\n')
+      mkdirSync(join(repo, 'out', 'dist'), { recursive: true })
+      writeFileSync(join(repo, 'out', 'dist', 'bundle.js'), 'built\n')
+      git(repo, ['add', '.gitignore'])
+      git(repo, ['add', '-f', 'dist/index.js'])
+      git(repo, ['commit', '-m', 'track dist/index.js'])
+      expect((await fixture.dispatch(1)).ok).toBe(true)
+      const changes = () => fixture.events.filter((event) => event.reason === 'tree_changed').length
+      const invalidates = (filename: string): boolean => {
+        const before = changes()
+        onEvent?.(filename)
+        clock.advance(STATUS_WATCHER_LIMITS.coalesceMs)
+        return changes() > before
+      }
+      // Ignored output invalidates until git has answered, then drops.
+      expect(invalidates('out/dist/bundle.js')).toBe(true)
+      await waitUntil(() => !invalidates('out/dist/bundle.js'))
+      // The tracked file: git's answer for dist/ is "not ignored", so every
+      // edit invalidates, before and after that answer lands.
+      writeFileSync(join(repo, 'dist', 'index.js'), 'export const edited = true\n')
+      for (let round = 0; round < 8; round += 1) {
+        expect(invalidates('dist/index.js')).toBe(true)
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      const reply = await fixture.dispatch(1)
+      expect(reply.ok).toBe(true)
+      expect(JSON.stringify(reply)).toContain('dist/index.js')
+    } finally {
+      fixture.registered.statusWatchers.stopAll()
+      rmSync(fixture.base, { recursive: true, force: true })
+    }
+  }, 20_000)
 })

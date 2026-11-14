@@ -19,6 +19,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from './workspace-response'
+import { readJsonRequest } from './bounded-request-body'
 
 export type ProjectRequestContext = {
   params: { projectId: string; workspaceId: string }
@@ -36,7 +37,7 @@ export async function updateProjectRequest(
 
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

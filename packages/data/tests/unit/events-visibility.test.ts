@@ -33,7 +33,10 @@ function fixture(initial = true) {
     workspaceId: 'workspace',
     url: '/events',
     visibility: visible,
-    queryClient: { invalidateQueries: () => Promise.resolve() } as unknown as QueryClient,
+    queryClient: {
+      getQueryCache: () => ({ find: () => undefined, findAll: () => [] }),
+      invalidateQueries: () => Promise.resolve(),
+    } as unknown as QueryClient,
     storage: {
       getItem: (key) => values.get(key) ?? null,
       setItem: (key, value) => {
@@ -133,7 +136,9 @@ test('visibility preserves a pending server retry deadline across repeated hide/
     visibility: visible,
     now: () => now,
     random: () => 0,
-    queryClient: {} as QueryClient,
+    queryClient: {
+      getQueryCache: () => ({ find: () => undefined, findAll: () => [] }),
+    } as unknown as QueryClient,
     fetchImpl: (async () => {
       requests++
       return new Response(

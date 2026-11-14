@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type {
   ApiModelConnectionsResponse,

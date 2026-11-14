@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import type { MessageSummary, TaskSummary } from '@adea-ai/types'
 import { createRenderEffect, createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'

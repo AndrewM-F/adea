@@ -154,6 +154,39 @@ function offsetOf(cursor: unknown): number {
  *  control-character filenames as raw UTF-8 (never C-quoted). */
 const PATHSAFE_CONFIG = ['-c', 'core.quotepath=off'] as const
 
+/** Budget for one ignored-directory answer: small, it only gates a watcher filter. */
+const IGNORED_DIRECTORY_TIMEOUT_MS = 5_000
+
+/**
+ * Whether everything under a worktree-relative directory is invisible to
+ * `git status`: git ignores the directory itself (a parent's exclusion cannot
+ * be re-included, so nothing beneath shows as untracked) and the index tracks
+ * no file beneath it (a force-added `dist/index.js` still reports edits).
+ * Any doubt (an error, a timeout, an oversized listing) answers false, so the
+ * status watcher keeps invalidating.
+ */
+async function gitDirectoryIgnored(canonicalRoot: string, directory: string): Promise<boolean> {
+  const options = {
+    cwd: canonicalRoot,
+    timeoutMs: IGNORED_DIRECTORY_TIMEOUT_MS,
+    maxOutputBytes: 64 * 1024,
+  }
+  try {
+    const ignored = await runGit(
+      [...PATHSAFE_CONFIG, 'check-ignore', '-q', '--', `${directory}/`],
+      options
+    )
+    if (ignored.exitCode !== 0) return false
+    const tracked = await runGit(
+      ['--literal-pathspecs', ...PATHSAFE_CONFIG, 'ls-files', '-z', '--cached', '--', directory],
+      options
+    )
+    return tracked.exitCode === 0 && tracked.stdout.length === 0
+  } catch {
+    return false
+  }
+}
+
 // ─── Bounded git with extra environment (temporary index) ───────────────────
 
 async function runGitEnv(
@@ -680,6 +713,7 @@ export function registerGitRuntime(input: GitRegistrarInput): {
           worktreeId,
           watchers.get(worktreeId)?.generation ?? record.generation
         ),
+      isIgnoredDirectory: (directory) => gitDirectoryIgnored(record.canonicalRoot, directory),
       ...(input.onWatcherEvent ? { onChange: input.onWatcherEvent } : {}),
       ...(input.watcher?.openWatcher ? { openWatcher: input.watcher.openWatcher } : {}),
       ...(input.watcher?.schedule ? { schedule: input.watcher.schedule } : {}),

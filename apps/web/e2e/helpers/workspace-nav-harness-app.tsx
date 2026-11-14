@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { render } from 'solid-js/web'
 import { For, createMemo, createSignal } from 'solid-js'
 import { TooltipProvider } from '@adea-ai/ui/components/ui/tooltip'

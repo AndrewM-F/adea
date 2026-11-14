@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { AgentHqApiClient, ApiClientError, type ApiAddressedTurn } from '@adea-ai/api-client'
 import { AgentHqQueryProvider } from '@adea-ai/data'
 import type { AgentSummary, ChannelSummary, OpenedMessage } from '@adea-ai/types'

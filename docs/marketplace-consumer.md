@@ -30,6 +30,14 @@ An index freshness probe may also read only the catalog ID to decide whether to
 retain an already verified cache. Probe contents are not used as new catalog
 entries without verification.
 
+The route streams the Control Plane body through unparsed and carries its weak
+`ETag` (exposed to the desktop origin). A request may send that tag back as
+`If-None-Match`; the route forwards a well-formed tag list, and when the
+snapshot and installations page are unchanged it answers an empty `304` with
+the same tag, so the caller keeps the copy it already verified. The Worker's
+`fetch` decodes the Control Plane's gzip, so no upstream `content-encoding`
+is copied onto the decoded body.
+
 The Plugins action remains unavailable until
 workspace bootstrap resolves, so provider loading never races workspace identity.
 Configure the proxy with:
