@@ -81,6 +81,7 @@ import {
   type SettingsSection,
 } from '@adea-ai/workspace-ui/workspace-settings-sections'
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
+import { localProfile } from '@adea-ai/workspace-ui/local-profile'
 import { requestAppearancePanel } from './workspace-appearance-control'
 import type { WorkspaceSettingsPanelProps } from '@adea-ai/workspace-ui/workspace-settings'
 import { createProjectShare, ProjectShareHost } from '@adea-ai/workspace-ui/project-share'
@@ -2082,6 +2083,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         : {})}
       accountMenu={{
         label: 'User settings',
+        // The profile photo from Settings › Account stays on this device; the rail shows it only
+        // while signed in.
+        avatarSrc: props.account.authenticated ? localProfile().photo || undefined : undefined,
         busy: props.account.busy,
         // The menu is the path to Settings: warm its panels when the user reaches for it.
         onIntent: () => preloadPanel('settings'),
