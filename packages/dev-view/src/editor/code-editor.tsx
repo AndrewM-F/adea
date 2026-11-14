@@ -39,6 +39,7 @@ import {
 import '../files/files-pane.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { FileTypeIcon } from '../file-icons/file-icon'
 
 export type CodeEditorProps = Readonly<{
   runtime: DevRuntimeService
@@ -388,6 +389,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   return (
     <section class="dev-editor" aria-label={`Editor: ${props.relativePath}`}>
       <div class="dev-editor__banner">
+        <FileTypeIcon path={props.relativePath} class="dev-files__icon" />
         <span class="dev-files__name">{props.relativePath}</span>
         <Show when={dirty()}>
           <span class="dev-files__badge">edited</span>

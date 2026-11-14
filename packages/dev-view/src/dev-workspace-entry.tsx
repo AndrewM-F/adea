@@ -107,7 +107,6 @@ import type { FilesExternalOpen } from './files/files-pane'
 import { DevWorkspaceSidebar, type DevWorkspaceNavHost } from './sidebar/dev-workspace-sidebar'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { ButtonGroup } from '@adea-ai/ui/components/ui/button-group'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 // Keep the sidebar and runtime controls independent of the central split
@@ -2053,12 +2052,11 @@ function FileSourceControlSlot(props: {
         </div>
         <Show when={isFileSourceControlSlot()}>
           <div class="dev-utility__file-source-selector">
-            <ButtonGroup class="w-full" label="Files and Source Control">
+            <div class="dev-utility__selector" role="group" aria-label="Files and Source Control">
               <Button
                 type="button"
-                variant={props.visiblePane?.pane === 'files' ? 'default' : 'outline'}
+                variant="ghost"
                 size="sm"
-                touchTarget="comfortable"
                 class="min-w-0 flex-1"
                 aria-label="Files"
                 aria-pressed={props.visiblePane?.pane === 'files'}
@@ -2069,9 +2067,8 @@ function FileSourceControlSlot(props: {
               </Button>
               <Button
                 type="button"
-                variant={props.visiblePane?.pane === 'source_control' ? 'default' : 'outline'}
+                variant="ghost"
                 size="sm"
-                touchTarget="comfortable"
                 class="min-w-0 flex-1"
                 aria-label="Source control"
                 aria-pressed={props.visiblePane?.pane === 'source_control'}
@@ -2080,7 +2077,7 @@ function FileSourceControlSlot(props: {
                 <GitBranch aria-hidden="true" />
                 <span class="dev-utility__selector-label">Source control</span>
               </Button>
-            </ButtonGroup>
+            </div>
           </div>
         </Show>
       </section>

@@ -17,19 +17,8 @@ import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-grou
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import {
-  CircleCheck,
-  File,
-  FileCode,
-  FileCog,
-  FileImage,
-  FileBraces,
-  FileText,
-  MessageSquarePlus,
-  Trash2,
-} from 'lucide-solid'
+import { CircleCheck, MessageSquarePlus, Trash2 } from 'lucide-solid'
 import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js'
-import { Dynamic } from 'solid-js/web'
 
 import { errorText, type ScmClient } from '../client'
 import {
@@ -43,7 +32,7 @@ import {
   type DiffRow,
 } from '../model/diff'
 import type { AppStorage, PendingComment, ReviewDraft } from '../model/persistence'
-import { fileKind, type FileKind } from '../model/file-kind'
+import { FileTypeIcon } from '../../file-icons/file-icon'
 import { reviewCopy } from '../model/review'
 import { viewerIsAuthor } from '../model/status'
 import { hostNameOf, type PullRequestView } from '../model/types'
@@ -61,24 +50,9 @@ function fileId(path: string): string {
   return `dev-scm-file-${path.replace(/[^A-Za-z0-9_-]/g, '-')}`
 }
 
-const kindIcon: Record<FileKind, typeof File> = {
-  code: FileCode,
-  data: FileBraces,
-  doc: FileText,
-  image: FileImage,
-  config: FileCog,
-  other: File,
-}
-
 /** The changed file's type as an icon; decorative, the path names it. */
 function FileKindIcon(props: { path: string }): JSX.Element {
-  return (
-    <Dynamic
-      component={kindIcon[fileKind(props.path)]}
-      class="size-4 shrink-0 text-muted-foreground"
-      aria-hidden="true"
-    />
-  )
+  return <FileTypeIcon path={props.path} />
 }
 
 function LineNumber(props: {

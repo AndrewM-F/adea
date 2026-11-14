@@ -11,9 +11,7 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   Copy,
   ExternalLink,
-  File as FileIcon,
   FilePlus,
-  Folder,
   Pencil,
   Trash2,
   RefreshCw,
@@ -62,6 +60,7 @@ import {
   type StatusCacheSnapshot,
 } from './status-cache'
 import { executeOperation, resolveWorktreeContext, type WorktreeContext } from './worktree-context'
+import { FileTypeIcon } from '../file-icons/file-icon'
 import './files-pane.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -1314,7 +1313,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                     class="w-full justify-start"
                     onClick={() => openQuickOpenResult(path)}
                   >
-                    <FileIcon aria-hidden="true" class="dev-files__icon" />
+                    <FileTypeIcon path={path} class="dev-files__icon" />
                     <span class="dev-files__name">{path}</span>
                   </Button>
                 </li>
@@ -1398,7 +1397,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                         if (node) void openFile(node)
                       }}
                     >
-                      <FileIcon aria-hidden="true" class="dev-files__icon" />
+                      <FileTypeIcon path={path} class="dev-files__icon" />
                       <span class="dev-files__name">{path}</span>
                     </Button>
                   )}
@@ -1433,11 +1432,12 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                         props.openPath !== undefined && row.node.relativePath === props.openPath
                       }
                       leading={
-                        row.hasChildren ? (
-                          <Folder aria-hidden="true" class="dev-files__icon dev-files__icon--dir" />
-                        ) : (
-                          <FileIcon aria-hidden="true" class="dev-files__icon" />
-                        )
+                        <FileTypeIcon
+                          path={row.node.relativePath}
+                          folder={row.hasChildren}
+                          open={row.hasChildren && expanded().has(row.node.relativePath)}
+                          class="dev-files__icon"
+                        />
                       }
                       trailing={
                         <>

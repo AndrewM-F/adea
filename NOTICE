@@ -292,3 +292,16 @@ contains portions translated to Solid and modified from t3code
 Copyright (c) 2026 T3 Tools Inc.
 Licensed under the MIT License; the permission notice given above for the
 t3code portions applies to these portions as well.
+
+Dev View file and folder icons (`packages/dev-view/src/file-icons/`) are
+adapted from the Terax explorer icon engine
+(https://github.com/crynta/terax-ai, `src/modules/explorer/lib/iconEngine.ts`,
+`iconResolver.ts` and `FileIcon.tsx`). Licensed under the Apache License,
+Version 2.0. The Files / Source control switcher follows Terax's
+`SidebarRail.tsx`.
+
+The icons themselves come from the Catppuccin VS Code icon theme
+(https://github.com/catppuccin/vscode-icons), distributed as
+@iconify-json/catppuccin:
+Copyright (c) 2021 Catppuccin
+Licensed under the MIT License; the MIT permission notice given above applies.
