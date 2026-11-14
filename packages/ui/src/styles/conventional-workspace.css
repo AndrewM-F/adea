@@ -138,6 +138,76 @@
   gap: 0.375rem;
 }
 
+/* One tab per agent of the newest turn: Octy, then each child job. */
+.workspace-threads__avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 9999px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+}
+
+.workspace-threads__dot {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background: var(--muted-foreground);
+}
+
+.workspace-threads__dot[data-tone='live'] {
+  background: var(--info);
+}
+
+.workspace-threads__dot[data-tone='waiting'] {
+  background: var(--warning);
+}
+
+.workspace-threads__dot[data-tone='failed'] {
+  background: var(--destructive);
+}
+
+.workspace-threads__jobs,
+.workspace-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+}
+
+.workspace-thread__sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.workspace-thread__actions {
+  display: inline-flex;
+  margin-inline-start: auto;
+  gap: 0.25rem;
+}
+
+/* What Octy asked this agent, above the agent's own run. */
+.workspace-thread__handoff {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--border);
+  border-inline-start: 2px solid var(--info);
+  border-radius: var(--radius-md);
+  background: var(--background);
+}
+
+.workspace-thread__log {
+  min-height: 0;
+}
+
 @media (max-width: 48rem) {
   .workspace-threads {
     position: absolute;

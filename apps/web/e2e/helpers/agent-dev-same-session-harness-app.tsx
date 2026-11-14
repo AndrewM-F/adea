@@ -162,8 +162,8 @@ const runtime: DevRuntimeService = {
 }
 
 /**
- * Agent view's Threads port: it may only read — the conversation's turns, the lead's events, and
- * the lead's child jobs.
+ * Agent view's Threads port: it may only read — the conversation's turns, the lead's events, the
+ * lead's child jobs, and a child job's own run.
  */
 const agentPort = new Proxy({} as AgentThreadsPort, {
   get(_target, name) {
@@ -173,6 +173,13 @@ const agentPort = new Proxy({} as AgentThreadsPort, {
         agentCalls.push('leadTurnEvents')
         if (workspaceId !== scope.workspaceId || request.dispatchId !== leadDispatchId)
           refused.push('leadTurnEvents')
+        return { events: async () => ({ events: [], nextSeq: 0, complete: true }) }
+      }
+    if (name === 'leadSessionEvents')
+      return (workspaceId: string, request: { runtimeSessionId: string }) => {
+        agentCalls.push('leadSessionEvents')
+        if (workspaceId !== scope.workspaceId || request.runtimeSessionId !== childSessionId)
+          refused.push('leadSessionEvents')
         return { events: async () => ({ events: [], nextSeq: 0, complete: true }) }
       }
     return async (workspaceId: string, second: string) => {

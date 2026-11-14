@@ -9,7 +9,14 @@
 import type { createRelayContent } from './relay-content.js'
 import type { createRelayLeadTurn } from './relay-lead-turn.js'
 import type { AgentHqModelConnectionsClient } from './model-connections.js'
-import type { LeadTurnEventsPage, LeadTurnEventsRequest } from './relay-lead.js'
+import type {
+  LeadChildMessageRequest,
+  LeadChildMessageResult,
+  LeadSessionEventsPage,
+  LeadSessionEventsRequest,
+  LeadTurnEventsPage,
+  LeadTurnEventsRequest,
+} from './relay-lead.js'
 
 /** One workspace request, as the client would send it to Adea. */
 export type LocalAgentRequest = Readonly<{
@@ -58,6 +65,8 @@ type Content = ReturnType<typeof createRelayContent>
 type Turns = ReturnType<typeof createRelayLeadTurn>
 type Events = Readonly<{
   leadTurnEvents(request: LeadTurnEventsRequest): Promise<LeadTurnEventsPage>
+  sessionEvents(request: LeadSessionEventsRequest): Promise<LeadSessionEventsPage>
+  messageChild(request: LeadChildMessageRequest): Promise<LeadChildMessageResult>
   answerQuestion(request: unknown): Promise<never>
   answerApproval(request: unknown): Promise<never>
 }>
@@ -87,6 +96,10 @@ export function localAgentDrivers(port: LocalAgentPort): LocalAgentDrivers {
   const events = {
     leadTurnEvents: (request: LeadTurnEventsRequest) =>
       port.call('events', 'leadTurnEvents', [request]),
+    sessionEvents: (request: LeadSessionEventsRequest) =>
+      port.call('events', 'sessionEvents', [request]),
+    messageChild: (request: LeadChildMessageRequest) =>
+      port.call('events', 'messageChild', [request]),
     answerQuestion: (request: unknown) => port.call('events', 'answerQuestion', [request]),
     answerApproval: (request: unknown) => port.call('events', 'answerApproval', [request]),
   }

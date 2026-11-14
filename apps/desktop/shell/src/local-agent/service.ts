@@ -1299,7 +1299,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
     if (area === 'events') {
       const host = await session()
-      if (!['leadTurnEvents', 'answerQuestion', 'answerApproval'].includes(method))
+      if (
+        ![
+          'leadTurnEvents',
+          'sessionEvents',
+          'messageChild',
+          'answerQuestion',
+          'answerApproval',
+        ].includes(method)
+      )
         throw new Refusal(400, 'invalid_request')
       // Only the owner's approver key may decide an approval; everything else is this machine.
       const lead = (method === 'answerApproval' ? host.approvals : host.lead) as unknown as Record<

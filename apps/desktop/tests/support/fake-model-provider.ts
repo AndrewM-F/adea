@@ -6,6 +6,15 @@
 // fixed sentence. Nothing here is a real endpoint or credential.
 export const CHILD_OBJECTIVE = 'Summarise the Culebra ferry timetable'
 export const CHILD_CONCLUSION = 'Local child conclusion: ferries run twice a day.'
+// Why the lead delegates (pi-host 9.2.2 and later require one): an independent check of a result.
+export const CHILD_JUSTIFICATION = {
+  schemaVersion: 'delegation-justification/v1',
+  reason: 'verification',
+  evidence: {
+    target: { kind: 'artifact', ref: 'art_01JVERYFYTARGET0000000000A' },
+    criteria: 'Independently confirm the ferry timetable summary.',
+  },
+}
 export const LEAD_ANSWER = 'Local durable answer from the device Pi host.'
 
 /** Runs before the host: answers OpenAI's model list and one streamed response, nothing else. */
@@ -27,7 +36,7 @@ globalThis.fetch = async (url, options) => {
     globalThis.__sends.set(prompt, sends)
     const child = prompt === ${JSON.stringify(CHILD_OBJECTIVE)}
     const call = child || sends > 1 ? undefined
-      : /delegate/.test(prompt) ? { name: 'delegate_child', arguments: { objective: ${JSON.stringify(CHILD_OBJECTIVE)} } }
+      : /delegate/.test(prompt) ? { name: 'delegate_child', arguments: { objective: ${JSON.stringify(CHILD_OBJECTIVE)}, justification: ${JSON.stringify(CHILD_JUSTIFICATION)} } }
       : /ask me/.test(prompt)
       ? { name: 'ask_user', arguments: { questions: [{ id: 'island', prompt: 'Which island?', options: [{ id: 'culebra', label: 'Culebra' }, { id: 'vieques', label: 'Vieques' }] }] } }
       : undefined

@@ -4,6 +4,10 @@ import type {
   LeadApprovalAnswerResult,
   LeadQuestionAnswerRequest,
   LeadQuestionAnswerResult,
+  LeadChildMessageRequest,
+  LeadChildMessageResult,
+  LeadSessionEventsPage,
+  LeadSessionEventsRequest,
   LeadTurnEventsPage,
   LeadTurnEventsRequest,
 } from '../relay-lead'
@@ -173,6 +177,8 @@ function boundedInt(value: number | undefined, min: number, max: number, fallbac
 type RelayLeadTurn = ReturnType<typeof createRelayLeadTurn>
 type MachineLeadEvents = Readonly<{
   leadTurnEvents(request: LeadTurnEventsRequest): Promise<LeadTurnEventsPage>
+  sessionEvents(request: LeadSessionEventsRequest): Promise<LeadSessionEventsPage>
+  messageChild(request: LeadChildMessageRequest): Promise<LeadChildMessageResult>
   answerQuestion(request: LeadQuestionAnswerRequest): Promise<LeadQuestionAnswerResult>
   answerApproval(request: LeadApprovalAnswerRequest): Promise<LeadApprovalAnswerResult>
 }>
@@ -652,6 +658,38 @@ export class AgentHqApiClient {
     return {
       events: (afterSeq, waitMs) => lead.leadTurnEvents({ ...turn, afterSeq, waitMs }),
     }
+  }
+
+  /**
+   * One child job's own runtime events (its chat), read from the workspace's machine after a seq
+   * and sealed under the lead turn's prompt message; undefined while this session has no approved
+   * machine for the workspace.
+   */
+  leadSessionEvents(
+    workspaceId: string,
+    session: Readonly<{ runtimeSessionId: string; messageId: string }>
+  ):
+    | Readonly<{ events(afterSeq: number, waitMs: number): Promise<LeadSessionEventsPage> }>
+    | undefined {
+    const lead = this.machineLeadEvents.get(workspaceId)
+    if (!lead) return undefined
+    return {
+      events: (afterSeq, waitMs) => lead.sessionEvents({ ...session, afterSeq, waitMs }),
+    }
+  }
+
+  /**
+   * Sends a person's reply to one running child job of a lead turn, on the workspace's machine;
+   * the text is sealed here. Rejects with `MachineNotConnectedError` while this session has no
+   * approved machine for the workspace.
+   */
+  messageLeadChild(
+    workspaceId: string,
+    request: LeadChildMessageRequest
+  ): Promise<LeadChildMessageResult> {
+    const lead = this.machineLeadEvents.get(workspaceId)
+    if (!lead) return Promise.reject(new MachineNotConnectedError())
+    return lead.messageChild(request)
   }
 
   /**

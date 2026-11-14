@@ -1,0 +1,171 @@
+import {
+  MachineNotConnectedError,
+  type AgentHqApiClient,
+  type ApiLeadTurnChild,
+} from '@adea-ai/api-client'
+import { MessageComposer } from '@adea-ai/ui/components/conversation'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { createMemo, createSignal, Show } from 'solid-js'
+
+import { leadChildStateLabel } from './lead-child-jobs-state'
+import { useLeadTurnEvents } from './lead-turn-events'
+import { LeadTurnTranscript } from './lead-turn-transcript'
+
+export type AgentChildThreadPort = Pick<AgentHqApiClient, 'leadSessionEvents' | 'messageLeadChild'>
+
+/** A child job takes a reply only while its run is in progress. */
+const REPLYABLE: ReadonlySet<ApiLeadTurnChild['state']> = new Set(['running', 'awaiting_input'])
+
+/** One id per message; a retry of the same draft repeats it, so it is never delivered twice. */
+function newRequestId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return `pi-child-message:${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
+/**
+ * A failed reply in plain words. The relay client's refusal is matched by its code, not its class,
+ * so Agent view's static graph stays clear of the relay lead client.
+ */
+function replyErrorMessage(role: string, error: unknown): string {
+  if (error instanceof MachineNotConnectedError) return 'Connect your main machine to reply.'
+  const code = (error as { code?: unknown } | undefined)?.code
+  if (code === 'PI_CHILD_NOT_RUNNING')
+    return `${role} has finished, so it can't take a reply. Ask Octy in the conversation instead.`
+  if (code === 'RELAY_CHILD_MESSAGE_FORBIDDEN')
+    return 'Only the person who started this turn can reply to its agents.'
+  return 'Your reply could not be sent. Try again.'
+}
+
+/**
+ * One child job of a lead turn as its own chat: what the lead asked it to do, its own run as a
+ * transcript (its messages, tool steps and the replies people sent it), and a reply box. A reply
+ * is steered into the job's run while it is in progress; a finished job takes none.
+ */
+export function AgentChildThread(props: {
+  client: AgentChildThreadPort
+  workspaceId: string
+  dispatchId: string
+  /** The lead turn's prompt message: the child's thread and replies are sealed under it. */
+  messageId: string
+  child: ApiLeadTurnChild
+  /** What the lead asked this job to do, once the lead's events carry it. */
+  handoff: string | undefined
+  onOpenSession?: (runtimeSessionId: string) => void
+  /** This job's own cancel; absent while it cannot be cancelled from here. */
+  cancel: Readonly<{ available: true }> | Readonly<{ available: false; reason: string }>
+  onCancel: () => void
+}) {
+  const role = () => props.child.role
+  // A memo, so a poll that re-reads the same child keeps its stream.
+  const runtimeSessionId = createMemo(() => props.child.runtimeSessionId)
+  const messageId = createMemo(() => props.messageId)
+  // The child's own run, read from the main machine once the child has a session.
+  const source = createMemo(() => {
+    const sessionId = runtimeSessionId()
+    if (!sessionId) return undefined
+    return props.client.leadSessionEvents(props.workspaceId, {
+      runtimeSessionId: sessionId,
+      messageId: messageId(),
+    })
+  })
+  const stream = createMemo(() => (source() ? runtimeSessionId() : undefined))
+  const thread = useLeadTurnEvents({ dispatchId: stream, source })
+  const [draft, setDraft] = createSignal('')
+  const [error, setError] = createSignal<string | null>(null)
+  let attempt: Readonly<{ text: string; requestId: string }> | undefined
+  const replyable = () => REPLYABLE.has(props.child.state)
+  const send = async () => {
+    const text = draft().trim()
+    if (!text) return
+    if (attempt?.text !== text) attempt = { text, requestId: newRequestId() }
+    setError(null)
+    try {
+      await props.client.messageLeadChild(props.workspaceId, {
+        dispatchId: props.dispatchId,
+        delegationId: props.child.delegationId,
+        messageId: props.messageId,
+        requestId: attempt.requestId,
+        text,
+      })
+      attempt = undefined
+      setDraft('')
+    } catch (failure) {
+      setError(replyErrorMessage(role(), failure))
+    }
+  }
+  return (
+    <section aria-label={`Thread: ${role()}`} class="workspace-thread">
+      <div class="workspace-thread__sub">
+        <span class="text-sm font-medium">{role()}</span>
+        <Badge variant="outline">{leadChildStateLabel(props.child.state)}</Badge>
+        <span class="workspace-thread__actions">
+          <Show when={props.onOpenSession && runtimeSessionId()}>
+            {(sessionId) => (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={`Open job in Dev: ${role()}`}
+                onClick={() => props.onOpenSession?.(sessionId())}
+              >
+                Open in Dev
+              </Button>
+            )}
+          </Show>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!props.cancel.available}
+            aria-label={`Cancel job: ${role()}`}
+            title={props.cancel.available ? undefined : props.cancel.reason}
+            onClick={() => props.onCancel()}
+          >
+            Cancel job
+          </Button>
+        </span>
+      </div>
+      <Show when={props.handoff}>
+        {(objective) => (
+          <figure class="workspace-thread__handoff" aria-label="Handoff from Octy">
+            <figcaption class="text-xs text-muted-foreground">Octy asked {role()}</figcaption>
+            <blockquote class="m-0 text-sm">{objective()}</blockquote>
+          </figure>
+        )}
+      </Show>
+      <div class="workspace-thread__log">
+        <Show
+          when={runtimeSessionId()}
+          fallback={
+            <p class="m-0 px-4 py-3 text-sm text-muted-foreground" role="status">
+              {role()} hasn't started yet.
+            </p>
+          }
+        >
+          <LeadTurnTranscript events={thread.events()} state={thread.state()} />
+        </Show>
+      </div>
+      <Show
+        when={replyable()}
+        fallback={
+          <p class="m-0 text-xs text-muted-foreground">
+            {role()} is {leadChildStateLabel(props.child.state)}. Replies reach a job only while it
+            runs.
+          </p>
+        }
+      >
+        <MessageComposer
+          value={draft()}
+          onValueChange={(value) => {
+            setDraft(value)
+            setError(null)
+          }}
+          onSubmit={send}
+          placeholder={`Reply to ${role()}…`}
+          submitLabel="Reply"
+          inputLabel={`Reply to ${role()}`}
+          status={<Show when={error()}>{(message) => <p role="alert">{message()}</p>}</Show>}
+        />
+      </Show>
+    </section>
+  )
+}
