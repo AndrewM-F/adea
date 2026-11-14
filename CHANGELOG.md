@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.130.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.129.1...v0.130.0) (2026-11-14)
+
+
+### Features
+
+* **rail:** show the profile photo on the account menu while signed in ([84e577b](https://gitlab.com/adea-ai/ade/adea/commit/84e577b7d7517d9fb1860af92c17b061511aee21))
+
+
+### Bug Fixes
+
+* **deps:** update dependencies to latest and @adea-ai/ui 0.157.0 ([ad9a2e1](https://gitlab.com/adea-ai/ade/adea/commit/ad9a2e195a23540ee6904c0807e13ba3aef4e40b))
+* **release:** give the macOS daily a cmake for the CEF helper build ([11490c1](https://gitlab.com/adea-ai/ade/adea/commit/11490c102fbc167c0d28215241141c011249443d))
+* **ui:** write ADEA in capitals wherever the app names itself ([44acf94](https://gitlab.com/adea-ai/ade/adea/commit/44acf94b2883addf53022fdc8af1d15f813d0d58))
+
+
+### Performance
+
+* **sync:** index retained object history during pulls ([8ea7ed6](https://gitlab.com/adea-ai/ade/adea/commit/8ea7ed69df59611ca8ccad65f7c7738d48930bae))
+
 ## [0.129.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.129.0...v0.129.1) (2026-11-14)
 
 
