@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { runtimeFixtureNodeIds } from './helpers/runtime-inventory-fixture'
 import axe from 'axe-core'
 
-async function openInventory(page: Page, mode = 'inventory', section = 'connections') {
+async function openInventory(page: Page, mode = 'inventory', section = 'machines') {
   const errors: Error[] = []
   page.on('pageerror', (error) => errors.push(error))
   await page.route('**/__runtime-inventory', (route) =>
@@ -67,7 +67,7 @@ test('inventory is lazy, separates health/grants and keeps pagination within the
 }) => {
   const errors = await openInventory(page, 'inventory', 'general')
   await expect.poll(() => recordedRequests(page)).toEqual(GENERAL_REQUESTS)
-  await page.getByRole('tab', { name: 'Connections', exact: true }).click()
+  await page.getByRole('tab', { name: 'Machines', exact: true }).click()
   await expect(page.getByRole('button', { name: 'View runtimes on Laptop' })).toBeVisible()
   // Opening the tab reads the host list and no host's inventory, health or grants: those wait for a host to open.
   expect(perHostRequests(await recordedRequests(page))).toEqual([])
@@ -123,7 +123,7 @@ for (const theme of ['light', 'dark'] as const)
       expect(
         await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)
       ).toBe(true)
-      const panel = dialog.getByRole('tabpanel', { name: 'Connections', exact: true })
+      const panel = dialog.getByRole('tabpanel', { name: 'Machines', exact: true })
       expect(
         await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)
       ).toBe(true)
@@ -203,7 +203,7 @@ test('closing cancels discovery and late results cannot populate a reopened insp
   await expect(page.locator('#harness-root')).toHaveAttribute('data-runtime-aborted', 'true')
   await page.evaluate(() => window.dispatchEvent(new Event('runtime-fixture-release')))
   await page.getByRole('button', { name: 'Open settings fixture' }).click()
-  await page.getByRole('tab', { name: 'Connections', exact: true }).click()
+  await page.getByRole('tab', { name: 'Machines', exact: true }).click()
   await expect(page.getByRole('button', { name: 'View runtimes on Laptop' })).toBeVisible()
   await expect(page.getByText('Reported eligible', { exact: true })).toHaveCount(0)
   expect(errors).toEqual([])

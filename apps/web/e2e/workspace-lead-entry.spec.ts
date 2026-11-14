@@ -265,14 +265,14 @@ async function openWorkspaceSettings(page: Page) {
 }
 
 /**
- * The lead's setup status now lives only in Settings › Connections › Agent models; the Agents
+ * The lead's setup status now lives only in Settings › Providers › Agent models; the Agents
  * roster provisions the lead without a visible status block.
  */
 async function openAgentModels(page: Page) {
   await openWorkspaceSettings(page)
   const details = page.getByRole('dialog', { name: 'Settings', exact: true })
   await expect(details).toBeVisible()
-  await details.getByRole('tab', { name: 'Connections', exact: true }).click()
+  await details.getByRole('tab', { name: 'Providers', exact: true }).click()
   await expect(details.getByRole('heading', { name: 'Agent models' })).toBeVisible()
   return details
 }

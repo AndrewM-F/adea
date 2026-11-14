@@ -18,9 +18,9 @@ const MemoryPane = lazy(() => import('./memory-pane'))
 const ConnectionsPane = lazy(() =>
   import('./connections-pane').then((module) => ({ default: module.ConnectionsPane }))
 )
-// The settings panes beside Connections load from two entries: the catalog entry (Provider
-// keys) and the host and model panes (Runtime nodes, Lead model). Neither reaches Lead chat's
-// code, which has its own entry in `lead-chat.ts`.
+// The Providers and Machines panes load from two entries: the catalog entry (Provider keys) and
+// the host and model panes (Runtime nodes, Lead model). Neither reaches Lead chat's code, which
+// has its own entry in `lead-chat.ts`.
 const ProvidersPane = lazy(() =>
   import('./control-plane-catalog').then((module) => ({ default: module.ProvidersPane }))
 )
@@ -32,8 +32,8 @@ const LeadModelPane = lazy(() =>
 )
 
 /**
- * The body of one workspace-scoped settings section (identity, Memory
- * or Connections) for one workspace. The app Settings dialog mounts it under
+ * The body of one workspace-scoped settings section (identity, Providers, Machines, Connections
+ * or Memory) for one workspace. The app Settings dialog mounts it under
  * its Workspaces group; each pane saves against the workspace it is given and
  * the host decides which workspace that is.
  */
@@ -126,7 +126,10 @@ export function WorkspaceSettingsSectionBody(props: {
       <Show when={props.section === 'memory'}>
         <MemoryPane service={props.services?.memory} workspaceId={props.workspace.id} />
       </Show>
-      <Show when={props.open && props.section === 'connections'}>
+      <Show when={props.open && props.section === 'providers'}>
+        <Suspense fallback={<p role="status">Loading harnesses…</p>}>
+          <ConnectionsPane part="harnesses" service={props.services?.connections} />
+        </Suspense>
         <Suspense fallback={<p role="status">Loading providers…</p>}>
           <ProvidersPane
             client={deviceClient()}
@@ -137,16 +140,20 @@ export function WorkspaceSettingsSectionBody(props: {
         <Suspense fallback={<p role="status">Loading agent models…</p>}>
           <LeadModelPane client={deviceClient()} workspaceId={props.workspace.id} />
         </Suspense>
-        <Suspense fallback={<p role="status">Loading device connections…</p>}>
-          <ConnectionsPane service={props.services?.connections} />
-        </Suspense>
-        <Suspense fallback={<p role="status">Loading execution hosts…</p>}>
+      </Show>
+      <Show when={props.open && props.section === 'machines'}>
+        <Suspense fallback={<p role="status">Loading machines…</p>}>
           <RuntimeNodesPane
             client={deviceClient()}
             nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
             selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
             workspaceId={props.workspace.id}
           />
+        </Suspense>
+      </Show>
+      <Show when={props.open && props.section === 'connections'}>
+        <Suspense fallback={<p role="status">Loading connections…</p>}>
+          <ConnectionsPane part="git" service={props.services?.connections} />
         </Suspense>
       </Show>
     </>

@@ -1,4 +1,4 @@
-// The providers Settings › Connections offers, so nobody types a provider name, URL or reference.
+// The providers Settings › Providers offers, so nobody types a provider name, URL or reference.
 //
 // API key: the pi-ai 1.1.0 built-ins the machine's Pi host runs with one pasted key (control-plane
 // `PI_API_KEY_PROVIDERS`, pi-durable-adapter/src/registry.ts). Ids and names are pi-ai's own;

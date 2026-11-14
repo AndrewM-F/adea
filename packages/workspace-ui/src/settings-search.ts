@@ -80,14 +80,8 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Use memory in new agent sessions', ['remember', 'notes', 'context']],
     ['Add a note', ['new note', 'memory note']],
   ],
-  'workspace-connections': [
-    ['Git hosting', ['github', 'gitlab', 'pull request', 'repository', 'git']],
-    [
-      'Harness accounts',
-      ['claude code', 'codex', 'gemini', 'accounts', 'harness order', 'default'],
-    ],
-    ['Machines', ['execution hosts', 'runtimes', 'devices', 'computers', 'this device']],
-    ['Agent models', ['lead model', 'default model', 'model', 'llm']],
+  'workspace-providers': [
+    ['Harnesses', ['claude code', 'codex', 'gemini', 'accounts', 'harness order', 'default']],
     [
       'Providers',
       [
@@ -104,6 +98,14 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
         'provider keys',
       ],
     ],
+    ['Agent models', ['lead model', 'default model', 'model', 'llm']],
+  ],
+  'workspace-machines': [
+    ['Machines', ['execution hosts', 'runtimes', 'devices', 'computers', 'this device']],
+    ['This app', ['relay', 'approve', 'remote access', 'browser']],
+  ],
+  'workspace-connections': [
+    ['Git hosting', ['github', 'gitlab', 'pull request', 'repository', 'git']],
   ],
   agents: [
     ['Open sessions as', ['terminal', 'chat', 'session ui', 'dev view']],

@@ -106,7 +106,7 @@ test('host and model panes reach neither the catalog panes nor Lead chat', () =>
   ])
 })
 
-test('workspace Connections wires the local session inventory action to the signed runtime provider', () => {
+test('workspace Machines wires the local session inventory action to the signed runtime provider', () => {
   const dialog = readFileSync(sourceFile('workspace-settings-panels'), 'utf8')
   const pane = readFileSync(sourceFile('runtime-nodes-pane'), 'utf8')
   const diagnostic = readFileSync(sourceFile('native-session-inventory-diagnostic'), 'utf8')

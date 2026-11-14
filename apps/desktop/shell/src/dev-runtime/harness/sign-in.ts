@@ -1,4 +1,4 @@
-// Runs a harness's own CLI sign-in for Settings › Connections › Providers.
+// Runs a harness's own CLI sign-in for Settings › Providers.
 //
 // Claude Code and Codex keep their subscription sign-in themselves: `claude auth login` and
 // `codex login` open the browser, take the callback on loopback and store the tokens where the

@@ -1,4 +1,4 @@
-// Workspace settings › Connections › Providers. Lazy: loaded only when the Connections section
+// Workspace settings › Providers. Lazy: loaded only when the Providers section
 // opens. Two ways to add a provider and nothing to type but a key:
 //
 // - Sign in: runs Claude Code's or Codex's own CLI sign-in on this machine; the CLI opens the
@@ -46,7 +46,7 @@ import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { KeyRound, LogIn } from 'lucide-solid'
-import { For, Match, Show, Switch, createEffect, createSignal, onMount } from 'solid-js'
+import { For, Match, Show, Switch, createEffect, createSignal, onMount, type JSX } from 'solid-js'
 
 import {
   canChangeConnection,
@@ -75,6 +75,7 @@ import {
   signInStatusText,
   type SignInRow,
 } from './providers-model'
+import { ProviderMark } from './provider-mark'
 import { createClientRequestId } from './request-id'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
 
@@ -394,9 +395,13 @@ function ProvidersContent(props: {
       >
         <For each={signedIn()}>
           {(row) => (
-            <SettingsRow label={row.provider.name} description={row.provider.plan}>
+            <ProviderRow
+              providerId={row.provider.harnessId === 'codex' ? 'openai' : 'anthropic'}
+              name={row.provider.name}
+              description={row.provider.plan}
+            >
               <Badge variant="success">Signed in</Badge>
-            </SettingsRow>
+            </ProviderRow>
           )}
         </For>
         <Show
@@ -677,8 +682,9 @@ function KeyRow(props: {
   }
   return (
     <>
-      <SettingsRow
-        label={name()}
+      <ProviderRow
+        providerId={props.connection.provider}
+        name={name()}
         description={
           props.needsSetup
             ? `${connectionDetail(props.connection)} · Models not set up`
@@ -746,7 +752,7 @@ function KeyRow(props: {
             </AlertDialog>
           </Show>
         </div>
-      </SettingsRow>
+      </ProviderRow>
       <Show when={replacing()}>
         <form
           aria-label={`Replace the ${name()} key`}
@@ -782,5 +788,31 @@ function KeyRow(props: {
         </form>
       </Show>
     </>
+  )
+}
+
+/** One provider: its company mark, name and detail, with the row's controls at the end. */
+function ProviderRow(props: {
+  providerId: string
+  name: string
+  description: string
+  children: JSX.Element
+}) {
+  return (
+    <div
+      data-slot="provider-row"
+      class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <div class="flex min-w-0 items-center gap-3">
+        <span class="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
+          <ProviderMark providerId={props.providerId} name={props.name} class="size-4" />
+        </span>
+        <div class="flex min-w-0 flex-col gap-0.5">
+          <span class="truncate text-sm font-medium">{props.name}</span>
+          <span class="truncate text-sm text-muted-foreground">{props.description}</span>
+        </div>
+      </div>
+      {props.children}
+    </div>
   )
 }

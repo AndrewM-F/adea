@@ -1,5 +1,5 @@
 // Pure presentation and validation for Workspace settings › Skills (ADR 0013)
-// and › Connections › Providers. No Solid, no network: the panes import
+// and › Providers. No Solid, no network: the panes import
 // these and the unit suite exercises them directly.
 import type {
   ApiCatalogItem,
