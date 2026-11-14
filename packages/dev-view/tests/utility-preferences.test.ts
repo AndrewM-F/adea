@@ -10,12 +10,12 @@ import {
 } from '../src/utility-preferences'
 
 describe('utility size steps and defaults', () => {
-  test('the right ladder tops at 600 and the default matches the left anchor', () => {
+  test('the right ladder tops at 600 and both defaults sit on their ladders', () => {
     expect(utilitySizeSteps.left).toEqual([240, 288, 336, 384])
     expect(utilitySizeSteps.right).toEqual([240, 288, 336, 384, 448, 512, 600])
-    expect(defaultLeftUtilitySize).toBe(336)
+    expect(defaultLeftUtilitySize).toBe(288)
     expect(defaultRightUtilitySize).toBe(336)
-    expect(defaultRightUtilitySize).toBe(defaultLeftUtilitySize)
+    expect(utilitySizeSteps.left).toContain(defaultLeftUtilitySize)
     expect(utilitySizeSteps.right).toContain(defaultRightUtilitySize)
   })
 

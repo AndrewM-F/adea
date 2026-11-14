@@ -8,9 +8,15 @@ import { createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
  */
 
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'adea:workspace-sidebar-width'
+/**
+ * The narrowest sidebar is the width the top bar's leading half needs in its
+ * compact form beside the macOS window controls: the history arrows, the
+ * sidebar toggle and the workspace switcher as mark plus chevron (see the
+ * `topbar-workspace` container in conventional-workspace.css).
+ */
 export const SIDEBAR_MIN_WIDTH = 208
 export const SIDEBAR_MAX_WIDTH = 448
-export const SIDEBAR_DEFAULT_WIDTH = 272
+export const SIDEBAR_DEFAULT_WIDTH = 256
 /** The keyboard resize step, in pixels. */
 export const SIDEBAR_WIDTH_STEP = 16
 

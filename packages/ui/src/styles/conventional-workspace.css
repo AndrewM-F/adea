@@ -4,7 +4,7 @@
   /* One contextual-sidebar width across views: the shared sidebar writes the
      stored width into --conventional-sidebar-width on this frame, and the Dev
      sidebar plus the Dev top-bar section alignment follow it. */
-  --dev-context-sidebar-width: var(--conventional-sidebar-width, 17rem);
+  --dev-context-sidebar-width: var(--conventional-sidebar-width, 16rem);
   /* The shared top bar's divider lands on the contextual sidebar's edge. */
   --shell-sidebar-width: var(--dev-context-sidebar-width);
   min-width: 0;
@@ -19,8 +19,8 @@
     /* The narrow drawer caps the shared width so a wide desktop value cannot
        overflow a small viewport. */
     --dev-context-sidebar-width: min(
-      var(--conventional-sidebar-width, 17rem),
-      17rem,
+      var(--conventional-sidebar-width, 16rem),
+      16rem,
       84vw,
       calc(100vw - var(--workspace-rail-width, 0px))
     );
@@ -281,7 +281,7 @@
 .conventional-workspace {
   position: relative;
   display: grid;
-  grid-template: minmax(0, 1fr) / var(--conventional-sidebar-width, 17rem) minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / var(--conventional-sidebar-width, 16rem) minmax(0, 1fr);
   min-width: 0;
   width: 100%;
   height: 100svh;
@@ -328,7 +328,7 @@
   transform: none;
 }
 [data-conventional-sidebar] {
-  --sidebar-width: var(--conventional-sidebar-width, 17rem);
+  --sidebar-width: var(--conventional-sidebar-width, 16rem);
   position: relative;
   flex: none;
   grid-row: 1;
@@ -1061,7 +1061,7 @@
 
 @media (max-width: 64rem) {
   .conventional-workspace {
-    grid-template-columns: var(--conventional-sidebar-width, 17rem) minmax(0, 1fr);
+    grid-template-columns: var(--conventional-sidebar-width, 16rem) minmax(0, 1fr);
   }
 }
 
@@ -1105,6 +1105,44 @@
 }
 [data-conventional-sidebar][data-contextual-sidebar='desktop']:not([data-open='true']) {
   visibility: hidden;
+}
+
+/* The shell's contextual-sidebar toggle reports its state only through
+   aria-expanded, so it holds the toolbar variant's expanded tint here, like
+   Dev's utility-sidebar toggles beside it. */
+.workspace-frame [data-slot='shell-top-bar-toggle'] button[aria-expanded='true'] {
+  background: var(--primary-subtle);
+  color: var(--primary);
+}
+
+/* While the leading half tracks an open sidebar, the workspace switcher takes
+   what is left after the history arrows and the toggle: its name ellipsizes,
+   and below about four characters of name it keeps only the mark and the
+   chevron. The slot's basis is that compact form (padding, mark, gap,
+   chevron), so the half only wraps when even the compact switcher cannot fit,
+   which at the default text size no sidebar width allows: SIDEBAR_MIN_WIDTH
+   (workspace-nav/sidebar-width.ts) is the width the compact form needs beside
+   the macOS window controls. Enlarged text may still wrap (WCAG reflow). */
+@media (min-width: 48rem) {
+  .workspace-frame
+    [data-slot='shell-top-bar-leading'][data-sidebar-open='true']
+    > [data-slot='shell-top-bar-workspace'] {
+    flex: 1 1 3.75rem;
+    min-width: 3.75rem;
+    container: topbar-workspace / inline-size;
+  }
+  .workspace-frame
+    [data-slot='shell-top-bar-leading'][data-sidebar-open='true']
+    [data-slot='shell-top-bar-workspace']
+    button
+    > [id$='-name'] {
+    max-width: none;
+  }
+}
+@container topbar-workspace (max-width: 6rem) {
+  [data-slot='shell-top-bar-workspace'] button > [id$='-name'] {
+    display: none;
+  }
 }
 
 /* The content half of the bar: the active view's actions, then its title. */
