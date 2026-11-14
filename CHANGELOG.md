@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.127.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.127.0...v0.127.1) (2026-11-14)
+
+
+### Bug Fixes
+
+* **release:** publish the macOS daily (aws CLI from AWS's package) and accept npm's duplicate-publish 409 ([a84febf](https://gitlab.com/adea-ai/ade/adea/commit/a84febfb6404fea729b2e8f2778c6cd4b8f304a0))
+
+
+### Maintenance
+
+* **deps:** bump @adea-ai/ui to 0.154.0 ([9350674](https://gitlab.com/adea-ai/ade/adea/commit/9350674454ced3e06b68aa2a85871378d2e4b486))
+
 ## [0.127.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.126.0...v0.127.0) (2026-11-14)
 
 
