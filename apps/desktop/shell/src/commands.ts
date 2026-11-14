@@ -12,8 +12,8 @@
 // own window. Privileged `dev.*` operations do NOT register here — they belong
 // to the authenticated Dev Runtime channel under src/dev-runtime/.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { basename, isAbsolute, join } from 'node:path'
 import { version as packagedVersion } from '../../package.json'
 import {
   createDesktopAuthStore,
@@ -32,6 +32,7 @@ import { installedExternalTerminals, type ExternalTerminal } from './external-te
 import { DICTATION_LABEL, type Dictation } from './dictation'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
+import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
@@ -81,6 +82,48 @@ function contentId(value: unknown): string {
  * to open anything that is not a credential-free authorize URL on the one
  * canonical cloud origin.
  */
+/** Results a local-content search returns when the caller names no smaller page. */
+const LOCAL_CONTENT_SEARCH_MAX_RESULTS = 100
+
+export function localContentSearchLimit(value: unknown): number {
+  const requested = typeof value === 'number' ? Math.floor(value) : Number.NaN
+  return Number.isFinite(requested) && requested > 0
+    ? Math.min(requested, LOCAL_CONTENT_SEARCH_MAX_RESULTS)
+    : LOCAL_CONTENT_SEARCH_MAX_RESULTS
+}
+
+/**
+ * Parse a JSON state file. Absent, it is `fallback`. Unreadable or malformed,
+ * it is also `fallback`, but no longer silently: the failure is logged by file
+ * name and error class only (never contents), and a malformed file is moved
+ * aside as `<name>.corrupt-<time>` so the next write cannot destroy what a
+ * person could still recover.
+ */
+export function readStateFile(path: string, fallback: unknown): unknown {
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      console.warn(
+        `[desktop-state] cannot read ${basename(path)}: ${(error as NodeJS.ErrnoException).code ?? 'error'}`
+      )
+    return fallback
+  }
+  try {
+    return JSON.parse(text)
+  } catch {
+    const aside = `${path}.corrupt-${Date.now()}`
+    try {
+      renameSync(path, aside)
+      console.warn(`[desktop-state] ${basename(path)} is malformed; moved to ${basename(aside)}`)
+    } catch {
+      console.warn(`[desktop-state] ${basename(path)} is malformed`)
+    }
+    return fallback
+  }
+}
+
 export function isAuthorizationUrlOn(url: string, cloudOrigin: string): boolean {
   try {
     const parsed = new URL(url)
@@ -481,14 +524,10 @@ export function createCommandSurface(
     return { id: typeof stored?.id === 'string' ? stored.id : null, byExtension }
   }
   function readJson(name: string): unknown {
-    try {
-      return JSON.parse(readFileSync(join(stateDir, name), 'utf8'))
-    } catch {
-      return null
-    }
+    return readStateFile(join(stateDir, name), null)
   }
   function writeJson(name: string, value: unknown): void {
-    writeFileSync(join(stateDir, name), JSON.stringify(value ?? null), { mode: 0o600 })
+    writeFileAtomicSync(join(stateDir, name), JSON.stringify(value ?? null))
   }
   function clear(name: string): void {
     try {
@@ -501,14 +540,13 @@ export function createCommandSurface(
   const contentIndexFile = join(contentDir, 'index.json')
   type ContentRef = Record<string, unknown> & { id: string; workspaceId: string }
   function contentIndex(): Record<string, ContentRef> {
-    try {
-      return JSON.parse(readFileSync(contentIndexFile, 'utf8'))
-    } catch {
-      return {}
-    }
+    const index = readStateFile(contentIndexFile, {})
+    return index && typeof index === 'object' && !Array.isArray(index)
+      ? (index as Record<string, ContentRef>)
+      : {}
   }
   function writeContentIndex(index: Record<string, ContentRef>): void {
-    writeFileSync(contentIndexFile, JSON.stringify(index), { mode: 0o600 })
+    writeFileAtomicSync(contentIndexFile, JSON.stringify(index))
   }
 
   // Workspace memory (docs/specs/local-content.md "Workspace memory"): the
@@ -794,10 +832,7 @@ export function createCommandSurface(
         createdAt: now,
         updatedAt: now,
       }
-      writeFileSync(join(contentDir, `${id}.sealed`), seal(String(input.plaintext ?? '')), {
-        mode: 0o600,
-        flag: 'wx',
-      })
+      createFileAtomicSync(join(contentDir, `${id}.sealed`), seal(String(input.plaintext ?? '')))
       index[id] = ref
       writeContentIndex(index)
       return ref
@@ -824,7 +859,7 @@ export function createCommandSurface(
       localContentRefInWorkspace(ref, workspaceId)
       requireContentRevision(ref, input.expectedRevision)
       if (typeof input.plaintext === 'string') {
-        writeFileSync(join(contentDir, `${id}.sealed`), seal(input.plaintext), { mode: 0o600 })
+        writeFileAtomicSync(join(contentDir, `${id}.sealed`), seal(input.plaintext))
       }
       ref.revision = Number(ref.revision ?? 1) + 1
       ref.updatedAt = new Date().toISOString()
@@ -849,8 +884,11 @@ export function createCommandSurface(
       const input = (args?.input ?? {}) as Record<string, unknown>
       const workspaceId = localContentWorkspace(input.workspaceId)
       const query = String(input.query ?? '').toLowerCase()
+      const limit = localContentSearchLimit(input.limit)
       const results: Array<Record<string, unknown>> = []
       for (const ref of Object.values(contentIndex())) {
+        // Stop decrypting once the page is full.
+        if (results.length >= limit) break
         if (ref.workspaceId !== workspaceId) continue
         try {
           const plaintext = open(readFileSync(join(contentDir, `${ref.id}.sealed`), 'utf8'))

@@ -13,6 +13,7 @@ import type { DevReply } from '@adea-ai/types/dev-runtime'
 
 import type { DesktopShell } from '../src/lib/desktop-bridge'
 import {
+  createCapabilitySnapshotReader,
   createDesktopEventSurface,
   decodeStatusInvalidated,
   GIT_STATUS_INVALIDATED_EVENT,
@@ -169,5 +170,87 @@ describe('createDesktopEventSurface', () => {
     // The late-delivered event must not reach the disposed listener.
     fake.emit(VALID_EVENT)
     expect(delivered).toEqual([])
+  })
+})
+
+describe('shared transport and capability reads', () => {
+  test('several subscribers share one bridge listener and one capability read', async () => {
+    const fake = fakeBridge()
+    let snapshots = 0
+    const grants = executeWithGrants(['dev.git.read'])
+    const surface = createDesktopEventSurface({
+      bridge: fake.bridge,
+      execute: (command) => {
+        snapshots += 1
+        return grants(command)
+      },
+    })
+    if (!surface) throw new Error('surface expected')
+    const first: unknown[] = []
+    const second: unknown[] = []
+    const disposeFirst = surface.on('git.statusInvalidated', scope, (event) => first.push(event))
+    const disposeSecond = surface.on('git.statusInvalidated', scope, (event) => second.push(event))
+    await waitMicrotask()
+    expect(snapshots).toBe(1)
+    expect(fake.listened).toEqual([GIT_STATUS_INVALIDATED_EVENT])
+    fake.emit(VALID_EVENT)
+    expect(first).toEqual([VALID_EVENT])
+    expect(second).toEqual([VALID_EVENT])
+    // One leaving keeps the other subscribed on the same transport.
+    disposeFirst()
+    fake.emit(VALID_EVENT)
+    expect(first.length).toBe(1)
+    expect(second.length).toBe(2)
+    disposeSecond()
+    fake.emit(VALID_EVENT)
+    expect(second.length).toBe(2)
+    // A later subscriber opens a fresh transport.
+    surface.on('git.statusInvalidated', scope, () => undefined)
+    await waitMicrotask()
+    expect(fake.listened.length).toBe(2)
+  })
+
+  test('the snapshot reader dedupes in-flight reads and reuses a grant for its TTL only', async () => {
+    let clock = 0
+    let calls = 0
+    const grants = executeWithGrants(['dev.git.read'])
+    const read = createCapabilitySnapshotReader(
+      (command) => {
+        calls += 1
+        return grants(command)
+      },
+      { ttlMs: 1_000, now: () => clock }
+    )
+    const [left, right] = await Promise.all([read(scope), read(scope)])
+    expect(calls).toBe(1)
+    expect(left).toBe(right)
+    clock = 999
+    await read(scope)
+    expect(calls).toBe(1)
+    clock = 1_000
+    await read(scope)
+    expect(calls).toBe(2)
+    // Another scope is its own entry.
+    await read({ ...scope, workspaceId: '00000000-0000-4000-8000-000000000009' })
+    expect(calls).toBe(3)
+  })
+
+  test('a refused or failed snapshot read is never cached', async () => {
+    let calls = 0
+    const read = createCapabilitySnapshotReader((command) => {
+      calls += 1
+      if (calls === 1) return Promise.reject(new Error('channel refused'))
+      return Promise.resolve({
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: false,
+        error: { code: 'unavailable', retryable: true, message: 'busy', observedAt: '' },
+      } as DevReply)
+    })
+    await expect(read(scope)).rejects.toThrow('channel refused')
+    expect((await read(scope)).ok).toBe(false)
+    await read(scope)
+    expect(calls).toBe(3)
   })
 })

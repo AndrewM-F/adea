@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { render } from 'solid-js/web'
 import { createSignal, onMount } from 'solid-js'

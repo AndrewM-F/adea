@@ -193,7 +193,9 @@ host. The shell signs those commands with the device key it already holds and po
 host's `/v1/relay/envelopes` in-process (`local-agent/host-session.ts`), so the host verifies
 them against the keyring the primary key signed exactly as it does a phone's. Nothing in this path
 needs an Adea account or the network. A signed-in session keeps using the hosted workspace and the
-relay for phone and browser access. Lead approvals are decided by a second key the machine derives
+relay for phone and browser access. The store runs in WAL mode with `synchronous = NORMAL` (a
+power loss can drop the last commits but never corrupts the file) and waits up to two seconds for
+another connection's write (`busy_timeout`). Lead approvals are decided by a second key the machine derives
 from its device secret: a `session` key of the same person, listed in the keyring the primary key
 signs, because the host takes an approval only from the owner's session key and never from a device
 key. Child agents (list, target, cancel, timeline publication) are read from the host's answers
@@ -386,6 +388,13 @@ UUID), which is stricter than the `session_id` 16–128 range shown above. The
 pending attempt is kept in the vault rather than memory so a callback that
 launches a _new_ process can still finish, without weakening state or nonce
 verification.
+
+Each Keychain read is a synchronous `security` spawn, so the store reuses one
+entry's last read for at most 30 seconds (`DESKTOP_AUTH_READ_CACHE_MS`). The
+store is the only writer in the shell process: its own save and clear drop the
+cached read at once, so the next load reads the store back, and a failed read is never kept. A write from
+another process (for example a revocation cleared by another app instance) is
+therefore seen within 30 seconds.
 
 ## Session lifecycle
 

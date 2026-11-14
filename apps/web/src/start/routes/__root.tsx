@@ -7,6 +7,11 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { restoreNativeHistoryScript } from '../../lib/native-history'
 import { PRODUCT } from '../../lib/product'
 import '../globals.css'
+// The self-hosted faces load from JS, not from globals.css: Tailwind's PostCSS
+// compiler re-parses the inlined import chain without source files, so Vite
+// could not rebase the packages' relative `./files/*.woff2` URLs and no font
+// file was emitted. Imported here, Vite inlines and rebases them itself.
+import '@adea-ai/ui/fonts.css'
 
 /**
  * The workspace search contract. Values keep their URLSearchParams string
@@ -83,8 +88,7 @@ export const Route = createRootRoute({
       { title: PRODUCT.name },
       { name: 'description', content: PRODUCT.description },
       { name: 'robots', content: 'noindex, nofollow, noarchive' },
-      { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#ffffff' },
-      { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#11161d' },
+      // The theme-color pair is written in Document: the router keeps one meta per name.
     ],
   }),
   component: () => <Outlet />,
@@ -115,6 +119,10 @@ function Document(props: { children: JSX.Element }) {
         {/* Solid hydration bookkeeping; without it the client cannot hydrate. */}
         <HydrationScript />
         <HeadContent />
+        {/* Not route head meta: the router de-duplicates metas by name, which
+            dropped the light variant. */}
+        <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+        <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#11161d" />
         <ThemeScript />
         <script
           // Router hydration normalization restores the server-side URL and

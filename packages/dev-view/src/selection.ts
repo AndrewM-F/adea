@@ -47,6 +47,31 @@ export type DevSelection =
     }>
   | Readonly<{ status: 'empty' }>
 
+/**
+ * Structural equality for a resolved selection. `resolveDevSelection` returns
+ * a new object on every call, and the projection reloads after every sidebar
+ * mutation: without this, every reload looked like a session switch to
+ * everything downstream (terminals re-rendered, hints cleared, the host
+ * re-navigated).
+ */
+export function sameDevSelection(previous: DevSelection, next: DevSelection): boolean {
+  if (previous === next) return true
+  if (previous.status !== next.status) return false
+  if (previous.status === 'empty' || next.status === 'empty') return true
+  if (
+    previous.projectId !== next.projectId ||
+    previous.runtimeSessionId !== next.runtimeSessionId ||
+    previous.stale !== next.stale
+  ) {
+    return false
+  }
+  return (
+    previous.status !== 'recovered' ||
+    next.status !== 'recovered' ||
+    previous.reason === next.reason
+  )
+}
+
 export function resolveDevSelection(input: DevSelectionInput): DevSelection {
   const projects = input.projects
   if (projects.length === 0) return { status: 'empty' }

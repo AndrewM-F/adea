@@ -20,6 +20,7 @@ import {
   STREAM_IDLE_POLL_MAX_MS,
   STREAM_IDLE_POLLS_PER_STEP,
   STREAM_POLL_MS,
+  positionFrame,
   withheldFrame,
 } from '../src/server/workspace-event-stream'
 
@@ -74,6 +75,32 @@ describe('workspace event cursor', () => {
     expect(await decodeWorkspaceEventCursor('not-a-cursor', workspaceId, environment)).toEqual({
       ok: false,
       reason: 'malformed',
+    })
+  })
+
+  test('verifies the signature bytes, not a lookalike encoding or another payload', async () => {
+    const token = await encodeWorkspaceEventCursor({ sequence: 7, workspaceId }, environment)
+    const other = await encodeWorkspaceEventCursor({ sequence: 8, workspaceId }, environment)
+    const [payload, signature] = token!.split('.') as [string, string]
+    const [otherPayload] = other!.split('.') as [string]
+    // A same-length signature with one byte flipped.
+    const flipped = Buffer.from(signature, 'base64url')
+    flipped[0]! ^= 1
+    for (const forged of [
+      `${payload}.${flipped.toString('base64url')}`,
+      // A valid signature presented over a different payload.
+      `${otherPayload}.${signature}`,
+      // Padding is not part of the canonical encoding.
+      `${payload}.${signature}=`,
+    ])
+      expect(await decodeWorkspaceEventCursor(forged, workspaceId, environment)).toEqual({
+        ok: false,
+        reason: 'malformed',
+      })
+    // The cached key still verifies the genuine cursor after the refusals.
+    expect(await decodeWorkspaceEventCursor(token!, workspaceId, environment)).toEqual({
+      ok: true,
+      cursor: { sequence: 7, workspaceId },
     })
   })
 
@@ -168,6 +195,12 @@ describe('workspace event stream protocol', () => {
     // Nothing of the hidden event — ids, type, actor, payload — reaches the wire.
     for (const value of [event.eventId, event.aggregateId, event.eventType, 'user-1'])
       expect(frame).not.toContain(value)
+  })
+
+  test("a fresh subscriber's position carries only the head sequence and its cursor", () => {
+    expect(positionFrame(12, 'opaque-cursor')).toBe(
+      'id: opaque-cursor\nevent: workspace.position\ndata: {"workspaceSequence":12}\n\n'
+    )
   })
 
   test('audience resync reveals only sequence and the opaque replay cursor', () => {

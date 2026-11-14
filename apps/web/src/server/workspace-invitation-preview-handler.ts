@@ -10,6 +10,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from './workspace-response'
+import { readJsonRequest } from './bounded-request-body'
 
 /**
  * Preview a workspace invitation before accepting it. It has the same gates as accepting: a
@@ -31,7 +32,7 @@ export async function workspaceInvitationPreviewPost(
   if (!resolution || resolution.temporary) return workspaceUnavailableResponse(request, 401)
   let body: Record<string, unknown>
   try {
-    body = (await request.json()) as Record<string, unknown>
+    body = (await readJsonRequest(request)) as Record<string, unknown>
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

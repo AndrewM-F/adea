@@ -74,9 +74,11 @@ describe('private application UI boundary', () => {
     expect(
       webGlobals.indexOf("@import '@adea-ai/ui/appearance-font-settings.css';")
     ).toBeGreaterThan(webGlobals.indexOf("@import '@adea-ai/ui/theme.css';"))
-    expect(webGlobals).toContain("@import '@adea-ai/ui/fonts.css';")
-    expect(webGlobals.indexOf("@import '@adea-ai/ui/fonts.css';")).toBeGreaterThan(
-      webGlobals.indexOf("@import '@adea-ai/ui/theme.css';")
+    // The web app imports the font faces from its root route, not through globals.css: Tailwind's
+    // compiler inlines a CSS import chain without rebasing the packages' relative font URLs.
+    expect(webGlobals).not.toContain("@import '@adea-ai/ui/fonts.css';")
+    expect(repositoryFile('apps/web/src/start/routes/__root.tsx')).toContain(
+      "import '@adea-ai/ui/fonts.css'"
     )
   })
 

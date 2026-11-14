@@ -8,6 +8,7 @@ import {
   navTimeAgo,
   projectCollapsedSummary,
   projectSummary,
+  reuseGrouping,
   sortProjectLeaves,
   strongerStatus,
   type NavLeaf,
@@ -344,5 +345,55 @@ describe('emptyWorkspaceHint', () => {
       'No rooms yet. Use the add button above to start one.'
     )
     expect(emptyWorkspaceHint('Project', false)).toBe('No projects yet.')
+  })
+})
+
+describe('grouping identity', () => {
+  const a = project({
+    id: 'a',
+    sortOrder: 0,
+    leaves: [leaf({ id: 'a1' }), leaf({ id: 'a2', status: 'running' })],
+  })
+  const b = project({ id: 'b', sortOrder: 1, leaves: [leaf({ id: 'b1', status: 'needs_you' })] })
+
+  test('an unchanged project keeps its group wrapper when another project changes', () => {
+    const first = groupTree([a, b], 'project')
+    const changedB = project({
+      id: 'b',
+      sortOrder: 1,
+      leaves: [leaf({ id: 'b1', status: 'idle' })],
+    })
+    const second = groupTree([a, changedB], 'project')
+    if (first.mode !== 'project' || second.mode !== 'project') throw new Error('mode')
+    expect(second.projects[0]).toBe(first.projects[0])
+    expect(second.projects[1]).not.toBe(first.projects[1])
+  })
+
+  test('leaf entries keep identity across runs and follow a project rename', () => {
+    const first = groupTree([a, b], 'recent')
+    const second = groupTree([a, b], 'recent')
+    if (first.mode !== 'recent' || second.mode !== 'recent') throw new Error('mode')
+    expect(second.items[0]).toBe(first.items[0])
+    const renamed = groupTree([{ ...a, name: 'renamed' }, b], 'recent')
+    if (renamed.mode !== 'recent') throw new Error('mode')
+    const entry = renamed.items.find((item) => item.leaf.id === 'a1')
+    expect(entry?.projectName).toBe('renamed')
+  })
+
+  test('reuseGrouping returns the previous grouping or group when nothing changed', () => {
+    const first = groupTree([a, b], 'status')
+    expect(reuseGrouping(first, groupTree([a, b], 'status'))).toBe(first)
+    const changedB = project({
+      id: 'b',
+      sortOrder: 1,
+      leaves: [leaf({ id: 'b1', status: 'idle' })],
+    })
+    const next = reuseGrouping(first, groupTree([a, changedB], 'status'))
+    if (first.mode !== 'status' || next.mode !== 'status') throw new Error('mode')
+    expect(next).not.toBe(first)
+    const running = (grouping: typeof next) =>
+      grouping.groups.find((group) => group.status === 'running')
+    expect(running(next)).toBe(running(first))
+    expect(reuseGrouping(first, groupTree([a, b], 'project')).mode).toBe('project')
   })
 })

@@ -284,9 +284,34 @@ function sortProjects(projects: readonly NavProject[]): NavProject[] {
   )
 }
 
+// Grouping wrappers are cached by input identity. `stabilizeNavTree` keeps an
+// unchanged project or leaf the same object across reloads, so reusing its
+// wrapper lets keyed `<For>` rows survive a change elsewhere in the tree
+// instead of remounting every row (and losing focus and open menus).
+const projectGroups = new WeakMap<NavProject, NavProjectGroup>()
+const leafEntries = new WeakMap<NavLeaf, NavLeafEntry>()
+
+function projectGroup(project: NavProject): NavProjectGroup {
+  let group = projectGroups.get(project)
+  if (!group) {
+    group = { project, leaves: sortProjectLeaves(project.leaves) }
+    projectGroups.set(project, group)
+  }
+  return group
+}
+
+function leafEntry(leaf: NavLeaf, project: NavProject): NavLeafEntry {
+  const cached = leafEntries.get(leaf)
+  if (cached && cached.projectId === project.id && cached.projectName === project.name)
+    return cached
+  const entry = { leaf, projectId: project.id, projectName: project.name }
+  leafEntries.set(leaf, entry)
+  return entry
+}
+
 function entries(projects: readonly NavProject[]): NavLeafEntry[] {
   return sortProjects(projects).flatMap((project) =>
-    project.leaves.map((leaf) => ({ leaf, projectId: project.id, projectName: project.name }))
+    project.leaves.map((leaf) => leafEntry(leaf, project))
   )
 }
 
@@ -304,10 +329,7 @@ export function groupTree(projects: readonly NavProject[], mode: NavGroupMode): 
   if (mode === 'project') {
     return {
       mode,
-      projects: sortProjects(projects).map((project) => ({
-        project,
-        leaves: sortProjectLeaves(project.leaves),
-      })),
+      projects: sortProjects(projects).map(projectGroup),
     }
   }
   const all = entries(projects)
@@ -322,6 +344,32 @@ export function groupTree(projects: readonly NavProject[], mode: NavGroupMode): 
       }))
       .filter((group) => group.items.length > 0),
   }
+}
+
+function sameItems<T>(left: readonly T[], right: readonly T[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index])
+}
+
+/**
+ * Carry forward the previous grouping's objects wherever nothing changed, so
+ * a memo over `groupTree` hands keyed lists the same wrappers and the rows of
+ * untouched groups stay mounted.
+ */
+export function reuseGrouping(previous: NavGrouping | undefined, next: NavGrouping): NavGrouping {
+  if (!previous || previous.mode !== next.mode) return next
+  if (previous.mode === 'project' && next.mode === 'project')
+    return sameItems(previous.projects, next.projects) ? previous : next
+  if (previous.mode === 'recent' && next.mode === 'recent')
+    return sameItems(previous.items, next.items) ? previous : next
+  if (previous.mode === 'status' && next.mode === 'status') {
+    const before = new Map(previous.groups.map((group) => [group.status, group]))
+    const groups = next.groups.map((group) => {
+      const old = before.get(group.status)
+      return old && sameItems(old.items, group.items) ? old : group
+    })
+    return sameItems(previous.groups, groups) ? previous : { mode: 'status', groups }
+  }
+  return next
 }
 
 /** The active workspace, or undefined when the id names none of them. */

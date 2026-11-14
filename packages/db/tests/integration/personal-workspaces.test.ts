@@ -349,6 +349,39 @@ describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () =
     expect(await personalRows()).toHaveLength(1)
   })
 
+  test('a replayed bootstrap is a read: it neither waits on the owner lock nor writes', async () => {
+    const { principal } = await guest()
+    const first = await ensureBootstrapWorkspaces(connection.db, principal)
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let locked!: () => void
+    const lockTaken = new Promise<void>((resolve) => {
+      locked = resolve
+    })
+    const holder = connection.db.transaction(async (transaction) => {
+      await transaction
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, principal.userId))
+        .for('update')
+      locked()
+      await held
+    })
+    await lockTaken
+    try {
+      const replay = await Promise.race([
+        ensureBootstrapWorkspaces(connection.db, principal),
+        new Promise<'blocked'>((resolve) => setTimeout(() => resolve('blocked'), 2_000)),
+      ])
+      expect(replay).toEqual(first)
+    } finally {
+      release()
+      await holder
+    }
+  })
+
   test('concurrent bootstraps for one owner still leave exactly one personal root', async () => {
     const { principal } = await guest()
     const results = await Promise.all(

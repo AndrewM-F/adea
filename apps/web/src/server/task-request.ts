@@ -26,6 +26,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from './workspace-response'
+import { readJsonRequest } from './bounded-request-body'
 
 export function isUuid(value: unknown): value is string {
   return isUuidV1ToV5(value)
@@ -122,7 +123,7 @@ export async function handleTaskAction(
   const command = readTaskCommand(request, true)
   let body: Record<string, unknown>
   try {
-    body = (await request.json()) as Record<string, unknown>
+    body = (await readJsonRequest(request)) as Record<string, unknown>
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

@@ -4,6 +4,8 @@ import { createRoot, createSignal } from 'solid-js'
 import { isServer } from 'solid-js/web'
 
 type Subscription = { workspaceId: string; stops: number }
+const storages: unknown[] = []
+const selves: Array<string | undefined> = []
 type Diagnose = (diagnostic: { event: string }) => void
 const diagnose = new Map<string, Diagnose>()
 const subscriptions: Subscription[] = []
@@ -14,8 +16,15 @@ mock.module('@tanstack/solid-query', () => ({
   useQueryClient: () => ({}),
 }))
 mock.module('../../src/events', () => ({
-  createWorkspaceEventSubscription: (options: { workspaceId: string; onDiagnostic?: Diagnose }) => {
+  createWorkspaceEventSubscription: (options: {
+    workspaceId: string
+    onDiagnostic?: Diagnose
+    selfUserId?: () => string | undefined
+    storage?: unknown
+  }) => {
     if (options.onDiagnostic) diagnose.set(options.workspaceId, options.onDiagnostic)
+    storages.push(options.storage)
+    selves.push(options.selfUserId?.())
     const subscription = { workspaceId: options.workspaceId, stops: 0 }
     subscriptions.push(subscription)
     return { stop: () => subscription.stops++ }
@@ -108,6 +117,35 @@ test('enabling an unchanged workspace starts a stream and disabling it stops the
     mounted.dispose()
   }
   expect(subscriptions[0]!.stops).toBe(1)
+})
+
+test('a new object for the same workspace keeps the stream, and a restart keeps its cursor store', () => {
+  storages.length = 0
+  selves.length = 0
+  const mounted = createRoot((dispose) => {
+    const [active, setActive] = createSignal<{ id: string; name: string }>({ id: 'w1', name: 'A' })
+    useWorkspaceEventStream({
+      identity: () => 'user-1',
+      url: () => `/${active().id}/events`,
+      workspaceId: () => active().id,
+    })
+    return { dispose, setActive }
+  })
+  try {
+    // A rename refetch hands the shell a new object with the same id.
+    mounted.setActive({ id: 'w1', name: 'B' })
+    expect(subscriptions).toEqual([{ workspaceId: 'w1', stops: 0 }])
+    mounted.setActive({ id: 'w2', name: 'B' })
+    mounted.setActive({ id: 'w1', name: 'B' })
+    expect(subscriptions.map(({ workspaceId }) => workspaceId)).toEqual(['w1', 'w2', 'w1'])
+    // One in-memory store per client and principal: the returning subscription
+    // finds the cursor its predecessor left.
+    expect(new Set(storages).size).toBe(1)
+    expect(storages[0]).toBeDefined()
+    expect(selves).toEqual(['user-1', 'user-1', 'user-1'])
+  } finally {
+    mounted.dispose()
+  }
 })
 
 test('missing targets do not subscribe even when enabled', () => {

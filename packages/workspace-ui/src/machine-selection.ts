@@ -51,7 +51,42 @@ export function machineSelection(workspaceId: string): MachineSelection | undefi
 }
 
 export function publishMachineSelection(workspaceId: string, selection: MachineSelection): void {
-  setSelections((current) => ({ ...current, [workspaceId]: selection }))
+  setSelections((current) => {
+    // Presence is read again every 30 seconds and usually reads the same. Keeping the record when
+    // nothing changed spares every machine picker and the map from recomputing.
+    const previous = current[workspaceId]
+    if (previous && sameMachineSelection(previous, selection)) return current
+    return { ...current, [workspaceId]: selection }
+  })
+}
+
+function sameMachine(
+  a: RelayMachine | null | undefined,
+  b: RelayMachine | null | undefined
+): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.runtimeNodeId === b.runtimeNodeId &&
+    a.deviceId === b.deviceId &&
+    a.name === b.name &&
+    a.primary === b.primary &&
+    a.state === b.state &&
+    a.lastSeenAt === b.lastSeenAt
+  )
+}
+
+/** Whether two selections show the same machines and the same choice. */
+function sameMachineSelection(a: MachineSelection, b: MachineSelection): boolean {
+  if (a === b) return true
+  if (a.machines.length !== b.machines.length) return false
+  if (!a.machines.every((machine, index) => sameMachine(machine, b.machines[index]))) return false
+  if (a.choice === b.choice) return true
+  if (!a.choice || !b.choice) return false
+  if (a.choice.reason !== b.choice.reason) return false
+  if (a.choice.reason === 'chosen_unavailable' && b.choice.reason === 'chosen_unavailable')
+    return a.choice.chosenDeviceId === b.choice.chosenDeviceId
+  return sameMachine(a.choice.machine, b.choice.machine)
 }
 
 /**

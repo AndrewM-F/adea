@@ -1,0 +1,366 @@
+import { expect, test } from 'bun:test'
+import { type Query, QueryClient, QueryObserver } from '@tanstack/solid-query'
+
+import { addressedTurnQueryKeys } from '../../src/addressed-turns'
+import {
+  createWorkspaceEventSubscription,
+  type WorkspaceEventDiagnostic,
+  type WorkspaceEventEnvelope,
+} from '../../src/events'
+import {
+  agentQueryKeys,
+  artifactQueryKeys,
+  channelQueryKeys,
+  messageQueryKeys,
+  projectQueryKeys,
+  readStateQueryKeys,
+  taskQueryKeys,
+} from '../../src/index'
+import { controlPlaneQueryKeys } from '../../src/control-plane'
+
+const workspaceId = 'aaaaaaaa-1111-4111-8111-111111111111'
+const url = `/api/v1/workspaces/${workspaceId}/events`
+const self = 'user-self'
+const openChannel = 'channel-open'
+const otherChannel = 'channel-other'
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+function envelope(
+  workspaceSequence: number,
+  eventType: string,
+  payload: Record<string, unknown>
+): WorkspaceEventEnvelope {
+  return {
+    aggregateId: null,
+    aggregateType: eventType.split('.')[0]!,
+    actor: null,
+    eventId: `event-${workspaceSequence}`,
+    eventType,
+    occurredAt: '2026-11-12T00:00:00.000Z',
+    payload,
+    schemaVersion: 1,
+    workspaceSequence,
+  }
+}
+
+function frame(data: unknown, id: string, event = 'workspace.event') {
+  return `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+}
+
+function memoryStorage() {
+  const values = new Map<string, string>()
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    removeItem: (key: string) => void values.delete(key),
+    setItem: (key: string, value: string) => void values.set(key, value),
+  }
+}
+
+/** One stream response per connection; later connections hang open until aborted. */
+function scriptedFetch(responses: ReadonlyArray<readonly string[] | number>) {
+  const requested: string[] = []
+  let connection = 0
+  const fetchImpl = (async (target: string, init?: RequestInit) => {
+    requested.push(target)
+    const script = responses[connection]
+    connection += 1
+    if (typeof script === 'number') return new Response(null, { status: script })
+    const encoder = new TextEncoder()
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const value of script ?? []) controller.enqueue(encoder.encode(value))
+          if (script) controller.close()
+          else init?.signal?.addEventListener('abort', () => controller.close())
+        },
+      }),
+      { status: 200 }
+    )
+  }) as unknown as typeof fetch
+  return { fetchImpl, requested }
+}
+
+/**
+ * A cache shaped like an open group conversation: its tail and thread pages and
+ * addressed turns are observed, another channel's tail was visited earlier, and
+ * the workspace lists the shell mounts are observed too.
+ */
+function openConversationCache() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  const observed = [
+    messageQueryKeys.page(workspaceId, openChannel, { limit: 100, tail: true }),
+    messageQueryKeys.page(workspaceId, openChannel, { limit: 100, threadRootMessageId: 'root' }),
+    addressedTurnQueryKeys.list(workspaceId, openChannel),
+    channelQueryKeys.list(workspaceId),
+    readStateQueryKeys.detail(workspaceId),
+    projectQueryKeys.list(workspaceId),
+    taskQueryKeys.list(workspaceId),
+    agentQueryKeys.list(workspaceId),
+    artifactQueryKeys.list(workspaceId),
+    controlPlaneQueryKeys.agentProfiles(workspaceId),
+  ]
+  const fetched: string[] = []
+  const unsubscribes: Array<() => void> = []
+  const data = (key: readonly unknown[]) =>
+    key.includes('messages')
+      ? { messages: [{ id: `${String(key[3])}-m1` }] }
+      : key.includes('read-state')
+        ? {
+            readState: [
+              {
+                channelId: openChannel,
+                lastReadSequence: 41,
+                latestTopLevelSequence: 41,
+                manuallyUnread: false,
+                threads: [],
+              },
+            ],
+          }
+        : []
+  for (const queryKey of observed) {
+    queryClient.setQueryData(queryKey, data(queryKey))
+    const observer = new QueryObserver(queryClient, {
+      queryFn: async () => {
+        fetched.push(JSON.stringify(queryKey))
+        return data(queryKey)
+      },
+      queryKey,
+    })
+    unsubscribes.push(observer.subscribe(() => undefined))
+  }
+  // Visited earlier, no longer on screen.
+  queryClient.setQueryData(messageQueryKeys.page(workspaceId, otherChannel, { tail: true }), {
+    messages: [{ id: 'other-m1' }],
+  })
+  queryClient.setQueryData(addressedTurnQueryKeys.list(workspaceId, otherChannel), {})
+  const invalidated = () =>
+    queryClient
+      .getQueryCache()
+      .getAll()
+      .filter((query: Query) => query.state.isInvalidated)
+      .map((query) => JSON.stringify(query.queryKey))
+      .toSorted()
+  return {
+    fetched,
+    invalidated,
+    queryClient,
+    stop: () => unsubscribes.forEach((unsubscribe) => unsubscribe()),
+  }
+}
+
+test('one incoming message refetches only the open conversation, the list and read state', async () => {
+  const cache = openConversationCache()
+  const storage = memoryStorage()
+  // Resuming: the stream has a cursor, so no connect-time list refresh runs.
+  storage.setItem(`adea:workspace-events-resume:${workspaceId}`, 'cmVzdW1l.c2ln')
+  storage.setItem(`adea:workspace-events-cursor:${workspaceId}`, '41')
+  const { fetchImpl } = scriptedFetch([
+    [
+      frame(
+        envelope(42, 'message.created', {
+          actorUserId: 'someone-else',
+          channelId: openChannel,
+          messageId: 'm-42',
+          sequence: 42,
+        }),
+        'NDI.c2ln'
+      ),
+      // Another member reading the channel changes none of this reader's state.
+      frame(
+        envelope(43, 'channel.read', { actorUserId: 'someone-else', channelId: openChannel }),
+        'NDM.c2ln'
+      ),
+    ],
+  ])
+  const subscription = createWorkspaceEventSubscription({
+    fetchImpl,
+    queryClient: cache.queryClient,
+    schedule: () => () => undefined,
+    selfUserId: () => self,
+    storage,
+    url,
+    workspaceId,
+  })
+  await settle()
+  subscription.stop()
+
+  expect(cache.fetched.toSorted()).toEqual(
+    [
+      messageQueryKeys.page(workspaceId, openChannel, { limit: 100, tail: true }),
+      messageQueryKeys.page(workspaceId, openChannel, { limit: 100, threadRootMessageId: 'root' }),
+      addressedTurnQueryKeys.list(workspaceId, openChannel),
+      channelQueryKeys.list(workspaceId),
+      readStateQueryKeys.detail(workspaceId),
+    ]
+      .map((key) => JSON.stringify(key))
+      .toSorted()
+  )
+  // The other channel's transcript and turns, Projects, Tasks, Agents,
+  // Artifacts and the Control Plane catalog are untouched.
+  expect(cache.invalidated()).not.toContain(
+    JSON.stringify(messageQueryKeys.page(workspaceId, otherChannel, { tail: true }))
+  )
+  expect(cache.invalidated()).not.toContain(
+    JSON.stringify(addressedTurnQueryKeys.list(workspaceId, otherChannel))
+  )
+  cache.stop()
+})
+
+test("the reader's own mark is skipped once its mutation wrote the result", async () => {
+  const cache = openConversationCache()
+  const storage = memoryStorage()
+  storage.setItem(`adea:workspace-events-resume:${workspaceId}`, 'cmVzdW1l.c2ln')
+  storage.setItem(`adea:workspace-events-cursor:${workspaceId}`, '43')
+  const { fetchImpl } = scriptedFetch([
+    [
+      frame(
+        envelope(44, 'channel.read', { actorUserId: self, channelId: openChannel }),
+        'NDQ.c2ln'
+      ),
+      // A mark the cache does not show yet (another device) still refreshes.
+      frame(
+        envelope(45, 'channel.unread', { actorUserId: self, channelId: openChannel }),
+        'NDU.c2ln'
+      ),
+    ],
+  ])
+  const subscription = createWorkspaceEventSubscription({
+    fetchImpl,
+    queryClient: cache.queryClient,
+    schedule: () => () => undefined,
+    selfUserId: () => self,
+    storage,
+    url,
+    workspaceId,
+  })
+  await settle()
+  subscription.stop()
+  expect(cache.fetched).toEqual([JSON.stringify(readStateQueryKeys.detail(workspaceId))])
+  cache.stop()
+})
+
+test('a cursorless connect refreshes lists read before it, once, and keeps the position', async () => {
+  const cache = openConversationCache()
+  const storage = memoryStorage()
+  const { fetchImpl, requested } = scriptedFetch([
+    [frame({ workspaceSequence: 9 }, 'OQ.c2ln', 'workspace.position')],
+    [],
+  ])
+  let retry: (() => void) | undefined
+  const subscription = createWorkspaceEventSubscription({
+    fetchImpl,
+    now: () => Date.now() + 1_000,
+    queryClient: cache.queryClient,
+    schedule: (run) => {
+      retry = run
+      return () => undefined
+    },
+    storage,
+    url,
+    workspaceId,
+  })
+  await settle()
+  // Every observed, event-covered list predates the connect; the Control
+  // Plane catalog has no event coverage and keeps its own staleness.
+  expect(cache.fetched).toContain(JSON.stringify(channelQueryKeys.list(workspaceId)))
+  expect(cache.fetched).toContain(JSON.stringify(taskQueryKeys.list(workspaceId)))
+  expect(cache.fetched).not.toContain(
+    JSON.stringify(controlPlaneQueryKeys.agentProfiles(workspaceId))
+  )
+  expect(subscription.appliedSequence()).toBe(9)
+  const before = cache.fetched.length
+
+  // The reconnect carries the position's cursor, so nothing refreshes again.
+  retry?.()
+  await settle()
+  expect(requested[1]).toBe(`${url}?cursor=OQ.c2ln`)
+  expect(cache.fetched).toHaveLength(before)
+  subscription.stop()
+  cache.stop()
+})
+
+test('a revoked session or a refused credential stops retrying until resumed', async () => {
+  for (const script of [
+    [['event: stream_unavailable\ndata: {"reason":"session-revoked"}\n\n']],
+    [401],
+  ] as const) {
+    const scheduled: number[] = []
+    const diagnostics: WorkspaceEventDiagnostic[] = []
+    const { fetchImpl, requested } = scriptedFetch([...script, []])
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl,
+      onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+      queryClient: new QueryClient(),
+      schedule: (_run, delayMs) => {
+        scheduled.push(delayMs)
+        return () => undefined
+      },
+      storage: memoryStorage(),
+      url,
+      workspaceId,
+    })
+    await settle()
+    expect(scheduled).toEqual([])
+    expect(diagnostics.some((entry) => entry.event === 'stopped')).toBe(true)
+    // An explicit reconnect (or a return to the document) tries once more.
+    subscription.reconnect()
+    await settle()
+    expect(requested).toHaveLength(2)
+    subscription.stop()
+  }
+})
+
+test('draining still reconnects with backoff', async () => {
+  const scheduled: number[] = []
+  const { fetchImpl } = scriptedFetch([
+    ['event: stream_unavailable\ndata: {"reason":"draining"}\n\n'],
+  ])
+  const subscription = createWorkspaceEventSubscription({
+    fetchImpl,
+    queryClient: new QueryClient(),
+    schedule: (_run, delayMs) => {
+      scheduled.push(delayMs)
+      return () => undefined
+    },
+    storage: memoryStorage(),
+    url,
+    workspaceId,
+  })
+  await settle()
+  expect(scheduled).toHaveLength(1)
+  subscription.stop()
+})
+
+test('a gap leaves subtrees no event describes to their own staleness', async () => {
+  const cache = openConversationCache()
+  const storage = memoryStorage()
+  storage.setItem(`adea:workspace-events-resume:${workspaceId}`, 'cmVzdW1l.c2ln')
+  storage.setItem(`adea:workspace-events-cursor:${workspaceId}`, '40')
+  const { fetchImpl } = scriptedFetch([
+    [frame(envelope(45, 'task.created', { taskId: 't' }), 'NDU.c2ln')],
+  ])
+  const subscription = createWorkspaceEventSubscription({
+    fetchImpl,
+    queryClient: cache.queryClient,
+    schedule: () => () => undefined,
+    storage,
+    url,
+    workspaceId,
+  })
+  await settle()
+  subscription.stop()
+  // Active queries refetch at once; inactive ones are marked stale.
+  expect(cache.fetched).toContain(JSON.stringify(taskQueryKeys.list(workspaceId)))
+  expect(cache.fetched).toContain(JSON.stringify(channelQueryKeys.list(workspaceId)))
+  expect(cache.invalidated()).toContain(
+    JSON.stringify(messageQueryKeys.page(workspaceId, otherChannel, { tail: true }))
+  )
+  expect(cache.fetched).not.toContain(
+    JSON.stringify(controlPlaneQueryKeys.agentProfiles(workspaceId))
+  )
+  expect(cache.invalidated()).not.toContain(
+    JSON.stringify(controlPlaneQueryKeys.agentProfiles(workspaceId))
+  )
+  cache.stop()
+})

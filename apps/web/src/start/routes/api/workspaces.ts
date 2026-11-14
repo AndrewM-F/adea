@@ -20,6 +20,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../server/workspace-response'
+import { readJsonRequest } from '../../../server/bounded-request-body'
 async function get(request: Request) {
   const rejected = guardDesktopWorkspaceRequest(request)
   if (rejected) return rejected
@@ -42,7 +43,7 @@ async function post(request: Request) {
   const idempotencyKey = request.headers.get('idempotency-key')?.trim()
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

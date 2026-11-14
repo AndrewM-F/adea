@@ -479,6 +479,11 @@ test('cancellation reaps the process group, preserves stderr, and never retries'
       signal: controller.signal,
       captureCommand: capture,
       ...bounds,
+      // The fixture has to run its SIGTERM handler before SIGKILL lands. The shared 50ms grace is
+      // shorter than a loaded CI runner takes to schedule it, and a SIGKILLed fixture never writes
+      // the message this test checks. The stubborn child ignores SIGTERM, so this grace is waited
+      // in full: keep it near the production default, not longer.
+      terminationGraceMs: 1_000,
       writeStderr: (chunk: string) => stderr.push(chunk),
     })
     await waitForFile(ready)

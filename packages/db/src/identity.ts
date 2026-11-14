@@ -457,12 +457,19 @@ export async function claimTemporaryUserSessionForUser(
   })
 }
 
+/**
+ * The active users an auth identity maps to (at most two, so a caller can
+ * refuse an ambiguous mapping). `options.onNamed` receives each matched user
+ * that already stores a display name, read in the same query, so a caller can
+ * skip a display-name backfill without another round trip.
+ */
 export async function findUserPrincipalsByAuthIdentity(
   database: AgentHqDatabase,
-  identity: AuthIdentityKey
+  identity: AuthIdentityKey,
+  options: Readonly<{ onNamed?: (userId: string) => void }> = {}
 ): Promise<UserPrincipalRef[]> {
   const matches = await database
-    .select({ userId: users.id })
+    .select({ displayName: users.displayName, userId: users.id })
     .from(authIdentities)
     .innerJoin(users, eq(authIdentities.userId, users.id))
     .where(
@@ -475,7 +482,10 @@ export async function findUserPrincipalsByAuthIdentity(
     )
     .limit(2)
 
-  return matches.map(({ userId }) => Object.freeze({ kind: 'user' as const, userId }))
+  return matches.map(({ displayName, userId }) => {
+    if (displayName) options.onNamed?.(userId)
+    return Object.freeze({ kind: 'user' as const, userId })
+  })
 }
 
 export async function revokeAuthIdentity(

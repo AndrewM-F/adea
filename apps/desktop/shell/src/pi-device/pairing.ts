@@ -7,6 +7,7 @@
 // machine never re-registers itself around a revocation.
 import { sign } from 'node:crypto'
 
+import { cloudFetch } from '../cloud-fetch'
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
 import type { PiDeviceIdentity } from './identity'
 
@@ -54,7 +55,7 @@ export async function pairPiDevice(
   }>
 ): Promise<PiDevicePairing> {
   if (!UUID.test(input.workspaceId)) throw new PiDevicePairingError('malformed')
-  const doFetch = input.fetchImpl ?? fetch
+  const doFetch = cloudFetch(input.fetchImpl)
   const base = `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/runtime-nodes`
   const call = async (url: string, body: unknown): Promise<Record<string, unknown>> => {
     let response: Response

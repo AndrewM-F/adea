@@ -16,6 +16,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../server/bounded-request-body'
 
 type Context = { params: { workspaceId: string } }
 async function get(request: Request, { params }: Context) {
@@ -52,7 +53,7 @@ async function post(request: Request, { params }: Context) {
     return workspaceUnavailableResponse(request)
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

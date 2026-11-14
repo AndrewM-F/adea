@@ -109,6 +109,15 @@ export type FilesPaneProps = Readonly<{
 }>
 
 const LIST_PAGE = 500
+/** First re-check while the selected session's worktree is not ready yet; doubles up to the cap. */
+const NOT_READY_RETRY_MS = 1_500
+const NOT_READY_RETRY_MAX_MS = 15_000
+/** Coalesces a burst of `git.statusInvalidated` pushes into one status read. */
+const PUSH_INVALIDATION_DEBOUNCE_MS = 150
+
+const EMPTY_MARKERS: ReadonlyMap<string, ModificationMarker> = new Map()
+
+const depthOf = (relativePath: string): number => relativePath.split('/').length
 
 const pathIn = (context: WorktreeContext, relativePath: string) => ({
   worktreeId: context.worktreeId,
@@ -163,7 +172,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   const [markerCache, setMarkerCache] = createSignal<
     StatusCacheSnapshot<ReadonlyMap<string, ModificationMarker>>
   >(emptyStatusCache(0))
-  const markers = (): ReadonlyMap<string, ModificationMarker> => markerCache().value ?? new Map()
+  const markers = (): ReadonlyMap<string, ModificationMarker> =>
+    markerCache().value ?? EMPTY_MARKERS
   const [notice, setNotice] = createSignal<string | undefined>()
   const [statusTruncated, setStatusTruncated] = createSignal(false)
   const [confirmDelete, setConfirmDelete] = createSignal<string | undefined>()
@@ -179,6 +189,23 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
 
   const [contextVersion, setContextVersion] = createSignal(0)
 
+  // Latest-wins tokens: a context load or a marker read that a newer one
+  // superseded (a session switch, a refresh, a burst of push invalidations)
+  // publishes nothing, so an older reply can never overwrite a newer one.
+  let loadToken = 0
+  let markerToken = 0
+  let loadedWorktreeId: string | undefined | null = null
+  let currentLoad: Promise<void> = Promise.resolve()
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let retryDelay = NOT_READY_RETRY_MS
+  let markerTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => {
+    loadToken += 1
+    markerToken += 1
+    if (retryTimer !== undefined) clearTimeout(retryTimer)
+    if (markerTimer !== undefined) clearTimeout(markerTimer)
+  })
+
   // ── Push invalidation (M12) ─────────────────────────────────────────────────
   //
   // The marker cache consumes the shell watcher lane's pushes through the
@@ -187,9 +214,17 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   // capability-checked pull, a moved generation re-resolves the context
   // (re-fence), and the watcher's own refreshed/stopped bookkeeping is
   // ignored. Push never carries marker bytes; with no event surface (web
-  // non-desktop runtime) the pane keeps generation-fenced pull.
+  // non-desktop runtime) the pane keeps generation-fenced pull. A burst of
+  // invalidations (a checkout touches many paths) is coalesced into one read.
   let disposePush: (() => void) | undefined
   let pushWired = false
+  function scheduleMarkerRefresh(): void {
+    if (markerTimer !== undefined) clearTimeout(markerTimer)
+    markerTimer = setTimeout(() => {
+      markerTimer = undefined
+      void refreshMarkers()
+    }, PUSH_INVALIDATION_DEBOUNCE_MS)
+  }
   function wirePushInvalidation(activeScope: Scope): void {
     if (pushWired) return
     pushWired = true
@@ -199,7 +234,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       const context = worktree()
       if (!context) return
       const decision = pushInvalidationDecision(context, event)
-      if (decision === 'invalidate') void refreshMarkers()
+      if (decision === 'invalidate') scheduleMarkerRefresh()
       else if (decision === 'refence') void refresh()
     })
   }
@@ -215,24 +250,98 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     })
   )
 
-  createResource(contextVersion, async () => {
+  /** Drops everything that belonged to the previous worktree. */
+  function resetForWorktree(): void {
+    // A marker read still in flight for the previous worktree must publish
+    // nothing: under a shared generation it would survive the next re-fence.
+    markerToken += 1
+    if (markerTimer !== undefined) clearTimeout(markerTimer)
+    markerTimer = undefined
+    setWorktree(undefined)
+    setNodes([])
+    setExpanded(new Set<string>())
+    setMarkerCache(emptyStatusCache<ReadonlyMap<string, ModificationMarker>>(0))
+    setStatusTruncated(false)
+    setNotice(undefined)
+    setConfirmDelete(undefined)
+    setCreating(false)
+    setNewName('')
+    setRenaming(undefined)
+    setOverwriteTarget(undefined)
+    setPendingTree(undefined)
+    setContentRows([])
+    setContentTruncated(false)
+    setContentFailed(undefined)
+    setContentQuery('')
+    setActiveRowId(null)
+  }
+
+  // The context follows the selected session's worktree: the pane stays
+  // mounted across a session switch, so the id is part of the source and a
+  // change re-resolves (and first clears) everything the pane holds.
+  createResource(
+    () => ({
+      worktreeId: props.worktreeId,
+      version: contextVersion(),
+      ready: props.runtime.state().status === 'ready',
+    }),
+    ({ worktreeId }) => {
+      const token = ++loadToken
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
+      retryTimer = undefined
+      if (worktreeId !== loadedWorktreeId) {
+        loadedWorktreeId = worktreeId
+        retryDelay = NOT_READY_RETRY_MS
+        resetForWorktree()
+      }
+      currentLoad = loadContext(token, worktreeId)
+      return currentLoad
+    }
+  )
+
+  async function loadContext(token: number, worktreeId: string | undefined): Promise<void> {
     const activeScope = scope()
     if (!activeScope || props.runtime.state().status !== 'ready') return
     wirePushInvalidation(activeScope)
     try {
-      const context = await resolveWorktreeContext(props.runtime, activeScope, props.worktreeId)
+      const context = await resolveWorktreeContext(props.runtime, activeScope, worktreeId)
+      if (token !== loadToken) return
+      const previous = worktree()
       setWorktree(context)
-      if (context) {
-        // A re-resolved context whose generation moved is a re-fence: old
-        // markers die with their generation before the refresh re-proves.
-        setMarkerCache((current) => refenceStatusCache(current, context.generation))
-        await loadDirectory(context, '')
-        await refreshMarkers()
+      if (!context) {
+        setNodes([])
+        // The selected session's worktree is still being prepared (or is past
+        // what one read covers): check again rather than binding to another.
+        if (worktreeId !== undefined) scheduleNotReadyRetry()
+        return
       }
-    } catch {
+      retryDelay = NOT_READY_RETRY_MS
+      // A re-resolved context whose generation moved is a re-fence: old
+      // markers die with their generation before the refresh re-proves.
+      setMarkerCache((current) => refenceStatusCache(current, context.generation))
+      // A refresh of the same worktree keeps the folders the person opened.
+      const keep: ReadonlySet<string> =
+        previous?.worktreeId === context.worktreeId ? expanded() : new Set<string>()
+      const [tree] = await Promise.all([listTree(context, keep), refreshMarkers(context)])
+      if (token !== loadToken) return
+      setNodes(tree.nodes)
+      setExpanded(tree.expanded)
+    } catch (reply) {
+      if (token !== loadToken) return
       setWorktree(undefined)
+      setNodes([])
+      if (worktreeId !== undefined) setNotice(describeError(reply))
     }
-  })
+  }
+
+  function scheduleNotReadyRetry(): void {
+    const delay = retryDelay
+    retryDelay = Math.min(retryDelay * 2, NOT_READY_RETRY_MAX_MS)
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      setContextVersion((version) => version + 1)
+    }, delay)
+  }
 
   const exec = <T = unknown,>(
     context: WorktreeContext,
@@ -241,40 +350,89 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     body: Record<string, unknown>
   ) => executeOperation<T>(props.runtime, activeScope, operation, body, rootTarget(context))
 
-  async function loadDirectory(
+  /** Every browsable entry of one directory, following its cursor. */
+  async function listDirectory(
     context: WorktreeContext,
-    relativePath: string,
-    cursor?: string
-  ): Promise<void> {
+    relativePath: string
+  ): Promise<readonly FileEntry[]> {
     const activeScope = scope()
-    if (!activeScope) return
-    const page = await exec<{ items: readonly FileEntry[]; nextCursor?: string }>(
-      context,
-      activeScope,
-      'dev.files.list',
-      {
-        worktreeId: context.worktreeId,
-        path: pathIn(context, relativePath.length === 0 ? '.' : relativePath),
-        ...(cursor ? { cursor } : {}),
-        limit: LIST_PAGE,
-        ...(cursor !== undefined ? { cursor } : {}),
-        // Dotfiles and what Git ignores are listed unless the person turned that off in Settings.
-        ...(filesPreferences().showHidden ? {} : { includeHidden: false }),
+    if (!activeScope) return []
+    const entries: FileEntry[] = []
+    let cursor: string | undefined
+    do {
+      const page: { items: readonly FileEntry[]; nextCursor?: string } = await exec(
+        context,
+        activeScope,
+        'dev.files.list',
+        {
+          worktreeId: context.worktreeId,
+          path: pathIn(context, relativePath.length === 0 ? '.' : relativePath),
+          limit: LIST_PAGE,
+          ...(cursor !== undefined ? { cursor } : {}),
+          // Dotfiles and what Git ignores are listed unless the person turned that off in Settings.
+          ...(filesPreferences().showHidden ? {} : { includeHidden: false }),
+        }
+      )
+      // Git's own bookkeeping folder (or, in a session worktree, its one-line pointer file) is not
+      // something to browse or edit from here; it would only invite a stray edit.
+      for (const entry of page.items) {
+        if (entry.path.relativePath.split('/').at(-1) !== '.git') entries.push(entry)
       }
-    )
-    // Git's own bookkeeping folder (or, in a session worktree, its one-line pointer file) is not
-    // something to browse or edit from here; it would only invite a stray edit.
-    const browsable = page.items.filter(
-      (entry) => entry.path.relativePath.split('/').at(-1) !== '.git'
-    )
-    setNodes((current) => mergeListing(current, browsable))
-    if (page.nextCursor) await loadDirectory(context, relativePath, page.nextCursor)
+      cursor = page.nextCursor
+    } while (cursor)
+    return entries
   }
 
-  async function refreshMarkers(): Promise<void> {
-    const context = worktree()
+  /**
+   * The root listing plus every still-expanded folder, built off-screen and
+   * published once: a refresh re-reads what is open (so a create, rename or
+   * delete shows up) without collapsing the tree or flashing it empty. A
+   * folder that no longer lists (deleted, renamed) or whose parent is closed
+   * drops out of the expanded set.
+   */
+  async function listTree(
+    context: WorktreeContext,
+    keep: ReadonlySet<string>
+  ): Promise<{ nodes: readonly FileTreeNode[]; expanded: ReadonlySet<string> }> {
+    const reachable = [...keep].filter((path) => {
+      for (let at = path.indexOf('/'); at !== -1; at = path.indexOf('/', at + 1)) {
+        if (!keep.has(path.slice(0, at))) return false
+      }
+      return true
+    })
+    const [root, ...listed] = await Promise.all([
+      listDirectory(context, ''),
+      ...reachable.map((path) =>
+        listDirectory(context, path).catch((): readonly FileEntry[] | undefined => undefined)
+      ),
+    ])
+    let tree = mergeListing([], root ?? [])
+    const open = new Set<string>()
+    const order = reachable
+      .map((path, at) => ({ path, entries: listed[at] }))
+      .toSorted((left, right) => depthOf(left.path) - depthOf(right.path))
+    for (const { path, entries } of order) {
+      const parent = path.lastIndexOf('/')
+      // A folder whose parent did not list (or is gone) is not reachable any more.
+      if (!entries || (parent !== -1 && !open.has(path.slice(0, parent)))) continue
+      if (!findNode(tree, path)) continue
+      tree = mergeListing(tree, entries)
+      open.add(path)
+    }
+    return { nodes: tree, expanded: open }
+  }
+
+  async function loadDirectory(context: WorktreeContext, relativePath: string): Promise<void> {
+    const browsable = await listDirectory(context, relativePath)
+    // The worktree moved on while this read was in flight: its entries belong to another tree.
+    if (worktree() !== context) return
+    setNodes((current) => mergeListing(current, browsable))
+  }
+
+  async function refreshMarkers(context = worktree()): Promise<void> {
     const activeScope = scope()
     if (!context || !activeScope) return
+    const token = ++markerToken
     try {
       const status = await executeOperation<{
         entries: readonly {
@@ -290,6 +448,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         { worktreeId: context.worktreeId, limit: GIT_STATUS_LIMIT },
         { kind: 'worktree', id: context.worktreeId, generation: context.generation }
       )
+      if (token !== markerToken || worktree()?.worktreeId !== context.worktreeId) return
       setMarkerCache(cacheStatus(markerMap(status.entries), context.generation))
       // `dev.git.status` has no cursor and the provider slices at `limit`, so
       // a worktree with more changed paths than that is silently partial: the
@@ -298,6 +457,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       // too rather than presenting a partial set as the whole one.
       setStatusTruncated(status.entries.length >= GIT_STATUS_LIMIT)
     } catch {
+      if (token !== markerToken || worktree()?.worktreeId !== context.worktreeId) return
       // Read-only pane, honest cache: a failed read publishes nothing — the
       // markers clear (a miss is a miss), never stale badges labeled fresh.
       setMarkerCache(invalidateStatus)
@@ -320,17 +480,20 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         setNotice(describeError(reply))
       }
     }
+    if (worktree() !== context) return
     const next = new Set(expanded())
     next.add(node.relativePath)
     setExpanded(next)
   }
 
+  /**
+   * Re-resolves the context and re-reads the tree and its markers in one
+   * load (the resource above). Open folders stay open.
+   */
   async function refresh(): Promise<void> {
     setNotice(undefined)
-    setNodes([])
-    setExpanded(new Set<string>())
     setContextVersion((version) => version + 1)
-    await refreshMarkers()
+    await currentLoad
   }
 
   async function searchContents(value: string): Promise<void> {
@@ -655,8 +818,16 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   // onOpenFile path as tree selection. Bounded to 20 results.
   const [quickOpenOpen, setQuickOpenOpen] = createSignal(false)
   const [quickOpenQuery, setQuickOpenQuery] = createSignal('')
-  const loadedPaths = (): readonly string[] => flattenPaths(nodes())
-  const quickOpenResults = (): readonly string[] => fuzzyQuickOpen(loadedPaths(), quickOpenQuery())
+  // Memos: the toolbar, the result list and its empty state all read the same
+  // ranking, and the flattened path list only changes when the tree does.
+  // Only walked while a picker is showing; the tree changes on every expand.
+  const loadedPaths = createMemo((): readonly string[] =>
+    quickOpenOpen() || filter().length > 0 ? flattenPaths(nodes()) : []
+  )
+  const quickOpenResults = createMemo((): readonly string[] =>
+    fuzzyQuickOpen(loadedPaths(), quickOpenQuery())
+  )
+  const filterResults = createMemo((): readonly string[] => fuzzyQuickOpen(loadedPaths(), filter()))
 
   // A plain search box over a list of buttons: cmdk and the Kobalte dialog it
   // sits in cost more bytes than the whole picker, for a non-modal list under
@@ -1214,7 +1385,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             when={filter().length === 0}
             fallback={
               <div class="dev-files__tree">
-                <For each={fuzzyQuickOpen(loadedPaths(), filter())}>
+                <For each={filterResults()}>
                   {(path) => (
                     <Button
                       type="button"

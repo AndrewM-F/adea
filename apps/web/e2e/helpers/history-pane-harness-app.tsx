@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import type { HarnessRun, RuntimeEvent, RuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'

@@ -45,6 +45,9 @@ writeFileSync(join(clientRoot, DESKTOP_TARGET_FILE), serializeDesktopTarget(targ
 run('node', ['scripts/check-desktop-sim-payload.mjs', '--client', 'apps/web/dist-desktop/client'], {
   cwd: repositoryRoot,
 })
+run('node', ['scripts/check-client-css-urls.mjs', '--client', 'apps/web/dist-desktop/client'], {
+  cwd: repositoryRoot,
+})
 console.log(
   `desktop client: ${clientRoot} (${target.mode} build, cloud origin ${target.cloudOrigin})`
 )

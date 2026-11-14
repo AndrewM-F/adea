@@ -212,7 +212,7 @@ describe('terminal transport', () => {
     harness.transport.dispose()
   })
 
-  test('synchronous replay is acknowledged after connect returns its socket', () => {
+  test('synchronous replay is acknowledged after connect returns its socket', async () => {
     const harness = makeHarness(
       {},
       {
@@ -232,6 +232,8 @@ describe('terminal transport', () => {
     harness.transport.start('0')
 
     expect(harness.output.map((entry) => entry.text)).toEqual(['synchronous replay'])
+    // Acks are batched for a few milliseconds.
+    await Bun.sleep(20)
     expect(harness.sockets[0]!.frames).toContainEqual({
       type: 'ack',
       throughSequence: '0',
@@ -475,7 +477,8 @@ describe('terminal transport', () => {
       await Bun.sleep(5)
       if (frameType === 'ack') {
         harness.server!.deliver(data('0', 'ack trigger'))
-        await Bun.sleep(5)
+        // Acks are batched for a few milliseconds before the send.
+        await Bun.sleep(20)
       }
       if (frameType === 'heartbeat') {
         await waitFor(() => harness.sockets[0]!.closed.length > 0, 'the failed heartbeat send')
@@ -557,9 +560,32 @@ describe('terminal transport', () => {
     harness.server!.deliver(data('2', ' three'))
     await waitFor(() => harness.output.length === 3, 'live output')
     expect(harness.output.map((entry) => entry.text)).toEqual(['one ', 'two', ' three'])
-    // Every data chunk acknowledges credit back to the server.
+    // The output taken is acknowledged back to the server: one ack covers every chunk taken in
+    // its batch, returns their credit, and names the last sequence.
+    await Bun.sleep(20)
     const acks = harness.server!.frames.filter((frame) => frame.type === 'ack')
-    expect(acks).toHaveLength(3)
+    expect(acks.at(-1)).toMatchObject({ throughSequence: '2' })
+    const credit = acks.reduce(
+      (total, frame) => total + (frame as { availableCreditBytes: number }).availableCreditBytes,
+      0
+    )
+    expect(credit).toBe(new TextEncoder().encode('one two three').byteLength)
+    expect(harness.transport.snapshot().unackedBytes).toBe(0)
+    harness.transport.dispose()
+  })
+
+  test('a burst of output frames is acknowledged with one ack', async () => {
+    const harness = makeHarness()
+    harness.transport.start('0')
+    await Bun.sleep(5)
+    const before = harness.server!.frames.filter((frame) => frame.type === 'ack').length
+    for (let index = 0; index < 50; index += 1) harness.server!.deliver(data(String(index), 'x'))
+    await waitFor(() => harness.output.length === 50, 'the burst')
+    expect(harness.transport.snapshot().unackedBytes).toBe(50)
+    await Bun.sleep(20)
+    const acks = harness.server!.frames.filter((frame) => frame.type === 'ack').slice(before)
+    expect(acks).toEqual([{ type: 'ack', throughSequence: '49', availableCreditBytes: 50 }])
+    expect(harness.transport.snapshot().unackedBytes).toBe(0)
     harness.transport.dispose()
   })
 

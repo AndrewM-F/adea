@@ -29,6 +29,7 @@ import { RefreshCw, SlidersHorizontal, Sparkles, TriangleAlert } from 'lucide-so
 import {
   Suspense,
   lazy,
+  createComputed,
   createEffect,
   createMemo,
   createResource,
@@ -40,6 +41,7 @@ import {
   Switch,
   type Resource,
 } from 'solid-js'
+import { createStore, reconcile, unwrap } from 'solid-js/store'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -77,6 +79,7 @@ import {
   storageRows,
   storageTotals,
   type OwnedServerRow,
+  type ServerGroup,
   type ServerRow,
   worktreeTitle,
 } from './resources-view-model'
@@ -328,6 +331,19 @@ export function ResourcesPane(props: ResourcesPaneProps) {
       rememberedWorktreeTitles,
     })
   )
+  // What the Servers tab draws: the same groups, reconciled by id into a store,
+  // so a poll that only moved numbers updates those cells in place instead of
+  // remounting every section and row every couple of seconds (which also lost
+  // focus, hover and the reader's place in the list).
+  const [drawn, setDrawn] = createStore<{ groups: ServerGroup[] }>({ groups: [] })
+  // A copy is reconciled: the store writes into what it holds, and the model's
+  // objects (held by the stop/restart intent) must not change under it.
+  createComputed(() =>
+    setDrawn('groups', reconcile(structuredClone(groups()) as ServerGroup[], { key: 'id' }))
+  )
+  /** The model's own row for a drawn one, so an action never holds a store proxy. */
+  const modelRow = (row: ServerRow): ServerRow =>
+    rows().find((candidate) => candidate.id === row.id) ?? unwrap(row)
   const machine = () => current()?.machine
   const memory = createMemo(() => memoryBreakdown(groups(), machine()))
   const storageList = createMemo(() =>
@@ -773,13 +789,13 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                     </TabsList>
                     <TabsContent value="servers">
                       <ServersTab
-                        groups={groups()}
+                        groups={drawn.groups}
                         {...(foreignNote() ? { foreignNote: foreignNote() } : {})}
                         actions={{
                           busy: stopIntent() !== undefined,
                           onDetails: (row) => setView({ kind: 'detail', rowId: row.id }),
-                          onStop: openStop,
-                          onRestart: openRestart,
+                          onStop: (row) => openStop(modelRow(row)),
+                          onRestart: (row) => openRestart(modelRow(row)),
                         }}
                       />
                     </TabsContent>

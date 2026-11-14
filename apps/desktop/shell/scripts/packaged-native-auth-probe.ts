@@ -330,7 +330,8 @@ export function runNativeAuthProbe(options: {
 
     // 2. The production desktop-auth store's own three entries, over the
     //    same port, with synthetic values carrying this run's marker.
-    const store = createDesktopAuthStore({ dataDir: directory, port })
+    // Every read must reach the credential store: the probe qualifies its round trip.
+    const store = createDesktopAuthStore({ dataDir: directory, port, cacheMs: 0 })
     const attemptValue = {
       codeChallenge: token + token,
       codeVerifier: token + token,

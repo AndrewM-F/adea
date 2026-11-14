@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -168,6 +168,124 @@ describe('primary device content keys', () => {
       expect(primaryContentKey(identity, 'wsp_other', 1).raw).not.toEqual(
         primaryContentKey(identity, CP_WORKSPACE, 1).raw
       )
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('content key state on disk', () => {
+  async function setup() {
+    const directory = mkdtempSync(join(tmpdir(), 'content-keys-state-'))
+    const statePath = join(directory, 'state.json')
+    const parts = await world()
+    const target = cloud()
+    const run = (current: Awaited<ReturnType<typeof parts.keyring>>) =>
+      publishContentKeyWraps({
+        cloudOrigin: 'https://octy.ink',
+        workspaceId: 'workspace',
+        headers: {},
+        identity,
+        keyring: current,
+        primary: parts.primary,
+        statePath,
+        now: () => new Date(start),
+        fetchImpl: target.fetchImpl,
+      })
+    const revokedKeyring = () =>
+      parts.keyring(3, [
+        parts.session(parts.browser, parts.browserKey),
+        parts.session(parts.phone, parts.phoneKey, { revokedAt: '2026-10-31T00:05:00.000Z' }),
+      ])
+    // The normal history: the state exists from the first publication, before any revocation.
+    const begin = async () =>
+      expect(
+        await run(
+          await parts.keyring(2, [
+            parts.session(parts.browser, parts.browserKey),
+            parts.session(parts.phone, parts.phoneKey),
+          ])
+        )
+      ).toBe('published')
+    return { directory, statePath, target, run, revokedKeyring, begin, ...parts }
+  }
+
+  test('a lost state file never restarts the versions once a key was revoked', async () => {
+    const { directory, statePath, target, run, revokedKeyring, begin } = await setup()
+    try {
+      await begin()
+      expect(await run(await revokedKeyring())).toBe('published')
+      expect(JSON.parse(readFileSync(statePath, 'utf8')).ckv).toBe(2)
+      rmSync(statePath)
+      // Version 1 again would be a key the revoked phone may hold: refuse instead.
+      expect(await run(await revokedKeyring())).toBe('refused')
+      expect(target.published).toHaveLength(2)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('a damaged or torn state file is refused, not trusted or restarted', async () => {
+    const { directory, statePath, target, run, revokedKeyring, begin } = await setup()
+    try {
+      await begin()
+      expect(await run(await revokedKeyring())).toBe('published')
+      const good = readFileSync(statePath, 'utf8')
+      for (const damaged of [
+        good.slice(0, Math.floor(good.length / 2)),
+        '',
+        JSON.stringify({ ckv: 4 }),
+        JSON.stringify({ ...JSON.parse(good), revokedKeyIds: 'nope' }),
+        JSON.stringify({ ...JSON.parse(good), wrapped: { key: [0] } }),
+        JSON.stringify({ ...JSON.parse(good), rotatedAt: 'yesterday' }),
+      ]) {
+        writeFileSync(statePath, damaged)
+        expect(await run(await revokedKeyring())).toBe('refused')
+        expect(readFileSync(statePath, 'utf8')).toBe(damaged)
+      }
+      expect(target.published).toHaveLength(2)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('with nothing revoked a missing or damaged state starts over safely', async () => {
+    const { directory, statePath, run, keyring, session, browser, browserKey } = await setup()
+    try {
+      const current = await keyring(2, [session(browser, browserKey)])
+      writeFileSync(statePath, '{"ckv":')
+      expect(await run(current)).toBe('published')
+      expect(JSON.parse(readFileSync(statePath, 'utf8'))).toMatchObject({
+        ckv: 1,
+        revokedKeyIds: [],
+        wrapped: { [browser.keyId]: [1] },
+      })
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('the state is replaced whole: a crash mid-write leaves the previous state readable', async () => {
+    const { directory, statePath, run, revokedKeyring, begin } = await setup()
+    try {
+      await begin()
+      expect(await run(await revokedKeyring())).toBe('published')
+      const before = readFileSync(statePath, 'utf8')
+      // What a crash between the write and the rename leaves: a stray temporary beside the state,
+      // which is never read.
+      writeFileSync(`${statePath}.0123456789ab.tmp`, before.slice(0, 10))
+      expect(await run(await revokedKeyring())).toBe('unchanged')
+      expect(readFileSync(statePath, 'utf8')).toBe(before)
+      rmSync(`${statePath}.0123456789ab.tmp`)
+      // A new state goes in by rename, never by rewriting the file in place, and leaves no
+      // temporary of its own.
+      rmSync(statePath)
+      writeFileSync(statePath, JSON.stringify({ ...JSON.parse(before), revokedKeyIds: [] }))
+      const inode = statSync(statePath).ino
+      expect(await run(await revokedKeyring())).toBe('published')
+      expect(JSON.parse(readFileSync(statePath, 'utf8')).ckv).toBe(3)
+      expect(statSync(statePath).ino).not.toBe(inode)
+      expect(readdirSync(directory)).toEqual(['state.json'])
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

@@ -684,18 +684,55 @@ async function runRipgrep(input: {
   return matches
 }
 
-function probeRipgrep(rgPath: string): boolean {
-  try {
-    const proc = Bun.spawnSync([rgPath, '--version'], {
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' },
-      stdout: 'ignore',
-      stderr: 'ignore',
-      timeout: 5000,
-    })
-    return proc.exitCode === 0
-  } catch {
-    return false
+/** How long a failed probe is trusted before the next search re-checks (an install lands). */
+const RIPGREP_MISSING_RECHECK_MS = 30_000
+
+const ripgrepProbes = new Map<string, { available: Promise<boolean>; checkedAt: number }>()
+
+function ripgrepProbeKey(rgPath: string): string {
+  return `${rgPath}\0${process.env.PATH ?? ''}`
+}
+
+/**
+ * Whether `rgPath --version` runs. Probed asynchronously, once per binary and
+ * PATH: a found binary stays found (a search that then fails to spawn it
+ * forgets the result), a missing one is re-checked after a short interval. The
+ * previous synchronous probe on every search stalled the shell's event loop.
+ */
+export function probeRipgrep(rgPath: string, now = Date.now()): Promise<boolean> {
+  const key = ripgrepProbeKey(rgPath)
+  const cached = ripgrepProbes.get(key)
+  if (cached && now - cached.checkedAt < RIPGREP_MISSING_RECHECK_MS) return cached.available
+  if (cached) {
+    // Past the recheck interval only a missing binary is probed again.
+    const previous = cached.available
+    return previous.then((available) => (available ? true : probeRipgrepAgain(rgPath, now)))
   }
+  return probeRipgrepAgain(rgPath, now)
+}
+
+function probeRipgrepAgain(rgPath: string, now: number): Promise<boolean> {
+  const available = (async () => {
+    try {
+      const proc = Bun.spawn([rgPath, '--version'], {
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' },
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'ignore',
+        timeout: 5000,
+      })
+      return (await proc.exited) === 0
+    } catch {
+      return false
+    }
+  })()
+  ripgrepProbes.set(ripgrepProbeKey(rgPath), { available, checkedAt: now })
+  return available
+}
+
+/** Drop a cached probe, so the next search checks the binary again. */
+export function forgetRipgrepProbe(rgPath: string): void {
+  ripgrepProbes.delete(ripgrepProbeKey(rgPath))
 }
 
 // ─── Registrar ──────────────────────────────────────────────────────────────
@@ -1764,7 +1801,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       const body = devOperationDecoders['dev.files.search'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
       const rgPath = input.rgPath?.() ?? 'rg'
-      if (!probeRipgrep(rgPath))
+      if (!(await probeRipgrep(rgPath)))
         throw devError(
           'capability_unavailable',
           'no ripgrep binary is available on this runtime node; install rg for project search',
@@ -1785,6 +1822,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         globs: (body.globs as readonly string[] | undefined) ?? [],
         matchCap,
         observedAt: nowIso(now),
+      }).catch((error: unknown) => {
+        // The binary may have moved since it was probed.
+        forgetRipgrepProbe(rgPath)
+        throw error
       })
       // Attach the live file identity where the file still exists; a match
       // whose file vanished between match and identity fill is dropped.

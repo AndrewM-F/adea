@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 
 import {
+  catalogIfNoneMatch,
   inboundCorrelation,
   marketplaceCatalogPage,
   proxyMarketplaceCatalog,
@@ -56,6 +57,12 @@ async function configureSigning() {
 /** The mapped Control Plane scope the first suite's workspace resolves to. */
 const SCOPE = 'wsp_01JABCDEF0123456789ABCDEFG'
 const mapped = { resolveControlPlaneScope: async () => ({ workspaceId: SCOPE }) }
+
+function readIfNoneMatch(value: string) {
+  return catalogIfNoneMatch(
+    new Request('https://app.example/', { headers: { 'if-none-match': value } })
+  )
+}
 
 describe('marketplace Control Plane proxy', () => {
   test('emits canonical opaque identifiers in service envelopes', async () => {
@@ -228,6 +235,64 @@ describe('marketplace Control Plane proxy', () => {
     // Verbatim passthrough: the envelope reaches the caller unparsed.
     expect(await response.text()).toBe(envelope)
     expect(sawCredential).toBeTrue()
+  })
+
+  test('revalidates the catalog with If-None-Match and passes a 304 through', async () => {
+    await configureSigning()
+    const tag = 'W/"abc123.def456"'
+    const sent: (string | null)[] = []
+    globalThis.fetch = (async (_input, init) => {
+      const ifNoneMatch = new Headers(init?.headers).get('if-none-match')
+      sent.push(ifNoneMatch)
+      return ifNoneMatch === tag
+        ? new Response(null, { status: 304, headers: { etag: tag } })
+        : new Response('{"data":{}}', {
+            headers: { 'content-type': 'application/json', etag: tag },
+          })
+    }) as typeof fetch
+
+    const fresh = await proxyMarketplaceCatalog(
+      { userId: 'user-1', workspaceId: 'workspace-1' },
+      {},
+      mapped
+    )
+    expect(fresh.status).toBe(200)
+    expect(fresh.headers.get('etag')).toBe(tag)
+    expect(await fresh.text()).toBe('{"data":{}}')
+
+    const unchanged = await proxyMarketplaceCatalog(
+      { userId: 'user-1', workspaceId: 'workspace-1', ifNoneMatch: tag },
+      { requestId: 'edge-req-304' },
+      mapped
+    )
+    expect(unchanged.status).toBe(304)
+    expect(unchanged.headers.get('etag')).toBe(tag)
+    expect(unchanged.headers.get('x-request-id')).toBe('edge-req-304')
+    expect(unchanged.body).toBeNull()
+    expect(sent).toEqual([null, tag])
+  })
+
+  test('never copies an upstream content-encoding onto the decoded body', async () => {
+    await configureSigning()
+    globalThis.fetch = (async () =>
+      new Response('{"data":{}}', {
+        headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' },
+      })) as typeof fetch
+    const response = await proxyMarketplaceCatalog(
+      { userId: 'user-1', workspaceId: 'workspace-1' },
+      {},
+      mapped
+    )
+    expect(response.headers.get('content-encoding')).toBeNull()
+  })
+
+  test('forwards only well-formed entity tags', () => {
+    expect(readIfNoneMatch('W/"a.b"')).toBe('W/"a.b"')
+    expect(readIfNoneMatch('"a", W/"b"')).toBe('"a", W/"b"')
+    expect(readIfNoneMatch('*')).toBeUndefined()
+    expect(readIfNoneMatch('W/a')).toBeUndefined()
+    expect(readIfNoneMatch(`"${'a'.repeat(2048)}"`)).toBeUndefined()
+    expect(catalogIfNoneMatch(new Request('https://app.example/'))).toBeUndefined()
   })
 
   test('preserves the upstream status when the Control Plane rejects a read', async () => {

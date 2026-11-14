@@ -330,6 +330,16 @@ export async function ensureBootstrapWorkspaces(
   database: AgentHqDatabase,
   owner: UserPrincipalRef
 ): Promise<WorkspaceSummary[]> {
+  // Read-only fast path. Bootstrap runs on every app open, reconnect and
+  // remount, and almost always finds the Home it created before: then the list
+  // already shows exactly one personal root through a live owner membership, and
+  // the owner lock, the promotion check and the membership upsert below would
+  // all be no-ops. Anything else (no root yet, a legacy root to promote, a
+  // missing membership) takes the locked path.
+  const existing = (await workspacesForUser(database, owner)).map(({ sortOrder, workspace }) =>
+    workspaceSummary(workspace, sortOrder, owner.userId)
+  )
+  if (existing.filter((summary) => summary.isPersonal).length === 1) return existing
   return database.transaction(async (transaction) => {
     await transaction
       .select({ id: users.id })

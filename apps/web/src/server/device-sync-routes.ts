@@ -143,7 +143,7 @@ export async function handleDeviceSync(
     const envelope =
       action.kind === 'read'
         ? readEnvelope(credential, correlation, action.operation, authorized.payload, nowMs)
-        : commandEnvelope(credential, correlation, {
+        : await commandEnvelope(credential, correlation, {
             operation: action.operation,
             // Every sync command is idempotent in the Control Plane's own tables.
             idempotencyKey: `device-sync:${crypto.randomUUID()}`,

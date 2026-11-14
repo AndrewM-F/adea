@@ -14,6 +14,7 @@ import {
 } from '@adea-ai/types/portable-export'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
+import { readBoundedJson } from './bounded-request-body'
 import { isConversationUuid } from './conversation-request'
 import { withDesktopWorkspaceCors } from './desktop-workspace'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
@@ -46,57 +47,6 @@ function portableErrorResponse(request: Request, status: number, body: Record<st
     }),
     request
   )
-}
-
-/**
- * Read a request body with a hard byte bound. A declared length over the bound
- * is refused before any byte is read; an undeclared or understated length is
- * still refused as soon as the stream crosses the bound.
- */
-async function readBoundedJson(
-  request: Request,
-  limit: number
-): Promise<{ ok: true; value: unknown } | { ok: false; status: 400 | 413 }> {
-  const declared = request.headers.get('content-length')
-  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit))
-    return { ok: false, status: 413 }
-  if (!request.body || request.signal.aborted) return { ok: false, status: 400 }
-  const reader = request.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  const onAbort = () => {
-    void reader.cancel().catch(() => undefined)
-  }
-  request.signal.addEventListener('abort', onAbort, { once: true })
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (request.signal.aborted) return { ok: false, status: 400 }
-      if (done) break
-      total += value.byteLength
-      if (total > limit) {
-        void reader.cancel().catch(() => undefined)
-        return { ok: false, status: 413 }
-      }
-      chunks.push(value)
-    }
-  } catch {
-    return { ok: false, status: 400 }
-  } finally {
-    request.signal.removeEventListener('abort', onAbort)
-    reader.releaseLock()
-  }
-  const bytes = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  try {
-    return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) as unknown }
-  } catch {
-    return { ok: false, status: 400 }
-  }
 }
 
 /**
@@ -160,7 +110,7 @@ export async function portableImportResponse(
     return workspaceUnavailableResponse(request)
   const read = await readBoundedJson(request, PORTABLE_API_MAX_BYTES)
   if (!read.ok)
-    return read.status === 413
+    return read.reason === 'too_large'
       ? portableErrorResponse(request, 413, {
           error: 'too_large',
           maxBytes: PORTABLE_API_MAX_BYTES,

@@ -2229,7 +2229,14 @@ Selecting a leaf selects its worktree's most recent live session (the current
 selection when it is already on that leaf) and reports it through
 `onSelectionChange`, which keeps `?devProject`/`?devSession` deep links and
 `resolveDevSelection` authoritative; the top-bar breadcrumbs follow the
-selected leaf's project and checked-out branch. A leaf with no session starts
+selected leaf's project and checked-out branch. The resolved selection and the
+selected session's record are compared structurally (`sameDevSelection`;
+worktree, primary terminal, generation and state for the record), so a
+projection reload that resolves to the same session is not a selection change:
+`onSelectionChange` is not re-reported, the closed-terminal hint is kept, and a
+center terminal leaf keeps its mounted terminal (the leaf re-renders only when
+its scope, session, worktree or terminal changes) instead of re-attaching and
+replaying its scrollback. A leaf with no session starts
 one with `dev.session.create` on that worktree and selects it once the
 projection reloads. A project's "+" is "New worktree" (`dev.worktree.create`
 with an inline branch name, based on the binding's default base ref, else the
@@ -4651,10 +4658,27 @@ xterm. A selected optional web font finishes loading before xterm measures its
 characters and refits the existing pane; if that changes its measured columns
 or rows, the pane sends the new dimensions through the same generation-bound
 `dev.terminal.resize` path used for surface resizes (and only when resize/manage
-is enabled). Failed font loads retain the declared system fallback. Replacing
+is enabled). A surface resize (a split drag, a window resize) refits at most
+once per animation frame and sends the PTY its new size once the size has held
+for 100 ms, so full-screen programs do not redraw at every intermediate size.
+Failed font loads retain the declared system fallback. Replacing
 a font choice or disposing the pane invalidates pending font completions.
 Typography updates preserve the stream, output, selection, focus, and editor
 draft.
+
+Links in a terminal (detected URLs and OSC 8 hyperlinks) open only through the
+host's consented external-open seam: on the desktop the Dev workspace passes
+the shell's external-link handoff down to every runtime terminal, and only
+`http` and `https` links are offered. A host without the seam (the web lane)
+reports the link as not opened; the pane never opens a URL on its own
+authority.
+
+A runtime terminal pane keeps the terminal it shows across a capability
+re-read: revalidating the same scope keeps the last snapshot on screen, and a
+ready, loading, ready flip for the same scope, session, worktree and terminal
+neither returns the pane to "Connecting…" nor resolves and attaches again. The
+host's shell profiles are read once per runtime and scope and shared by every
+pane for five minutes; an empty answer (a failed or refused read) is not kept.
 
 The terminal pane downloads only its base terminal (xterm, fit, web links)
 when it opens; the WebGL renderer and the search addon are separate on-demand
@@ -4826,7 +4850,7 @@ Scanner defaults:
 - cache by repo/common-dir identity plus manifest/ignore fingerprints;
 - recommendations are previews; scanning never executes install/bootstrap.
 
-Watchers coalesce bursts for 250 ms, cap refresh concurrency at 4, prioritize
+Watchers coalesce bursts for 500 ms, cap refresh concurrency at 4, prioritize
 visible rows, and degrade to explicit refresh plus a 60-second minimum
 fingerprint interval. There is no steady per-row subprocess polling.
 
@@ -5953,7 +5977,17 @@ a handle that errors mid-stream, degrades exactly once to a stat-fingerprint
 lane (root/`.git/HEAD`/`.git/index` facts, no subprocess, no traversal)
 checked no faster than the watcher/status floor (60 seconds) and only
 demand-driven from reads — there is no steady per-row subprocess polling.
-Bursts coalesce for 250 ms into ONE invalidation and at most one refresh,
+Events that cannot move status are dropped before coalescing: under `.git/`
+only the index, `HEAD`, the merge-state heads, `packed-refs`, `info/exclude`
+and `refs/**` count (object, log and lock writes, including a refresh's own
+index lock, do not). A path under a `node_modules`, `dist`, `.turbo` or
+`target` directory is dropped only once git has answered that the directory
+is ignored and tracks no file beneath it (`git check-ignore` plus
+`git ls-files`, cached per directory and forgotten on any `.gitignore`,
+`info/exclude` or index change); until then, or on any doubt, it invalidates,
+so an edit to a tracked `dist/` file is never lost. An event without a
+filename always counts.
+Bursts coalesce for 500 ms into ONE invalidation and at most one refresh,
 and the named limits live in `STATUS_WATCHER_LIMITS`
 (`coalesceMs`, `maxRefreshConcurrency`, `fingerprintMinIntervalMs`).
 Refresh concurrency is capped at 4 through a gate shared by a host's
@@ -6015,6 +6049,32 @@ bookkeeping are ignored. A push never carries status bytes, so pull remains
 the correctness path; when the event surface is absent — a web non-desktop
 runtime, or a bridge predating the listen seam — panes keep generation-fenced
 pull unchanged.
+
+All subscribers share one bridge listener: the surface opens the
+`git.statusInvalidated` transport with the first admitted subscriber, decodes
+each frame once and fans it out, and closes it when the last subscriber leaves.
+The capability gate and the service's `capabilitySnapshot` share one
+`dev.capability.snapshot` read per scope: concurrent callers share the
+in-flight read, and a granted reply is reused for a short TTL (2 s); a refused
+or failed read is never cached.
+
+The Files and Source Control panes bind to the selected session's worktree and
+follow it: they stay mounted across a session switch, so the worktree id is part
+of their context source, and a change clears everything the pane held (tree,
+expanded folders, markers, status, history, diff, pending confirmations) before
+re-resolving. When a session's worktree is named, the context resolves to that
+worktree only: a worktree that is missing, archived or not `ready` yet leaves
+the pane in its not-ready state and re-checks on a capped backoff — it never
+falls back to another ready worktree, because every later stage, commit,
+create or delete would land there. Only a pane with no selected worktree takes
+the first ready one. Resolution pages `dev.worktree.list` (bounded) and checks
+each item's shape rather than casting the reply. Every renderer read is
+latest-wins: a context load, status read, history read or diff read that a
+newer one superseded publishes nothing. Push invalidations are coalesced for
+150 ms into one status read, a refresh re-reads the root and every open folder
+off-screen and publishes once (open folders stay open; the status read happens
+once per refresh), and independent reads (tree and markers; status and
+history) run in parallel.
 
 The shell bridge's legacy SSE subscription token is event-scoped. The
 `POST /__adea/events-token` request MUST authenticate the channel and mint a
@@ -8772,7 +8832,7 @@ never truncates silently or allocates an unbounded fallback.
 | terminal              | 64 KiB chunks; 4 MiB/10,000-chunk memory ring; 256 MiB/session; 2 GiB/workspace; 4,096 sealed segments/session; 8 subscribers; 1 MiB input/subscriber queue                                                                                                                    |
 | terminal liveness     | 15-second heartbeat; unhealthy at 45 seconds; reconnect 250 ms exponential to 30 seconds; checkpoint ≤5 seconds and each 1 MiB                                                                                                                                                 |
 | scanner               | depth 16; 100,000 entries; 10,000 packages; 2 MiB/manifest; 10 seconds; concurrency 8                                                                                                                                                                                          |
-| watcher/status        | 250 ms coalesce; refresh concurrency 4; degraded fingerprint no faster than 60 seconds                                                                                                                                                                                         |
+| watcher/status        | 500 ms coalesce; refresh concurrency 4; degraded fingerprint no faster than 60 seconds                                                                                                                                                                                         |
 | include copy          | 1,000 regular files; 100 MiB total; 16 MiB/file                                                                                                                                                                                                                                |
 | bootstrap/teardown    | 15 minutes/step; 10 MiB output; one owned process group                                                                                                                                                                                                                        |
 | files                 | directory page 500; inline read/write 256 KiB on the control path; bulk via `file-bytes-v1` stream (64 MiB, 64 KiB frames, 1 MiB read credit); editable 8 MiB; preview 64 MiB; 30-second operation; tree plans: depth 64, 5,000 items, 256 MiB copy volume, 10-minute plan TTL |
@@ -10229,8 +10289,9 @@ consent card shown when the first git repository is added, and the Dev sidebar. 
   `app.gitbutler.com` and `releases.gitbutler.com` over https (no redirects), checks the byte size
   against the reply, verifies the download with `codesign --verify --strict`, and runs GitButler's
   official `but-installer` with no TTY, `GITBUTLER_NONINTERACTIVE=1` and
-  `GITBUTLER_VERSION=<tested>` under a 5-minute timeout. Progress is polled through `status`;
-  `cancelInstall` aborts it. Adea never installs through Homebrew, never runs a global
+  `GITBUTLER_VERSION=<tested>` under a 5-minute timeout. Progress is polled through `status`
+  (every 700 ms while the window is visible; failed reads back off exponentially to 15 s and the
+  poll stops after 10 in a row, until a card tracks the install again); `cancelInstall` aborts it. Adea never installs through Homebrew, never runs a global
   `but agent setup`, and never edits dotfiles. On Linux (aarch64, x86_64) there is no `codesign`,
   so the installer runs only when GitButler's installer info publishes a `sha256` that matches the
   download; GitButler publishes none today, so Install is refused with a pointer to the manual

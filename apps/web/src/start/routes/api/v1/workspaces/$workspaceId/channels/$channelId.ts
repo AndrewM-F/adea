@@ -20,6 +20,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../../server/bounded-request-body'
 
 type Context = { params: { channelId: string; workspaceId: string } }
 
@@ -66,7 +67,7 @@ async function patch(request: Request, { params }: Context) {
   const expectedVersion = readConversationVersion(request)
   let body: Record<string, unknown>
   try {
-    body = (await request.json()) as Record<string, unknown>
+    body = (await readJsonRequest(request)) as Record<string, unknown>
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

@@ -21,6 +21,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 
 /**
  * POST a revocation (#1178). The body names a member (`participant`) and, to revoke one of their
@@ -42,7 +43,7 @@ async function post(
     return workspaceUnavailableResponse(request)
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

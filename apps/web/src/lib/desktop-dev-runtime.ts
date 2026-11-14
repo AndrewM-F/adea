@@ -127,6 +127,48 @@ export function decodeStatusInvalidated(value: unknown): DevGitStatusInvalidated
   }
 }
 
+/** How long one capability snapshot read is shared between callers. */
+const CAPABILITY_SNAPSHOT_TTL_MS = 2_000
+
+/**
+ * One `dev.capability.snapshot` read per scope, shared. Opening Dev View read
+ * the snapshot up to five times (the workspace, the utility host, and the
+ * capability gate of every push subscriber). Concurrent callers share the
+ * in-flight read, and a granted reply is reused for a short TTL; a refusal or
+ * a failed read is never cached, so the next caller asks again.
+ */
+export function createCapabilitySnapshotReader(
+  execute: (command: DevCommand) => Promise<DevReply>,
+  options: { ttlMs?: number; now?: () => number } = {}
+): (scope: Scope) => Promise<DevReply> {
+  const ttlMs = options.ttlMs ?? CAPABILITY_SNAPSHOT_TTL_MS
+  const now = options.now ?? Date.now
+  type Entry = { pending: Promise<DevReply> } | { reply: DevReply; at: number }
+  const entries = new Map<string, Entry>()
+  return (scope) => {
+    const key = `${scope.accountId}\u0000${scope.workspaceId}\u0000${scope.runtimeNodeId}`
+    const entry = entries.get(key)
+    if (entry && 'pending' in entry) return entry.pending
+    if (entry && now() - entry.at < ttlMs) return Promise.resolve(entry.reply)
+    const pending = execute(
+      buildDevCommand({ operation: 'dev.capability.snapshot', scope, body: {} })
+    )
+    const record: Entry = { pending }
+    entries.set(key, record)
+    pending.then(
+      (reply) => {
+        if (entries.get(key) !== record) return
+        if (reply.ok) entries.set(key, { reply, at: now() })
+        else entries.delete(key)
+      },
+      () => {
+        if (entries.get(key) === record) entries.delete(key)
+      }
+    )
+    return pending
+  }
+}
+
 /**
  * Builds the push-event surface from the injected bridge (M12): typed,
  * capability-checked, generation-fenced delivery of the shell's
@@ -135,23 +177,26 @@ export function decodeStatusInvalidated(value: unknown): DevGitStatusInvalidated
  * snapshot (read through the authenticated command path) grants
  * `dev.git.read` — fail closed. Returns undefined when the bridge predates
  * the listen surface; consumers then keep generation-fenced pull.
+ *
+ * Every subscriber shares one bridge listener: the transport opens with the
+ * first admitted subscriber, decodes each frame once and fans it out, and
+ * closes when the last one leaves.
  */
 export function createDesktopEventSurface(options: {
   bridge: BridgeLike
   execute: (command: DevCommand) => Promise<DevReply>
+  /** The shared snapshot read; one is made from `execute` when absent. */
+  readCapabilitySnapshot?: (scope: Scope) => Promise<DevReply>
 }): DevEventSubscription | undefined {
-  const { bridge, execute } = options
+  const { bridge } = options
   if (typeof bridge.listen !== 'function') return undefined
+  const readGrants =
+    options.readCapabilitySnapshot ?? createCapabilitySnapshotReader(options.execute)
 
   /** Capability gate: subscribe only when the scope may read git status. */
   async function maySubscribe(scope: Scope): Promise<boolean> {
     try {
-      const command = buildDevCommand({
-        operation: 'dev.capability.snapshot',
-        scope,
-        body: {},
-      })
-      const reply = await execute(command)
+      const reply = await readGrants(scope)
       if (!reply.ok) return false
       const snapshot = reply.value as { granted?: readonly string[] } | undefined
       return (snapshot?.granted ?? []).includes(GIT_STATUS_CAPABILITY)
@@ -160,37 +205,68 @@ export function createDesktopEventSurface(options: {
     }
   }
 
+  const listeners = new Set<(event: DevGitStatusInvalidated) => void>()
+  let transport: Promise<(() => void) | undefined> | undefined
+
+  function openTransport(): void {
+    if (transport) return
+    const opening: Promise<(() => void) | undefined> = bridge
+      .listen(GIT_STATUS_INVALIDATED_EVENT, (message) => {
+        const payload = (message as { payload?: unknown } | undefined)?.payload
+        const parsed = decodeStatusInvalidated(payload)
+        if (!parsed) return // malformed frame dropped, never trusted
+        for (const listener of listeners) listener(parsed)
+      })
+      .then(
+        (dispose) => {
+          // Everyone left while the bind was in flight.
+          if (transport !== opening) closeQuietly(dispose)
+          return dispose
+        },
+        () => {
+          // Push unavailable; pull remains the fallback. A later subscriber may try again.
+          if (transport === opening) transport = undefined
+          return undefined
+        }
+      )
+    transport = opening
+  }
+
+  function closeTransportWhenIdle(): void {
+    if (listeners.size > 0 || !transport) return
+    const closing = transport
+    transport = undefined
+    void closing.then(closeQuietly)
+  }
+
   return {
     on(event, scope, listener) {
       if (event !== 'git.statusInvalidated') return () => undefined
       let closed = false
-      let dispose: (() => void) | undefined
-      void (async () => {
-        if (!(await maySubscribe(scope))) return // fail closed: no transport, no listener
-        if (closed) return
-        try {
-          dispose = await bridge.listen(GIT_STATUS_INVALIDATED_EVENT, (message) => {
-            if (closed) return
-            const payload = (message as { payload?: unknown } | undefined)?.payload
-            const parsed = decodeStatusInvalidated(payload)
-            if (!parsed) return // malformed frame dropped, never trusted
-            listener(parsed)
-          })
-          if (closed) dispose()
-        } catch {
-          dispose = undefined // push unavailable; pull remains the fallback
-        }
-      })()
+      // A listener of its own, so one subscriber's teardown never removes another's.
+      const deliver = (parsed: DevGitStatusInvalidated) => {
+        if (!closed) listener(parsed)
+      }
+      void maySubscribe(scope).then((admitted) => {
+        if (!admitted || closed) return // fail closed: no transport, no listener
+        listeners.add(deliver)
+        openTransport()
+      })
       return () => {
+        if (closed) return
         closed = true
-        try {
-          dispose?.()
-        } catch {
-          /* teardown is best-effort */
-        }
-        dispose = undefined
+        listeners.delete(deliver)
+        closeTransportWhenIdle()
       }
     },
+  }
+}
+
+function closeQuietly(dispose: (() => void) | undefined): void {
+  try {
+    dispose?.()
+  } catch {
+    /* teardown is best-effort */
   }
 }
 
@@ -274,12 +350,23 @@ export function createDesktopDevRuntimeService(
   // Push-event surface (M12): typed, capability-checked, generation-fenced
   // delivery of `git.statusInvalidated` over the bridge's signed listen path.
   // Absent on a web non-desktop runtime — panes keep generation-fenced pull.
-  const events = bridge && execute ? createDesktopEventSurface({ bridge, execute }) : undefined
+  const readCapabilitySnapshot = execute ? createCapabilitySnapshotReader(execute) : undefined
+  const events =
+    bridge && execute
+      ? createDesktopEventSurface({ bridge, execute, readCapabilitySnapshot })
+      : undefined
 
   if (options.scope) {
-    return createBoundService({ execute, shellScope: options.scope, streams, events })
+    return createBoundService({
+      execute,
+      shellScope: options.scope,
+      streams,
+      events,
+      readCapabilitySnapshot,
+    })
   }
   if (!execute || !bridgeInvoke || typeof window === 'undefined') return unavailable
+  const sharedSnapshot = readCapabilitySnapshot ?? createCapabilitySnapshotReader(execute)
 
   // Authoritative scope projection: the shell's verified binding, fetched
   // over the signed legacy channel. A refusal keeps the service unavailable
@@ -438,12 +525,7 @@ export function createDesktopDevRuntimeService(
       if (!scope || !sameScope(scope, requestedScope)) {
         return unavailable.capabilitySnapshot(requestedScope)
       }
-      const command = buildDevCommand({
-        operation: 'dev.capability.snapshot',
-        scope,
-        body: {},
-      })
-      const reply = await execute(command)
+      const reply = await sharedSnapshot(scope)
       return reply.ok ? readSnapshot(reply, scope) : unavailable.capabilitySnapshot(requestedScope)
     },
     execute: async (command) => {
@@ -475,11 +557,14 @@ function createBoundService(options: {
   shellScope: Scope
   streams?: DevStreamTransport
   events?: DevEventSubscription
+  readCapabilitySnapshot?: (scope: Scope) => Promise<DevReply>
 }): DevRuntimeService {
   const { shellScope } = options
   const execute = options.execute
   const unavailable = createUnavailableDevRuntimeService({ reason: 'channel_unauthenticated' })
   if (!execute) return unavailable
+  const readCapabilitySnapshot =
+    options.readCapabilitySnapshot ?? createCapabilitySnapshotReader(execute)
   return {
     state: () => ({ status: 'ready' }),
     preferenceScope: () => shellScope,
@@ -493,12 +578,7 @@ function createBoundService(options: {
       return toProjection(projects, sessions)
     },
     capabilitySnapshot: async (requestedScope) => {
-      const command = buildDevCommand({
-        operation: 'dev.capability.snapshot',
-        scope: requestedScope,
-        body: {},
-      })
-      const reply = await execute(command)
+      const reply = await readCapabilitySnapshot(requestedScope)
       return reply.ok
         ? readSnapshot(reply, requestedScope)
         : unavailable.capabilitySnapshot(requestedScope)

@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { createSignal, onCleanup, onMount } from 'solid-js'
 import { render } from 'solid-js/web'

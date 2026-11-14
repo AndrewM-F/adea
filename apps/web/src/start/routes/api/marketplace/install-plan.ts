@@ -20,6 +20,7 @@ import {
   marketplaceInvalidRequest,
   marketplaceProxyErrorResponse,
 } from '../../../../server/marketplace-route'
+import { readJsonRequest } from '../../../../server/bounded-request-body'
 
 function isPlanInput(value: unknown): value is {
   pluginId: string
@@ -57,7 +58,7 @@ async function post(request: Request) {
   if (!resolution) return workspaceUnavailableResponse(request, 401)
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return marketplaceInvalidRequest(request, 'Invalid marketplace plan request')
   }

@@ -33,6 +33,19 @@ import { GitButlerMark } from './mark'
 
 /** How often a running install is polled for progress. */
 export const GITBUTLER_INSTALL_POLL_MS = 700
+/** The longest wait between reads after failed ones. */
+export const GITBUTLER_INSTALL_POLL_MAX_MS = 15_000
+/** Consecutive failed reads after which the poll stops (a stopped runtime answers nothing). */
+export const GITBUTLER_INSTALL_MAX_FAILURES = 10
+
+/** The wait before the next read: the steady cadence, doubled per consecutive failure, capped. */
+export function gitButlerPollDelay(failures: number): number {
+  if (failures <= 0) return GITBUTLER_INSTALL_POLL_MS
+  return Math.min(
+    GITBUTLER_INSTALL_POLL_MS * 2 ** Math.min(failures, 16),
+    GITBUTLER_INSTALL_POLL_MAX_MS
+  )
+}
 
 export const GITBUTLER_INSTALLED_DESCRIPTION =
   'Sessions now share one checkout, each on its own branch.'
@@ -46,7 +59,21 @@ const tracker: {
   /** Bumped to start or stop the poll; a stale round never reports. */
   generation: number
   running: boolean
-} = { listeners: new Set(), client: undefined, generation: 0, running: false }
+  /** Consecutive failed reads. */
+  failures: number
+} = { listeners: new Set(), client: undefined, generation: 0, running: false, failures: 0 }
+
+const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+
+/** Runs `next` once the page is visible again. */
+function whenVisible(next: () => void): void {
+  const onVisibility = () => {
+    if (pageHidden()) return
+    document.removeEventListener('visibilitychange', onVisibility)
+    next()
+  }
+  document.addEventListener('visibilitychange', onVisibility)
+}
 
 /** The success toast. */
 export function announceGitButlerInstalled(state: GitButlerState): void {
@@ -61,13 +88,19 @@ export function gitButlerInstallSucceeded(state: GitButlerState): boolean {
   return state.install.state === 'idle' && state.gitbutler.state === 'installed'
 }
 
-function poll(generation: number): void {
+function poll(generation: number, delay = GITBUTLER_INSTALL_POLL_MS): void {
   setTimeout(() => {
     const client = tracker.client
     if (generation !== tracker.generation || !client) return
+    // A hidden window does not poll; it reads again (and reports) when it comes back.
+    if (pageHidden()) {
+      whenVisible(() => poll(generation, 0))
+      return
+    }
     void client.status().then(
       (state) => {
         if (generation !== tracker.generation) return
+        tracker.failures = 0
         // Read before notifying: a card that hears the outcome closes and leaves the set.
         const watched = tracker.listeners.size > 0
         for (const listener of tracker.listeners) listener(state)
@@ -86,11 +119,18 @@ function poll(generation: number): void {
           })
       },
       () => {
-        // A missed read is retried; the runtime keeps the install's state.
-        if (generation === tracker.generation) poll(generation)
+        // A missed read is retried with a growing wait; the runtime keeps the install's state.
+        // A runtime that stopped answering ends the poll; the next card that tracks restarts it.
+        if (generation !== tracker.generation) return
+        tracker.failures += 1
+        if (tracker.failures >= GITBUTLER_INSTALL_MAX_FAILURES) {
+          stopGitButlerInstallTracking()
+          return
+        }
+        poll(generation, gitButlerPollDelay(tracker.failures))
       }
     )
-  }, GITBUTLER_INSTALL_POLL_MS)
+  }, delay)
 }
 
 /**
@@ -116,6 +156,7 @@ export function trackGitButlerInstall(
 export function stopGitButlerInstallTracking(): void {
   tracker.generation += 1
   tracker.running = false
+  tracker.failures = 0
   tracker.client = undefined
 }
 

@@ -6,6 +6,7 @@ import { withDesktopWorkspaceCors } from './desktop-workspace'
 import { authorizeWorkspace } from './workspace-authorization'
 import { resolveWorkspacePrincipal } from './workspace-principal'
 import { workspaceUnavailableResponse } from './workspace-response'
+import { readJsonRequest } from './bounded-request-body'
 
 /**
  * Complete a RuntimeNode pairing.
@@ -40,7 +41,7 @@ export function runtimeNodeRefusalResponse(request: Request, error: unknown) {
 /** The request body as JSON, or undefined when it is not JSON. */
 export async function readJsonBody(request: Request): Promise<unknown | undefined> {
   try {
-    return await request.json()
+    return await readJsonRequest(request)
   } catch {
     return undefined
   }

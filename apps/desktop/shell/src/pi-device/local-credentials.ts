@@ -431,8 +431,23 @@ function isSecret(value: unknown): value is string {
 export async function boundedText(request: Request): Promise<string | null> {
   const declared = Number(request.headers.get('content-length') ?? '0')
   if (declared > MAX_BODY_BYTES) return null
-  const bytes = await request.arrayBuffer()
-  return bytes.byteLength > MAX_BODY_BYTES ? null : new TextDecoder().decode(bytes)
+  if (!request.body) return ''
+  // A chunked body declares no length: count it as it arrives and stop at the cap, rather than
+  // buffering the whole of it first.
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined)
+      return null
+    }
+    chunks.push(value)
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks, total))
 }
 
 /**

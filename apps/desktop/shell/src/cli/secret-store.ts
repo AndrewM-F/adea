@@ -13,21 +13,22 @@
 //   symlink; anything else is refused rather than read or repaired.
 //
 // When the chosen store cannot answer, the command stops and names the other choice.
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   closeSync,
-  fsyncSync,
+  constants,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
   rmSync,
-  writeSync,
+  type Stats,
 } from 'node:fs'
 import { join } from 'node:path'
 
 import { createSystemVaultKeyStore, type VaultKeyStore } from '../dev-runtime/vault'
+import { writeFileDurably } from '../durable-file'
 
 const CLI_SECRET_STORES = ['keychain', 'file'] as const
 export type CliSecretStoreKind = (typeof CLI_SECRET_STORES)[number]
@@ -58,8 +59,12 @@ function ownerUid(): number | undefined {
 }
 
 /** Refuses a path that is a symlink, another user's, or open to group or others. */
-function assertOwnerOnly(path: string, kind: 'directory' | 'file', mode: number): void {
-  const stat = lstatSync(path)
+function assertOwnerOnly(
+  path: string,
+  kind: 'directory' | 'file',
+  mode: number,
+  stat: Stats = lstatSync(path)
+): void {
   const shapeOk = kind === 'directory' ? stat.isDirectory() : stat.isFile()
   const uid = ownerUid()
   if (
@@ -74,6 +79,17 @@ function assertOwnerOnly(path: string, kind: 'directory' | 'file', mode: number)
       `${path} must be a ${kind} owned by this user with mode ${mode.toString(8)}; fix it or remove it`
     )
   }
+}
+
+/** `O_NOFOLLOW` where the platform has it (not Windows, whose profile ACL is the boundary). */
+const NO_FOLLOW: number = constants.O_NOFOLLOW ?? 0
+const NON_BLOCK: number = process.platform === 'win32' ? 0 : (constants.O_NONBLOCK ?? 0)
+
+function unsafeFile(path: string): never {
+  throw new CliSecretStoreError(
+    'unsafe_permissions',
+    `${path} must be a file owned by this user with mode 600; fix it or remove it`
+  )
 }
 
 /**
@@ -99,13 +115,26 @@ export function createFileSecretStore(directory: string): VaultKeyStore {
       }
       assertOwnerOnly(directory, 'directory', 0o700)
       const path = slotPath(service, account)
+      // The file is opened without following a link and checked through the open descriptor,
+      // so a link swapped in after a check is never read.
+      let fd: number
       try {
-        lstatSync(path)
-      } catch {
-        return undefined
+        if (NO_FOLLOW === 0) assertOwnerOnly(path, 'file', 0o600)
+        // Non-blocking, so a FIFO planted in place of the file cannot hang the read.
+        fd = openSync(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK)
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'ENOENT') return undefined
+        if (code === 'ELOOP' || code === 'EMLINK') unsafeFile(path)
+        throw error
       }
-      assertOwnerOnly(path, 'file', 0o600)
-      const encoded = readFileSync(path, 'utf8').trim()
+      let encoded: string
+      try {
+        assertOwnerOnly(path, 'file', 0o600, fstatSync(fd))
+        encoded = readFileSync(fd, 'utf8').trim()
+      } finally {
+        closeSync(fd)
+      }
       if (!BASE64.test(encoded) || encoded.length % 4 !== 0)
         throw new CliSecretStoreError('corrupt', `${path} is not a secret this CLI wrote`)
       return Buffer.from(encoded, 'base64')
@@ -113,15 +142,8 @@ export function createFileSecretStore(directory: string): VaultKeyStore {
     set(service, account, key) {
       ensureDirectory()
       const path = slotPath(service, account)
-      const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
-      const fd = openSync(temporary, 'wx', 0o600)
-      try {
-        writeSync(fd, `${Buffer.from(key).toString('base64')}\n`)
-        fsyncSync(fd)
-      } finally {
-        closeSync(fd)
-      }
-      renameSync(temporary, path)
+      // A temporary file is flushed and renamed in, and removed if the rename fails.
+      writeFileDurably(path, `${Buffer.from(key).toString('base64')}\n`, { mode: 0o600 })
       assertOwnerOnly(path, 'file', 0o600)
     },
     delete(service, account) {
@@ -218,6 +240,50 @@ function probed(store: VaultKeyStore, message: string): VaultKeyStore {
   return store
 }
 
+/**
+ * How long one secret read is reused. A keychain read spawns `security` or `secret-tool` and
+ * blocks for tens of milliseconds (up to the 10 s timeout when the store is slow), and a running
+ * serve reads the session several times a round. The store this wraps is the only writer in the
+ * process, so a set or delete drops the cached read at once; a write by another `adea` process
+ * (a logout while serve runs, say) is seen within this time.
+ */
+export const CLI_SECRET_READ_CACHE_MS = 30_000
+
+const slotKey = (service: string, account: string) => `${service}\u0000${account}`
+// Callers may scrub what they are handed; the kept copy is never handed out.
+const copySecret = (value: Buffer | undefined) =>
+  value === undefined ? undefined : Buffer.from(value)
+
+/** Reuses each slot's last read for `ttlMs`; a write or delete drops it, and a failure is not kept. */
+export function cachedSecretStore(
+  store: VaultKeyStore,
+  options: Readonly<{ ttlMs?: number; now?: () => number }> = {}
+): VaultKeyStore {
+  const ttlMs = options.ttlMs ?? CLI_SECRET_READ_CACHE_MS
+  const now = options.now ?? Date.now
+  const reads = new Map<string, Readonly<{ value: Buffer | undefined; at: number }>>()
+  return {
+    get(service, account) {
+      const key = slotKey(service, account)
+      const at = now()
+      const kept = reads.get(key)
+      if (kept && at - kept.at < ttlMs) return copySecret(kept.value)
+      reads.delete(key)
+      const value = store.get(service, account)
+      reads.set(key, { value: copySecret(value), at })
+      return value
+    },
+    set(service, account, value) {
+      reads.delete(slotKey(service, account))
+      store.set(service, account, value)
+    },
+    delete(service, account) {
+      reads.delete(slotKey(service, account))
+      store.delete(service, account)
+    },
+  }
+}
+
 /** Opens the store the operator chose, or stops with the reason and the other choice. */
 export function openCliSecretStore(
   input: Readonly<{
@@ -227,6 +293,12 @@ export function openCliSecretStore(
     secretTool?: SecretToolRunner
     macKeychain?: () => VaultKeyStore
   }>
+): VaultKeyStore {
+  return cachedSecretStore(openUncachedCliSecretStore(input))
+}
+
+function openUncachedCliSecretStore(
+  input: Parameters<typeof openCliSecretStore>[0]
 ): VaultKeyStore {
   if (input.kind === 'file') return createFileSecretStore(join(input.dataDir, 'secrets'))
   const platform = input.platform ?? process.platform

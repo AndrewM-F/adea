@@ -16,7 +16,17 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Download, GitCommitHorizontal, RefreshCw } from 'lucide-solid'
-import { For, Show, createResource, createSignal, onCleanup, type JSX } from 'solid-js'
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  on,
+  onCleanup,
+  type JSX,
+} from 'solid-js'
 
 import type { DevRuntimeService } from '../platform'
 import {
@@ -83,6 +93,12 @@ export type SourceControlPaneProps = Readonly<{
 
 type StatusEntry = GitStatus['entries'][number]
 
+/** First re-check while the selected session's worktree is not ready yet; doubles up to the cap. */
+const NOT_READY_RETRY_MS = 1_500
+const NOT_READY_RETRY_MAX_MS = 15_000
+/** Coalesces a burst of `git.statusInvalidated` pushes into one status read. */
+const PUSH_INVALIDATION_DEBOUNCE_MS = 150
+
 type GitStatusReply = GitStatus
 
 /** Map key for a hunk's anchored bar button: group and hunk indexes. */
@@ -147,6 +163,15 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   // the pane simply keeps generation-fenced pull.
   let disposePush: (() => void) | undefined
   let pushWired = false
+  let statusTimer: ReturnType<typeof setTimeout> | undefined
+  /** Coalesces a burst of invalidations (a checkout touches many paths) into one read. */
+  function scheduleStatusRefresh(): void {
+    if (statusTimer !== undefined) clearTimeout(statusTimer)
+    statusTimer = setTimeout(() => {
+      statusTimer = undefined
+      void refreshStatus()
+    }, PUSH_INVALIDATION_DEBOUNCE_MS)
+  }
   function wirePushInvalidation(activeScope: Scope): void {
     if (pushWired) return
     pushWired = true
@@ -156,47 +181,143 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       const context = worktree()
       if (!context) return
       const decision = pushInvalidationDecision(context, event)
-      if (decision === 'invalidate') void refreshStatus()
+      if (decision === 'invalidate') scheduleStatusRefresh()
       else if (decision === 'refence') void refresh()
     })
   }
   onCleanup(() => disposePush?.())
 
-  createResource(contextVersion, async () => {
+  // Latest-wins tokens: a context load, status read or history read that a
+  // newer one superseded (a session switch, a refresh, a burst of push
+  // invalidations) publishes nothing, so an older reply never overwrites a
+  // newer one or lands on the worktree the person switched away from.
+  let loadToken = 0
+  let statusToken = 0
+  let historyToken = 0
+  let loadedWorktreeId: string | undefined | null = null
+  let currentLoad: Promise<void> = Promise.resolve()
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let retryDelay = NOT_READY_RETRY_MS
+  onCleanup(() => {
+    loadToken += 1
+    statusToken += 1
+    historyToken += 1
+    diffRenderToken += 1
+    if (retryTimer !== undefined) clearTimeout(retryTimer)
+    if (statusTimer !== undefined) clearTimeout(statusTimer)
+  })
+
+  /** Drops everything that belonged to the previous worktree. */
+  function resetForWorktree(): void {
+    // A status or history read still in flight for the previous worktree must
+    // publish nothing: it would land in the cleared pane and, under a shared
+    // generation, survive the next worktree's re-fence.
+    statusToken += 1
+    historyToken += 1
+    if (statusTimer !== undefined) clearTimeout(statusTimer)
+    statusTimer = undefined
+    setWorktree(undefined)
+    setStatusCache(emptyStatusCache<GitStatusReply>(0))
+    setHistory([])
+    setMessage('')
+    setNotice(undefined)
+    setConfirmDiscard(undefined)
+    diffRenderToken += 1
+    setDiffHunks([])
+    setDiffRendered(undefined)
+    setDiffFocus(undefined)
+    setDiffTarget(undefined)
+    setDiffMode('worktree')
+    hunkButtons.clear()
+  }
+
+  // The context follows the selected session's worktree: the pane stays
+  // mounted across a session switch, so the id is part of the source and a
+  // change re-resolves (and first clears) everything the pane holds. Status
+  // and history are independent reads and run together.
+  createResource(
+    () => ({
+      worktreeId: props.worktreeId,
+      version: contextVersion(),
+      ready: props.runtime.state().status === 'ready',
+    }),
+    ({ worktreeId }) => {
+      const token = ++loadToken
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
+      retryTimer = undefined
+      if (worktreeId !== loadedWorktreeId) {
+        loadedWorktreeId = worktreeId
+        retryDelay = NOT_READY_RETRY_MS
+        resetForWorktree()
+      }
+      currentLoad = loadContext(token, worktreeId)
+      return currentLoad
+    }
+  )
+
+  async function loadContext(token: number, worktreeId: string | undefined): Promise<void> {
     const activeScope = scope()
     if (!activeScope || props.runtime.state().status !== 'ready') return
     wirePushInvalidation(activeScope)
-    const context = await resolveWorktreeContext(
-      props.runtime,
-      activeScope,
-      props.worktreeId
-    ).catch(() => undefined)
-    setWorktree(context)
-    if (context) {
-      // A re-resolved context whose generation moved is a re-fence: the old
-      // cache dies with its generation before the refresh re-proves state.
-      setStatusCache((current) => refenceStatusCache(current, context.generation))
-      await refreshStatus()
+    let context: WorktreeContext | undefined
+    try {
+      context = await resolveWorktreeContext(props.runtime, activeScope, worktreeId)
+    } catch (reply) {
+      if (token !== loadToken) return
+      setWorktree(undefined)
+      setNotice(describeError(reply))
+      return
     }
-  })
+    if (token !== loadToken) return
+    setWorktree(context)
+    if (!context) {
+      // The selected session's worktree is still being prepared: check again
+      // rather than binding the pane to another worktree.
+      if (worktreeId !== undefined) scheduleNotReadyRetry()
+      return
+    }
+    retryDelay = NOT_READY_RETRY_MS
+    // A re-resolved context whose generation moved is a re-fence: the old
+    // cache dies with its generation before the refresh re-proves state.
+    const fenced = context
+    setStatusCache((current) => refenceStatusCache(current, fenced.generation))
+    await Promise.all([refreshStatus(), loadHistory()])
+  }
 
+  function scheduleNotReadyRetry(): void {
+    const delay = retryDelay
+    retryDelay = Math.min(retryDelay * 2, NOT_READY_RETRY_MAX_MS)
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      bumpContextVersion((version) => version + 1)
+    }, delay)
+  }
+
+  /** Re-resolves the context, then re-reads status and history once. */
   async function refresh(): Promise<void> {
     bumpContextVersion((version) => version + 1)
-    await refreshStatus()
-    await loadHistory()
+    await currentLoad
+  }
+
+  /** True while the pane is still bound to the worktree a read was issued for. */
+  function sameWorktree(context: WorktreeContext): boolean {
+    return worktree()?.worktreeId === context.worktreeId
   }
 
   async function refreshStatus(): Promise<void> {
     const context = worktree()
     const activeScope = scope()
     if (!context || !activeScope) return
+    const token = ++statusToken
     try {
       const reply = await exec<GitStatusReply>(context, activeScope, 'dev.git.status', {
         worktreeId: context.worktreeId,
         limit: 500,
       })
+      if (token !== statusToken || !sameWorktree(context)) return
       setStatusCache(cacheStatus(reply, context.generation))
     } catch (reply) {
+      if (token !== statusToken || !sameWorktree(context)) return
       // A failed read publishes nothing: the cache goes undefined (honest
       // miss), never stale-fresh.
       setStatusCache(invalidateStatus)
@@ -295,8 +416,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       })
       setMessage('')
       setNotice(undefined)
-      await refreshStatus()
-      await loadHistory()
+      await Promise.all([refreshStatus(), loadHistory()])
     } catch (reply) {
       setNotice(describeError(reply))
     }
@@ -322,12 +442,15 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const context = worktree()
     const activeScope = scope()
     if (!context || !activeScope) return
+    const token = ++historyToken
     try {
       const page = await exec<{
         items: readonly { sha: string; subject: string; authorName: string }[]
       }>(context, activeScope, 'dev.git.history', { worktreeId: context.worktreeId, limit: 20 })
+      if (token !== historyToken || !sameWorktree(context)) return
       setHistory(page.items)
     } catch (reply) {
+      if (token !== historyToken || !sameWorktree(context)) return
       setNotice(describeError(reply))
     }
   }
@@ -350,6 +473,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
           limit: 2000,
         }
       )
+      // The pane moved to another worktree while this read was in flight.
+      if (worktree() !== context) return
       setDiffHunks(page.items)
       setDiffRendered(undefined)
       const token = ++diffRenderToken
@@ -361,6 +486,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         setDiffFocus(firstDiffPosition(outcome.files))
       })
     } catch (reply) {
+      if (worktree() !== context) return
       setDiffHunks([])
       setDiffRendered(undefined)
       setDiffFocus(undefined)
@@ -407,15 +533,18 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     return groupStatus(current)
   }
 
+  // A plain reactive read: a `<Show>` callback returning a string is evaluated
+  // once, so the label kept the first branch after a checkout or a re-read.
+  const headerLabel = (): string => {
+    const current = status()
+    return current ? branchLabel(current) : 'no repository state'
+  }
+
   return (
     <section class="dev-sc" aria-label="Source control">
       <div class="dev-sc__header">
         <GitCommitHorizontal class="size-4" aria-hidden="true" />
-        <strong>
-          <Show when={status()} fallback={'no repository state'}>
-            {(current) => branchLabel(current())}
-          </Show>
-        </strong>
+        <strong>{headerLabel()}</strong>
         <ActionButton
           type="button"
           variant="outline"
@@ -682,22 +811,48 @@ function RemoteSection(props: {
   const [updateArmed, setUpdateArmed] = createSignal(false)
   const [remoteNotice, setRemoteNotice] = createSignal<string | undefined>()
 
+  // Keyed on the worktree and its repository, not on "a repository exists":
+  // switching between two sessions' worktrees re-reads the remote state
+  // instead of showing the previous worktree's pull request and checks.
   const remoteAvailable = () => props.worktree?.repoId !== undefined
-
-  createResource(remoteAvailable, async (available) => {
-    setRemoteNotice(undefined)
-    if (!available || !props.scope) return
-    try {
-      await executeOperation(props.runtime, props.scope, 'dev.github.account', {})
-    } catch (reply) {
-      setRemoteNotice(describeError(reply))
-      return
-    }
-    await loadRepository()
-    await loadPullRequest()
+  const remoteKey = createMemo(() => {
+    const context = props.worktree
+    return context?.repoId !== undefined
+      ? `${context.worktreeId}\u0000${context.repoId}`
+      : undefined
+  })
+  let remoteToken = 0
+  createEffect(
+    on(remoteKey, (key) => {
+      const token = ++remoteToken
+      setRemoteNotice(undefined)
+      setRepository(undefined)
+      setPullRequest(undefined)
+      setChecks([])
+      setPushArmed(false)
+      setUpdateArmed(false)
+      const activeScope = props.scope
+      if (key === undefined || !activeScope) return
+      void (async () => {
+        try {
+          await executeOperation(props.runtime, activeScope, 'dev.github.account', {})
+        } catch (reply) {
+          if (token === remoteToken) setRemoteNotice(describeError(reply))
+          return
+        }
+        if (token !== remoteToken) return
+        await loadRepository()
+        if (token !== remoteToken) return
+        await loadPullRequest()
+      })()
+    })
+  )
+  onCleanup(() => {
+    remoteToken += 1
   })
 
   async function loadRepository(): Promise<void> {
+    const token = remoteToken
     const activeScope = props.scope
     const repoId = props.worktree?.repoId
     if (!activeScope || !repoId) return
@@ -709,15 +864,18 @@ function RemoteSection(props: {
         { repoId },
         { kind: 'repository', id: repoId, generation: 0 }
       )
+      if (token !== remoteToken) return
       setRepository(repo)
       setRemoteNotice(undefined)
     } catch (reply) {
+      if (token !== remoteToken) return
       setRepository(undefined)
       setRemoteNotice(describeError(reply))
     }
   }
 
   async function loadPullRequest(): Promise<void> {
+    const token = remoteToken
     const activeScope = props.scope
     const repoId = props.worktree?.repoId
     if (!activeScope || !repoId) return
@@ -729,9 +887,11 @@ function RemoteSection(props: {
         { repoId, state: 'open', limit: 50 },
         { kind: 'repository', id: repoId, generation: 0 }
       )
+      if (token !== remoteToken) return
       const headRef = props.status?.headRef
       setPullRequest(page.items.find((pr) => headRef !== undefined && pr.headRef === headRef))
     } catch (reply) {
+      if (token !== remoteToken) return
       setPullRequest(undefined)
       setRemoteNotice(describeError(reply))
     }

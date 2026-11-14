@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RelayDeviceAnswer } from '@adea-ai/api-client/relay-device-fetch'
 import { createRelayModelConnections } from '@adea-ai/api-client/relay-model-connections'

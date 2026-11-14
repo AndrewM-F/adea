@@ -5,7 +5,7 @@
 //
 // Contract (docs/specs/dev-runtime.md, "Consolidated limits registry",
 // "watcher/status" row, and the project-scanner watcher rules this lane
-// shares): bursts coalesce for 250 ms into ONE invalidation and at most one
+// shares): bursts coalesce for 500 ms into ONE invalidation and at most one
 // refresh; refresh concurrency is capped (4 across the gate shared by a
 // host's watchers); when the watcher is unavailable the lane degrades to a
 // stat-fingerprint check no faster than once per 60 seconds — demand-driven
@@ -28,7 +28,7 @@ import { join } from 'node:path'
  *  Tightening is allowed; relaxing one requires a spec change. */
 export const STATUS_WATCHER_LIMITS = {
   /** Events within one window collapse into a single invalidation. */
-  coalesceMs: 250,
+  coalesceMs: 500,
   /** Concurrent status refreshes across the gate shared by watchers. */
   maxRefreshConcurrency: 4,
   /** Degraded-lane fingerprint check floor (spec: "no faster than"). */
@@ -51,9 +51,15 @@ export type StatusWatchEvent = Readonly<{
 
 export type WatcherHandle = Readonly<{ close(): void }>
 
-export type OpenWatcher = (
-  handlers: Readonly<{ onEvent(): void; onFailed(): void }>
-) => WatcherHandle | undefined
+/** Watcher callbacks. `onEvent` takes the changed path relative to the
+ *  worktree root when the platform reports one; an event without a path is
+ *  always relevant. */
+export type WatcherHandlers = Readonly<{
+  onEvent(filename?: string | Buffer | null): void
+  onFailed(): void
+}>
+
+export type OpenWatcher = (handlers: WatcherHandlers) => WatcherHandle | undefined
 
 export type Scheduler = (fn: () => void, ms: number) => () => void
 
@@ -117,6 +123,11 @@ export type StatusWatcherInput<T> = {
   /** Injected watcher handle factory; production wraps `fs.watch` recursive
    *  and returns undefined when the platform cannot. */
   openWatcher?: OpenWatcher
+  /** Asks git whether everything under a worktree-relative directory is
+   *  invisible to `git status` (ignored, nothing tracked beneath it). Events
+   *  under a build-output directory are dropped only once this answered
+   *  true; without it, or until it answers, they invalidate. */
+  isIgnoredDirectory?: (relativeDirectory: string) => Promise<boolean>
   /** Shared refresh gate; defaults to one gate per watcher. */
   gate?: ReturnType<typeof createRefreshGate>
   now?: () => number
@@ -124,14 +135,67 @@ export type StatusWatcherInput<T> = {
   limits?: typeof STATUS_WATCHER_LIMITS
 }
 
+/** Directory names whose churn is usually dependency installs or build
+ *  output. A name alone proves nothing (a repository may track `dist/`), so
+ *  these are only candidates: an event under one is dropped once git has
+ *  confirmed the directory is ignored and tracks nothing beneath it. */
+const BUILD_OUTPUT_SEGMENTS = new Set(['node_modules', 'dist', '.turbo', 'target'])
+
+/** Remembered directory answers per watcher; past this the cache starts over. */
+const IGNORED_DIRECTORY_CACHE_LIMIT = 256
+
+/** `.git` entries that move status: the index, HEAD, refs and merge state. */
+const STATUS_GIT_ENTRIES =
+  /^(?:index|HEAD|ORIG_HEAD|MERGE_HEAD|CHERRY_PICK_HEAD|REVERT_HEAD|packed-refs|info\/exclude|refs(?:\/.*)?)$/
+
+function watchSegments(filename: string | Buffer): string[] {
+  return filename.toString().replaceAll('\\', '/').split('/').filter(Boolean)
+}
+
+/**
+ * Whether a watcher event for `filename` (relative to the worktree root) can
+ * change the worktree's status as far as the path alone shows. Git's own
+ * object, log and lock writes (which a status refresh itself produces) are
+ * dropped; whether a build-output directory is ignored is git's call, made
+ * by the watcher. A platform that reports no filename is always relevant.
+ */
+export function statusWatchRelevant(filename: string | Buffer | null | undefined): boolean {
+  if (filename === null || filename === undefined) return true
+  const segments = watchSegments(filename)
+  if (segments.length === 0) return true
+  if (segments[0] === '.git') {
+    if (segments.length === 1) return true
+    return STATUS_GIT_ENTRIES.test(segments.slice(1).join('/'))
+  }
+  return true
+}
+
+/** The outermost build-output directory an event sits under, relative to the
+ *  worktree root (`apps/web/dist` for `apps/web/dist/client/index.html`). */
+function buildOutputDirectory(segments: readonly string[]): string | undefined {
+  if (segments[0] === '.git') return undefined
+  const at = segments.findIndex((segment) => BUILD_OUTPUT_SEGMENTS.has(segment))
+  return at === -1 ? undefined : segments.slice(0, at + 1).join('/')
+}
+
+/** Edits that can change what git ignores or tracks: any `.gitignore`, the
+ *  repository's exclude file, and the index (a `git add -f`). */
+function ignoreAnswersChanged(segments: readonly string[]): boolean {
+  if (segments.at(-1) === '.gitignore') return true
+  const entry = segments[0] === '.git' ? segments.slice(1).join('/') : undefined
+  return entry === 'index' || entry === 'info/exclude'
+}
+
 /** Production handle factory: recursive watch with deprecation-safe
  *  handling — unsupported platforms and mid-stream failures both degrade. */
 function openRecursiveFsWatcher(
   canonicalRoot: string,
-  handlers: Readonly<{ onEvent(): void; onFailed(): void }>
+  handlers: WatcherHandlers
 ): WatcherHandle | undefined {
   try {
-    const watcher = watch(canonicalRoot, { recursive: true }, () => handlers.onEvent())
+    const watcher = watch(canonicalRoot, { recursive: true }, (_kind, filename) => {
+      handlers.onEvent(filename)
+    })
     watcher.on('error', handlers.onFailed)
     return { close: () => watcher.close() }
   } catch {
@@ -166,8 +230,7 @@ export function createWorktreeStatusWatcher<T>(input: StatusWatcherInput<T>) {
     })
   const openWatcher =
     input.openWatcher ??
-    ((handlers: Readonly<{ onEvent(): void; onFailed(): void }>) =>
-      openRecursiveFsWatcher(input.canonicalRoot, handlers))
+    ((handlers: WatcherHandlers) => openRecursiveFsWatcher(input.canonicalRoot, handlers))
   const gate = input.gate ?? createRefreshGate(limits.maxRefreshConcurrency)
 
   let generation = input.generation
@@ -209,10 +272,58 @@ export function createWorktreeStatusWatcher<T>(input: StatusWatcherInput<T>) {
     emit(reason)
   }
 
+  // Git's answer per build-output directory: true means everything under it
+  // is invisible to `git status`. An ignore-rule or index change forgets all
+  // answers (the epoch discards lookups still in flight).
+  const ignoredDirectories = new Map<string, boolean>()
+  const lookups = new Set<string>()
+  let ignoreEpoch = 0
+
+  function forgetIgnoreAnswers(): void {
+    ignoreEpoch += 1
+    ignoredDirectories.clear()
+  }
+
+  function lookUpIgnored(directory: string): void {
+    const query = input.isIgnoredDirectory
+    if (!query || lookups.has(directory)) return
+    lookups.add(directory)
+    const epoch = ignoreEpoch
+    void query(directory)
+      .catch(() => false)
+      .then((ignored) => {
+        lookups.delete(directory)
+        if (stopped || epoch !== ignoreEpoch) return
+        if (ignoredDirectories.size >= IGNORED_DIRECTORY_CACHE_LIMIT) ignoredDirectories.clear()
+        ignoredDirectories.set(directory, ignored)
+      })
+  }
+
+  /** Whether a tree event can move status. Under a build-output directory it
+   *  is dropped only when git already said the directory is ignored; an
+   *  unknown answer invalidates (and asks), so a tracked `dist/` file edit
+   *  is never lost. */
+  function treeEventRelevant(filename: string | Buffer | null | undefined): boolean {
+    if (!statusWatchRelevant(filename)) return false
+    if (filename === null || filename === undefined) return true
+    const segments = watchSegments(filename)
+    if (ignoreAnswersChanged(segments)) {
+      forgetIgnoreAnswers()
+      return true
+    }
+    const directory = buildOutputDirectory(segments)
+    if (directory === undefined) return true
+    const known = ignoredDirectories.get(directory)
+    if (known === true) return false
+    if (known === undefined) lookUpIgnored(directory)
+    return true
+  }
+
   /** One refresh per burst: the coalesce window is scheduled only when no
    *  window is already pending, so a thousand-event burst ticks once. */
-  function onTreeEvent(): void {
+  function onTreeEvent(filename?: string | Buffer | null): void {
     if (stopped || mode !== 'watching') return
+    if (!treeEventRelevant(filename)) return
     if (coalesceCancel) return
     coalesceCancel = schedule(() => {
       coalesceCancel = undefined
@@ -299,6 +410,8 @@ export function createWorktreeStatusWatcher<T>(input: StatusWatcherInput<T>) {
     start(): void {
       if (mode !== 'stopped') return
       stopped = false
+      // The rules may have moved while nothing was watching.
+      forgetIgnoreAnswers()
       fingerprint = worktreeStatusFingerprint(input.canonicalRoot)
       lastFingerprintAt = now()
       handle = openWatcher({ onEvent: onTreeEvent, onFailed: onWatcherFailed })
@@ -342,6 +455,7 @@ export function createWorktreeStatusWatcher<T>(input: StatusWatcherInput<T>) {
       generation = nextGeneration
       revision += 1
       cache = undefined
+      forgetIgnoreAnswers()
       emit('refenced')
     },
 

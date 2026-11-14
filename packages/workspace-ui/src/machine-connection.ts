@@ -85,6 +85,16 @@ export function createMachineConnection(options: {
   const presenceMs = options.deps?.presenceMs ?? MACHINE_PRESENCE_MS
   const queryClient = useQueryClient()
   const [route, setRoute] = createSignal(0)
+  // Only message pages hold sealed bodies that a newly arrived content key opens. The channel list,
+  // transcripts and addressed turns read the same either way, so they are left alone.
+  const refetchSealedMessages = (workspaceId: string) =>
+    queryClient.invalidateQueries({
+      queryKey: ['workspaces', workspaceId, 'channels'],
+      predicate: (query) => query.queryKey[4] === 'messages',
+    })
+  // A slower connect for a workspace or machine the person has since left must not publish over
+  // the newer one.
+  let connectGeneration = 0
 
   // A workspace served by this machine itself needs no account, no relay and no presence: its
   // content key, turns, events and model connections are the machine's own, registered once.
@@ -102,7 +112,7 @@ export function createMachineConnection(options: {
         options.client.useMachineModelConnections(workspaceId, drivers.models)
         publishMachineSelection(workspaceId, LOCAL_MACHINE_SELECTION)
         publishSyncedLibrary(workspaceId, null)
-        void queryClient.invalidateQueries({ queryKey: ['workspaces', workspaceId, 'channels'] })
+        void refetchSealedMessages(workspaceId)
       })
     })
   )
@@ -112,6 +122,8 @@ export function createMachineConnection(options: {
       if (!workspaceId || !userId) return
       if (options.client.hasLocalAgent(workspaceId)) return
       const timer = setInterval(() => {
+        // A hidden window shows no picker; the next read after it is shown again catches up.
+        if (globalThis.document?.visibilityState === 'hidden') return
         void readSelection({
           client: options.client,
           workspaceId,
@@ -144,6 +156,7 @@ export function createMachineConnection(options: {
       ([workspaceId, userId, chosenDeviceId]) => {
         if (!workspaceId || !userId) return
         if (options.client.hasLocalAgent(workspaceId)) return
+        const generation = ++connectGeneration
         const canManage = async () =>
           (await import('./project-share-model')).canManageSharing(
             (await options.client.listWorkspaceMembers(workspaceId)).members,
@@ -164,15 +177,13 @@ export function createMachineConnection(options: {
             })
           )
           .then((connection) => {
+            if (generation !== connectGeneration) return
             publishMachineSelection(workspaceId, {
               machines: connection.machines,
               choice: connection.choice,
             })
             publishSyncedLibrary(workspaceId, connection.synced)
-            if (connection.historyOpens)
-              void queryClient.invalidateQueries({
-                queryKey: ['workspaces', workspaceId, 'channels'],
-              })
+            if (connection.historyOpens) void refetchSealedMessages(workspaceId)
           })
           .catch(() => undefined)
       }

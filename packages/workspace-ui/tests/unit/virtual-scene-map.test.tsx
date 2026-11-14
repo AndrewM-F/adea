@@ -162,7 +162,7 @@ function mount() {
     ),
     root
   )
-  return { opened, reads }
+  return { opened, reads, queryClient }
 }
 
 const node = (id: string) => document.querySelector<SVGGElement>(`[data-scene-entity="${id}"]`)
@@ -269,6 +269,18 @@ test('unmounting disposes every scene node', async () => {
   dispose?.()
   dispose = undefined
   expect(document.querySelectorAll('[data-scene-entity]')).toHaveLength(0)
+})
+
+test('a burst of conversation list refetches reads lead turns once', async () => {
+  const { reads, queryClient } = mount()
+  await settle()
+  const before = reads.length
+  for (let index = 0; index < 3; index += 1) {
+    await queryClient.invalidateQueries({ queryKey: ['workspaces', WS, 'channels'] })
+  }
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  await settle()
+  expect(reads.length - before).toBe(2)
 })
 
 test('coordination copy', () => {

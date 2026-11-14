@@ -2,14 +2,15 @@
 // (components/pi-sync/<cpWorkspaceId>.json): the log cursor (also the rollback floor), the clock,
 // and per item the opened head entries plus what the file on disk last matched. It holds paths, so
 // it stays on this machine with owner-only permissions; nothing in it is ever sent anywhere.
-import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type { ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
 import type { SyncHlc } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import type { OpenedSyncEntry } from '@adea-ai/api-client/device-sync'
+
+import { writeFileDurably } from '../../durable-file'
 
 /** A put or delete entry that no other known entry of its item replaces. */
 export type SyncHead = Exclude<OpenedSyncEntry, { kind: 'rewrap' }>
@@ -34,8 +35,11 @@ export type SyncedItem = {
   sent?: string
   /** The heads a local edit was based on, kept when a remote change arrived before it was sent. */
   base?: string[]
-  /** Copies of other devices' losing concurrent versions this device wrote. */
-  copies?: { entryId: string; path: string; sha256: string }[]
+  /**
+   * Copies of other devices' losing concurrent versions this device wrote. `metadata` is the
+   * copy's local stat identity when it last matched `sha256`, so an untouched copy is not re-hashed.
+   */
+  copies?: { entryId: string; path: string; sha256: string; metadata?: string }[]
   /** This device's losing versions it already turned into their own item. */
   resolved?: string[]
   deletedAt?: string
@@ -82,15 +86,16 @@ export function readPiSyncState(path: string): PiSyncState {
   return value
 }
 
+/** The state file's text. */
+export function serializePiSyncState(state: PiSyncState): string {
+  return `${JSON.stringify(state)}\n`
+}
+
 /** Written to a temporary file and renamed, so a crash leaves the old state or the new one. */
-export function writePiSyncState(path: string, state: PiSyncState): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
-  try {
-    writeFileSync(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 })
-    renameSync(temporary, path)
-  } catch (error) {
-    rmSync(temporary, { force: true })
-    throw error
-  }
+export function writePiSyncState(
+  path: string,
+  state: PiSyncState,
+  text: string = serializePiSyncState(state)
+): void {
+  writeFileDurably(path, text)
 }

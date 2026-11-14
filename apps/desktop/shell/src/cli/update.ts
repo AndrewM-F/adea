@@ -12,8 +12,10 @@
 //   and the `adea` link in `ADEA_BIN_DIR` (default `~/.local/bin`).
 // - Windows: releases under `%LOCALAPPDATA%\Programs\adea-cli` and the `bin\adea.cmd` shim there.
 //
-// The release that is running keeps its files, since a service may still run it; older ones are
-// removed. Nothing is changed until the new release has passed every check.
+// The release that is running keeps its files, since a service may still run it, and so does any
+// release an installed service unit still names (a unit written before units named the launcher
+// link); older ones are removed. Nothing is changed until the new release has passed every check.
+// Staging directories an interrupted update left behind are swept at the start of the next one.
 import { createHash } from 'node:crypto'
 import {
   existsSync,
@@ -22,6 +24,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -37,6 +40,7 @@ import { discoverSignedRelease } from '@adea-ai/app-framework/update-discovery'
 import { downloadVerifiedRelease } from '@adea-ai/app-framework/update-download'
 
 import releaseConfig from '../../../release-config.json' with { type: 'json' }
+import { serviceUnitPath } from './service-units'
 
 const CLI_UPDATE_REPOSITORY = 'adea-ai/adea'
 // Adea publishes only daily and stable; development uses the Adea (Dev) developer app.
@@ -47,6 +51,11 @@ export type CliPlatform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
 /** The largest archive an update downloads; a release is far smaller. */
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
 const RELEASE_ROOT = /^adea-cli-v(.+)-(macos-arm64|linux-x64|windows-x64)$/
+/** What an update stages in the releases directory, and an interrupted one may leave there. */
+const UPDATE_LEFTOVER =
+  /^(\.adea-update-.+|\.adea-cli-v.+-(macos-arm64|linux-x64|windows-x64)\.new)$/
+/** Leftovers younger than this may belong to an update still running, and are left alone. */
+const UPDATE_LEFTOVER_AGE_MS = 60 * 60_000
 
 /** The platform of a release root directory (`adea-cli-v<version>-<platform>`), or null. */
 function releaseRootPlatform(name: string): CliPlatform | null {
@@ -143,6 +152,97 @@ export function locateCliInstall(
     current: name,
     link: { kind: 'symlink', path: join(binDir, 'adea') },
   }
+}
+
+/**
+ * The launcher on PATH when it is the one the install scripts made and it runs a release in this
+ * install (`adea update` keeps it pointed at the newest one); null otherwise.
+ */
+export function installedLauncher(install: CliInstall): string | null {
+  return linkOwnership(install) === 'owned' ? install.link.path : null
+}
+
+/** Whether the PATH entry is the installer's (`owned`), absent, or someone else's. */
+function linkOwnership(install: CliInstall): 'owned' | 'missing' | 'foreign' {
+  const { path } = install.link
+  if (install.link.kind === 'shim') {
+    if (!existsSync(path)) return 'missing'
+    return /\\adea-cli-[^\\]+\\bin\\adea\.cmd"/.test(readFileSync(path, 'utf8'))
+      ? 'owned'
+      : 'foreign'
+  }
+  let existing: string
+  try {
+    if (!lstatSync(path).isSymbolicLink()) return 'foreign'
+    existing = readlinkSync(path)
+  } catch {
+    return 'missing'
+  }
+  const resolved = isAbsolute(existing) ? existing : resolve(dirname(path), existing)
+  const owner = relative(install.releasesDir, resolved).split(sep)
+  return owner.length === 3 && releaseRootPlatform(owner[0]!) !== null && owner[1] === 'bin'
+    ? 'owned'
+    : 'foreign'
+}
+
+/** Removes staging directories an interrupted update left behind (Ctrl-C skips `finally`). */
+function sweepUpdateLeftovers(releasesDir: string, now: number): void {
+  let entries: string[]
+  try {
+    entries = readdirSync(releasesDir)
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    if (!UPDATE_LEFTOVER.test(entry)) continue
+    const path = join(releasesDir, entry)
+    try {
+      if (now - lstatSync(path).mtimeMs < UPDATE_LEFTOVER_AGE_MS) continue
+      rmSync(path, { recursive: true, force: true })
+    } catch {
+      // Gone already, or not ours to remove: the next update tries again.
+    }
+  }
+}
+
+/** Release directories an installed service unit names; an update never removes them. */
+function releasesNamedByServiceUnits(
+  install: CliInstall,
+  environment: Record<string, string | undefined>,
+  home: string | undefined
+): Set<string> {
+  const platform =
+    install.platform === 'windows-x64'
+      ? 'win32'
+      : install.platform === 'linux-x64'
+        ? 'linux'
+        : 'darwin'
+  const path = serviceUnitPath(platform, {
+    ...(home === undefined ? {} : { home }),
+    ...(environment.ADEA_DATA_DIR ? { dataDir: environment.ADEA_DATA_DIR } : {}),
+  })
+  const named = new Set<string>()
+  if (!path) return named
+  let unit: string
+  try {
+    unit = readFileSync(path, 'utf8')
+  } catch {
+    return named
+  }
+  // Compare real paths too: the releases directory may be reached through a link.
+  const prefixes = new Set([install.releasesDir])
+  try {
+    prefixes.add(realpathSync(install.releasesDir))
+  } catch {
+    // The directory was just listed; a failure here only narrows the comparison.
+  }
+  for (const entry of readdirSync(install.releasesDir))
+    if (
+      releaseRootPlatform(entry) !== null &&
+      [...prefixes].some((prefix) => unit.includes(join(prefix, entry)))
+    )
+      named.add(entry)
+  return named
 }
 
 export type CliUpdateRun = (argv: readonly string[]) => { status: number | null; stdout: string }
@@ -251,6 +351,9 @@ export async function updateCli(
     keys?: Readonly<Record<string, string>>
     fetchImpl?: typeof fetch
     run?: CliUpdateRun
+    /** Where the per-user service units live; the user's home by default. */
+    home?: string
+    now?: () => number
   }>
 ): Promise<CliUpdateResult> {
   const { currentVersion, channel, platform, install } = options
@@ -281,6 +384,7 @@ export async function updateCli(
   const root = `adea-cli-${descriptor.tag}-${platform}`
   const asset = `${root}.tar.gz`
   if (descriptor.asset.name !== asset) throw new Error('the signed release names another archive')
+  sweepUpdateLeftovers(install.releasesDir, (options.now ?? Date.now)())
   const staging = mkdtempSync(join(install.releasesDir, '.adea-update-'))
   try {
     const download = await downloadVerifiedRelease({
@@ -320,9 +424,15 @@ export async function updateCli(
     const launcher = join(target, 'bin', launcherName)
 
     const linked = switchLink(install, root, launcher)
-    // Keep the new release and the running one; drop the rest.
+    // Keep the new release, the running one and any a service unit names; drop the rest.
+    const named = releasesNamedByServiceUnits(install, environment, options.home)
     for (const entry of readdirSync(install.releasesDir)) {
-      if (releaseRootPlatform(entry) === null || entry === root || entry === install.current)
+      if (
+        releaseRootPlatform(entry) === null ||
+        entry === root ||
+        entry === install.current ||
+        named.has(entry)
+      )
         continue
       rmSync(join(install.releasesDir, entry), { recursive: true, force: true })
     }
@@ -349,26 +459,11 @@ function switchLink(install: CliInstall, root: string, launcher: string): boolea
   const { path } = install.link
   const next = join(dirname(path), `.${basename(path)}.new`)
   rmSync(next, { force: true })
+  if (linkOwnership(install) === 'foreign') return false
   if (install.link.kind === 'shim') {
-    if (existsSync(path) && !/\\adea-cli-[^\\]+\\bin\\adea\.cmd"/.test(readFileSync(path, 'utf8')))
-      return false
     writeFileSync(next, `@echo off\r\n"%~dp0..\\${root}\\bin\\adea.cmd" %*\r\n`)
     renameSync(next, path)
     return true
-  }
-  let existing: string | undefined
-  try {
-    const info = lstatSync(path)
-    if (!info.isSymbolicLink()) return false
-    existing = readlinkSync(path)
-  } catch {
-    existing = undefined
-  }
-  if (existing !== undefined) {
-    const resolved = isAbsolute(existing) ? existing : resolve(dirname(path), existing)
-    const owner = relative(install.releasesDir, resolved).split(sep)
-    if (owner.length !== 3 || releaseRootPlatform(owner[0]!) === null || owner[1] !== 'bin')
-      return false
   }
   if (!existsSync(dirname(path))) return false
   symlinkSync(launcher, next)

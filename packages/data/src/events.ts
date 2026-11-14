@@ -1,12 +1,15 @@
-import { MAX_WORKSPACE_EVENT_FRAME_LENGTH } from '@adea-ai/types'
-import type { QueryClient } from '@tanstack/solid-query'
+import { type ChannelReadStateSummary, MAX_WORKSPACE_EVENT_FRAME_LENGTH } from '@adea-ai/types'
+import type { InvalidateQueryFilters, Query, QueryClient } from '@tanstack/solid-query'
+import { addressedTurnQueryKeys } from './addressed-turns'
 import { runtimeNodeQueryKeys } from './runtime-nodes'
+import { sharingQueryKeys } from './sharing'
 
 import {
   accountQueryKeys,
   agentQueryKeys,
   artifactQueryKeys,
   channelQueryKeys,
+  messageQueryKeys,
   readStateQueryKeys,
   projectQueryKeys,
   taskQueryKeys,
@@ -57,6 +60,12 @@ export type WorkspaceEventSubscriptionOptions = Readonly<{
   now?: () => number
   random?: () => number
   onDiagnostic?: (diagnostic: WorkspaceEventDiagnostic) => void
+  /**
+   * The current principal's user id. Read marks by other users are then
+   * skipped, and the principal's own marks are skipped when the cache already
+   * holds their result.
+   */
+  selfUserId?: () => string | null | undefined
   /** Clear transient conversation UI after a sequence-only audience-change frame. */
   onAudienceChanged?: () => void
   /** Browser visibility; injectable so pause/resume is deterministic in tests. */
@@ -65,69 +74,148 @@ export type WorkspaceEventSubscriptionOptions = Readonly<{
 
 export type WorkspaceEventDiagnostic = Readonly<{
   cursorSequence: number
-  event: 'connected' | 'disconnected' | 'gap' | 'resync' | 'applied'
+  /**
+   * `stopped` means the server ended delivery because the session or the
+   * membership was revoked, or refused the request outright: no retry is
+   * scheduled until the document becomes visible again or `reconnect()` runs.
+   */
+  event: 'connected' | 'disconnected' | 'gap' | 'resync' | 'applied' | 'stopped'
   reason?: string
 }>
 
 export type WorkspaceEventSubscription = Readonly<{
   /** Latest applied workspace sequence; 0 before the first event. */
   appliedSequence(): number
-  /** Reconnect from the stored cursor, respecting an already pending retry deadline. */
+  /**
+   * Reconnect from the stored cursor, respecting an already pending retry
+   * deadline. Also the way out of a revoked (`stopped`) state.
+   */
   reconnect(): void
   stop(): void
 }>
 
 export const INITIAL_RECONNECT_DELAY_MS = 1_000
 export const MAX_RECONNECT_DELAY_MS = 30_000
+/** Stream end reasons after which retrying with the same credential cannot succeed. */
+const TERMINAL_STREAM_REASONS: ReadonlySet<string> = new Set([
+  'membership-revoked',
+  'session-revoked',
+])
+/** HTTP answers that a retry with the same credential cannot change. */
+const TERMINAL_HTTP_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 /** A connection that stays up this long is considered stable and resets backoff. */
 export const STABLE_CONNECTION_MS = 10_000
 /** Bound transient UTF-8 decoding even when a transport read is very large. */
 const DECODE_SLICE_BYTES = 16 * 1024
 
-/** Query groups one event type invalidates. Prefix matching keeps it total. */
+/**
+ * What the subscription knows beyond the envelope, so a mapping can be precise
+ * without becoming a second store. Every member is optional: without one, the
+ * mapping falls back to the broader prefix it has always used.
+ */
+export type WorkspaceEventRefreshContext = Readonly<{
+  /** The current principal's user id. Another user's read marks change nothing here. */
+  selfUserId?: string
+  /**
+   * The channel of a message held in a cached page, or `undefined` when no
+   * cached page holds it. Message updates and deletions name only the message.
+   */
+  channelIdForMessage?: (messageId: string) => string | undefined
+  /**
+   * Whether the cached read state, settled and not being refetched, already
+   * shows what a read event by the current principal records (the read-state
+   * mutation wrote the server's answer into the cache before the event arrived).
+   */
+  readStateCovers?: (eventType: string, payload: Readonly<Record<string, unknown>>) => boolean
+}>
+
+type QueryKey = readonly unknown[]
+
+const READ_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'channel.read',
+  'channel.unread',
+  'thread.read',
+  'thread.unread',
+  'workspace.read_all',
+])
+
+/** Keys an unread count change touches: in-workspace read state and its account projections. */
+function unreadKeys(workspaceId: string): readonly QueryKey[] {
+  return [
+    readStateQueryKeys.detail(workspaceId),
+    // Unread counts per workspace, outside the per-workspace prefix.
+    accountQueryKeys.summary,
+    // Conversation recency and unread counts also appear in the inbox.
+    accountQueryKeys.inboxAll,
+  ]
+}
+
+function stringField(
+  payload: Readonly<Record<string, unknown>> | undefined,
+  field: string
+): string | undefined {
+  const value = payload?.[field]
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
+/**
+ * Query groups one event invalidates. Keys are prefixes, so a key names a whole
+ * group; with the event's payload the groups narrow to what it changed. Without
+ * the ids a mapping needs (a redacted frame, a test, an older payload shape)
+ * each family keeps its broad, always-correct mapping.
+ *
+ * - `message.*` with a known channel refreshes that channel's message pages and
+ *   addressed turns, the channel list, and (for created and deleted messages)
+ *   unread state. Other channels' transcripts are untouched. A message the cache
+ *   does not hold is shown by no page, so only the list and unread state refresh.
+ *   Tasks are not refreshed: a message that reopens a Task appends its own
+ *   `task.*` event.
+ * - Read marks (`channel.read`, `channel.unread`, `thread.*`,
+ *   `workspace.read_all`) touch only the reader's unread state. Another user's
+ *   mark changes nothing for this subscriber, and the current principal's own mark
+ *   is skipped when its mutation already wrote the result into the cache.
+ * - Other `channel.*` events refresh the channel list and unread state; they
+ *   change no Project and no transcript.
+ */
 export function queryKeysForEvent(
   workspaceId: string,
-  eventType: string
-): readonly (readonly unknown[])[] {
+  eventType: string,
+  payload?: Readonly<Record<string, unknown>>,
+  context: WorkspaceEventRefreshContext = {}
+): readonly QueryKey[] {
   // Sharing changes who can see a project — and with it its channels, tasks,
   // messages, read state and search hits — so they refresh the whole scope.
   if (eventType === 'project.visibility_changed' || eventType === 'project.members_changed')
     return [...workspaceScopeKeys(workspaceId), accountQueryKeys.inboxAll]
+  if (READ_EVENT_TYPES.has(eventType)) {
+    const actorUserId = stringField(payload, 'actorUserId')
+    // Read state is per reader: someone else's mark changes none of ours.
+    if (context.selfUserId && actorUserId && actorUserId !== context.selfUserId) return []
+    if (
+      payload &&
+      context.selfUserId &&
+      actorUserId === context.selfUserId &&
+      context.readStateCovers?.(eventType, payload)
+    )
+      return []
+    return unreadKeys(workspaceId)
+  }
   const [family = ''] = eventType.split('.')
   switch (family) {
     case 'runtime_node':
       return [runtimeNodeQueryKeys.all(workspaceId)]
     case 'message':
-      // A message can reopen its Task and change read state, so those refresh
-      // with it; the message groups themselves cover every channel the client
-      // has open.
-      return [
-        ['workspaces', workspaceId, 'messages'],
-        ['workspaces', workspaceId, 'channels'],
-        readStateQueryKeys.detail(workspaceId),
-        taskQueryKeys.all(workspaceId),
-        // Unread counts per workspace, outside the per-workspace prefix.
-        accountQueryKeys.summary,
-        // Conversation recency and unread counts also appear in the inbox.
-        accountQueryKeys.inboxAll,
-      ]
+      return messageEventKeys(workspaceId, eventType, payload, context)
     case 'channel':
-      return [
-        channelQueryKeys.all(workspaceId),
-        readStateQueryKeys.detail(workspaceId),
-        projectQueryKeys.all(workspaceId),
-        accountQueryKeys.summary,
-        accountQueryKeys.inboxAll,
-      ]
+      return [channelQueryKeys.list(workspaceId), ...unreadKeys(workspaceId)]
     case 'thread':
-      return [
-        readStateQueryKeys.detail(workspaceId),
-        channelQueryKeys.all(workspaceId),
-        accountQueryKeys.summary,
-        accountQueryKeys.inboxAll,
-      ]
+      return unreadKeys(workspaceId)
     case 'project':
-      return [projectQueryKeys.all(workspaceId), channelQueryKeys.all(workspaceId)]
+      // A rename or reorder changes no conversation; lifecycle changes move the
+      // project's channels in or out of the list.
+      if (eventType === 'project.updated' || eventType === 'project.reordered')
+        return [projectQueryKeys.all(workspaceId)]
+      return [projectQueryKeys.all(workspaceId), channelQueryKeys.list(workspaceId)]
     case 'agent':
       return [agentQueryKeys.all(workspaceId), accountQueryKeys.directoryAll]
     case 'artifact':
@@ -137,23 +225,158 @@ export function queryKeysForEvent(
     case 'task':
       return [taskQueryKeys.all(workspaceId)]
     case 'workspace':
-      // Name, logo and accent live on the summaries the list and detail
-      // queries return, which sit outside the per-workspace prefix. Bootstrap
-      // is a session-establishing POST and is never refetched by an event.
-      return [
-        ['workspaces', workspaceId],
-        workspaceQueryKeys.list,
-        workspaceQueryKeys.detail(workspaceId),
-      ]
+      return workspaceEventKeys(workspaceId, eventType)
     default:
       // Unknown families refresh the workspace scope rather than being dropped.
       return [['workspaces', workspaceId]]
   }
 }
 
+function messageEventKeys(
+  workspaceId: string,
+  eventType: string,
+  payload: Readonly<Record<string, unknown>> | undefined,
+  context: WorkspaceEventRefreshContext
+): readonly QueryKey[] {
+  // Only a new or removed message moves unread counts; an edit does not.
+  const unread = eventType === 'message.updated' ? [] : unreadKeys(workspaceId)
+  const messageId = stringField(payload, 'messageId')
+  let channelId = stringField(payload, 'channelId')
+  let cached = true
+  if (!channelId && messageId && context.channelIdForMessage) {
+    channelId = context.channelIdForMessage(messageId)
+    cached = channelId !== undefined
+  }
+  if (channelId)
+    return [
+      messageQueryKeys.all(workspaceId, channelId),
+      addressedTurnQueryKeys.list(workspaceId, channelId),
+      // The list carries no message-derived field, but Virtual view re-reads lead
+      // turns whenever it refetches, so message events keep refreshing it.
+      channelQueryKeys.list(workspaceId),
+      ...unread,
+    ]
+  if (!cached) return [channelQueryKeys.list(workspaceId), ...unread]
+  // No channel to narrow to: every channel's pages, as before.
+  return [
+    ['workspaces', workspaceId, 'messages'],
+    channelQueryKeys.all(workspaceId),
+    ...unreadKeys(workspaceId),
+  ]
+}
+
+function workspaceEventKeys(workspaceId: string, eventType: string): readonly QueryKey[] {
+  switch (eventType) {
+    case 'workspace.updated':
+      // Name, logo, accent and Virtual world live on the summaries the list and
+      // detail queries return, which sit outside the per-workspace prefix.
+      // Bootstrap is a session-establishing POST and is never refetched by an
+      // event.
+      return [workspaceQueryKeys.list, workspaceQueryKeys.detail(workspaceId)]
+    case 'workspace.member_invited':
+    case 'workspace.invitation_revoked':
+      return [sharingQueryKeys.invitations(workspaceId)]
+    case 'workspace.member_joined':
+      return [
+        sharingQueryKeys.invitations(workspaceId),
+        sharingQueryKeys.workspaceMembers(workspaceId),
+        // Project member lists include workspace members of open projects.
+        projectQueryKeys.all(workspaceId),
+        accountQueryKeys.directoryAll,
+      ]
+    default:
+      // Lifecycle changes (created, archived, reopened) and future workspace
+      // events refresh the workspace and its summaries.
+      return [
+        ['workspaces', workspaceId],
+        workspaceQueryKeys.list,
+        workspaceQueryKeys.detail(workspaceId),
+      ]
+  }
+}
+
 /** Everything a resync must refresh: the authoritative current state. */
-export function workspaceScopeKeys(workspaceId: string): readonly (readonly unknown[])[] {
+export function workspaceScopeKeys(workspaceId: string): readonly QueryKey[] {
   return [['workspaces', workspaceId]]
+}
+
+/**
+ * Subtrees under the workspace prefix that no event describes: Control Plane
+ * catalogs (proxied) and model connections (answered by the user's machine).
+ * An event gap says nothing about them, so recovery leaves them to their own
+ * staleness instead of re-asking the Control Plane and the machine.
+ */
+const EVENT_UNCOVERED_SUBTREES: ReadonlySet<string> = new Set([
+  'control-plane',
+  'model-connections',
+])
+
+function eventCovered(query: Pick<Query, 'queryKey'>): boolean {
+  const subtree = query.queryKey[2]
+  return typeof subtree !== 'string' || !EVENT_UNCOVERED_SUBTREES.has(subtree)
+}
+
+/** The channel of a message held in any cached page of this workspace. */
+export function cachedMessageChannel(
+  queryClient: QueryClient,
+  workspaceId: string,
+  messageId: string
+): string | undefined {
+  for (const query of queryClient
+    .getQueryCache()
+    .findAll({ queryKey: channelQueryKeys.all(workspaceId) })) {
+    const [, , , channelId, group] = query.queryKey
+    if (group !== 'messages' || typeof channelId !== 'string') continue
+    const messages = (query.state.data as { messages?: unknown } | undefined)?.messages
+    if (!Array.isArray(messages)) continue
+    for (const message of messages)
+      if ((message as { id?: unknown } | null)?.id === messageId) return channelId
+  }
+  return undefined
+}
+
+/**
+ * Whether settled, current cached read state already records a read event by
+ * the current principal. Anything in flight or invalidated is not trusted: its
+ * answer may predate the mark.
+ */
+export function cachedReadStateCovers(
+  queryClient: QueryClient,
+  workspaceId: string,
+  eventType: string,
+  payload: Readonly<Record<string, unknown>>
+): boolean {
+  const query = queryClient
+    .getQueryCache()
+    .find({ queryKey: readStateQueryKeys.detail(workspaceId), exact: true })
+  if (!query || query.state.isInvalidated || query.state.fetchStatus !== 'idle') return false
+  const readState = (query.state.data as { readState?: unknown } | undefined)?.readState
+  if (!Array.isArray(readState)) return false
+  const channelId = stringField(payload, 'channelId')
+  if (!channelId) return false
+  const channel = (readState as readonly ChannelReadStateSummary[]).find(
+    (entry) => entry?.channelId === channelId
+  )
+  if (!channel) return false
+  switch (eventType) {
+    case 'channel.read':
+      return !channel.manuallyUnread && channel.lastReadSequence >= channel.latestTopLevelSequence
+    case 'channel.unread':
+      return channel.manuallyUnread
+    case 'thread.read':
+    case 'thread.unread': {
+      const rootId = stringField(payload, 'threadRootMessageId')
+      const thread = rootId
+        ? channel.threads?.find((entry) => entry.threadRootMessageId === rootId)
+        : undefined
+      if (!thread) return false
+      return eventType === 'thread.read'
+        ? !thread.manuallyUnread && thread.lastReadSequence >= thread.latestSequence
+        : thread.manuallyUnread
+    }
+    default:
+      return false
+  }
 }
 
 /**
@@ -299,6 +522,7 @@ export function createWorkspaceEventSubscription(
   let serverRetryMs: number | null = null
   let inFlight = false
   let reconnectRequested = false
+  let revoked = false
   const visibilityDocument = typeof document === 'undefined' ? undefined : document
   const visibility = options.visibility ?? {
     isVisible: () => visibilityDocument?.visibilityState !== 'hidden',
@@ -360,32 +584,78 @@ export function createWorkspaceEventSubscription(
   // Refreshes are queued, deduplicated by key, and flushed once per stream
   // chunk: a burst of events in one read maps to the same few query groups, and
   // invalidating them per event would turn N messages into N×groups refetches.
-  let pendingRefresh: Map<string, readonly unknown[]> | undefined
+  // A filter is keyed by its query key plus a tag naming its predicate, so the
+  // same prefix with and without a predicate stays two refreshes, and a
+  // predicate-free prefix makes the narrower predicate entry redundant.
+  let pendingRefresh: Map<string, InvalidateQueryFilters> | undefined
 
   function refresh(keys: readonly (readonly unknown[])[]): void {
     for (const key of keys) {
-      ;(pendingRefresh ??= new Map()).set(JSON.stringify(key), key)
+      ;(pendingRefresh ??= new Map()).set(JSON.stringify(key), { queryKey: key })
     }
+  }
+
+  function refreshFiltered(
+    queryKey: readonly unknown[],
+    tag: string,
+    predicate: (query: Query) => boolean
+  ): void {
+    const plainKey = JSON.stringify(queryKey)
+    if (pendingRefresh?.has(plainKey)) return
+    ;(pendingRefresh ??= new Map()).set(`${plainKey}#${tag}`, { predicate, queryKey })
   }
 
   function flushRefresh(): void {
     if (!pendingRefresh?.size) return
-    const keys = [...pendingRefresh.values()]
+    const filters = [...pendingRefresh.entries()]
     pendingRefresh = undefined
-    for (const key of keys) {
-      void queryClient.invalidateQueries({ queryKey: key })
+    for (const [id, filter] of filters) {
+      // A plain prefix queued after a predicate entry for the same key covers it.
+      const hash = id.indexOf('#')
+      if (hash >= 0 && filters.some(([other]) => other === id.slice(0, hash))) continue
+      void queryClient.invalidateQueries(filter)
     }
+  }
+
+  /**
+   * Refreshes authoritative current state after the stream could not prove
+   * continuity. Subtrees no event describes keep their own staleness.
+   */
+  function refreshWorkspaceScope(): void {
+    for (const queryKey of workspaceScopeKeys(workspaceId))
+      refreshFiltered(queryKey, 'event-covered', eventCovered)
+    refresh([accountQueryKeys.directoryAll, accountQueryKeys.inboxAll])
   }
 
   function resync(reason: string): void {
     // Current state is authoritative; a resync refetches it instead of guessing
     // from a stream that cannot prove continuity.
     diagnostics('resync', reason)
-    refresh([
-      ...workspaceScopeKeys(workspaceId),
-      accountQueryKeys.directoryAll,
-      accountQueryKeys.inboxAll,
-    ])
+    refreshWorkspaceScope()
+  }
+
+  /** Active, event-covered workspace queries whose data predates `connectedAt`. */
+  function refreshListsReadBefore(connectedAt: number): void {
+    // The predicate reads the clock it was given, not the flush time, and only
+    // touches data that exists: a query still loading has nothing stale to show.
+    const before = (query: Query) =>
+      eventCovered(query) &&
+      query.state.dataUpdatedAt > 0 &&
+      query.state.dataUpdatedAt < connectedAt
+    const cache = queryClient.getQueryCache()
+    for (const queryKey of workspaceScopeKeys(workspaceId))
+      if (cache.findAll({ queryKey, predicate: before }).length > 0)
+        refreshFiltered(queryKey, `before:${connectedAt}`, before)
+    flushRefresh()
+  }
+
+  const refreshContext: WorkspaceEventRefreshContext = {
+    get selfUserId() {
+      return options.selfUserId?.() ?? undefined
+    },
+    channelIdForMessage: (messageId) => cachedMessageChannel(queryClient, workspaceId, messageId),
+    readStateCovers: (eventType, payload) =>
+      cachedReadStateCovers(queryClient, workspaceId, eventType, payload),
   }
 
   function diagnostics(event: WorkspaceEventDiagnostic['event'], reason?: string): void {
@@ -397,7 +667,8 @@ export function createWorkspaceEventSubscription(
   }
 
   function applyEvent(
-    envelope: Pick<WorkspaceEventEnvelope, 'eventType' | 'workspaceSequence'>,
+    envelope: Pick<WorkspaceEventEnvelope, 'eventType' | 'workspaceSequence'> &
+      Partial<Pick<WorkspaceEventEnvelope, 'payload'>>,
     withheld = false,
     audienceChanged = false
   ): void {
@@ -416,18 +687,15 @@ export function createWorkspaceEventSubscription(
       const missing = envelope.workspaceSequence - appliedSequence - 1
       persistCursor(envelope.workspaceSequence)
       diagnostics('gap', `missing ${missing}`)
-      refresh([
-        ...workspaceScopeKeys(workspaceId),
-        accountQueryKeys.directoryAll,
-        accountQueryKeys.inboxAll,
-      ])
+      refreshWorkspaceScope()
       return
     }
     persistCursor(envelope.workspaceSequence)
     diagnostics('applied')
     // A withheld event (another project's, which this subscriber cannot see)
     // only advances the cursor: there is nothing of it to refresh.
-    if (!withheld) refresh(queryKeysForEvent(workspaceId, envelope.eventType))
+    if (!withheld)
+      refresh(queryKeysForEvent(workspaceId, envelope.eventType, envelope.payload, refreshContext))
   }
 
   function handleFrame(frame: {
@@ -451,9 +719,23 @@ export function createWorkspaceEventSubscription(
       return
     }
     if (frame.event === 'stream_unavailable') {
-      // The server is draining or the membership changed: reconnect through the
-      // normal path so authorization is re-checked.
+      // Draining reconnects through the normal path so authorization is
+      // re-checked. A revoked session or membership cannot succeed on retry with
+      // the same credential, so the subscription stops instead of retrying.
+      const reason = streamEndReason(frame.data)
+      if (reason && TERMINAL_STREAM_REASONS.has(reason)) throw new StreamRevoked(reason)
       throw new StreamUnavailable(frame.data)
+    }
+    if (frame.event === 'workspace.position') {
+      // A fresh subscriber's starting position: a cursor for the head, so a
+      // later reconnect replays what it missed instead of starting cursorless.
+      const sequence = sequenceFrameValue(frame.data)
+      if (sequence === null) throw new StreamUnavailable('invalid position frame')
+      if (sequence >= appliedSequence) {
+        if (frame.id) persistCursorToken(frame.id)
+        persistCursor(sequence)
+      }
+      return
     }
     if (frame.event === 'workspace.withheld' || frame.event === 'workspace.audience_changed') {
       let payload: unknown
@@ -506,7 +788,14 @@ export function createWorkspaceEventSubscription(
     // reconnect would skip the unapplied event. Replayed older frames must not
     // move the signed cursor backwards either.
     const previousSequence = appliedSequence
-    applyEvent({ eventType: payload.eventType, workspaceSequence: payload.workspaceSequence })
+    applyEvent({
+      eventType: payload.eventType,
+      payload:
+        'payload' in payload && typeof payload.payload === 'object' && payload.payload !== null
+          ? (payload.payload as Record<string, unknown>)
+          : undefined,
+      workspaceSequence: payload.workspaceSequence,
+    })
     if (frame.id && payload.workspaceSequence >= previousSequence) persistCursorToken(frame.id)
   }
 
@@ -528,10 +817,16 @@ export function createWorkspaceEventSubscription(
         signal,
       })
       if (!response.ok || !response.body) {
+        if (TERMINAL_HTTP_STATUSES.has(response.status))
+          throw new StreamRevoked(`http-${response.status}`)
         throw new Error(`workspace event stream unavailable: ${response.status}`)
       }
       connectedAt = now()
       diagnostics('connected')
+      // Without a cursor the server starts at its head, so an event committed
+      // between a list read and this connect is never delivered. Lists read
+      // before the connect refresh once; later reconnects carry a cursor.
+      if (!cursor) refreshListsReadBefore(connectedAt)
 
       const reader = response.body.getReader()
       const cancelReader = () => {
@@ -575,9 +870,15 @@ export function createWorkspaceEventSubscription(
         signal.removeEventListener('abort', cancelReader)
         reader.releaseLock()
       }
-    } catch {
+    } catch (error) {
       controller.abort()
-      // Falls through to the reconnect schedule below.
+      if (error instanceof StreamRevoked) {
+        revoked = true
+        diagnostics('stopped', error.message)
+        if (error.message === 'membership-revoked')
+          refresh([workspaceQueryKeys.list, workspaceQueryKeys.detail(workspaceId)])
+      }
+      // Otherwise falls through to the reconnect schedule below.
     } finally {
       // Anything queued before the stream dropped still applies: the cursor
       // for those events was already persisted.
@@ -605,7 +906,7 @@ export function createWorkspaceEventSubscription(
   }
 
   function scheduleReconnect(): void {
-    if (stopped || paused) return
+    if (stopped || paused || revoked) return
     attempt += 1
     const delay = reconnectDelay(attempt, options.random ?? Math.random)
     // Hiding cancels the timer, not its deadline. Visibility and manual resume
@@ -637,6 +938,9 @@ export function createWorkspaceEventSubscription(
 
   function reconnectNow(): void {
     if (stopped || paused) return
+    // An explicit reconnect or a return to the document is a new attempt after
+    // a revocation: the credential may have been refreshed since.
+    revoked = false
     cancelRetry?.()
     cancelRetry = undefined
     if (retryAt !== undefined) {
@@ -679,3 +983,40 @@ export function createWorkspaceEventSubscription(
 }
 
 class StreamUnavailable extends Error {}
+/** The server or the HTTP answer says retrying with this credential cannot succeed. */
+class StreamRevoked extends Error {}
+
+function streamEndReason(data: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(data)
+    return typeof parsed === 'object' &&
+      parsed !== null &&
+      'reason' in parsed &&
+      typeof parsed.reason === 'string'
+      ? parsed.reason
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The sequence of a `{"workspaceSequence": n}` frame, or null when it is malformed. */
+function sequenceFrameValue(data: string): number | null {
+  let payload: unknown
+  try {
+    payload = JSON.parse(data)
+  } catch {
+    return null
+  }
+  if (
+    typeof payload !== 'object' ||
+    payload === null ||
+    Object.keys(payload).length !== 1 ||
+    !('workspaceSequence' in payload) ||
+    typeof payload.workspaceSequence !== 'number' ||
+    !Number.isSafeInteger(payload.workspaceSequence) ||
+    payload.workspaceSequence < 0
+  )
+    return null
+  return payload.workspaceSequence
+}

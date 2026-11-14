@@ -14,6 +14,7 @@ import {
   workspaceUnavailableResponse,
 } from '../../../../../../../server/workspace-response'
 import { authorizeRuntimeNodeRequest } from '../../../../../../../server/runtime-node-route'
+import { readJsonRequest } from '../../../../../../../server/bounded-request-body'
 
 function runtimeNodeRefusalResponse(request: Request, error: unknown) {
   if (error instanceof RuntimeNodeError) {
@@ -52,7 +53,7 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
 
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

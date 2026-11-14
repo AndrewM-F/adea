@@ -3,6 +3,7 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
 import { createRoot, createSignal } from 'solid-js'
 
 import {
+  LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS,
   LEAD_TURN_EVENTS_WAIT_MS,
   useLeadTurnEvents,
   type LeadTurnEventsPageLike,
@@ -181,5 +182,43 @@ test('a dispatch change resets the events, and dispose stops reading', async () 
   await flush()
   expect(late.events()).toEqual([])
   expect(late.state()).toBe('loading')
+  hook.dispose()
+})
+
+test('an empty page answered at once waits out the interval; a held one reads again at once', async () => {
+  let clockMs = 0
+  const answeredAfter = [0, 300, LEAD_TURN_EVENTS_WAIT_MS, 0]
+  const replies: LeadTurnEventsPageLike[] = [
+    page([], 0),
+    page([], 0),
+    page([], 0),
+    page([event(1)], 1),
+  ]
+  const source: LeadTurnEventsSource = {
+    events: () => {
+      const reply = replies.shift()
+      if (!reply) return new Promise(() => {})
+      clockMs += answeredAfter.shift() ?? 0
+      return Promise.resolve(reply)
+    },
+  }
+  const clock = timers()
+  const hook = createRoot((dispose) => ({
+    dispose,
+    ...useLeadTurnEvents({
+      source,
+      dispatchId: 'dsp_1',
+      schedule: clock.schedule,
+      now: () => clockMs,
+    }),
+  }))
+  await flush()
+  expect(seqs(hook.events())).toEqual([1])
+  expect(clock.delays).toEqual([
+    LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS,
+    LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS - 300,
+    0,
+    0,
+  ])
   hook.dispose()
 })

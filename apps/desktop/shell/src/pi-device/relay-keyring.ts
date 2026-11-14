@@ -2,8 +2,7 @@
 // machines a command, and publishes the newest revision through Adea, which only stores and
 // forwards it. The first revision lists this device alone; approving a browser or phone session, or
 // another of the member's machines, adds its key in a later revision. The keyring holds public keys only, so its file is not secret.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { readFileSync } from 'node:fs'
 
 import {
   decodeBase64Url,
@@ -25,7 +24,9 @@ import {
   type PiRelaySessionApproval,
 } from '../../../../../packages/types/src/pi-device-relay'
 
+import { cloudFetch } from '../cloud-fetch'
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
+import { writeFileDurably } from '../durable-file'
 import type { PiDeviceIdentity } from './identity'
 import type { PiDevicePairing } from './pairing'
 import { contentKeyStatePath, publishContentKeyWraps } from './relay-content-keys'
@@ -108,7 +109,7 @@ export async function requestRelayDeviceApproval(
   )
   let response: Response
   try {
-    response = await (input.fetchImpl ?? fetch)(
+    response = await cloudFetch(input.fetchImpl)(
       `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals`,
       {
         method: 'POST',
@@ -187,7 +188,7 @@ const COMMAND_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
 
 async function workspaceMembers(input: KeyringInput): Promise<Map<string, WorkspaceMember> | null> {
   try {
-    const response = await (input.fetchImpl ?? fetch)(
+    const response = await cloudFetch(input.fetchImpl)(
       `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/members`,
       { method: 'GET', headers: desktopHeaders(input) }
     )
@@ -222,7 +223,7 @@ export async function answerRelaySessionApprovals(
   if (!members) return 'refused'
   let listed: unknown
   try {
-    const response = await (input.fetchImpl ?? fetch)(`${base}?members=all`, {
+    const response = await cloudFetch(input.fetchImpl)(`${base}?members=all`, {
       method: 'GET',
       headers: desktopHeaders(input),
     })
@@ -303,7 +304,7 @@ export async function answerRelaySessionApprovals(
       approved += 1
     } else if (!known) declined += 1
     try {
-      await (input.fetchImpl ?? fetch)(
+      await cloudFetch(input.fetchImpl)(
         `${base}/${approval.requestId}?principal=${encodeURIComponent(approval.principalId)}`,
         { method: 'DELETE', headers: desktopHeaders(input) }
       )
@@ -388,7 +389,7 @@ export async function verifiedRelayKeyring(
     if (typeof current === 'string') throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
     return current.keyring
   }
-  const response = await (input.fetchImpl ?? fetch)(
+  const response = await cloudFetch(input.fetchImpl)(
     `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring`,
     { method: 'GET', headers: desktopHeaders(input) }
   )
@@ -494,7 +495,7 @@ async function publish(
 ): Promise<RelayKeyringPublication> {
   let response: Response
   try {
-    response = await (input.fetchImpl ?? fetch)(
+    response = await cloudFetch(input.fetchImpl)(
       `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring`,
       { method: 'PUT', headers: desktopHeaders(input), body: JSON.stringify(keyring) }
     )
@@ -538,8 +539,26 @@ async function firstKeyring(
   )
 }
 
-/** The stored keyring when it verifies against this primary key; undefined when none is stored. */
+/**
+ * The stored keyring when it verifies against this primary key; undefined when none is stored.
+ * When the file is damaged or gone but the last-good copy beside it verifies, that copy is used
+ * and the file is restored from it, so a damaged file never wedges the primary device.
+ */
 async function readKeyring(
+  path: string,
+  pinned: Parameters<typeof verifyAuthorizedSenderKeyring>[0]['pinned'],
+  workspaceId: string
+): Promise<AuthorizedSenderKeyring | 'invalid' | undefined> {
+  const stored = await readKeyringFile(path, pinned, workspaceId)
+  if (typeof stored === 'object') return stored
+  const backup = await readKeyringFile(keyringBackupPath(path), pinned, workspaceId)
+  if (typeof backup !== 'object') return stored
+  console.warn(`[pi-device] relay keyring ${stored ?? 'missing'}; restored the last good copy`)
+  writeFileDurably(path, `${JSON.stringify(backup)}\n`)
+  return backup
+}
+
+async function readKeyringFile(
   path: string,
   pinned: Parameters<typeof verifyAuthorizedSenderKeyring>[0]['pinned'],
   workspaceId: string
@@ -557,7 +576,17 @@ async function readKeyring(
   }
 }
 
+/** The last-good copy of the keyring file. */
+export function keyringBackupPath(path: string): string {
+  return `${path}.bak`
+}
+
+/**
+ * Keeps a signed revision: the last-good copy first, then the file, each written atomically. The
+ * copy is therefore never older than the file, and is only read when the file is damaged or gone.
+ */
 function writeKeyring(path: string, keyring: AuthorizedSenderKeyring): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  writeFileSync(path, `${JSON.stringify(keyring)}\n`, { mode: 0o600 })
+  const text = `${JSON.stringify(keyring)}\n`
+  writeFileDurably(keyringBackupPath(path), text)
+  writeFileDurably(path, text)
 }

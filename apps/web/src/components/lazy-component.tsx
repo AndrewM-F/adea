@@ -21,15 +21,20 @@ type DeferredState<Props extends object> = {
  * component takes over (a throw in the component body would only be evaluated
  * once, before the import has settled).
  */
+export type DeferredComponent<Props extends object> = Component<Props> & {
+  /** Starts the import ahead of the first mount (idempotent). */
+  preload(): Promise<void>
+}
+
 export default function lazyComponent<Props extends object>(
   load: () => Promise<Component<Props>>,
   options: { loading?: () => JSX.Element; ssr?: boolean } = {}
-): Component<Props> {
+): DeferredComponent<Props> {
   const [state, setState] = createSignal<DeferredState<Props>>({})
   let loading: Promise<void> | undefined
 
-  function start() {
-    loading ??= Promise.resolve()
+  function start(): Promise<void> {
+    return (loading ??= Promise.resolve()
       .then(load)
       .then(
         (loaded) => {
@@ -38,10 +43,10 @@ export default function lazyComponent<Props extends object>(
         (error: unknown) => {
           setState((current) => ({ ...current, failure: error }))
         }
-      )
+      ))
   }
 
-  return function DeferredComponent(props: Props) {
+  function DeferredComponent(props: Props) {
     // Mount-only: a server render never starts the browser import.
     onMount(start)
 
@@ -60,4 +65,5 @@ export default function lazyComponent<Props extends object>(
       </Show>
     )
   }
+  return Object.assign(DeferredComponent, { preload: start })
 }

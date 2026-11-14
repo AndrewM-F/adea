@@ -59,7 +59,16 @@ function setup(
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-cli-provider-'))
   directories.push(dataDir)
-  const store = createInMemoryVaultKeyStore()
+  const backing = createInMemoryVaultKeyStore()
+  let seedReads = 0
+  // Counts the seed reads: each is a keychain spawn on a real machine.
+  const store: typeof backing = {
+    ...backing,
+    get(service, account) {
+      if (service === PI_DEVICE_SEED_SERVICE && account === PI_DEVICE_SEED_ACCOUNT) seedReads += 1
+      return backing.get(service, account)
+    },
+  }
   store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
   if (options.signedIn !== false) saveCliSession(store, SESSION)
   if (options.serving !== false)
@@ -148,7 +157,17 @@ function setup(
       fetchImpl,
     })
   const everything = () => JSON.stringify({ out, err, prompts, urls, cloudBodies })
-  return { run, out, err, prompts, urls, hostBodies, cloudBodies, everything }
+  return {
+    run,
+    out,
+    err,
+    prompts,
+    urls,
+    hostBodies,
+    cloudBodies,
+    everything,
+    seedReads: () => seedReads,
+  }
 }
 
 describe('adea provider', () => {
@@ -174,6 +193,8 @@ describe('adea provider', () => {
     expect(t.out[0]).toContain(HELD)
     expect(t.out[0]).toContain('revision 3')
     expect(t.prompts).toEqual([])
+    // The device seed is read once and serves both the pairing and the loopback host.
+    expect(t.seedReads()).toBe(1)
   })
 
   test('rotate looks up the revision, then replaces the secret', async () => {

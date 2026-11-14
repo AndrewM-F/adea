@@ -4,7 +4,7 @@
 //   ?scenario=offline  turning on fails to download, then succeeds on retry
 //   ?scenario=empty    turned on, but no agent transcripts on this machine
 //   (none)             turned on with two weeks of sample usage
-import '../../src/start/globals.css'
+import './harness.css'
 import type {
   DevCommand,
   DevReply,

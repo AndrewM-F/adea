@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { render } from 'solid-js/web'
 import { WorkspaceEmpty } from '../../src/components/workspace-empty'
 

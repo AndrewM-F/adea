@@ -1,0 +1,5 @@
+/* The styles the app's root route loads, for harness pages that mount a
+ * component outside it: the global sheet plus the self-hosted fonts, which the
+ * root route imports separately so the desktop bundle can ship them as files. */
+@import '../../src/start/globals.css';
+@import '@adea-ai/ui/fonts.css';

@@ -15,6 +15,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../../../server/bounded-request-body'
 
 /** Owners and admins (`membership.manage`) decide who can see a project. */
 async function patch(request: Request, workspaceId: string, projectId: string) {
@@ -25,7 +26,7 @@ async function patch(request: Request, workspaceId: string, projectId: string) {
   if (!isUuid(projectId)) return workspaceUnavailableResponse(request)
   let body: Record<string, unknown>
   try {
-    body = (await request.json()) as Record<string, unknown>
+    body = (await readJsonRequest(request)) as Record<string, unknown>
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

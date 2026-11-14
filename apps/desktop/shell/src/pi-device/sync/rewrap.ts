@@ -8,9 +8,8 @@
 // per item its namespace and the heads that no later entry replaces, with each put's object and
 // sealed data key. It holds no path and no content. It follows the folder engine's pulls while
 // they are contiguous with it, and reads the log itself only to catch up (its first run included).
-import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type { ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
@@ -20,6 +19,7 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import type { createDeviceSync, OpenedSyncEntry } from '@adea-ai/api-client/device-sync'
+import { writeFileDurably } from '../../durable-file'
 import { codeOf } from './engine'
 
 /** Rewrap entries written per round at most; the rest follow in the next rounds. */
@@ -72,15 +72,7 @@ function readView(path: string): HeadsView {
 }
 
 function writeView(path: string, view: HeadsView) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
-  try {
-    writeFileSync(temporary, `${JSON.stringify(view)}\n`, { mode: 0o600 })
-    renameSync(temporary, path)
-  } catch (error) {
-    rmSync(temporary, { force: true })
-    throw error
-  }
+  writeFileDurably(path, `${JSON.stringify(view)}\n`)
 }
 
 /** Folds entries, in log order, onto the view's heads. */

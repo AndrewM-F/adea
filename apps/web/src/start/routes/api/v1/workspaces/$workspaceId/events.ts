@@ -33,6 +33,7 @@ import {
   drainingFrame,
   heartbeatFrame,
   idlePollDelay,
+  positionFrame,
   resyncFrame,
   revalidationOutcome,
   StreamConnections,
@@ -226,6 +227,11 @@ async function get(
           lastSequence = window.latest
         } else {
           lastSequence = decision.from
+          if (decision.mode === 'live-from-head') {
+            const cursor = await encodeWorkspaceEventCursor({ sequence: lastSequence, workspaceId })
+            if (stopped()) return
+            if (cursor) send(positionFrame(lastSequence, cursor))
+          }
           let page = await listWorkspaceEventsAfter(
             database,
             workspaceId,

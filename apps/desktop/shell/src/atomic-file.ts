@@ -1,0 +1,85 @@
+import { randomUUID } from 'node:crypto'
+import {
+  closeSync,
+  fsyncSync,
+  linkSync,
+  openSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs'
+import { dirname, join } from 'node:path'
+
+function removeQuietly(path: string): void {
+  try {
+    unlinkSync(path)
+  } catch {
+    // The caller's original error, if any, is what matters.
+  }
+}
+
+function fsyncDirectory(directory: string): void {
+  let fd: number | undefined
+  try {
+    fd = openSync(directory, 'r')
+    fsyncSync(fd)
+  } catch {
+    // Directory fsync is a durability nicety (unsupported on some platforms).
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+/** Write `content` to an owner-only temporary file beside `path` and fsync it. */
+function writeTemporary(path: string, content: string | Uint8Array, mode: number): string {
+  const temporary = join(dirname(path), `.adea-tmp-${randomUUID()}`)
+  const fd = openSync(temporary, 'wx', mode)
+  try {
+    writeSync(fd, typeof content === 'string' ? Buffer.from(content, 'utf8') : content)
+    fsyncSync(fd)
+  } catch (error) {
+    closeSync(fd)
+    removeQuietly(temporary)
+    throw error
+  }
+  closeSync(fd)
+  return temporary
+}
+
+/**
+ * Replace `path` atomically: a crash leaves either the previous file or the new
+ * one, never a truncated mix (temporary file, fsync, rename, directory fsync).
+ */
+export function writeFileAtomicSync(
+  path: string,
+  content: string | Uint8Array,
+  mode = 0o600
+): void {
+  const temporary = writeTemporary(path, content, mode)
+  try {
+    renameSync(temporary, path)
+  } catch (error) {
+    removeQuietly(temporary)
+    throw error
+  }
+  fsyncDirectory(dirname(path))
+}
+
+/**
+ * Create `path` atomically, refusing an existing file (EEXIST) like the `wx`
+ * flag: the complete file is hard-linked into place, then the temporary name
+ * is removed.
+ */
+export function createFileAtomicSync(
+  path: string,
+  content: string | Uint8Array,
+  mode = 0o600
+): void {
+  const temporary = writeTemporary(path, content, mode)
+  try {
+    linkSync(temporary, path)
+  } finally {
+    removeQuietly(temporary)
+  }
+  fsyncDirectory(dirname(path))
+}

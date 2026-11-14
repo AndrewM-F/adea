@@ -1,0 +1,152 @@
+// A projection reload (after any sidebar mutation, a rename, a restore) hands back new objects
+// for the same selection and session. The center terminal leaf must not see that as a change:
+// it used to re-render and create a new RuntimeTerminalPane, which re-attached and replayed the
+// whole scrollback. This drives the same memo chain the entry builds.
+import { describe, expect, test } from 'bun:test'
+import { createComputed, createMemo, createRoot, createSignal } from 'solid-js'
+
+import { resolveDevSelection, sameDevSelection, type DevSelection } from '../src/selection'
+import {
+  resolveTerminalLeafView,
+  sameSessionBinding,
+  sameTerminalLeafView,
+} from '../src/terminal/terminal-leaf-view'
+
+const scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+
+type Session = {
+  id: string
+  title: string
+  worktreeId: string
+  state: 'ready'
+  generation: number
+  terminalId?: string
+}
+type Project = { id: string; name: string; sessions: Session[] }
+
+const projection = (title: string, terminalId = 'term-1'): Project[] => [
+  {
+    id: 'project-1',
+    name: 'Project',
+    sessions: [
+      { id: 'session-1', title, worktreeId: 'wt-1', state: 'ready', generation: 1, terminalId },
+      { id: 'session-2', title: 'Other', worktreeId: 'wt-2', state: 'ready', generation: 1 },
+    ],
+  },
+]
+
+function chain(initial: Project[]) {
+  const [projects, setProjects] = createSignal(initial)
+  const [requested, setRequested] = createSignal('session-1')
+  const selection = createMemo(
+    (): DevSelection =>
+      resolveDevSelection({
+        projects: projects().map((project) => ({
+          id: project.id,
+          sessions: project.sessions.map((session) => ({
+            id: session.id,
+            archived: false,
+            generation: session.generation,
+          })),
+        })),
+        requestedProjectId: 'project-1',
+        requestedSessionId: requested(),
+        scope,
+      }),
+    undefined,
+    { equals: sameDevSelection }
+  )
+  const selectedSession = () => {
+    const result = selection()
+    return result.status === 'empty' ? '' : result.runtimeSessionId
+  }
+  const record = createMemo(
+    () => {
+      const id = selectedSession()
+      for (const project of projects())
+        for (const session of project.sessions) if (session.id === id) return session
+      return undefined
+    },
+    undefined,
+    { equals: sameSessionBinding }
+  )
+  const worktreeId = createMemo(() => record()?.worktreeId || undefined)
+  const view = createMemo(
+    () =>
+      resolveTerminalLeafView({
+        scope,
+        runtimeSessionId: selectedSession(),
+        worktreeId: worktreeId(),
+        placeholder: false,
+        resourceId: undefined,
+        firstUnbound: true,
+        primaryTerminalId: () => record()?.terminalId,
+      }),
+    undefined,
+    { equals: sameTerminalLeafView }
+  )
+  let selectionRuns = 0
+  let leafRenders = 0
+  createComputed(() => {
+    selection()
+    selectionRuns += 1
+  })
+  createComputed(() => {
+    view()
+    leafRenders += 1
+  })
+  return {
+    view,
+    setProjects,
+    setRequested,
+    counts: () => ({ selectionRuns, leafRenders }),
+  }
+}
+
+describe('terminal leaf identity', () => {
+  test('a projection reload with the same session does not re-render the terminal leaf', () => {
+    createRoot((dispose) => {
+      const model = chain(projection('First'))
+      expect(model.view()).toMatchObject({ kind: 'terminal', terminalId: 'term-1' })
+      // A rename reloads the projection: every object is new, the binding is the same.
+      model.setProjects(projection('Renamed'))
+      model.setProjects(projection('Renamed again'))
+      expect(model.counts()).toEqual({ selectionRuns: 1, leafRenders: 1 })
+      dispose()
+    })
+  })
+
+  test('a different primary terminal or a session switch does re-render it', () => {
+    createRoot((dispose) => {
+      const model = chain(projection('First'))
+      model.setProjects(projection('First', 'term-2'))
+      expect(model.view()).toMatchObject({ kind: 'terminal', terminalId: 'term-2' })
+      expect(model.counts().leafRenders).toBe(2)
+      model.setRequested('session-2')
+      expect(model.view()).toMatchObject({ kind: 'unbound' })
+      expect(model.counts()).toEqual({ selectionRuns: 2, leafRenders: 3 })
+      dispose()
+    })
+  })
+
+  test('selection equality covers status, ids, staleness and recovery reason', () => {
+    const resolved = {
+      status: 'resolved',
+      projectId: 'p',
+      runtimeSessionId: 's',
+    } as const
+    expect(sameDevSelection(resolved, { ...resolved })).toBe(true)
+    expect(sameDevSelection(resolved, { ...resolved, runtimeSessionId: 't' })).toBe(false)
+    expect(sameDevSelection(resolved, { ...resolved, stale: true })).toBe(false)
+    expect(sameDevSelection({ status: 'empty' }, { status: 'empty' })).toBe(true)
+    expect(sameDevSelection(resolved, { status: 'empty' })).toBe(false)
+    const recovered = { ...resolved, status: 'recovered', reason: 'session_missing' } as const
+    expect(sameDevSelection(recovered, { ...recovered })).toBe(true)
+    expect(sameDevSelection(recovered, { ...recovered, reason: 'project_missing' })).toBe(false)
+    expect(sameDevSelection(recovered, resolved)).toBe(false)
+  })
+})

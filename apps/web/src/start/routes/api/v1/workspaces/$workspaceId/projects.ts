@@ -21,6 +21,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../server/bounded-request-body'
 async function get(request: Request, { params }: { params: { workspaceId: string } }) {
   const { workspaceId } = await params
   return projectListGet(request, workspaceId, {
@@ -46,7 +47,7 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
 
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

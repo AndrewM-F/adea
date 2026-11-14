@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import {
   createMemoryHistory,
   createRootRoute,

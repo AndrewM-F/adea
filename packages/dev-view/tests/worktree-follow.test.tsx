@@ -1,0 +1,366 @@
+// The Files and Source Control panes act on the SELECTED session's worktree. They stay mounted
+// across a session switch, so they must follow the id they are given (not the one they mounted
+// with), and they must never bind to some other ready worktree when the selected one is not
+// ready: every later stage, commit, create or delete would land there. The DOM is registered
+// before the components load because Solid's browser build decides what it is when imported.
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+import type { DevRuntimeService } from '../src/platform'
+
+GlobalRegistrator.register()
+
+const { render } = await import('solid-js/web')
+const { createSignal } = await import('solid-js')
+const { FilesPane } = await import('../src/files/files-pane')
+const { SourceControlPane } = await import('../src/source-control/source-control-pane')
+const { resolveWorktreeContext } = await import('../src/files/worktree-context')
+
+const scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+const rootIdentity = { mtimeNs: '1', size: '1' }
+
+type Worktree = { id: string; lifecycle: string; archived?: boolean }
+type Command = { operation: string; body: Record<string, unknown> }
+type StatusRow = { relativePath: string; staged: string; unstaged: string; untracked: boolean }
+type FakeOptions = {
+  /** Holds a read until the returned promise settles (undefined answers at once). */
+  hold?: (operation: string, worktreeId: string | undefined) => Promise<void> | undefined
+  entries?: (worktreeId: string) => readonly StatusRow[]
+  history?: (worktreeId: string) => readonly string[]
+}
+
+function worktreeItem(entry: Worktree) {
+  return {
+    id: entry.id,
+    generation: 1,
+    lifecycle: entry.lifecycle,
+    archived: entry.archived ?? false,
+    rootIdentity,
+    headRef: `refs/heads/${entry.id}`,
+  }
+}
+
+function fakeRuntime(
+  worktrees: () => readonly Worktree[],
+  pageSize = 50,
+  statusGate?: (worktreeId: string) => Promise<string | undefined>,
+  options: FakeOptions = {}
+) {
+  const calls: Command[] = []
+  const runtime = {
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => scope,
+    execute: async (command: Command) => {
+      calls.push(command)
+      const body = command.body
+      await options.hold?.(command.operation, body.worktreeId as string | undefined)
+      if (command.operation === 'dev.worktree.list') {
+        const all = worktrees().map(worktreeItem)
+        const start = typeof body.cursor === 'string' ? Number(body.cursor) : 0
+        const items = all.slice(start, start + pageSize)
+        const next = start + pageSize < all.length ? String(start + pageSize) : undefined
+        return { ok: true, value: { items, ...(next ? { nextCursor: next } : {}) } }
+      }
+      const worktreeId = body.worktreeId as string
+      if (command.operation === 'dev.files.list') {
+        const listed = (body.path as { relativePath: string }).relativePath
+        const entry = (relativePath: string, kind = 'file') => ({
+          path: { worktreeId, rootIdentity, relativePath },
+          identity: { mtimeNs: '1', size: '1' },
+          kind,
+          size: '1',
+          observedAt: '2026-11-12T00:00:00.000Z',
+        })
+        const items =
+          listed === '.'
+            ? [entry(`${worktreeId}.txt`), entry('folder', 'directory')]
+            : listed === 'folder'
+              ? [entry('folder/inner.txt')]
+              : []
+        return { ok: true, value: { items } }
+      }
+      if (command.operation === 'dev.git.status') {
+        const branch = (await statusGate?.(worktreeId)) ?? worktreeId
+        return {
+          ok: true,
+          value: {
+            worktreeId,
+            headRef: `refs/heads/${branch}`,
+            headSha: 'a'.repeat(40),
+            indexSha: 'b'.repeat(40),
+            ahead: 0,
+            behind: 0,
+            entries: (options.entries?.(worktreeId) ?? []).map((row) => ({
+              path: { worktreeId, rootIdentity, relativePath: row.relativePath },
+              staged: row.staged,
+              unstaged: row.unstaged,
+              untracked: row.untracked,
+            })),
+          },
+        }
+      }
+      if (command.operation === 'dev.git.history') {
+        const items = (options.history?.(worktreeId) ?? []).map((subject, at) => ({
+          sha: String(at).repeat(40).slice(0, 40),
+          subject,
+          authorName: 'Tester',
+        }))
+        return { ok: true, value: { items } }
+      }
+      return { ok: false, error: { code: 'unsupported', message: command.operation } }
+    },
+  } as unknown as DevRuntimeService
+  return { runtime, calls }
+}
+
+const disposers: Array<() => void> = []
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose()
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+async function waitFor(check: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 3_000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`never saw ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+const targets = (calls: readonly Command[], operation: string) =>
+  calls.filter((call) => call.operation === operation).map((call) => call.body.worktreeId)
+
+describe('resolveWorktreeContext', () => {
+  test('a preferred worktree that is not ready resolves to nothing, never another worktree', async () => {
+    const { runtime } = fakeRuntime(() => [
+      { id: 'wt-other', lifecycle: 'ready' },
+      { id: 'wt-selected', lifecycle: 'preparing' },
+    ])
+    expect(await resolveWorktreeContext(runtime, scope, 'wt-selected')).toBeUndefined()
+  })
+
+  test('a preferred worktree missing from the list resolves to nothing', async () => {
+    const { runtime } = fakeRuntime(() => [{ id: 'wt-other', lifecycle: 'ready' }])
+    expect(await resolveWorktreeContext(runtime, scope, 'wt-gone')).toBeUndefined()
+  })
+
+  test('a preferred worktree past the first page is still found', async () => {
+    const many = Array.from({ length: 7 }, (_, at) => ({ id: `wt-${at}`, lifecycle: 'ready' }))
+    const { runtime } = fakeRuntime(() => many, 3)
+    const context = await resolveWorktreeContext(runtime, scope, 'wt-6')
+    expect(context?.worktreeId).toBe('wt-6')
+  })
+
+  test('with no preferred worktree the first ready one is used', async () => {
+    const { runtime } = fakeRuntime(() => [
+      { id: 'wt-preparing', lifecycle: 'preparing' },
+      { id: 'wt-ready', lifecycle: 'ready' },
+    ])
+    expect((await resolveWorktreeContext(runtime, scope))?.worktreeId).toBe('wt-ready')
+  })
+
+  test('a malformed reply resolves to nothing instead of throwing', async () => {
+    const runtime = {
+      execute: async () => ({ ok: true, value: { items: [{ id: 'wt-1' }, 'junk'] } }),
+    } as unknown as DevRuntimeService
+    expect(await resolveWorktreeContext(runtime, scope, 'wt-1')).toBeUndefined()
+    const missing = {
+      execute: async () => ({ ok: true, value: null }),
+    } as unknown as DevRuntimeService
+    expect(await resolveWorktreeContext(missing, scope)).toBeUndefined()
+  })
+})
+
+describe('panes follow the selected worktree', () => {
+  test('Files re-lists the newly selected worktree without remounting', async () => {
+    const { runtime, calls } = fakeRuntime(() => [
+      { id: 'wt-a', lifecycle: 'ready' },
+      { id: 'wt-b', lifecycle: 'ready' },
+    ])
+    const [selected, setSelected] = createSignal('wt-a')
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId={selected()} />, container))
+    await waitFor(() => (container.textContent ?? '').includes('wt-a.txt'), 'the first tree')
+    setSelected('wt-b')
+    await waitFor(() => (container.textContent ?? '').includes('wt-b.txt'), 'the second tree')
+    expect(container.textContent).not.toContain('wt-a.txt')
+    expect(targets(calls, 'dev.files.list').at(-1)).toBe('wt-b')
+    expect(targets(calls, 'dev.git.status').at(-1)).toBe('wt-b')
+  })
+
+  test('Files shows not-ready (not another tree) while the selected worktree prepares', async () => {
+    const { runtime, calls } = fakeRuntime(() => [
+      { id: 'wt-a', lifecycle: 'ready' },
+      { id: 'wt-b', lifecycle: 'preparing' },
+    ])
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-b" />, container))
+    await waitFor(
+      () => calls.some((call) => call.operation === 'dev.worktree.list'),
+      'the worktree read'
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(container.textContent).not.toContain('wt-a.txt')
+    expect(targets(calls, 'dev.files.list')).toEqual([])
+  })
+
+  test('Source Control reads status for the newly selected worktree', async () => {
+    const { runtime, calls } = fakeRuntime(() => [
+      { id: 'wt-a', lifecycle: 'ready' },
+      { id: 'wt-b', lifecycle: 'ready' },
+    ])
+    const [selected, setSelected] = createSignal('wt-a')
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(() => <SourceControlPane runtime={runtime} worktreeId={selected()} />, container)
+    )
+    await waitFor(() => targets(calls, 'dev.git.status').includes('wt-a'), 'the first status')
+    await waitFor(() => (container.textContent ?? '').includes('wt-a'), 'the first branch')
+    setSelected('wt-b')
+    await waitFor(() => targets(calls, 'dev.git.status').includes('wt-b'), 'the second status')
+    await waitFor(() => (container.textContent ?? '').includes('wt-b'), 'the second branch')
+    expect(container.textContent).not.toContain('wt-a')
+    expect(targets(calls, 'dev.git.history').at(-1)).toBe('wt-b')
+  })
+})
+
+describe('Files refresh', () => {
+  test('a refresh keeps open folders open and reads status once', async () => {
+    const { runtime, calls } = fakeRuntime(() => [{ id: 'wt-a', lifecycle: 'ready' }])
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <FilesPane runtime={runtime} worktreeId="wt-a" />, container))
+    const text = () => container.textContent ?? ''
+    await waitFor(() => text().includes('folder'), 'the root listing')
+    const folder = [...container.querySelectorAll('[role="treeitem"]')].find((row) =>
+      row.textContent?.includes('folder')
+    ) as HTMLElement | undefined
+    folder?.click()
+    await waitFor(() => text().includes('inner.txt'), 'the opened folder')
+    const statusBefore = targets(calls, 'dev.git.status').length
+    const refresh = container.querySelector('[aria-label="Refresh files"]') as HTMLElement
+    refresh.click()
+    await waitFor(
+      () => targets(calls, 'dev.git.status').length > statusBefore,
+      'the refresh status read'
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(text()).toContain('inner.txt')
+    expect(targets(calls, 'dev.git.status').length).toBe(statusBefore + 1)
+  })
+
+  test('an older status reply that resolves last does not overwrite the newer one', async () => {
+    const held: Array<(branch: string) => void> = []
+    let gate = false
+    const { runtime, calls } = fakeRuntime(
+      () => [{ id: 'wt-a', lifecycle: 'ready' }],
+      50,
+      async () => (gate ? new Promise<string>((resolve) => held.push(resolve)) : undefined)
+    )
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(() => <SourceControlPane runtime={runtime} worktreeId="wt-a" />, container)
+    )
+    await waitFor(() => targets(calls, 'dev.git.status').length > 0, 'the first status')
+    await waitFor(() => (container.textContent ?? '').includes('wt-a'), 'the branch')
+    gate = true
+    const refresh = container.querySelector('[aria-label="Refresh status"]') as HTMLElement
+    refresh.click()
+    await waitFor(() => held.length === 1, 'the first held read')
+    refresh.click()
+    await waitFor(() => held.length === 2, 'the second held read')
+    // The newer read answers first, then the stale one: the stale reply must not win.
+    const [older, newer] = held
+    newer?.('fresh-branch')
+    await waitFor(() => (container.textContent ?? '').includes('fresh-branch'), 'the newer reply')
+    older?.('stale-branch')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(container.textContent).toContain('fresh-branch')
+    expect(container.textContent).not.toContain('stale-branch')
+  })
+})
+
+describe('a worktree switch with reads in flight', () => {
+  test("Source Control never shows the previous worktree's status or history under the new one", async () => {
+    // Reads held by key (`operation:worktreeId`) until the test releases them.
+    const gates = new Map<string, () => void>()
+    const holding = new Set<string>(['dev.git.status:wt-a', 'dev.git.history:wt-a'])
+    const hold = (operation: string, worktreeId: string | undefined) => {
+      const key = `${operation}:${worktreeId ?? ''}`
+      if (!holding.has(key)) return undefined
+      return new Promise<void>((resolve) => gates.set(key, resolve))
+    }
+    const release = (key: string) => {
+      holding.delete(key)
+      const open = gates.get(key)
+      gates.delete(key)
+      open?.()
+    }
+    const { runtime } = fakeRuntime(
+      () => [
+        { id: 'wt-a', lifecycle: 'ready' },
+        { id: 'wt-b', lifecycle: 'ready' },
+      ],
+      50,
+      undefined,
+      {
+        hold,
+        entries: (id) => [
+          { relativePath: `${id}-change.txt`, staged: '.', unstaged: 'M', untracked: false },
+        ],
+        history: (id) => [`${id} commit`],
+      }
+    )
+    const [selected, setSelected] = createSignal('wt-a')
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(() => <SourceControlPane runtime={runtime} worktreeId={selected()} />, container)
+    )
+    const text = () => container.textContent ?? ''
+    // A's status and history reads are in flight.
+    await waitFor(
+      () => gates.has('dev.git.status:wt-a') && gates.has('dev.git.history:wt-a'),
+      "A's held reads"
+    )
+    // Switch to B and hold B's context lookup and its status/history reads.
+    holding.add('dev.worktree.list:')
+    holding.add('dev.git.status:wt-b')
+    holding.add('dev.git.history:wt-b')
+    setSelected('wt-b')
+    await waitFor(() => gates.has('dev.worktree.list:'), "B's context lookup")
+    // A's reads complete while B is still resolving.
+    release('dev.git.status:wt-a')
+    release('dev.git.history:wt-a')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(text()).not.toContain('wt-a-change.txt')
+    expect(text()).not.toContain('wt-a commit')
+    // B's context resolves; its own reads are still pending, so nothing of A may show.
+    release('dev.worktree.list:')
+    await waitFor(
+      () => gates.has('dev.git.status:wt-b') && gates.has('dev.git.history:wt-b'),
+      "B's held reads"
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(text()).not.toContain('wt-a-change.txt')
+    expect(text()).not.toContain('wt-a commit')
+    // B's reads complete: B's rows show, A's never do.
+    release('dev.git.status:wt-b')
+    release('dev.git.history:wt-b')
+    await waitFor(() => text().includes('wt-b-change.txt'), "B's status rows")
+    await waitFor(() => text().includes('wt-b commit'), "B's history")
+    expect(text()).not.toContain('wt-a-change.txt')
+    expect(text()).not.toContain('wt-a commit')
+  })
+})

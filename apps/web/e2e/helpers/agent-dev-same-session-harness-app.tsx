@@ -1,4 +1,4 @@
-import '../../src/start/globals.css'
+import './harness.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createSignal, Match, Switch } from 'solid-js'
 import { render } from 'solid-js/web'

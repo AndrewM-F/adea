@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test'
-import { readBoundedJsonBody } from '../src/server/bounded-request-body'
+import {
+  DEFAULT_JSON_BODY_LIMIT,
+  readBoundedJson,
+  readBoundedJsonBody,
+  readJsonRequest,
+  RequestBodyError,
+} from '../src/server/bounded-request-body'
 
 const request = (value: string, headers = {}) =>
   new Request('https://adea.invalid', { method: 'POST', body: value, headers })
@@ -157,4 +163,45 @@ test('an interrupted HTTP upload settles without parsing or storage', async () =
     socket.destroy()
     server.stop(true)
   }
+})
+
+test('says whether a refused body was too large or not JSON', async () => {
+  expect(await readBoundedJson(request('{"a":1}'), 1024)).toEqual({ ok: true, value: { a: 1 } })
+  expect(await readBoundedJson(request('{}', { 'content-length': '1025' }), 1024)).toEqual({
+    ok: false,
+    reason: 'too_large',
+  })
+  // An undeclared length is bounded by the bytes that actually stream.
+  const chunked = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let index = 0; index < 3; index += 1) controller.enqueue(new Uint8Array(512).fill(32))
+      controller.close()
+    },
+  })
+  expect(
+    await readBoundedJson(
+      new Request('https://adea.invalid', {
+        body: chunked,
+        duplex: 'half',
+        method: 'POST',
+      } as RequestInit),
+      1024
+    )
+  ).toEqual({ ok: false, reason: 'too_large' })
+  expect(await readBoundedJson(request('{'), 1024)).toEqual({ ok: false, reason: 'invalid' })
+  expect(await readBoundedJson(request('{}', { 'content-length': 'x' }), 1024)).toEqual({
+    ok: false,
+    reason: 'invalid',
+  })
+})
+
+test('readJsonRequest keeps the request.json() contract under a default bound', async () => {
+  expect(await readJsonRequest(request('[1,2]'))).toEqual([1, 2])
+  await expect(readJsonRequest(request('not json'))).rejects.toBeInstanceOf(RequestBodyError)
+  await expect(
+    readJsonRequest(request('{}', { 'content-length': String(DEFAULT_JSON_BODY_LIMIT + 1) }))
+  ).rejects.toMatchObject({ reason: 'too_large' })
+  await expect(
+    readJsonRequest(new Request('https://adea.invalid', { method: 'POST' }))
+  ).rejects.toMatchObject({ reason: 'invalid' })
 })

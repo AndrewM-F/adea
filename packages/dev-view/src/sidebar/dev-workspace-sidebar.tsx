@@ -476,21 +476,34 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   // The scope and the register's sessions both change what the reads return.
+  // Keyed on a cheap string rather than the arrays: every projection reload
+  // hands back new binding arrays, which re-ran the whole read set (gitbutler,
+  // worktrees, runs, locations and the diff summaries) for nothing.
+  const readKey = createMemo(() => {
+    const scope = props.scope
+    const scopePart = scope ? `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}` : ''
+    const bindingPart = props.bindings
+      .map(
+        (binding) =>
+          `${binding.id}@${binding.version ?? ''}[${binding.sessions
+            .map((session) => `${session.id}:${session.state}:${session.worktreeId ?? ''}`)
+            .join(',')}]`
+      )
+      .join(';')
+    return `${props.fixture ? 'fixture' : 'runtime'}|${scopePart}|${bindingPart}`
+  })
   createEffect(
-    on(
-      () => [props.scope, props.bindings, props.fixture] as const,
-      () => {
-        if (!production()) {
-          setWorktrees([])
-          setRuns([])
-          setLocations([])
-          setDiffs(new Map())
-          setGitButler(undefined)
-          return
-        }
-        void refresh()
+    on(readKey, () => {
+      if (!production()) {
+        setWorktrees([])
+        setRuns([])
+        setLocations([])
+        setDiffs(new Map())
+        setGitButler(undefined)
+        return
       }
-    )
+      void refresh()
+    })
   )
 
   onMount(() => {

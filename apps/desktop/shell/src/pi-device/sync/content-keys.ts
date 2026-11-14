@@ -7,8 +7,8 @@
 // sealed to its own X25519 key; never an unwrapped key), owner-only beside its sync queue. They
 // open its own queue and index when the relay cannot or will not serve them (offline, or revoked
 // before it could re-send its queue), and never seal a write.
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import {
   importContentKey,
@@ -17,6 +17,8 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 import { relaySigningKeyId } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
+import { cloudFetch } from '../../cloud-fetch'
+import { writeFileDurably } from '../../durable-file'
 import type { PiDeviceIdentity } from '../identity'
 import type { PiDevicePairing } from '../pairing'
 import {
@@ -56,17 +58,12 @@ function readWraps(path: string | undefined): unknown[] {
 }
 
 function keepWraps(path: string, wraps: readonly unknown[]) {
-  const known = new Set(readWraps(path).map((wrap) => JSON.stringify(wrap)))
+  const stored = readWraps(path)
+  const known = new Set(stored.map((wrap) => JSON.stringify(wrap)))
   const fresh = wraps.filter((wrap) => !known.has(JSON.stringify(wrap)))
   if (fresh.length === 0) return
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${process.pid}.tmp`
   // Every version this device was ever given stays: an old one still opens its own older writes.
-  writeFileSync(temporary, JSON.stringify({ wraps: [...readWraps(path), ...fresh] }), {
-    mode: 0o600,
-  })
-  chmodSync(temporary, 0o600)
-  renameSync(temporary, path)
+  writeFileDurably(path, JSON.stringify({ wraps: [...stored, ...fresh] }))
 }
 
 /** Opens the wraps the pinned primary signed for this device; any other wrap is skipped. */
@@ -137,7 +134,7 @@ export function syncContentKeys(input: SyncContentKeysInput): () => Promise<read
     }
   }
   return async () => {
-    const response = await (input.fetchImpl ?? fetch)(
+    const response = await cloudFetch(input.fetchImpl)(
       `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/content-keys/${encodeURIComponent(input.recipientKeyId)}`,
       { method: 'GET', headers: input.headers() }
     )

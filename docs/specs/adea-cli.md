@@ -108,8 +108,15 @@ own.
 - `file`: one file per secret under `<data dir>/secrets`, named by the SHA-256 of the slot, holding
   base64, written atomically (temp file, fsync, rename). The directory must be mode 0700 and every
   file mode 0600, owned by the current user and not a symlink. Anything else is refused, never read
-  and never repaired. This protects against other local users, not against root or anyone who can
+  and never repaired. A secret file is opened without following a link (`O_NOFOLLOW`, and
+  non-blocking so a FIFO cannot hang it) and its owner and mode are checked on the open descriptor,
+  so a link swapped in after a check is never read. This protects against other local users, not against root or anyone who can
   read the owner's files; use it where no credential store exists.
+
+Every store reuses one slot's last successful read for at most 30 seconds
+(`CLI_SECRET_READ_CACHE_MS`), since a keychain read spawns `security` or `secret-tool`. A set or
+delete in the same process drops it at once; a write by another `adea` process (a logout while serve
+runs) is seen within 30 seconds.
 
 When the chosen store cannot answer, the command stops with a fixed message that names
 `--secret-store file`. An explicit choice is remembered in `cli/config.json`, so a later service
@@ -144,6 +151,10 @@ unit uses the same store.
 
 `adea service install` runs the same `adea serve` command (with `ADEA_DATA_DIR` pinned, and `--port`
 or `--name` passed through) under the platform's per-user service manager. It never runs as root.
+An installed CLI is named by its stable launcher, the `adea` link in `ADEA_BIN_DIR` (or the
+`bin\adea.cmd` shim on Windows) when that entry is the installer's, never by a versioned release
+directory; `adea update` repoints the launcher, so the unit runs the new release at its next start.
+A checkout run is named by its runtime and script.
 
 | Platform | Unit                                                     | Started by                                            |
 | -------- | -------------------------------------------------------- | ----------------------------------------------------- |
@@ -154,7 +165,12 @@ or `--name` passed through) under the platform's per-user service manager. It ne
 The unit file is written with mode 0600 and the service runs with a 077 umask. Before writing it,
 install opens the chosen secret store, so a keychain that cannot answer without a terminal stops
 the install and names `--secret-store file`. A failing service manager command is reported
-verbatim and the install exits non-zero. On Linux a user unit runs while the user is logged in;
+verbatim and the install exits non-zero. Installing over an existing unit replaces the running
+service: on Linux the unit is restarted after `enable --now` (which leaves a running unit on its
+old command line), on macOS the loaded agent is booted out before `bootstrap` (which refuses a
+loaded label), and on Windows the running task is ended before `/Run` (a no-op while it runs).
+Systemd arguments holding `%` are quoted with the `%` doubled, so no specifier is expanded.
+On Linux a user unit runs while the user is logged in;
 `loginctl enable-linger <user>` keeps it running at boot, and the install says so. `uninstall`
 stops and disables the unit, tolerating one that is already stopped, then removes the file.
 
@@ -251,9 +267,12 @@ release's signed-update policy:
    the `bin\adea.cmd` shim.
 
 A PATH entry the installer did not make is left alone, and the command names the new launcher.
-The running release keeps its files, and older releases are removed, as the install scripts do.
-A background service keeps running the release it was installed with, so `adea update` asks the
-operator to run `adea service install` again. A failed check changes nothing.
+The running release keeps its files, and so does any release the installed service unit still
+names (a unit written before units named the launcher); older releases are removed, as the install
+scripts do. Staging directories (`.adea-update-*`, `.adea-cli-*.new`) more than an hour old, which
+an interrupted update leaves, are removed at the start of the next one. A running background service
+keeps its process until it restarts, so `adea update` asks the operator to run
+`adea service install` again, which restarts it. A failed check changes nothing.
 
 A dev build follows `dev` and any other build follows `stable`. `--channel stable|daily|dev` picks
 another channel, and the choice is remembered. `--check` only reports whether a newer release
@@ -267,6 +286,8 @@ exists. A checkout run can check but cannot replace itself.
   Pi device (`idle`, `no_bundle`, `insecure_cloud`, status file), workspace membership, the command parser, and the service units
   (systemd, launchd and Task Scheduler), their install and uninstall, and the store check before
   install.
+- `apps/desktop/tests/cli-service.test.ts`: the reinstall stop and restart on each platform, the
+  launcher link as the unit's command, and `%` quoting.
 - `apps/desktop/tests/cli-artifact.test.ts`: artifact layout and manifest digests, the launcher
   run directly and through a symlink, the local target record, the release refusal without a
   Pi host, and the planned release version (with a dev suffix) in `--version`.

@@ -197,6 +197,18 @@ function activityTitle(item: ChatTranscriptItem): string {
   return item.kind
 }
 
+/** Same segments by object: the presentation reuses unchanged ones, so only the streaming segment differs. */
+function sameSegments(
+  previous: readonly PresentedSegment[],
+  next: readonly PresentedSegment[]
+): boolean {
+  if (previous === next) return true
+  if (previous.length !== next.length) return false
+  for (let index = 0; index < previous.length; index += 1)
+    if (previous[index] !== next[index]) return false
+  return true
+}
+
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index])
 }
@@ -425,19 +437,25 @@ export function ChatTranscript(props: ChatTranscriptProps): JSX.Element {
         }
       >
         <For each={turnIds()}>
-          {(id) => (
-            <Show when={turnById().get(id)}>
-              {(turn) => (
-                <ChatTurnView
-                  turn={() => turnById().get(id) ?? turn()}
-                  last={() => turnIds().at(-1) === id}
-                  chat={props}
-                  answers={answers}
-                  setAnswers={setAnswers}
-                />
-              )}
-            </Show>
-          )}
+          {(id) => {
+            // One memo per turn: the presentation reuses a finished turn's
+            // object while another turn streams, so this view is not notified.
+            const current = createMemo(() => turnById().get(id))
+            const isLast = createMemo(() => turnIds().at(-1) === id)
+            return (
+              <Show when={current()}>
+                {(turn) => (
+                  <ChatTurnView
+                    turn={() => current() ?? turn()}
+                    last={isLast}
+                    chat={props}
+                    answers={answers}
+                    setAnswers={setAnswers}
+                  />
+                )}
+              </Show>
+            )
+          }}
         </For>
       </Show>
     </MessageScroller>
@@ -453,7 +471,9 @@ type TurnViewProps = {
 }
 
 function ChatTurnView(props: TurnViewProps): JSX.Element {
-  const segments = createMemo(() => props.turn().segments)
+  const segments = createMemo(() => props.turn().segments, undefined, {
+    equals: sameSegments,
+  })
   const segmentIds = createMemo<readonly string[]>(
     () => segments().map((segment) => segment.key),
     [],
@@ -504,16 +524,19 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
         >
           <MessageContent>
             <For each={segmentIds()}>
-              {(id) => (
-                <SegmentView
-                  segment={() => segmentById().get(id)}
-                  lastEntryId={() => props.turn().entries.at(-1)?.id}
-                  live={live}
-                  chat={props.chat}
-                  answers={props.answers}
-                  setAnswers={props.setAnswers}
-                />
-              )}
+              {(id) => {
+                const segment = createMemo(() => segmentById().get(id))
+                return (
+                  <SegmentView
+                    segment={segment}
+                    lastEntryId={() => props.turn().entries.at(-1)?.id}
+                    live={live}
+                    chat={props.chat}
+                    answers={props.answers}
+                    setAnswers={props.setAnswers}
+                  />
+                )
+              }}
             </For>
             <Show when={live()}>
               <WorkingLine awaitingApproval={props.chat.awaitingApproval === true} />

@@ -19,10 +19,9 @@
 // A write is recorded as pending, with the item id it will use, before it is sent. Once an entry
 // for that item comes back in a pull the write is done; a pending write whose entry never came
 // back is sent again under the same item id, so a crash never leaves two copies of one segment.
-import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, extname, join } from 'node:path'
+import { extname, join } from 'node:path'
 
 import {
   MAX_SYNC_OBJECT_BYTES,
@@ -32,6 +31,7 @@ import {
 
 import type { OpenedSyncEntry } from '@adea-ai/api-client/device-sync'
 import type { RuntimeEvent } from '../../../../../../packages/types/src/dev-runtime'
+import { writeFileDurably } from '../../durable-file'
 import { readFile, scanFolder, sha256Hex } from './folder'
 
 /** The largest plaintext one session segment holds. */
@@ -147,15 +147,7 @@ function readState(path: string): PiSyncPublishState {
 
 /** Owner-only, through a temporary file and a rename, like the folder's own state. */
 function writeState(path: string, state: PiSyncPublishState): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
-  try {
-    writeFileSync(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 })
-    renameSync(temporary, path)
-  } catch (error) {
-    rmSync(temporary, { force: true })
-    throw error
-  }
+  writeFileDurably(path, `${JSON.stringify(state)}\n`)
 }
 
 /** Events that belong in a session's history: no transient deltas, no private bodies. */
@@ -423,7 +415,7 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
     const current = load()
     mkdirSync(root, { recursive: true })
     let sent = false
-    const files = scanFolder(root)
+    const files = await scanFolder(root)
     for (const path of Object.keys(current.files)) if (!files.has(path)) delete current.files[path]
     for (const file of files.values()) {
       if (budget.left <= 0) break

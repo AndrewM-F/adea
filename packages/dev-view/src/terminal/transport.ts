@@ -77,9 +77,16 @@ type ActiveConnection = {
   opened: boolean
   closed: boolean
   pendingAcks: Extract<DevStreamFrame, { type: 'ack' }>[]
+  /** Output taken since the last ack, acknowledged once per microtask. */
+  ackDue: { throughSequence: string; creditBytes: number } | null
   resizePending: boolean
   inputFlushInProgress: boolean
 }
+
+/** How long output acknowledgements are batched before one ack is sent. */
+const ACK_COALESCE_MS = 8
+/** A batch covering this much output is acknowledged at once. */
+const ACK_COALESCE_MAX_BYTES = 64 * 1024
 
 const terminalProtocol = 'terminal-bytes-v1'
 const canonicalSequence = /^(0|[1-9][0-9]*)$/
@@ -265,6 +272,38 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
     } catch {
       retireConnection(connection, { retry: true, closeSocket: true, reason: 'ack send failed' })
     }
+  }
+
+  /**
+   * Output is acknowledged in short batches, not once per frame: a fast build
+   * log arrives as thousands of small frames (each its own socket message), and
+   * each ack was its own send. A batch closes after ACK_COALESCE_MS or once it
+   * covers ACK_COALESCE_MAX_BYTES; the coalesced ack names the last sequence
+   * taken and returns the credit of every frame it covers, so the host is owed
+   * exactly the same credit as before.
+   */
+  function scheduleAck(connection: ActiveConnection, throughSequence: string, bytes: number): void {
+    const due = connection.ackDue
+    if (due) {
+      due.throughSequence = throughSequence
+      due.creditBytes += bytes
+    } else {
+      connection.ackDue = { throughSequence, creditBytes: bytes }
+      setTimeout(() => flushDueAck(connection), ACK_COALESCE_MS)
+    }
+    if (connection.ackDue!.creditBytes >= ACK_COALESCE_MAX_BYTES) flushDueAck(connection)
+  }
+
+  function flushDueAck(connection: ActiveConnection): void {
+    const due = connection.ackDue
+    connection.ackDue = null
+    if (!due || !isCurrent(connection)) return
+    unackedBytes = Math.max(0, unackedBytes - due.creditBytes)
+    sendAck(connection, {
+      type: 'ack',
+      throughSequence: due.throughSequence,
+      availableCreditBytes: due.creditBytes,
+    })
   }
 
   function flushAcks(connection: ActiveConnection): void {
@@ -499,11 +538,7 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
         unackedBytes += frame.bytes.byteLength
         options.onOutput(frame.sequence, frame.bytes)
         if (!isCurrent(connection)) return
-        sendAck(connection, {
-          type: 'ack',
-          throughSequence: frame.sequence,
-          availableCreditBytes: frame.bytes.byteLength,
-        })
+        scheduleAck(connection, frame.sequence, frame.bytes.byteLength)
         if (pendingInputs.length > 0) {
           drainBackoffMs = DRAIN_POLL_MS
           if (drainTimer !== null) {
@@ -539,6 +574,7 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
       opened: false,
       closed: false,
       pendingAcks: [],
+      ackDue: null,
       resizePending: false,
       inputFlushInProgress: false,
     }

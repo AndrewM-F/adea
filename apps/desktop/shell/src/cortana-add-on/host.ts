@@ -20,6 +20,7 @@ import {
   renameSync,
   rmSync,
   rmdirSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -34,6 +35,7 @@ import {
   createProcessAdapter,
   type ComponentCommand,
 } from '../supervision/process-adapter'
+import { writeFileDurably } from '../durable-file'
 import { createRecordStore } from '../supervision/records'
 import {
   createSupervisor,
@@ -83,6 +85,12 @@ export type CortanaAddOnPaths = Readonly<{
   log: string
   /** Where an in-place update stages the new binary and keeps the release it replaces. */
   update: string
+  /**
+   * The newest release this machine has accepted (version and manifest digest). It lives outside
+   * the add-on root, so an uninstall does not reset it: a release older than it, or the same
+   * version with other bytes, is never installed or started again.
+   */
+  floor: string
 }>
 
 function cortanaAddOnPaths(
@@ -103,6 +111,7 @@ function cortanaAddOnPaths(
     supervision: join(state, 'supervision'),
     log: join(root, 'logs', 'cortana.log'),
     update: join(root, 'update'),
+    floor: join(dataDir, 'desktop-state', 'cortana-add-on-floor.json'),
   }
 }
 
@@ -170,6 +179,9 @@ export type CortanaWorkspaceAccess = Readonly<{
   approverRef: string
   approverToken: string
 }>
+
+/** The newest release this machine has accepted; see CortanaAddOnPaths.floor. */
+type ReleaseFloor = Readonly<{ version: string; manifest_digest: string }>
 
 type CortanaAddOnFailure =
   | CortanaArtifactRefusal
@@ -457,7 +469,33 @@ export function createCortanaAddOnHost(
     previousStore: join(paths.update, 'previous', 'store'),
   }
 
+  // The window polls the add-on state, and one state answer reads the record
+  // three times. The parsed record is reused while the file is the same one:
+  // every write replaces it by rename, which changes the identity below.
+  let cachedRecord:
+    | { identity: string; record: CortanaInstallRecord | null | 'corrupt' }
+    | undefined
+
   function readRecord(): CortanaInstallRecord | null | 'corrupt' {
+    let identity: string
+    try {
+      const stats = statSync(paths.install, { bigint: true, throwIfNoEntry: false })
+      if (!stats) {
+        cachedRecord = undefined
+        return null
+      }
+      identity = `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`
+    } catch {
+      cachedRecord = undefined
+      return parseRecord()
+    }
+    if (cachedRecord?.identity === identity) return cachedRecord.record
+    const record = parseRecord()
+    cachedRecord = { identity, record }
+    return record
+  }
+
+  function parseRecord(): CortanaInstallRecord | null | 'corrupt' {
     if (!existsSync(paths.install)) return null
     try {
       const record = JSON.parse(readFileSync(paths.install, 'utf8')) as CortanaInstallRecord
@@ -474,6 +512,7 @@ export function createCortanaAddOnHost(
   }
 
   function writeRecord(record: CortanaInstallRecord) {
+    cachedRecord = undefined
     writePrivateFile(paths.install, `${JSON.stringify(record, null, 2)}\n`)
   }
 
@@ -502,7 +541,79 @@ export function createCortanaAddOnHost(
       trustedKeys,
     })
     if (!verified.ok || verified.verified.digest !== record.manifest_digest) return null
+    // install.json is not signed: its version must be the one the signed manifest names.
+    if (verified.verified.signed.manifest.version !== record.version) return null
     return verified.verified
+  }
+
+  /** The release floor; 'corrupt' when the file exists but is not one. */
+  function readFloor(): ReleaseFloor | null | 'corrupt' {
+    let text: string
+    try {
+      text = readFileSync(paths.floor, 'utf8')
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'corrupt'
+    }
+    try {
+      const floor = JSON.parse(text) as ReleaseFloor
+      return typeof floor?.version === 'string' && typeof floor.manifest_digest === 'string'
+        ? { version: floor.version, manifest_digest: floor.manifest_digest }
+        : 'corrupt'
+    } catch {
+      return 'corrupt'
+    }
+  }
+
+  /**
+   * Whether a release may be installed or started under the floor: it must be newer than the
+   * newest release accepted here, or be that very release (same version and digest). A release
+   * whose version cannot be ordered against the floor, or an unreadable floor, is refused.
+   */
+  function meetsFloor(version: string, digest: string): boolean {
+    const floor = readFloor()
+    if (floor === null) return true
+    if (floor === 'corrupt') return false
+    if (version === floor.version) return digest === floor.manifest_digest
+    const order = compareCortanaVersions(version, floor.version)
+    return order !== null && order > 0
+  }
+
+  /**
+   * Every spawn, the first and each supervisor restart after an unexpected exit, re-verifies the
+   * installed release from disk (signature, artifact digest, record, floor) and refuses unless it
+   * is still the release this activation verified.
+   */
+  function verifiedSpawn(base: SupervisionAdapter, digest: string): SupervisionAdapter {
+    return {
+      spawn: async (spec, generation) => {
+        const record = readRecord()
+        const verifies =
+          record !== null &&
+          record !== 'corrupt' &&
+          installedRelease(record)?.digest === digest &&
+          meetsFloor(record.version, digest)
+        if (!verifies)
+          throw new Error('integrity_failure: the installed Cortana release no longer verifies')
+        return base.spawn(spec, generation)
+      },
+      currentIdentity: (pid) => base.currentIdentity(pid),
+      probe: (spec, identity) => base.probe(spec, identity),
+      signalIdentity: (identity, signal) => base.signalIdentity(identity, signal),
+    }
+  }
+
+  /** Records an accepted release as the floor when it is newer than the current one. */
+  function raiseFloor(version: string, digest: string) {
+    const floor = readFloor()
+    if (floor !== null && floor !== 'corrupt') {
+      if (floor.version === version && floor.manifest_digest === digest) return
+      const order = compareCortanaVersions(version, floor.version)
+      if (order === null || order <= 0) return
+    }
+    writeFileDurably(
+      paths.floor,
+      `${JSON.stringify({ version, manifest_digest: digest } satisfies ReleaseFloor)}\n`
+    )
   }
 
   /**
@@ -548,6 +659,10 @@ export function createCortanaAddOnHost(
         ? { ok: true, value: existing }
         : { ok: false, code: 'already_installed_different_version' }
     }
+    // A release older than one this machine already accepted (a replayed or rolled-back feed)
+    // never installs, not even after an uninstall.
+    if (!meetsFloor(manifest.version, verified.verified.digest))
+      return { ok: false, code: 'update_not_newer' }
     ownerOnlyDir(paths.root)
     ownerOnlyDir(dirname(paths.executable))
     ownerOnlyDir(paths.state)
@@ -574,6 +689,7 @@ export function createCortanaAddOnHost(
       updated_at: at,
     }
     writeRecord(record)
+    raiseFloor(record.version, record.manifest_digest)
     return { ok: true, value: record }
   }
 
@@ -650,6 +766,8 @@ export function createCortanaAddOnHost(
     if (!installedRelease(existing)) return { ok: false, code: 'integrity_failure' }
     const order = compareCortanaVersions(manifest.version, existing.version)
     if (order === null || order <= 0) return { ok: false, code: 'update_not_newer' }
+    if (!meetsFloor(manifest.version, verified.verified.digest))
+      return { ok: false, code: 'update_not_newer' }
 
     updating = true
     const wasRunning = existing.activation === 'active'
@@ -714,6 +832,8 @@ export function createCortanaAddOnHost(
       }
       rmSync(staged.journal, { force: true })
       rmSync(paths.update, { recursive: true, force: true })
+      // Only a committed update raises the floor: a rollback restores the release it replaced.
+      raiseFloor(record.version, record.manifest_digest)
       return { ok: true, value: readRecord() as CortanaInstallRecord }
     } finally {
       updating = false
@@ -938,6 +1058,9 @@ export function createCortanaAddOnHost(
     if (record === 'corrupt') return { ok: false, code: 'corrupt' }
     const verified = installedRelease(record)
     if (!verified) return { ok: false, code: 'integrity_failure' }
+    // A validly signed but older release put back under the add-on root is a replay.
+    if (!meetsFloor(record.version, verified.digest))
+      return { ok: false, code: 'integrity_failure' }
     if (
       !verified.signed.manifest.requested_permissions.every((permission) =>
         record.approved_permissions.includes(permission)
@@ -971,7 +1094,10 @@ export function createCortanaAddOnHost(
         logFile: paths.log,
       },
     }
-    adapter = input.adapter ? input.adapter(commands, paths) : createProcessAdapter(commands)
+    adapter = verifiedSpawn(
+      input.adapter ? input.adapter(commands, paths) : createProcessAdapter(commands),
+      verified.digest
+    )
     supervisor = createSupervisor({
       manifest: cortanaComponentManifest(verified, {
         appVersion: input.appVersion,
@@ -992,6 +1118,10 @@ export function createCortanaAddOnHost(
       return { ok: false, code: 'start_failed' }
     }
     setActivation(record, 'active')
+    // An install from before the floor existed sets it from the release that runs. An update
+    // raises it only once it commits, so an interrupted one can still restore the release it
+    // replaced.
+    if (!updating) raiseFloor(record.version, record.manifest_digest)
     access = provisioned.access
     watch = setInterval(() => void observe(), input.watchIntervalMs ?? 15_000)
     return { ok: true, value: [...access.values()] }

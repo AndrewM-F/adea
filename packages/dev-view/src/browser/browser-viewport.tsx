@@ -37,6 +37,17 @@ const NAMED_KEYS = new Set([
 
 const RESIZE_SETTLE_MS = 200
 
+const clampDelta = (value: number) => Math.max(-4096, Math.min(4096, Math.round(value)))
+
+const requestFrame = (callback: () => void): number =>
+  typeof requestAnimationFrame === 'function'
+    ? requestAnimationFrame(callback)
+    : (setTimeout(callback, 16) as unknown as number)
+const cancelFrame = (handle: number): void => {
+  if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(handle)
+  else clearTimeout(handle)
+}
+
 export function BrowserViewport(props: {
   lane: BrowserLane
   streams: DevStreamTransport | undefined
@@ -49,12 +60,47 @@ export function BrowserViewport(props: {
   let canvas: HTMLCanvasElement | undefined
   let frameBox: HTMLDivElement | undefined
   const [state, setState] = createSignal<ViewportState>('connecting')
-  const [frameSize, setFrameSize] = createSignal<Readonly<{ width: number; height: number }>>()
+  // Equal sizes are not a change: every video frame reports its size.
+  const [frameSize, setFrameSize] = createSignal<
+    Readonly<{ width: number; height: number }> | undefined
+  >(undefined, {
+    equals: (previous, next) =>
+      previous?.width === next?.width && previous?.height === next?.height,
+  })
   // Bumped by Reconnect: the effect below attaches fresh streams.
   const [attempt, setAttempt] = createSignal(0)
   let stream: BrowserViewportStream | undefined
 
-  const send = (value: Record<string, unknown>) => stream?.send(value)
+  // Wheel input is summed and sent once per animation frame: a trackpad fires
+  // 60–120 wheel events a second, each of which was its own input message.
+  // Any other input sends the pending scroll first, so the lane sees the
+  // person's inputs in the order they made them.
+  let wheelX = 0
+  let wheelY = 0
+  let wheelFrame: number | undefined
+  const flushWheel = () => {
+    if (wheelFrame !== undefined) cancelFrame(wheelFrame)
+    wheelFrame = undefined
+    const dx = clampDelta(wheelX)
+    const dy = clampDelta(wheelY)
+    wheelX = 0
+    wheelY = 0
+    if (dx !== 0 || dy !== 0) stream?.send({ kind: 'scroll', dx, dy })
+  }
+  const queueWheel = (deltaX: number, deltaY: number) => {
+    wheelX += deltaX
+    wheelY += deltaY
+    if (wheelFrame === undefined) wheelFrame = requestFrame(flushWheel)
+  }
+  onCleanup(() => {
+    if (wheelFrame !== undefined) cancelFrame(wheelFrame)
+    wheelFrame = undefined
+  })
+
+  const send = (value: Record<string, unknown>) => {
+    if (wheelFrame !== undefined) flushWheel()
+    stream?.send(value)
+  }
 
   createEffect(() => {
     attempt()
@@ -152,11 +198,7 @@ export function BrowserViewport(props: {
         }}
         onWheel={(event) => {
           event.preventDefault()
-          send({
-            kind: 'scroll',
-            dx: Math.max(-4096, Math.min(4096, Math.round(event.deltaX))),
-            dy: Math.max(-4096, Math.min(4096, Math.round(event.deltaY))),
-          })
+          queueWheel(event.deltaX, event.deltaY)
         }}
         onKeyDown={(event) => {
           if (event.metaKey || event.ctrlKey || event.altKey) return

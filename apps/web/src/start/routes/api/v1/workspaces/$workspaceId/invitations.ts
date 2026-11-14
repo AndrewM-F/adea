@@ -27,6 +27,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../server/workspace-response'
+import { readJsonRequest } from '../../../../../../server/bounded-request-body'
 
 /**
  * Workspace invitations (ADR 0012). Both verbs need `membership.manage`.
@@ -67,7 +68,7 @@ async function post(request: Request, workspaceId: string) {
   if (!resolution) return response
   let body: Record<string, unknown>
   try {
-    body = (await request.json()) as Record<string, unknown>
+    body = (await readJsonRequest(request)) as Record<string, unknown>
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

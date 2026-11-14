@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from 'solid-js'
+import { createEffect, createMemo, onCleanup } from 'solid-js'
 import type { AgentSummary } from '@adea-ai/types'
 import { loadWorkspaceLeadSetup, type WorkspaceLeadClient } from './workspace-lead-load'
 import { workspaceLeadRevision } from './workspace-lead-revision'
@@ -7,7 +7,10 @@ import { workspaceLeadRevision } from './workspace-lead-revision'
  * Provisions the workspace lead (Octy) while the Agents surface is open, with no
  * visible status: the roster card itself shows the lead once it exists. The
  * load is scoped like the Agent models pane's status, so a result that lands
- * after a workspace switch never refetches the wrong roster.
+ * after a workspace switch never refetches the wrong roster. The effect reads
+ * only whether the roster holds a lead, never the list itself: a roster refetch
+ * hands over a new array, and rerunning on it would send another provisioning
+ * write each time.
  */
 export function WorkspaceLeadProvisioner(props: {
   client: WorkspaceLeadClient
@@ -17,11 +20,12 @@ export function WorkspaceLeadProvisioner(props: {
   onProvisioned: () => void
 }) {
   let token = 0
+  const hasLead = createMemo(() => props.agents.some((agent) => agent.isWorkspaceLead === true))
   createEffect(() => {
     const workspaceId = props.workspaceId
     const client = props.client
     void workspaceLeadRevision(workspaceId)
-    if (props.agents.some((agent) => agent.isWorkspaceLead === true)) return
+    if (hasLead()) return
     const request = (token += 1)
     void loadWorkspaceLeadSetup({
       client,

@@ -42,6 +42,7 @@ async function fixture(
       ),
       CONTROL_PLANE_SIGNING_KEY_ID: 'test-profile-read',
       CONTROL_PLANE_SIGNING_ISSUER: 'https://adea.example',
+      CONTROL_PLANE_WORKSPACE_CATALOG: 'enabled',
     },
     fetch: (async (_url, init) => {
       active += 1
@@ -126,6 +127,16 @@ describe('authoritative exact-pin Agent availability', () => {
     expect(result[0]!.profile).toEqual({ ...agent.profile, checkedAt: new Date(now).toISOString() })
     expect(agent.profile).not.toHaveProperty('checkedAt')
     expect(JSON.stringify(result)).not.toMatch(/private-profile|skillVersionIds|contentDigest/)
+  })
+  test('reports a hosted pin unavailable without a round trip when the catalog is not served', async () => {
+    const deps = await fixture()
+    const { CONTROL_PLANE_WORKSPACE_CATALOG: _enabled, ...hosted } = deps.environment
+    const result = await withAgentProfileAvailability([agent], correlation, {
+      ...deps,
+      environment: hosted,
+    })
+    expect(deps.requests).toHaveLength(0)
+    expect(result[0]!.profile.state).toBe('unavailable')
   })
   test('projects exact lifecycle/approval/compatibility refusals without changing the pin', async () => {
     for (const [options, state] of [

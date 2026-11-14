@@ -98,13 +98,16 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
   }
 
   let pairing
+  let identity
   try {
+    // One seed read (a keychain spawn) serves both the pairing and the host below.
+    identity = derivePiDeviceIdentity(loadPiDeviceSeed(input.store))
     pairing = await pairPiDevice({
       cloudOrigin: input.cloudOrigin,
       shellOrigin: CLI_SHELL_ORIGIN,
       session,
       workspaceId: status.workspaceId,
-      identity: derivePiDeviceIdentity(loadPiDeviceSeed(input.store)),
+      identity,
       displayName: hostname(),
       platform: `${process.platform}-${process.arch}`,
       softwareVersion: input.softwareVersion,
@@ -118,7 +121,6 @@ export async function runProviderCommand(input: ProviderCommandInput): Promise<n
     )
     return 1
   }
-  const identity = derivePiDeviceIdentity(loadPiDeviceSeed(input.store))
   const host: PiDeviceLocalHost = {
     workspaceId: status.workspaceId,
     hostOrigin,

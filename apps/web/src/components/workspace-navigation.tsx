@@ -225,6 +225,7 @@ const DevWorkspace = lazyComponent(
           externalOpen?: {
             openerFor(relativePath: string): Readonly<{ id: string; label: string }> | undefined
           }
+          openExternalUrl?: (url: string) => Promise<void>
           sessionChat?: DevSessionChatSlots
         }) => {
           const unavailable =
@@ -273,6 +274,7 @@ const DevWorkspace = lazyComponent(
               openInEditor={entryProps.openInEditor}
               openInTerminal={entryProps.openInTerminal}
               externalOpen={entryProps.externalOpen}
+              openExternalUrl={entryProps.openExternalUrl}
               renderSessionChat={entryProps.sessionChat?.renderSessionChat}
               launchHarnessTerminal={entryProps.sessionChat?.launchHarnessTerminal}
               renderFirstRun={entryProps.sessionChat?.renderFirstRun}
@@ -1040,6 +1042,24 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
           ? `Expand threads, ${relayApprovalLabel(waitingApprovals())}`
           : 'Expand threads'
   const orderedViews = () => enabledWorkspaceApps(railPreferences()).map((app) => app.id)
+  // Once the first view has drawn and the window is idle, fetch the code of the other enabled
+  // views, so the first switch to each one draws without waiting on its chunk.
+  const preloadEnabledViews = () => {
+    const views = new Set(enabledWorkspaceApps(railPreferences()).map((app) => app.view))
+    if (views.has('agent')) void ConventionalWorkspace.preload()
+    if (views.has('virtual')) void SpatialWorkspace.preload()
+    if (views.has('dev')) void DevWorkspace.preload()
+  }
+  onMount(() => {
+    const idle = globalThis.requestIdleCallback
+    if (idle) {
+      const handle = idle(preloadEnabledViews, { timeout: 5_000 })
+      onCleanup(() => globalThis.cancelIdleCallback?.(handle))
+    } else {
+      const handle = setTimeout(preloadEnabledViews, 2_000)
+      onCleanup(() => clearTimeout(handle))
+    }
+  })
   const scene = () => {
     const value = currentSearch().scene
     return props.activeWorkspace?.scene ?? (value === 'work' ? 'work' : 'home')
@@ -2214,6 +2234,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                                       openInEditor={openInEditor}
                                       openInTerminal={openInTerminal}
                                       externalOpen={externalOpen}
+                                      openExternalUrl={openExternal}
                                       sessionChat={props.devSessionChat}
                                     />
                                   }

@@ -23,6 +23,7 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from './workspace-response'
+import { readJsonRequest } from './bounded-request-body'
 
 export async function workspaceDeletionPost(
   request: Request,
@@ -41,7 +42,7 @@ export async function workspaceDeletionPost(
     return workspaceInvalidRequestResponse(request)
   let body: unknown
   try {
-    body = await request.json()
+    body = await readJsonRequest(request)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }

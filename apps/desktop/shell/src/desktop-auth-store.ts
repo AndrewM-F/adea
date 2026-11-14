@@ -207,12 +207,26 @@ export type DesktopAuthStore = Readonly<{
   saveUserSession(value: unknown): void
 }>
 
+/**
+ * How long a read of one entry is reused. Each read is a synchronous `security` spawn on the main
+ * thread, and the Pi device reconcile alone reads the session several times a round. This store is
+ * the only writer in the process (every save and clear drops the cached read, so the next load
+ * reads the store back), so the bound only matters for a write from outside it, which is seen
+ * within this time.
+ */
+export const DESKTOP_AUTH_READ_CACHE_MS = 30_000
+
 export function createDesktopAuthStore(options: {
   dataDir: string
   port: DesktopAuthKeychainPort
+  /** How long a read is reused; 0 reads the store every time. */
+  cacheMs?: number
+  now?: () => number
 }): DesktopAuthStore {
   const stateDir = join(options.dataDir, 'desktop-state')
   const { port } = options
+  const cacheMs = options.cacheMs ?? DESKTOP_AUTH_READ_CACHE_MS
+  const now = options.now ?? Date.now
 
   function legacyPath(entry: Entry<unknown>): string {
     return join(stateDir, entry.legacyFile)
@@ -259,20 +273,34 @@ export function createDesktopAuthStore(options: {
   }
 
   function createEntry<T>(entry: Entry<T>) {
+    // The raw stored value from the last read or write, and when; a failed read is never kept.
+    let cached: Readonly<{ stored: string | undefined; at: number }> | undefined
+    const read = (): string | undefined => {
+      const at = now()
+      if (cached && at - cached.at < cacheMs) return cached.stored
+      cached = undefined
+      const stored = port.get(entry.account)
+      if (cacheMs > 0) cached = { stored, at }
+      return stored
+    }
     return {
       clear(): void {
+        cached = undefined
         port.delete(entry.account)
         // Clear the legacy file too, so an unmigrated value cannot resurrect.
         rmSync(legacyPath(entry as Entry<unknown>), { force: true })
       },
       load(): T | null {
-        const stored = port.get(entry.account)
+        const stored = read()
         if (stored !== undefined) return entry.codec.decodeStored(stored)
-        return migrate(entry)
+        const migrated = migrate(entry)
+        if (migrated !== null) cached = undefined
+        return migrated
       },
       save(value: unknown): void {
         // Validation on write: a malformed value is refused, never stored.
         const serialized = entry.codec.encode(value)
+        cached = undefined
         port.set(entry.account, serialized)
         // A migrated/legacy value must not resurrect after a fresh save.
         rmSync(legacyPath(entry as Entry<unknown>), { force: true })

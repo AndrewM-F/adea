@@ -67,13 +67,21 @@ export function desktopAuthorizationBroker() {
 }
 
 export function desktopPrincipalMapping() {
+  // Users the lookup found with a display name already stored. Every
+  // authenticated request resolves its principal, and the backfill below was
+  // an UPDATE round trip on each one even though it almost never matches a row.
+  const named = new Set<string>()
   return {
     findUserPrincipals: (identity: Readonly<{ provider: string; subject: string }>) =>
-      findUserPrincipalsByAuthIdentity(applicationDatabase(), identity),
+      findUserPrincipalsByAuthIdentity(applicationDatabase(), identity, {
+        onNamed: (userId) => named.add(userId),
+      }),
     provision: (input: Parameters<typeof createUserWithAuthIdentity>[1]) =>
       createUserWithAuthIdentity(applicationDatabase(), input),
-    setDisplayNameIfMissing: (input: Readonly<{ displayName: string; userId: string }>) =>
-      setUserDisplayNameIfMissing(applicationDatabase(), input),
+    setDisplayNameIfMissing: async (input: Readonly<{ displayName: string; userId: string }>) => {
+      if (named.has(input.userId)) return
+      await setUserDisplayNameIfMissing(applicationDatabase(), input)
+    },
   }
 }
 

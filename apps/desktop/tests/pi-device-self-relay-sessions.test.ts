@@ -51,6 +51,17 @@ describe('the desktop window approves its own relay session', () => {
     expect(sessions.accepts(prompt())).toBe(false)
   })
 
+  test('expired registrations are swept, even ones never looked up again', async () => {
+    let now = 0
+    const sessions = createSelfRelaySessions({ now: () => now })
+    for (let index = 0; index < 50; index += 1)
+      await sessions.register(`SESS-FPRT-0000-${String(index).padStart(4, '0')}`)
+    expect(sessions.registrations()).toBe(50)
+    now = SELF_RELAY_SESSION_TTL_MS + 1
+    await sessions.register('SESS-FPRT-NEW0-0001')
+    expect(sessions.registrations()).toBe(1)
+  })
+
   test('after a restart or expiry, an already-approved session is recognised from the keyring', async () => {
     // The keyring approved this session before the shell exited; the in-memory map is gone and the
     // keyring loop never asks about a known key again, so only the durable keyring can answer.
