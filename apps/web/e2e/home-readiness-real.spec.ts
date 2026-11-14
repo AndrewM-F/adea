@@ -107,7 +107,7 @@ function modelConnectionRequests(seen: readonly { url: string }[]) {
 }
 
 /** Opens the active workspace's settings section the way the real-shell specs do. */
-async function openWorkspaceSettings(page: Page, section: 'general' | 'connections') {
+async function openWorkspaceSettings(page: Page, section: 'general' | 'providers') {
   await page.evaluate((name) => {
     window.location.hash = `settings/workspace-${name}`
   }, section)
@@ -117,11 +117,11 @@ async function openWorkspaceSettings(page: Page, section: 'general' | 'connectio
 }
 
 /**
- * The lead's setup state, read where it is shown: Settings › Connections › Agent models. The
+ * The lead's setup state, read where it is shown: Settings › Providers › Agent models. The
  * Agents roster provisions the lead without a visible status block.
  */
 async function leadSetupState(page: Page) {
-  const settings = await openWorkspaceSettings(page, 'connections')
+  const settings = await openWorkspaceSettings(page, 'providers')
   await expect(settings.getByRole('heading', { name: 'Agent models' })).toBeVisible({
     timeout: 30_000,
   })
