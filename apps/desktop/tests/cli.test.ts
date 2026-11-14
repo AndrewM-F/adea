@@ -18,10 +18,22 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { RelayLeadError } from '@adea-ai/api-client/relay-lead'
+import {
+  deriveContentKey,
+  importContentKey,
+  openContent,
+  sealContent,
+  wrapContentKey,
+  type ContentKey,
+} from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
   encodeBase64Url,
   generateRelayEncryptionKeyPair,
   generateRelaySigningKeyPair,
+  relayEncryptionKeyPairFromPrivateKey,
+  relaySigningKeyPairFromSeed,
+  signAuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import {
@@ -42,6 +54,15 @@ import {
   waitForSignal,
   type CliIo,
 } from '../shell/src/cli/main'
+import {
+  localRunContent,
+  parseRunModel,
+  readRunKeyring,
+  runContentMode,
+  runLeadTurnOnce,
+  workspaceRunContent,
+  type RunError,
+} from '../shell/src/cli/run'
 import {
   CliSecretStoreError,
   createFileSecretStore,
@@ -584,6 +605,8 @@ describe('adea serve', () => {
       expect(await handle.reconcile()).toBe('running')
       expect(pairings).toHaveLength(1)
       expect(pairings[0]!.relay.principalId).toMatch(/^user:[0-9a-f-]{36}$/)
+      // adea run finds the running host's store by this, not by what else is on disk.
+      expect(readServeStatus(dataDir)?.hostWorkspaceId).toBe(pairings[0]!.controlPlaneWorkspaceId)
       expect(hostedCalls).toBe(0)
       expect(stops).toBe(0)
       // The operator is told the agent serves this machine only, never that the relay reaches it.
@@ -1303,5 +1326,412 @@ describe('adea service', () => {
     expect(stderr.join('\n')).toContain('no workspace is chosen yet')
     expect(await runCli(['service', 'uninstall'], { ...base, openStore: () => store })).toBe(0)
     expect(runs.at(-2)).toBe('systemctl --user disable --now adea.service')
+  })
+})
+
+describe('adea run (local check, adea-ai/adea#258)', () => {
+  const RUN_WORKSPACE = 'wrk_vps_check'
+  const PRINCIPAL = 'usr_owner'
+  const deviceSeed = Buffer.alloc(32, 21)
+  const identity = derivePiDeviceIdentity(deviceSeed)
+
+  async function keyringFor(
+    options: Readonly<{
+      signer?: 'primary' | 'stranger'
+      revoked?: boolean
+      listed?: boolean
+      workspace?: string
+    }> = {}
+  ) {
+    const primary = await relaySigningKeyPairFromSeed(
+      'device',
+      Buffer.alloc(32, 7).toString('base64url')
+    )
+    const stranger = await relaySigningKeyPairFromSeed(
+      'device',
+      Buffer.alloc(32, 8).toString('base64url')
+    )
+    const device = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+    const encryption = await relayEncryptionKeyPairFromPrivateKey(
+      identity.relaySecrets.encryptionPrivateKey
+    )
+    const at = '2026-11-01T00:00:00.000Z'
+    const signer = options.signer === 'stranger' ? stranger : primary
+    const keyring = await signAuthorizedSenderKeyring(
+      {
+        keyringVersion: 1,
+        workspaceId: options.workspace ?? RUN_WORKSPACE,
+        revision: 3,
+        issuedAt: at,
+        primaryDeviceId: 'dev_main',
+        primarySigningKeyId: signer.keyId,
+        entries: [
+          {
+            senderKeyId: signer.keyId,
+            kind: 'device',
+            principalId: PRINCIPAL,
+            deviceId: 'dev_main',
+            signingPublicKey: signer.publicKey,
+            approvedAt: at,
+          },
+          ...(options.listed === false
+            ? []
+            : [
+                {
+                  senderKeyId: device.keyId,
+                  kind: 'device' as const,
+                  principalId: PRINCIPAL,
+                  deviceId: 'dev_vps',
+                  signingPublicKey: device.publicKey,
+                  encryptionKeyId: encryption.keyId,
+                  encryptionPublicKey: encryption.publicKey,
+                  approvedAt: at,
+                  ...(options.revoked ? { revokedAt: at } : {}),
+                },
+              ]),
+        ],
+      },
+      signer
+    )
+    return { keyring, primary }
+  }
+
+  function machine(
+    keyring?: unknown,
+    pin?: Readonly<{ publicKey: string }>,
+    workspace: string = RUN_WORKSPACE
+  ) {
+    const dataDir = scratch()
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, deviceSeed)
+    if (pin)
+      store.set(
+        PI_DEVICE_SEED_SERVICE,
+        `relay-primary:${workspace}`,
+        Buffer.from(JSON.stringify(['dev_main', pin.publicKey]))
+      )
+    if (keyring !== undefined) {
+      const relay = join(dataDir, 'components', 'pi-host', workspace, 'relay')
+      mkdirSync(relay, { recursive: true })
+      writeFileSync(join(relay, 'keyring.json'), JSON.stringify(keyring))
+    }
+    return { dataDir, store }
+  }
+
+  test('takes a model only as a selection the person made', () => {
+    expect(parseRunModel(`msel_${'a'.repeat(32)}:2`)).toEqual({
+      selectionRef: `msel_${'a'.repeat(32)}`,
+      selectionRevision: 2,
+    })
+    for (const value of ['gpt-5', `msel_${'a'.repeat(32)}`, `msel_${'a'.repeat(32)}:0`])
+      expect(() => parseRunModel(value)).toThrow('RUN_MODEL_INVALID')
+  })
+
+  test('signs as this machine only when the keyring the pinned main machine signed lists it', async () => {
+    const { keyring, primary } = await keyringFor()
+    const read = await readRunKeyring({
+      ...machine(keyring, primary),
+      identity,
+      workspaceId: RUN_WORKSPACE,
+    })
+    expect(read.entry).toMatchObject({
+      kind: 'device',
+      deviceId: 'dev_vps',
+      principalId: PRINCIPAL,
+    })
+    expect(read.primary.publicKey).toBe(primary.publicKey)
+
+    const refusal = async (state: ReturnType<typeof machine>) =>
+      readRunKeyring({ ...state, identity, workspaceId: RUN_WORKSPACE }).then(
+        () => 'accepted',
+        (error: RunError) => error.code
+      )
+    // No keyring yet, or one that does not list this machine.
+    expect(await refusal(machine())).toBe('RUN_HOST_KEYRING_MISSING')
+    const unlisted = await keyringFor({ listed: false })
+    expect(await refusal(machine(unlisted.keyring, primary))).toBe('RUN_DEVICE_NOT_APPROVED')
+    // Never paired, so no main machine is pinned to check the signature against.
+    expect(await refusal(machine(keyring))).toBe('RUN_PRIMARY_NOT_PINNED')
+    // Signed by a key other than the pinned main machine's.
+    const forged = await keyringFor({ signer: 'stranger' })
+    expect(await refusal(machine(forged.keyring, primary))).toBe('RUN_HOST_KEYRING_INVALID')
+    // Listed, but revoked.
+    const revoked = await keyringFor({ revoked: true })
+    expect(await refusal(machine(revoked.keyring, primary))).toMatch(
+      /RUN_DEVICE_NOT_APPROVED|RUN_HOST_KEYRING_INVALID/
+    )
+  })
+
+  test('reads only the keyring of the workspace serve runs now, not an earlier one left on disk', async () => {
+    const earlier = 'wrk_vps_earlier'
+    const { keyring: old, primary } = await keyringFor({ workspace: earlier })
+    // Workspace A was served before: its store and keyring stay on disk.
+    const state = machine(old, primary, earlier)
+    const read = (workspaceId: string) =>
+      readRunKeyring({ ...state, identity, workspaceId }).then(
+        (result) => result.keyring.workspaceId,
+        (error: RunError) => error.code
+      )
+    // B runs now and has no keyring yet: A's is never taken for it.
+    expect(await read(RUN_WORKSPACE)).toBe('RUN_HOST_KEYRING_MISSING')
+    // Once B's host holds its keyring, that one is read; A's stays A's.
+    const current = await keyringFor()
+    state.store.set(
+      PI_DEVICE_SEED_SERVICE,
+      `relay-primary:${RUN_WORKSPACE}`,
+      Buffer.from(JSON.stringify(['dev_main', current.primary.publicKey]))
+    )
+    const relay = join(state.dataDir, 'components', 'pi-host', RUN_WORKSPACE, 'relay')
+    mkdirSync(relay, { recursive: true })
+    writeFileSync(join(relay, 'keyring.json'), JSON.stringify(current.keyring))
+    expect(await read(RUN_WORKSPACE)).toBe(RUN_WORKSPACE)
+    expect(await read(earlier)).toBe(earlier)
+  })
+
+  /** A Pi host that opens the prompt the way the real one does and answers each lead call. */
+  function host(
+    options: Readonly<{
+      refusePrepare?: string
+      states?: string[]
+      /** The content key the host opens and seals with; this machine's own root by default. */
+      key?: (ckv: number) => Promise<ContentKey>
+    }> = {}
+  ) {
+    const key =
+      options.key ??
+      ((ckv: number) =>
+        deriveContentKey(Buffer.from(identity.contentKeySeed, 'base64url'), RUN_WORKSPACE, ckv))
+    const calls: string[] = []
+    let intent:
+      | {
+          intentId: string
+          messageRef: string
+          sealedPrompt: { ckv: number; nonce: string; ciphertext: string }
+        }
+      | undefined
+    let prompt: string | undefined
+    const states = [...(options.states ?? ['running', 'completed'])]
+    const answer = (operation: string, status: number, body: unknown) => ({
+      data: (body as { data?: Record<string, unknown> }).data ?? {},
+      answer: {
+        operation,
+        plaintext: Buffer.from(JSON.stringify({ status, body })).toString('base64url'),
+        result: { targetDeviceId: 'dev_vps' },
+      },
+    })
+    const messageId = () => intent!.messageRef.slice('message:'.length)
+    const lead = {
+      deliverIntent: async (delivered: typeof intent) => {
+        calls.push('intent')
+        intent = delivered
+        prompt = await openContent(
+          await key(delivered!.sealedPrompt.ckv),
+          { workspaceId: RUN_WORKSPACE, messageId: messageId(), field: 'prompt' },
+          delivered!.sealedPrompt
+        )
+      },
+      collectPrepare: async () => null,
+      preparing: async () => false,
+      prepare: async () => {
+        calls.push('prepare')
+        if (options.refusePrepare) {
+          const refused = answer('pi-durable.lead.prepare', 409, {
+            error: { code: options.refusePrepare },
+          })
+          throw new RelayLeadError(options.refusePrepare, 409, refused.answer)
+        }
+        return answer('pi-durable.lead.prepare', 200, {
+          data: {
+            executionId: 'exe_1',
+            attemptId: 'att_1',
+            selectionRef: `msel_${'c'.repeat(32)}`,
+            selectionRevision: 1,
+            preparationRef: 'prep_1',
+          },
+        })
+      },
+      funding: async () => {
+        calls.push('funding')
+        return answer('model-selection.funding.get', 200, { data: { funded: true } })
+      },
+      dispatch: async () => {
+        calls.push('dispatch')
+        return answer('pi-durable.lead.dispatch', 200, { data: { dispatchId: 'dsp_1' } })
+      },
+      status: async () => {
+        calls.push('status')
+        const state = states.shift() ?? 'completed'
+        const output =
+          state === 'completed'
+            ? {
+                output: {
+                  sealed: await sealContent(
+                    await key(intent!.sealedPrompt.ckv),
+                    { workspaceId: RUN_WORKSPACE, messageId: messageId(), field: 'answer' },
+                    'pong'
+                  ),
+                },
+              }
+            : undefined
+        return answer('pi-durable.lead.status', 200, {
+          data: { status: { state, ...(output ? { result: output } : {}) } },
+        })
+      },
+      leadPublication: async () => answer('pi-durable.lead.publication.current', 200, { data: {} }),
+    }
+    return { lead, calls, prompt: () => prompt, intent: () => intent }
+  }
+
+  test('runs one turn on the host and prints its reply', async () => {
+    const fake = host()
+    const outcome = await runLeadTurnOnce({
+      session: {
+        workspaceId: RUN_WORKSPACE,
+        principalId: PRINCIPAL,
+        content: localRunContent(identity, RUN_WORKSPACE),
+        lead: fake.lead as never,
+      },
+      prompt: 'reply with the word pong',
+      sleep: async () => undefined,
+    })
+    expect(outcome).toMatchObject({ state: 'completed', reply: 'pong' })
+    // The host opened the prompt sealed for it; the turn is this machine's own principal's.
+    expect(fake.prompt()).toBe('reply with the word pong')
+    expect(fake.intent()).toMatchObject({
+      workspaceId: RUN_WORKSPACE,
+      canonicalActorPrincipalId: PRINCIPAL,
+      decisionMode: 'auto',
+    })
+    expect(fake.calls).toEqual(['intent', 'prepare', 'funding', 'dispatch', 'status', 'status'])
+  })
+
+  test('stops with the code the host refused the turn with', async () => {
+    const fake = host({ refusePrepare: 'PI_LEAD_MODEL_NOT_READY' })
+    const outcome = await runLeadTurnOnce({
+      session: {
+        workspaceId: RUN_WORKSPACE,
+        principalId: PRINCIPAL,
+        content: localRunContent(identity, RUN_WORKSPACE),
+        lead: fake.lead as never,
+      },
+      prompt: 'reply with the word pong',
+      sleep: async () => undefined,
+    })
+    expect(outcome).toMatchObject({ state: 'refused', code: 'PI_LEAD_MODEL_NOT_READY' })
+    expect(fake.calls).toEqual(['intent', 'prepare'])
+    const failed = await runLeadTurnOnce({
+      session: {
+        workspaceId: RUN_WORKSPACE,
+        principalId: PRINCIPAL,
+        content: localRunContent(identity, RUN_WORKSPACE),
+        lead: host({ states: ['failed'] }).lead as never,
+      },
+      prompt: 'reply with the word pong',
+      sleep: async () => undefined,
+    })
+    expect(failed).toMatchObject({ state: 'refused', code: 'TURN_FAILED' })
+  })
+
+  test('seals under the workspace content key when the host opens it from wraps, and never as the primary', () => {
+    expect(runContentMode({ features: { contentKeyWraps: true }, primary: false })).toBe(
+      'workspace'
+    )
+    // The primary's own root is the workspace's; a host without the feature cannot open wraps.
+    expect(runContentMode({ features: { contentKeyWraps: true }, primary: true })).toBe('local')
+    expect(
+      runContentMode({ features: { leadIntentConversationProject: true }, primary: false })
+    ).toBe('local')
+    expect(runContentMode({ features: undefined, primary: false })).toBe('local')
+  })
+
+  test('the workspace key comes only from the pinned primary’s wraps for this machine', async () => {
+    const { keyring, primary } = await keyringFor()
+    const device = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+    const workspaceKey = { ckv: 4, raw: new Uint8Array(32).fill(9) }
+    const dataDir = scratch()
+    const wrapsPath = join(dataDir, 'wraps.json')
+    const content = workspaceRunContent({
+      wrapsPath,
+      pinned: {
+        primaryDeviceId: 'dev_main',
+        keyId: primary.keyId,
+        publicKey: primary.publicKey,
+      },
+      workspaceId: RUN_WORKSPACE,
+      recipientKeyId: device.keyId,
+      encryptionPrivateKey: identity.relaySecrets.encryptionPrivateKey,
+    })
+    // No wraps kept yet: nothing to seal with.
+    expect(
+      await content.sealField('m', 'prompt', 'hi').catch((error: RunError) => error.code)
+    ).toBe('RUN_CONTENT_KEY_UNAVAILABLE')
+    const wrap = await wrapContentKey({
+      contentKey: workspaceKey,
+      keyring,
+      recipientKeyId: device.keyId,
+      primary,
+      now: new Date('2026-11-01T00:00:00.000Z'),
+    })
+    writeFileSync(wrapsPath, JSON.stringify({ wraps: [{ not: 'a wrap' }, wrap] }))
+    const sealed = await content.sealField('m', 'prompt', 'reply with the word pong')
+    expect(sealed.ckv).toBe(4)
+    const opened = await importContentKey(4, workspaceKey.raw)
+    expect(
+      await openContent(
+        opened,
+        { workspaceId: RUN_WORKSPACE, messageId: 'm', field: 'prompt' },
+        sealed
+      )
+    ).toBe('reply with the word pong')
+
+    // A full turn: the host opens the prompt with the workspace key and seals its reply with it.
+    const fake = host({ key: async () => opened })
+    const outcome = await runLeadTurnOnce({
+      session: {
+        workspaceId: RUN_WORKSPACE,
+        principalId: PRINCIPAL,
+        content,
+        lead: fake.lead as never,
+      },
+      prompt: 'reply with the word pong',
+      sleep: async () => undefined,
+    })
+    expect(outcome).toMatchObject({ state: 'completed', reply: 'pong' })
+    expect(fake.prompt()).toBe('reply with the word pong')
+  })
+
+  test('the command says it is a local check, needs a prompt, and needs serve running', async () => {
+    const dataDir = scratch()
+    const stdout: string[] = []
+    const stderr: string[] = []
+    const terminal: CliIo = {
+      out: (line) => stdout.push(line),
+      err: (line) => stderr.push(line),
+      readLine: async () => null,
+      readSecret: async () => null,
+      environment: { ADEA_DATA_DIR: dataDir, ADEA_CLOUD_ORIGIN: 'http://localhost:3000' },
+      entryDir: scratch(),
+      openStore: () => createInMemoryVaultKeyStore(),
+    }
+    expect(await runCli(['help'], terminal)).toBe(0)
+    expect(stdout.join('\n')).toContain('adea run "<prompt>"')
+    expect(stdout.join('\n')).toContain('local check')
+    expect(await runCli(['run'], terminal)).toBe(2)
+    expect(await runCli(['run', 'hi', '--model', 'gpt-5'], terminal)).toBe(2)
+    stderr.length = 0
+    expect(await runCli(['run', 'reply with the word pong'], terminal)).toBe(1)
+    expect(stderr).toEqual(['adea serve is not running: start it, then run the check again'])
+    // A serve that records no host workspace yet (still starting, or older) is not guessed at.
+    writeServeStatus(dataDir, {
+      pid: process.pid,
+      status: 'running',
+      workspaceId: null,
+      hostPort: 3210,
+      startedAt: '2026-11-12T00:00:00.000Z',
+      updatedAt: '2026-11-12T00:00:00.000Z',
+    })
+    stderr.length = 0
+    expect(await runCli(['run', 'reply with the word pong'], terminal)).toBe(1)
+    expect(stderr[0]).toContain('has not started a Pi host yet')
   })
 })

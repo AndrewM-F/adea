@@ -218,6 +218,8 @@ export function startServe(options: ServeOptions): ServeHandle {
   // Without an explicit port the Pi device takes 3210 when it is free and another loopback port
   // otherwise, so serve never collides with the desktop app or another serve on this machine.
   let hostPort = (): number => options.port ?? PI_HOST_DEFAULT_PORT
+  // The Control Plane workspace of the host running now, for `adea run` to find its keyring.
+  let hostWorkspaceId: (() => string | null) | undefined
   const now = options.now ?? Date.now
   const startedAt = new Date(now()).toISOString()
   let lastLine = serveStatusLine('starting')
@@ -238,6 +240,7 @@ export function startServe(options: ServeOptions): ServeHandle {
       status,
       workspaceId: readCliConfig(options.dataDir).workspaceId ?? null,
       hostPort: hostPort(),
+      hostWorkspaceId: hostWorkspaceId?.() ?? null,
       startedAt,
       updatedAt: new Date(now()).toISOString(),
     }
@@ -282,6 +285,7 @@ export function startServe(options: ServeOptions): ServeHandle {
     },
   })
   hostPort = manager.hostPort
+  hostWorkspaceId = () => manager.localHost()?.pairing.controlPlaneWorkspaceId ?? null
 
   const refreshSession = async () => {
     const result = await refreshCliSession({

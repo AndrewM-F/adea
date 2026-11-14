@@ -26,6 +26,7 @@ import {
   type CliSecretStoreKind,
 } from './secret-store'
 import { runProviderCommand } from './provider'
+import { openRunDeviceSession, parseRunModel, runLeadTurnOnce, RunError } from './run'
 import { startServe, type ServeHandle } from './serve'
 import {
   installService,
@@ -94,6 +95,11 @@ Usage:
   adea serve [--port <n>] [--name <label>]
                               run this machine's Pi agent until stopped
   adea status [--json]        show sign-in, workspace, synced folder and serve state
+  adea run "<prompt>" [--model msel_<id>:<revision>]
+                              check: run one turn on this machine's Pi agent and print the
+                              reply. Sealed under the workspace content key when this Pi agent
+                              opens it; otherwise a local check sealed with this machine's own
+                              key. The turn is not recorded in the workspace
   adea sync use <dir>         keep <dir> in encrypted sync with the workspace's other machines
   adea sync off               stop syncing (the folder and its files stay)
   adea sync                   show the synced folder
@@ -145,7 +151,7 @@ export type CliIo = Readonly<{
 
 type Parsed = { positionals: string[]; flags: Map<string, string | true> }
 
-const VALUE_FLAGS = new Set(['secret-store', 'port', 'name', 'channel'])
+const VALUE_FLAGS = new Set(['secret-store', 'port', 'name', 'channel', 'model'])
 
 export function parseArguments(argv: readonly string[]): Parsed {
   const positionals: string[] = []
@@ -496,6 +502,58 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         io.out(`waiting sessions: ${pending}`)
         io.out(`unavailable here: ${HEADLESS_UNAVAILABLE_FEATURES.join(', ')}`)
         return 0
+      }
+      case 'run': {
+        const prompt = rest.join(' ').trim()
+        if (!prompt) throw new UsageError('adea run "<prompt>" [--model msel_<id>:<revision>]')
+        const modelFlag = flags.get('model')
+        let model: ReturnType<typeof parseRunModel> | undefined
+        try {
+          model = typeof modelFlag === 'string' ? parseRunModel(modelFlag) : undefined
+        } catch {
+          throw new UsageError('--model takes a model selection: msel_<32 hex>:<revision>')
+        }
+        const serve = readServeStatus(dataDir)
+        if (!serve || serve.status === 'stopped' || !processAlive(serve.pid)) {
+          io.err('adea serve is not running: start it, then run the check again')
+          return 1
+        }
+        if (!serve.hostWorkspaceId) {
+          io.err(
+            'adea serve has not started a Pi host yet (or predates adea run): restart it, then run the check again'
+          )
+          return 1
+        }
+        try {
+          const session = await openRunDeviceSession({
+            dataDir,
+            store: openStore(),
+            hostOrigin: `http://127.0.0.1:${serve.hostPort}`,
+            hostWorkspaceId: serve.hostWorkspaceId,
+            ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
+          })
+          io.err(
+            session.contentMode === 'workspace'
+              ? 'adea run: the prompt is sealed under the workspace content key; the turn is not recorded in the workspace.'
+              : 'adea run is a local check: the prompt is sealed with this machine’s own key and the turn is not recorded in the workspace.'
+          )
+          const outcome = await runLeadTurnOnce({
+            session,
+            prompt,
+            ...(model ? { model } : {}),
+            ...(io.sleep ? { sleep: io.sleep } : {}),
+          })
+          if (outcome.state === 'completed') {
+            io.out(outcome.reply)
+            return 0
+          }
+          io.err(`the turn stopped: ${outcome.code}`)
+          return 1
+        } catch (error) {
+          if (!(error instanceof RunError)) throw error
+          io.err(`adea run could not start: ${error.code}`)
+          return 1
+        }
       }
       case 'sessions': {
         const [action, code] = rest

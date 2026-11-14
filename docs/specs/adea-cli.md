@@ -30,23 +30,24 @@ digest. The CLI never edits or forks it.
 
 ## Command surface
 
-| Command                                    | Does                                                                          |
-| ------------------------------------------ | ----------------------------------------------------------------------------- |
-| `adea login`                               | Sign in by pasting the return link (see below).                               |
-| `adea logout`                              | Ends the session with the cloud and forgets it locally.                       |
-| `adea workspace list`                      | Lists the workspaces the account belongs to (`GET /api/workspaces`).          |
-| `adea workspace use <id>`                  | Chooses the workspace this machine serves, only if the listing includes it.   |
-| `adea serve [--port <n>] [--name <label>]` | Runs this machine's Pi agent until SIGINT or SIGTERM.                         |
-| `adea status [--json]`                     | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list. |
-| `adea sync use <dir>\|off`                 | Chooses (or drops) the folder kept in encrypted sync (see "Synced folder").   |
-| `adea sessions`                            | Lists relay sessions waiting for approval, and the approved ones.             |
-| `adea sessions approve\|deny <code>`       | Answers one waiting session by its exact code.                                |
-| `adea sessions revoke <code>`              | Revokes one approved session or machine key at once (see below).              |
-| `adea provider list\|add\|rotate\|revoke`  | Manages this machine's Pi provider keys, read without echo (see below).       |
-| `adea service install [--port] [--name]`   | Keeps `adea serve` running as this user (see below).                          |
-| `adea service uninstall`                   | Stops the service and removes its unit.                                       |
-| `adea update [--check] [--channel <c>]`    | Installs the newest signed release on its channel (see below).                |
-| `adea --version`                           | The release version (the desktop package version).                            |
+| Command                                    | Does                                                                            |
+| ------------------------------------------ | ------------------------------------------------------------------------------- |
+| `adea login`                               | Sign in by pasting the return link (see below).                                 |
+| `adea logout`                              | Ends the session with the cloud and forgets it locally.                         |
+| `adea workspace list`                      | Lists the workspaces the account belongs to (`GET /api/workspaces`).            |
+| `adea workspace use <id>`                  | Chooses the workspace this machine serves, only if the listing includes it.     |
+| `adea serve [--port <n>] [--name <label>]` | Runs this machine's Pi agent until SIGINT or SIGTERM.                           |
+| `adea status [--json]`                     | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list.   |
+| `adea run "<prompt>" [--model <sel>]`      | Local check: runs one turn on this machine's Pi agent (see "Local turn check"). |
+| `adea sync use <dir>\|off`                 | Chooses (or drops) the folder kept in encrypted sync (see "Synced folder").     |
+| `adea sessions`                            | Lists relay sessions waiting for approval, and the approved ones.               |
+| `adea sessions approve\|deny <code>`       | Answers one waiting session by its exact code.                                  |
+| `adea sessions revoke <code>`              | Revokes one approved session or machine key at once (see below).                |
+| `adea provider list\|add\|rotate\|revoke`  | Manages this machine's Pi provider keys, read without echo (see below).         |
+| `adea service install [--port] [--name]`   | Keeps `adea serve` running as this user (see below).                            |
+| `adea service uninstall`                   | Stops the service and removes its unit.                                         |
+| `adea update [--check] [--channel <c>]`    | Installs the newest signed release on its channel (see below).                  |
+| `adea --version`                           | The release version (the desktop package version).                              |
 
 `--secret-store keychain|file` (or `ADEA_SECRET_STORE`) applies to every command. State lives in
 `ADEA_DATA_DIR`, otherwise `~/.local/share/adea-cli` (or `$XDG_DATA_HOME/adea-cli`) on Linux,
@@ -177,6 +178,32 @@ stops and disables the unit, tolerating one that is already stopped, then remove
 The CLI and the desktop app on the same Mac share the `com.adea.desktop.pi-device` keychain
 service, so they are the same runtime node. Do not run both at once; if you must, give the CLI
 another `--port`.
+
+## Local turn check
+
+`adea run "<prompt>"` checks that this machine's own Pi host can run a lead turn, for setting up a
+headless machine (adea-ai/adea#258). It needs `adea serve` running. It reads the sender keyring the
+host holds, verifies it against the main machine this one pinned when it paired, and signs as this
+machine's own device key, which that keyring lists. The prompt goes straight to the host on
+loopback; Adea is not involved, and the turn is not recorded in the workspace. It prints the reply
+and exits 0, or exits 1 with the code the host or the check stopped with.
+`--model msel_<id>:<revision>` asks for a model selection already made.
+
+How the prompt is sealed depends on the host. When it opens the workspace content keys from this
+machine's wraps (`GET /v1/device` reports `features.contentKeyWraps`) and this machine is not the
+workspace's primary, the prompt is sealed under the workspace content key, from the same wraps, as
+a browser's would be. Otherwise it is a local check, sealed with this machine's own content-key
+root: it proves the host takes, runs and answers a turn, not that it can open workspace content.
+
+## Content keys on a machine that is not the primary
+
+Only the workspace's primary holds the content-key root. Any other machine running a Pi host
+(`adea serve` on a VPS, or a second desktop) keeps the wraps the primary made for it in
+`components/pi-sync/<workspace>.wraps.json`. It fetches them when the host starts and every
+membership round, and keeps only the ones the pinned primary signed for this machine's key. It
+names that file to its host as `PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE`. A host with the
+`contentKeyWraps` feature opens them and uses only those keys (adea-ai/adea#266), and picks up a
+rotation from the file without a restart. An older host ignores the variable.
 
 ## Headless-unavailable features
 

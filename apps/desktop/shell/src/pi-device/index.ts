@@ -26,6 +26,7 @@ import {
   type PiHostMachine,
   type PiHostState,
 } from './host'
+import { hostContentKeyWrapsPath, isNonPrimary, keepHostContentKeyWraps } from './host-content-keys'
 import { reapStalePiHost } from './stale-host'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
 import type { PiDeviceLocalHost } from './local-credentials'
@@ -436,6 +437,10 @@ export function createPiDeviceManager(
       pidFile: join(options.dataDir, 'pi-host.pid'),
       pairing,
       identity,
+      // Not the workspace's primary: its host opens the wraps the primary made for it.
+      ...(isNonPrimary(pairing)
+        ? { contentKeyWrapsFile: hostContentKeyWrapsPath(options.dataDir, pairing) }
+        : {}),
       ...(options.machine ? { machine: options.machine } : {}),
       ...(cortana ? { cortana } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
@@ -474,6 +479,16 @@ export function createPiDeviceManager(
       ),
       fetchImpl: options.fetchImpl,
     }
+    // Any other machine keeps the content key wraps the primary made for it where its host reads
+    // them, now and every membership round, so a rotation reaches the host without a restart.
+    const keepWraps = () =>
+      void keepHostContentKeyWraps({ ...keyringInput, dataDir: options.dataDir }).catch(
+        () => undefined
+      )
+    const wrapsKeeper = isNonPrimary(pairing)
+      ? setInterval(keepWraps, RELAY_MEMBERSHIP_POLL_MS)
+      : undefined
+    if (wrapsKeeper) keepWraps()
     // The primary device keeps the workspace's sender keyring published; a failure is retried on
     // the next reconcile and never stops this machine's own host.
     void publishKeyring(keyringInput).catch(() => 'refused')
@@ -567,6 +582,7 @@ export function createPiDeviceManager(
           clearInterval(enrollment)
           if (approvals) clearInterval(approvals)
           if (departures) clearInterval(departures)
+          if (wrapsKeeper) clearInterval(wrapsKeeper)
           try {
             this.sync?.handle.stop()
           } catch {

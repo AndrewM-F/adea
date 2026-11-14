@@ -146,6 +146,11 @@ export type CliServeStatus = Readonly<{
   status: string
   workspaceId: string | null
   hostPort: number
+  /**
+   * The Control Plane workspace of the Pi host serve runs on `hostPort` (its pairing's
+   * `controlPlaneWorkspaceId`), which names its store; null before a host started.
+   */
+  hostWorkspaceId?: string | null
   startedAt: string
   updatedAt: string
 }>
@@ -170,6 +175,7 @@ export function readServeStatus(dataDir: string): CliServeStatus | undefined {
     status: value.status,
     workspaceId: typeof value.workspaceId === 'string' ? value.workspaceId : null,
     hostPort: value.hostPort,
+    hostWorkspaceId: typeof value.hostWorkspaceId === 'string' ? value.hostWorkspaceId : null,
     startedAt: value.startedAt,
     updatedAt: value.updatedAt,
   }
