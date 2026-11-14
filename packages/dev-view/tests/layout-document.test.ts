@@ -48,6 +48,11 @@ const preferences = (): DevLayoutPreferencesV2 => ({
   focusTargetId: 'terminal-a',
 })
 
+// A V2 document whose left-side panes all carry one stored width.
+const atLeftSize = (size: number, lastNonzeroSize = size) =>
+  preferences().utility.map((entry) =>
+    entry.side === 'left' ? { ...entry, size, lastNonzeroSize } : entry
+  )
 // A V2 document whose right-side panes all carry one stored width.
 const atSize = (size: number, lastNonzeroSize = size) =>
   preferences().utility.map((entry) =>
@@ -460,6 +465,42 @@ describe('stored legacy right default', () => {
     const decoded = decodeLayoutDocument(raw)
     if (decoded.state !== 'ready') throw new Error('expected a ready decode')
     expect(decoded.value.utility.find((entry) => entry.pane === 'browser')).toMatchObject({
+      size: 336,
+    })
+  })
+})
+
+describe('stored legacy left default', () => {
+  // Builds before the narrower files sidebar wrote the 336 left default into
+  // stored documents, so decode resolves a stored left-side 336 to 288; every
+  // other left width, and a right-side 336, stays verbatim.
+
+  test('resolves a stored left-side 336 to the current 288 default', () => {
+    const decoded = decodeLayoutDocument(
+      JSON.stringify({ ...preferences(), utility: atLeftSize(336) })
+    )
+    if (decoded.state !== 'ready') throw new Error('expected a ready decode')
+    for (const paneName of ['files', 'source_control'] as const)
+      expect(decoded.value.utility.find((entry) => entry.pane === paneName)).toMatchObject({
+        size: 288,
+        lastNonzeroSize: 288,
+      })
+  })
+
+  test('keeps every other left width and the right-side 336', () => {
+    for (const size of [240, 288, 384]) {
+      const decoded = decodeLayoutDocument(
+        JSON.stringify({ ...preferences(), utility: atLeftSize(size) })
+      )
+      if (decoded.state !== 'ready') throw new Error('expected a ready decode')
+      expect(decoded.value.utility.find((entry) => entry.pane === 'files')).toMatchObject({
+        size,
+        lastNonzeroSize: size,
+      })
+    }
+    const right = decodeLayoutDocument(JSON.stringify({ ...preferences(), utility: atSize(336) }))
+    if (right.state !== 'ready') throw new Error('expected a ready decode')
+    expect(right.value.utility.find((entry) => entry.pane === 'browser')).toMatchObject({
       size: 336,
     })
   })

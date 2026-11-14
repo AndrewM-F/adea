@@ -45,41 +45,45 @@ const canonicalUtilitySides: Readonly<Record<DevUtilityPane, 'left' | 'right'>> 
   agents: 'right',
   history: 'right',
 }
-/** Left panes (files/source control) retain their existing default step. */
-const defaultLeftUtilitySize = 336
-/** Right panes (browser/devices/agents/history) open at the 336 step too; the layout clamps them. */
+/** Left panes (files/source control) open at the 288 step. */
+const defaultLeftUtilitySize = 288
+/** Right panes (browser/devices/agents/history) open at the 336 step; the layout clamps them. */
 const defaultRightUtilitySize = 336
 /**
- * The v0.83.0 build persisted its 512 right-pane default on first run, so a
- * stored right-side 512 is indistinguishable from "never resized". Decode
- * resolves that one stored legacy default to the current default; every other
- * stored width (including the pre-v0.83.0 448 default that #1032 left alone)
- * stays verbatim. Tolerant by design: a user who deliberately snapped to 512
- * also resolves to 336, because the two states cannot be told apart on disk.
+ * Earlier defaults that builds wrote into stored documents on first run, so a
+ * stored width equal to one is indistinguishable from "never resized". Decode
+ * resolves exactly that width to the current default for its side; every other
+ * stored width (including the pre-v0.83.0 448 right default that #1032 left
+ * alone) stays verbatim. Tolerant by design: a person who deliberately snapped
+ * to an old default also resolves to the new one, because the two states
+ * cannot be told apart on disk.
+ * - right 512: the v0.83.0 default.
+ * - left 336: the default until the files sidebar opened narrower.
  */
-const legacyDefaultRightUtilitySize = 512
+const legacyDefaultUtilitySize = { left: 336, right: 512 } as const
+const currentDefaultUtilitySize = {
+  left: defaultLeftUtilitySize,
+  right: defaultRightUtilitySize,
+} as const
 
 /**
  * Applies the stored-legacy-default resolution to the six normalized utility
- * panes. Right-side widths of exactly 512 become the current default; the
- * left side is untouched. Idempotent: 336 never re-matches. The map preserves
- * the fixed document cardinality, so the tuple cast stays exact.
+ * panes. Idempotent: neither current default re-matches its side's legacy
+ * width. The map preserves the fixed document cardinality, so the tuple cast
+ * stays exact.
  */
-function resolveLegacyRightDefault(
+function resolveLegacyDefaults(
   utility: DevLayoutPreferencesV2['utility']
 ): DevLayoutPreferencesV2['utility'] {
-  return utility.map((entry) =>
-    entry.side === 'right'
-      ? {
-          ...entry,
-          size: entry.size === legacyDefaultRightUtilitySize ? defaultRightUtilitySize : entry.size,
-          lastNonzeroSize:
-            entry.lastNonzeroSize === legacyDefaultRightUtilitySize
-              ? defaultRightUtilitySize
-              : entry.lastNonzeroSize,
-        }
-      : entry
-  ) as unknown as DevLayoutPreferencesV2['utility']
+  return utility.map((entry) => {
+    const legacy = legacyDefaultUtilitySize[entry.side]
+    const current = currentDefaultUtilitySize[entry.side]
+    return {
+      ...entry,
+      size: entry.size === legacy ? current : entry.size,
+      lastNonzeroSize: entry.lastNonzeroSize === legacy ? current : entry.lastNonzeroSize,
+    }
+  }) as unknown as DevLayoutPreferencesV2['utility']
 }
 
 /**
@@ -420,7 +424,7 @@ export function decodeLayoutDocument(raw: string): LayoutDocumentResult {
     if (!decoded) return { state: 'corrupt', raw }
     return {
       state: 'ready',
-      value: { ...decoded, utility: resolveLegacyRightDefault(decoded.utility) },
+      value: { ...decoded, utility: resolveLegacyDefaults(decoded.utility) },
       migrated: false,
     }
   }
@@ -429,7 +433,7 @@ export function decodeLayoutDocument(raw: string): LayoutDocumentResult {
     const migrated = migrateLayoutPreferencesV1(value)
     return {
       state: 'ready',
-      value: { ...migrated, utility: resolveLegacyRightDefault(migrated.utility) },
+      value: { ...migrated, utility: resolveLegacyDefaults(migrated.utility) },
       migrated: true,
     }
   }

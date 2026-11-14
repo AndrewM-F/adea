@@ -1384,7 +1384,12 @@ file target. The toolbar's automatic split adopts the shared balanced reflow
 while the center rebuilds as a balanced row-major grid — one row up to two
 panes, then two rows of at most four — recomputing ratios and recycling split
 IDs across rebuilt branches. Adding a pane can therefore redistribute existing
-pane widths, and resize actions resolve against the current tree. A new terminal
+pane widths, and resize actions resolve against the current tree. Adea first
+measures the center (`splitPaneFitting`): when the balanced grid would leave a
+pane narrower than 400 CSS pixels, the new pane instead stacks below the focused
+pane in a column split and every other branch stays as it was; an unmeasured
+center (width 0) keeps the balanced reflow. Either path keeps pane identity and
+grants no runtime authority. A new terminal
 leaf receives a new owner and does not inherit a live
 terminal resource binding; opening its process still requires the runtime's
 normal authority. Saved split layouts — including band-shaped layouts stored by

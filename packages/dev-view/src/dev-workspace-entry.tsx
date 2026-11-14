@@ -64,7 +64,7 @@ import {
   normalizeLayout,
   resizeSplit,
   splitPane,
-  splitPaneBalanced,
+  splitPaneFitting,
   splitPaneDisabled,
   undoClosePane,
   movePane,
@@ -908,6 +908,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * with". One create runs at a time, so a second pick cannot pass the same
    * capacity check and start a terminal with no pane.
    */
+  // The center's panes container, measured when a split picks beside or below.
+  let centerPanes: HTMLDivElement | undefined
+  const centerWidth = () => centerPanes?.clientWidth ?? 0
   const startTerminal = async (shellProfileId: string, placeholderId?: string) => {
     const scope = activeScope()
     const runtimeSessionId = selectedSession()
@@ -946,11 +949,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               updateLayout((state) =>
                 placeholderId
                   ? { ...state, center: replaceLeaf(state.center, placeholderId, leaf) }
-                  : splitPaneBalanced(state, state.focusedLeafId, {
-                      placement: 'after',
-                      leaf,
-                      splitId: `dev-split-${suffix}`,
-                    })
+                  : splitPaneFitting(
+                      state,
+                      state.focusedLeafId,
+                      { placement: 'after', leaf, splitId: `dev-split-${suffix}` },
+                      centerWidth()
+                    )
               )
             },
           })
@@ -1477,18 +1481,23 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                 (leaf) => leaf.id === state.focusedLeafId
               )
               if (!focused) return state
-              return splitPaneBalanced(state, state.focusedLeafId, {
-                placement: 'after',
-                leaf: {
-                  kind: 'leaf',
-                  id: `dev-pane-${suffix}`,
-                  pane: focused.pane,
-                  ...(focused.pane === 'editor' && focused.resourceId !== undefined
-                    ? { resourceId: focused.resourceId }
-                    : {}),
+              return splitPaneFitting(
+                state,
+                state.focusedLeafId,
+                {
+                  placement: 'after',
+                  leaf: {
+                    kind: 'leaf',
+                    id: `dev-pane-${suffix}`,
+                    pane: focused.pane,
+                    ...(focused.pane === 'editor' && focused.resourceId !== undefined
+                      ? { resourceId: focused.resourceId }
+                      : {}),
+                  },
+                  splitId: `dev-split-${suffix}`,
                 },
-                splitId: `dev-split-${suffix}`,
-              })
+                centerWidth()
+              )
             })
           }}
         >
@@ -1684,6 +1693,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                   {/* Covered, not unmounted or resized: the terminals keep their size, stream and
                     scrollback while chat is in front, so the PTY never sees a resize. */}
                   <div
+                    ref={(element) => {
+                      centerPanes = element
+                    }}
                     class="dev-center-panes"
                     data-covered={chatShown() ? '' : undefined}
                     inert={chatShown() || undefined}

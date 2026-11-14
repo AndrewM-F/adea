@@ -1199,7 +1199,7 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   await expect
     .poll(async () => Number(await rightSeparator.getAttribute('aria-valuemax')))
     .toBeGreaterThanOrEqual(1680)
-  // The left pane opens at the shared 336 default, one 64px drag from the 384
+  // The left pane opens at its 288 default, between the 240 floor and the 384
   // cap: shrink first so both drags land on a movable step.
   await dragAt(leftSeparator, 'top', -64)
   await dragAt(leftSeparator, 'bottom', 64)

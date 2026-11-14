@@ -16,7 +16,10 @@
 import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
 import {
   closePane as closeSharedPane,
+  countLeaves as countSharedLeaves,
   MAX_LAYOUT_LEAVES,
+  splitPane as splitSharedPane,
+  splitPaneBalanced as splitSharedPaneBalanced,
   type BalancedSplitPaneInput as SharedBalancedSplitPaneInput,
   type SplitLayoutState,
 } from '@adea-ai/ui/components/layout/split-layout/model'
@@ -52,6 +55,42 @@ export type BalancedSplitPaneInput = SharedBalancedSplitPaneInput<PaneLeaf>
  */
 export function splitPaneDisabled(leafCount: number, selectedProjectId: string): boolean {
   return leafCount >= MAX_LAYOUT_LEAVES || selectedProjectId === ''
+}
+
+/**
+ * The narrowest a center pane may become from a default split, in CSS pixels:
+ * about 50 terminal columns at the default font. Below it the new pane stacks
+ * under the focused one instead of beside it.
+ */
+export const MIN_SPLIT_PANE_WIDTH = 400
+
+/**
+ * The most panes side by side once the balanced reflow places `leafCount`
+ * leaves: two panes share one row, more fill two rows with the top row the
+ * longer (see `splitPaneBalanced`).
+ */
+export function balancedColumnCount(leafCount: number): number {
+  return leafCount <= 2 ? Math.max(1, leafCount) : Math.ceil(leafCount / 2)
+}
+
+/**
+ * The default split, aware of the room the center has. While every pane of
+ * the balanced reflow keeps at least `MIN_SPLIT_PANE_WIDTH`, the layout
+ * reflows as before. When it would not (sidebars open, a small window), the
+ * new pane stacks below the focused pane and the rest of the layout stays put.
+ * An unknown width (0, not yet measured) keeps the balanced reflow.
+ */
+export function splitPaneFitting(
+  state: DevLayoutState,
+  targetLeafId: string,
+  input: BalancedSplitPaneInput,
+  centerWidth: number
+): DevLayoutState {
+  const columns = balancedColumnCount(countSharedLeaves(state.center) + 1)
+  const fits = !(centerWidth > 0) || centerWidth / columns >= MIN_SPLIT_PANE_WIDTH
+  return fits
+    ? splitSharedPaneBalanced(state, targetLeafId, input)
+    : splitSharedPane(state, targetLeafId, { ...input, direction: 'column' })
 }
 
 /** The final pane remains an app-owned terminal placeholder, never a runtime command. */

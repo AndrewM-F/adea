@@ -158,7 +158,7 @@ html {
   height: 100%;
 }
 .workspace-shell--contextual > [data-conventional-sidebar] {
-  flex-basis: var(--conventional-sidebar-width, 17rem);
+  flex-basis: var(--conventional-sidebar-width, 16rem);
 }
 .workspace-shell--contextual:has(> [data-conventional-sidebar]:not([data-open='true']))
   > [data-conventional-sidebar] {

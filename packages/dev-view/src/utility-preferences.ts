@@ -34,16 +34,19 @@ export const utilitySizeSteps = {
   left: [240, 288, 336, 384],
   right: [240, 288, 336, 384, 448, 512, 600],
 } as const
-export const defaultLeftUtilitySize = 336
-// The right host (Browser/Devices/Agents/History) opens at the same 336 as the
-// left anchor. A 600 default left the centre panes about 350px wide at a
-// 1280px window, so the pane now opens narrow and the person widens it; the
+// The files sidebar opens at the 288 step so the center keeps room for panes
+// beside the projects sidebar; decode resolves the stored old 336 default too
+// (see layout/persistence.ts).
+export const defaultLeftUtilitySize = 288
+// The right host (Browser/Devices/Agents/History) opens at 336. A 600 default
+// left the centre panes about 350px wide at a 1280px window, so the pane now
+// opens narrow and the person widens it; the
 // layout also clamps it (see `.dev-utility--right` in dev-view.css) so a
 // sliver of the centre stays on screen. Stored widths always win
 // (decode keeps any stored size >= 0), so this moves only first-run and reset
-// layouts — except the one tolerant migration: the v0.83.0 build wrote its 512
-// default into stored documents on first run, so decode resolves a stored
-// right-side 512 to 336 (see layout/persistence.ts).
+// layouts — except the tolerant migrations: builds wrote their defaults into
+// stored documents on first run, so decode resolves a stored right-side 512
+// and a stored left-side 336 to today's defaults (see layout/persistence.ts).
 export const defaultRightUtilitySize = 336
 
 export const defaultUtilityPreferences = (): DevUtilityPreference[] =>
