@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.129.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.128.0...v0.129.0) (2026-11-14)
+
+
+### Features
+
+* **cli:** adea run, and the workspace content keys on a non-primary machine ([#258](https://gitlab.com/adea-ai/ade/adea/issues/258), [#266](https://gitlab.com/adea-ai/ade/adea/issues/266)) ([3523976](https://gitlab.com/adea-ai/ade/adea/commit/3523976d09e16923f51a3b8c8618bc3d20d356eb))
+* **terminal:** login shell, shell wrapper, command blocks and bottom toolbar ([0b6138b](https://gitlab.com/adea-ai/ade/adea/commit/0b6138b0ea42b235442dbd427557eed71562289e))
+
+
+### Bug Fixes
+
+* **home:** keep app shell mounted when workspace reads fail; sidebar resize and format fix ([0547c68](https://gitlab.com/adea-ai/ade/adea/commit/0547c68b8ff6b26a4e6b4f93c21c157891b91d6d))
+
 ## [0.128.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.127.1...v0.128.0) (2026-11-14)
 
 
