@@ -63,10 +63,6 @@
   color: var(--muted-foreground);
 }
 
-.dev-files__icon--dir {
-  color: var(--primary);
-}
-
 .dev-files__name {
   display: block;
   min-width: 0;

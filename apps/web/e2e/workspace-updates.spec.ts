@@ -190,9 +190,9 @@ test('the update dialog persists channels and refreshes offers after a channel c
     exact: true,
   })
   await expect(reopenedChannel).toHaveValue('pre-release')
-  await reopenedChannel.selectOption('dev')
+  await reopenedChannel.selectOption('stable')
   await expect(
-    reopenedPreRelease.getByText('Version 9.9.9-dev.17 is ready', { exact: true })
+    reopenedPreRelease.getByText('Version 9.9.9 is ready', { exact: true })
   ).toBeVisible()
   await expect(
     reopenedPreRelease.getByRole('button', { name: 'Install and restart' })
@@ -200,10 +200,10 @@ test('the update dialog persists channels and refreshes offers after a channel c
 
   await reopenedPreRelease.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(reopenedPreRelease).toHaveCount(0)
-  const reopenedDev = await openUpdates()
+  const reopenedStable = await openUpdates()
   await expect(
-    reopenedDev.getByRole('combobox', { name: 'Update channel', exact: true })
-  ).toHaveValue('dev')
+    reopenedStable.getByRole('combobox', { name: 'Update channel', exact: true })
+  ).toHaveValue('stable')
 })
 
 test('a pending update marks the account trigger and the Updates item', async ({ page }) => {
