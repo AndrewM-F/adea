@@ -7,7 +7,17 @@
  */
 import { describe, expect, test } from 'bun:test'
 
-import { EDITOR_CHROME_SPEC, EDITOR_HIGHLIGHT_SPECS } from '../src/editor/editor-mirror'
+import { HighlightStyle, ensureSyntaxTree } from '@codemirror/language'
+import { EditorState } from '@codemirror/state'
+import { highlightTree } from '@lezer/highlight'
+
+import {
+  CODE_BACKGROUND,
+  CODE_FOREGROUND,
+  EDITOR_CHROME_SPEC,
+  EDITOR_HIGHLIGHT_SPECS,
+  loadLanguageFor,
+} from '../src/editor/editor-mirror'
 
 /** Every syntax colour role the theme provider projects for the editor;
  *  `search-match` is consumed by the chrome (selection match) instead. */
@@ -77,5 +87,59 @@ describe('editor mirror theme wiring', () => {
     ]) {
       expect(keys).toContain(key)
     }
+  })
+})
+
+describe('editor mirror code theme', () => {
+  test('the canvas follows a pinned code theme and falls back to the interface', () => {
+    expect(CODE_BACKGROUND).toBe('var(--editor-background, var(--background))')
+    expect(CODE_FOREGROUND).toBe('var(--editor-foreground, var(--foreground))')
+    expect(EDITOR_CHROME_SPEC['&'].backgroundColor).toBe(CODE_BACKGROUND)
+    expect(EDITOR_CHROME_SPEC['&'].color).toBe(CODE_FOREGROUND)
+    expect(EDITOR_CHROME_SPEC['& .cm-gutters'].backgroundColor).toBe(CODE_BACKGROUND)
+  })
+})
+
+describe('editor mirror grammars', () => {
+  test('a known file name loads a grammar that tokenizes into the theme ramp', async () => {
+    const language = await loadLanguageFor('packages/types/src/pane.ts')
+    expect(language).toBeDefined()
+    const state = EditorState.create({
+      doc: "import type { PaneLeaf } from './pane'\nconst size = 42 // half\n",
+      extensions: [language!],
+    })
+    const tree = ensureSyntaxTree(state, state.doc.length, 5000)
+    expect(tree).not.toBeNull()
+    const style = HighlightStyle.define(EDITOR_HIGHLIGHT_SPECS)
+    const styled = new Set<string>()
+    highlightTree(tree!, style, (from, to, classes) => {
+      styled.add(`${state.doc.sliceString(from, to)}:${classes}`)
+    })
+    const tokens = [...styled].map((entry) => entry.split(':')[0])
+    for (const token of ['import', 'const', '42', '// half']) expect(tokens).toContain(token)
+  })
+
+  test('every listed grammar loads', async () => {
+    for (const name of [
+      'a.ts',
+      'a.tsx',
+      'a.js',
+      'a.json',
+      'a.css',
+      'a.html',
+      'a.md',
+      'a.py',
+      'a.rs',
+      'a.go',
+      'a.yml',
+      'a.sh',
+      'a.toml',
+    ]) {
+      expect(await loadLanguageFor(name)).toBeDefined()
+    }
+  })
+
+  test('a name with no grammar stays plain text', async () => {
+    expect(await loadLanguageFor('notes/unknown.zzz')).toBeUndefined()
   })
 })

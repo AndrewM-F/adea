@@ -2,9 +2,10 @@
  * CodeMirror 6 lifecycle (#399). This module is the only place in the
  * package that touches the @codemirror family; it is reached through a
  * dynamic import from `code-editor.tsx` so the editor rides its own lazy
- * chunk and Chat/Virtual graphs never pull a renderer chunk. Language
- * packages are a later compartment — the state is built so a language
- * compartment can be reconfigured without rebuilding the view.
+ * chunk and Chat/Virtual graphs never pull a renderer chunk. The grammar for
+ * the open file is matched by name from `editor-languages.ts` and loaded on
+ * demand into the language compartment, so each language rides its own chunk
+ * and a file opens (as plain text) before its grammar arrives.
  *
  * Theming: the surface follows the active theme instead of CodeMirror's
  * light-only defaults. The theme provider writes the catalogue's `--editor-*`
@@ -12,16 +13,22 @@
  * (light, dark, accent) is active, so every colour below is a `var()` —
  * the editor re-colours on a theme switch with no reconfiguration, and the
  * catalogue's 4.5:1 syntax floor holds in both appearances.
+ *
+ * Code can follow its own theme (Settings > Appearance > Code). A pinned code
+ * theme also writes the canvas its ramp was measured on, `--editor-background`
+ * and friends; unpinned, those are absent and every canvas role falls back to
+ * the interface's, so the editor stays on the UI theme by default.
  */
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import {
   HighlightStyle,
+  LanguageDescription,
   bracketMatching,
   indentOnInput,
   syntaxHighlighting,
 } from '@codemirror/language'
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import {
   EditorView,
   drawSelection,
@@ -30,6 +37,8 @@ import {
   lineNumbers,
 } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
+
+import { EDITOR_LANGUAGES } from './editor-languages'
 
 export type MirrorOptions = Readonly<{
   parent: HTMLElement
@@ -41,6 +50,8 @@ export type MirrorOptions = Readonly<{
   lineWrapping?: boolean
   /** The editor lost focus. */
   onBlur?(): void
+  /** The file's name or path; picks the grammar. Absent, the text stays plain. */
+  filename?: string
 }>
 
 export type MirrorHandle = Readonly<{
@@ -83,6 +94,10 @@ export const EDITOR_HIGHLIGHT_SPECS: readonly HighlightSpec[] = [
   { tag: t.deleted, color: 'var(--editor-diff-delete)' },
 ]
 
+/** The code canvas: a pinned code theme's, else the interface's. */
+export const CODE_BACKGROUND = 'var(--editor-background, var(--background))'
+export const CODE_FOREGROUND = 'var(--editor-foreground, var(--foreground))'
+
 /**
  * The editor chrome, as CodeMirror theme specs over the semantic roles.
  * `&`-prefixed selectors match the `&light`/`&dark` base-theme rules at equal
@@ -94,20 +109,20 @@ export const EDITOR_HIGHLIGHT_SPECS: readonly HighlightSpec[] = [
 export const EDITOR_CHROME_SPEC = {
   '&': {
     height: '100%',
-    backgroundColor: 'var(--background)',
-    color: 'var(--foreground)',
+    backgroundColor: CODE_BACKGROUND,
+    color: CODE_FOREGROUND,
   },
   '.cm-scroller': { overflow: 'auto' },
-  '& .cm-content': { caretColor: 'var(--foreground)' },
-  '& .cm-cursor, & .cm-dropCursor': { borderLeftColor: 'var(--foreground)' },
+  '& .cm-content': { caretColor: CODE_FOREGROUND },
+  '& .cm-cursor, & .cm-dropCursor': { borderLeftColor: CODE_FOREGROUND },
   '& .cm-selectionBackground': { backgroundColor: 'var(--secondary)' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
     backgroundColor: 'var(--primary-subtle)',
   },
   '& .cm-gutters': {
-    backgroundColor: 'var(--background)',
-    color: 'var(--muted-foreground)',
-    borderColor: 'var(--border)',
+    backgroundColor: CODE_BACKGROUND,
+    color: 'var(--editor-muted-foreground, var(--muted-foreground))',
+    borderColor: 'var(--editor-border, var(--border))',
   },
   '& .cm-activeLine': {
     backgroundColor: 'color-mix(in srgb, var(--muted) 55%, transparent)',
@@ -139,6 +154,15 @@ const editorSyntaxHighlighting = syntaxHighlighting(
   // Still a fallback: a later language compartment can override per grammar.
   { fallback: true }
 )
+
+/**
+ * The grammar for a file name, loaded, or `undefined` when none matches.
+ */
+export async function loadLanguageFor(filename: string): Promise<Extension | undefined> {
+  const base = filename.split(/[\\/]/).pop() ?? filename
+  const description = LanguageDescription.matchFilename(EDITOR_LANGUAGES, base)
+  return description ? description.load() : undefined
+}
 
 export function createMirror(options: MirrorOptions): MirrorHandle {
   const markEdited = EditorView.updateListener.of((update) => {
@@ -181,6 +205,17 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
     ],
   })
   const view = new EditorView({ state, parent: options.parent })
+  let destroyed = false
+  if (options.filename) {
+    // A grammar that fails to load leaves the file readable as plain text.
+    void loadLanguageFor(options.filename).then(
+      (language) => {
+        if (language && !destroyed)
+          view.dispatch({ effects: languageCompartment.reconfigure(language) })
+      },
+      () => undefined
+    )
+  }
   return {
     getText: () => view.state.doc.toString(),
     setEditable: (editable: boolean) => {
@@ -193,6 +228,9 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
         effects: wrapCompartment.reconfigure(wrapping ? EditorView.lineWrapping : []),
       })
     },
-    destroy: () => view.destroy(),
+    destroy: () => {
+      destroyed = true
+      view.destroy()
+    },
   }
 }
