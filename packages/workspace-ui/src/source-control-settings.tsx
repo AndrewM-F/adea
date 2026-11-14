@@ -246,7 +246,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
                 fallback={
                   <Caption>
                     {!props.gitbutler
-                      ? 'Available in the Adea desktop app.'
+                      ? 'Available in the ADEA desktop app.'
                       : loadFailed()
                         ? "GitButler status isn't available right now."
                         : 'Checking GitButler…'}

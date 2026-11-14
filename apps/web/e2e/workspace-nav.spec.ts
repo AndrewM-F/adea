@@ -30,7 +30,7 @@ test('the sidebar shows the selected workspace alone, under a Projects heading',
   await openHarness(page)
   await expect(nav(page).getByRole('heading', { name: 'Projects' })).toBeVisible()
   await expect(nav(page)).toHaveAttribute('data-workspace-id', 'adea-ws')
-  await expect(page.getByRole('tree', { name: 'Adea projects' })).toBeVisible()
+  await expect(page.getByRole('tree', { name: 'ADEA projects' })).toBeVisible()
   // No other workspace, no cross-workspace counts, no workspace creation here.
   for (const other of ['Pink Binder', 'Nifty League', 'Personal'])
     await expect(nav(page).getByText(other)).toHaveCount(0)
@@ -39,7 +39,7 @@ test('the sidebar shows the selected workspace alone, under a Projects heading',
 
   await openHarness(page, '?workspace=pink-binder')
   await expect(page.getByRole('tree', { name: 'Pink Binder projects' })).toBeVisible()
-  await expect(page.getByRole('tree', { name: 'Adea projects' })).toHaveCount(0)
+  await expect(page.getByRole('tree', { name: 'ADEA projects' })).toHaveCount(0)
 })
 
 test('Add project is a folder-plus button beside the grouping control', async ({ page }) => {
@@ -55,7 +55,7 @@ test('projects are independent accordion groups: opening one never closes anothe
   page,
 }) => {
   await openHarness(page)
-  const tree = page.getByRole('tree', { name: 'Adea projects' })
+  const tree = page.getByRole('tree', { name: 'ADEA projects' })
   const adea = tree.locator('[data-project-id="adea"]')
   const ui = tree.locator('[data-project-id="adea-ui"]')
   await expect(adea).toHaveAttribute('aria-expanded', 'true')
@@ -79,7 +79,7 @@ test('projects are independent accordion groups: opening one never closes anothe
 
 test('project action buttons act on their own and never toggle the row', async ({ page }) => {
   await openHarness(page)
-  const tree = page.getByRole('tree', { name: 'Adea projects' })
+  const tree = page.getByRole('tree', { name: 'ADEA projects' })
   const adea = tree.locator('[data-project-id="adea"]')
   await adea.hover()
   await adea.getByRole('button', { name: 'New session in adea' }).click()
@@ -93,7 +93,7 @@ test('project action buttons act on their own and never toggle the row', async (
 
 test('group-by switches between project, status and recent renderings', async ({ page }) => {
   await openHarness(page)
-  const tree = page.getByRole('tree', { name: 'Adea projects' })
+  const tree = page.getByRole('tree', { name: 'ADEA projects' })
   await page.getByRole('button', { name: /Group by/ }).click()
   await page.getByRole('menuitemradio', { name: /Status/ }).click()
   await expect(events(page)).toContainText('group:status')
@@ -151,7 +151,7 @@ test('row menus come from the adapter and the checkout has no delete', async ({ 
 
 test('the tree supports keyboard navigation, disclosure and selection', async ({ page }) => {
   await openHarness(page)
-  const tree = page.getByRole('tree', { name: 'Adea projects' })
+  const tree = page.getByRole('tree', { name: 'ADEA projects' })
   const project = tree.locator('[data-project-id="adea"]')
   await project.focus()
   await expect(project).toHaveAttribute('aria-expanded', 'true')

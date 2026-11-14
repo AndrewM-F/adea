@@ -8,7 +8,7 @@ render(
   () => (
     <DesktopStartSurface
       busy={false}
-      message="Couldn't reach Adea. Your local data is safe."
+      message="Couldn't reach ADEA. Your local data is safe."
       onRetry={() => undefined}
       status="offline"
     />

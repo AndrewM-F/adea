@@ -74,7 +74,7 @@ describe('desktop Delete account settings', () => {
     const container = mount()
     button(container, 'Delete account…')!.click()
     await settle()
-    expect(notice(container)).toBe('Adea could not open your browser. Nothing was changed.')
+    expect(notice(container)).toBe('ADEA could not open your browser. Nothing was changed.')
     expect(button(container, 'Delete account…')).toBeDefined()
   })
 

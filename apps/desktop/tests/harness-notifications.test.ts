@@ -50,7 +50,7 @@ describe('native harness notification requests', () => {
         intent
       )
     ).toEqual({ status: 'requested' })
-    expect(requests).toEqual([{ title: 'Adea', body: 'A conversation needs your input.' }])
+    expect(requests).toEqual([{ title: 'ADEA', body: 'A conversation needs your input.' }])
   })
 
   test('reports missing or throwing APIs as silent typed outcomes', () => {

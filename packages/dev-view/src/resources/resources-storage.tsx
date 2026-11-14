@@ -53,7 +53,7 @@ export function StorageTab(props: {
       <div class="dev-resources__hero">
         <div class="dev-resources__hero-line">
           <span class="dev-resources__hero-value">{formatSize(props.totals.totalBytes)}</span>
-          <span class="dev-resources__row-detail">on disk from Adea</span>
+          <span class="dev-resources__row-detail">on disk from ADEA</span>
           <span class="dev-resources__spacer" />
           <Show when={props.diskFreeBytes !== undefined}>
             <span class="dev-resources__row-detail">{formatSize(props.diskFreeBytes)} free</span>
@@ -149,7 +149,7 @@ export function StorageTab(props: {
           <Text as="h3" variant="overline">
             Retained data
           </Text>
-          <span class="dev-resources__row-detail">Kept by Adea outside worktrees</span>
+          <span class="dev-resources__row-detail">Kept by ADEA outside worktrees</span>
         </div>
         <Show
           when={groups().length > 0}

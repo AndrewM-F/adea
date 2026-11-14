@@ -87,7 +87,7 @@ export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
   if (facts.identity === 'choice')
     return projection(
       'identity',
-      'Start with Adea',
+      'Start with ADEA',
       'Continue as a guest or sign in to save your work.',
       [action('guest', 'Continue as guest'), action('sign_in', 'Sign in')]
     )
@@ -135,7 +135,7 @@ export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
     return projection(
       'managed_pi',
       'Your agent needs attention',
-      updateRequired ? 'Update Adea to install the agent.' : 'Agent install failed. Try again.',
+      updateRequired ? 'Update ADEA to install the agent.' : 'Agent install failed. Try again.',
       [
         updateRequired
           ? action('update_app', 'Check for app update')

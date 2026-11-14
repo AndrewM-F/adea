@@ -114,9 +114,9 @@ export function isOlderCore(hello: HelloResult, pinnedVersion: string): boolean 
 
 function compatibilityError(hello: HelloResult, pinnedVersion: string): string | undefined {
   if (hello.generation !== CORE_PROTOCOL_GENERATION)
-    return `Herdr Core speaks protocol generation ${hello.generation}; Adea needs ${CORE_PROTOCOL_GENERATION}`
+    return `Herdr Core speaks protocol generation ${hello.generation}; ADEA needs ${CORE_PROTOCOL_GENERATION}`
   if (hello.version !== pinnedVersion)
-    return `Herdr Core ${hello.version} is running; Adea pins ${pinnedVersion}`
+    return `Herdr Core ${hello.version} is running; ADEA pins ${pinnedVersion}`
   const missing = REQUIRED_METHODS.filter((method) => !hello.methods.includes(method))
   if (missing.length > 0) return `Herdr Core does not serve ${missing.join(', ')}`
   if (!hello.features.includes('framed') || !hello.features.includes('attach'))

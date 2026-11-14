@@ -92,7 +92,7 @@ export function ChatPage() {
           <EmptyState
             icon={<MessagesSquare aria-hidden="true" />}
             title="No conversations yet"
-            detail="Start one with Octy in Adea on your Mac."
+            detail="Start one with Octy in ADEA on your Mac."
           />
         </Match>
         <Match when={conversations.latest}>

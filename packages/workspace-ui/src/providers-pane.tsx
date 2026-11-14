@@ -128,7 +128,7 @@ export default function ProvidersPane(props: {
       keyed
       fallback={
         <SettingsSection title="Providers" help={HELP}>
-          <EmptyDescription role="status">Manage providers in Adea Desktop.</EmptyDescription>
+          <EmptyDescription role="status">Manage providers in ADEA Desktop.</EmptyDescription>
         </SettingsSection>
       }
     >

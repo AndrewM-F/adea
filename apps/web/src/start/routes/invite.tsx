@@ -6,7 +6,7 @@ import { AcceptInvitation } from '../../components/accept-invitation'
 export const Route = createFileRoute('/invite')({
   head: () => ({
     meta: [
-      { title: 'Join a workspace | Adea' },
+      { title: 'Join a workspace | ADEA' },
       // The page handles a credential-bearing link; keep it out of indexes.
       { content: 'noindex', name: 'robots' },
     ],

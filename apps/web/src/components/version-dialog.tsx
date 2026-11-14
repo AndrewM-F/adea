@@ -39,7 +39,7 @@ export function VersionDialog(props: {
     <Show when={hasOpened()}>
       <ApplicationUpdateSurface
         adapter={desktopUpdateAdapter}
-        identity={{ name: 'Adea', icon: '/icon.svg', version: packageVersion }}
+        identity={{ name: 'ADEA', icon: '/icon.svg', version: packageVersion }}
         channel={props.channelService}
         channelLabels={channelLabels}
         // Every updater answer feeds the rail's pending-update dot: the dialog

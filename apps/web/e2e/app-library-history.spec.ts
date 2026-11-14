@@ -62,7 +62,7 @@ async function mockWorkspaceBootstrap(page: Page) {
 async function openShell(page: Page, url: string) {
   await mockWorkspaceBootstrap(page)
   await page.goto(url, { timeout: 60_000 })
-  const globalNavigation = page.getByRole('navigation', { name: 'Adea navigation' })
+  const globalNavigation = page.getByRole('navigation', { name: 'ADEA navigation' })
   // Cold dev-server transforms of the lazy shell can be slow; give the mount the same headroom.
   await expect(globalNavigation).toBeVisible({ timeout: 60_000 })
   return globalNavigation
@@ -72,7 +72,7 @@ async function openShell(page: Page, url: string) {
 // while the library is open. These are the surface facts the assertions check, not just the URL.
 const railButton = (page: Page, name: string) =>
   page
-    .getByRole('navigation', { name: 'Adea navigation' })
+    .getByRole('navigation', { name: 'ADEA navigation' })
     .getByRole('button', { name, exact: true })
 const chatRail = (page: Page) => railButton(page, 'Agent view')
 const devRail = (page: Page) => railButton(page, 'Dev view')

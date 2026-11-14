@@ -2,7 +2,7 @@
 // No request is mocked. Before the one-switch guard, a link re-ran its switch after every
 // settle: the page kept writing the same URL, starved its own network responses, and never
 // reached the shell. The selected workspace is asserted through the shell's document title,
-// which the shell derives from the active workspace (`<name> | Adea`).
+// which the shell derives from the active workspace (`<name> | ADEA`).
 import { expect, test, type BrowserContext } from '@playwright/test'
 
 /** Counts history writes from the first paint, so a re-switch loop is visible. */
@@ -38,7 +38,7 @@ async function createTarget(context: BrowserContext): Promise<string> {
   return targetId!
 }
 
-const targetTitle = 'Deep link target | Adea'
+const targetTitle = 'Deep link target | ADEA'
 
 test('a ?workspace= link selects the target, and a later revisit by ID selects it again', async ({
   page,
@@ -48,7 +48,7 @@ test('a ?workspace= link selects the target, and a later revisit by ID selects i
 
   // First visit: the link selects the target and is consumed.
   await page.goto(`/?workspace=${encodeURIComponent(targetId)}`, { timeout: 120_000 })
-  await expect(page.getByRole('navigation', { name: 'Adea navigation' })).toBeVisible({
+  await expect(page.getByRole('navigation', { name: 'ADEA navigation' })).toBeVisible({
     timeout: 120_000,
   })
   await expect(page).toHaveTitle(targetTitle, { timeout: 60_000 })
@@ -63,7 +63,7 @@ test('a ?workspace= link selects the target, and a later revisit by ID selects i
 
   // Navigate away to the default entry, then come back with the same workspace ID.
   await page.goto('/', { timeout: 120_000 })
-  await expect(page.getByRole('navigation', { name: 'Adea navigation' })).toBeVisible({
+  await expect(page.getByRole('navigation', { name: 'ADEA navigation' })).toBeVisible({
     timeout: 120_000,
   })
   await page.goto(`/?workspace=${encodeURIComponent(targetId)}`, { timeout: 120_000 })

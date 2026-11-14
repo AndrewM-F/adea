@@ -188,7 +188,7 @@ export function createHostDeviceEngine(runner: DeviceRunner): DeviceEngine {
       if (!device.startedByAdea || !device.process)
         throw new DeviceSessionError(
           'ownership_unproven',
-          'device was not launched by Adea; it is never signalled'
+          'device was not launched by ADEA; it is never signalled'
         )
       if (device.kind === 'ios_simulator') {
         const result = await runner.run(full(simctlShutdownArgv(device.inventoryId), 'xcrun'))

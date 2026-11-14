@@ -429,7 +429,7 @@ export function JanitorTab(props: {
           Folders to search
         </Text>
         <span class="dev-resources__row-detail">
-          Home and Adea projects are always searched. Add folders to search more.
+          Home and ADEA projects are always searched. Add folders to search more.
         </span>
         <Show when={props.searchFolders.length > 0}>
           <ul class="dev-resources__chips">

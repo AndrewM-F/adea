@@ -123,7 +123,7 @@ export function UsageApp(props: UsageAppProps) {
         <div class="dev-usage dev-usage--center">
           <EmptyState
             busy
-            title="Connecting to Adea"
+            title="Connecting to ADEA"
             detail="Usage appears once this Mac's runtime is ready."
           />
         </div>
@@ -479,7 +479,7 @@ function ConsentCard(props: {
       </ul>
       <p class="dev-usage__muted dev-usage__small">
         Turning it on downloads ccusage {props.state.engine.version} (about 5 MB) from npm once,
-        checked against the version Adea pins. Your transcripts are never sent anywhere, and prices
+        checked against the version ADEA pins. Your transcripts are never sent anywhere, and prices
         come from ccusage's own list unless you turn on online prices in Usage settings.
       </p>
       <Show when={props.error}>

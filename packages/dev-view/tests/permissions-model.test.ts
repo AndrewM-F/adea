@@ -180,7 +180,7 @@ describe('permissions page model', () => {
       '1 permission needs your attention.'
     )
     expect(snapshotSummary(snapshotWith([], 'other'))).toContain('not macOS')
-    expect(snapshotSummary(snapshotWith([], 'unknown'))).toContain('Open Adea Desktop')
+    expect(snapshotSummary(snapshotWith([], 'unknown'))).toContain('Open ADEA Desktop')
   })
 
   test('well-formed snapshots carry every row exactly once', () => {

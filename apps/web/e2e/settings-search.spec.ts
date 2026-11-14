@@ -22,7 +22,7 @@ for (const view of ['agent', 'dev'] as const) {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.goto(view === 'dev' ? '/?view=dev&devE2e=preserved' : '/?view=agent&scene=home')
-    await expect(page.getByLabel('Adea toolbar')).toBeVisible()
+    await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
     const palette = await openPalette(page)
 
     await palette.getByRole('combobox').fill('private notification')
@@ -47,7 +47,7 @@ for (const view of ['agent', 'dev'] as const) {
 
 test('a synonym finds Appearance', async ({ page }) => {
   await page.goto('/?view=agent&scene=home')
-  await expect(page.getByLabel('Adea toolbar')).toBeVisible()
+  await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
   const palette = await openPalette(page)
   await palette.getByRole('combobox').fill('dark mode')
   const option = palette.getByRole('option', { name: /^Appearance/ })

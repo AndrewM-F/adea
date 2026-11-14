@@ -132,7 +132,7 @@ export function presentPermission(
             : // Only a Mac has a System Settings to send the person to.
               hostPlatform === 'macos'
               ? UNAVAILABLE_HINTS.capability_unavailable
-              : 'Adea cannot check this permission from here.',
+              : 'ADEA cannot check this permission from here.',
       }
   }
 }
@@ -214,7 +214,7 @@ export function stateChangeAnnouncement(
 export function snapshotSummary(snapshot: MacPermissionsSnapshot): string {
   if (snapshot.hostPlatform !== 'macos') {
     return snapshot.hostPlatform === 'unknown'
-      ? 'Open Adea Desktop to check permissions.'
+      ? 'Open ADEA Desktop to check permissions.'
       : 'This host is not macOS; permissions do not apply here.'
   }
   const blocked = snapshot.permissions.filter(
@@ -222,7 +222,7 @@ export function snapshotSummary(snapshot: MacPermissionsSnapshot): string {
   ).length
   if (blocked === 0) {
     const unchecked = snapshot.permissions.filter((report) => report.state === 'unavailable').length
-    return unchecked > 0 ? 'All set.' : 'Everything Adea depends on is granted.'
+    return unchecked > 0 ? 'All set.' : 'Everything ADEA depends on is granted.'
   }
   const noun = blocked === 1 ? 'permission needs' : 'permissions need'
   return `${blocked} ${noun} your attention.`

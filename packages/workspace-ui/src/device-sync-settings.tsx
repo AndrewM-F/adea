@@ -78,7 +78,7 @@ const syncKinds = [
   },
 ] as const
 
-const privacyNote = "End-to-end encrypted. Adea can't read it."
+const privacyNote = "End-to-end encrypted. ADEA can't read it."
 
 function PrivacyNote() {
   return (
@@ -96,7 +96,7 @@ export function DeviceSyncSettings(props: { service?: DeviceSyncService }) {
       fallback={
         <div class="flex flex-col gap-4" data-slot="device-sync-web">
           <SettingsSection title="Sync">
-            <SettingsRow label="Sync this device" help="Turn on Device sync in Adea Desktop.">
+            <SettingsRow label="Sync this device" help="Turn on Device sync in ADEA Desktop.">
               <span class="text-sm text-muted-foreground">Runs in the desktop app</span>
             </SettingsRow>
             <SettingsRow label="Privacy" help={privacyNote}>
@@ -345,14 +345,14 @@ function DeviceSyncStateAlert(props: {
       <Show when={props.status.state === 'waiting_for_key'}>
         <Alert role="note" variant="warning">
           <AlertDescription>
-            Waiting for the newest key. Open Adea on your primary device.
+            Waiting for the newest key. Open ADEA on your primary device.
           </AlertDescription>
         </Alert>
       </Show>
       <Show when={props.status.state === 'waiting_for_approval'}>
         <Alert role="note" variant="warning">
           <AlertDescription>
-            Approve this device on your primary device to start syncing. Open Adea there and check
+            Approve this device on your primary device to start syncing. Open ADEA there and check
             that the request shows <strong>{props.status.approval?.fingerprint}</strong>.
           </AlertDescription>
         </Alert>

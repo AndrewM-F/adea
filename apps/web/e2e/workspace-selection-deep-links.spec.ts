@@ -85,7 +85,7 @@ async function mockTwoWorkspaceBootstrap(page: Page) {
 
 async function openWorkspaceNavigation(page: Page, url: string) {
   await page.goto(url, { timeout: 60_000 })
-  const globalNavigation = page.getByRole('navigation', { name: 'Adea navigation' })
+  const globalNavigation = page.getByRole('navigation', { name: 'ADEA navigation' })
   // Cold dev-server transforms of the lazy workspace chunk can be slow on a
   // busy machine; give the mount the same headroom the Dev lane gives itself.
   await expect(globalNavigation).toBeVisible({ timeout: 60_000 })

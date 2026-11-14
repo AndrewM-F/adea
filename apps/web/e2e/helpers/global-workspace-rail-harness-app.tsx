@@ -78,7 +78,7 @@ function Harness() {
       <Button onClick={() => setMode('dev')}>Use Dev view</Button>
       <Button onClick={() => setMode('agent', true)}>Use App Library</Button>
       <ApplicationShell
-        name="Adea"
+        name="ADEA"
         mark={<WorkspaceLogo aria-hidden="true" class="size-9" />}
         destinations={[]}
         activeDestination={view()}

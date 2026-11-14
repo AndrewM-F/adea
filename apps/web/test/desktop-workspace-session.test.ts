@@ -47,7 +47,7 @@ describe('desktop workspace session', () => {
       workspaces: [workspace],
     }
     const accountState: DesktopWorkspaceBootstrap = {
-      accountLabel: 'Adea account',
+      accountLabel: 'ADEA account',
       temporary: false,
       temporaryCredential: null,
       temporaryCredentialPersisted: false,

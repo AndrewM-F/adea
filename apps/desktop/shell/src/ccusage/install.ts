@@ -160,7 +160,7 @@ export function createCcusageInstaller(input: CcusageInstallerInput): CcusageIns
     if (sha256(readFileSync(binary)) !== record.binarySha256)
       throw new CcusageInstallError(
         'ccusage_digest_mismatch',
-        'the installed ccusage changed after Adea verified it'
+        'the installed ccusage changed after ADEA verified it'
       )
     return binary
   }
@@ -216,7 +216,7 @@ export function createCcusageInstaller(input: CcusageInstallerInput): CcusageIns
       throw new CcusageInstallError(
         integrity ? 'ccusage_digest_mismatch' : 'ccusage_install_failed',
         integrity
-          ? 'a downloaded ccusage package did not match the checksum Adea pins'
+          ? 'a downloaded ccusage package did not match the checksum ADEA pins'
           : `ccusage could not be installed (exit ${result.exitCode}); check your connection and retry`
       )
     }

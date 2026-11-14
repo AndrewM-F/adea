@@ -55,7 +55,7 @@ export function createGitButlerClient(
     body: Record<string, unknown> = {}
   ): Promise<GitButlerState> {
     const active = scope()
-    if (!active) throw new GitButlerClientError('unauthenticated', 'Adea is not connected yet.')
+    if (!active) throw new GitButlerClientError('unauthenticated', 'ADEA is not connected yet.')
     const reply = await runtime.execute(
       buildDevCommandFromMetadata(operations[operation], {
         scope: active,
@@ -86,7 +86,7 @@ export function createGitButlerClient(
      */
     async authorizeWorktreeFolder(absolutePath: string): Promise<string> {
       const active = scope()
-      if (!active) throw new GitButlerClientError('unauthenticated', 'Adea is not connected yet.')
+      if (!active) throw new GitButlerClientError('unauthenticated', 'ADEA is not connected yet.')
       const reply = await runtime.execute(
         buildDevCommandFromMetadata(devOperationMetadataFor_dev_project_authorizeRoot, {
           scope: active,

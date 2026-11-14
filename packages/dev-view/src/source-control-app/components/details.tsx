@@ -187,7 +187,7 @@ export function DetailsPanel(props: {
         <Show
           when={props.pr.session}
           fallback={
-            <span class="dev-scm-caption">No Adea session has this branch checked out.</span>
+            <span class="dev-scm-caption">No ADEA session has this branch checked out.</span>
           }
         >
           {(session) => (

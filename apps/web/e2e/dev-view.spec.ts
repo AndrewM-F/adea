@@ -264,7 +264,7 @@ test('Dev mobile sidebar closes after leaf selection and restores the global ope
 
   const rail = page.locator('[data-slot="shell-rail"]')
   const opener = page
-    .getByLabel('Adea toolbar')
+    .getByLabel('ADEA toolbar')
     .getByRole('button', { name: 'Expand contextual sidebar', exact: true })
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
 
@@ -309,10 +309,10 @@ test('the developer utilities sit beside Dev only; Agent and Virtual show Thread
   await retainOptionalWorkspaceViews(page)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/?view=dev&devE2e=preserved')
-  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+  const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
   const host = page.getByRole('complementary', { name: 'Shared developer utilities' })
   const threads = page.getByRole('complementary', { name: 'Threads' })
-  const toolbar = page.getByLabel('Adea toolbar')
+  const toolbar = page.getByLabel('ADEA toolbar')
   for (const view of ['Dev', 'Agent', 'Virtual', 'Dev']) {
     await rail.getByRole('button', { name: `${view} view`, exact: true }).click()
     await expect(rail).toBeVisible()
@@ -589,7 +589,7 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await expect(rowSeparator).toHaveAttribute('aria-valuenow', '55')
   await expect(rowSeparator).toBeFocused()
 
-  const globalNavigation = page.getByRole('navigation', { name: 'Adea navigation' })
+  const globalNavigation = page.getByRole('navigation', { name: 'ADEA navigation' })
   const projectsSidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   const leftUtilities = page.getByRole('complementary', { name: 'Developer utilities (left)' })
   // Utility slots start collapsed; the deterministic checks below need the

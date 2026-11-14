@@ -475,7 +475,7 @@ function workspacePersistenceProblemMessage(problem: WorkspacePersistenceProblem
     case 'session-only':
       return 'Session-only mode. Changes won’t survive a reload.'
     case 'storage-write-failed':
-      return 'A save is pending. Adea will retry.'
+      return 'A save is pending. ADEA will retry.'
     case 'storage-cleanup-failed':
       return 'Draft saved. Older copies weren’t merged.'
     case 'record-limit':
@@ -881,7 +881,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       (caught: unknown) => {
         setFeedbackError(
           caught instanceof Error
-            ? `Could not open the Adea feedback form: ${caught.message}. Please try again.`
+            ? `Could not open the ADEA feedback form: ${caught.message}. Please try again.`
             : 'Couldn’t open feedback. Try again.'
         )
       }
@@ -1643,7 +1643,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       replace,
     })
   }
-  // "Open Adea on Home": a launch without a requested surface lands on Home.
+  // "Open ADEA on Home": a launch without a requested surface lands on Home.
   onMount(() => {
     const requested = currentSearch()
     if (requested.app || requested.view || typeof window === 'undefined') return
@@ -2056,7 +2056,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const applicationUtilities = (
     <ApplicationUtilities
       identity={{
-        name: props.services.app?.name ?? 'Adea',
+        name: props.services.app?.name ?? 'ADEA',
         icon: '/icon.svg',
         version: props.services.app?.version,
         platform: props.platform,
@@ -2070,7 +2070,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       onSignOut={() => void props.account.onSignOut()}
       updateAvailable={updatePending()}
       openExternal={openExternal}
-      primaryItem={{ id: 'mobile', label: 'Get Adea mobile', disabled: true }}
+      primaryItem={{ id: 'mobile', label: 'Get ADEA mobile', disabled: true }}
       onFeedback={openFeedback}
       {...(props.account.onOpenUpdates
         ? {
@@ -2229,7 +2229,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         'workspace-frame--macos': macosInset,
         'workspace-frame--right-open': contextualUtilitiesAvailable() && rightSidebarOpen(),
       })}
-      name="Adea"
+      name="ADEA"
       // The product mark, not a control: workspaces are switched from the top bar's switcher.
       mark={<WorkspaceLogo aria-hidden="true" class="size-9" />}
       destinations={[]}

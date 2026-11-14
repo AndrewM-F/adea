@@ -105,7 +105,7 @@ export function TeamPage() {
           <EmptyState
             icon={<Users aria-hidden="true" />}
             title="No one here yet"
-            detail="Agents and people you add in Adea show here."
+            detail="Agents and people you add in ADEA show here."
           />
         </Match>
         <Match when={teams.latest}>

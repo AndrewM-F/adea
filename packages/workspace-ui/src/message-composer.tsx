@@ -372,7 +372,7 @@ export function MessageComposer(props: {
             tooltip={
               props.transcription
                 ? `Dictate with ${props.transcription.label}`
-                : 'Dictation is available in Adea Desktop'
+                : 'Dictation is available in ADEA Desktop'
             }
             tooltipSide="top"
             aria-label={

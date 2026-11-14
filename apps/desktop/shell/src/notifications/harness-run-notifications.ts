@@ -55,7 +55,7 @@ export function requestNativeChatNotification(
     return { status: 'unavailable', reason: 'api_missing' }
   try {
     api.showNotification({
-      title: 'Adea',
+      title: 'ADEA',
       body: NATIVE_BODIES[intent.kind] ?? 'A conversation needs your attention.',
       ...(options.sound === false ? { silent: true } : {}),
     })

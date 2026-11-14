@@ -71,9 +71,9 @@ export function DesktopAuthComplete() {
   return (
     <Switch>
       <Match when={status() === 'early_access'}>
-        <p class="auth-eyebrow">Adea desktop</p>
+        <p class="auth-eyebrow">ADEA desktop</p>
         <Heading as="h1" size="display" data-auth-title id="desktop-auth-complete-title">
-          Adea is in early access
+          ADEA is in early access
         </Heading>
         <p class="auth-introduction" role="status">
           Please reach out on github if you&apos;d like to contribute.
@@ -87,7 +87,7 @@ export function DesktopAuthComplete() {
               setStatus('early_access')
             }}
           >
-            Open Adea
+            Open ADEA
             <ExternalLink aria-hidden="true" />
           </Button>
         </Show>
@@ -100,12 +100,12 @@ export function DesktopAuthComplete() {
           rel="noreferrer"
           class="inline-flex items-center"
         >
-          Adea on GitHub
+          ADEA on GitHub
           <ExternalLink aria-hidden="true" class="ml-1 size-4 shrink-0" />
         </TextLink>
       </Match>
       <Match when={status() === 'invalid'}>
-        <p class="auth-eyebrow">Adea desktop</p>
+        <p class="auth-eyebrow">ADEA desktop</p>
         <Heading as="h1" size="display" data-auth-title id="desktop-auth-complete-title">
           Return link expired
         </Heading>
@@ -122,11 +122,11 @@ export function DesktopAuthComplete() {
           You’re all set
         </Heading>
         <p class="auth-introduction" role="status" aria-live="polite">
-          Adea {status() === 'opening' ? 'is opening' : 'has been opened'}. You can close this tab
+          ADEA {status() === 'opening' ? 'is opening' : 'has been opened'}. You can close this tab
           and continue in the desktop app.
         </p>
         <Button variant="outline" type="button" onClick={openDesktopApp}>
-          Open Adea
+          Open ADEA
           <ExternalLink aria-hidden="true" />
         </Button>
         <Show when={returnLink()}>

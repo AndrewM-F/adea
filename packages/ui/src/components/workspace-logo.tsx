@@ -15,14 +15,14 @@ export function WorkspaceLogo(props: WorkspaceLogoProps) {
     <>
       <img
         src={appIconSrc('white')}
-        alt={decorative() ? '' : 'Adea'}
+        alt={decorative() ? '' : 'ADEA'}
         aria-hidden={props['aria-hidden']}
         class={`${props.class ?? ''} dark:hidden`}
         draggable={false}
       />
       <img
         src={appIconSrc('black')}
-        alt={decorative() ? '' : 'Adea'}
+        alt={decorative() ? '' : 'ADEA'}
         aria-hidden={props['aria-hidden']}
         class={`${props.class ?? ''} hidden dark:block`}
         draggable={false}

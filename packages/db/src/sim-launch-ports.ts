@@ -80,7 +80,7 @@ export function createSimRedemptionStore(
   const store = createSimLaunchStore(database, { requireMembership })
   return {
     issue() {
-      throw new Error('The hosted Sim service redeems codes; only the Adea backend issues them')
+      throw new Error('The hosted Sim service redeems codes; only the ADEA backend issues them')
     },
     redeem: store.redeem,
     redeemAndSave: store.redeemAndSave,

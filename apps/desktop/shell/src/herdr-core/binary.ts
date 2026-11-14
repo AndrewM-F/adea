@@ -55,7 +55,7 @@ export function verifyStagedCore(
   if (record.version !== PINNED_CORE_VERSION)
     throw new CoreError(
       'incompatible',
-      `the staged Herdr Core is ${record.version}; Adea pins ${PINNED_CORE_VERSION}`
+      `the staged Herdr Core is ${record.version}; ADEA pins ${PINNED_CORE_VERSION}`
     )
   if (typeof record.files !== 'object' || record.files === null)
     throw new CoreError(

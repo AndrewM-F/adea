@@ -341,7 +341,7 @@ export function DesktopWorkspaceEntry(props: {
       setStatus(activeSession ? 'authenticated' : 'guest')
       setMessage(
         activeSession
-          ? 'Your workspace is saved to your Adea account.'
+          ? 'Your workspace is saved to your ADEA account.'
           : nextWorkspace.temporaryCredentialPersisted
             ? 'Sign in anytime to save this workspace.'
             : 'Sign in before closing to save this workspace.'
@@ -400,7 +400,7 @@ export function DesktopWorkspaceEntry(props: {
         setStatus('failed')
         setMessage(
           error instanceof DesktopAuthorizationDeniedError
-            ? 'Adea is in early access.'
+            ? 'ADEA is in early access.'
             : 'Sign-in link expired. Your workspace is unchanged.'
         )
       }
@@ -449,7 +449,7 @@ export function DesktopWorkspaceEntry(props: {
         authorizationUrl: runtime.authorizationUrl(nextAttempt),
       })
       setStatus('waiting')
-      setMessage('Finish signing in in your browser. Adea reopens on its own.')
+      setMessage('Finish signing in in your browser. ADEA reopens on its own.')
     } catch {
       await runtime.cancelAuthorization().catch(() => undefined)
       setStatus(workspaceState()?.temporary ? 'guest' : 'failed')
@@ -846,7 +846,7 @@ function DesktopWorkspace(props: {
       onSignIn: () => void props.onBeginSignIn(),
       onSignOut: () => void props.onSignOut(),
     },
-    app: { name: 'Adea', platform: 'desktop', version: props.appVersion },
+    app: { name: 'ADEA', platform: 'desktop', version: props.appVersion },
     appIcon: desktopAppIconService,
     loginItem: desktopLoginItemService,
     defaultEditor: desktopDefaultEditorService,
@@ -1025,7 +1025,7 @@ export function DesktopStartSurface(props: {
   return (
     <main class="auth-shell">
       <section class="auth-panel" aria-labelledby="desktop-title" aria-busy={props.busy}>
-        <p class="auth-eyebrow">Adea desktop</p>
+        <p class="auth-eyebrow">ADEA desktop</p>
         <Heading as="h1" size="display" data-auth-title id="desktop-title">
           Your workspace, ready when you are.
         </Heading>

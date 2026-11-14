@@ -39,7 +39,7 @@ function Harness() {
       </Show>
       <Show when={kind() === 'about'}>
         <AboutDialog
-          appName="Adea"
+          appName="ADEA"
           appIcon="/icon.svg"
           copyright="Copyright © 2026 0xPlayerOne"
           open

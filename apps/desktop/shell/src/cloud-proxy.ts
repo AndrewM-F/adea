@@ -175,7 +175,7 @@ export async function proxyCloudRequest(
     return new Response(upstream.body, { status: upstream.status, headers: responseHeaders })
   } catch {
     return Response.json(
-      { code: 'cloud_unreachable', message: 'Adea cloud is unreachable' },
+      { code: 'cloud_unreachable', message: 'ADEA cloud is unreachable' },
       { status: 502 }
     )
   }

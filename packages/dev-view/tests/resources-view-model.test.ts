@@ -499,7 +499,7 @@ describe('attention issues', () => {
       '1 server over your memory limit',
       '1 server whose worktree was deleted',
       '1 archived worktree',
-      '1 process not started by Adea holding a port',
+      '1 process not started by ADEA holding a port',
     ])
     expect(attentionIssues([], [])).toEqual([])
   })

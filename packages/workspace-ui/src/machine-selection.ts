@@ -122,7 +122,7 @@ export function machineChoiceCopy(choice: RelayMachineChoice | null): string | n
   if (choice.reason === 'no_machine') return 'No machine can run Octy yet.'
   if (choice.reason === 'chosen_unavailable') return 'That machine can’t run Octy. Pick another.'
   if (choice.machine.state === 'offline')
-    return `Octy on ${choice.machine.name} is offline. Start Adea there, or pick another machine. Nothing moves to another machine on its own.`
+    return `Octy on ${choice.machine.name} is offline. Start ADEA there, or pick another machine. Nothing moves to another machine on its own.`
   return null
 }
 

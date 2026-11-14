@@ -146,7 +146,7 @@ test('a file that is not an Adea export is refused without calling the server', 
 }) => {
   await openHarness(page)
   await chooseFile(page, 'not json', 'notes.json')
-  await expect(page.getByText('Not an Adea export', { exact: false })).toBeVisible()
+  await expect(page.getByText('Not an ADEA export', { exact: false })).toBeVisible()
   await expect(chooseButton(page)).toBeVisible()
   await expect(root(page)).not.toHaveAttribute('data-import-calls', /.*/)
 })

@@ -452,7 +452,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Section>
         <Section title="App">
           <SettingsRow
-            label={props.services?.app?.name ?? 'Adea'}
+            label={props.services?.app?.name ?? 'ADEA'}
             description={`${props.services?.app?.platform === 'desktop' ? 'Desktop' : 'Web'}${props.services?.app?.version ? ` · v${props.services.app.version}` : ''}`}
           />
           <Show when={props.services?.defaultEditor}>
@@ -570,8 +570,8 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               props.services?.transcription
                 ? props.services.transcription.label
                 : props.services?.app?.platform === 'desktop'
-                  ? 'Dictation is not available in this version of Adea.'
-                  : 'Install Adea Desktop to use system dictation.'
+                  ? 'Dictation is not available in this version of ADEA.'
+                  : 'Install ADEA Desktop to use system dictation.'
             }
             help="Dictation stays editable."
           >
@@ -610,7 +610,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Section>
         <Section
           title="Notifications"
-          help="The desktop app sends these when Adea is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this device."
+          help="The desktop app sends these when ADEA is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this device."
         >
           <For
             each={
@@ -637,7 +637,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Section>
         <Show when={props.services?.app?.platform !== 'desktop'}>
           <Alert role="note" icon={<Bell aria-hidden="true" />}>
-            <AlertDescription>Applies to Adea Desktop.</AlertDescription>
+            <AlertDescription>Applies to ADEA Desktop.</AlertDescription>
           </Alert>
         </Show>
         <Section title="Sound">

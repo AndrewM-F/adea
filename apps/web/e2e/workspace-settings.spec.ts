@@ -1242,7 +1242,7 @@ test('settings notes keep the shared palette and sized marks', async ({ page }) 
   // page's `alert` count.
   const panelLocator = settingsPanel(page, 'Input & notifications')
   const noteLocator = panelLocator.getByRole('note').filter({
-    hasText: 'Applies to Adea Desktop',
+    hasText: 'Applies to ADEA Desktop',
   })
   await expect(noteLocator).toBeVisible()
   await expect(noteLocator).toHaveAttribute('data-slot', 'alert')

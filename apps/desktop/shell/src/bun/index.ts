@@ -197,7 +197,7 @@ const authCallbackChannel = createDesktopAuthCallbackChannel(app)
 // the application menu; without one the window has none of them.
 installStandardApplicationMenu({
   applicationMenu: ApplicationMenu,
-  name: 'Adea',
+  name: 'ADEA',
   platform: process.platform,
   variant: menuVariantFrom(process.env.ADEA_MENU_VARIANT),
   log: (line) => console.error(`desktop shell: ${line}`),
@@ -319,7 +319,7 @@ const nativeWindow = constructPartitionedWindow({
   construct: () =>
     new BrowserWindow({
       ...createWindowOptions({
-        title: 'Adea',
+        title: 'ADEA',
         url: `http://127.0.0.1:${PORT}/`,
         platform: process.platform,
         transparent: windowTransparentFor(DATA_DIR, process.platform),

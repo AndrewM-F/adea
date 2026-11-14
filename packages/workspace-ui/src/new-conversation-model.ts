@@ -49,7 +49,7 @@ export function modelChoiceId(choice: ApiModelChoice): string {
 const fundingLabels: Readonly<Record<ApiModelFundingSource, string>> = {
   byo_api: 'Your API key',
   external_subscription: 'Your subscription',
-  hq_managed: 'Adea managed',
+  hq_managed: 'ADEA managed',
 }
 
 /** Who pays, as far as it is known before the first turn: the chosen model's funding, or the default. */

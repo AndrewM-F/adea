@@ -9,7 +9,7 @@ import { machineRelaySession, relayApprovalCopy, type MachineRelaySession } from
 
 const POLL_MS = 5_000
 const HELP =
-  'Octy runs on your machines. Your main machine approves each browser or phone once, so Adea only ever carries encrypted messages.'
+  'Octy runs on your machines. Your main machine approves each browser or phone once, so ADEA only ever carries encrypted messages.'
 
 /** This browser's relay approval: ask the main machine, compare codes, and see where it stands. */
 export function RelaySessionPanel(props: {

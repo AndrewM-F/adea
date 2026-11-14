@@ -17,7 +17,7 @@ async function openView(page: Page, url: string) {
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(url)
   // The chords are listened for once the workspace has mounted, which the toolbar marks.
-  await expect(page.getByLabel('Adea toolbar')).toBeVisible()
+  await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
   return errors
 }
 
@@ -180,7 +180,7 @@ test.describe('a chord moved in Settings is the one the view handles', () => {
     await expect(help.getByText('Y', { exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
     await page.reload()
-    await expect(page.getByLabel('Adea toolbar')).toBeVisible()
+    await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
     await expect(async () => {
       await page.keyboard.press('Control+y')
       await expect(page.getByText(/Focus mode (en|dis)abled/)).toBeAttached({ timeout: 1_500 })

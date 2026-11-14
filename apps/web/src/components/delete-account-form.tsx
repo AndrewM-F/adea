@@ -99,7 +99,7 @@ export function DeleteAccountForm(props: {
       else
         setError(
           (code && REFUSALS[code]) ??
-            'Adea could not delete the account right now. Nothing was changed. Try again in a moment.'
+            'ADEA could not delete the account right now. Nothing was changed. Try again in a moment.'
         )
     } finally {
       if (isMounted) setPending(false)
@@ -167,7 +167,7 @@ export function DeleteAccountForm(props: {
           Account deleted. Desktop apps keep working offline.
         </p>
         <p class="text-center text-sm">
-          <TextLink href="/">Back to Adea</TextLink>
+          <TextLink href="/">Back to ADEA</TextLink>
         </p>
       </Show>
     </div>

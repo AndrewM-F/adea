@@ -36,7 +36,7 @@ const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minu
 
 function senderLabel(message: OpenedMessage, agents: ReadonlyMap<string, AgentSummary>) {
   if (message.sender.kind === 'user') return 'You'
-  if (message.sender.kind === 'system') return 'Adea'
+  if (message.sender.kind === 'system') return 'ADEA'
   const agentId = message.sender.agentId
   return (agentId ? agents.get(agentId)?.name : undefined) ?? 'Agent'
 }

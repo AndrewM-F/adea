@@ -117,7 +117,7 @@ export function providerKeysLoadNotice(error: unknown): string {
   const { code, status } = errorFields(error)
   if (code === 'pi_device_unavailable')
     return "Pi host isn't running. Start it to manage providers."
-  if (status === 404) return 'Manage providers in Adea Desktop.'
+  if (status === 404) return 'Manage providers in ADEA Desktop.'
   if (status === 401) return 'Sign in to see this.'
   return 'Providers could not be loaded. Try again.'
 }
@@ -140,7 +140,7 @@ export function controlPlaneActionNotice(action: string, error: unknown): string
     case 'CREDENTIAL_EXISTS':
       return 'Already connected. Replace its key instead.'
     case 'provider_not_supported_on_device':
-      return "This machine's Pi host cannot use keys for that provider, and Adea never stores provider keys in the cloud."
+      return "This machine's Pi host cannot use keys for that provider, and ADEA never stores provider keys in the cloud."
     case 'pi_device_unavailable':
       return "Pi host isn't running. Start it and try again."
     default:

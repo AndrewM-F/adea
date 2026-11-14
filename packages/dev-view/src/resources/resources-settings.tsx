@@ -88,7 +88,7 @@ export function ResourceSettings(props: {
           disabled={disabled()}
           onChange={(value: boolean) => update({ coverage: value ? 'machine' : 'adea' })}
           label="Whole machine"
-          description="Include servers and apps Adea didn’t start."
+          description="Include servers and apps ADEA didn’t start."
         />
         <Toggle
           checked={prefs().includeAutomationApps}
@@ -235,7 +235,7 @@ export function ResourceSettings(props: {
           Protected processes
         </Text>
         <span class="dev-resources__row-detail">
-          System, Adea and other users’ processes are never stopped.
+          System, ADEA and other users’ processes are never stopped.
         </span>
         <ul class="dev-resources__chips">
           <For each={prefs().protectedExecutables}>

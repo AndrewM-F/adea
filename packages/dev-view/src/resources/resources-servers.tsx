@@ -42,7 +42,7 @@ function protectionText(row: ServerRow): string | undefined {
     case 'protected_list':
       return 'Protected by your settings'
     case 'system':
-      return 'Part of the system or Adea'
+      return 'Part of the system or ADEA'
     case 'other_user':
       return 'Owned by another user'
     default:
@@ -131,7 +131,7 @@ function ServerRowView(props: { row: ServerRow; actions: ServerActions }) {
             variant="ghost"
             size="icon-sm"
             tooltip={
-              row().kind === 'foreign' ? 'Stop… Adea did not start this; it asks first' : 'Stop…'
+              row().kind === 'foreign' ? 'Stop… ADEA did not start this; it asks first' : 'Stop…'
             }
             aria-label={`Stop ${row().title}`}
             disabled={props.actions.busy}

@@ -40,7 +40,7 @@ export function createUsageClient(runtime: DevRuntimeService, scope: () => Scope
     body: Record<string, unknown>
   ): Promise<unknown> {
     const active = scope()
-    if (!active) throw new UsageClientError('unauthenticated', 'Adea is not connected yet.')
+    if (!active) throw new UsageClientError('unauthenticated', 'ADEA is not connected yet.')
     const reply = await runtime.execute(buildDevCommand({ operation, scope: active, body }))
     if (!reply.ok) {
       const error = reply.error as { code?: DevErrorCode; message?: string } | undefined

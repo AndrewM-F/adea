@@ -64,7 +64,7 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
   })
 
   createEffect(() => {
-    document.title = `Adea | ${scene().label}`
+    document.title = `ADEA | ${scene().label}`
   })
 
   // The map's scene, fed to the hosted Agent Sim engine over the bridge's scene channel.

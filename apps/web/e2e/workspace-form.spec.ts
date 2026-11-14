@@ -221,9 +221,9 @@ test('about dialog keeps its accessible name and product identity on the shared 
   page,
 }) => {
   await page.getByRole('button', { name: 'Open about', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'About Adea', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'About ADEA', exact: true })
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByRole('heading', { name: 'Adea', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'ADEA', exact: true })).toBeVisible()
   await expect(dialog.locator('img[src="/icon.svg"]')).toBeAttached()
   await expect(dialog.getByText('Version 0.61.7', { exact: true })).toBeVisible()
   await expect(dialog.getByText('Copyright © 2026 0xPlayerOne')).toBeVisible()
@@ -251,7 +251,7 @@ test('about dialog error alert reads start-aligned beside its icon inside the ce
     })
   })
   await page.getByRole('button', { name: 'Open about', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'About Adea', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'About ADEA', exact: true })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Copy version info' }).click()
   const alert = dialog.getByRole('alert')

@@ -100,7 +100,7 @@ export async function handlePiDeviceCredentialRequest(
       return failure(
         422,
         'provider_not_supported_on_device',
-        "This machine's Pi host cannot use keys for that provider, and Adea does not store provider keys in the cloud"
+        "This machine's Pi host cannot use keys for that provider, and ADEA does not store provider keys in the cloud"
       )
   }
   if (credentialId && !CREDENTIAL_ID.test(credentialId)) return failure(400, 'invalid_request')

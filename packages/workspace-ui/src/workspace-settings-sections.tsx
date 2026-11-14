@@ -58,11 +58,11 @@ const sectionDescriptions: Record<
   'source-control': 'Agent branches and worktrees.',
   'input-notifications': 'Dictation, background music and notification preferences.',
   terminal: 'Shell, view and font for terminals. Your shell profile is never changed.',
-  keyboard: 'Every chord Adea binds, and where it works.',
+  keyboard: 'Every chord ADEA binds, and where it works.',
   'privacy-data': 'What this device can read, and what never leaves it.',
   'device-sync': 'Reach your files from any device, even when this one is off.',
   integrations: 'Agent profiles and device capabilities.',
-  permissions: 'macOS access granted to Adea.',
+  permissions: 'macOS access granted to ADEA.',
   workspaces: 'Switch, add or customize workspaces.',
 }
 

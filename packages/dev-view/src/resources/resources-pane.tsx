@@ -386,7 +386,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   const foreignNote = () => {
     const snap = current()
     if (!snap) return undefined
-    if (preferences().coverage === 'adea') return 'Adea’s processes only.'
+    if (preferences().coverage === 'adea') return 'ADEA’s processes only.'
     if (snap.foreign === undefined) return 'Other processes aren’t available here.'
     return undefined
   }
@@ -522,7 +522,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
               </ActionButton>
             </div>
             <span class="dev-resources__row-detail">
-              {preferences().coverage === 'machine' ? 'This machine' : 'Adea only'}
+              {preferences().coverage === 'machine' ? 'This machine' : 'ADEA only'}
               <Show when={current()}>
                 {' '}
                 · sampled every {preferences().sampling.visibleSeconds} s
@@ -632,7 +632,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                       <span class="dev-resources__hero-value">
                         {formatSize(memory().adeaBytes)}
                       </span>
-                      <span class="dev-resources__row-detail">used by Adea</span>
+                      <span class="dev-resources__row-detail">used by ADEA</span>
                       <span class="dev-resources__spacer" />
                       <Show when={memory().totalBytes !== undefined}>
                         <span class="dev-resources__row-detail">
@@ -643,7 +643,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                     </div>
                     <Show when={memory().totalBytes !== undefined}>
                       <SegmentBar
-                        label={`Memory: Adea ${formatSize(memory().adeaBytes)}, elsewhere ${formatSize(memory().elsewhereBytes)}, other apps ${formatSize(memory().otherBytes)}, free ${formatSize(memory().freeBytes)}`}
+                        label={`Memory: ADEA ${formatSize(memory().adeaBytes)}, elsewhere ${formatSize(memory().elsewhereBytes)}, other apps ${formatSize(memory().otherBytes)}, free ${formatSize(memory().freeBytes)}`}
                         parts={[
                           { value: memory().adeaBytes, tone: 'adea' },
                           { value: memory().elsewhereBytes, tone: 'elsewhere' },
@@ -654,7 +654,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                       <div class="dev-resources__legend">
                         <span class="dev-resources__legend-item">
                           <Swatch tone="adea" />
-                          Adea{' '}
+                          ADEA{' '}
                           <span class="dev-resources__legend-value">
                             {formatSize(memory().adeaBytes)}
                           </span>
@@ -686,7 +686,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
 
                   <div class="dev-resources__tiles">
                     <div class="dev-resources__tile">
-                      <span class="dev-resources__row-detail">CPU (Adea)</span>
+                      <span class="dev-resources__row-detail">CPU (ADEA)</span>
                       <span class="dev-resources__tile-line">
                         <span class="dev-resources__tile-value">{formatPercent(adeaCpu())}</span>
                         <Sparkline values={cpuHistory()} tone="cpu" />
@@ -699,11 +699,11 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                       <span class="dev-resources__row-detail">Ports</span>
                       <span class="dev-resources__tile-value">{listenerCount()}</span>
                       <span class="dev-resources__row-detail">
-                        {adeaPortCount()} Adea · {otherPortCount()} other
+                        {adeaPortCount()} ADEA · {otherPortCount()} other
                       </span>
                     </div>
                     <div class="dev-resources__tile">
-                      <span class="dev-resources__row-detail">Storage (Adea)</span>
+                      <span class="dev-resources__row-detail">Storage (ADEA)</span>
                       <span class="dev-resources__tile-value">
                         {formatSize(totals().totalBytes)}
                       </span>

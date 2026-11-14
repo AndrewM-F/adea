@@ -405,7 +405,7 @@ describe('desktop packaging and single-UI client boundary', () => {
     expect(workspaceMount).toContain('<ThemeProvider>')
     expect(navigation).toContain('<ApplicationUtilities')
     // The framework shell draws the rail, labelled after the application.
-    expect(navigation).toContain('name="Adea"')
+    expect(navigation).toContain('name="ADEA"')
     expect(globalRail).toContain("'Virtual view'")
     expect(globalRail).toContain("'Agent view'")
     // Appearance is not a rail entry (#425): the rail keeps the App Library. It has one

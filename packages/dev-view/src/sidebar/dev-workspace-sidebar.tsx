@@ -1047,7 +1047,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!result.ok) {
       if (result.code === 'unauthorized_root' && props.pickFolder) {
         setWorktreeNeedsRoot(true)
-        return 'Choose the folder Adea keeps worktrees in.'
+        return 'Choose the folder ADEA keeps worktrees in.'
       }
       return result.message
     }

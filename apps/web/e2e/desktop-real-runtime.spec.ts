@@ -138,7 +138,7 @@ for (const window of MAC_WINDOWS) {
       await worktree.getByRole('button', { name: 'Create worktree' }).click()
 
       // Not a dead end: the refusal says what is needed and offers it.
-      await expect(worktree).toContainText('Choose the folder Adea keeps worktrees in')
+      await expect(worktree).toContainText('Choose the folder ADEA keeps worktrees in')
       await expect(worktree).not.toContainText('authorized parent root')
       await expectInsideWindow(page, worktree, 8)
       await worktree.getByRole('button', { name: 'Choose the folder…' }).click()
@@ -410,7 +410,7 @@ for (const window of SETTINGS_WINDOWS) {
       // The desktop app is already installed: dictation copy must not tell people to install it.
       await open()
       await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
-      await expect(dialog.getByRole('tabpanel')).not.toContainText('Install Adea Desktop')
+      await expect(dialog.getByRole('tabpanel')).not.toContainText('Install ADEA Desktop')
     })
   })
 }
@@ -432,7 +432,7 @@ test.describe('dictation in Settings', () => {
   test('a shell without the helper says dictation is not available', async ({ page }) => {
     test.skip(process.platform === 'darwin', 'a Mac shell has the helper; see the release list')
     const panel = await openInputSettings(page)
-    await expect(panel).toContainText('Dictation is not available in this version of Adea.')
+    await expect(panel).toContainText('Dictation is not available in this version of ADEA.')
     await expect(panel.getByRole('button', { name: 'Check microphone' })).toBeDisabled()
   })
 

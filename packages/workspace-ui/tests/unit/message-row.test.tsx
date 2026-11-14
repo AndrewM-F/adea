@@ -89,7 +89,7 @@ test("an Agent's and the system's messages are articles without a bubble", () =>
   document.body.innerHTML = ''
   const system = mount({ message: message({ sender: { kind: 'system', systemId: 'adea' } }) })
   expect(system.querySelector('article')?.dataset.role).toBe('system')
-  expect(system.querySelector('article')?.getAttribute('aria-label')).toBe('Adea')
+  expect(system.querySelector('article')?.getAttribute('aria-label')).toBe('ADEA')
 })
 
 test('fenced code renders as the shared CodeBlock and copies its source exactly', async () => {

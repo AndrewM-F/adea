@@ -274,7 +274,7 @@ describe('Synced section', () => {
     expect(text()).toContain('Conflict copy')
     expect(text()).toContain('All machines offline. Items still open.')
     expect(text()).toContain('2.4 GB of 10 GB used')
-    expect(text()).toContain('End-to-end encrypted. Adea can’t read it.')
+    expect(text()).toContain('End-to-end encrypted. ADEA can’t read it.')
   })
 
   test('opening a row previews it from the sealed copy, and Download saves the whole item', async () => {
