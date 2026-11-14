@@ -1,11 +1,5 @@
 # Adea Desktop
 
-The supervision smoke accepts installed app bundles and Electrobun outer
-extractors. For an extractor, it extracts the embedded installed app into a
-disposable directory, then runs the same component containment, digest,
-bundled-runtime, and real-process proofs.
-A malformed detected payload fails the lane; it never becomes dev evidence.
-
 The desktop target is an **Electrobun (Bun + CEF) shell around the single web
 UI**. There is no desktop-only client: the shell serves the web app's own
 TanStack Start SPA build on loopback and injects the `window.__adeaDesktop`
@@ -65,6 +59,13 @@ packaged app is self-contained; the shell resolves that copy first and falls
 back to the repo path (`apps/web/dist-desktop/client`) when run from a checkout.
 `ADEA_CLIENT_ROOT` overrides both. The window opens at
 `http://127.0.0.1:4789`.
+
+## Supervision smoke
+
+The supervision smoke accepts an installed app bundle or an Electrobun outer extractor. For an
+extractor, it unpacks the embedded app into a disposable directory and runs the same
+containment, digest, bundled-runtime and real-process checks. A malformed payload fails the
+lane instead of counting as evidence.
 
 ## Integrated window chrome
 

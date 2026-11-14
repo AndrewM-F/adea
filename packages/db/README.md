@@ -42,7 +42,7 @@ user IDs or workspace foreign keys.
 Verified completion needs trusted delete and read-check receipts for every required coverage kind.
 Durable holds, deletion authority, and cleanup receipts live in `retention_*` tables
 (migration 0053). `src/retention-cleanup.ts` composes the gate over them. Both are described
-in the [retention policy guide](../../docs/guides/retention-policy.md).
+in the [retention policy guide](https://adea.dev/docs/reference/adea/).
 
 ## Migration workflow
 
@@ -74,7 +74,7 @@ The root and package integration runners build the `types` and `auth` packages
 before running the database tests, so a fresh checkout needs no previous
 workspace build.
 
-Migration 0039 is the [relay retention expansion phase](../../docs/evidence/m11-relay-retention-schema.md).
+Migration 0039 is the [relay retention expansion phase](https://adea.dev/docs/reference/adea/).
 It adds a nullable purge marker, partial expiry index and expiry constraint before
 the matching application declaration/operator deploys. During this short staged
 rollout the generated snapshot is ahead of the runtime declaration: integrate
@@ -86,20 +86,15 @@ Production rollback is forward-only: deploy an application rollback while the ex
 compatible, then add a reviewed corrective migration. Point-in-time restore is for data-loss
 recovery, not routine schema rollback.
 
-Workspace migrations 0040/0041 are the [workspace schema expansion phase](../../docs/evidence/workspace-schema-expansion.md). They precede application use of personal identity/deletion metadata. Their snapshots preserve retention0039's expansion; runtime declarations remain staged ahead of activation. Do not generate migrations from an older declaration that would remove these columns or constraints. Verify production migration history/catalog before landing the matching application.
+Workspace migrations 0040/0041 are the [workspace schema expansion phase](https://adea.dev/docs/reference/adea/). They precede application use of personal identity/deletion metadata. Their snapshots preserve retention0039's expansion; runtime declarations remain staged ahead of activation. Do not generate migrations from an older declaration that would remove these columns or constraints. Verify production migration history/catalog before landing the matching application.
 
-Migration 0042 adds the [workspace lead and direct-topic foundations](../../docs/evidence/pi-durable-foundations.md).
+Migration 0042 adds the [workspace lead and direct-topic foundations](https://adea.dev/docs/reference/adea/).
 It preserves the staged 0041 schema and all legacy identities, history and audiences.
 Apply it before the new lead/topic API callers; a designation or canonical message
 is not model readiness or execution acceptance.
 
-The opt-in [installed SDK / production-factory consumer proof](../../docs/guides/pi-production-factory-consumer-proof.md)
-uses a reviewed CP checkout and actual public candidate packages with an owned restricted
-PG database. Its preflight regressions are in the normal DB unit inventory; the connected
-fixture requires explicit verified inputs and never substitutes a mocked SDK or live config.
-
 Migration 0045 adds the Agent `revision` that presentation and placement edits check before
-writing; see the [lead identity evidence](../../docs/evidence/m11-workspace-lead-identity.md).
+writing; see the [lead identity evidence](https://adea.dev/docs/reference/adea/).
 It is additive with a default of zero. Apply it before callers that send `expectedRevision`:
 until every writer checks the revision, a pre-0045 writer can edit without advancing it, so
 complete the rollout before relying on conflicts.
@@ -187,11 +182,6 @@ normalization, so a missing root or foreign ID is still refused. It
 shares the creation/claim lock, and neither modifies workspace versions nor
 changes another user's membership order.
 
-The opt-in [installed SDK / production-factory consumer proof](../../docs/guides/pi-production-factory-consumer-proof.md)
-uses a reviewed CP checkout and actual public candidate packages with an owned restricted
-PG database. Its preflight regressions are in the normal DB unit inventory; the connected
-fixture requires explicit verified inputs and never substitutes a mocked SDK or live config.
-
 ## Project-state promotion and channel provenance
 
 `promoteProjectState()` is the one explicit archived → active transition. It
@@ -204,8 +194,8 @@ carried through unchanged.
 
 Project revision is the additive integer `projects.version`
 (`DEFAULT 1 NOT NULL`, `CHECK (version > 0)`). Every project-row mutation
-increments it atomically — update, archive, soft delete, reorder (included),
-visibility change and promotion — and `ProjectSummary.version` plus the one
+increments it atomically, update, archive, soft delete, reorder (included),
+visibility change and promotion, and `ProjectSummary.version` plus the one
 canonical `projectSummary` mapper expose the single shape. A non-safe-integer,
 zero/negative or mismatched `expectedVersion` refuses `promotion_stale`;
 timestamps are display-only. The membership tables keep their own operation
@@ -221,7 +211,7 @@ which lock the project row first and the project's channels in id order, then
 compare-and-swap each channel `version`, so a concurrent write rolls the whole
 transaction back instead of losing an update.
 
-Migration `0048_graceful_prima` follows `0047_requested_role_model_selections` in the current `main` journal. It is expand-only and adds the `channel_archive_source` enum, `channels.archive_source`, positive `projects.version`, and `management_authority_consumptions` with its checks, workspace foreign key and index. The group-participation migrations follow it at 0049 and 0050. `db:verify` validates the journal and SQL against an isolated target; local verification does not establish production migration history or live Control Plane qualification. See [`docs/plans/m14-03-management-action-contract.md`](../../docs/plans/m14-03-management-action-contract.md).
+Migration `0048_graceful_prima` follows `0047_requested_role_model_selections` in the current `main` journal. It is expand-only and adds the `channel_archive_source` enum, `channels.archive_source`, positive `projects.version`, and `management_authority_consumptions` with its checks, workspace foreign key and index. The group-participation migrations follow it at 0049 and 0050. `db:verify` validates the journal and SQL against an isolated target; local verification does not establish production migration history or live Control Plane qualification. See [`docs/plans/m14-03-management-action-contract.md`](https://adea.dev/docs/reference/adea/).
 
 Migration `0052_lead_handoff_target` is additive and nullable only. It adds the exact direct session a lead turn coordinates (`lead_turn_intents.handoff_target_session_id`, `handoff_target_generation`, `handoff_target_task_id` and the `handoff_target_attempt` ordinal), a check that the four are all set or all null, and a partial unique index so one workspace channel holds at most one intent per target session, generation and attempt. A fresh request for a context whose newest runtime completed or failed admits a successor with the next attempt and leaves the predecessor untouched; any other runtime state recovers the retained request. A target is retained only for requests carried by the authenticated desktop-host channel.
 
@@ -322,7 +312,7 @@ tables before classification. It holds them until the migration transaction
 commits, preventing an old-runtime roster or authority write from racing the
 withdrawal and trigger installation. The reproducible synthetic qualification
 and measured lock observations are in
-[`docs/evidence/m18-1222-legacy-audience-quarantine-qualification.md`](../../docs/evidence/m18-1222-legacy-audience-quarantine-qualification.md).
+[`docs/evidence/m18-1222-legacy-audience-quarantine-qualification.md`](https://adea.dev/docs/reference/adea/).
 
 The migration's table-lock order can deadlock with an older writer that holds a
 membership write lock and later requests a channel write lock. The scratch

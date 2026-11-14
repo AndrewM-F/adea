@@ -3,7 +3,7 @@
 Adea authenticates every Control Plane request with a short-lived Ed25519
 service JWT that it signs itself, scoped to exactly the Adea workspace (and
 project) the request is for. This is the Adea half of
-[ADR 0013](decisions/0013-control-plane-workspace-mapping.md). This page covers
+[ADR 0013](https://adea.dev/docs/reference/adea/). This page covers
 how the mapping and signer work, and the owner runbook for provisioning,
 verifying, rotating and finally removing the static-token fallback.
 
@@ -188,7 +188,7 @@ of the retired signer. Check that the envelope workspace matches the signed
 workspace and that the route requires the intended scopes. A successful deployment
 alone is not authentication acceptance.
 
-Follow [the production credential rotation checklist](production-credential-rotation.md)
+Follow [the production credential rotation checklist](https://adea.dev/docs/reference/adea/)
 for database/session/email coordination and evidence. Revoke an individual
 credential through `CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS`; revoke a
 signer by removing its public key. Never remove an unrelated key or erase the

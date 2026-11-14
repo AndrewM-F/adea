@@ -1,4 +1,4 @@
-# Fresh-account acceptance status — 2026-10-26
+# Fresh-account acceptance status: 2026-10-26
 
 This is the #1564 acceptance and source-attribution record for the published
 repository head `0454158191cc26be727fc475aad5d77213752fd8`. It records what the

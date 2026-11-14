@@ -1,36 +1,44 @@
 # Web app
 
-The Adea TanStack Start application. It owns the unified workspace route, shell UI,
-workspace switching, and composition of the shared runtime and package APIs.
+The Adea TanStack Start application. It owns the workspace route, the shell UI,
+workspace switching, and the wiring between the shared runtime and the packages.
 
-Run it from the repository root with `portless` to use the stable
-`https://adea.localhost` development URL. The direct fallback is
-`PORT=3004 bun run dev`.
+## Running it
 
-Development keeps Vite's strict filesystem boundary and permits the four public
-font asset directories resolved through the published UI package. This supports
-linked package installations without granting access to the package manager's
-cache or other files outside the workspace. Production still bundles font assets
-through the normal CSS imports.
+From the repository root, `portless` serves it at `https://adea.localhost`. Without
+`portless`, run `PORT=3004 bun run dev`.
 
-Production web output excludes the native workspace bootstrap and desktop-first-run
-Chat. The desktop SPA build retains those components; both builds share the same
-source and keep the runtime bridge check. Local Vite development retains the components for isolated transport fixtures;
-full desktop bootstrap requires the canonical desktop build and cloud origin.
-`bun run test:browser:desktop-client` builds that client and checks entry/retry
-with a synthetic bridge on an isolated loopback server. It does not certify
-native authority, a real PTY, or cloud bootstrap.
-The Desktop shell CI lane runs the same artifact smoke on desktop changes;
-its change selector includes the smoke script and guarded Dev View fixture paths. The check also rejects
-test-terminal code in the packaged desktop module evidence.
-`start:check-bundle` verifies the web output excludes those native-only modules.
+Development keeps Vite's strict filesystem boundary. The only outside paths it allows are
+the four font directories of the published UI package, so linked package installs work
+without opening up the package manager's cache. Production bundles the fonts through the
+normal CSS imports.
 
-Desktop workspace preferences normalize missing or malformed native JSON through
-the shared preference schema. A successful shell write acknowledges with `null`;
-the adapter returns the normalized saved values to the UI, while write failures
-remain recoverable errors. Settings navigation must stay operable on fresh profiles
-and after saving notification or dictation preferences.
+## Web and desktop builds
 
-## Hosted Sim
+Both builds come from the same source:
 
-The optional online-first Sim uses the [hosted integration guide](../../docs/guides/hosted-agent-sim.md). Production launch stays closed without an approved entitlement authority; local acceptance services use explicit disposable fixtures.
+- The **web** build leaves out the native workspace bootstrap and the desktop first-run chat.
+  `start:check-bundle` fails if those native-only modules reach the web output.
+- The **desktop** SPA build keeps them. `bun run test:browser:desktop-client` builds that
+  client and checks entry and retry against a synthetic bridge on a loopback server. It does
+  not prove native authority, a real PTY or the cloud bootstrap. The desktop shell CI lane
+  runs the same check on desktop changes and rejects test-terminal code in the packaged
+  module evidence.
+
+Local Vite development keeps the native components for the transport fixtures. A full desktop
+bootstrap needs the desktop build and the cloud origin.
+
+## Desktop preferences
+
+Native workspace preferences go through the shared preference schema, which fills in missing
+or malformed JSON. A successful shell write returns `null` and the adapter hands the
+normalized values back to the UI. A failed write is a recoverable error. Settings must stay
+usable on a fresh profile and after saving notification or dictation preferences.
+
+## More
+
+- [TanStack Start host](start/README.md): the Worker entry, routes and build.
+- [Validation](start/VALIDATION.md): the checks to run before a change.
+- [Cloudflare deploy guide](CLOUDFLARE.md)
+- [Hosted Agent Sim](https://adea.dev/docs/reference/adea/): the optional Sim surface. Its
+  production launch stays closed until an entitlement authority is approved.

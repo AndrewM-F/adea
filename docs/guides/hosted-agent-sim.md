@@ -59,8 +59,8 @@ composition remains inert until deployed with its required bindings.
 - `apps/web/src/server/sim-private-assets.ts` reads the engine export from one named private
   location. The location is a plain identifier, not a URL or an alias, the request path cannot
   select a key outside it, and the reader returns the object rather than an address. Whether the
-  storage location itself is private — its access control list, and any public alias the storage
-  provider may expose for the same objects — is a deployment prerequisite of the approved service,
+  storage location itself is private; its access control list, and any public alias the storage
+  provider may expose for the same objects, is a deployment prerequisite of the approved service,
   not something this source decides.
 - `packages/db/src/sim-launch-ports.ts` adapts the durable tables to those ports: one code store
   per verified workspace for the issuer, a redeeming-only store for the hosted service, and the

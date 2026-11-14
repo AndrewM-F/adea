@@ -1,6 +1,6 @@
-# M14.04 handoff boundary — Adea #1177 with Control Plane #935
+# M14.04 handoff boundary: Adea #1177 with Control Plane #935
 
-- Adea issue: [#1177](https://github.com/adea-ai/adea/issues/1177) — direct-session handoff and job controls.
+- Adea issue: [#1177](https://github.com/adea-ai/adea/issues/1177): direct-session handoff and job controls.
 - Control Plane counterparts: [J2 #935](https://github.com/adea-ai/control-plane/issues/935) (cancellation/effects),
   [J3 #936](https://github.com/adea-ai/control-plane/issues/936) (native bridges),
   [J4 #937](https://github.com/adea-ai/control-plane/issues/937) (budgets/progress).
@@ -15,10 +15,10 @@
 Presentation states over one preserved canonical `RuntimeSession`, its
 transcript, its bound harness run, and its accepted execution location:
 
-- `attached` — read-only session reference; grants no control.
-- `one_time_review` — a single review pass; takes no control, starts no work.
-- `coordination_handoff` — an explicitly observed live lead turn coordinates.
-- `returned_to_user` — the observed lead turn ended; the user owns the session.
+- `attached`: read-only session reference; grants no control.
+- `one_time_review`: a single review pass; takes no control, starts no work.
+- `coordination_handoff`: an explicitly observed live lead turn coordinates.
+- `returned_to_user`: the observed lead turn ended; the user owns the session.
 
 Implementation: `packages/dev-view/src/chat/model/handoff.ts`
 (`deriveDirectSessionHandoff`, strict run binding, lead/session guards,
@@ -30,17 +30,17 @@ override still wins), and the production enablement in
 `apps/web/src/components/desktop-first-run-chat.tsx`.
 
 Coordination semantics: caller handoff targets are REQUESTED
-REFERENCES, never observed authority. A retained request — or even a
-running lead turn — alone MUST NOT make the UI or status claim
+REFERENCES, never observed authority. A retained request, or even a
+running lead turn, alone MUST NOT make the UI or status claim
 native-session coordination. Coordination establishes at exactly one
 place: the effect boundary, where a runtime-validated execution
 binding observed in THIS session meets the retained claim (same
 session, current generation). Everything else is tracking, planning,
-or explicitly unavailable — never coordination.
+or explicitly unavailable, never coordination.
 Concretely, an explicit handoff request posts admission
 (`createMessage` with `leadTurn: true` plus the structured
 `handoffTarget` `{runtimeSessionId, taskId, expectedGeneration}`)
-on the lead's exactly-one active task-less direct channel —
+on the lead's exactly-one active task-less direct channel,
 task-scoped channels cannot admit (server `lockAuthority`), so they
 can never coordinate either. The server verifies the claimed task is
 visible, stamps the triple on the intent, and returns it on the
@@ -49,13 +49,13 @@ and refreshes from the exact intent (`getLeadTurnStatus`), never by
 task-wide re-resolution. A response without a retained target, or
 with another session's target, fails closed. Reads return the latest
 retained request for tracking (generation-then-sequence among retained
-requests); ordering confers nothing — coordination needs the effect
+requests); ordering confers nothing, coordination needs the effect
 boundary regardless of what reads return. Unknown-outcome retries
 recover the canonically retained request server-side (the COMPLETE
-triple — session, generation, task — must match; a same-session
+triple, session, generation, task, must match; a same-session
 claim naming another task fails closed as a target mismatch; a
 changed explicit choice fails as a model selection conflict),
-backed by a partial unique target context — no client-held request
+backed by a partial unique target context, no client-held request
 identity exists to evict or lose on reload. A different generation
 always mints anew. Concurrent same-target admissions serialize on
 the channel FOR UPDATE lock (createLeadTurn is the sole inserter),
@@ -69,7 +69,7 @@ workspace-scoped, active lifecycle) AND to this exact session by
 claim (retained target names it) AND by effect (a runtime-observed
 execution binding names it, at the live generation). Targetless,
 foreign, generation-stale, or binding-less turns are stripped before
-derivation so none can drive a mode or authorize lead-stop — the
+derivation so none can drive a mode or authorize lead-stop; the
 mismatch is named instead. An outstanding own-session request that
 is not yet effect-bound shows as REQUESTED (tracked, Check
 available), never as coordinated. The
@@ -118,18 +118,18 @@ no Control Plane code was edited.
 The following must still be supplied (versioned, generation-bound,
 idempotent) before Adea can enable the currently-disabled job and descendant
 controls. Names are the handshake proposal for the CP owner to confirm or
-replace — Adea implements against the confirmed contract, not this draft:
+replace: Adea implements against the confirmed contract, not this draft:
 
-1. **Durable job-cancel intent** — persist cancel intent against the exact
+1. **Durable job-cancel intent**: persist cancel intent against the exact
    job attempt/generation; report `pending` until the executor confirms;
    lead-stop does not cancel children. Required fields: job id, attempt,
    generation, idempotency key, actor, reason; reply: intent receipt with
    `pending`/`confirmed` state.
-2. **Generation-bound retry** — reconcile uncertain effects before retry;
+2. **Generation-bound retry**: reconcile uncertain effects before retry;
    fence late old-attempt events from current state and publication.
-3. **Approval-before-effect** — stable effect keys, retained receipts, and
+3. **Approval-before-effect**: stable effect keys, retained receipts, and
    exact current approvals checked before every protected effect.
-4. **Attribution and notify** — durably attribute direct child commands and
+4. **Attribution and notify**: durably attribute direct child commands and
    notify the coordination owner; cover races, redelivery, and
    crash-after-effect (tests A16–A20).
 
@@ -184,7 +184,7 @@ Migration: this branch is rebased onto the ACTUAL group ancestry
 `2e26c30` (main → `0045_agent-edit-revisions` → artifact1207 exact
 `39d412f6` → combined1230 `3e1dcfa1` → group `0049/0050`), so the
 combined REAL schema (predecessor columns plus the handoff target
-columns) lives in-checkout — no copied chain files, no hand-built
+columns) lives in-checkout, no copied chain files, no hand-built
 snapshot. `0052_lead_handoff_target` (four nullable target columns,
 validity check, partial unique target index) was generated by
 drizzle-kit from that combined schema; its table state was verified
@@ -205,7 +205,7 @@ Guarded twice: `migration-journal.test.ts` (static monotonicity,
 contiguity, tag/file correspondence) and
 `migration-journal-order.test.ts` (real-Postgres upgrade replay:
 migrate through 0051, close/reopen, apply the complete chain,
-columns/check/index present, journal row exactly once — on the
+columns/check/index present, journal row exactly once, on the
 throwaway provisioning container, since the provisioned application
 roles deliberately lack CREATEDB; without provisioning it skips
 cleanly, same convention as the capture proofs). Both guards
@@ -237,12 +237,12 @@ credential scheme proves desktop LOGIN (vault-held shell credential,
 PKCE `adea://` issuance in `apps/web/src/server/desktop-auth.ts`,
 revocable/expiring `desktop_sessions`, origin-gated; sent in
 `packages/api-client/src/index.ts`, configured in
-`apps/web/src/lib/desktop-runtime.ts`) — it does NOT prove the
+`apps/web/src/lib/desktop-runtime.ts`); it does NOT prove the
 session authority ran or that session/task/generation is current,
 and a desktop-authenticated caller can bypass client preflight.
 The `hostMediated` flag therefore records channel only, never
 vetting: it narrows forgery to credential holders (defense in
-depth — the messages route 400s unmediated targets early and
+depth; the messages route 400s unmediated targets early and
 `createLeadTurn` enforces mediation for every caller; the
 group-lane caller is targetless and unaffected), but a mediated
 forgery IS retained as a request. What forgery cannot do is
@@ -252,14 +252,14 @@ The route handler is now proven too: the POST body moved verbatim
 into `apps/web/src/server/channel-message-post.ts` (thin file-route
 wrapper left behind, following the `handleLeadTurnRequest` pattern),
 and `apps/web/test/integration/lead-handoff-route.test.ts` drives
-the real handler over real Postgres — forged/expired/unmediated/
+the real handler over real Postgres, forged/expired/unmediated/
 cross-workspace direct POSTs fail closed with nothing retained.
 Server-side identity chain, end to end: Desktop credential (valid,
 unrevoked, unexpired user) → workspace membership + conversation
 write → host-mediated channel → direct-agent task-less DM bound to
 the workspace lead with live audience → task visible in this
 workspace and project-readable → structural target → complete
-triple. The desktop session id itself stays an opaque claim —
+triple. The desktop session id itself stays an opaque claim,
 there is no server-side session/worktree registry (verified: no
 such tables), so session existence/ownership on the host is proven
 by the client authority gate before admission and by effect
@@ -299,11 +299,11 @@ last state, manual check stays).
 CP935 status: target observation shapes merged (requestedTarget
 untrusted routing annotation + observedTarget session/task from
 verified records, no generation field by design). The Adea
-surface wires the merged receipt through the production path —
+surface wires the merged receipt through the production path,
 adapter lookup projection (validated, malformed omitted), product
 latest/latestForTarget attach (fail-soft omit on absent/throwing/
 mismatched lookup), api-client optional fields, supply mapping,
-and requested-notice display — and labels it at every layer as
+and requested-notice display, and labels it at every layer as
 control-plane-reported, unverified, generation-less, never
 coordination evidence. Adea sends no target at dispatch; CP
 echoes only what its own records verify. Field mapping across
@@ -312,7 +312,7 @@ observedGeneration} is the claim; CP observedTarget{sessionId,
 taskId} is execution location in CP namespace (never equal to a
 desktop UUID by construction); Adea runtimeSessionId (ses_) carries
 the dispatch-time CP observation via binding/recovery, while CP
-observedTarget carries the lookup-time one — agreement is
+observedTarget carries the lookup-time one, agreement is
 consistency evidence between two reads, never authority.
 AWAITING canonical CP935 control integration (issue stays OPEN;
 nothing here claims complete while coordination is unavailable):
@@ -341,7 +341,7 @@ any native coordination claim is honest. Missing fields, exact:
   Explicit choices are identity too: the retained-target return
   applies 1215's `sameRequestedRoleModelSelections` check first, so
   a changed choice replays as `model selection conflict` exactly
-  like the message-idempotency path — never a silent old receipt
+  like the message-idempotency path, never a silent old receipt
   (proven by focused replay).
 
 ## Per-child job cancel from the lead surface (2026-10-30)
@@ -386,7 +386,7 @@ admission claim and the observed binding) → `latest`/`status`
 routes → supply mapping → `resolveLeadClaim` (request tracking)
 vs `resolveLeadCoordination` (claim + observed==session +
 generation). Neither the dispatch authority nor the binding
-carries a target session, and nothing tells CP the session — so
+carries a target session, and nothing tells CP the session, so
 with existing infrastructure the observed binding cannot match a
 claim except by CP-side coincidence. That is exactly why
 coordination stays unavailable until CP935 carries the target.
@@ -423,12 +423,12 @@ attach default, linked journey with distinct lead/session stops,
 unlinked and ambiguous sessions, single-flight, replacement
 retargeting, late-completion, ABA busy, and out-of-order resolution
 fences, reload of re-read facts, keyboard/focus, AT tree, narrow/200%
-text, reduced motion — the mounted file on an ephemeral loopback
+text, reduced motion; the mounted file on an ephemeral loopback
 harness server, no backend or database; no duplicate execution, no
 silent fallback, preserved authority).
 
 Currency rule (operation/view epoch): completions carry the view/action
-epoch captured at admission — every session switch and every admitted
+epoch captured at admission; every session switch and every admitted
 start advances it, so late completions commit nothing once replaced
 (A-B-A safe). A same-session refresh preserves facts and in-flight
 actions; only an actual session switch resets them.

@@ -47,6 +47,6 @@ Use Railway-supported backup/restore or a reviewed forward migration. Preserve e
 
 ## Acceptance
 
-[Fresh PostgreSQL acceptance](guides/fresh-postgres-acceptance.md) covers synthetic account lifecycle and test cleanup. Production acceptance separately verifies effective bindings, strict TLS, least privilege, private runtime connectivity, schema readiness, verification/reset delivery, web/desktop PKCE, origin and CSRF refusal, refresh, logout, and revocation.
+[Fresh PostgreSQL acceptance](https://adea.dev/docs/reference/adea/) covers synthetic account lifecycle and test cleanup. Production acceptance separately verifies effective bindings, strict TLS, least privilege, private runtime connectivity, schema readiness, verification/reset delivery, web/desktop PKCE, origin and CSRF refusal, refresh, logout, and revocation.
 
 The [cutover checklist](guides/railway-cutover-checklist.md) records deployment ordering. A liveness response does not prove database readiness or login acceptance. Start [cost observation](guides/railway-cost-week-plan.md) only after the verified cutover.

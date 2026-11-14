@@ -7,7 +7,7 @@ it. This page is the contract to read before touching
 under `apps/web/src/start/routes/api/v1/workspaces/$workspaceId/runtime-nodes/`.
 
 **Changelog discipline:** a change to the behaviour described here lands in the
-same commit as the update to this page (see `.github/CONTRIBUTING.md`).
+same commit as the update to this page (see [CONTRIBUTING.md](../../CONTRIBUTING.md)).
 
 ## Scope
 
@@ -54,7 +54,7 @@ Keys are stored as **public material only**, with a fingerprint of
 identifies a key across restarts: it is stable, it is safe to log and publish,
 and resuming a device looks up the active signing key by it. Key material is
 versioned per role (`key_version`, unique per node+role), and a key row is
-either active or carries `retired_at` — a node never has two active signing
+either active or carries `retired_at`; a node never has two active signing
 keys.
 
 ## Pairing
@@ -96,9 +96,9 @@ second identity. A different signing key in the same workspace is a different
 node, which is how a second laptop stays distinguishable. A revoked node refuses
 to resume and must be paired deliberately as a new identity.
 
-**Challenges are single-use and short-lived.** Consumption is atomic — an
+**Challenges are single-use and short-lived.** Consumption is atomic; an
 `UPDATE ... WHERE consumed_at IS NULL` that refuses a second consumer even under
-concurrency — and is bound to purpose, kind, and (where the purpose names one)
+concurrency, and is bound to purpose, kind, and (where the purpose names one)
 the runtime node. A pairing challenge is good for 10 minutes; rotation and
 liveness challenges for 2. Expired, consumed, mismatched, and unknown
 challenges are refused with distinct codes so a client can tell "retry with a
@@ -114,7 +114,7 @@ only then are the previous keys retired. A failed or interrupted rotation
 leaves the old key working, so a node can always be recovered with the key it
 still holds. The proof must be made by the key the node _presents as its new
 signing key_, so a rotation that swaps in a new key while signing with the key
-being retired is refused — the replacement has to prove possession of itself.
+being retired is refused; the replacement has to prove possession of itself.
 
 **Rotation is per role.** A rotation that presents the current signing key
 proves with it and replaces only the command-encryption key; that key's version
@@ -132,13 +132,13 @@ fingerprint for audit. A revoked node is also refused a new challenge, so a
 stale client cannot keep proving liveness for something the workspace has
 disowned.
 
-**Node identity is independent of sessions.** Signing out — a session expiring
-or being revoked — leaves every node paired, verified, and eligible, so signing
+**Node identity is independent of sessions.** Signing out; a session expiring
+or being revoked, leaves every node paired, verified, and eligible, so signing
 back in finds the machines where they were; only an explicit revocation changes
 that. Claiming a guest session into an existing account hands the workspace to
 the account's user, and the nodes travel with the workspace: same ids, same
 keys, same eligibility. The principal that paired a node stays on the row
-(`owner_user_id`) as provenance and is not the authorization path — access to a
+(`owner_user_id`) as provenance and is not the authorization path, access to a
 node is decided by workspace membership plus `runtime.invoke`.
 
 ## The read model
@@ -164,18 +164,18 @@ health, and Adea's proof-derived node health remain separate observations.
 display name, kind, platform, software version, pairing state, timestamps, and
 the key list, each key carrying its role, algorithm, public key, fingerprint,
 version, and verified/retired timestamps. No private key, credential digest, or
-node endpoint is ever part of the view — there is nothing for a client to leak.
+node endpoint is ever part of the view; there is nothing for a client to leak.
 
 `health` is derived on read from the last accepted proof, never stored:
 `unknown` when no proof has ever been recorded, `healthy` within
 `RUNTIME_NODE_STALE_AFTER_MS` (5 minutes), `stale` beyond it. Pairing and
-rotation count as proofs — the node demonstrated possession of its key — so a
+rotation count as proofs, the node demonstrated possession of its key, so a
 freshly paired node reads healthy rather than unknown. Nothing sweeps nodes in
 the background, so an expired proof cannot silently change authorization.
 
 The list read is deliberately unbounded: a workspace's nodes are the machines
 its members pair, which is a handful. It resolves each node with two queries per
-node, which is the right shape at that scale — if a consumer ever appears with
+node, which is the right shape at that scale, if a consumer ever appears with
 thousands of nodes, paginate or batch it then rather than carrying a silent cap.
 
 ## Control Plane connection discovery (M11 #37)
@@ -333,7 +333,7 @@ Routes map them as: `not_found` → 404, `unauthorized` → 403, everything else
 
 Requests that claim to come from the desktop shell (`x-adea-client: desktop`)
 are additionally held to the shell's own origins, and answers to them are
-`private, no-store` and carry CORS only for a trusted origin — the same guard
+`private, no-store` and carry CORS only for a trusted origin; the same guard
 the rest of the workspace API uses (`docs/specs/desktop-auth.md`).
 
 ## Retention
@@ -371,31 +371,31 @@ live deletion request.
 
 ## What pins this
 
-- `packages/db/tests/integration/runtime-nodes.test.ts` — pairing and resume,
+- `packages/db/tests/integration/runtime-nodes.test.ts`: pairing and resume,
   the second device, challenge
   replay/expiry/purpose/node binding, the role↔algorithm rule at both layers,
   rotation ordering, revocation semantics, sign-out and account-switch
   boundaries, cross-workspace invisibility, the read model, the durable log,
   retention, cross-node proof binding, stable Control Plane node references,
   default/backfill uniqueness, and reference grammar/uniqueness constraints.
-- `apps/web/test/runtime-node-proof.test.ts` — real Ed25519 signatures: exact
+- `apps/web/test/runtime-node-proof.test.ts`: real Ed25519 signatures: exact
   message shape, tampering, replay across workspace/node/purpose/kind, an
   impostor key, and malformed input treated as failure rather than an exception.
-- `apps/web/test/control-plane-discovery.test.ts` — actual public SDK fixtures,
+- `apps/web/test/control-plane-discovery.test.ts`: actual public SDK fixtures,
   exact node/location binding, duplicate/cloud refusal, independent health,
   freshness, grants, compatibility and metadata-leak canaries.
-- `apps/web/test/integration/runtime-node-connections.test.ts` — the real route,
+- `apps/web/test/integration/runtime-node-connections.test.ts`: the real route,
   temporary-session authorization, SDK fetch boundary, typed API client and data
   query; covers pagination, cancellation, sanitized failures, offline node reads
   alongside authorized ContentRef history and audience denial.
-- `packages/api-client/tests/unit/control-plane.test.ts` — encoded node discovery
+- `packages/api-client/tests/unit/control-plane.test.ts`: encoded node discovery
   requests alongside the catalog and credential API contracts.
 - `packages/types/tests/runtime-node-retention-receipt.test.ts` and
-  `packages/db/tests/integration/runtime-node-retention-receipt.test.ts` — the
+  `packages/db/tests/integration/runtime-node-retention-receipt.test.ts`; the
   signed receipt wire format, exact parsing, purpose/scope/digest binding, the
   verifying fingerprint, and refusal after key rotation or expiry while waiting.
-- `apps/web/start/browser/runtime-nodes.e2e.ts` — the whole flow against an
+- `apps/web/start/browser/runtime-nodes.e2e.ts`: the whole flow against an
   isolated host and PostgreSQL, including the desktop-origin guard.
-- `scripts/event-stream-authorization-boundary.test.ts` — the stream authorizes
+- `scripts/event-stream-authorization-boundary.test.ts`: the stream authorizes
   with `workspace.events.read` at both the first byte and the mid-stream
   recheck, and every role that can read a workspace holds it.

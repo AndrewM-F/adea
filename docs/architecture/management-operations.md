@@ -21,7 +21,7 @@ one gateway and one operations object.
   method, or a `dev.*` Dev Runtime registry operation);
 - its **workspace permission** (cloud) or Dev Runtime **capability** (device);
 - its **revision** anchor (`workspace_version`, `workspace_order`,
-  `memory_revision`, `project_order`, `project_revision` — the integer
+  `memory_revision`, `project_order`, `project_revision`; the integer
   `ProjectSummary.version`, `worktree_generation`, `session_generation`,
   `plan_digest`), **confirmation** style (`none`, `explicit`, `plan_commit`),
   **audit** surface and **recovery** contract;
@@ -81,20 +81,20 @@ Unsupported lanes: `device_required`, `not_implemented`.
 
 ## Regression coverage
 
-- `packages/types/tests/management.test.ts` — catalog, generated registry
+- `packages/types/tests/management.test.ts`: catalog, generated registry
   bindings and lane classification.
-- `apps/web/test/management-gateway.test.ts` — authorization before and after
+- `apps/web/test/management-gateway.test.ts`: authorization before and after
   the await, late-authority denial, unknown and device-only refusal, bounded
   error projection.
-- `apps/web/test/management-operations.test.ts` — executor wiring and
+- `apps/web/test/management-operations.test.ts`: executor wiring and
   permissions, conflict and version/order contracts, dedicated confirmation
   operations.
-- `apps/web/test/management-routing-boundary.test.ts` — no API route imports a
+- `apps/web/test/management-routing-boundary.test.ts`: no API route imports a
   management database function directly.
 - `apps/web/test/project-promotion-management.test.ts` pins the explicit
   `project.promote` path: `workspace.update` authorization, exact revision,
   typed stale-revision projection and unconfirmed refusal.
-- `packages/db/tests/integration/management-workspace-authority.test.ts` —
+- `packages/db/tests/integration/management-workspace-authority.test.ts`:
   the in-transaction workspace and membership authority.
 
 ## Remaining boundary

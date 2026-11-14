@@ -14,4 +14,4 @@ Production uses one Railway PostgreSQL service. The verified target and TLS prov
 
 A successful liveness deployment does not establish schema readiness or login acceptance. One-week cost observation begins after the verified cutover. Recovery uses Railway backup/restore or a reviewed forward fix.
 
-See [fresh PostgreSQL acceptance](fresh-postgres-acceptance.md), [database operations](../database-operations.md), and [Railway cost week](railway-cost-week-plan.md).
+See [fresh PostgreSQL acceptance](https://adea.dev/docs/reference/adea/), [database operations](../database-operations.md), and [Railway cost week](railway-cost-week-plan.md).
