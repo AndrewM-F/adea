@@ -28,7 +28,7 @@ function cortanaAddOnFailureCopy(code: string): string {
     case 'asset_missing':
       return 'No Cortana release is available for this computer yet.'
     case 'incompatible':
-      return "This Cortana release doesn't work with this version of Adea."
+      return "This Cortana release doesn't work with this version of ADEA."
     case 'asset_mismatch':
     case 'artifact_mismatch':
     case 'artifact_unreadable':

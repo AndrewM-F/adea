@@ -57,7 +57,7 @@ export function memoryErrorNeedsRefresh(code: MemoryErrorCode): boolean {
   )
 }
 
-export const MEMORY_UNAVAILABLE_COPY = 'Manage memory in Adea Desktop.'
+export const MEMORY_UNAVAILABLE_COPY = 'Manage memory in ADEA Desktop.'
 
 /** A draft's validation message, or undefined when it can be saved. */
 export function memoryDraftError(text: string): string | undefined {

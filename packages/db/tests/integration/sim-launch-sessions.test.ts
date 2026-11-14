@@ -538,7 +538,7 @@ describe.skipIf(!connectionUrl)('durable Sim launch codes and sessions', () => {
         { bridgeId: 'bridge-a', origin: 'https://sim.example', surface: 'hq' },
         later
       )
-    ).toThrow('only the Adea backend issues them')
+    ).toThrow('only the ADEA backend issues them')
 
     // The private asset gate reads the workspace and the surface from the stored row.
     const lookup = createSimSessionLookup(connection.db)
@@ -562,6 +562,6 @@ describe.skipIf(!connectionUrl)('durable Sim launch codes and sessions', () => {
         { bridgeId: 'bridge-a', origin: 'https://sim.example', surface: 'hq' },
         later
       )
-    ).toThrow('only the Adea backend issues them')
+    ).toThrow('only the ADEA backend issues them')
   })
 })

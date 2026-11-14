@@ -309,7 +309,7 @@ export function createGitButlerHost(input: GitButlerHostInput): GitButlerHost {
         action === 'commit' ? 'commits' : action === 'checkout' ? 'new worktrees' : 'merge-back'
       throw new GitButlerHostError(
         'invalid_state',
-        `GitButler manages this checkout, so Adea doesn't make ${what} here. Turn Worktrees on in Settings › Source control to use them.`
+        `GitButler manages this checkout, so ADEA doesn't make ${what} here. Turn Worktrees on in Settings › Source control to use them.`
       )
     },
     cli: () => cli,

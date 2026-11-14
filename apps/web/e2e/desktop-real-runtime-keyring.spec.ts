@@ -47,7 +47,7 @@ const VARIANTS: ReadonlyArray<{
     keyring: 'no_bus',
     problem: 'no_session_bus',
     missing: /There is no desktop session/,
-    fix: /Start Adea from your desktop session/,
+    fix: /Start ADEA from your desktop session/,
   },
 ]
 
@@ -72,10 +72,10 @@ for (const variant of VARIANTS) {
         const notice = page.getByRole('alert').filter({ hasText: 'system keyring' })
         await expect(notice).toBeVisible({ timeout: 60_000 })
         await expect(notice).toHaveAttribute('data-keyring-problem', variant.problem)
-        await expect(notice).toContainText('Adea needs your system keyring to keep keys')
+        await expect(notice).toContainText('ADEA needs your system keyring to keep keys')
         await expect(notice).toContainText(variant.missing)
         await expect(notice).toContainText(variant.fix)
-        await expect(notice).toContainText('restart Adea')
+        await expect(notice).toContainText('restart ADEA')
         // Plain words: none of the platform's own error text.
         await expect(notice).not.toContainText(/org\.freedesktop|DBUS_|libsecret|auth_required/i)
         // It is all on screen: nothing cut off at the window's edge, no account asked for.

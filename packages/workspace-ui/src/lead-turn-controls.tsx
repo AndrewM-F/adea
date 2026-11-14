@@ -40,7 +40,7 @@ const authLabels = {
 const fundingLabels = {
   byo_api: 'your API key',
   external_subscription: 'a subscription',
-  hq_managed: 'Adea credits',
+  hq_managed: 'ADEA credits',
 } as const
 
 const LIVE_STATES = new Set([

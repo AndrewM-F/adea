@@ -573,7 +573,7 @@ test.describe('source control app', () => {
     await page.getByRole('button', { name: 'Connect account' }).click()
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
     await expect(
-      dialog.getByText('Checks the CLI sign-in Adea uses for pull requests.')
+      dialog.getByText('Checks the CLI sign-in ADEA uses for pull requests.')
     ).toBeVisible()
     await expect(
       dialog.getByText('Projects with a GitHub or GitLab origin show up here.')

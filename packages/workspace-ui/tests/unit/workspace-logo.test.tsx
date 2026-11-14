@@ -38,9 +38,9 @@ describe('workspace logo', () => {
   test.each([
     [true, '', 'true'],
     ['true', '', 'true'],
-    [false, 'Adea', 'false'],
-    ['false', 'Adea', 'false'],
-    [undefined, 'Adea', null],
+    [false, 'ADEA', 'false'],
+    ['false', 'ADEA', 'false'],
+    [undefined, 'ADEA', null],
   ] as const)('aria-hidden=%p gives alt %p', (hidden, alt, ariaHidden) => {
     const images = mark(hidden)
     expect(images).toHaveLength(2)

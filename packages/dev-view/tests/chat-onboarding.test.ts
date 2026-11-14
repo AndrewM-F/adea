@@ -62,7 +62,7 @@ describe('first-run onboarding', () => {
       managedPi: { state: 'failed', code: 'incompatible' },
     })
     expect(incompatible.actions.map((action) => action.kind)).toEqual(['update_app'])
-    expect(incompatible.message).toContain('Update Adea')
+    expect(incompatible.message).toContain('Update ADEA')
 
     const missing = projectFirstRun({
       ...ready,

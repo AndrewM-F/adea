@@ -95,7 +95,7 @@ export function MachinesState(props: {
         <EmptyState
           icon={<Laptop aria-hidden="true" />}
           title="No machines yet"
-          detail="Sign in to Adea on your Mac with this account."
+          detail="Sign in to ADEA on your Mac with this account."
         />
       </Match>
       <Match when={props.machines.latest}>{(machines) => props.children(machines)}</Match>

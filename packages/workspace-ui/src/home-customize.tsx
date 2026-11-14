@@ -346,9 +346,9 @@ export function HomeCustomizeSheet(props: {
                   onChange={(checked: boolean) => set({ focus: checked })}
                 />
               </SettingsRow>
-              <SettingsRow label="Open Adea on Home">
+              <SettingsRow label="Open ADEA on Home">
                 <Switch
-                  aria-label="Open Adea on Home"
+                  aria-label="Open ADEA on Home"
                   checked={props.settings.openOnLaunch}
                   onChange={(checked: boolean) => set({ openOnLaunch: checked })}
                 />

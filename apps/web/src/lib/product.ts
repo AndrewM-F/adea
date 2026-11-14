@@ -6,7 +6,7 @@ import { WORKSPACE_LANE } from './workspace-lane'
  */
 export const PRODUCT = WORKSPACE_LANE
   ? {
-      name: 'Adea',
+      name: 'ADEA',
       description: 'A durable workspace for Projects, Agents, Tasks, and conversations',
     }
   : { name: 'Octy', description: 'Your personal agent, wherever you are.' }

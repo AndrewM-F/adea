@@ -26,7 +26,7 @@ test('unexpected HTML and ordinary failures remain distinct and redact upstream 
     null,
   ]) {
     expect(desktopWorkspaceFailureMessage(error)).toBe(
-      'Couldn’t reach Adea. Your local data is safe.'
+      'Couldn’t reach ADEA. Your local data is safe.'
     )
   }
 })

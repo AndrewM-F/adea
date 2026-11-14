@@ -8,8 +8,8 @@ test('the early-access handoff link keeps its external-link icon inline at text 
   page,
 }) => {
   await page.goto('/auth/desktop/complete#error=early_access')
-  await expect(page.getByRole('button', { name: 'Open Adea' })).toHaveCount(0)
-  const link = page.getByRole('link', { name: 'Adea on GitHub' })
+  await expect(page.getByRole('button', { name: 'Open ADEA' })).toHaveCount(0)
+  const link = page.getByRole('link', { name: 'ADEA on GitHub' })
   await expect(link).toBeVisible()
 
   const layout = await link.evaluate((element) => {
@@ -57,8 +57,8 @@ test('a bound denial shows early access without a success or CLI credential hand
 }) => {
   const callback = `adea://auth/callback?error=early_access&nonce=${'n'.repeat(22)}&state=${'s'.repeat(22)}`
   await page.goto(`/auth/desktop/complete#callback=${encodeURIComponent(callback)}`)
-  await expect(page.getByRole('heading', { name: 'Adea is in early access' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'ADEA is in early access' })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Return link' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Open Adea' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open ADEA' })).toBeVisible()
   await expect(page).toHaveURL(/\/auth\/desktop\/complete$/)
 })

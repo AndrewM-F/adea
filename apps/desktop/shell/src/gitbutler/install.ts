@@ -54,7 +54,7 @@ function installerTarget(
   if (!os || !cpu)
     throw new GitButlerInstallError(
       'gitbutler_install_unsupported',
-      `Adea can't install GitButler on ${platform}/${arch}. ${MANUAL_INSTALL_HINT}`
+      `ADEA can't install GitButler on ${platform}/${arch}. ${MANUAL_INSTALL_HINT}`
     )
   return { os, arch: cpu }
 }
@@ -249,7 +249,7 @@ export function createGitButlerInstaller(input: GitButlerInstallerInput): GitBut
     if (target.os === 'linux' && !meta.sha256)
       throw new GitButlerInstallError(
         'gitbutler_installer_unverified',
-        `GitButler doesn't publish a checksum for its Linux installer, so Adea won't run it. ${MANUAL_INSTALL_HINT}`
+        `GitButler doesn't publish a checksum for its Linux installer, so ADEA won't run it. ${MANUAL_INSTALL_HINT}`
       )
 
     progress({ phase: 'downloading', fraction: 0.05 })

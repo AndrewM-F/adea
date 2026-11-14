@@ -444,7 +444,7 @@ test.describe('App Library navigation', () => {
   })
 
   test('disabled views remain recoverable through the separate Library', async ({ page }) => {
-    const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+    const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
     await rail.getByRole('button', { name: 'App Library', exact: true }).click()
     const library = page.getByRole('main', { name: 'App Library' })
     await library.getByRole('button', { name: 'Disable Dev', exact: true }).click()
@@ -456,7 +456,7 @@ test.describe('App Library navigation', () => {
   })
 
   test('the library heading carries the semibold role', async ({ page }) => {
-    const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+    const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
     await rail.getByRole('button', { name: 'App Library', exact: true }).click()
     const library = page.getByRole('main', { name: 'App Library' })
     await expect(library).toBeVisible()
@@ -470,7 +470,7 @@ test.describe('App Library navigation', () => {
   })
 
   test('a disabled requested view selects an enabled destination', async ({ page }) => {
-    const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+    const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
     await rail.getByRole('button', { name: 'App Library', exact: true }).click()
     const library = page.getByRole('main', { name: 'App Library' })
     await library.getByRole('button', { name: 'Disable Agent', exact: true }).click()

@@ -182,7 +182,7 @@ test.describe('the task board survives a transient workspace refetch failure', (
     // Healthy invariants of the failing scenario: the board is a real DOM
     // node, is not inside an aria-hidden/inert subtree, has no modal portal
     // over it, the kanban route state is intact, and the rail agrees.
-    const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+    const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
     const railKanban = rail.getByRole('button', { name: 'Kanban', exact: true })
     await expect(page.getByRole('region', { name: 'Task board', exact: true })).toBeVisible()
     expect(await board.count()).toBe(1)

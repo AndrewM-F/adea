@@ -7,7 +7,7 @@ import {
 
 import type { DesktopAccountDeletion } from '../lib/desktop-account-deletion'
 
-const OPEN_FAILED = 'Adea could not open your browser. Nothing was changed.'
+const OPEN_FAILED = 'ADEA could not open your browser. Nothing was changed.'
 const STILL_EXISTS = 'Not deleted yet. Finish in your browser.'
 const STALE = 'Account changed. Nothing was deleted.'
 const UNREACHABLE = 'Couldn’t reach your account. Try again.'

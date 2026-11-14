@@ -53,7 +53,7 @@ test('each machine reads with its main flag and online, offline or removed state
 
 test('an offline chosen machine says so and offers another; nothing moves on its own', () => {
   expect(machineChoiceCopy({ machine: laptop, reason: 'chosen' })).toBe(
-    'Octy on Laptop is offline. Start Adea there, or pick another machine. Nothing moves to another machine on its own.'
+    'Octy on Laptop is offline. Start ADEA there, or pick another machine. Nothing moves to another machine on its own.'
   )
   expect(machineChoiceCopy({ machine: desk, reason: 'primary' })).toBeNull()
   expect(

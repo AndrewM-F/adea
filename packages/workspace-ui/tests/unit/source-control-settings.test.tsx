@@ -305,7 +305,7 @@ describe('source control settings', () => {
 
   test('without a runtime the switch follows auto as on', () => {
     const { container } = panel(undefined)
-    expect(text(container)).toContain('Available in the Adea desktop app.')
+    expect(text(container)).toContain('Available in the ADEA desktop app.')
     expect(toggle(container, 'Worktrees')?.checked).toBe(true)
     expect(text(container)).toContain(ON)
   })

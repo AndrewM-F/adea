@@ -142,7 +142,7 @@ function Harness() {
         <div class="h-96" />
         <ApplicationUtilities
           identity={{
-            name: 'Adea',
+            name: 'ADEA',
             icon: '/icon.svg',
             version: '1.0.0',
             platform: 'desktop',
@@ -153,7 +153,7 @@ function Harness() {
           authenticated
           showSession
           updateAvailable={updatePending()}
-          primaryItem={{ id: 'mobile', label: 'Get Adea mobile', disabled: true }}
+          primaryItem={{ id: 'mobile', label: 'Get ADEA mobile', disabled: true }}
           onFeedback={() => undefined}
           onHelp={() => undefined}
           {...(updatesEnabled()

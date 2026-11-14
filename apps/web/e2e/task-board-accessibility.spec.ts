@@ -203,7 +203,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     const taskSheet = page.getByRole('dialog', { name: 'Edit task' })
     await expect(taskSheet).toBeVisible()
     const railKanban = page
-      .getByRole('navigation', { name: 'Adea navigation' })
+      .getByRole('navigation', { name: 'ADEA navigation' })
       .getByRole('button', { name: 'Kanban', exact: true })
     // Modal state: while the sheet is open the frame is intentionally out of
     // the accessibility tree, so only CSS locators can see the board. The
@@ -513,7 +513,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     // workspace frame persists. No observer may outlive the board, so a late
     // Kobalte-style write afterwards finds nothing left to repair it.
     await page
-      .getByRole('navigation', { name: 'Adea navigation' })
+      .getByRole('navigation', { name: 'ADEA navigation' })
       .getByRole('button', { name: 'Agent view', exact: true })
       .click()
     await expect(page.getByRole('region', { name: 'Task board', exact: true })).toHaveCount(0)

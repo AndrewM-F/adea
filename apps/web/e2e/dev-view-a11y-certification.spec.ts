@@ -401,7 +401,7 @@ test('cert 4.1.3: the workspace rail announces keyboard reorder moves', async ({
   // announces the new position. Reorderable rows carry the documented
   // aria-description (App Library does not), and the target is the last
   // reorderable row so an upward move always exists.
-  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+  const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
   const viewRows = rail.getByRole('button', {
     description: 'Press Alt with Arrow Up or Arrow Down to move this view.',
   })

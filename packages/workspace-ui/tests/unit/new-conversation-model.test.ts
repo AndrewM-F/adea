@@ -57,7 +57,7 @@ describe('model and payer pills', () => {
 
   test('who pays follows the chosen model, and the default when none is chosen', () => {
     expect(payerLabel(undefined)).toBe('Workspace default')
-    expect(payerLabel('hq_managed')).toBe('Adea managed')
+    expect(payerLabel('hq_managed')).toBe('ADEA managed')
     expect(payerLabel('byo_api')).toBe('Your API key')
   })
 })

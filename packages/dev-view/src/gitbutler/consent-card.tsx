@@ -295,7 +295,7 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
                     </ul>
                     <p class="dev-gitbutler-consent__note">
                       Uses GitButler’s official installer (about {state().downloadMb} MB). It adds
-                      GitButler.app. Adea never bundles or modifies GitButler.
+                      GitButler.app. ADEA never bundles or modifies GitButler.
                     </p>
                     <p class="dev-gitbutler-consent__credits">
                       <TextLink

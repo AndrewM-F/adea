@@ -10,7 +10,7 @@ test('web navigation does not request the native workspace entry', async ({ page
       nativeRequests.push(request.url())
   })
   await page.goto('/?view=agent')
-  await expect(page.getByRole('navigation', { name: 'Adea navigation' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'ADEA navigation' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'User settings' })).toBeVisible()
   expect(nativeRequests).toEqual([])
 })

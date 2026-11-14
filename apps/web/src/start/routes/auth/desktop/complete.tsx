@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { DesktopAuthComplete } from '../../../../components/desktop-auth-complete'
 
 export const Route = createFileRoute('/auth/desktop/complete')({
-  head: () => ({ meta: [{ title: 'Sign-in complete | Adea' }] }),
+  head: () => ({ meta: [{ title: 'Sign-in complete | ADEA' }] }),
   component: DesktopAuthCompletePage,
 })
 

@@ -61,7 +61,7 @@ export const SYNCED_REFRESH_MS = 30_000
 /** How often the header re-checks how old the list is, so "Out of date" appears on its own. */
 const STALE_TICK_MS = 15_000
 
-const PRIVACY_NOTE = 'End-to-end encrypted. Adea can’t read it.'
+const PRIVACY_NOTE = 'End-to-end encrypted. ADEA can’t read it.'
 
 type Load =
   | Readonly<{ state: 'loading' }>

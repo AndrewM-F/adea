@@ -93,7 +93,7 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
     <main class="dev-onboarding" aria-busy={pending() || state().busy}>
       <section class="dev-onboarding__panel" aria-labelledby="dev-onboarding-title">
         <Text as="p" variant="overline">
-          Adea chat
+          ADEA chat
         </Text>
         <Heading as="h1" size="title" id="dev-onboarding-title">
           {state().heading}

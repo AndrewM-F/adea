@@ -215,10 +215,10 @@ export function deviceLocalWorkspace(
 export function desktopWorkspaceFailureMessage(error: unknown): string {
   if (error instanceof ApiClientError) {
     if (error.code === 'cloud_access_required')
-      return 'A sign-in page is blocking Adea’s service: a service configuration issue, not a request to register. Contact support.'
+      return 'A sign-in page is blocking ADEA’s service: a service configuration issue, not a request to register. Contact support.'
     if (error.code === 'cloud_response_invalid') return 'Workspace service error. Contact support.'
   }
-  return 'Couldn’t reach Adea. Your local data is safe.'
+  return 'Couldn’t reach ADEA. Your local data is safe.'
 }
 
 /** Local startup is authoritative; a saved cloud login is not a gate or a reason

@@ -99,7 +99,7 @@ function WebNavigationEntry(props: {
         window.location.assign('/')
       },
     },
-    app: { name: 'Adea', platform: 'web', version: appVersion },
+    app: { name: 'ADEA', platform: 'web', version: appVersion },
     plugins: createDeferredPluginsProvider({
       client,
       getWorkspaceId: () => activeWorkspace()?.id,

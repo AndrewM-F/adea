@@ -90,7 +90,7 @@ describe('workspace memory settings model', () => {
     )
     expect(memoryDateLabel('2026-10-01T12:00:00.000Z', 'en-US')).toBe('Oct 1, 2026')
     expect(memoryDateLabel('not a date')).toBe('')
-    expect(MEMORY_UNAVAILABLE_COPY).toBe('Manage memory in Adea Desktop.')
+    expect(MEMORY_UNAVAILABLE_COPY).toBe('Manage memory in ADEA Desktop.')
   })
 
   test('states the verified origin of an agent entry and nothing for a user note', () => {

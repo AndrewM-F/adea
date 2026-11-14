@@ -209,7 +209,7 @@ export function StopDialog(props: {
             >
               {(current) => (
                 <>
-                  Adea didn’t start this
+                  ADEA didn’t start this
                   {current().attributionLabel
                     ? ` — it was started by ${current().attributionLabel}`
                     : ''}
@@ -232,7 +232,7 @@ export function StopDialog(props: {
                 <dd class="dev-resources__code">{current().record.cwdLabel}</dd>
               </Show>
               <dt>Owner</dt>
-              <dd>{current().attributionLabel ?? 'Unknown'} · not started by Adea</dd>
+              <dd>{current().attributionLabel ?? 'Unknown'} · not started by ADEA</dd>
               <dt>Process</dt>
               <dd>
                 PID {current().record.pid} · {current().record.childCount} child{' '}
@@ -269,7 +269,7 @@ export function StopDialog(props: {
                 when={foreign()}
                 fallback={`Plan ready: ${current().steps.length} ${current().steps.length === 1 ? 'step' : 'steps'}.`}
               >
-                Adea will send a graceful stop to{' '}
+                ADEA will send a graceful stop to{' '}
                 <For each={current().steps}>
                   {(step, index) => (
                     <>

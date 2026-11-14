@@ -42,7 +42,7 @@ export function openSimAuthorityStores(authority: SimAuthorityBinding): SimWorke
   return {
     store: {
       issue() {
-        throw new Error('The hosted Sim service redeems codes; only the Adea backend issues them')
+        throw new Error('The hosted Sim service redeems codes; only the ADEA backend issues them')
       },
       redeem() {
         throw new Error('The hosted Sim service redeems codes only together with their session')

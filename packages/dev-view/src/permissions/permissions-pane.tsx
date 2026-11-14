@@ -164,7 +164,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
       </div>
       <Show when={!bridgeReachable()}>
         <p class="dev-permissions__notice" role="note">
-          Open Adea Desktop to check permissions.
+          Open ADEA Desktop to check permissions.
         </p>
       </Show>
       <For each={groups()}>

@@ -110,17 +110,17 @@ export function AcceptInvitation() {
   return (
     <Switch>
       <Match when={status() === 'invalid'}>
-        <p class="auth-eyebrow">Adea workspace</p>
+        <p class="auth-eyebrow">ADEA workspace</p>
         <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
           This invitation can’t be used
         </Heading>
         <p class="auth-introduction" role="alert">
           It may be expired or used. Ask for a new link.
         </p>
-        <a href="/">Open Adea</a>
+        <a href="/">Open ADEA</a>
       </Match>
       <Match when={status() === 'unavailable'}>
-        <p class="auth-eyebrow">Adea workspace</p>
+        <p class="auth-eyebrow">ADEA workspace</p>
         <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
           This invitation could not be checked
         </Heading>
@@ -132,7 +132,7 @@ export function AcceptInvitation() {
         </Button>
       </Match>
       <Match when={status() === 'sign-in'}>
-        <p class="auth-eyebrow">Adea workspace</p>
+        <p class="auth-eyebrow">ADEA workspace</p>
         <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
           Sign in to join
         </Heading>
@@ -142,7 +142,7 @@ export function AcceptInvitation() {
         <a href={`/auth/sign-in?returnTo=${encodeURIComponent('/invite')}`}>Sign in</a>
       </Match>
       <Match when={status() === 'joined'}>
-        <p class="auth-eyebrow">Adea workspace</p>
+        <p class="auth-eyebrow">ADEA workspace</p>
         <Heading as="h1" size="display" data-auth-title id="accept-invitation-title">
           {preview()?.alreadyMember ? 'Opening the workspace' : 'You’ve joined the workspace'}
         </Heading>
@@ -151,7 +151,7 @@ export function AcceptInvitation() {
         </p>
       </Match>
       <Match when={status() === 'loading' || status() === 'ready' || status() === 'accepting'}>
-        <p class="auth-eyebrow">Adea workspace</p>
+        <p class="auth-eyebrow">ADEA workspace</p>
         <Show
           when={preview()}
           fallback={

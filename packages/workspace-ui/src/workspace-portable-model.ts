@@ -170,7 +170,7 @@ export function restoreFailure(failure: unknown): PortableFailure {
   switch (code(failure)) {
     case 'invalid_document':
       return {
-        message: 'Not an Adea export.',
+        message: 'Not an ADEA export.',
         tone: 'destructive',
       }
     case 'digest_mismatch':

@@ -346,7 +346,7 @@ describe('installing the pinned ccusage', () => {
     })
     await ccusage.install()
     writeFileSync(join(root, binaryRel), 'tampered')
-    expect(() => ccusage.verified()).toThrow(/changed after Adea verified it/)
+    expect(() => ccusage.verified()).toThrow(/changed after ADEA verified it/)
     ccusage.remove()
     expect(existsSync(root)).toBe(false)
   })

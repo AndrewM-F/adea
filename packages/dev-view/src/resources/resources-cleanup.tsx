@@ -254,10 +254,10 @@ export function CleanupReview(props: {
         </Show>
 
         <Show when={foreign().length > 0}>
-          <section class="dev-resources__group" aria-label="Not started by Adea">
+          <section class="dev-resources__group" aria-label="Not started by ADEA">
             <div class="dev-resources__group-header">
               <Text as="h3" variant="overline">
-                Not started by Adea
+                Not started by ADEA
               </Text>
               <span class="dev-resources__row-detail">Each one asks first</span>
             </div>
@@ -346,7 +346,7 @@ export function CleanupReview(props: {
           <span class="dev-resources__row-detail">
             {props.mode === 'off'
               ? 'Clean-up suggestions are off.'
-              : 'Adea asks before stopping anything it didn’t start.'}
+              : 'ADEA asks before stopping anything it didn’t start.'}
           </span>
         </span>
         <Button type="button" variant="outline" size="sm" onClick={props.onOpenSettings}>

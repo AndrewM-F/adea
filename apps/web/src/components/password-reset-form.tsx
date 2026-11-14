@@ -127,7 +127,7 @@ export function PasswordResetForm(props: {
         } else if (code === 'password_too_short' || code === 'weak_password') {
           setError('Use at least 8 characters.')
         } else if (isRateLimit(code)) setError(RATE_LIMIT_MESSAGE)
-        else setError('Adea could not change the password. Try again, or ask for a new link.')
+        else setError('ADEA could not change the password. Try again, or ask for a new link.')
       }
     )
   }

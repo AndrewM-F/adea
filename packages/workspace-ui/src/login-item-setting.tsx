@@ -29,7 +29,7 @@ export function LoginItemSetting(props: { service: LoginItemService }) {
   }
   return (
     <Show when={status()?.supported}>
-      <SettingsRow label="Open at login" help="Starts Adea when you log in to this computer.">
+      <SettingsRow label="Open at login" help="Starts ADEA when you log in to this computer.">
         <div class="flex items-center gap-3">
           <Show when={failed()}>
             <Text variant="caption" tone="muted" role="status">
@@ -40,7 +40,7 @@ export function LoginItemSetting(props: { service: LoginItemService }) {
             checked={status()?.enabled === true}
             disabled={busy()}
             onChange={(checked: boolean) => void change(checked)}
-            aria-label="Open Adea at login"
+            aria-label="Open ADEA at login"
             children={false}
           />
         </div>

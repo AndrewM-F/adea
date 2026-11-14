@@ -137,7 +137,7 @@ describe('device sync settings', () => {
     expect(text(container)).toContain('2.4 GB of 10 GB used')
     // The retention note sits behind a help icon rather than in the page text.
     expect(container.querySelector('[aria-label="About Storage"]')).not.toBeNull()
-    expect(text(container)).toContain("End-to-end encrypted. Adea can't read it.")
+    expect(text(container)).toContain("End-to-end encrypted. ADEA can't read it.")
     expect(button(container, 'Change…')).toBeDefined()
     expect(button(container, 'Show in Finder')).toBeDefined()
     // Only files sync today; the other kinds are shown off, disabled and labelled.
@@ -159,7 +159,7 @@ describe('device sync settings', () => {
       'waiting_for_approval',
       { approval: { fingerprint: 'ab12-cd34', expiresAt: '2026-10-31T00:10:00.000Z' } },
       'Needs approval',
-      'Approve this device on your primary device to start syncing. Open Adea there and check that the request shows ab12-cd34.',
+      'Approve this device on your primary device to start syncing. Open ADEA there and check that the request shows ab12-cd34.',
     ],
     ['synced', { conflicts: 2 }, '2 conflicts', 'Both copies kept (“conflict”)'],
     [

@@ -71,7 +71,7 @@ export const addOnPermissionCopy: Readonly<Record<string, string>> = Object.free
   'memory-propose': 'Let agents propose memories for you to approve',
   'memory-write-approved': 'Save memories you approve',
   'loopback-service': 'Run a service reachable only from this machine',
-  'supervised-process': 'Start and stop with Adea',
+  'supervised-process': 'Start and stop with ADEA',
   'connector-egress': 'Connects to sources like GitHub',
 })
 

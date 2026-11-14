@@ -245,10 +245,10 @@ export function SourceControlApp(props: SourceControlAppProps): JSX.Element {
       fallback={
         <main class="dev-scm" aria-label="Source control">
           <StateMessage
-            title="Source control needs the Adea desktop runtime"
+            title="Source control needs the ADEA desktop runtime"
             description={
               props.runtime.state().status === 'unavailable'
-                ? 'Open Adea Desktop to review pull requests.'
+                ? 'Open ADEA Desktop to review pull requests.'
                 : 'Connecting to the runtime…'
             }
           />

@@ -68,7 +68,7 @@ const appRoute = createRoute({
         client={client}
         platform="desktop"
         services={
-          { client, app: { name: 'Adea', platform: 'desktop' } } as WorkspacePlatformServices
+          { client, app: { name: 'ADEA', platform: 'desktop' } } as WorkspacePlatformServices
         }
         virtual={false}
         virtualProps={{} as WorkspaceShellProps}

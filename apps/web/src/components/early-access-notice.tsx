@@ -4,8 +4,8 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
  * What a signed-in account outside the early-access allowlist sees instead of a gated page.
  * Octy's pages name Octy; desktop sign-in names Adea.
  */
-export function EarlyAccessNotice(props: { product?: 'Adea' | 'Octy' }) {
-  const product = () => props.product ?? 'Adea'
+export function EarlyAccessNotice(props: { product?: 'ADEA' | 'Octy' }) {
+  const product = () => props.product ?? 'ADEA'
   return (
     <main class="auth-shell">
       <section class="auth-panel" aria-labelledby="early-access-title">
@@ -17,7 +17,7 @@ export function EarlyAccessNotice(props: { product?: 'Adea' | 'Octy' }) {
           Please reach out on github if you&apos;d like to contribute.
         </p>
         <a href="https://github.com/adea-ai/adea" target="_blank" rel="noreferrer">
-          Adea on GitHub
+          ADEA on GitHub
         </a>
       </section>
     </main>

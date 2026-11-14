@@ -60,7 +60,7 @@ export function sessionBranchRule(branch: string): string {
     `This repository uses GitButler. Your work goes on the GitButler branch \`${branch}\`, in this checkout.`,
     'Do not run `git commit`, `git checkout`, `git switch`, `git merge`, `git rebase`, `git stash` or `git worktree`.',
     'Other sessions may be editing other files in this checkout at the same time; leave their changes alone.',
-    'Adea commits the files you change to your branch at the end of each turn.',
+    'ADEA commits the files you change to your branch at the end of each turn.',
   ].join(' ')
 }
 

@@ -59,7 +59,7 @@ export class AccountDeletionRefusedError extends Error {
   constructor(reason: AccountDeletionRefusal, workspaceCount: number) {
     super(
       reason === 'owns_workspaces'
-        ? 'This account owns workspaces besides its personal one, and Adea cannot hand a workspace over or delete it yet.'
+        ? 'This account owns workspaces besides its personal one, and ADEA cannot hand a workspace over or delete it yet.'
         : 'Other people are members of this account’s personal workspace. Remove them first.'
     )
     this.name = 'AccountDeletionRefusedError'

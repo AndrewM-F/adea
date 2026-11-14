@@ -44,7 +44,7 @@ const choiceId = (choice: ApiModelChoice) => `${choice.connectionRef}\u0000${cho
 const fundingLabels = {
   byo_api: 'API key',
   external_subscription: 'Subscription',
-  hq_managed: 'Adea credits',
+  hq_managed: 'ADEA credits',
 } as const
 
 /**

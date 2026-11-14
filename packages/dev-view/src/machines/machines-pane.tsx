@@ -222,7 +222,7 @@ export function MachinesPane(props: {
         {(step) => (
           <div role="group" aria-label="Install Herdr Core" class="text-xs">
             <p>
-              {step().why} Adea can install Herdr Core under your account on {step().draft.host}.
+              {step().why} ADEA can install Herdr Core under your account on {step().draft.host}.
               This changes that machine, so it only happens if you say so.
             </p>
             <span class="flex gap-2">

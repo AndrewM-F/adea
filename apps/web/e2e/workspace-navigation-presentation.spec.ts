@@ -263,7 +263,7 @@ test('the embedded source-control app sends its notices to the frame stack, not 
   await page.evaluate(() => window.workspaceNavigationPresentationHarness.showSourceControl())
   // The fixture's runtime is ready, so the embedded app is connected: its stack would mount here if it
   // had one of its own. The frame's default stack is the only notification region on the page.
-  await expect(page.getByText('Source control needs the Adea desktop runtime')).toHaveCount(0)
+  await expect(page.getByText('Source control needs the ADEA desktop runtime')).toHaveCount(0)
   await expect(page.locator('.dev-scm').first()).toBeVisible()
   await expect(page.locator('[aria-label^="Notifications ("]')).toHaveCount(1)
 })

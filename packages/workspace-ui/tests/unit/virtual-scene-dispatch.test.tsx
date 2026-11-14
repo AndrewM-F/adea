@@ -119,7 +119,7 @@ test('an offline chosen machine says so, and the turn is still sent to wait ther
   })
   expect(dispatchReadiness('ws-offline')).toEqual({
     canSend: true,
-    note: 'Octy on Desk is offline. Start Adea there, or pick another machine. Nothing moves to another machine on its own.',
+    note: 'Octy on Desk is offline. Start ADEA there, or pick another machine. Nothing moves to another machine on its own.',
   })
 })
 

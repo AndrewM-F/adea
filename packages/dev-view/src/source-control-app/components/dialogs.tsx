@@ -463,7 +463,7 @@ function ProviderAccountRow(props: {
       <Show when={props.settled?.status === 'disconnected'}>
         <div class="dev-scm-summary">
           <span class="dev-scm-caption flex-1">
-            Adea uses the {props.row.cli}'s sign-in and never stores a {name()} token. Install the{' '}
+            ADEA uses the {props.row.cli}'s sign-in and never stores a {name()} token. Install the{' '}
             {props.row.cli}, then run this in a terminal:
           </span>
           <span class="dev-scm-owner">{props.row.login}</span>
@@ -501,7 +501,7 @@ export function ProvidersDialog(props: {
       open={props.open}
       onClose={() => props.onClose()}
       title="Git providers"
-      description="Checks the CLI sign-in Adea uses for pull requests."
+      description="Checks the CLI sign-in ADEA uses for pull requests."
       class="max-h-full overflow-y-auto"
     >
       <div class="dev-scm-form">

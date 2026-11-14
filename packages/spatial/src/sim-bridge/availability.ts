@@ -162,7 +162,7 @@ export type SimAvailabilityNotice = Readonly<{
 const REASON_COPY: Record<SimUnavailableReason, Omit<SimAvailabilityNotice, 'tone'>> = {
   unauthenticated: {
     title: 'Sign in to open Agent Sim',
-    detail: 'Agent Sim needs your Adea account.',
+    detail: 'Agent Sim needs your ADEA account.',
     retryable: false,
   },
   not_entitled: {
@@ -187,7 +187,7 @@ const REASON_COPY: Record<SimUnavailableReason, Omit<SimAvailabilityNotice, 'ton
   },
   bridge_incompatible: {
     title: 'Agent Sim needs an update',
-    detail: 'This version of Adea and Agent Sim cannot talk to each other.',
+    detail: 'This version of ADEA and Agent Sim cannot talk to each other.',
     retryable: false,
   },
   launch_rejected: {

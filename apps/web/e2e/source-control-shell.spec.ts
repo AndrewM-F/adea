@@ -39,7 +39,7 @@ async function openShellHarness(page: Page) {
 
 async function openShellWithSourceControl(page: Page) {
   await openShellHarness(page)
-  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+  const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
   await rail.getByRole('button', { name: 'App Library', exact: true }).click()
   await page.getByRole('button', { name: 'Enable Source control', exact: true }).click()
   await page.getByRole('button', { name: 'Open Source control', exact: true }).click()
@@ -217,12 +217,12 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
             )
         )
         .toBe(`${rememberedWidth}px`)
-      const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+      const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
       await rail.getByRole('button', { name: 'App Library', exact: true }).click()
       await page.getByRole('button', { name: 'Enable Source control', exact: true }).click()
       await page.getByRole('button', { name: 'Open Source control', exact: true }).click()
       await expect(page.getByRole('complementary', { name: 'Accounts and projects' })).toBeVisible()
-      const toolbar = page.getByLabel('Adea toolbar')
+      const toolbar = page.getByLabel('ADEA toolbar')
       const navigation = toolbar.locator('[data-slot="shell-top-bar-leading"]')
       const selector = navigation.locator('[data-slot="workspace-switcher"]')
       const sidebar = page.locator('.dev-scm .dev-sidebar')

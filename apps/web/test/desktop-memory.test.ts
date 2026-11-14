@@ -75,7 +75,7 @@ describe('desktop memory bridge', () => {
 
   test('without a desktop shell the service is unreachable, never faked', async () => {
     await expect((async () => desktopMemoryService.list(WORKSPACE))()).rejects.toThrow(
-      'Adea desktop shell bridge is unavailable'
+      'ADEA desktop shell bridge is unavailable'
     )
   })
 

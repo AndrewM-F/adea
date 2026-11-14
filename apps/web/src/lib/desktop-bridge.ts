@@ -27,7 +27,7 @@ declare global {
 
 function shell(): DesktopShell {
   const bridge = typeof window !== 'undefined' ? window.__adeaDesktop : undefined
-  if (!bridge) throw new Error('Adea desktop shell bridge is unavailable')
+  if (!bridge) throw new Error('ADEA desktop shell bridge is unavailable')
   return bridge
 }
 

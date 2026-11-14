@@ -413,7 +413,7 @@ export function attributionLabel(record: ForeignProcessRecord): string | undefin
     case 'automation':
       return record.attribution.label
     case 'adea_terminal':
-      return 'Adea terminal'
+      return 'ADEA terminal'
     default:
       return undefined
   }
@@ -579,8 +579,8 @@ export function serverGroups(input: {
         : groupFor('adea', () => ({
             id: 'adea',
             kind: 'adea',
-            title: 'Adea',
-            subtitle: 'Started by Adea',
+            title: 'ADEA',
+            subtitle: 'Started by ADEA',
           }))
     rows.push(row)
   }
@@ -618,7 +618,7 @@ export function serverGroups(input: {
         id: 'elsewhere',
         kind: 'elsewhere',
         title: 'Elsewhere on this machine',
-        subtitle: 'Not started by Adea · stopping asks first',
+        subtitle: 'Not started by ADEA · stopping asks first',
       })).push(row)
     }
   }
@@ -935,7 +935,7 @@ export function attentionIssues(
   if (archived > 0) issues.push(plural(archived, 'archived worktree', 'archived worktrees'))
   if (holdingPorts > 0)
     issues.push(
-      `${plural(holdingPorts, 'process', 'processes')} not started by Adea holding ${holdingPorts === 1 ? 'a port' : 'ports'}`
+      `${plural(holdingPorts, 'process', 'processes')} not started by ADEA holding ${holdingPorts === 1 ? 'a port' : 'ports'}`
     )
   return issues
 }

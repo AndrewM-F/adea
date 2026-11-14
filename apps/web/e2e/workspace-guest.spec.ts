@@ -30,7 +30,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
   await expect(userMenu).toBeVisible({ timeout: 20_000 })
   await expect(userMenu.locator('svg.lucide-user-round')).toHaveCount(1)
   // A fresh guest requesting a disabled optional view lands in Chat.
-  const freshRail = page.getByRole('navigation', { name: 'Adea navigation' })
+  const freshRail = page.getByRole('navigation', { name: 'ADEA navigation' })
   await expect(freshRail.getByRole('button', { name: 'Agent view', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true'
@@ -41,7 +41,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
   await expect(page.getByRole('button', { name: 'Open character designer' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Open user menu for Sign in' })).toHaveCount(0)
   await expect(page.locator('.workspace-statusbar')).toHaveCount(0)
-  await expect(page.getByLabel('Adea toolbar')).toBeVisible()
+  await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
 
   // Workspaces are switched from the top bar's switcher; the rail keeps only
   // the static product mark.
@@ -103,7 +103,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
   expect(
     Math.abs(accountMenuPosition.menuBottom - accountMenuPosition.triggerBottom)
   ).toBeLessThanOrEqual(1)
-  await expect(accountMenu.getByRole('menuitem', { name: 'Get Adea mobile' })).toBeDisabled()
+  await expect(accountMenu.getByRole('menuitem', { name: 'Get ADEA mobile' })).toBeDisabled()
   await expect(accountMenu.getByRole('menuitem', { name: 'Help Center' })).toBeEnabled()
   // Send Feedback is live: it opens the prefilled GitHub issue form
   // (.github/ISSUE_TEMPLATE/feedback.yml). Help Center opens the shared
@@ -114,7 +114,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
   // elsewhere — so the glyph is matched, not spelled.
   await expect(accountMenu.getByRole('menuitem', { name: 'Settings' })).toContainText(/(⌘|Ctrl\+),/)
   await accountMenu.getByRole('menuitem', { name: 'About' }).click()
-  const about = page.getByRole('dialog', { name: 'About Adea' })
+  const about = page.getByRole('dialog', { name: 'About ADEA' })
   await expect(about).toBeVisible()
   await expect(about.getByText('Copyright © 2026 0xPlayerOne')).toBeVisible()
   // The dialog renders the app package version, which release automation bumps.
@@ -250,7 +250,7 @@ test('workspace search shortcut repeatedly focuses the disabled-Agent App Librar
     timeout: 20_000,
   })
   await page
-    .getByRole('navigation', { name: 'Adea navigation' })
+    .getByRole('navigation', { name: 'ADEA navigation' })
     .getByRole('button', { name: 'App Library', exact: true })
     .click()
   await expect(library).toBeVisible()
@@ -267,7 +267,7 @@ test('desktop authentication ends on a clear browser success page', async ({ pag
 
   await expect(page.getByRole('heading', { name: 'You’re all set' })).toBeVisible()
   await expect(page.getByText('You can close this tab')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open Adea' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Open ADEA' })).toBeVisible()
   await expect(page).toHaveURL(/\/auth\/desktop\/complete$/)
 })
 

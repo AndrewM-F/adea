@@ -341,8 +341,8 @@ export function ConventionalWorkspaceShell(props: {
 
   createEffect(() => {
     document.title = controller.activeWorkspace
-      ? `${controller.activeWorkspace.name} | Adea`
-      : 'Adea'
+      ? `${controller.activeWorkspace.name} | ADEA`
+      : 'ADEA'
   })
 
   // Deep links are read through the host's accessor when one is provided —

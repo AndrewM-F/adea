@@ -31,7 +31,7 @@ test('a nullable native offer cannot install until a later check supplies its ve
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Check latest version' })).toBeEnabled()
   await expect(dialog.getByRole('button', { name: 'Install and restart' })).toHaveCount(0)
-  await expect(dialog.getByText('Adea is up to date.')).toHaveCount(0)
+  await expect(dialog.getByText('ADEA is up to date.')).toHaveCount(0)
   const harness = () =>
     page.evaluate(() =>
       (
@@ -179,7 +179,7 @@ test('the update dialog persists channels and refreshes offers after a channel c
   await expect(dailyOption).toHaveAttribute('value', 'pre-release')
   await channel.selectOption({ label: 'Daily' })
   await expect(channel).toHaveValue('pre-release')
-  await expect(dialog.getByText('Adea is up to date.', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('ADEA is up to date.', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Install and restart' })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toHaveCount(0)
@@ -252,7 +252,7 @@ test('a pending update marks the account trigger and the Updates item', async ({
   await page.getByRole('button', { name: 'Make update current' }).click()
   await page.locator('[data-slot="account-menu-trigger"]').click()
   await page.getByRole('menuitem', { name: /Updates/ }).click()
-  await expect(page.getByText('Adea is up to date.', { exact: true })).toBeVisible()
+  await expect(page.getByText('ADEA is up to date.', { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(
     page.getByRole('button', { name: 'User settings', exact: true })
@@ -300,7 +300,7 @@ test('an in-flight download visibly progresses and completes without regressing'
     ).updatesHarness?.settleInstall()
   })
   await expect(
-    dialog.getByText('Restart Adea to finish the update.', { exact: true })
+    dialog.getByText('Restart ADEA to finish the update.', { exact: true })
   ).toBeVisible()
   await expect(progress).toHaveCount(0)
 })

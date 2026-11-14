@@ -53,7 +53,7 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
         {
           code: 'update_required',
           minimumVersion: MINIMUM_DEVICE_SOFTWARE_VERSION,
-          message: `This machine runs Adea ${parsed.softwareVersion}. Update to ${MINIMUM_DEVICE_SOFTWARE_VERSION} or newer to connect it.`,
+          message: `This machine runs ADEA ${parsed.softwareVersion}. Update to ${MINIMUM_DEVICE_SOFTWARE_VERSION} or newer to connect it.`,
         },
         { status: 426 }
       ),

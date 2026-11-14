@@ -26,7 +26,7 @@ import {
 const PROTECTION_TEXT = {
   none: 'Not protected',
   protected_list: 'Protected by your settings',
-  system: 'Part of the system or Adea',
+  system: 'Part of the system or ADEA',
   other_user: 'Owned by another user',
 } as const
 
@@ -81,7 +81,7 @@ export function ServerDetail(props: {
               </Badge>
             </Show>
             <Badge variant="outline" size="sm">
-              {row().kind === 'owned' ? 'Started by Adea' : 'Not started by Adea'}
+              {row().kind === 'owned' ? 'Started by ADEA' : 'Not started by ADEA'}
             </Badge>
           </span>
           <span class="dev-resources__row-detail">{row().detail}</span>
@@ -153,7 +153,7 @@ export function ServerDetail(props: {
           <AlertDescription>
             {row().kind === 'owned'
               ? 'Restarting usually releases it.'
-              : 'Adea didn’t start this. It asks first.'}
+              : 'ADEA didn’t start this. It asks first.'}
           </AlertDescription>
         </Alert>
       </Show>
