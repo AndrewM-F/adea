@@ -1,0 +1,257 @@
+import { describe, expect, test } from 'bun:test'
+import {
+  homeGaugeColumns,
+  homeGaugeArc,
+  homeReminderDue,
+  homeReminderDueLabel,
+  homeGaugeLabel,
+  homeGaugeRows,
+  homeUsageShown,
+  defaultHomeLayout,
+  defaultHomeSettings,
+  moveHomeWidget,
+  normalizeHomeLayout,
+  stepHomeWidget,
+  formatHomeClock,
+  homeGreeting,
+  normalizeHomeSettings,
+  readHomeSettings,
+  resolveHomeBackground,
+  rotationSlot,
+  writeHomeSettings,
+  HOME_SETTINGS_STORAGE_KEY,
+} from '../../src/home-settings'
+
+const context = (theme: 'dark' | 'light', hasUpload = false) => ({
+  theme,
+  now: new Date(2026, 10, 13, 14, 20),
+  launchSeed: 7,
+  hasUpload,
+})
+
+describe('home settings', () => {
+  test('defaults to the first catalog image, dimmed 20%', () => {
+    expect(defaultHomeSettings.background).toBe('catalog')
+    expect(defaultHomeSettings.catalogId).toBe('rainy-studio')
+    expect(defaultHomeSettings.dim).toBe(20)
+  })
+
+  test('keeps good fields when one is bad, and clamps dim', () => {
+    const settings = normalizeHomeSettings({
+      version: 1,
+      background: 'nonsense',
+      dim: 400,
+      clock: '12h',
+      widgets: { tasks: true, running: 'yes' },
+      catalogId: 'missing',
+    })
+    expect(settings.background).toBe('catalog')
+    expect(settings.dim).toBe(80)
+    expect(settings.clock).toBe('12h')
+    expect(settings.widgets.tasks).toBe(true)
+    expect(settings.widgets.running).toBe(true)
+    expect(settings.catalogId).toBe('rainy-studio')
+  })
+
+  test('rejects records from another version', () => {
+    expect(normalizeHomeSettings({ version: 2, dim: 50 })).toBe(defaultHomeSettings)
+  })
+
+  test('round-trips through storage and survives broken storage', () => {
+    const map = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => void map.set(key, value),
+    }
+    writeHomeSettings(() => storage, { ...defaultHomeSettings, openOnLaunch: true, dim: 35 })
+    expect(readHomeSettings(() => storage)).toMatchObject({ openOnLaunch: true, dim: 35 })
+    map.set(HOME_SETTINGS_STORAGE_KEY, '{not json')
+    expect(readHomeSettings(() => storage)).toBe(defaultHomeSettings)
+    expect(readHomeSettings(() => undefined)).toBe(defaultHomeSettings)
+  })
+})
+
+const all = () => true
+const hideTasks = (id: string) => id !== 'tasks'
+
+describe('home layout', () => {
+  test('defaults to Running, PRs and Usage on the left; Needs you and Reminders on the right', () => {
+    expect(defaultHomeSettings.layout[0].slice(0, 3)).toEqual(['running', 'pull-requests', 'usage'])
+    expect(defaultHomeSettings.layout[1].slice(0, 2)).toEqual(['needs-you', 'reminders'])
+  })
+
+  test('moves a card before another, or to the end of a column', () => {
+    const moved = moveHomeWidget(defaultHomeLayout, 'needs-you', 0, 'usage')
+    expect(moved[0]).toEqual(['running', 'pull-requests', 'needs-you', 'usage', 'tasks'])
+    expect(moved[1]).toEqual(['reminders', 'recent'])
+    expect(moveHomeWidget(defaultHomeLayout, 'running', 1)[1]).toEqual([
+      'needs-you',
+      'reminders',
+      'recent',
+      'running',
+    ])
+  })
+
+  test('steps over hidden cards and across columns', () => {
+    expect(stepHomeWidget(defaultHomeLayout, 'usage', 'up', all)[0].slice(0, 3)).toEqual([
+      'running',
+      'usage',
+      'pull-requests',
+    ])
+    expect(stepHomeWidget(defaultHomeLayout, 'usage', 'down', hideTasks)).toBe(defaultHomeLayout)
+    expect(stepHomeWidget(defaultHomeLayout, 'reminders', 'left', all)[0]).toEqual([
+      'running',
+      'reminders',
+      'pull-requests',
+      'usage',
+      'tasks',
+    ])
+    expect(stepHomeWidget(defaultHomeLayout, 'running', 'right', all, true)).toBe(defaultHomeLayout)
+    expect(stepHomeWidget(defaultHomeLayout, 'needs-you', 'up', all, true)[0].at(-1)).toBe(
+      'needs-you'
+    )
+  })
+
+  test('a stored layout survives, repaired, and Reset restores the default', () => {
+    const layout = normalizeHomeLayout([['usage', 'usage', 'bogus'], ['running']])
+    expect(layout[0]).toEqual(['usage', 'pull-requests', 'tasks'])
+    expect(layout[1]).toEqual(['running', 'needs-you', 'reminders', 'recent'])
+    expect(normalizeHomeLayout('nope')).toBe(defaultHomeLayout)
+    expect(
+      normalizeHomeSettings({ ...defaultHomeSettings, layout: [['tasks'], []] }).layout[0][0]
+    ).toBe('tasks')
+  })
+})
+
+describe('usage gauges', () => {
+  test('lay out two, three or four to a row and wrap past four', () => {
+    expect([1, 2, 3, 4, 7].map(homeGaugeColumns)).toEqual([2, 2, 3, 4, 4])
+    expect(homeGaugeRows([1, 2, 3, 4, 5, 6])).toEqual([
+      [1, 2, 3, 4],
+      [5, 6],
+    ])
+    expect(homeGaugeRows([1, 2, 3])).toEqual([[1, 2, 3]])
+  })
+
+  test('the hidden count is in subscriptions, not gauge rows', () => {
+    // Six subscriptions in gauges: four to a row. One visible row shows four; two stay hidden.
+    expect(6 - homeUsageShown('gauges', 6, 1)).toBe(2)
+    expect(homeUsageShown('gauges', 6, 2)).toBe(6)
+    expect(homeUsageShown('gauges', 3, 1)).toBe(3)
+    expect(6 - homeUsageShown('bars', 6, 2)).toBe(4)
+  })
+
+  test('gauges show a short label: plan or provider plus window, about nine characters', () => {
+    expect(homeGaugeLabel('Claude Max · 5-hour')).toBe('Max 5h')
+    expect(homeGaugeLabel('Claude Max · week')).toBe('Max week')
+    expect(homeGaugeLabel('ChatGPT Plus · weekly')).toBe('ChatGPT wk')
+    expect(homeGaugeLabel('OpenCode Go · month')).toBe('OpenCode')
+    expect(homeGaugeLabel('Codex · weekly')).toBe('Codex week')
+    expect(homeGaugeLabel('Pi credits')).toBe('Pi')
+    expect(homeGaugeLabel('Supercalifragilistic')).toHaveLength(10)
+  })
+
+  test('a low value keeps a visible arc and zero draws none', () => {
+    expect([0, 1, 2, 5, 64, 140].map(homeGaugeArc)).toEqual([0, 3, 3, 5, 64, 100])
+  })
+
+  test('the view defaults to bars and a stored gauges choice survives', () => {
+    expect(defaultHomeSettings.usageView).toBe('bars')
+    expect(normalizeHomeSettings({ version: 1, usageView: 'gauges' }).usageView).toBe('gauges')
+    expect(normalizeHomeSettings({ version: 1, usageView: 'pies' }).usageView).toBe('bars')
+  })
+})
+
+const at = (day: number, hour: number) => new Date(2026, 10, day, hour).toISOString()
+
+describe('reminder due dates', () => {
+  const now = new Date(2026, 10, 13, 14, 20)
+  test('quick choices: today at 17:00 (or an hour on), tomorrow at 09:00', () => {
+    expect(new Date(homeReminderDue('today', now)).getHours()).toBe(17)
+    const late = new Date(2026, 10, 13, 18, 0)
+    expect(new Date(homeReminderDue('today', late)).getTime() - late.getTime()).toBe(3_600_000)
+    const tomorrow = new Date(homeReminderDue('tomorrow', now))
+    expect([tomorrow.getDate(), tomorrow.getHours()]).toEqual([14, 9])
+  })
+
+  test('labels read Today, Tomorrow, a weekday or a date; past due is overdue', () => {
+    expect(homeReminderDueLabel(at(13, 15), now)).toMatchObject({ overdue: false })
+    expect(homeReminderDueLabel(at(13, 15), now)!.label.startsWith('Today')).toBe(true)
+    expect(homeReminderDueLabel(at(14, 9), now)!.label.startsWith('Tomorrow')).toBe(true)
+    expect(homeReminderDueLabel(at(13, 9), now)).toMatchObject({ overdue: true })
+    expect(homeReminderDueLabel('not a date', now)).toBeUndefined()
+  })
+})
+
+describe('home background', () => {
+  test('a dark catalog image shows in dark theme', () => {
+    expect(resolveHomeBackground(defaultHomeSettings, context('dark'))).toEqual({
+      kind: 'image',
+      src: '/home/rainy-studio.webp',
+      name: 'Rainy studio',
+    })
+  })
+
+  test('light theme with no light image falls back to the theme color', () => {
+    expect(resolveHomeBackground(defaultHomeSettings, context('light'))).toEqual({
+      kind: 'color',
+      swatch: 'bg-background',
+    })
+  })
+
+  test('the stored record ignores a retired theme-matching field', () => {
+    expect(normalizeHomeSettings({ version: 1, matchTheme: false })).not.toHaveProperty(
+      'matchTheme'
+    )
+  })
+
+  test('rotation paints the matching variant, or the theme color when it is not drawn yet', () => {
+    const settings = { ...defaultHomeSettings, background: 'rotate' as const }
+    expect(resolveHomeBackground(settings, context('dark')).kind).toBe('image')
+    expect(resolveHomeBackground(settings, context('light')).kind).toBe('color')
+  })
+
+  test('color mode paints the chosen swatch', () => {
+    const settings = {
+      ...defaultHomeSettings,
+      background: 'color' as const,
+      color: 'muted' as const,
+    }
+    expect(resolveHomeBackground(settings, context('dark'))).toEqual({
+      kind: 'color',
+      swatch: 'bg-muted',
+    })
+  })
+
+  test('upload mode needs a stored upload', () => {
+    const settings = { ...defaultHomeSettings, background: 'upload' as const }
+    expect(resolveHomeBackground(settings, context('dark', true))).toEqual({ kind: 'upload' })
+    expect(resolveHomeBackground(settings, context('dark')).kind).toBe('color')
+  })
+
+  test('rotation with an empty pool falls back to the theme color', () => {
+    const settings = { ...defaultHomeSettings, background: 'rotate' as const, rotate: [] }
+    expect(resolveHomeBackground(settings, context('dark')).kind).toBe('color')
+  })
+
+  test('rotation slots change hourly, daily or per launch', () => {
+    const a = new Date(2026, 10, 13, 9)
+    const b = new Date(2026, 10, 13, 10)
+    expect(rotationSlot('daily', a, 1)).toBe(rotationSlot('daily', b, 1))
+    expect(rotationSlot('hourly', a, 1)).not.toBe(rotationSlot('hourly', b, 1))
+    expect(rotationSlot('launch', a, 42)).toBe(42)
+  })
+})
+
+describe('home header', () => {
+  test('greets by time of day', () => {
+    expect(homeGreeting(new Date(2026, 0, 1, 8))).toBe('Good morning')
+    expect(homeGreeting(new Date(2026, 0, 1, 14))).toBe('Good afternoon')
+    expect(homeGreeting(new Date(2026, 0, 1, 20))).toBe('Good evening')
+  })
+
+  test('the clock can be turned off', () => {
+    expect(formatHomeClock(new Date(), 'off')).toBe('')
+    expect(formatHomeClock(new Date(2026, 0, 1, 14, 5), '24h')).toContain('14')
+  })
+})

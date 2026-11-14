@@ -246,6 +246,10 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
           'solid-js/store',
           'solid-js/web',
         ],
+        // Home's WebP encoder loads its wasm beside its own module
+        // (`new URL('*.wasm', import.meta.url)`); pre-bundling would move the
+        // module away from the wasm file.
+        exclude: ['@jsquash/webp'],
       },
       build: {
         rolldownOptions: {

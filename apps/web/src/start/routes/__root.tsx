@@ -19,7 +19,7 @@ import '@adea-ai/ui/fonts.css'
  * deep links survive a view or scene switch.
  */
 export type WorkspaceSearch = {
-  app?: 'kanban' | 'source-control' | 'usage' | 'library'
+  app?: 'home' | 'kanban' | 'source-control' | 'usage' | 'library'
   channel?: string
   characterDesigner?: string
   character?: string

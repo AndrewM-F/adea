@@ -1,0 +1,420 @@
+import { homeCatalog, type HomeCatalogEntry } from './home-catalog'
+
+/**
+ * Home's local settings: the background, the widgets and the header. They are
+ * per device, so they live in local storage and never reach a workspace.
+ */
+
+export type HomeBackgroundMode = 'catalog' | 'color' | 'rotate' | 'upload'
+export type HomeRotation = 'hourly' | 'daily' | 'launch'
+export type HomeClock = '12h' | '24h' | 'off'
+export type HomeUsageView = 'bars' | 'gauges'
+
+export const HOME_WIDGETS = [
+  { id: 'needs-you', label: 'Needs you' },
+  { id: 'running', label: 'Running now' },
+  { id: 'pull-requests', label: 'Pull requests' },
+  { id: 'usage', label: 'Usage left' },
+  { id: 'reminders', label: 'Reminders' },
+  { id: 'recent', label: 'Recent sessions' },
+  { id: 'tasks', label: 'Tasks' },
+] as const
+
+export type HomeWidgetId = (typeof HOME_WIDGETS)[number]['id']
+
+/** Home's two columns, each top to bottom, holding every widget (shown or hidden). */
+export type HomeLayout = readonly [readonly HomeWidgetId[], readonly HomeWidgetId[]]
+
+export const defaultHomeLayout: HomeLayout = Object.freeze([
+  Object.freeze(['running', 'pull-requests', 'usage', 'tasks']),
+  Object.freeze(['needs-you', 'reminders', 'recent']),
+]) as HomeLayout
+
+/** Plain colors: the theme's own background first, then a few muted theme grounds. */
+export const HOME_COLORS = [
+  { id: 'theme', label: 'Theme', swatch: 'bg-background' },
+  { id: 'muted', label: 'Muted', swatch: 'bg-muted' },
+  { id: 'card', label: 'Card', swatch: 'bg-card' },
+  { id: 'secondary', label: 'Secondary', swatch: 'bg-secondary' },
+  { id: 'accent', label: 'Accent', swatch: 'bg-accent' },
+] as const
+
+export type HomeColorId = (typeof HOME_COLORS)[number]['id']
+
+export type HomeSettingsV1 = Readonly<{
+  version: 1
+  background: HomeBackgroundMode
+  catalogId: string
+  color: HomeColorId
+  rotate: readonly string[]
+  rotation: HomeRotation
+  /** 0 to 80, in percent, in steps of 5. */
+  dim: number
+  widgets: Readonly<Record<HomeWidgetId, boolean>>
+  layout: HomeLayout
+  usageView: HomeUsageView
+  clock: HomeClock
+  greeting: boolean
+  focus: boolean
+  openOnLaunch: boolean
+}>
+
+export const HOME_SETTINGS_STORAGE_KEY = 'adea:home-settings:v1'
+
+export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
+  version: 1,
+  background: 'catalog',
+  catalogId: homeCatalog[0]?.id ?? 'rainy-studio',
+  color: 'theme',
+  rotate: Object.freeze(homeCatalog.map((entry) => entry.id)),
+  rotation: 'daily',
+  dim: 20,
+  widgets: Object.freeze({
+    'needs-you': true,
+    running: true,
+    'pull-requests': true,
+    usage: true,
+    reminders: true,
+    recent: false,
+    tasks: false,
+  }),
+  layout: defaultHomeLayout,
+  usageView: 'bars',
+  clock: '24h',
+  greeting: true,
+  focus: true,
+  openOnLaunch: false,
+})
+
+const MODES: readonly HomeBackgroundMode[] = ['catalog', 'color', 'rotate', 'upload']
+const ROTATIONS: readonly HomeRotation[] = ['hourly', 'daily', 'launch']
+const CLOCKS: readonly HomeClock[] = ['12h', '24h', 'off']
+const USAGE_VIEWS: readonly HomeUsageView[] = ['bars', 'gauges']
+
+function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return allowed.includes(value as T) ? (value as T) : fallback
+}
+
+function flag(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback
+}
+
+/** Reads a stored record field by field, so one bad value never resets the rest. */
+export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
+  const d = defaultHomeSettings
+  if (typeof raw !== 'object' || raw === null) return d
+  const r = raw as Record<string, unknown>
+  if (r.version !== 1) return d
+  const widgetsRaw = (typeof r.widgets === 'object' && r.widgets) || {}
+  const widgets = Object.fromEntries(
+    HOME_WIDGETS.map(({ id }) => [
+      id,
+      flag((widgetsRaw as Record<string, unknown>)[id], d.widgets[id]),
+    ])
+  ) as Record<HomeWidgetId, boolean>
+  const catalogIds = homeCatalog.map((entry) => entry.id)
+  const rotate = Array.isArray(r.rotate)
+    ? r.rotate.filter((id): id is string => typeof id === 'string' && catalogIds.includes(id))
+    : [...d.rotate]
+  const dim = typeof r.dim === 'number' && Number.isFinite(r.dim) ? r.dim : d.dim
+  return Object.freeze({
+    version: 1,
+    background: pick(r.background, MODES, d.background),
+    catalogId:
+      typeof r.catalogId === 'string' && catalogIds.includes(r.catalogId)
+        ? r.catalogId
+        : d.catalogId,
+    color: pick(
+      r.color,
+      HOME_COLORS.map((c) => c.id),
+      d.color
+    ),
+    rotate: Object.freeze(rotate),
+    rotation: pick(r.rotation, ROTATIONS, d.rotation),
+    dim: Math.min(80, Math.max(0, Math.round(dim / 5) * 5)),
+    widgets: Object.freeze(widgets),
+    layout: normalizeHomeLayout(r.layout),
+    usageView: pick(r.usageView, USAGE_VIEWS, d.usageView),
+    clock: pick(r.clock, CLOCKS, d.clock),
+    greeting: flag(r.greeting, d.greeting),
+    focus: flag(r.focus, d.focus),
+    openOnLaunch: flag(r.openOnLaunch, d.openOnLaunch),
+  })
+}
+
+const WIDGET_IDS: readonly string[] = HOME_WIDGETS.map((widget) => widget.id)
+
+/** A stored layout with unknown and repeated ids dropped and missing widgets back in their default column. */
+export function normalizeHomeLayout(raw: unknown): HomeLayout {
+  if (!Array.isArray(raw) || raw.length !== 2) return defaultHomeLayout
+  const seen = new Set<string>()
+  const columns = raw.map((column) =>
+    (Array.isArray(column) ? column : []).filter((id): id is HomeWidgetId => {
+      if (typeof id !== 'string' || !WIDGET_IDS.includes(id) || seen.has(id)) return false
+      seen.add(id)
+      return true
+    })
+  )
+  defaultHomeLayout.forEach((column, index) => {
+    for (const id of column) if (!seen.has(id)) columns[index]!.push(id)
+  })
+  return Object.freeze([Object.freeze(columns[0]!), Object.freeze(columns[1]!)]) as HomeLayout
+}
+
+/** The shown widgets per column, with empty columns removed. */
+export function homeColumns(
+  layout: HomeLayout,
+  shown: (id: HomeWidgetId) => boolean
+): HomeWidgetId[][] {
+  return layout.map((column) => column.filter(shown)).filter((column) => column.length)
+}
+
+/**
+ * Moves a widget into `column`, just before `before` (or to the end when
+ * `before` is missing or is the widget itself).
+ */
+export function moveHomeWidget(
+  layout: HomeLayout,
+  id: HomeWidgetId,
+  column: 0 | 1,
+  before?: HomeWidgetId
+): HomeLayout {
+  const next = layout.map((ids) => ids.filter((candidate) => candidate !== id))
+  const target = next[column]!
+  const at = before && before !== id ? target.indexOf(before) : -1
+  target.splice(at < 0 ? target.length : at, 0, id)
+  return Object.freeze([Object.freeze(next[0]!), Object.freeze(next[1]!)]) as HomeLayout
+}
+
+/**
+ * The keyboard move (Alt+Arrow) over shown widgets: Up and Down swap with the
+ * neighbouring shown card; Left and Right carry the card to the other column at
+ * the same visible position. In one column (narrow windows) only Up and Down move.
+ */
+export function stepHomeWidget(
+  layout: HomeLayout,
+  id: HomeWidgetId,
+  direction: 'up' | 'down' | 'left' | 'right',
+  shown: (id: HomeWidgetId) => boolean,
+  singleColumn = false
+): HomeLayout {
+  const from = layout[0].includes(id) ? 0 : 1
+  const visible = (column: 0 | 1) =>
+    layout[column].filter((candidate) => shown(candidate) || candidate === id)
+  const own = visible(from)
+  const index = own.indexOf(id)
+  if (direction === 'up') {
+    if (index > 0) return moveHomeWidget(layout, id, from, own[index - 1])
+    if (singleColumn && from === 1) return moveHomeWidget(layout, id, 0)
+    return layout
+  }
+  if (direction === 'down') {
+    if (index < own.length - 1) return moveHomeWidget(layout, id, from, own[index + 2])
+    if (singleColumn && from === 0) return moveHomeWidget(layout, id, 1, visible(1)[0])
+    return layout
+  }
+  if (singleColumn) return layout
+  const to = direction === 'left' ? 0 : 1
+  if (to === from) return layout
+  return moveHomeWidget(layout, id, to, visible(to)[index])
+}
+
+type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
+
+export function readHomeSettings(storage: () => StorageLike | undefined): HomeSettingsV1 {
+  try {
+    const raw = storage()?.getItem(HOME_SETTINGS_STORAGE_KEY)
+    return raw ? normalizeHomeSettings(JSON.parse(raw)) : defaultHomeSettings
+  } catch {
+    return defaultHomeSettings
+  }
+}
+
+export function writeHomeSettings(
+  storage: () => StorageLike | undefined,
+  settings: HomeSettingsV1
+): void {
+  try {
+    storage()?.setItem(HOME_SETTINGS_STORAGE_KEY, JSON.stringify(settings))
+  } catch {
+    // Storage can be full or blocked; Home keeps working with the in-memory value.
+  }
+}
+
+/** Whether the app should open on Home: read once at launch, before the first route settles. */
+export function homeOpensOnLaunch(storage: () => StorageLike | undefined): boolean {
+  return readHomeSettings(storage).openOnLaunch
+}
+
+export type HomeBackground =
+  | Readonly<{ kind: 'image'; src: string; name: string }>
+  | Readonly<{ kind: 'upload' }>
+  | Readonly<{ kind: 'color'; swatch: string }>
+
+const themeColor = { kind: 'color', swatch: 'bg-background' } as const
+
+/** The rotation slot for a moment: one image per hour, per day, or per launch. */
+export function rotationSlot(rotation: HomeRotation, now: Date, launchSeed: number): number {
+  if (rotation === 'launch') return launchSeed
+  const day = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86_400_000)
+  return rotation === 'daily' ? day : day * 24 + now.getHours()
+}
+
+/**
+ * The variant for the current theme. A light theme with no light variant drawn
+ * yet falls back to the plain theme color.
+ */
+function catalogImage(entry: HomeCatalogEntry, theme: 'dark' | 'light'): HomeBackground {
+  const src = entry[theme]
+  return src ? { kind: 'image', src, name: entry.name } : themeColor
+}
+
+/**
+ * What Home paints behind its content: a catalog scene (or one picked by
+ * rotation) in the variant for the theme, a plain color, or the upload.
+ */
+export function resolveHomeBackground(
+  settings: HomeSettingsV1,
+  context: { theme: 'dark' | 'light'; now: Date; launchSeed: number; hasUpload: boolean }
+): HomeBackground {
+  switch (settings.background) {
+    case 'color': {
+      const color = HOME_COLORS.find((c) => c.id === settings.color) ?? HOME_COLORS[0]
+      return { kind: 'color', swatch: color.swatch }
+    }
+    case 'upload':
+      return context.hasUpload ? { kind: 'upload' } : themeColor
+    case 'rotate': {
+      const pool = homeCatalog.filter((entry) => settings.rotate.includes(entry.id))
+      if (pool.length === 0) return themeColor
+      const slot = rotationSlot(settings.rotation, context.now, context.launchSeed)
+      return catalogImage(pool[Math.abs(slot) % pool.length]!, context.theme)
+    }
+    case 'catalog': {
+      const entry = homeCatalog.find((candidate) => candidate.id === settings.catalogId)
+      return entry ? catalogImage(entry, context.theme) : themeColor
+    }
+  }
+}
+
+/** The greeting for the hour: morning until noon, afternoon until six, then evening. */
+export function homeGreeting(now: Date): string {
+  const hour = now.getHours()
+  if (hour < 12) return 'Good morning'
+  if (hour < 18) return 'Good afternoon'
+  return 'Good evening'
+}
+
+export function formatHomeClock(now: Date, clock: HomeClock): string {
+  if (clock === 'off') return ''
+  return new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: clock === '12h',
+  }).format(now)
+}
+
+/** Gauges per row: two for one or two subscriptions, three for three, four from four up. */
+export function homeGaugeColumns(count: number): 2 | 3 | 4 {
+  return count <= 2 ? 2 : count === 3 ? 3 : 4
+}
+
+/** Splits subscriptions into gauge rows; Home's row allocator treats each as one row. */
+export function homeGaugeRows<T>(items: readonly T[]): T[][] {
+  const columns = homeGaugeColumns(items.length)
+  const rows: T[][] = []
+  for (let index = 0; index < items.length; index += columns)
+    rows.push(items.slice(index, index + columns))
+  return rows
+}
+
+/**
+ * How many subscriptions Usage left shows for `rows` visible rows: one per
+ * bar, or a full row of gauges each. The header link counts the rest.
+ */
+export function homeUsageShown(view: HomeUsageView, count: number, rows: number): number {
+  return view === 'gauges' ? Math.min(count, rows * homeGaugeColumns(count)) : Math.min(count, rows)
+}
+
+/** Plan names worth keeping over the provider in a gauge label ("Claude Max" → "Max"). */
+const GAUGE_PLANS = new Set(['max', 'pro', 'team', 'ultra'])
+/** Window names, long then short: the long form wins when it fits. */
+const GAUGE_WINDOWS: readonly [RegExp, string, string][] = [
+  [/^(\d+)[- ]?h(ou)?rs?$/i, '$1h', '$1h'],
+  [/^(hourly|hour)$/i, 'hour', 'h'],
+  [/^(daily|day|today)$/i, 'day', 'd'],
+  [/^(weekly|week|7[- ]?day)$/i, 'week', 'wk'],
+  [/^(monthly|month|30[- ]?day)$/i, 'month', 'mo'],
+]
+const GAUGE_LABEL_MAX = 10
+
+/**
+ * The short name under a usage gauge: the plan (or provider) plus its window,
+ * e.g. "Claude Max · 5-hour" → "Max 5h", "ChatGPT Plus · weekly" → "ChatGPT wk",
+ * "OpenCode Go · month" → "OpenCode". The window shortens, then drops, to keep
+ * the label about nine characters; the full name stays in the tooltip.
+ */
+export function homeGaugeLabel(label: string): string {
+  const [product = '', windowName = ''] = label.split('·').map((part) => part.trim())
+  const words = product.split(/\s+/).filter(Boolean)
+  const last = words.at(-1) ?? ''
+  const name = words.length > 1 && GAUGE_PLANS.has(last.toLowerCase()) ? last : (words[0] ?? '')
+  const match = GAUGE_WINDOWS.find(([pattern]) => pattern.test(windowName))
+  const fits = (text: string) => text.length <= GAUGE_LABEL_MAX
+  if (match) {
+    const [pattern, long, short] = match
+    for (const form of [long, short]) {
+      const candidate = `${name} ${windowName.replace(pattern, form)}`
+      if (fits(candidate)) return candidate
+    }
+  }
+  return fits(name) ? name : name.slice(0, GAUGE_LABEL_MAX)
+}
+
+/** A gauge arc's filled length, in percent: at least 3% so a sliver never reads as a dot. */
+export function homeGaugeArc(percentLeft: number): number {
+  const value = Math.max(0, Math.min(100, percentLeft))
+  return value === 0 ? 0 : Math.max(3, value)
+}
+
+/** Quick due times for a reminder: later today (17:00, or in an hour once that has passed) or tomorrow 09:00. */
+export function homeReminderDue(choice: 'today' | 'tomorrow', now: Date): string {
+  const due = new Date(now)
+  if (choice === 'tomorrow') {
+    due.setDate(due.getDate() + 1)
+    due.setHours(9, 0, 0, 0)
+  } else {
+    due.setHours(17, 0, 0, 0)
+    if (due.getTime() <= now.getTime()) due.setTime(now.getTime() + 60 * 60 * 1000)
+  }
+  return due.toISOString()
+}
+
+const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())
+
+/**
+ * A reminder's due label: "Today 15:00", "Tomorrow 09:00", a weekday within a
+ * week, else a date; `overdue` once the time has passed.
+ */
+export function homeReminderDueLabel(
+  due: string,
+  now: Date
+): { label: string; overdue: boolean } | undefined {
+  const date = new Date(due)
+  if (Number.isNaN(date.getTime())) return undefined
+  const days = Math.round((startOfDay(date).getTime() - startOfDay(now).getTime()) / 86_400_000)
+  const time = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(
+    date
+  )
+  const day =
+    days === 0
+      ? 'Today'
+      : days === 1
+        ? 'Tomorrow'
+        : days === -1
+          ? 'Yesterday'
+          : days > 1 && days < 7
+            ? new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(date)
+            : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date)
+  return { label: `${day} ${time}`, overdue: date.getTime() < now.getTime() }
+}

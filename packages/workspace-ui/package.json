@@ -334,6 +334,20 @@
       "development": "./src/app-library-page.tsx",
       "import": "./dist/app-library-page.js",
       "default": "./dist/app-library-page.js"
+    },
+    "./home-view": {
+      "types": "./dist/home-view.d.ts",
+      "solid": "./src/home-view.tsx",
+      "development": "./src/home-view.tsx",
+      "import": "./dist/home-view.js",
+      "default": "./dist/home-view.js"
+    },
+    "./home-settings": {
+      "types": "./dist/home-settings.d.ts",
+      "solid": "./src/home-settings.ts",
+      "development": "./src/home-settings.ts",
+      "import": "./dist/home-settings.js",
+      "default": "./dist/home-settings.js"
     }
   },
   "scripts": {
@@ -356,6 +370,7 @@
     "@adea-ai/types": "workspace:*",
     "@adea-ai/ui": "0.152.2",
     "@adea-ai/workspace-nav": "workspace:*",
+    "@jsquash/webp": "1.5.0",
     "lucide-solid": "^1.65.0",
     "solid-js": "^1.9.18"
   },
