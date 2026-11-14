@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.128.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.127.1...v0.128.0) (2026-11-14)
+
+
+### Features
+
+* **dev-view:** file and folder icons colored by type ([05a6615](https://gitlab.com/adea-ai/ade/adea/commit/05a6615f40d1b0b75fdf7262a1113f86c890a665))
+* **dev-view:** fit splits to the center width, narrower sidebars, compact workspace switcher ([c4cc478](https://gitlab.com/adea-ai/ade/adea/commit/c4cc47818f74131d0ff5ae079d46ee20943b547c))
+
+
+### Bug Fixes
+
+* close M18 repo-side evidence gaps ([#11](https://gitlab.com/adea-ai/ade/adea/issues/11)) ([cd725c3](https://gitlab.com/adea-ai/ade/adea/commit/cd725c35b99fd147746dfb2afc3396ecabe61e9c))
+
+
+### Documentation
+
+* move prose docs to adea.dev/docs and keep only the records checks read ([e11611f](https://gitlab.com/adea-ai/ade/adea/commit/e11611ff2c0e35e29dcbe79ea749df5d1df91169))
+
+
+### Maintenance
+
+* **main:** release 0.127.1 ([d076234](https://gitlab.com/adea-ai/ade/adea/commit/d076234eff1ed9b553602d745d69d60c5776e94b))
+
 ## [0.127.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.127.0...v0.127.1) (2026-11-14)
 
 
