@@ -123,6 +123,8 @@ export type TerminalBackend = {
     keep: boolean
     /** An added SSH machine to run on (its `cwd` is a path there). Absent: this machine. */
     machine?: string
+    /** Extra environment for the program (the shell wrapper's launch variables). */
+    env?: Readonly<Record<string, string>>
   }): Promise<AdeaTerminal>
   list(): readonly AdeaTerminal[]
   get(terminalId: string): AdeaTerminal | undefined
@@ -344,7 +346,12 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         keep: spec.keep,
         labels,
         ...(spec.machine ? { on: spec.machine } : {}),
-        env: { TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Adea' },
+        env: {
+          ...spec.env,
+          TERM: 'xterm-256color',
+          COLORTERM: 'truecolor',
+          TERM_PROGRAM: 'Adea',
+        },
       })
       generations.set(spec.terminalId, 1)
       sizes.set(spec.terminalId, { cols: spec.cols, rows: spec.rows })

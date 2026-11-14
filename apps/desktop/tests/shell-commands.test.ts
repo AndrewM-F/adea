@@ -505,6 +505,25 @@ describe('desktop shell command surface', () => {
     }
   })
 
+  test('desktop_file_pick answers from the injected file picker and refuses without one', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      expect(await createCommandSurface(dataDir)('desktop_file_pick', {})).toEqual({
+        error: 'file_picker_unavailable',
+        ok: false,
+      })
+      const invoke = createCommandSurface(dataDir, {
+        pickFiles: async () => ['/Users/me/a.png', '/Users/me/b.txt'],
+      })
+      expect(await invoke('desktop_file_pick', {})).toEqual({
+        ok: true,
+        value: { paths: ['/Users/me/a.png', '/Users/me/b.txt'] },
+      })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
   test('desktop_folder_pick answers from the injected native picker and refuses without one', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {

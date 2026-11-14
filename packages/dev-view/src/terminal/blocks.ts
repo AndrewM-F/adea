@@ -86,11 +86,6 @@ export function applyObservation(state: BlocksState, observation: ShellObservati
   return { ...state, blocks }
 }
 
-/** Blocks visible in the block rail: newest last, bounded by maxBlocks. */
-export function visibleBlocks(state: BlocksState): readonly CommandBlock[] {
-  return state.blocks
-}
-
 /** A block can be copied/exported locally only once it completed. */
 export function blockExportText(block: CommandBlock): string | null {
   if (block.state !== 'completed') return null

@@ -1549,7 +1549,7 @@
     "dev.terminal.create": {
       "capabilities": ["dev.terminal.manage"],
       "resource": null,
-      "body": "{ runtimeSessionId: string; worktreeId: string; cols: integer(1..1000); rows: integer(1..1000); shellProfileId?: string }",
+      "body": "{ runtimeSessionId: string; worktreeId: string; cols: integer(1..1000); rows: integer(1..1000); shellProfileId?: string; promptMode?: 'adea'|'shell' }",
       "reply": "TerminalRecord"
     },
     "dev.terminal.detach": {
@@ -1579,6 +1579,12 @@
       "resource": "terminal:required",
       "body": "{ terminalId: string; expectedGeneration: integer; cols: integer(1..1000); rows: integer(1..1000) }",
       "reply": "TerminalRecord"
+    },
+    "dev.terminal.pathComplete": {
+      "capabilities": ["dev.terminal.input"],
+      "resource": "terminal:required",
+      "body": "{ terminalId: string; expectedGeneration: integer; prefix: string(0..1024); limit?: integer(1..200) }",
+      "reply": "Page<TerminalPathCompletion>"
     },
     "dev.terminal.search": {
       "capabilities": ["dev.terminal.attach"],

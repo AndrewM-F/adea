@@ -76,3 +76,15 @@ export async function pickDesktopFolder(): Promise<string | null> {
   const path = result?.paths?.[0]
   return typeof path === 'string' && path !== '' ? path : null
 }
+
+/** Files for the terminal's agent toolbar (`desktop_file_pick`); none when the shell cannot pick. */
+export async function pickDesktopFiles(): Promise<readonly string[]> {
+  const result = await Promise.resolve()
+    .then(() => invoke<{ paths?: readonly string[] } | null>('desktop_file_pick'))
+    .catch(() => null)
+  return Array.isArray(result?.paths)
+    ? result.paths.filter(
+        (path): path is string => typeof path === 'string' && path.startsWith('/')
+      )
+    : []
+}

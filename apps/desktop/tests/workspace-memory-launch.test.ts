@@ -31,7 +31,12 @@ import {
 } from '../shell/src/dev-runtime/channel/identity'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
-import { startTestCore, writeStdinRecorder, type TestCore } from './fixtures/real-core'
+import {
+  startTestCore,
+  testShellDetection,
+  writeStdinRecorder,
+  type TestCore,
+} from './fixtures/real-core'
 import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { createMemoryStore, type MemoryStore } from '../shell/src/memory/store'
@@ -144,6 +149,7 @@ async function boot() {
     runtimeRoot: join(dataDir, 'dev-runtime', 'runtime'),
     core: core.host,
     runLsof: () => Promise.resolve(''),
+    shellDetection: testShellDetection(recorder.shell),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
     managedPi: createManagedPiDriver({

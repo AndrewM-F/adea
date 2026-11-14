@@ -84,6 +84,8 @@ export async function createSessionTerminal(options: {
       cols: 80,
       rows: 24,
       ...(options.shellProfileId !== undefined ? { shellProfileId: options.shellProfileId } : {}),
+      // Adea view clears the shell's prompt so Adea's prompt chips stand in for it; Shell view keeps PS1.
+      promptMode: toolbarPreferences().view,
     },
   })
   try {

@@ -33,6 +33,15 @@ import {
 import { createInputAuthority, fencedWrite, type InputFence } from './input-authority'
 import { prepareCredentialLaunch } from './launch-credential'
 import { TERMINAL_LIMITS } from './limits'
+import {
+  createShellEventFilter,
+  createShellIntegration,
+  integratedShell,
+  type PromptMode,
+  type ShellIntegration,
+} from './shell-integration'
+import { completePath } from './path-completion'
+import { detectShells, nodeShellDetectionDeps, type ShellDetectionDeps } from './shells'
 
 export type RegisterTerminalRuntimeInput = {
   assertSessionInputAvailable?: (runtimeSessionId: string) => void
@@ -67,6 +76,13 @@ export type RegisterTerminalRuntimeInput = {
    */
   isLocationSession?: (runtimeSessionId: string) => boolean
   now?: () => number
+  /** Test seam: where shells are looked for. Production reads the account record and /etc/shells. */
+  shellDetection?: ShellDetectionDeps
+  /**
+   * The authenticated shell wrapper. Production installs it under runtimeRoot; null runs every
+   * shell without it (blocks and exit codes then stay unavailable, as for any other shell).
+   */
+  shellIntegration?: ShellIntegration | null
   /** Test seam for the normative 15s read-stream heartbeat scheduler. */
   scheduleHeartbeat?: (tick: () => void, intervalMs: number) => () => void
 }
@@ -166,13 +182,6 @@ function coreFailure(error: unknown): DevError {
 /** Every attach starts from Core's first paint; the stream cursor counts chunks from there. */
 const FIRST_PAINT_SEQUENCE = '0'
 
-/** Builtin shell choices. Core runs the shell as a login shell; no wrapper is installed. */
-const SHELL_CANDIDATES: ReadonlyArray<{ id: string; label: string; path: string }> = [
-  { id: '00000000-0000-4000-8000-00000000d001', label: 'zsh', path: '/bin/zsh' },
-  { id: '00000000-0000-4000-8000-00000000d002', label: 'bash', path: '/bin/bash' },
-  { id: '00000000-0000-4000-8000-00000000d003', label: 'fish', path: '/usr/local/bin/fish' },
-]
-
 export function registerTerminalRuntime(
   input: RegisterTerminalRuntimeInput
 ): TerminalRuntimeRegistration {
@@ -184,6 +193,20 @@ export function registerTerminalRuntime(
       return () => clearInterval(timer)
     })
   const backend: TerminalBackend = createTerminalBackend({ core: input.core, scope: input.scope })
+  const shellDetection = input.shellDetection ?? nodeShellDetectionDeps()
+  /** The cwd each terminal's shell last reported through the verified wrapper. */
+  const terminalCwds = new Map<string, string>()
+  let shellIntegration: ShellIntegration | null | undefined = input.shellIntegration
+  /** Installed on first use; a failed install leaves shells running without the wrapper. */
+  function integration(): ShellIntegration | null {
+    if (shellIntegration !== undefined) return shellIntegration
+    try {
+      shellIntegration = createShellIntegration(input.runtimeRoot)
+    } catch {
+      shellIntegration = null
+    }
+    return shellIntegration
+  }
   const writeGrantGenerations = new Map<string, { generation: number; expiresAt: number }>()
   const inputAuthorities = new Map<string, ReturnType<typeof createInputAuthority>>()
   type ReadSession = {
@@ -388,17 +411,18 @@ export function registerTerminalRuntime(
 
   function builtinShellProfiles(): ShellProfile[] {
     const envAllowlist = ['HOME', 'PATH', 'SHELL', 'TERM', 'TMPDIR', 'USER', 'LANG']
-    return SHELL_CANDIDATES.filter((candidate) => existsExecutable(candidate.path)).map(
-      (candidate) => ({
-        id: candidate.id,
-        scope: input.scope,
-        label: candidate.label,
-        argv: [candidate.path, '-l'],
-        envAllowlistKeys: envAllowlist,
-        builtin: true,
-        version: 1,
-      })
-    )
+    const wrapper = integration() !== null
+    return detectShells(shellDetection).map((shell) => ({
+      id: shell.id,
+      scope: input.scope,
+      label: shell.label,
+      argv: [shell.path, '-l'],
+      envAllowlistKeys: envAllowlist,
+      builtin: true,
+      version: 1,
+      ...(shell.login ? { login: true } : {}),
+      integration: wrapper && integratedShell(shell.kind),
+    }))
   }
 
   async function createRemoteTerminal(
@@ -494,17 +518,30 @@ export function registerTerminalRuntime(
       if (cwd === null) {
         throw devError('not_found', 'worktree root is not authorized on this runtime node')
       }
-      const profiles = builtinShellProfiles()
+      const shells = detectShells(shellDetection)
       // An explicit profile id is honoured or refused; it never silently falls
-      // back to another shell. Without one Core runs the machine's own shell.
+      // back to another shell. Without one the account's login shell runs, and
+      // without a readable login shell Core runs the machine's own.
       const requestedProfileId = body.shellProfileId as string | undefined
-      const profile =
+      const shell =
         requestedProfileId === undefined
-          ? undefined
-          : profiles.find((candidate) => candidate.id === requestedProfileId)
-      if (requestedProfileId !== undefined && !profile)
+          ? shells.find((candidate) => candidate.login)
+          : shells.find((candidate) => candidate.id === requestedProfileId)
+      if (requestedProfileId !== undefined && !shell)
         throw devError('not_found', 'shell profile is not available on this host')
+      const promptMode: PromptMode = body.promptMode === 'shell' ? 'shell' : 'adea'
       const terminalId = randomUUID()
+      const wrapper = shell ? integration() : null
+      const launch =
+        shell && wrapper
+          ? wrapper.launch({
+              terminalId,
+              shellPath: shell.path,
+              kind: shell.kind,
+              promptMode,
+              env: process.env,
+            })
+          : null
       try {
         const created = await backend.create({
           terminalId,
@@ -512,10 +549,11 @@ export function registerTerminalRuntime(
             runtimeSessionId: body.runtimeSessionId as string,
             worktreeId,
             processRecordId: randomUUID(),
-            ...(profile ? { shellProfileId: profile.id } : {}),
+            ...(shell ? { shellProfileId: shell.id } : {}),
           },
           cwd,
-          argv: profile ? [profile.argv[0]!, '-l'] : [],
+          argv: launch ? launch.argv : shell ? [shell.path, '-l'] : [],
+          ...(launch ? { env: launch.env } : {}),
           cols: body.cols as number,
           rows: body.rows as number,
           keep: true,
@@ -627,6 +665,26 @@ export function registerTerminalRuntime(
       return currentRecord(command)
     },
     // Searches the screen and the scrollback Core retains for the terminal.
+    // Files and folders that complete the word being typed, from the shell's verified cwd.
+    'dev.terminal.pathComplete': async (command) => {
+      const entry = requireEntry(command)
+      const body = devOperationDecoders['dev.terminal.pathComplete'].request(command.body)
+      if (body.terminalId !== command.resource!.id) {
+        throw devError('identity_mismatch', 'body terminalId does not match the resource binding')
+      }
+      // A terminal on an added machine lists nothing here: its files are not on this computer.
+      const remote = entry.core.address.includes('/')
+      const cwd = terminalCwds.get(entry.terminalId) ?? entry.core.cwd
+      const items = remote
+        ? []
+        : completePath({
+            cwd,
+            prefix: body.prefix as string,
+            limit: (body.limit as number | undefined) ?? 50,
+          })
+      return { items, observedAt: new Date(now()).toISOString() }
+    },
+
     'dev.terminal.search': async (command) => {
       const entry = requireEntry(command)
       const body = devOperationDecoders['dev.terminal.search'].request(command.body)
@@ -717,6 +775,16 @@ export function registerTerminalRuntime(
       nextSequence: 0n,
     }
     readSessions.set(grant.grantId, state)
+    // Wrapper events become the renderer's 6974 sequences here, and nothing a
+    // program prints can pass as one (shell-integration.ts).
+    const wrapper = integration()
+    const shellEvents = createShellEventFilter(
+      wrapper ? wrapper.keyFor(terminalId) : null,
+      (event) => {
+        if (event.kind === 'P' && event.payload.startsWith('/'))
+          terminalCwds.set(terminalId, event.payload)
+      }
+    )
     session.onClose = () => {
       if (readSessions.get(grant.grantId) !== state) return
       readSessions.delete(grant.grantId)
@@ -748,7 +816,7 @@ export function registerTerminalRuntime(
           const sequence = state.nextSequence.toString()
           state.nextSequence += 1n
           try {
-            state.session.send({ type: 'data', sequence, bytes })
+            state.session.send({ type: 'data', sequence, bytes: shellEvents.filter(bytes) })
           } catch {
             stopReadSession(state)
           }
@@ -1128,13 +1196,5 @@ export function registerTerminalRuntime(
       }
       backend.dispose()
     },
-  }
-}
-
-function existsExecutable(path: string): boolean {
-  try {
-    return Bun.file(path).size > 0
-  } catch {
-    return false
   }
 }

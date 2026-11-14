@@ -29,7 +29,12 @@ import {
   setWorkspaceAppEnabled,
 } from '@adea-ai/workspace-ui/workspace-apps'
 
-import { isDesktopRuntime, pickDesktopFolder, type DesktopShell } from '../src/lib/desktop-bridge'
+import {
+  isDesktopRuntime,
+  pickDesktopFiles,
+  pickDesktopFolder,
+  type DesktopShell,
+} from '../src/lib/desktop-bridge'
 
 const originalWindow = (globalThis as { window?: unknown }).window
 
@@ -71,6 +76,17 @@ function profileStorage(bytes: Map<string, string> = new Map()) {
     },
   }
 }
+
+describe('desktop file pick for the terminal agent toolbar', () => {
+  test('picked files come back as absolute paths, and a missing shell picks nothing', async () => {
+    installShell(async () => ({ paths: ['/Users/me/a.png', 'relative', 42] }))
+    expect(await pickDesktopFiles()).toEqual(['/Users/me/a.png'])
+    installShell(async () => {
+      throw new Error('unknown command: desktop_file_pick')
+    })
+    expect(await pickDesktopFiles()).toEqual([])
+  })
+})
 
 describe('desktop folder flow', () => {
   test('a picked folder reaches the flow through the native picker command', async () => {

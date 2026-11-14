@@ -169,7 +169,7 @@ export function FixtureTerminalPane(props: FixtureTerminalPaneProps) {
         </div>
       </Show>
       <Input
-        aria-label="Compose terminal input"
+        aria-label="Command input"
         onKeyDown={(event) => {
           if (event.key !== 'Enter') return
           const target = event.currentTarget

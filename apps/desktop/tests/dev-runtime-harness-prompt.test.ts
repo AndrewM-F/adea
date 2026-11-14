@@ -36,7 +36,12 @@ import type { CheckpointRestoreAdapter } from '../shell/src/dev-runtime/harness/
 import { createChannelGateway, type StreamProvider } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
 import { registerTerminalRuntime } from '../shell/src/dev-runtime/terminal/register'
-import { startTestCore, writeStdinRecorder, type TestCore } from './fixtures/real-core'
+import {
+  startTestCore,
+  testShellDetection,
+  writeStdinRecorder,
+  type TestCore,
+} from './fixtures/real-core'
 import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
 import type {
   AcpLaneDriver,
@@ -221,6 +226,7 @@ async function boot(
     runtimeRoot: join(dataDir, 'dev-runtime', 'runtime'),
     core: core.host,
     runLsof: () => Promise.resolve(''),
+    shellDetection: testShellDetection(recorder.shell),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
     managedPi: createManagedPiDriver({
@@ -995,6 +1001,7 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
           scope: SCOPE_A,
           runtimeRoot,
           resolveWorktreeRoot: (id) => (id === WORKTREE_ID ? WORKTREE_ROOT : null),
+          shellDetection: testShellDetection(recorder.shell),
         })
         const channel = await (async () => {
           const handshakeReply = authority.handshake(

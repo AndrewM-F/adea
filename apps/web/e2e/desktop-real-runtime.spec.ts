@@ -242,10 +242,8 @@ for (const window of MAC_WINDOWS) {
       page,
     }) => {
       await openSessionTerminal(page, 'feature/toolbar')
-      await page.getByRole('button', { name: 'Customize toolbar' }).click()
-      await expectInsideWindow(page, page.locator('[role="menu"][data-expanded]'), 0)
-      await page.keyboard.press('Escape')
-      await page.getByRole('button', { name: 'Open shell menu' }).click()
+      // The bottom toolbar's terminal icon opens upward; its menu stays on screen.
+      await page.locator('[data-terminal-launch-menu]').first().click()
       await expectInsideWindow(page, page.locator('[role="menu"][data-expanded]'), 0)
       await page.keyboard.press('Escape')
 
@@ -257,7 +255,7 @@ for (const window of MAC_WINDOWS) {
       await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
       await expect(page.locator('.xterm-screen')).toHaveCount(2)
       for (const control of await page
-        .getByRole('button', { name: /^(Send to active terminal|Raw mode|Close terminal pane)$/ })
+        .getByRole('button', { name: /^(Toolbar settings|Close terminal pane)$/ })
         .all())
         await expectInsideWindow(page, control, 0)
       for (const screen of await page.locator('.xterm-screen').all())
@@ -272,7 +270,8 @@ for (const window of MAC_WINDOWS) {
         .getByRole('textbox', { name: /message|command|terminal/i })
         .last()
         .fill('touch sent-from-the-box')
-      await page.getByRole('button', { name: 'Send to active terminal' }).click()
+      // The command input sends on Enter (Adea view; Shell view types straight into the terminal).
+      await page.getByRole('textbox', { name: 'Command input' }).last().press('Enter')
       await expect.poll(() => worktreeHas('sent-from-the-box'), { timeout: 20_000 }).toBe(true)
 
       // The terminal belongs to Herdr Core, not to the page: after a reload the same shell is

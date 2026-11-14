@@ -443,8 +443,8 @@ test('cert terminal: the fixture pane keeps the production keyboard contract', a
   await expect(output).toBeFocused()
 
   // The compose input is labelled and reachable.
-  await page.getByRole('textbox', { name: 'Compose terminal input' }).focus()
-  await expect(page.getByRole('textbox', { name: 'Compose terminal input' })).toBeFocused()
+  await page.getByRole('textbox', { name: 'Command input' }).focus()
+  await expect(page.getByRole('textbox', { name: 'Command input' })).toBeFocused()
 })
 
 test('cert 3.3.1/3.3.2: the project picker is keyboard-operable with labelled controls and announced errors', async ({

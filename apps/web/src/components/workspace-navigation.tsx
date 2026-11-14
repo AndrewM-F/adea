@@ -14,6 +14,7 @@ import {
   Show,
   Suspense,
   type Accessor,
+  type ComponentProps,
   type JSX,
 } from 'solid-js'
 import { Portal } from 'solid-js/web'
@@ -156,7 +157,12 @@ import { RuntimeResourcesControl } from './runtime-resources-control'
 import type { WorkspaceSearch } from '../start/routes/__root'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import { bindDesktopChatPresentation } from '../lib/desktop-chat-presentation'
-import { isDesktopRuntime, openExternalUrl, pickDesktopFolder } from '../lib/desktop-bridge'
+import {
+  isDesktopRuntime,
+  openExternalUrl,
+  pickDesktopFiles,
+  pickDesktopFolder,
+} from '../lib/desktop-bridge'
 import type { DesktopAccountDeletion } from '../lib/desktop-account-deletion'
 import { DesktopAccountDeletionSettings } from './desktop-account-deletion-settings'
 import {
@@ -245,6 +251,7 @@ const DevWorkspace = lazyComponent(
           onBreadcrumbChange?: (crumb: DevBreadcrumbSelection | undefined) => void
           workspaceNav?: DevWorkspaceNavHost
           pickFolder?: () => Promise<string | null | undefined>
+          terminalAgentTools?: ComponentProps<typeof DevWorkspaceEntry>['terminalAgentTools']
           openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
           openInTerminal?: () => Readonly<{ id: string; label: string }> | undefined
           externalOpen?: {
@@ -296,6 +303,9 @@ const DevWorkspace = lazyComponent(
               onBreadcrumbChange={entryProps.onBreadcrumbChange}
               workspaceNav={entryProps.workspaceNav}
               pickFolder={entryProps.pickFolder}
+              {...(entryProps.terminalAgentTools
+                ? { terminalAgentTools: entryProps.terminalAgentTools }
+                : {})}
               openInEditor={entryProps.openInEditor}
               openInTerminal={entryProps.openInTerminal}
               externalOpen={entryProps.externalOpen}
@@ -884,6 +894,30 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // only on the desktop runtime; on web the typed path input stays the sole
   // way in.
   const pickFolder = isDesktopRuntime() ? () => pickDesktopFolder() : undefined
+  // The terminal agent toolbar's Voice and Attach chips: the desktop's dictation (when this device
+  // has it) and native file picker. Neither exists on web, so the chips stay hidden there.
+  const terminalAgentTools = () => {
+    if (!isDesktopRuntime()) return undefined
+    const transcription = props.services.transcription
+    return {
+      pickFiles: pickDesktopFiles,
+      ...(transcription
+        ? {
+            dictate: async () => {
+              const permission = await transcription.requestPermission()
+              if (permission !== 'granted')
+                return {
+                  unavailable:
+                    permission === 'denied'
+                      ? 'Microphone is off. Allow it in system settings.'
+                      : 'Dictation is unavailable on this device.',
+                }
+              return transcription.start()
+            },
+          }
+        : {}),
+    }
+  }
   // The worktree menu's "Open in <editor>" exists only on the desktop, where the shell can open a
   // folder; the choice itself is made in Settings.
   const openInEditor = isDesktopRuntime() ? defaultEditorChoice : undefined
@@ -2415,6 +2449,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                                       onBreadcrumbChange={setDevBreadcrumb}
                                       workspaceNav={devNavHost}
                                       pickFolder={pickFolder}
+                                      terminalAgentTools={terminalAgentTools()}
                                       openInEditor={openInEditor}
                                       openInTerminal={openInTerminal}
                                       externalOpen={externalOpen}

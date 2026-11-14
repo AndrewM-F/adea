@@ -15,6 +15,7 @@ import {
   onMount,
   Show,
 } from 'solid-js'
+import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -24,13 +25,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
 
 import type { DevErrorCode, ShellProfile } from '@adea-ai/types/dev-runtime'
-import {
-  applyObservation,
-  blockExportText,
-  createBlocksState,
-  visibleBlocks,
-  type ShellObservation,
-} from './blocks'
+import { applyObservation, createBlocksState, type ShellObservation } from './blocks'
 import {
   applyCopyOutcome,
   classifyClipboardFailure,
@@ -38,17 +33,7 @@ import {
   createClipboardState,
   type ClipboardOutcome,
 } from './clipboard'
-import {
-  createEditorState,
-  editorChangeDraft,
-  editorConfirmPaste,
-  editorHistoryStep,
-  editorRejectPaste,
-  editorSend,
-  editorStagePaste,
-  editorToggleMode,
-  pasteNeedsConfirmation,
-} from './editor'
+import { createEditorState, pasteNeedsConfirmation } from './editor'
 import {
   createIntegrationState,
   integrationAnnouncement,
@@ -84,8 +69,23 @@ import {
   type TerminalStreamSocket,
 } from './transport'
 import { terminalConnectionErrorMessage } from './connection-errors'
-import { CustomizeToolbarMenu, ShellMenu } from './toolbar-menus'
+import type { LaunchableHarness } from './harness-launch'
 import { toolbarPreferences } from './toolbar-preferences'
+import { cliAgentNamed, detectCliAgent } from './agents'
+import { rememberCommand } from './completions'
+import {
+  blockMarkdown,
+  createBlockTracker,
+  parseShellEvent,
+  type BlockSnapshot,
+} from './command-blocks'
+import {
+  AgentToolbar,
+  BlockActions,
+  StickyBlockHeader,
+  type TerminalAgentTools,
+  CommandInput,
+} from './adea-view'
 import { observeTerminalTheme, createTerminalFontBinding } from './theme-binding'
 import { withTerminalSelectionPreserved } from './selection-preserver'
 import './terminal-pane.css'
@@ -99,11 +99,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@adea-ai/ui/components/ui/alert-dialog'
-import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Toggle } from '@adea-ai/ui/components/ui/toggle'
 import { ArrowDown, ArrowUp, X } from 'lucide-solid'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
@@ -165,12 +163,27 @@ export type TerminalPaneProps = {
   onShellProfileSelected?: (profileId: string) => void
   /** Per-worktree seed for the bottom editor's command history. */
   commandHistory?: readonly string[]
+  /**
+   * A CLI agent the host started as this terminal's program (no shell): the agent toolbar shows
+   * for it the whole time. Agents started from a shell are found from the command line instead.
+   */
+  agentProgram?: string
+  /** What the terminal's program last reported about itself (OSC 7501). */
+  agentStatus?: { state: string; kind?: string }
+  /** Voice input and a file picker for the agent toolbar, when the host has them. */
+  agentTools?: TerminalAgentTools
+  /** Files and folders that complete a path word, from the shell's working directory. */
+  completePath?: (prefix: string) => Promise<readonly { value: string; directory: boolean }[]>
+  /** This machine's CLI agents, for the toolbar's launch menu. */
+  listHarnesses?: () => Promise<readonly LaunchableHarness[]>
   onClose?: () => void
 }
 
 /** One encoder for every input path: typing runs per keystroke. */
 const ENCODER = new TextEncoder()
 
+const view = () => toolbarPreferences().view
+const appearance = () => toolbarPreferences().appearance
 /** How long a surface size must hold before the PTY is told about it. */
 const PTY_RESIZE_SETTLE_MS = 100
 
@@ -179,7 +192,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   const policy = createRendererPolicy()
   const [policyVersion, setPolicyVersion] = createSignal(0)
   const [blocks, setBlocks] = createSignal(createBlocksState())
-  const [editor, setEditor] = createSignal(createEditorState(props.commandHistory ?? []))
+  const [editor] = createSignal(createEditorState(props.commandHistory ?? []))
   const [connection, setConnection] = createSignal('connecting')
   const [connectionError, setConnectionError] = createSignal<{
     code: DevErrorCode
@@ -215,6 +228,53 @@ export function TerminalPane(props: TerminalPaneProps) {
   })
   const fit = new FitAddon()
   let terminalDisposed = false
+
+  // ── Adea view: blocks in the grid, prompt chips, input, agent toolbar ─────
+  const blockTracker = createBlockTracker(terminal)
+  const [blockVersion, setBlockVersion] = createSignal(0)
+  const [scrollVersion, setScrollVersion] = createSignal(0)
+  const [hover, setHover] = createSignal<{ id: number; top: number } | undefined>()
+  const [selectedBlock, setSelectedBlock] = createSignal<number | undefined>()
+  const [altScreen, setAltScreen] = createSignal(false)
+  const [history, setHistory] = createSignal<readonly string[]>(props.commandHistory ?? [])
+  const [inputDraft, setInputDraft] = createSignal('')
+  const [inputHistoryIndex, setInputHistoryIndex] = createSignal<number | null>(null)
+  let commandInputElement: HTMLTextAreaElement | undefined
+  const currentBlock = createMemo(() => {
+    blockVersion()
+    return blockTracker.current()
+  })
+  /** Adea view with blocks: the wrapper is live and the screen is the normal one. */
+  const gridBlocks = () => {
+    blockVersion()
+    return view() === 'adea' && blockTracker.shell() !== undefined
+  }
+  /**
+   * The ADEA view keeps its command input fixed above the bottom toolbar, the way an agent CLI
+   * keeps its own: it stays in place while a command runs (so the screen above never resizes) and
+   * gives way only to a CLI agent or a full-screen program, which draw their own input. Shell
+   * view never shows it: the terminal takes typing directly.
+   */
+  const showCommandInput = () =>
+    view() === 'adea' &&
+    editor().mode === 'compose' &&
+    !altScreen() &&
+    runningAgent() === undefined &&
+    (gridBlocks() || !props.agentProgram)
+  /** A command runs: the input holds its place but takes no typing; the program reads the keys. */
+  const inputBusy = () => gridBlocks() && currentBlock()?.state === 'running'
+  const busyPlaceholder = () => {
+    const command = currentBlock()?.command
+    return command
+      ? `Running ${command}. Keys go to the program.`
+      : 'Running. Keys go to the program.'
+  }
+  const atPrompt = () => gridBlocks() && !altScreen() && currentBlock()?.state === 'prompt'
+  const runningAgent = createMemo(() => {
+    if (props.agentProgram) return cliAgentNamed(props.agentProgram)
+    const block = currentBlock()
+    return block?.state === 'running' && block.command ? detectCliAgent(block.command) : undefined
+  })
   const searchDecorations = () => {
     const theme = terminal.options.theme
     if (!theme?.cursor || !theme.selectionBackground) return undefined
@@ -285,6 +345,228 @@ export function TerminalPane(props: TerminalPaneProps) {
     setCwd({ cwd: observation.cwd, source: 'authenticated' })
   }
 
+  function onShellEvent(data: string): boolean {
+    const event = parseShellEvent(data)
+    if (!event) return true
+    const sequence = transport.snapshot().nextOutputSeq
+    if (event.kind === 'C') {
+      recordObservation(
+        { kind: 'preexec', command: event.command, at: new Date().toISOString(), sequence },
+        sequence
+      )
+      setHistory((current) => rememberCommand(current, event.command))
+    } else if (event.kind === 'D') {
+      recordObservation(
+        { kind: 'precmd', exitCode: event.exitCode, at: new Date().toISOString(), sequence },
+        sequence
+      )
+    } else if (event.kind === 'P') {
+      recordObservation({ kind: 'cwd', cwd: event.cwd, at: new Date().toISOString() }, sequence)
+    } else if (event.kind === 'S') {
+      setIntegration((state) => reduceIntegration(state, { type: 'observation' }))
+    }
+    // Read focus before the update: a starting agent unmounts the focused input synchronously.
+    const document = surface()?.ownerDocument
+    const inputFocused = document !== undefined && document.activeElement === commandInputElement
+    const paneFocused =
+      inputFocused ||
+      (surface()
+        ?.closest('.dev-terminal-pane')
+        ?.contains(document?.activeElement ?? null) ??
+        false)
+    if (blockTracker.apply(event) || event.kind === 'S') {
+      blockTracker.decorate(selectedBlock())
+      setBlockVersion((version) => version + 1)
+      afterBlockChange(event.kind, paneFocused, inputFocused)
+    }
+    return true
+  }
+
+  /** Moves focus between the input and the grid as the shell goes idle or busy. */
+  function afterBlockChange(kind: string, paneFocused: boolean, inputFocused: boolean): void {
+    if (kind === 'A' && heldCommand !== undefined) {
+      const held = heldCommand
+      heldCommand = undefined
+      transport.write(ENCODER.encode(held))
+    }
+    if (view() !== 'adea' || !paneFocused) return
+    if (kind === 'A') queueMicrotask(() => commandInputElement?.focus())
+    if (kind === 'C' && inputFocused) terminal.focus()
+  }
+
+  function snapshotFor(id: number | undefined): BlockSnapshot | undefined {
+    blockVersion()
+    if (id === undefined) return undefined
+    return blockTracker.blocks().find((block) => block.id === id)
+  }
+
+  async function copyBlockPart(id: number, part: 'command' | 'output' | 'markdown'): Promise<void> {
+    const block = snapshotFor(id)
+    if (!block) return
+    const output = blockTracker.outputText(id) ?? ''
+    const text =
+      part === 'command'
+        ? (block.command ?? '')
+        : part === 'output'
+          ? output
+          : blockMarkdown(block, output)
+    if (text === '') return
+    const outcome = await copyThroughSeam(text)
+    setClipboard(applyCopyOutcome(clipboard(), outcome))
+    if (outcome === 'granted')
+      setAnnouncement(
+        part === 'command'
+          ? 'Copied command'
+          : part === 'output'
+            ? 'Copied output'
+            : 'Copied block as Markdown'
+      )
+  }
+
+  function cellHeight(): number {
+    const screen = surface()?.querySelector<HTMLElement>('.xterm-screen')
+    return screen && terminal.rows > 0 ? screen.clientHeight / terminal.rows : 0
+  }
+
+  function blockTopPx(block: BlockSnapshot): number {
+    scrollVersion()
+    return (block.top - terminal.buffer.active.viewportY) * cellHeight()
+  }
+
+  function onSurfaceMouseMove(event: MouseEvent): void {
+    if (!gridBlocks() || altScreen()) {
+      if (hover()) setHover(undefined)
+      return
+    }
+    const screen = surface()?.querySelector<HTMLElement>('.xterm-screen')
+    const height = cellHeight()
+    if (!screen || height <= 0) return
+    const row = Math.floor((event.clientY - screen.getBoundingClientRect().top) / height)
+    const block = blockTracker.blockAt(terminal.buffer.active.viewportY + row)
+    if (!block || block.state === 'prompt') {
+      if (hover()) setHover(undefined)
+      return
+    }
+    if (hover()?.id !== block.id) setHover({ id: block.id, top: 0 })
+  }
+
+  function selectBlock(id: number | undefined, scroll = false): void {
+    setSelectedBlock(id)
+    blockTracker.decorate(id)
+    setBlockVersion((version) => version + 1)
+    const block = snapshotFor(id)
+    if (scroll && block && block.top >= 0) terminal.scrollToLine(Math.max(0, block.top - 1))
+  }
+
+  function stepBlock(direction: -1 | 1): void {
+    const candidates = blockTracker
+      .blocks()
+      .filter((block) => block.state !== 'prompt' && block.top >= 0)
+    if (candidates.length === 0) return
+    const index = candidates.findIndex((block) => block.id === selectedBlock())
+    const next =
+      index < 0
+        ? direction < 0
+          ? candidates.at(-1)
+          : candidates[0]
+        : candidates[Math.min(candidates.length - 1, Math.max(0, index + direction))]
+    selectBlock(next?.id, true)
+  }
+
+  /** The block whose start scrolled above the viewport while its body is still on screen. */
+  const stickyBlock = createMemo(() => {
+    scrollVersion()
+    blockVersion()
+    if (!gridBlocks() || altScreen()) return undefined
+    const top = terminal.buffer.active.viewportY
+    const block = blockTracker.blockAt(top)
+    return block && block.top < top && block.command ? block : undefined
+  })
+
+  /**
+   * A command sent after the last one finished but before the shell drew its next prompt waits for
+   * that prompt, so the terminal never echoes it as type-ahead and then draws it a second time.
+   */
+  let heldCommand: string | undefined
+
+  function sendInputDraft(): void {
+    if (inputBusy()) return
+    const draft = inputDraft()
+    if (draft.trim() === '') {
+      transport.write(ENCODER.encode('\r'))
+      return
+    }
+    // A multi-line command goes in as one bracketed paste so the shell runs it as typed.
+    const payload = draft.includes('\n') ? `\x1b[200~${draft}\x1b[201~\r` : `${draft}\r`
+    if (gridBlocks() && currentBlock()?.state !== 'prompt') {
+      heldCommand = payload
+      setInputDraft('')
+      setInputHistoryIndex(null)
+      return
+    }
+    if (transport.write(ENCODER.encode(payload))) {
+      setInputDraft('')
+      setInputHistoryIndex(null)
+    }
+  }
+
+  function stepInputHistory(direction: 'up' | 'down'): void {
+    const entries = history()
+    const index = inputHistoryIndex()
+    if (direction === 'up') {
+      const next = index === null ? 0 : Math.min(entries.length - 1, index + 1)
+      if (entries[next] === undefined) return
+      setInputHistoryIndex(next)
+      setInputDraft(entries[next]!)
+      return
+    }
+    if (index === null) return
+    if (index === 0) {
+      setInputHistoryIndex(null)
+      setInputDraft('')
+      return
+    }
+    setInputHistoryIndex(index - 1)
+    setInputDraft(entries[index - 1]!)
+  }
+
+  function sendToAgent(text: string): void {
+    transport.write(ENCODER.encode(`\x1b[200~${text}\x1b[201~`))
+    // Enter goes separately so the agent sees a finished paste first.
+    setTimeout(() => transport.write(ENCODER.encode('\r')), 30)
+  }
+
+  /** Types text into whatever reads the terminal (the agent's input) as one paste, no Enter. */
+  const insertForAgent = (text: string) =>
+    transport.write(ENCODER.encode(`\x1b[200~${text}\x1b[201~`))
+
+  /** At the ADEA prompt, toolbar text goes into the command input; otherwise into the terminal. */
+  function insertFromToolbar(text: string): void {
+    if (!showCommandInput() || inputBusy()) {
+      insertForAgent(text)
+      return
+    }
+    setInputDraft((draft) =>
+      draft === '' || draft.endsWith(' ') ? draft + text : `${draft} ${text}`
+    )
+    commandInputElement?.focus()
+  }
+
+  /** Starts an agent in this terminal: its command typed at the prompt, as the person would. */
+  function launchHarness(harness: LaunchableHarness): void {
+    if (transport.write(ENCODER.encode(`${harness.command}\r`))) {
+      setInputDraft('')
+      setInputHistoryIndex(null)
+      terminal.focus()
+    }
+  }
+
+  /** The shell's name for the toolbar when no wrapper reported it. */
+  const shellLabel = () =>
+    props.shellProfiles?.find((profile) => profile.id === props.currentShellProfileId)?.label
+
+  const interruptTerminal = () => transport.write(ENCODER.encode('\x03'))
+
   // ── Permissioned clipboard copy ───────────────────────────────────────────
 
   async function copyThroughSeam(text: string): Promise<ClipboardOutcome> {
@@ -300,6 +582,11 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   async function copySelection(): Promise<void> {
     const text = terminal.hasSelection() ? terminal.getSelection() : ''
+    const block = selectedBlock()
+    if (text === '' && block !== undefined) {
+      await copyBlockPart(block, 'markdown')
+      return
+    }
     if (text === '') return
     const outcome = await copyThroughSeam(text)
     setClipboard(applyCopyOutcome(clipboard(), outcome))
@@ -339,6 +626,39 @@ export function TerminalPane(props: TerminalPaneProps) {
     if (action === 'copy-selection') {
       event.preventDefault()
       void copySelection()
+      return true
+    }
+    return false
+  }
+
+  /** Adea view keys on the grid: block navigation, and typing at the prompt goes to the input. */
+  function runGridKey(event: KeyboardEvent): boolean {
+    if (event.type !== 'keydown' || isImeComposing(event) || !gridBlocks() || altScreen())
+      return false
+    const mac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+    const blockChord = mac
+      ? event.metaKey && !event.ctrlKey && !event.altKey
+      : event.ctrlKey && event.shiftKey && !event.altKey
+    if (blockChord && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault()
+      stepBlock(event.key === 'ArrowUp' ? -1 : 1)
+      return true
+    }
+    if (event.key === 'Escape' && selectedBlock() !== undefined) {
+      selectBlock(undefined)
+      return true
+    }
+    if (
+      atPrompt() &&
+      event.key.length === 1 &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      commandInputElement
+    ) {
+      event.preventDefault()
+      setInputDraft((draft) => draft + event.key)
+      commandInputElement.focus()
       return true
     }
     return false
@@ -466,9 +786,6 @@ export function TerminalPane(props: TerminalPaneProps) {
       updateFont?.()
       fit.fit()
     })
-    // xterm can clear selection during resize, then suppress the event when
-    // restoring identical bounds. Synchronize from the restored model too.
-    setHasSelection(terminal.hasSelection())
     if (
       props.resizeEnabled !== false &&
       (!resizeReported || terminal.cols !== cols || terminal.rows !== rows)
@@ -493,7 +810,16 @@ export function TerminalPane(props: TerminalPaneProps) {
     const element = surface()
     if (!element) return
     terminal.open(element)
-    const fontBinding = createTerminalFontBinding(element.ownerDocument.fonts, (typography) => {
+    let themeTypography: { fontFamily: string; fontSize: number } | undefined
+    const applyTypography = (theme: { fontFamily: string; fontSize: number }) => {
+      themeTypography = theme
+      // Settings › Terminal can name its own font; otherwise the app's Code font is used.
+      const typography = {
+        fontFamily: appearance().fontFamily
+          ? `${appearance().fontFamily}, ${theme.fontFamily}`
+          : theme.fontFamily,
+        fontSize: appearance().fontSize ?? theme.fontSize,
+      }
       const familyChanged = typography.fontFamily !== terminal.options.fontFamily
       const sizeChanged = typography.fontSize !== terminal.options.fontSize
       if (!familyChanged && !sizeChanged) return
@@ -501,8 +827,30 @@ export function TerminalPane(props: TerminalPaneProps) {
         if (familyChanged) terminal.options.fontFamily = typography.fontFamily
         if (sizeChanged) terminal.options.fontSize = typography.fontSize
       })
-    })
+    }
+    const fontBinding = createTerminalFontBinding(element.ownerDocument.fonts, applyTypography)
     onCleanup(() => fontBinding.dispose())
+    createEffect(() => {
+      const current = appearance()
+      if (themeTypography) {
+        const wanted = current.fontFamily
+        if (wanted && element.ownerDocument.fonts?.load)
+          void element.ownerDocument.fonts
+            .load(`${current.fontSize ?? themeTypography.fontSize}px ${wanted}`)
+            .catch(() => undefined)
+            .then(() => themeTypography && applyTypography(themeTypography))
+        else applyTypography(themeTypography)
+      }
+      if (terminal.options.lineHeight !== current.lineHeight)
+        fitAndReportResize(() => {
+          terminal.options.lineHeight = current.lineHeight
+        })
+      terminal.options.cursorStyle = current.cursorStyle
+      terminal.options.cursorBlink = current.cursorBlink
+      // ADEA view: the input above the toolbar holds the caret, so the grid draws none while the
+      // terminal is not focused (a block cursor on the blank prompt line would be a second caret).
+      terminal.options.cursorInactiveStyle = view() === 'adea' ? 'none' : 'outline'
+    })
     onCleanup(
       observeTerminalTheme(element, (theme, styles) => {
         terminal.options.theme = theme
@@ -551,6 +899,48 @@ export function TerminalPane(props: TerminalPaneProps) {
       )
       return false
     })
+    // Verified shell-wrapper events. The host strips any 6974 a program prints and
+    // re-emits only events it verified, so this channel is the wrapper's own.
+    terminal.parser.registerOscHandler(6974, onShellEvent)
+    const bufferChange = terminal.buffer.onBufferChange((buffer) => {
+      setAltScreen(buffer.type === 'alternate')
+      setHover(undefined)
+    })
+    const scrolled = terminal.onScroll(() => setScrollVersion((version) => version + 1))
+    let growFrame = 0
+    const written = terminal.onWriteParsed(() => {
+      if (growFrame || currentBlock()?.state !== 'running') return
+      growFrame = requestAnimationFrame(() => {
+        growFrame = 0
+        blockTracker.refreshCurrent()
+        setScrollVersion((version) => version + 1)
+      })
+    })
+    createEffect(() => blockTracker.setFramesVisible(view() === 'adea'))
+    const resized = terminal.onResize(() => {
+      blockTracker.decorate(selectedBlock())
+      setBlockVersion((version) => version + 1)
+    })
+    onCleanup(() => {
+      bufferChange.dispose()
+      scrolled.dispose()
+      written.dispose()
+      resized.dispose()
+      if (growFrame) cancelAnimationFrame(growFrame)
+      blockTracker.dispose()
+    })
+    element.addEventListener('mousemove', onSurfaceMouseMove)
+    // Moving onto the block's own actions keeps them open.
+    element.addEventListener('mouseleave', (event) => {
+      const next = event.relatedTarget
+      if (next instanceof Element && next.closest('.dev-terminal-block-actions')) return
+      setHover(undefined)
+    })
+    element.addEventListener('mouseup', () => {
+      const current = hover()
+      if (current && !terminal.hasSelection())
+        selectBlock(selectedBlock() === current.id ? undefined : current.id)
+    })
     terminal.parser.registerOscHandler(133, (data) => {
       const parsed = parseOsc133Marker(data)
       if (!parsed) return false
@@ -561,9 +951,10 @@ export function TerminalPane(props: TerminalPaneProps) {
     // the linkHandler above.
     terminal.loadAddon(new WebLinksAddon((_event, uri) => void openWithConsent(uri)))
     terminal.onSelectionChange(() => setHasSelection(terminal.hasSelection()))
-    terminal.attachCustomKeyEventHandler(
-      (event) => !runPaneKeyAction(routePaneKey(event, editor().mode), event)
-    )
+    terminal.attachCustomKeyEventHandler((event) => {
+      if (runPaneKeyAction(routePaneKey(event, editor().mode), event)) return false
+      return !runGridKey(event)
+    })
     // Captured before xterm's textarea: the pane owns the paste path.
     element.addEventListener('paste', onSurfacePaste, true)
     onCleanup(() => element.removeEventListener('paste', onSurfacePaste, true))
@@ -607,12 +998,6 @@ export function TerminalPane(props: TerminalPaneProps) {
     terminal.dispose()
   })
 
-  function sendDraft(): void {
-    const result = editorSend(editor())
-    if (!result) return
-    if (transport.write(ENCODER.encode(`${result.payload}\n`))) setEditor(result.state)
-  }
-
   function closeSearch(): void {
     setSearch((state) => searchClose(state))
     terminal.focus()
@@ -650,113 +1035,50 @@ export function TerminalPane(props: TerminalPaneProps) {
       data-worktree-id={props.worktreeId}
       data-attach-from={props.fromSequence}
       onKeyDown={onSectionKeyDown}
+      data-terminal-view={view()}
+      data-block-density={appearance().blockDensity}
+      data-alt-screen={altScreen() ? 'true' : undefined}
+      // Copy is the platform shortcut (no button): these expose its state to tests and tools.
+      data-has-selection={hasSelection() ? 'true' : 'false'}
+      data-copy-state={clipboardPresent().label}
+      data-integration={integrationPresent().status}
+      data-cwd-source={cwd()?.source}
     >
-      <header class="dev-terminal-pane-header">
-        <Show when={toolbarPreferences().items.shell && (props.shellProfiles?.length ?? 0) > 0}>
-          <ShellMenu
-            profiles={props.shellProfiles ?? []}
-            currentProfileId={props.currentShellProfileId}
-            onNewTerminalWithShell={props.onNewTerminalWithShell}
-          />
-        </Show>
-        <Show when={toolbarPreferences().items.status || connectionError() !== null}>
-          <span
-            class="dev-terminal-pane-status"
-            data-state={connection()}
-            data-error={connectionError()?.code}
-          >
-            {connectionError()?.message ?? connection()}
-          </span>
-        </Show>
-        <Show when={props.worktreeLabel && toolbarPreferences().items.worktree}>
-          <Badge size="sm" variant="outline">
-            {props.worktreeLabel}
-          </Badge>
-        </Show>
-        <Show when={toolbarPreferences().items.integration}>
-          <Badge
-            size="sm"
-            variant={integrationPresent().status === 'active' ? 'secondary' : 'outline'}
-            data-terminal-integration=""
-            data-status={integrationPresent().status}
-            title={integrationPresent().detail}
-          >
-            {integrationPresent().label}
-          </Badge>
-        </Show>
-        <Show when={toolbarPreferences().items.cwd ? cwd() : undefined}>
-          {(current) => (
-            <span
-              class="dev-terminal-pane-cwd"
-              data-cwd-source={current().source}
-              title={current().cwd}
-            >
-              {current().cwd}
-            </span>
-          )}
-        </Show>
-        <span class="dev-terminal-pane-actions">
-          <CustomizeToolbarMenu />
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-terminal-copy=""
-            data-degraded={clipboardPresent().degraded ? 'true' : undefined}
-            disabled={!hasSelection()}
-            onClick={() => void copySelection()}
-          >
-            {clipboardPresent().label}
-          </Button>
-        </span>
-        <Show when={clipboardPresent().hint}>
-          <span class="dev-terminal-hint">{clipboardPresent().hint}</span>
-        </Show>
-      </header>
-      <Show when={toolbarPreferences().blocks}>
-        <div class="dev-terminal-blocks" role="list" aria-label="Command blocks">
-          {visibleBlocks(blocks())
-            .slice(-8)
-            .map((block) => (
-              <div
-                role="listitem"
-                class="dev-terminal-block"
-                data-state={block.state}
-                aria-label={
-                  block.state === 'completed'
-                    ? `${block.command}, exit ${block.exitCode}, ${block.durationMs} milliseconds`
-                    : `${block.command}, running`
-                }
-              >
-                <code>{block.command}</code>
-                <Show when={block.state === 'completed'}>
-                  <span class="dev-terminal-block-exit" data-exit={block.exitCode}>
-                    exit {block.exitCode} · {block.durationMs}ms
-                  </span>
-                </Show>
-                <Show when={blockExportText(block)}>
-                  {(text) => (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      data-terminal-copy=""
-                      onClick={() =>
-                        void copyThroughSeam(text()).then((outcome) => {
-                          setClipboard(applyCopyOutcome(clipboard(), outcome))
-                        })
-                      }
-                    >
-                      Copy
-                    </Button>
-                  )}
-                </Show>
-              </div>
-            ))}
-        </div>
-      </Show>
       <div class="dev-terminal-surface-anchor">
         <div class="dev-terminal-surface" data-terminal-surface="" ref={setSurface} />
+        {/* No top bar: the connection state is for assistive technology, drawn only when it is a problem. */}
+        <span
+          class={cn('dev-terminal-pane-status', {
+            'dev-terminal-sr': connectionError() === null && connection() === 'open',
+          })}
+          data-state={connection()}
+          data-error={connectionError()?.code}
+        >
+          {connectionError()?.message ?? connection()}
+        </span>
+        <Show when={stickyBlock()}>
+          {(block) => (
+            <StickyBlockHeader block={block()} onJump={() => selectBlock(block().id, true)} />
+          )}
+        </Show>
+        <Show when={hover() && snapshotFor(hover()!.id)}>
+          {(block) => (
+            <BlockActions
+              onLeave={(next) => {
+                if (!(next instanceof Element && surface()?.contains(next))) setHover(undefined)
+              }}
+              block={block()}
+              top={blockTopPx(block()) + (stickyBlock()?.id === block().id ? 28 : 0)}
+              onCopyCommand={() => void copyBlockPart(block().id, 'command')}
+              onCopyOutput={() => void copyBlockPart(block().id, 'output')}
+              onShare={() => void copyBlockPart(block().id, 'markdown')}
+              onReinput={() => {
+                setInputDraft(block().command ?? '')
+                commandInputElement?.focus()
+              }}
+            />
+          )}
+        </Show>
         <Show when={search().open}>
           <div class="dev-terminal-search" role="search" aria-label="Search terminal">
             <Input
@@ -856,98 +1178,62 @@ export function TerminalPane(props: TerminalPaneProps) {
           </AlertDialogContent>
         </AlertDialog>
       </div>
-      <Show
-        when={editor().mode === 'compose'}
-        fallback={
-          <div class="dev-terminal-raw-note">
-            <p>Raw keys: every key goes to the terminal.</p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setEditor(editorToggleMode(editor()))}
-            >
-              Compose mode
-            </Button>
-          </div>
-        }
-      >
-        <div class="dev-terminal-editor">
-          <Textarea
-            rows={2}
-            variant="code"
-            resize="none"
-            aria-label="Compose terminal input"
-            value={editor().draft}
-            onInput={(event) => setEditor(editorChangeDraft(editor(), event.currentTarget.value))}
-            onPaste={(event) => {
-              const text = event.clipboardData?.getData('text') ?? ''
-              if (editor().pendingPaste !== undefined) return
-              const staged = editorStagePaste(editor(), text)
-              if (staged.pendingPaste !== undefined) event.preventDefault()
-              setEditor(staged)
+      <Show when={showCommandInput()}>
+        <div class="dev-terminal-command-bottom">
+          <CommandInput
+            ref={(element) => (commandInputElement = element)}
+            draft={inputDraft()}
+            onDraft={(draft) => {
+              setInputDraft(draft)
+              setInputHistoryIndex(null)
             }}
-            onKeyDown={(event) => {
-              if (isImeComposing(event)) return
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault()
-                sendDraft()
-                return
-              }
-              if (event.key === 'ArrowUp' && event.altKey) {
-                event.preventDefault()
-                setEditor(editorHistoryStep(editor(), 'up'))
-                return
-              }
-              if (event.key === 'ArrowDown' && event.altKey) {
-                event.preventDefault()
-                setEditor(editorHistoryStep(editor(), 'down'))
-              }
+            history={history()}
+            onSend={sendInputDraft}
+            onHistory={stepInputHistory}
+            onInterrupt={interruptTerminal}
+            {...(props.completePath ? { completePath: props.completePath } : {})}
+            {...(inputBusy()
+              ? { busy: { placeholder: busyPlaceholder(), onFocus: () => terminal.focus() } }
+              : {})}
+            onPaste={(event) => {
+              const text = event.clipboardData?.getData('text/plain') ?? ''
+              if (!pasteNeedsConfirmation(text)) return
+              // Multi-line pastes stay in the input for review; nothing runs until Enter.
+              event.preventDefault()
+              setInputDraft((draft) => draft + text.replaceAll('\r\n', '\n'))
             }}
           />
-          <AlertDialog
-            open={editor().pendingPaste !== undefined}
-            onOpenChange={(open) => {
-              if (!open && editor().pendingPaste !== undefined) {
-                setEditor(editorRejectPaste(editor()))
-              }
-            }}
-          >
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Confirm paste</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Paste has multiple lines. Send anyway?
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel as={Button} type="button" variant="outline">
-                  Cancel
-                </AlertDialogCancel>
-                <AlertDialogAction
-                  as={Button}
-                  type="button"
-                  onClick={() => setEditor(editorConfirmPaste(editor()))}
-                >
-                  Paste
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-          <footer>
-            <Button type="button" size="sm" onClick={sendDraft}>
-              {editor().sendLabel}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setEditor(editorToggleMode(editor()))}
-            >
-              Raw mode
-            </Button>
-          </footer>
         </div>
+      </Show>
+      {/* ADEA view: the bottom toolbar under every terminal, with the agent's logo while one runs
+          and the terminal icon (its launch menu) otherwise. Shell view is a plain terminal. */}
+      <Show when={view() === 'adea'}>
+        <AgentToolbar
+          {...(runningAgent() ? { agent: runningAgent()! } : {})}
+          shell={blockTracker.shell()?.shell ?? shellLabel()}
+          {...(runningAgent() && props.agentStatus ? { status: props.agentStatus } : {})}
+          {...(currentBlock()?.state === 'running' && currentBlock()?.startedAt !== undefined
+            ? { startedAt: currentBlock()!.startedAt! }
+            : {})}
+          cwd={blockTracker.latestCwd() ?? cwd()?.cwd}
+          branch={blockTracker.latestBranch()}
+          nodeVersion={blockTracker.nodeVersion()}
+          onCompose={sendToAgent}
+          onInterrupt={interruptTerminal}
+          onInsert={insertFromToolbar}
+          {...(props.agentTools ? { tools: props.agentTools } : {})}
+          launch={{
+            ...(props.listHarnesses ? { listHarnesses: props.listHarnesses } : {}),
+            ...(showCommandInput() && !inputBusy() ? { onLaunchHarness: launchHarness } : {}),
+            ...(props.shellProfiles ? { shellProfiles: props.shellProfiles } : {}),
+            ...(props.currentShellProfileId
+              ? { currentShellProfileId: props.currentShellProfileId }
+              : {}),
+            ...(props.onNewTerminalWithShell
+              ? { onNewTerminalWithShell: props.onNewTerminalWithShell }
+              : {}),
+          }}
+        />
       </Show>
       <Show when={shellPresent().showChooser}>
         <div class="dev-terminal-shell-chooser" role="group" aria-label={shellPresent().heading}>
@@ -981,7 +1267,7 @@ export function TerminalPane(props: TerminalPaneProps) {
         </div>
       </Show>
       <span class="dev-terminal-sr" aria-live="polite">
-        {connectionError()?.message || announcement() || linkStatus()}
+        {connectionError()?.message || announcement() || linkStatus() || clipboardPresent().hint}
       </span>
     </section>
   )

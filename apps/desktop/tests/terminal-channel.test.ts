@@ -120,6 +120,8 @@ async function makeHarness(
     resolveWorktreeRoot: (id) => (id === worktreeId ? WORKTREE_ROOT : null),
     now: options.now,
     scheduleHeartbeat: options.scheduleHeartbeat,
+    shellDetection: shellsFor(shellPath),
+    shellIntegration: null,
   })
 
   // A real handshake: identity + secret for HMAC-proved frames.
@@ -304,6 +306,18 @@ async function writeGrant(harness: Awaited<ReturnType<typeof makeHarness>>, term
   return decodeDevStreamGrant(reply.value)
 }
 
+/** A fixed set of shells: the test's script is the login shell, and zsh, bash and fish are installed. */
+function shellsFor(loginShell: string) {
+  return {
+    accountShell: () => loginShell,
+    env: {},
+    readEtcShells: () => '/bin/zsh\n/bin/bash\n/bin/sh\n',
+    isExecutable: (path: string) =>
+      [loginShell, '/bin/zsh', '/bin/bash', '/bin/sh', '/opt/homebrew/bin/fish'].includes(path),
+    realpath: (path: string) => path,
+  }
+}
+
 const RECORD_INPUT = (paths: { log: string }) => `stty raw -echo\nexec cat > '${paths.log}'`
 
 describe('terminal runtime over the m10 gate', () => {
@@ -316,11 +330,9 @@ describe('terminal runtime over the m10 gate', () => {
     const page = reply.value as {
       items: Array<{ label: string; builtin: boolean; argv: string[] }>
     }
-    // Only shells that exist on this host are offered; each runs as a login shell.
-    const installed = (['zsh', 'bash', 'fish'] as const).filter((name) =>
-      ['/bin/', '/usr/local/bin/'].some((prefix) => existsSync(`${prefix}${name}`))
-    )
-    expect(page.items.map((profile) => profile.label).toSorted()).toEqual(installed.toSorted())
+    // The login shell comes first; sh stand-ins stay out; each runs as a login shell.
+    expect(page.items.map((profile) => profile.label)).toEqual(['shell.sh', 'zsh', 'bash', 'fish'])
+    expect((page.items[0] as { login?: boolean }).login).toBe(true)
     for (const profile of page.items) {
       expect(profile.builtin).toBe(true)
       expect(profile.argv).toHaveLength(2)
@@ -334,7 +346,7 @@ describe('terminal runtime over the m10 gate', () => {
     if (!profilesReply.ok) throw new Error('shell profiles unavailable')
     const profiles = (profilesReply.value as { items: Array<{ id: string; argv: string[] }> }).items
     expect(profiles.length).toBeGreaterThan(0)
-    const chosen = profiles.at(-1)!
+    const chosen = profiles.find((profile) => profile.argv[0] === '/bin/bash')!
 
     const explicit = await harness.execute('dev.terminal.create', {
       runtimeSessionId,
@@ -354,7 +366,7 @@ describe('terminal runtime over the m10 gate', () => {
     )
     expect(ran?.argv).toEqual(chosen.argv)
 
-    // Without a profile Core runs the machine's own shell.
+    // Without a profile the account's login shell runs.
     const implicit = await harness.execute('dev.terminal.create', {
       runtimeSessionId,
       worktreeId,
@@ -363,7 +375,7 @@ describe('terminal runtime over the m10 gate', () => {
     })
     expect(implicit.ok).toBe(true)
     if (implicit.ok) {
-      expect((implicit.value as { shellProfileId?: string }).shellProfileId).toBeUndefined()
+      expect((implicit.value as { shellProfileId?: string }).shellProfileId).toBe(profiles[0]!.id)
     }
 
     const listReply = await harness.execute('dev.terminal.list', { worktreeId })
@@ -819,5 +831,30 @@ describe('terminal runtime over the m10 gate', () => {
       if (Date.now() > deadline) throw new Error('search never found the program output')
       await Bun.sleep(20)
     }
+  })
+
+  test('path completion lists the terminal directory, and a wrong binding is refused', async () => {
+    const harness = await makeHarness()
+    writeFileSync(join(WORKTREE_ROOT, 'path-complete-me.txt'), '')
+    mkdirSync(join(WORKTREE_ROOT, 'path-complete-dir'), { recursive: true })
+    const terminalId = await harness.createTerminal()
+    const reply = await harness.execute('dev.terminal.pathComplete', {
+      terminalId,
+      expectedGeneration: 1,
+      prefix: 'path-complete',
+    })
+    expect(reply.ok).toBe(true)
+    if (!reply.ok) return
+    devOperationDecoders['dev.terminal.pathComplete'].reply(reply)
+    expect((reply.value as { items: unknown[] }).items).toEqual([
+      { value: 'path-complete-dir/', directory: true },
+      { value: 'path-complete-me.txt', directory: false },
+    ])
+    const unknown = await harness.execute('dev.terminal.pathComplete', {
+      terminalId: randomUUID(),
+      expectedGeneration: 1,
+      prefix: '',
+    })
+    expect(unknown.ok).toBe(false)
   })
 })

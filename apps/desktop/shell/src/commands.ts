@@ -296,6 +296,8 @@ export function createCommandSurface(
      * renderer's typed path input stays the fallback.
      */
     pickFolder?: (request: Readonly<{ startingFolder?: string }>) => Promise<readonly string[]>
+    /** The native file picker behind `desktop_file_pick` (files only, several at once). */
+    pickFiles?: (request: Readonly<{ startingFolder?: string }>) => Promise<readonly string[]>
     /**
      * Changes the Dock icon while the app runs (`desktop_app_icon_apply`).
      * Resolves whether the icon actually changed; absent, the command answers
@@ -724,6 +726,16 @@ export function createCommandSurface(
       if (typeof startingFolder === 'string' && startingFolder.trim() !== '')
         request.startingFolder = startingFolder
       return options.pickFolder(request).then((paths) => ({ paths }))
+    },
+    // The terminal agent toolbar's file picker. Like the folder picker it only returns the paths
+    // the person picked; nothing is read, and the paths are typed into the terminal by the renderer.
+    desktop_file_pick: (args) => {
+      if (!options?.pickFiles) return Promise.reject(new Error('file_picker_unavailable'))
+      const request: { startingFolder?: string } = {}
+      const startingFolder = args?.startingFolder
+      if (typeof startingFolder === 'string' && startingFolder.trim() !== '')
+        request.startingFolder = startingFolder
+      return options.pickFiles(request).then((paths) => ({ paths }))
     },
     // The Settings app-icon pick. Preferences are persisted separately; this
     // only asks the native side to act on the chosen icon.

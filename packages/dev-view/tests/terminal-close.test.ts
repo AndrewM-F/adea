@@ -200,6 +200,7 @@ describe('createSessionTerminal', () => {
       worktreeId: worktree,
       cols: 80,
       rows: 24,
+      promptMode: 'adea',
     })
     expect(command.capabilities).toEqual(['dev.terminal.manage'])
     expect(command.resource).toBeUndefined()
@@ -224,6 +225,7 @@ describe('createSessionTerminal', () => {
       cols: 80,
       rows: 24,
       shellProfileId: shell,
+      promptMode: 'adea',
     })
   })
 

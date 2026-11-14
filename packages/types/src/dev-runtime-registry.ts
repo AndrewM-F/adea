@@ -1752,7 +1752,7 @@ export const devOperationDefinitions = {
     stream: { protocol: 'terminal-bytes-v1', direction: 'read' },
   },
   'dev.terminal.create': {
-    body: '{ runtimeSessionId: string; worktreeId: string; cols: integer(1..1000); rows: integer(1..1000); shellProfileId?: string }',
+    body: "{ runtimeSessionId: string; worktreeId: string; cols: integer(1..1000); rows: integer(1..1000); shellProfileId?: string; promptMode?: 'adea'|'shell' }",
     capabilities: ['dev.terminal.manage'],
     reply: 'TerminalRecord',
     resource: null,
@@ -1783,6 +1783,13 @@ export const devOperationDefinitions = {
     body: '{ terminalId: string; expectedGeneration: integer; cols: integer(1..1000); rows: integer(1..1000) }',
     capabilities: ['dev.terminal.manage'],
     reply: 'TerminalRecord',
+    resource: { kind: 'terminal', idField: 'terminalId' },
+    stream: null,
+  },
+  'dev.terminal.pathComplete': {
+    body: '{ terminalId: string; expectedGeneration: integer; prefix: string(0..1024); limit?: integer(1..200) }',
+    capabilities: ['dev.terminal.input'],
+    reply: 'Page<TerminalPathCompletion>',
     resource: { kind: 'terminal', idField: 'terminalId' },
     stream: null,
   },

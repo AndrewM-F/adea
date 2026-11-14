@@ -122,3 +122,17 @@ export async function startTestCore(options: { shell?: string } = {}): Promise<T
     },
   }
 }
+
+/**
+ * Shell detection that names `shell` as the account's login shell, so a terminal created
+ * without a profile runs the test's script the way Core ran its own $SHELL.
+ */
+export function testShellDetection(shell: string) {
+  return {
+    accountShell: () => shell,
+    env: {},
+    readEtcShells: () => undefined,
+    isExecutable: (path: string) => path === shell,
+    realpath: (path: string) => path,
+  }
+}

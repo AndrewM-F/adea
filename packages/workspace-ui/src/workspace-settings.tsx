@@ -36,6 +36,7 @@ import {
 import { DictationAutoSendSetting } from './dictation-auto-send-setting'
 import { ChatTimesSetting } from './chat-times-setting'
 import { FilesEditorSettings } from './files-editor-settings'
+import { TerminalSettings } from './terminal-settings'
 import { LaunchSelectionSetting } from './launch-selection-setting'
 import { ThreadNamingSetting } from './thread-naming-setting'
 import { ProfileSettings } from './profile-settings'
@@ -553,6 +554,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           onWorktreeFolderChange={(worktreeFolder) => save({ ...preferences(), worktreeFolder })}
           {...(props.services?.pickFolder ? { pickFolder: props.services.pickFolder } : {})}
         />
+      </Show>
+      <Show when={props.section === 'terminal'}>
+        <TerminalSettings runtime={props.services?.devRuntime} />
       </Show>
       <Show when={props.section === 'input-notifications'}>
         <Section title="Composer">

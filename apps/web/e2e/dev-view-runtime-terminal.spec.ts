@@ -306,7 +306,7 @@ test('closing the last terminal pane ends its runtime instance and offers a fres
         generation: 7,
       })
     )
-  await expect(page.getByText('No terminal open', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'ADEA', exact: true })).toBeVisible()
   // The view says the instance was freed, not merely hidden.
   await expect(page.getByText(/Terminal closed/)).toBeVisible()
 
@@ -344,7 +344,7 @@ test('without the manage capability the close stays renderer-only', async ({ pag
   ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
 
   await page.getByRole('button', { name: 'Close terminal pane' }).click()
-  await expect(page.getByText('No terminal open', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'ADEA', exact: true })).toBeVisible()
   expect(
     (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.terminate')
   ).toEqual([])

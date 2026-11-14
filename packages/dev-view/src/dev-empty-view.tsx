@@ -12,9 +12,20 @@
  * paragraph styling.
  */
 import { FolderOpen, GitBranch, Plug, ServerOff, TerminalSquare } from 'lucide-solid'
-import { Show, type JSX } from 'solid-js'
+import { For, Show, type JSX } from 'solid-js'
 
-import { EmptyState } from '@adea-ai/ui/components/ui/empty'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyState,
+} from '@adea-ai/ui/components/ui/empty'
+import { Heading } from '@adea-ai/ui/components/ui/typography'
+import { Kbd, KbdGroup } from '@adea-ai/ui/components/ui/kbd'
+
+import { effectiveShortcuts, shortcutRows } from './shortcuts'
 
 /** Why a center pane has no live terminal. */
 type DevEmptyCircumstance =
@@ -63,8 +74,8 @@ const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
   },
   'no-terminal': {
     icon: () => <TerminalSquare aria-hidden="true" />,
-    title: 'No terminal open',
-    detail: 'Start a fresh terminal for the selected session.',
+    title: 'ADEA',
+    detail: 'No terminal open. Start a new session.',
   },
   'terminal-starting': {
     icon: () => <TerminalSquare aria-hidden="true" />,
@@ -73,13 +84,13 @@ const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
   },
   'terminal-freed': {
     icon: () => <TerminalSquare aria-hidden="true" />,
-    title: 'No terminal open',
-    detail: 'Terminal closed.',
+    title: 'ADEA',
+    detail: 'Terminal closed. No terminal open. Start a new session.',
   },
   'terminal-kept': {
     icon: () => <TerminalSquare aria-hidden="true" />,
-    title: 'No terminal open',
-    detail: 'Pane closed. The terminal is still running.',
+    title: 'ADEA',
+    detail: 'Pane closed. The terminal is still running. Start a new session.',
   },
   'machine-offline': {
     icon: () => <ServerOff aria-hidden="true" />,
@@ -109,6 +120,84 @@ export type DevEmptyViewProps = {
   onNewSession?: () => void
 }
 
+/** The terminal placeholder's own circumstances: the brand, a large glyph and shortcut hints. */
+const TERMINAL_HOME: ReadonlySet<DevEmptyCircumstance> = new Set([
+  'no-terminal',
+  'terminal-freed',
+  'terminal-kept',
+])
+
+/** Shortcuts worth knowing from an empty terminal pane. */
+const HOME_SHORTCUTS = [
+  'app.search',
+  'dev.new-worktree',
+  'app.sidebar',
+  'dev.pane-move',
+  'app.settings',
+]
+
+const modLabel = () =>
+  typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform) ? '⌘' : 'Ctrl'
+
+const homeShortcutRows = () =>
+  shortcutRows(effectiveShortcuts(), modLabel())
+    .filter((row) => HOME_SHORTCUTS.includes(row.id))
+    .toSorted((a, b) => HOME_SHORTCUTS.indexOf(a.id) - HOME_SHORTCUTS.indexOf(b.id))
+
+function TerminalHome(props: {
+  detail: string
+  primary?: { label: string; run: () => void }
+  secondary?: { label: string; run: () => void }
+}) {
+  return (
+    <Empty class="h-full" role="status" aria-live="polite" data-dev-empty="terminal-home">
+      <EmptyHeader>
+        <TerminalSquare class="size-14 text-primary" stroke-width={1.5} aria-hidden="true" />
+        <Heading as="h2" size="display">
+          ADEA
+        </Heading>
+        <EmptyDescription>{props.detail}</EmptyDescription>
+      </EmptyHeader>
+      <Show when={props.primary || props.secondary}>
+        <EmptyContent class="flex-row flex-wrap justify-center">
+          <Show when={props.primary}>
+            {(primary) => (
+              <ActionButton tooltip={primary().label} onClick={() => primary().run()}>
+                {primary().label}
+              </ActionButton>
+            )}
+          </Show>
+          <Show when={props.secondary}>
+            {(secondary) => (
+              <ActionButton
+                variant="secondary"
+                tooltip={secondary().label}
+                onClick={() => secondary().run()}
+              >
+                {secondary().label}
+              </ActionButton>
+            )}
+          </Show>
+        </EmptyContent>
+      </Show>
+      <dl class="grid grid-cols-2 items-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
+        <For each={homeShortcutRows()}>
+          {(row) => (
+            <>
+              <dt>{row.label}</dt>
+              <dd class="flex justify-end">
+                <KbdGroup>
+                  <For each={row.keys}>{(key) => <Kbd>{key}</Kbd>}</For>
+                </KbdGroup>
+              </dd>
+            </>
+          )}
+        </For>
+      </dl>
+    </Empty>
+  )
+}
+
 export function DevEmptyView(props: DevEmptyViewProps) {
   const copy = () => devEmptyViewCopy[props.circumstance]
   // One action leads. With a terminal to start, that is the terminal; a project
@@ -134,6 +223,14 @@ export function DevEmptyView(props: DevEmptyViewProps) {
     (props.onNewTerminal || newSession()) && props.onAddProject
       ? { label: 'Add project', run: () => props.onAddProject?.() }
       : undefined
+  if (TERMINAL_HOME.has(props.circumstance))
+    return (
+      <TerminalHome
+        detail={props.detail ?? copy().detail}
+        {...(primary() ? { primary: primary()! } : {})}
+        {...(secondary() ? { secondary: secondary()! } : {})}
+      />
+    )
   return (
     <Show
       when={secondary()}
