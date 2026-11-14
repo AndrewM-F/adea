@@ -55,10 +55,10 @@ describe('desktop shell command surface', () => {
           calls.push(`install:${String(args?.expectedVersion)}`),
           { phase: 'installed' }
         ),
-        channel: async () => (calls.push('channel'), 'dev' as const),
+        channel: async () => (calls.push('channel'), 'pre-release' as const),
         saveChannel: async (channel: unknown) => (
           calls.push(`save:${String(channel)}`),
-          'dev' as const
+          'pre-release' as const
         ),
       } as unknown as NonNullable<Parameters<typeof createCommandSurface>[1]>['updates']
       const wired = createCommandSurface(dataDir, { updates })
@@ -66,8 +66,15 @@ describe('desktop shell command surface', () => {
       await wired('desktop_update_check')
       await wired('desktop_update_install', { expectedVersion: '2026.10.30', approved: true })
       await wired('desktop_update_channel')
+      // A saved or chosen legacy `dev` channel follows pre-release.
       await wired('desktop_update_channel_save', { channel: 'dev' })
-      expect(calls).toEqual(['status', 'check', 'install:2026.10.30', 'channel', 'save:dev'])
+      expect(calls).toEqual([
+        'status',
+        'check',
+        'install:2026.10.30',
+        'channel',
+        'save:pre-release',
+      ])
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }

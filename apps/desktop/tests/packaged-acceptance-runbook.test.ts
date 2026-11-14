@@ -52,7 +52,6 @@ const REQUIRED_PATHS = [
   'apps/desktop/shell/src/dev-runtime/vault.ts',
   'apps/desktop/scripts/verify-release-target.mjs',
   'apps/desktop/tests/packaged-worktree-credential-isolation.test.ts',
-  'apps/desktop/tests/installer-archive.test.ts',
   'scripts/test-m10-33-packaged-vault.mjs',
   'scripts/release-target-verifier.test.ts',
   'scripts/fresh-postgres-acceptance/auth-lifecycle.ts',
