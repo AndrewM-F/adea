@@ -6,9 +6,11 @@ import {
 import type { LeadQuestionAnswerErrorCode } from '@adea-ai/api-client/relay-lead'
 import type { RuntimeQuestionAnswer, RuntimeQuestionRequest } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { PanelRightClose } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
@@ -90,11 +92,11 @@ const turnStateLabel = (turn: ApiLeadTurnStatus) => turn.state.replaceAll('_', '
 const RECENT_TURNS = 20
 
 /** A dot for a thread's tab: live while it runs, quiet once it ends. */
-function threadTone(state: string): 'live' | 'waiting' | 'done' | 'failed' {
-  if (state === 'running' || state === 'dispatched' || state === 'requested') return 'live'
-  if (state === 'awaiting_input' || state === 'manual_intervention') return 'waiting'
-  if (state === 'failed' || state === 'cancelled' || state === 'timed_out') return 'failed'
-  return 'done'
+function threadTone(state: string): StatusTone {
+  if (state === 'running' || state === 'dispatched' || state === 'requested') return 'info'
+  if (state === 'awaiting_input' || state === 'manual_intervention') return 'warning'
+  if (state === 'failed' || state === 'cancelled' || state === 'timed_out') return 'danger'
+  return 'neutral'
 }
 
 /**
@@ -285,7 +287,7 @@ export function AgentThreads(props: {
       tabIndex={-1}
       onKeyDown={closeOnEscape}
     >
-      <header class="workspace-threads__header">
+      <header class="flex items-center justify-between gap-2 py-2 ps-3 pe-2">
         <h2 class="text-sm font-medium">Threads</h2>
         <ActionButton
           type="button"
@@ -298,7 +300,7 @@ export function AgentThreads(props: {
           <PanelRightClose aria-hidden="true" />
         </ActionButton>
       </header>
-      <div class="workspace-threads__body">
+      <div class="flex flex-col gap-3 overflow-y-auto px-3 pb-3" data-threads-body="">
         <Show
           when={(() => {
             const workspaceId = props.workspaceId
@@ -385,13 +387,12 @@ export function AgentThreads(props: {
                 <Tabs value={selectedTab()} onChange={setTab}>
                   <TabsList aria-label="Agents in this turn" class="overflow-x-auto">
                     <TabsTrigger value="lead" class="whitespace-nowrap">
-                      <span class="workspace-threads__avatar" aria-hidden="true">
-                        O
-                      </span>
+                      <Avatar size="xs" aria-hidden="true">
+                        <AvatarFallback content="O" />
+                      </Avatar>
                       Octy
                       <span
-                        class="workspace-threads__dot"
-                        data-tone={threadTone(current().state)}
+                        class={statusDotVariants({ tone: threadTone(current().state) })}
                         aria-hidden="true"
                       />
                     </TabsTrigger>
@@ -400,13 +401,14 @@ export function AgentThreads(props: {
                         <Show when={childRow(delegationId)}>
                           {(entry) => (
                             <TabsTrigger value={delegationId} class="whitespace-nowrap">
-                              <span class="workspace-threads__avatar" aria-hidden="true">
-                                {entry().row.role.slice(0, 1).toUpperCase()}
-                              </span>
+                              <Avatar size="xs" aria-hidden="true">
+                                <AvatarFallback
+                                  content={entry().row.role.slice(0, 1).toUpperCase()}
+                                />
+                              </Avatar>
                               {entry().row.role}
                               <span
-                                class="workspace-threads__dot"
-                                data-tone={threadTone(entry().row.state)}
+                                class={statusDotVariants({ tone: threadTone(entry().row.state) })}
                                 aria-hidden="true"
                               />
                             </TabsTrigger>
@@ -416,7 +418,7 @@ export function AgentThreads(props: {
                     </For>
                   </TabsList>
                   <TabsContent value="lead">
-                    <section aria-label="Lead thread" class="workspace-threads__lead">
+                    <section aria-label="Lead thread" class="flex flex-col items-start gap-2">
                       <div class="flex flex-wrap items-center gap-2">
                         <span class="text-sm font-medium">Octy</span>
                         <Badge variant="outline">{turnStateLabel(current())}</Badge>
@@ -526,9 +528,12 @@ export function AgentThreads(props: {
                   {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
                 </Show>
                 <Show when={turns().length > 1}>
-                  <section aria-label="Earlier threads" class="workspace-threads__earlier">
+                  <section
+                    aria-label="Earlier threads"
+                    class="flex flex-col gap-2 border-t border-border pt-3"
+                  >
                     <h3 class="text-sm font-medium">Earlier</h3>
-                    <ul>
+                    <ul class="flex flex-col gap-2">
                       <For each={turns().slice(1)}>
                         {(earlier, index) => (
                           <li class="flex flex-wrap items-center gap-2">

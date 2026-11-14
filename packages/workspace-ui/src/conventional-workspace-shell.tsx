@@ -1,6 +1,5 @@
 import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { createApiClient } from '@adea-ai/api-client'
-import { AlertTriangle, X } from 'lucide-solid'
 import {
   createEffect,
   createMemo,
@@ -41,8 +40,8 @@ import { createWorkspaceReadRecovery } from './workspace-read-recovery'
 import type { SearchResult } from './workspace-utility-dialogs'
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceView } from './workspace-view-toggle'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Heading } from '@adea-ai/ui/components/ui/typography'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
 
 // New conversation's empty chat loads when it is opened, off the chat route's static graph.
 const NewConversationSurface = lazy(() =>
@@ -515,29 +514,24 @@ export function ConventionalWorkspaceShell(props: {
 
             <section id="workspace-main" class="conventional-main" tabIndex={-1}>
               <Show when={sessionRotated() && !sessionNoticeDismissed()}>
-                <section class="conventional-session-notice" role="alert">
-                  <AlertTriangle aria-hidden="true" />
-                  <div>
-                    <Heading as="h2" size="subsection">
-                      Your previous session wasn&apos;t recognized
-                    </Heading>
-                    <p>
-                      You&apos;re in a new temporary workspace, so earlier tasks and conversations
-                      aren&apos;t visible here. Choose your previous workspace from the workspace
-                      menu in the top bar to return to it if it&apos;s still available.
-                    </p>
-                  </div>
-                  <ActionButton
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost"
-                    tooltip="Dismiss this session notice"
-                    aria-label="Dismiss session notice"
-                    onClick={() => setSessionNoticeDismissed(true)}
-                  >
-                    <X aria-hidden="true" />
-                  </ActionButton>
-                </section>
+                <div class="conventional-session-notice shrink-0 px-4 pt-3">
+                  <Alert variant="warning">
+                    <AlertTitle>Your previous session wasn&apos;t recognized</AlertTitle>
+                    <AlertDescription>
+                      You&apos;re in a new temporary workspace. Switch back from the workspace menu.
+                    </AlertDescription>
+                    <AlertAction>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => setSessionNoticeDismissed(true)}
+                      >
+                        Dismiss
+                      </Button>
+                    </AlertAction>
+                  </Alert>
+                </div>
               </Show>
               <Show
                 when={!failedWorkspaceRead() && !recoveringWorkspaceRead()}

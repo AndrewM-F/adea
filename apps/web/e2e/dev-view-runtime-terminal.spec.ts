@@ -55,7 +55,7 @@ async function openHarness(page: Page, scenario: string) {
   await page.goto(`${DEV_WORKSPACE_RUNTIME_TERMINAL_PATH}?scenario=${scenario}`)
   await page.addScriptTag({
     type: 'module',
-    content: devWorkspaceRuntimeTerminalModuleSource(),
+    content: devWorkspaceRuntimeTerminalModuleSource('dev-workspace-runtime-terminal-app.tsx'),
   })
   await expect
     .poll(() => page.evaluate(() => Boolean(window.devWorkspaceRuntimeTerminalHarness)), {
@@ -267,7 +267,7 @@ test('input denial prevents terminal listing, while missing manage disables resi
   await page.goto(`${DEV_WORKSPACE_RUNTIME_TERMINAL_PATH}?scenario=no-manage`)
   await page.addScriptTag({
     type: 'module',
-    content: devWorkspaceRuntimeTerminalModuleSource(),
+    content: devWorkspaceRuntimeTerminalModuleSource('dev-workspace-runtime-terminal-app.tsx'),
   })
   await expect
     .poll(() => page.evaluate(() => Boolean(window.devWorkspaceRuntimeTerminalHarness)), {

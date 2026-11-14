@@ -179,7 +179,7 @@ test('an Agent in a Project the reader cannot see names it Unavailable Project, 
   )
   await settle()
 
-  const cards = [...root.querySelectorAll('.conventional-agent-grid > article')]
+  const cards = [...root.querySelectorAll('.conventional-agent-grid > [role="article"]')]
   expect(cards).toHaveLength(2)
   const hidden = cards.find((card) => card.textContent?.includes('Ops Agent'))
   const visible = cards.find((card) => card.textContent?.includes('Launch Agent'))

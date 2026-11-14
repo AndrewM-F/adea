@@ -150,7 +150,7 @@ test('approval requests sit above the threads', async () => {
     root
   )
   await settle()
-  const body = document.querySelector('.workspace-threads__body')!
+  const body = document.querySelector('[data-threads-body]')!
   expect(body.firstElementChild?.getAttribute('aria-label')).toBe('Requests')
   expect(body.textContent).toContain('No threads yet.')
 })
@@ -573,7 +573,7 @@ test.each([
       root
     )
     await settle()
-    const body = document.querySelector('.workspace-threads__body')!
+    const body = document.querySelector('[data-threads-body]')!
     const sections = [...body.querySelectorAll(':scope > section')].map((section) =>
       section.getAttribute('aria-label')
     )

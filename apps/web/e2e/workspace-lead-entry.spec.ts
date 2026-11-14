@@ -402,12 +402,12 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
   await expect.poll(() => state.posts, { timeout: 30_000 }).toBe(1)
   // The provisioned lead is a roster row, so Customize reaches the same agent.
   const leadCard = page
-    .locator('article')
+    .getByRole('article')
     .filter({ has: page.getByRole('heading', { name: 'Workspace lead', exact: true }) })
   await expect(leadCard).toBeVisible()
   // Only the lead carries the badge; the ordinary Agent does not.
   await expect(leadCard.getByText('Lead', { exact: true })).toBeVisible()
-  await expect(page.locator('article').getByText('Lead', { exact: true })).toHaveCount(1)
+  await expect(page.getByRole('article').getByText('Lead', { exact: true })).toHaveCount(1)
 
   // Same-document marker: a reload would clear it.
   await page.evaluate(() => {

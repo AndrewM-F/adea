@@ -164,7 +164,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
         </Empty>
       }
     >
-      <div class="workspace-memory">
+      <div class="flex min-w-0 flex-col gap-4">
         <Show
           when={state().kind === 'ready' ? (state() as { view: MemoryView }).view : undefined}
           fallback={
@@ -198,7 +198,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
               </SettingsSection>
 
               <SettingsSection title="Add a note" bodyLayout="content">
-                <div class="workspace-memory-compose">
+                <div class="flex min-w-0 flex-col gap-3">
                   <FormField
                     label="New note"
                     hint={`Plain text, up to ${String(MEMORY_ENTRY_MAX_CHARS)} characters. Stored encrypted on this device.`}
@@ -217,7 +217,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                       onBlur={() => setDraftTouched(draft().length > 0)}
                     />
                   </FormField>
-                  <div class="workspace-memory-actions">
+                  <div class="flex justify-end gap-2">
                     <Button type="button" disabled={busy()} onClick={addNote}>
                       Add note
                     </Button>
@@ -272,7 +272,9 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                           </>
                         }
                       >
-                        <p class="workspace-memory-text">{entry.text}</p>
+                        <p class="min-w-0 text-sm leading-snug wrap-anywhere whitespace-pre-wrap">
+                          {entry.text}
+                        </p>
                         <EntryMeta entry={entry} pending />
                       </ItemGroupEntry>
                     )}
@@ -327,10 +329,14 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                       >
                         <Show
                           when={editing()?.id === entry.id ? editing() : undefined}
-                          fallback={<p class="workspace-memory-text">{entry.text}</p>}
+                          fallback={
+                            <p class="min-w-0 text-sm leading-snug wrap-anywhere whitespace-pre-wrap">
+                              {entry.text}
+                            </p>
+                          }
                         >
                           {(current) => (
-                            <div class="workspace-memory-compose">
+                            <div class="flex min-w-0 flex-col gap-3">
                               <FormField label="Edit note" error={memoryDraftError(current().text)}>
                                 <Textarea
                                   name="memory-note-edit"
@@ -345,7 +351,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                                   }
                                 />
                               </FormField>
-                              <div class="workspace-memory-actions">
+                              <div class="flex justify-end gap-2">
                                 <Button
                                   type="button"
                                   size="sm"
@@ -383,7 +389,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
 
 function EntryMeta(props: { entry: WorkspaceMemoryEntry; pending?: boolean }) {
   return (
-    <div class="workspace-memory-meta">
+    <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
       <Badge variant={props.entry.source === 'agent' ? 'info' : 'secondary'} size="sm">
         {memorySourceLabel(props.entry)}
       </Badge>

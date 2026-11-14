@@ -1,4 +1,5 @@
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Item } from '@adea-ai/ui/components/ui/item'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { createSignal, For, Show } from 'solid-js'
@@ -116,44 +117,51 @@ export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
   }
   return (
     <Show when={props.approvals.length > 0}>
-      <section aria-label="Waiting for approval" class="workspace-threads__requests">
+      <section
+        aria-label="Waiting for approval"
+        class="flex flex-col gap-2 border-b border-border pb-3"
+      >
         <h3 class="text-sm font-medium">Waiting for approval</h3>
-        <ul>
+        <ul class="flex flex-col gap-2">
           <For each={props.approvals}>
             {(approval) => (
-              <li class="workspace-threads__request">
-                <p class="text-sm">{approval.prompt}</p>
-                <Show
-                  when={props.canDecide && props.onDecide}
-                  fallback={
-                    <p class="text-muted-foreground text-xs">
-                      Waiting for the workspace owner to approve or deny.
-                    </p>
-                  }
-                >
-                  <Show when={failure()?.approvalId === approval.approvalId}>
-                    <EmptyDescription role="alert">{failure()?.message}</EmptyDescription>
-                  </Show>
-                  <div class="flex gap-2">
-                    <Button
-                      size="sm"
-                      disabled={busy() !== undefined}
-                      aria-label={`Approve: ${approval.prompt}`}
-                      onClick={() => void decide(approval, 'approve')}
+              <li>
+                <Item variant="outline" size="sm" class="items-start">
+                  <div class="flex min-w-0 flex-col gap-1.5">
+                    <p class="text-sm">{approval.prompt}</p>
+                    <Show
+                      when={props.canDecide && props.onDecide}
+                      fallback={
+                        <p class="text-muted-foreground text-xs">
+                          Waiting for the workspace owner to approve or deny.
+                        </p>
+                      }
                     >
-                      Approve
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy() !== undefined}
-                      aria-label={`Deny: ${approval.prompt}`}
-                      onClick={() => void decide(approval, 'deny')}
-                    >
-                      Deny
-                    </Button>
+                      <Show when={failure()?.approvalId === approval.approvalId}>
+                        <EmptyDescription role="alert">{failure()?.message}</EmptyDescription>
+                      </Show>
+                      <div class="flex gap-2">
+                        <Button
+                          size="sm"
+                          disabled={busy() !== undefined}
+                          aria-label={`Approve: ${approval.prompt}`}
+                          onClick={() => void decide(approval, 'approve')}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy() !== undefined}
+                          aria-label={`Deny: ${approval.prompt}`}
+                          onClick={() => void decide(approval, 'deny')}
+                        >
+                          Deny
+                        </Button>
+                      </div>
+                    </Show>
                   </div>
-                </Show>
+                </Item>
               </li>
             )}
           </For>

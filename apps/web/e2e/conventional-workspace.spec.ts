@@ -2904,7 +2904,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await expect(configured).toBeVisible()
   await expect(page.getByText('Runtime unknown', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Activity unknown', { exact: true })).toHaveCount(0)
-  expect((await page.locator('.conventional-agent-card').allTextContents()).join(' ')).not.toMatch(
+  expect((await page.getByRole('article').allTextContents()).join(' ')).not.toMatch(
     /online|working/i
   )
 
@@ -3091,13 +3091,13 @@ test('Agent profile remediation preserves the exact pin across blocked states an
     .click()
   for (const state of states) {
     const card = page
-      .locator('article')
+      .getByRole('article')
       .filter({ has: page.getByRole('heading', { name: `${state} Agent`, exact: true }) })
     // The card names the profile; the exact pin stays in its tooltip.
     await expect(card.locator('dd').nth(1)).toHaveAttribute('title', new RegExp(profileVersion))
     await expect(card.locator('dd').nth(1)).toHaveAttribute('title', new RegExp(profileId))
     await expect(card).not.toContainText('Ready')
-    await expect(card.locator('.conventional-agent-card__note')).toHaveAttribute(
+    await expect(card.locator('[data-slot="status-chip"][title]')).toHaveAttribute(
       'title',
       state === 'unavailable' ? /selected version is unchanged/ : /Customize/
     )
@@ -3119,7 +3119,7 @@ test('Agent profile remediation preserves the exact pin across blocked states an
     }
   }
   const revoked = page
-    .locator('article')
+    .getByRole('article')
     .filter({ has: page.getByRole('heading', { name: 'revoked Agent', exact: true }) })
   await revoked.getByRole('button', { name: 'Customize revoked Agent' }).focus()
   await page.keyboard.press('Enter')

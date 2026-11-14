@@ -39,6 +39,8 @@ import {
   EmptyTitle,
 } from '@adea-ai/ui/components/ui/empty'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import { ItemGroup, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/item'
+import { Text } from '@adea-ai/ui/components/ui/typography'
 import { Blocks, Check, ChevronDown, ChevronUp, Filter, ShieldCheck } from 'lucide-solid'
 import {
   createEffect,
@@ -430,50 +432,57 @@ function NavigationMissing() {
 
 function NavigationPanel(props: { navigation: AppLibraryNavigation }) {
   return (
-    <div class="plugins-navigation">
-      <p class="plugins-navigation__hint">Order and show rail items.</p>
-      <ul class="plugins-navigation__list">
+    <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-5 pt-3.5 pb-5">
+      <Text variant="caption" tone="muted">
+        Order and show rail items.
+      </Text>
+      <ItemGroup listLabel="Rail items">
         <For each={props.navigation.items}>
           {(item) => (
-            <li class="plugins-navigation__row">
-              <span class="plugins-navigation__label">
-                <span class="plugins-navigation__name">{item.label}</span>
+            <ItemGroupEntry
+              variant="outline"
+              size="sm"
+              trailing={
+                <span class="flex items-center gap-1">
+                  <ActionButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    tooltip={`Move ${item.label} up`}
+                    aria-label={`Move ${item.label} up`}
+                    onClick={() => props.navigation.onReorder(item.id, 'up')}
+                  >
+                    <ChevronUp aria-hidden="true" />
+                  </ActionButton>
+                  <ActionButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    tooltip={`Move ${item.label} down`}
+                    aria-label={`Move ${item.label} down`}
+                    onClick={() => props.navigation.onReorder(item.id, 'down')}
+                  >
+                    <ChevronDown aria-hidden="true" />
+                  </ActionButton>
+                  <Checkbox
+                    class="ms-2"
+                    label="Show"
+                    checked={!props.navigation.preferences.hidden.includes(item.id)}
+                    onChange={(checked: boolean) => props.navigation.onSetHidden(item.id, !checked)}
+                  />
+                </span>
+              }
+            >
+              <span class="flex min-w-0 items-center gap-2">
+                <ItemTitle>{item.label}</ItemTitle>
                 <Show when={props.navigation.activeItemId === item.id}>
                   <Badge variant="secondary">Active</Badge>
                 </Show>
               </span>
-              <span class="plugins-navigation__controls">
-                <ActionButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  tooltip={`Move ${item.label} up`}
-                  aria-label={`Move ${item.label} up`}
-                  onClick={() => props.navigation.onReorder(item.id, 'up')}
-                >
-                  <ChevronUp aria-hidden="true" />
-                </ActionButton>
-                <ActionButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  tooltip={`Move ${item.label} down`}
-                  aria-label={`Move ${item.label} down`}
-                  onClick={() => props.navigation.onReorder(item.id, 'down')}
-                >
-                  <ChevronDown aria-hidden="true" />
-                </ActionButton>
-                <Checkbox
-                  class="ms-2"
-                  label="Show"
-                  checked={!props.navigation.preferences.hidden.includes(item.id)}
-                  onChange={(checked: boolean) => props.navigation.onSetHidden(item.id, !checked)}
-                />
-              </span>
-            </li>
+            </ItemGroupEntry>
           )}
         </For>
-      </ul>
+      </ItemGroup>
       <Button type="button" variant="outline" size="sm" onClick={() => props.navigation.onReset()}>
         Reset Navigation
       </Button>
