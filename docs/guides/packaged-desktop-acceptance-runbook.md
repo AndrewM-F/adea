@@ -35,7 +35,7 @@ source-level or build-artifact-level proof exists and passes.
 | A1  | A freshly built macOS bundle registers the `adea` callback scheme and carries a build target               | `bun test tests/packaged-scheme-target.test.ts` (apps/desktop) — inherited from #1486                     | `INHERITED`       |
 | A2  | A release-mode build records the release target, and the release gate accepts only that                    | release-mode client build + `verify-release-target.mjs` (repository root) — inherited from #1486          | `INHERITED`       |
 | A3  | The release lane's own gate refuses a non-release build                                                    | `bun test scripts/release-target-verifier.test.ts` (repository root)                                      | `SOURCE-VERIFIED` |
-| A4  | The installer retires only its own payload tar, and never an unsafe path                                   | `bun test tests/installer-archive.test.ts` (apps/desktop)                                                 | `SOURCE-VERIFIED` |
+| A4  | The installer retires only its own payload tar, and never an unsafe path                                   | `bun test tests/native/installer-archive.test.ts` (app-framework)                                         | `SOURCE-VERIFIED` |
 | A5  | The packaged containment lane never reaches the OS credential store                                        | `bun test tests/packaged-worktree-credential-isolation.test.ts` (apps/desktop)                            | `SOURCE-VERIFIED` |
 | A6  | The containment lane's own packaged run (real worktrees, real registrar)                                   | `bun apps/desktop/shell/scripts/packaged-worktree-smoke.ts --app-bundle <Adea-dev.app>` (repository root) | `PENDING`         |
 | A7  | The Dev Runtime vault really works against the macOS Keychain                                              | `bun run test:packaged:vault` (repository root) — disposable `com.adea.m10.vault.<UUID>` services         | `BLOCKED`         |
@@ -121,10 +121,12 @@ release artifact. Run on this head.
 
 ### A4 — Installer archive retention `SOURCE-VERIFIED`
 
-Working directory: **apps/desktop**.
+The shell calls `retireInstallerArchive` from
+`@adea-ai/app-framework/installer-archive`, so the lane is the framework's own
+suite. Working directory: **app-framework**.
 
 ```sh
-bun test tests/installer-archive.test.ts
+bun test tests/native/installer-archive.test.ts
 ```
 
 It stages a real on-disk layout and covers the removal, the stable→dev upgrade
@@ -435,7 +437,6 @@ bun test tests/worktree-service.test.ts                          # containment s
 bun test tests/worktree-include-copy.test.ts
 bun test tests/worktree-merge.test.ts
 bun test tests/worktree-bootstrap-leases-templates.test.ts
-bun test tests/installer-archive.test.ts                         # A4
 bun test tests/update-manager.test.ts
 ```
 

@@ -167,7 +167,8 @@ Adea updates through the framework's signed release descriptors and never
 calls that updater. Electrobun
 2.0.x has no config or extractor option to skip the copy (`release.generatePatch`
 only controls patch generation at build time), so the shell retires it at boot
-(`apps/desktop/shell/src/installer-archive.ts`):
+(`apps/desktop/shell/src/installer-archive.ts`, which re-exports
+`@adea-ai/app-framework/installer-archive`):
 
 - It removes only `<hash>.tar`, where `<hash>` is the hash in the running
   bundle's own `Resources/version.json`: the installer run that produced this
