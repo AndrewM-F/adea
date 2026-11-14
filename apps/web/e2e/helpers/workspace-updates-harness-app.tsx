@@ -44,12 +44,7 @@ function updateSnapshot() {
   const available = updaterState.phase === 'available'
   return {
     current_version: '1.0.0',
-    available_version:
-      available && !updaterState.incomplete
-        ? updaterState.channel === 'dev'
-          ? '9.9.9-dev.17'
-          : '9.9.9'
-        : null,
+    available_version: available && !updaterState.incomplete ? '9.9.9' : null,
     release_date: null,
     release_notes: null,
     changelog: '',

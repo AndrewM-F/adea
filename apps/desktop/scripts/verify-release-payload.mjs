@@ -24,7 +24,7 @@ const PLATFORMS = ['macos-arm64', 'windows-x64', 'linux-x64']
 // (scripts/installed_app_frame_bridge_probe.py).
 export const STOCK_CEF_HELPER_SHA256 = Object.freeze({
   'linux-x64': 'e12d251e2aef2ebc950507075a51239726b4dcd807af4812b4ea762a69ef7ccd',
-  'windows-x64': '327e27822d813926bd03dba3caf1e12416981d4c6b973ba9f7cfd90b573e5a1b',
+  'windows-x64': '32e58abf3a83fb09f2d784a69a8aa49907ca19291d204b4cafeb0a01fb61552a',
 })
 /** The framework's helper names: `<name> Helper`, its role variants, `.exe` on Windows. */
 const CEF_HELPER = /(?:^|\/)[^/]+ Helper(?: \((?:GPU|Renderer|Plugin|Alerts)\))?(?:\.exe)?$/
