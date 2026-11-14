@@ -14,7 +14,8 @@ import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { KbdChord } from '@adea-ai/ui/components/ui/kbd'
+import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import { effectiveShortcuts, shortcutRows } from '@adea-ai/dev-view/shortcuts'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { toast } from '@adea-ai/ui/components/ui/toast'
@@ -23,6 +24,7 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   createMemo,
   createSignal,
+  For,
   Match,
   onCleanup,
   onMount,
@@ -57,6 +59,13 @@ export type SourceControlSettingsProps = {
 }
 
 export const DEFAULT_WORKTREE_FOLDER = '<project folder>/adea-worktrees/<repo>/<name>'
+
+/** The New worktree chord as the person has it bound (⌘⇧N by default). */
+const newWorktreeKeys = (): readonly string[] =>
+  shortcutRows(
+    effectiveShortcuts().filter((entry) => entry.id === 'dev.new-worktree'),
+    platformModifierKey()
+  ).at(0)?.keys ?? []
 
 const errorMessage = (error: unknown, fallback: string) =>
   error instanceof Error && error.message ? error.message : fallback
@@ -378,7 +387,10 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
               label="New worktree"
               description="Creates a worktree and starts a session."
             >
-              <KbdChord keys="⌘⇧N" />
+              {/* The chord as the person has it bound, with the platform's modifier. */}
+              <KbdGroup aria-hidden="true">
+                <For each={newWorktreeKeys()}>{(key) => <Kbd>{key}</Kbd>}</For>
+              </KbdGroup>
             </SettingsRow>
             <SettingsRow label="Worktree folder">
               <div class="flex min-w-0 items-center gap-2">
