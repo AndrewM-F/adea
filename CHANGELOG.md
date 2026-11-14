@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.126.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.125.0...v0.126.0) (2026-11-14)
+
+
+### Features
+
+* **dev-view:** color code in the editor from the code theme ([ab018a8](https://gitlab.com/adea-ai/ade/adea/commit/ab018a8987fc0c0570d944e4015b2e0d45eb9b75))
+* **kbd:** shadcn Kbd caps for every shortcut, one cap per key ([b508f0f](https://gitlab.com/adea-ai/ade/adea/commit/b508f0f479851bc63882a843fbad0c0950d0f13a))
+* **settings:** Providers and Machines tabs, provider marks, one Agent models table ([6afed09](https://gitlab.com/adea-ai/ade/adea/commit/6afed09bf5450ad416c8a80f2e15caaefc7e7e50))
+
+
+### Bug Fixes
+
+* **desktop:** pin the relay primary as a 32-byte digest so the keychain can hold it ([014e8dc](https://gitlab.com/adea-ai/ade/adea/commit/014e8dc732e037d9ca2a5d4e5368426b3132e288))
+
+
+### Performance
+
+* adea audit rounds 1-2 (view switching, Dev View, data layer, desktop services and boot, flaky tests) ([1c69134](https://gitlab.com/adea-ai/ade/adea/commit/1c691349003e866abd1fb5a5125696dad3d67dbc))
+* **e2e:** run the browser suite against one shared build instead of a dev server per shard ([af602aa](https://gitlab.com/adea-ai/ade/adea/commit/af602aa36a2899bb4faed8a573729b740ed95742))
+
+
+### Tests
+
+* stop two timing flakes failing train cars (visible-interval, stabilizeNavTree) ([24cd284](https://gitlab.com/adea-ai/ade/adea/commit/24cd2842f01e7979f24af84a4cf26b0b7ffc73eb))
+
+
+### CI
+
+* **integration:** use the template CI image; the pinned 2026.11.5-6 tag is gone ([032f147](https://gitlab.com/adea-ai/ade/adea/commit/032f147376f86c4b327377b804411b0dd582fb88))
+* **release:** move the CircleCI macOS release job to Xcode 26.6.0 ([34e7238](https://gitlab.com/adea-ai/ade/adea/commit/34e723875278a24a8ba4c8d6d16eb68e734aaff1))
+
+
+### Maintenance
+
+* **deps:** app-framework 0.39.4, and use its installer-archive retirement ([cc33fed](https://gitlab.com/adea-ai/ade/adea/commit/cc33fed8caf6c43a7a2ac8634c72f4e694b22c8a))
+
 ## [0.125.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.124.1...v0.125.0) (2026-11-13)
 
 
