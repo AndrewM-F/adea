@@ -57,6 +57,12 @@ commands:
               echo "export PATH=\"$HOME/.local/cmake/CMake.app/Contents/bin:\$PATH\"" >> "$BASH_ENV"
               "$HOME/.local/cmake/CMake.app/Contents/bin/cmake" --version
             fi
+            # The release inspection reads the .app.tar.zst with tar, which runs an external zstd; the
+            # Xcode image does not ship one.
+            if [ "$(uname -s)" = Darwin ] && ! command -v zstd >/dev/null; then
+              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install zstd
+              zstd --version
+            fi
   linux-desktop-packages:
     description: The system libraries the Linux desktop build links and launches against
     parameters:
