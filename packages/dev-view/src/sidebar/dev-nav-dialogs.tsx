@@ -455,7 +455,7 @@ export function DevProjectSettingsDialog(
                 </Text>
               }
             >
-              <div class="grid gap-3 sm:grid-cols-2">
+              <div class="grid gap-4 sm:grid-cols-2">
                 <div class="flex flex-col gap-2">
                   <Label for={harnessSelectId}>Harness</Label>
                   <NativeSelect
@@ -500,7 +500,11 @@ export function DevProjectSettingsDialog(
           </section>
         </Show>
         <ErrorAlert message={error()} />
-        <Button type="submit" disabled={busy() || name().trim() === '' || !dirty()}>
+        <Button
+          type="submit"
+          class="self-start"
+          disabled={busy() || name().trim() === '' || !dirty()}
+        >
           {busy() ? 'Saving…' : 'Save changes'}
         </Button>
         <Show when={runtimeReady() && props.bound}>

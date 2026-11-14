@@ -47,7 +47,7 @@ const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
     detail: 'Terminals start when this device’s runtime is ready.',
   },
   'no-project': {
-    icon: () => <FolderOpen aria-hidden="true" />,
+    icon: () => <FolderOpen class="text-primary" aria-hidden="true" />,
     title: 'Select a project',
     detail: 'Pick or add a project to start a terminal.',
   },
