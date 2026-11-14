@@ -9,7 +9,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { HighlightStyle, ensureSyntaxTree } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
-import { highlightTree } from '@lezer/highlight'
+import { highlightTree, tagHighlighter } from '@lezer/highlight'
 
 import {
   CODE_BACKGROUND,
@@ -23,17 +23,24 @@ import {
  *  `search-match` is consumed by the chrome (selection match) instead. */
 const EDITOR_ROLE_TOKENS = [
   'keyword',
+  'storage',
   'string',
   'number',
   'comment',
   'function',
   'variable',
+  'parameter',
+  'property',
+  'field',
+  'member',
   'type',
   'tag',
   'attribute',
   'operator',
   'heading',
   'link',
+  'constant',
+  'punctuation',
   'diff-add',
   'diff-delete',
 ] as const
@@ -50,14 +57,19 @@ describe('editor mirror theme wiring', () => {
   test('every highlight spec colours from a theme token, never a literal', () => {
     expect(EDITOR_HIGHLIGHT_SPECS.length).toBeGreaterThan(0)
     for (const spec of EDITOR_HIGHLIGHT_SPECS) {
-      expect(spec.color).toMatch(/^var\(--[a-z-]+\)$/)
+      // A role newer than the provider may fall back to the role it refines.
+      expect(spec.color).toMatch(/^var\(--[a-z-]+(, (var\(--[a-z-]+\)|inherit))?\)$/)
     }
   })
 
   test('the published editor ramp is consumed role for role', () => {
     const colours = new Set(EDITOR_HIGHLIGHT_SPECS.map((spec) => spec.color))
     for (const role of EDITOR_ROLE_TOKENS) {
-      expect(colours).toContain(`var(--editor-${role})`)
+      const token = `var(--editor-${role}`
+      expect(
+        [...colours].some((colour) => colour?.startsWith(token)),
+        role
+      ).toBe(true)
     }
   })
 
@@ -141,5 +153,64 @@ describe('editor mirror grammars', () => {
 
   test('a name with no grammar stays plain text', async () => {
     expect(await loadLanguageFor('notes/unknown.zzz')).toBeUndefined()
+  })
+})
+
+describe('editor mirror roles follow VS Code scopes', () => {
+  test('a TypeScript file paints each token in the role VS Code gives it', async () => {
+    const language = await loadLanguageFor('a.ts')
+    const doc = [
+      'const user = { name: 1, ok: true }',
+      'class Box { width = 2; area(scale: number) { return this.width * scale } }',
+      'function greet(person, { id }) { return person.name(id) ?? null }',
+    ].join('\n')
+    const state = EditorState.create({ doc, extensions: [language!] })
+    const tree = ensureSyntaxTree(state, state.doc.length, 5000)!
+    // Class names are the specs' colours, so each token reads back as the role it paints.
+    const highlighter = tagHighlighter(
+      EDITOR_HIGHLIGHT_SPECS.map((spec) => ({ tag: spec.tag, class: spec.color! }))
+    )
+    const roles = new Map<string, string>()
+    highlightTree(tree, highlighter, (from, to, classes) => {
+      const text = state.doc.sliceString(from, to)
+      if (!roles.has(text)) roles.set(text, /--editor-([a-z-]+)/.exec(classes)?.[1] ?? classes)
+    })
+    expect(Object.fromEntries(roles)).toMatchObject({
+      const: 'storage',
+      class: 'storage',
+      function: 'storage',
+      return: 'keyword',
+      user: 'variable',
+      name: 'property',
+      ok: 'property',
+      true: 'constant',
+      null: 'constant',
+      this: 'constant',
+      Box: 'type',
+      width: 'field',
+      area: 'function',
+      scale: 'parameter',
+      number: 'type',
+      greet: 'function',
+      person: 'parameter',
+      id: 'parameter',
+      '{': 'punctuation',
+      '.': 'punctuation',
+      '1': 'number',
+    })
+  })
+
+  test('member reads keep the member role apart from keys', async () => {
+    const language = await loadLanguageFor('a.ts')
+    const state = EditorState.create({ doc: 'box.width', extensions: [language!] })
+    const tree = ensureSyntaxTree(state, state.doc.length, 5000)!
+    const highlighter = tagHighlighter(
+      EDITOR_HIGHLIGHT_SPECS.map((spec) => ({ tag: spec.tag, class: spec.color! }))
+    )
+    const roles: string[] = []
+    highlightTree(tree, highlighter, (from, to, classes) => {
+      roles.push(`${state.doc.sliceString(from, to)}=${/--editor-([a-z-]+)/.exec(classes)?.[1]}`)
+    })
+    expect(roles).toEqual(['box=variable', '.=punctuation', 'width=member'])
   })
 })
