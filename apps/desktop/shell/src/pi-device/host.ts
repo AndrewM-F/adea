@@ -316,6 +316,12 @@ export function piHostEnvironment(
     machine?: PiHostMachine
     /** The Cortana add-on's lane for this workspace, while the add-on runs. */
     cortana?: CortanaWorkspaceAccess
+    /**
+     * On a machine that is not the workspace's primary: the file of content key wraps the primary
+     * made for it, which the host opens instead of deriving keys (host-content-keys.ts). A host
+     * without that feature ignores it.
+     */
+    contentKeyWrapsFile?: string
     inherited?: Record<string, string | undefined>
     /** Where an ignored or applied test spend override is reported. */
     log?: (line: string) => void
@@ -343,6 +349,9 @@ export function piHostEnvironment(
     ]),
     CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS: '[]',
     PI_HOST_RELAY_WORKSPACE_ID: pairing.controlPlaneWorkspaceId,
+    ...(input.contentKeyWrapsFile
+      ? { PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE: input.contentKeyWrapsFile }
+      : {}),
     // Provenance on /health: the Control Plane release and the exact bundle digest that runs.
     ...(input.bundle
       ? {
@@ -384,8 +393,10 @@ export function piHostSecrets(
     PI_HOST_RELAY_ENCRYPTION_PRIVATE_KEY: identity.relaySecrets.encryptionPrivateKey,
     PI_HOST_RELAY_PRIMARY_DEVICE_ID: pairing.relay.primaryDeviceId,
     PI_HOST_RELAY_PRIMARY_SIGNING_PUBLIC_KEY: pairing.relay.primarySigningPublicKey,
-    // The Pi host derives each workspace content key version from this root, to open sealed
-    // prompts and seal answers. It is the primary device's own root.
+    // This machine's own content-key root. On the workspace's primary it is the workspace's root,
+    // and the Pi host derives every content key version from it. On any other machine it is not;
+    // that host opens the wraps the primary made for it instead (PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE,
+    // host-content-keys.ts), or, on a host without that feature, cannot open workspace content.
     PI_HOST_RELAY_CONTENT_KEY_SEED: identity.contentKeySeed,
     // While the Cortana add-on runs: the workspace agent's raw bearer token for its loopback
     // context lane. Absent otherwise.
@@ -628,6 +639,8 @@ export function startPiHost(
     identity: PiDeviceIdentity
     /** The kind of machine this host runs on; the desktop unless a headless machine says so. */
     machine?: PiHostMachine
+    /** On a machine that is not the primary: the content key wraps file its host opens. */
+    contentKeyWrapsFile?: string
     /** The Cortana add-on's lane for this workspace, while the add-on runs. */
     cortana?: CortanaWorkspaceAccess
     /** The executable that runs the bundle; the shell's own Bun by default. */

@@ -1,6 +1,8 @@
 // The machine's Pi device plumbing: the keychain seed and the keys derived from it, pairing as a
 // local_device runtime node, the node-signed relay assertion, and the relay client that forwards
 // Adea's lead calls to the loopback Pi host.
+import { hostContentKeyWrapsPath, isNonPrimary } from '../shell/src/pi-device/host-content-keys'
+import { piSyncWrapsPath } from '../shell/src/pi-device/sync/content-keys'
 import { describe, expect, test } from 'bun:test'
 import { createHash, createPublicKey, verify } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -1319,6 +1321,33 @@ describe('Pi device manager', () => {
         inherited: {},
       }).PI_HOST_MACHINE
     ).toBe('desktop')
+  })
+
+  test('a machine that is not the primary hands its host the file of its content key wraps', () => {
+    const base = {
+      dataDir: '/data/pi',
+      port: 3210,
+      pairing,
+      localServicePublicKey: identity.localServicePublicKey,
+      inherited: {},
+    }
+    expect(piHostEnvironment(base).PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE).toBeUndefined()
+    expect(
+      piHostEnvironment({ ...base, contentKeyWrapsFile: '/data/pi-sync/wrk.wraps.json' })
+        .PI_HOST_RELAY_CONTENT_KEY_WRAPS_FILE
+    ).toBe('/data/pi-sync/wrk.wraps.json')
+    // It is the file the synced folder keeps the same wraps in, and only another machine has one.
+    const other = { ...pairing, relay: { ...pairing.relay, primaryDeviceId: 'dev_main' } }
+    expect(isNonPrimary(other)).toBe(true)
+    expect(
+      isNonPrimary({
+        ...pairing,
+        relay: { ...pairing.relay, primaryDeviceId: pairing.runtimeNodeRefId },
+      })
+    ).toBe(false)
+    expect(hostContentKeyWrapsPath('/data', other)).toBe(
+      piSyncWrapsPath('/data', other.controlPlaneWorkspaceId)
+    )
   })
 
   test('a running machine stops serving when Adea raises the minimum version or revokes it, and not when offline', async () => {
