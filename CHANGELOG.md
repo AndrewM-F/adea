@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.129.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.129.0...v0.129.1) (2026-11-14)
+
+
+### Bug Fixes
+
+* **terminal:** unit boundaries after !241 (op count, token-only CSS, acceptance digest) ([bd71b08](https://gitlab.com/adea-ai/ade/adea/commit/bd71b084822963385d16affd93f644a08f94c379))
+
 ## [0.129.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.128.0...v0.129.0) (2026-11-14)
 
 
