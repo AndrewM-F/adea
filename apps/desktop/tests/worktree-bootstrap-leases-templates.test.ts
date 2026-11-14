@@ -35,8 +35,12 @@ import {
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
 import { git, initRepo, scope } from './worktree-fixtures'
 
-// Below this, a 32 MiB byte copy is cache-speed and a clone-vs-copy ratio measures only jitter.
-const COW_RATIO_NOISE_FLOOR_MS = 30
+// Below this, a 32 MiB byte copy is cache-speed and a clone-vs-copy ratio measures only jitter:
+// train cars on Nov 13 saw best-of-5 clones of 10-13 ms against byte copies of 44-47 ms.
+const COW_RATIO_NOISE_FLOOR_MS = 100
+// A real clone takes ~0.5-5 ms, and ~10-13 ms under train load. A 32 MiB byte copy dressed as a
+// clone takes as long as the byte copy itself.
+const COW_CLONE_CEILING_MS = 30
 
 const scratchRoots: string[] = []
 afterAll(() => {
@@ -736,9 +740,9 @@ describe('dependency-template cache', () => {
         // must not hide a slow clone, though: the clone alone is held to the floor (a real
         // clone takes ~0.5-5 ms here; a 32 MiB copy dressed as a clone on a cold disk does not).
         console.log(
-          `CoW dominance: byte copy took ${byteMs.toFixed(1)} ms, under the noise floor — clone held to the floor instead`
+          `CoW dominance: byte copy took ${byteMs.toFixed(1)} ms, under the noise floor; clone held to ${COW_CLONE_CEILING_MS} ms instead`
         )
-        expect(cloneMs).toBeLessThan(COW_RATIO_NOISE_FLOOR_MS)
+        expect(cloneMs).toBeLessThan(COW_CLONE_CEILING_MS)
       } else {
         expect(cloneMs * 3).toBeLessThan(byteMs)
       }
