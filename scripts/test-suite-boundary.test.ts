@@ -32,6 +32,17 @@ function expectPrivateViteCache(source: string) {
 }
 
 describe('test suite boundaries', () => {
+  test('pulls every CI PostgreSQL service through the Dependency Proxy, pinned by digest', () => {
+    const ci = readFileSync(resolve(root, '.gitlab-ci.yml'), 'utf8')
+    const images = [...ci.matchAll(/name: (\S*postgres:\S+)/g)].map((match) => match[1]!)
+    expect(images.length).toBeGreaterThanOrEqual(3)
+    for (const image of images) {
+      expect(image).toMatch(
+        /^\$\{CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX\}\/postgres:[\w.-]+@sha256:[0-9a-f]{64}$/
+      )
+    }
+  })
+
   test('builds the data consumer state dependency before integration route-flow tests', () => {
     const runner = readFileSync(resolve(root, 'scripts/test-integration.mjs'), 'utf8')
     const routeFlow = runner.slice(runner.indexOf('if (plan.routeFiles.length > 0)'))

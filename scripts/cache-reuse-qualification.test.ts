@@ -57,6 +57,7 @@ import {
   withGitExcludesFile,
 } from './vp-local-run.mjs'
 import { matchesPattern, parseVpOutput } from './vite-plus-proof.mjs'
+import { mergeRequestChangedPaths } from './ci-changed-paths.mjs'
 
 const repoRoot = resolve(import.meta.dirname, '..')
 /** One real, small, portable task: the workspace's own build. Its output embeds no checkout path. */
@@ -127,7 +128,46 @@ function toolchainMismatch(): string[] {
 }
 
 const toolchainMatches = toolchainMismatch().length === 0
-const real = clientInstalled && toolchainMatches
+/**
+ * What the real runs depend on: the wrapper and its output parser, this file, the pins, the lockfile, the
+ * build and task configuration, and the package manifests the task graph is read from.
+ */
+const qualificationInputs = [
+  /^scripts\/(vp-local-run|vite-plus-proof|ci-changed-paths)\.mjs$/,
+  /^scripts\/cache-reuse-qualification\.test\.ts$/,
+  /^\.mise\.toml$/,
+  /^bun\.lockb?$/,
+  /^bunfig\.toml$/,
+  /^tsconfig(\.base)?\.json$/,
+  /^\.gitlab-ci\.yml$/,
+  /(^|\/)package\.json$/,
+  /(^|\/)vite\.config\.ts$/,
+]
+
+/**
+ * In a merge request pipeline, the real runs (about two minutes of the unit lane, a third of its test time)
+ * only qualify something when the change touches one of their inputs. Any other pipeline, a local run, or a
+ * change whose paths cannot be read runs them.
+ */
+function qualificationAffected(
+  paths: () => string[],
+  inMergeRequest = Boolean(process.env['CI_MERGE_REQUEST_DIFF_BASE_SHA'])
+): boolean {
+  if (!inMergeRequest) return true
+  try {
+    return paths().some((path) => qualificationInputs.some((input) => input.test(path)))
+  } catch {
+    return true
+  }
+}
+
+const affected = qualificationAffected(() => mergeRequestChangedPaths())
+if (!affected) {
+  console.log(
+    'cache-reuse-qualification: no input of the real runs changed in this merge request; skipping them'
+  )
+}
+const real = clientInstalled && toolchainMatches && affected
 
 interface Run {
   status: number | null
@@ -395,6 +435,25 @@ function assertScanComplete(scan: CacheScan): void {
     `the cache-home scan did not read ${scan.uninspected.length} artifact(s), so it cannot qualify non-leakage:\n${evidence}`
   )
 }
+
+describe('which merge requests run the real qualification', () => {
+  test('only a change to one of its inputs runs it in a merge request; anything else always runs it', () => {
+    const runs = (paths: string[]) => qualificationAffected(() => paths, true)
+    expect(runs(['scripts/vp-local-run.mjs'])).toBe(true)
+    expect(runs(['bun.lock'])).toBe(true)
+    expect(runs(['packages/types/package.json'])).toBe(true)
+    expect(runs(['apps/web/vite.config.ts'])).toBe(true)
+    expect(runs(['.mise.toml'])).toBe(true)
+    expect(runs(['apps/desktop/src/bun/index.ts', 'docs/vite-plus-proof.md'])).toBe(false)
+    expect(runs(['packages/types/src/account-directory.ts'])).toBe(false)
+    expect(
+      qualificationAffected(() => {
+        throw new Error('Missing or invalid immutable pull request refs')
+      }, true)
+    ).toBe(true)
+    expect(qualificationAffected(() => [], false)).toBe(true)
+  })
+})
 
 describe('the pinned toolchain this qualification runs on', () => {
   test('the real cases run on the pinned toolchain, and a different one is not accepted', () => {

@@ -121,10 +121,14 @@ bundled-pins:
 # The lanes accept a database without TLS only on loopback, so scripts/ci-postgres-service.mjs
 # forwards 127.0.0.1:5432 to the service for the rest of the job, then applies the same
 # infra/postgres/init files Compose does. The lanes see the same loopback URLs as a local run.
+# Every PostgreSQL service image comes through the group's Dependency Proxy (a GitLab Free feature;
+# runners log in to it automatically), which caches the Docker Hub image by digest. Pulling from
+# public.ecr.aws hit its anonymous data limit (scripts/docker-pull-backoff.mjs). The ECR mirror and
+# Docker Hub serve the same digests, so compose.yml's pin is still the image CI runs.
 .adea-postgres-service:
   services:
     - &adea-postgres-service
-      name: public.ecr.aws/docker/library/postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+      name: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
       alias: postgres
       variables:
         POSTGRES_DB: agent_hq
@@ -167,7 +171,7 @@ integration:
     - when: on_success
   services:
     - *adea-postgres-service
-    - name: public.ecr.aws/docker/library/postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+    - name: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
       alias: postgres-capture
       variables:
         POSTGRES_PASSWORD: capture
@@ -404,7 +408,7 @@ cloudflare-preview-guard:
     - !reference [.adea-rules, skip-main-push]
     - when: on_success
   services:
-    - name: public.ecr.aws/docker/library/postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+    - name: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
       alias: postgres
       entrypoint: ['sh', '-c']
       command:
