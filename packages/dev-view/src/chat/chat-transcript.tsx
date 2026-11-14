@@ -21,7 +21,10 @@ import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
 import { Marker } from '@adea-ai/ui/components/ui/marker'
 import {
   Message,
+  MessageActions,
   MessageContent,
+  MessageCopyAction,
+  MessageFooter,
   MessageText,
   placeCitationMarkers,
 } from '@adea-ai/ui/components/ui/message'
@@ -484,6 +487,12 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
   const [showTimes, setShowTimes] = createSignal(chatPreferences().showTimes)
   onCleanup(subscribeChatPreferences(() => setShowTimes(chatPreferences().showTimes)))
   const hasReply = () => props.turn().entries.length > 0 || live()
+  // What Copy takes from a finished reply: its prose, not the tool calls between it.
+  const replyText = () =>
+    props
+      .turn()
+      .entries.flatMap((entry) => (entry.type === 'text' && entry.text ? [entry.text] : []))
+      .join('\n\n')
 
   return (
     <>
@@ -542,6 +551,15 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
               <WorkingLine awaitingApproval={props.chat.awaitingApproval === true} />
             </Show>
           </MessageContent>
+          <Show when={!live() && replyText()}>
+            {(text) => (
+              <MessageFooter>
+                <MessageActions>
+                  <MessageCopyAction text={text()} />
+                </MessageActions>
+              </MessageFooter>
+            )}
+          </Show>
         </Message>
       </Show>
     </>

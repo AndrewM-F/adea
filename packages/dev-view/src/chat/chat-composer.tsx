@@ -1,9 +1,10 @@
 import { createComputed, createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js'
 import { AtomicChatComposer } from '@adea-ai/ui/components/conversation/atomic'
-import { Button } from '@adea-ai/ui/components/ui/button'
-import { Label } from '@adea-ai/ui/components/ui/label'
-import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { ModelSelector } from '@adea-ai/ui/components/composites/model-selector'
+import { PromptInputButton } from '@adea-ai/ui/components/composites/prompt-input'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { Bot, Brain, Cpu, ListPlus, MapPin, Rocket, Square, Target } from 'lucide-solid'
+import { ComposerPill } from './composer-pill'
 
 import type { ChatConversation } from './model'
 import type { ChatUsageFigures } from './model/usage'
@@ -89,6 +90,20 @@ export type ChatComposerProps = Readonly<{
 }>
 
 export { chatComposerDisabledReason } from './composer-availability'
+
+/** A launch pin's menu: the default first, as the empty value, then the host's options. */
+function pinOptions(
+  options: readonly { id: string; label: string }[] | undefined,
+  defaultLabel: string
+) {
+  return [
+    { value: '', label: defaultLabel },
+    ...(options ?? []).map((option) => ({
+      value: option.id,
+      label: option.label,
+    })),
+  ]
+}
 
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const [draft, setDraft] = createSignal<ChatDraftValue>(
@@ -419,137 +434,61 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           </Show>
         }
         context={
-          <Show when={decisionReady()}>
-            <div>
+          <Show when={decisionReady() && mode() === 'customize' ? props.customization : undefined}>
+            {(customization) => (
               <div
-                class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted-foreground"
-                aria-label="Launch mode"
+                class="flex min-w-0 flex-wrap items-center gap-1"
+                role="group"
+                aria-label="Customize launch pins"
               >
-                <Label for="dev-chat-composer-agent">Agent</Label>
-                <Show
-                  when={props.agentProfiles && props.agentProfiles.length > 0}
-                  fallback={<span>{props.agentProfile?.label ?? 'Select an agent profile'}</span>}
-                >
-                  <NativeSelect
-                    size="sm"
-                    class="max-w-56"
-                    id="dev-chat-composer-agent"
-                    value={props.agentProfile?.id ?? ''}
-                    onChange={(event) => props.onAgentProfileChange?.(event.currentTarget.value)}
-                    options={[
-                      { value: '', label: 'Select an agent profile' },
-                      ...(props.agentProfiles ?? []).map((profile) => ({
-                        value: profile.id,
-                        label: profile.label,
-                      })),
-                    ]}
+                <ComposerPill
+                  label="Harness"
+                  icon={<Cpu aria-hidden="true" />}
+                  value={customization().harnessId ?? ''}
+                  options={pinOptions(customization().harnessOptions, 'Control Plane default')}
+                  onChange={(value) => customization().onHarnessChange?.(value)}
+                />
+                <ModelSelector
+                  label="Model"
+                  models={composerModelSelectorOptions(customization().modelOptions)}
+                  value={composerModelSelectorValue(customization().modelId)}
+                  // Always searchable: the list is the host's, and its length is not ours to assume.
+                  searchThreshold={0}
+                  onChange={
+                    customization().onModelChange
+                      ? (id) => {
+                          const choice = composerModelChoice(customization().modelOptions, id)
+                          if (choice !== undefined) customization().onModelChange?.(choice)
+                        }
+                      : undefined
+                  }
+                />
+                <Show when={(customization().effortOptions ?? []).length > 0}>
+                  <ComposerPill
+                    label="Reasoning"
+                    icon={<Brain aria-hidden="true" />}
+                    value={customization().effortId ?? ''}
+                    options={pinOptions(customization().effortOptions, 'Harness default')}
+                    onChange={(value) => customization().onEffortChange?.(value || undefined)}
                   />
                 </Show>
-                <Label for="dev-chat-composer-mode">Mode</Label>
-                <NativeSelect
-                  size="sm"
-                  class="max-w-56"
-                  id="dev-chat-composer-mode"
-                  value={mode()}
-                  onChange={(event) => selectMode(event.currentTarget.value as ComposerMode)}
-                  options={[
-                    { value: 'auto', label: 'Auto' },
-                    { value: 'customize', label: 'Customize' },
-                  ]}
-                />
+                <Show when={(customization().runtimeOptions ?? []).length > 0}>
+                  <ComposerPill
+                    label="Location"
+                    icon={<MapPin aria-hidden="true" />}
+                    value={customization().runtimeDefinitionId ?? ''}
+                    options={pinOptions(customization().runtimeOptions, 'Control Plane default')}
+                    onChange={(value) => customization().onRuntimeChange?.(value)}
+                  />
+                </Show>
               </div>
-              <Show when={mode() === 'customize' && props.customization}>
-                {(customization) => (
-                  <div
-                    class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted-foreground"
-                    aria-label="Customize launch pins"
-                  >
-                    <Label for="dev-chat-composer-harness">Harness</Label>
-                    <NativeSelect
-                      size="sm"
-                      class="max-w-56"
-                      id="dev-chat-composer-harness"
-                      value={customization().harnessId ?? ''}
-                      onChange={(event) =>
-                        customization().onHarnessChange?.(event.currentTarget.value)
-                      }
-                      options={[
-                        { value: '', label: 'Control Plane default' },
-                        ...customization().harnessOptions.map((option) => ({
-                          value: option.id,
-                          label: option.label,
-                        })),
-                      ]}
-                    />
-                    <ModelSelector
-                      class="max-w-72"
-                      label="Model"
-                      models={composerModelSelectorOptions(customization().modelOptions)}
-                      value={composerModelSelectorValue(customization().modelId)}
-                      // Always searchable: the list is the host's, and its length is not ours to assume.
-                      searchThreshold={0}
-                      onChange={
-                        customization().onModelChange
-                          ? (id) => {
-                              const choice = composerModelChoice(customization().modelOptions, id)
-                              if (choice !== undefined) customization().onModelChange?.(choice)
-                            }
-                          : undefined
-                      }
-                    />
-                    <Show when={(customization().effortOptions ?? []).length > 0}>
-                      <Label for="dev-chat-composer-effort">Reasoning</Label>
-                      <NativeSelect
-                        size="sm"
-                        class="max-w-40"
-                        id="dev-chat-composer-effort"
-                        value={customization().effortId ?? ''}
-                        onChange={(event) =>
-                          customization().onEffortChange?.(event.currentTarget.value || undefined)
-                        }
-                        options={[
-                          { value: '', label: 'Harness default' },
-                          ...(customization().effortOptions ?? []).map((option) => ({
-                            value: option.id,
-                            label: option.label,
-                          })),
-                        ]}
-                      />
-                    </Show>
-                    <Show when={(customization().runtimeOptions ?? []).length > 0}>
-                      <Label for="dev-chat-composer-runtime">Location</Label>
-                      <NativeSelect
-                        size="sm"
-                        class="max-w-56"
-                        id="dev-chat-composer-runtime"
-                        value={customization().runtimeDefinitionId ?? ''}
-                        onChange={(event) =>
-                          customization().onRuntimeChange?.(event.currentTarget.value)
-                        }
-                        options={[
-                          { value: '', label: 'Control Plane default' },
-                          ...(customization().runtimeOptions ?? []).map((option) => ({
-                            value: option.id,
-                            label: option.label,
-                          })),
-                        ]}
-                      />
-                    </Show>
-                  </div>
-                )}
-              </Show>
-            </div>
+            )}
           </Show>
         }
         notices={
           <div class="flex flex-col gap-0.5 text-xs text-muted-foreground">
             <p id="dev-chat-composer-status" role="status">
-              <Show
-                when={disabledReason()}
-                fallback="Input is sent with the current runtime generation."
-              >
-                {(reason) => reason()}
-              </Show>
+              <Show when={disabledReason()}>{(reason) => reason()}</Show>
             </p>
             <Show when={decisionReady() && resolvedLocation()}>
               {(label) => (
@@ -557,9 +496,6 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                   Running on {label()}
                 </p>
               )}
-            </Show>
-            <Show when={decisionReady() && mode() === 'customize'}>
-              <p>Pins save to the Control Plane.</p>
             </Show>
             <Show when={decisionReady() && resolutionStatus()}>
               {(status) => <p role="alert">{status()}</p>}
@@ -578,15 +514,40 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               )}
             </Show>
             <Show when={decisionReady()}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
+              <ComposerPill
+                label="Agent"
+                icon={<Bot aria-hidden="true" />}
+                value={props.agentProfile?.id ?? ''}
+                placeholder={props.agentProfile?.label ?? 'Select an agent profile'}
+                options={(props.agentProfiles ?? []).map((profile) => ({
+                  value: profile.id,
+                  label: profile.label,
+                }))}
+                onChange={
+                  props.agentProfiles && props.agentProfiles.length > 0
+                    ? (id) => props.onAgentProfileChange?.(id)
+                    : undefined
+                }
+              />
+              <ComposerPill
+                label="Mode"
+                value={mode()}
+                options={[
+                  { value: 'auto', label: 'Auto' },
+                  { value: 'customize', label: 'Customize' },
+                ]}
+                onChange={(value) => selectMode(value as ComposerMode)}
+              />
+              <PromptInputButton
+                aria-label={resolving() ? 'Resolving…' : 'Resolve & launch'}
+                tooltip={resolving() ? 'Resolving…' : 'Resolve & launch'}
                 disabled={disabled() || resolving() || draft().text.trim().length === 0}
                 onClick={() => void resolve()}
               >
-                {resolving() ? 'Resolving…' : 'Resolve & launch'}
-              </Button>
+                <Show when={resolving()} fallback={<Rocket />}>
+                  <Spinner size="sm" label={false} />
+                </Show>
+              </PromptInputButton>
             </Show>
           </>
         }
@@ -594,38 +555,35 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
           <>
             <Show when={props.usage}>{(usage) => <ChatUsage usage={usage()} />}</Show>
             <Show when={props.busy}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
+              <PromptInputButton
+                aria-label="Stop"
+                tooltip="Stop"
                 disabled={disabled() || stopUnavailable()}
                 onClick={() => props.onStop?.()}
               >
-                Stop
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
+                <Square class="fill-current" />
+              </PromptInputButton>
+              <PromptInputButton
+                aria-label="Steer"
+                tooltip="Steer: act on this now"
                 disabled={disabled() || steerUnavailable() || draft().text.trim().length === 0}
                 onClick={() =>
                   void submit({ text: draft().text, blocks: draft().blocks, action: 'steer' })
                 }
               >
-                Steer
-              </Button>
+                <Target />
+              </PromptInputButton>
               <Show when={!queueUnavailable()}>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
+                <PromptInputButton
+                  aria-label="Queue"
+                  tooltip="Queue: run after the current work"
                   disabled={disabled() || draft().text.trim().length === 0}
                   onClick={() =>
                     void submit({ text: draft().text, blocks: draft().blocks, action: 'queue' })
                   }
                 >
-                  Queue
-                </Button>
+                  <ListPlus />
+                </PromptInputButton>
               </Show>
             </Show>
           </>

@@ -14,6 +14,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
 import type { ComposerDecisionInputs, DecisionResolutionRequest } from '@adea-ai/dev-view/chat'
+import { chooseComposerPill, composerPill, expectComposerPill } from './helpers/composer-pills'
 
 declare global {
   interface Window {
@@ -148,13 +149,9 @@ test('ChatView without a decision contract hides CP selection and keeps ordinary
   const errors = trackPageErrors(page)
   await openDecisionHarness(page, 'none')
 
-  await expect(page.getByLabel('Mode', { exact: true })).toHaveCount(0)
+  await expect(composerPill(page, 'Mode')).toHaveCount(0)
   await expect(page.getByText('Agent', { exact: true })).toHaveCount(0)
-  await expect(
-    page.getByText('Pins save to the Control Plane.', {
-      exact: true,
-    })
-  ).toHaveCount(0)
+  await expect(page.getByRole('group', { name: 'Customize launch pins' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Resolve & launch' })).toHaveCount(0)
 
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
@@ -179,7 +176,7 @@ test('partial decision wiring preserves authorized Send and Steer for an active 
   for (const readiness of ['none', 'request-only', 'consumer-only'] as const) {
     await page.evaluate((value) => window.chatViewDecisionHarness.setReadiness(value), readiness)
     await expect(page.getByRole('button', { name: 'Resolve & launch' })).toHaveCount(0)
-    await expect(page.getByLabel('Mode', { exact: true })).toHaveCount(0)
+    await expect(composerPill(page, 'Mode')).toHaveCount(0)
     const sent = `Send with ${readiness} decision wiring.`
     await composer.fill(sent)
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
@@ -206,32 +203,23 @@ test('ChatView requires both decision inputs, resets hidden Customize state, and
   const errors = trackPageErrors(page)
   await openDecisionHarness(page, 'ready')
 
-  const mode = page.getByLabel('Mode', { exact: true })
-  await expect(mode).toHaveValue('auto')
-  await mode.selectOption('customize')
-  await expect(
-    page.getByText('Pins save to the Control Plane.', {
-      exact: true,
-    })
-  ).toBeVisible()
+  await expectComposerPill(page, 'Mode', 'Auto')
+  await chooseComposerPill(page, 'Mode', 'Customize')
+  await expect(page.getByRole('group', { name: 'Customize launch pins' })).toBeVisible()
 
   // A consumer without its authoritative request factory is not a usable
   // decision capability. Removing it hides the entire decision surface.
   await page.evaluate(() => window.chatViewDecisionHarness.setReadiness('consumer-only'))
-  await expect(page.getByLabel('Mode', { exact: true })).toHaveCount(0)
+  await expect(composerPill(page, 'Mode')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Resolve & launch' })).toHaveCount(0)
-  await expect(
-    page.getByText('Pins save to the Control Plane.', {
-      exact: true,
-    })
-  ).toHaveCount(0)
+  await expect(page.getByRole('group', { name: 'Customize launch pins' })).toHaveCount(0)
 
   await page.evaluate(() => window.chatViewDecisionHarness.setReadiness('request-only'))
-  await expect(page.getByLabel('Mode', { exact: true })).toHaveCount(0)
+  await expect(composerPill(page, 'Mode')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Resolve & launch' })).toHaveCount(0)
 
   await page.evaluate(() => window.chatViewDecisionHarness.setReadiness('ready'))
-  await expect(mode).toHaveValue('auto')
+  await expectComposerPill(page, 'Mode', 'Auto')
 
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
   await composer.fill('Inspect the selected release candidate.')
@@ -270,7 +258,7 @@ test('Customize model pin uses the searchable ModelSelector with disabled reason
   await openDecisionHarness(page, 'ready')
   // Auto pins nothing, so no model control is offered.
   await expect(page.getByRole('group', { name: 'Model', exact: true })).toHaveCount(0)
-  await page.getByLabel('Mode', { exact: true }).selectOption('customize')
+  await chooseComposerPill(page, 'Mode', 'Customize')
 
   const model = page.getByRole('group', { name: 'Model', exact: true })
   await expect(model).toBeVisible()
@@ -458,7 +446,7 @@ test('a delayed decision is fenced when its seam disappears and ordinary send re
   // Restore the same request and consumer identities before the reply lands:
   // the earlier invalidation must remain latched across an A→B→A transition.
   await page.evaluate(() => window.chatViewDecisionHarness.setReadiness('deferred'))
-  await expect(page.getByLabel('Mode', { exact: true })).toBeVisible()
+  await expect(composerPill(page, 'Mode')).toBeVisible()
   await page.evaluate(async () => window.chatViewDecisionHarness.resolvePending())
   const result = await page.evaluate(() => window.chatViewDecisionHarness.report())
   expect(result.outcomes).toEqual([])
@@ -545,9 +533,8 @@ test('renders the canonical conversation surface: transcript rows, live status, 
   // sending clears the draft, and the busy surface offers Stop and Steer.
   const composer = page.getByRole('textbox', { name: 'Message runtime' })
   await expect(composer).toBeEnabled()
-  await expect(page.locator('#dev-chat-composer-status')).toContainText(
-    'Input is sent with the current runtime generation.'
-  )
+  // A usable composer says nothing about itself: the status line is empty.
+  await expect(page.locator('#dev-chat-composer-status')).toHaveText('')
   await composer.fill('Watch the staging rollout while I review.')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(composer).toHaveValue('')

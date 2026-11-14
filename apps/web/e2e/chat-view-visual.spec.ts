@@ -81,8 +81,8 @@ for (const state of states) {
 
         // This fixture has no authoritative Control Plane decision seam.
         // Preserve the ordinary composer without offering unwired launch controls.
-        await expect(page.locator('#dev-chat-composer-agent')).toHaveCount(0)
-        await expect(page.locator('#dev-chat-composer-mode')).toHaveCount(0)
+        await expect(page.getByRole('button', { name: /^Agent: / })).toHaveCount(0)
+        await expect(page.getByRole('button', { name: /^Mode: / })).toHaveCount(0)
         await expect(page.getByRole('button', { name: 'Resolve launch decision' })).toHaveCount(0)
 
         if (state === 'conversation') {
