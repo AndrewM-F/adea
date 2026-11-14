@@ -17,9 +17,11 @@ afterAll(async () => {
 })
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+// A turn's actions are icons named by aria-label; a status action (Retry) is a word.
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find(
-    (candidate) => candidate.textContent?.trim() === label
+    (candidate) =>
+      candidate.getAttribute('aria-label') === label || candidate.textContent?.trim() === label
   )
 
 function message(overrides: Partial<MessageSummary> = {}): MessageSummary {
@@ -166,7 +168,8 @@ test('row actions open the thread, edit and delete, and a thread reply has no Th
     onThreadIntent: (id) => calls.push(`intent:${id}`),
   })
   expect(document.body.textContent).toContain('edited')
-  button('Thread')!.dispatchEvent(new Event('focus'))
+  // Hover is the intent signal; the tooltip focus gate only passes focus that follows a Tab.
+  button('Thread')!.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }))
   button('Thread')!.click()
   button('Edit')!.click()
   button('Delete')!.click()

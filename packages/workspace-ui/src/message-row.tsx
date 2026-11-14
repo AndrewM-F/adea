@@ -8,7 +8,9 @@ import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   Message,
+  MessageAction,
   MessageActions,
+  MessageCopyAction,
   MessageContent,
   MessageFooter,
   MessageHeader,
@@ -362,30 +364,28 @@ export function MessageRow(props: {
             <span role="status">Sending…</span>
           </Show>
           <MessageActions>
+            <Show when={!props.message.deleted && props.message.bodyText}>
+              {(text) => <MessageCopyAction text={text()} />}
+            </Show>
             <Show when={canOpenThread()}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="2xs"
+              <MessageAction
+                label="Thread"
                 onClick={() => props.onOpenThread?.(props.message.id)}
                 onPointerEnter={() => props.onThreadIntent?.(props.message.id)}
                 onFocus={() => props.onThreadIntent?.(props.message.id)}
               >
                 <MessageSquareReply />
-                Thread
-              </Button>
+              </MessageAction>
             </Show>
             <Show when={props.onEdit && !props.message.deleted}>
-              <Button type="button" variant="ghost" size="2xs" onClick={() => props.onEdit?.()}>
+              <MessageAction label="Edit" onClick={() => props.onEdit?.()}>
                 <Pencil />
-                Edit
-              </Button>
+              </MessageAction>
             </Show>
             <Show when={props.onDelete && !props.message.deleted}>
-              <Button type="button" variant="ghost" size="2xs" onClick={() => props.onDelete?.()}>
+              <MessageAction label="Delete" onClick={() => props.onDelete?.()}>
                 <Trash2 />
-                Delete
-              </Button>
+              </MessageAction>
             </Show>
             <Show when={!own()}>{retryButton()}</Show>
           </MessageActions>
