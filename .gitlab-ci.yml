@@ -404,9 +404,39 @@ cloudflare-preview-guard:
   # pg_restore against the 18 server. Drop this once the v1 templates use it (ci-templates 1.5.9).
   image:
     name: registry.gitlab.com/adea-ai/misc/ci-templates/ci:2026.11.5-7
+  # Only a change that can reach a proof runs it. The list is closed over what the proofs execute:
+  # the built-Worker proof builds the whole web app, which imports nearly every workspace package,
+  # so all of apps/web and packages count, with the root build and TypeScript configs, the patches,
+  # the PostgreSQL setup, fixtures, every CI script (lane selection included) and the proofs' own
+  # scripts. What skips them is a change confined to desktop, mobile, docs or unrelated scripts
+  # (14 of the last 52 merges to main). In their first 29 hours of merge trains the three proofs ran
+  # in every car (38 finished runs, about 4.5 minutes of a tests slot each) and never failed.
   rules:
     - !reference [.adea-rules, skip-main-push]
-    - when: on_success
+    - changes:
+        - .gitlab-ci.yml
+        - package.json
+        - bun.lock
+        - bunfig.toml
+        - tsconfig.json
+        - tsconfig.base.json
+        - vite.config.ts
+        - patches/**/*
+        - compose.yml
+        - infra/postgres/**/*
+        - fixtures/**/*
+        - packages/**/*
+        - apps/web/**/*
+        - scripts/ci-*
+        - scripts/tsconfig.*
+        - scripts/fresh-postgres-acceptance/**/*
+        - scripts/disposable-postgres*
+        - scripts/disposable-postgres*/**/*
+        - scripts/built-worker-desktop-auth-cli.ts
+        - scripts/db-proof-service.mjs
+        - scripts/capture-provisioning.mjs
+        - scripts/run-with-capture-provisioning.mjs
+        - scripts/self-hosted-auth-lifecycle.ts
   services:
     - name: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/postgres:18@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
       alias: postgres

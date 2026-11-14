@@ -644,6 +644,41 @@ describe('test suite boundaries', () => {
     const base = pipeline['.adea-db-proof']!
     // Ready merge requests only, and a prose-docs-only change skips the proof.
     expect(base.rules![0]).toEqual(['.adea-rules', 'skip-main-push'])
+    // Only a change that can reach a proof runs it; the list must keep covering every input.
+    const changes = (base.rules![1] as { changes: string[] }).changes
+    for (const path of [
+      '.gitlab-ci.yml',
+      'bun.lock',
+      'tsconfig.base.json',
+      'vite.config.ts',
+      'infra/postgres/**/*',
+      'fixtures/**/*',
+      'packages/**/*',
+      'apps/web/**/*',
+      'scripts/ci-*',
+      'scripts/tsconfig.*',
+      'scripts/fresh-postgres-acceptance/**/*',
+      'scripts/db-proof-service.mjs',
+    ]) {
+      expect(changes).toContain(path)
+    }
+    // Inputs a narrower list once missed: the web build helpers outside src, the base tsconfig the
+    // proof tsconfigs extend, and the lane-selection scripts. Each must match a pattern.
+    const matches = (file: string) => changes.some((pattern) => new Bun.Glob(pattern).match(file))
+    for (const file of [
+      'apps/web/start/solid-compile.ts',
+      'tsconfig.base.json',
+      'scripts/ci-lane-selection.mjs',
+      'scripts/ci-changed-paths.mjs',
+      'packages/ui/src/index.ts',
+      'scripts/disposable-postgres-signal/child.ts',
+    ]) {
+      expect(matches(file)).toBe(true)
+    }
+    for (const file of ['apps/desktop/src/bun/index.ts', 'docs/guide.md', 'apps/mobile/app.json']) {
+      expect(matches(file)).toBe(false)
+    }
+    expect(base.rules).toHaveLength(2)
     expect(pipeline['.adea-db-proof-selection']!.script!.join('\n')).toContain(
       'node scripts/ci-lane-selection.mjs database'
     )
