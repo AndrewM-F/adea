@@ -4,7 +4,7 @@
 // or later), because the bundle is not part of this repository.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -21,6 +21,12 @@ import {
 
 const bundle = process.env.ADEA_PI_HOST_BUNDLE
 const live = bundle ? describe : describe.skip
+// A child's own thread (its run read over the relay, and replies to it) needs a host that serves
+// `pi-durable.lead.child-message` (Control Plane !54); an older bundle skips those checks.
+const childThread =
+  bundle && readFileSync(bundle, 'utf8').includes('pi-durable.lead.child-message')
+    ? test
+    : test.skip
 
 const API_KEY = 'sk-live-test-key'
 const PORT = 3293
@@ -39,6 +45,7 @@ live('a durable lead turn on the real Pi host, with no account', () => {
       body: any
     }
   const v1 = () => `/v1/workspaces/${workspace}`
+  let delegated: { messageId: string; status: any } | undefined
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'local-agent-live-'))
@@ -183,6 +190,7 @@ live('a durable lead turn on the real Pi host, with no account', () => {
   test('a child the lead delegates to runs on this machine and its conclusion joins the conversation', async () => {
     const { messageId, status } = await runTurn('please delegate the ferry research')
     expect(status.state).toBe('completed')
+    delegated = { messageId, status }
     const conclusions = async () => {
       const listed = await request('GET', `${v1()}/channels/${channelId}/messages?limit=50`)
       const opened = await Promise.all(
@@ -199,4 +207,32 @@ live('a durable lead turn on the real Pi host, with no account', () => {
     }
     expect(await conclusions()).toHaveLength(1)
   }, 90_000)
+
+  childThread(
+    "a child's own run opens in its thread, and a finished child takes no reply",
+    async () => {
+      const { messageId, status } = delegated!
+      const read = (await agent.invoke('turns', 'children', [messageId, status, {}])) as any
+      const child = read.childObservations.children[0]
+      expect(child.runtimeSessionId).toMatch(/^ses_/)
+      // The child's page is sealed under the lead turn's prompt message and opened here.
+      const page = (await agent.invoke('events', 'sessionEvents', [
+        { runtimeSessionId: child.runtimeSessionId, messageId, afterSeq: 0, waitMs: 0 },
+      ])) as any
+      expect(page.events.length).toBeGreaterThan(0)
+      expect(JSON.stringify(page.events)).toContain(CHILD_CONCLUSION)
+      // The child has finished, so a reply is refused rather than starting a run.
+      const reply = agent.invoke('events', 'messageChild', [
+        {
+          dispatchId: status.dispatchId,
+          delegationId: child.delegationId,
+          messageId,
+          requestId: `pi-child-message:${randomBytes(16).toString('hex')}`,
+          text: 'Also check the evening ferry.',
+        },
+      ])
+      await expect(reply).rejects.toThrow('PI_CHILD_NOT_RUNNING')
+    },
+    60_000
+  )
 })

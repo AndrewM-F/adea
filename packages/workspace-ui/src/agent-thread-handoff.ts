@@ -1,0 +1,33 @@
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * What the lead asked one child job to do, read from the lead's own events: the lead's
+ * `subagent.observed` call for the child (`subagent:<delegationId>`) names the `delegate_child`
+ * call that started it, and that call's input carries the objective. Undefined until both have
+ * arrived, or when the input was not sent inline.
+ */
+export function childHandoff(
+  events: readonly RuntimeEvent[],
+  delegationId: string
+): string | undefined {
+  const linkId = `subagent:${delegationId}`
+  let parentCallId: string | undefined
+  for (const event of events) {
+    if (event.kind !== 'subagent.observed' || !isRecord(event.payload)) continue
+    if (event.payload.callId !== linkId) continue
+    if (typeof event.payload.parentCallId === 'string') parentCallId = event.payload.parentCallId
+  }
+  if (!parentCallId) return undefined
+  for (const event of events) {
+    if (!event.kind.startsWith('tool.') || !isRecord(event.payload)) continue
+    if (event.payload.callId !== parentCallId) continue
+    const input = event.payload.input
+    if (!isRecord(input) || input.type !== 'inline' || !isRecord(input.value)) continue
+    const objective = input.value.objective
+    if (typeof objective === 'string' && objective.trim()) return objective.trim()
+  }
+  return undefined
+}

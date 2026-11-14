@@ -117,9 +117,12 @@ test("a group conversation's turns and their child jobs show as its threads", as
     ['turns', 'w', 'group-1', { limit: 20 }],
     ['children', 'w', 'g2', { limit: 50 }],
   ])
-  expect(document.querySelector('[aria-label="Lead child jobs"]')!.textContent).toContain(
-    'researcher'
-  )
+  // Each child job is its own thread: a tab beside Octy's.
+  expect(
+    [...document.querySelectorAll('[aria-label="Agents in this turn"] [role="tab"]')].map(
+      (tab) => tab.textContent
+    )
+  ).toEqual(['OOcty', 'Rresearcher'])
   expect(
     [...document.querySelectorAll('[aria-label="Earlier threads"] li')].map(
       (row) => row.textContent

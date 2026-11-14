@@ -119,6 +119,45 @@ export type LeadTurnEventsRequest = Readonly<{
   limit?: number
 }>
 
+/** One page of one session's own runtime events (a child job's run), opened and decoded. */
+export type LeadSessionEventsPage = Readonly<{
+  contractVersion: 1
+  runtimeSessionId: string
+  /** Seqs `afterSeq + 1 ..= nextSeq`, gap-free. */
+  events: readonly RuntimeEvent[]
+  nextSeq: number
+  /** The session's run is terminal and every event has been delivered. */
+  complete: boolean
+}>
+
+export type LeadSessionEventsRequest = Readonly<{
+  /** The session to read: a child job's own run. */
+  runtimeSessionId: string
+  /** The lead turn's prompt message, which the machine binds the page's seal to. */
+  messageId: string
+  afterSeq: number
+  waitMs: number
+  limit?: number
+}>
+
+/** A person's reply to one running child job of a lead turn. */
+export type LeadChildMessageRequest = Readonly<{
+  dispatchId: string
+  delegationId: string
+  /** The lead turn's prompt message; the text is sealed under it for the machine. */
+  messageId: string
+  /** `pi-child-message:<32 hex>`, one per message; a retry repeats it. */
+  requestId: string
+  text: string
+}>
+
+/** What the machine did with a reply: the child's run took it, or it already had. */
+export type LeadChildMessageResult = Readonly<{
+  outcome: 'delivered' | 'already_delivered'
+  requestId: string
+  child: Readonly<{ delegationId: string; state: string }>
+}>
+
 type Seal = Readonly<{ ckv: number; nonce: string; ciphertext: string }>
 
 /** This session's end of content sealed under the workspace content key, with the machine. */
@@ -286,12 +325,26 @@ const LEAD_TURN_EVENTS_WAIT_MAX_MS = 8_000
 const LEAD_TURN_EVENTS_LIMIT_MAX = 256
 const SEAL_BASE64URL = /^[A-Za-z0-9_-]+$/
 const QUESTION_REQUEST_ID = /^pi-question:[0-9a-f]{32}$/
+const CHILD_MESSAGE_REQUEST_ID = /^pi-child-message:[0-9a-f]{32}$/
+const DELEGATION_ID = /^dlg_[0-9A-HJKMNP-TV-Z]{26}$/
+/** The longest reply a person can send a running child, in characters. */
+export const LEAD_CHILD_MESSAGE_MAX_CHARS = 8192
 const QUESTION_ANSWER_SCHEMA_VERSION = 'pi-lead-question-answer/v1'
 const QUESTION_OUTCOMES = new Set(['answered', 'already_answered', 'expired'])
 const APPROVAL_ANSWER_SCHEMA_VERSION = 'pi-lead-approval-answer/v1'
 const APPROVAL_ID = /^int_[0-9A-HJKMNP-TV-Z]{26}$/
 const EFFECT_DIGEST = /^sha256:[0-9a-f]{64}$/
 const DISPATCH_ID = /^dispatch_[0-9a-f]{32}$/
+const CHILD_STATES = new Set([
+  'requested',
+  'dispatched',
+  'running',
+  'awaiting_input',
+  'completed',
+  'failed',
+  'cancelled',
+  'manual_intervention',
+])
 const EXECUTION_STATES = new Set([
   'starting',
   'running',
@@ -570,20 +623,29 @@ const refuse = (reason: string): never => {
   throw new LeadTurnEventsError(reason)
 }
 
-/**
- * Opens and checks one events page against its request. Any departure from the contract refuses the
- * whole page, so a caller never holds a partial or reordered one.
- */
-export async function openLeadTurnEventsPage(
+type SealedEventsScope = Readonly<{
+  /** The page's own id key and the value the request named. */
+  idKey: 'dispatchId' | 'runtimeSessionId'
+  id: string
+  /** The seal's field, bound to the first seq the page covers. */
+  field: string
+  runtimeSessionId: string
+  messageId: string
+  afterSeq: number
+  limit?: number
+}>
+
+/** Opens and checks one sealed events page; any departure from the contract refuses it whole. */
+async function openSealedEventsPage(
   data: unknown,
-  request: LeadTurnEventsRequest,
+  scope: SealedEventsScope,
   content: Pick<RelayLeadContent, 'openField'>
-): Promise<LeadTurnEventsPage> {
+): Promise<Readonly<{ events: readonly RuntimeEvent[]; nextSeq: number; complete: boolean }>> {
   if (!isRecord(data)) return refuse('page')
-  if (!exactlyKeys(data, ['complete', 'contractVersion', 'dispatchId', 'events', 'nextSeq']))
+  if (!exactlyKeys(data, ['complete', 'contractVersion', scope.idKey, 'events', 'nextSeq']))
     refuse('page keys')
   if (data.contractVersion !== LEAD_TURN_EVENTS_CONTRACT_VERSION) refuse('contractVersion')
-  if (data.dispatchId !== request.dispatchId) refuse('dispatchId')
+  if (data[scope.idKey] !== scope.id) refuse(scope.idKey)
   if (typeof data.complete !== 'boolean') refuse('complete')
   if (!Number.isSafeInteger(data.nextSeq)) refuse('nextSeq')
   const seal = data.events
@@ -598,11 +660,10 @@ export async function openLeadTurnEventsPage(
     !SEAL_BASE64URL.test(seal.ciphertext)
   )
     return refuse('events seal')
-  // The seal is bound to the first seq the page covers, so a page cannot be replayed at another.
-  const firstSeq = request.afterSeq + 1
+  const firstSeq = scope.afterSeq + 1
   let plaintext: string
   try {
-    plaintext = await content.openField(request.messageId, `events:${firstSeq}`, {
+    plaintext = await content.openField(scope.messageId, scope.field, {
       ckv: seal.ckv as number,
       nonce: seal.nonce,
       ciphertext: seal.ciphertext,
@@ -617,8 +678,7 @@ export async function openLeadTurnEventsPage(
     return refuse('events json')
   }
   if (!Array.isArray(list)) return refuse('events list')
-  if (list.length > (request.limit ?? LEAD_TURN_EVENTS_LIMIT_MAX)) refuse('events limit')
-  const runtimeSessionId = `pi-lead:${request.dispatchId}`
+  if (list.length > (scope.limit ?? LEAD_TURN_EVENTS_LIMIT_MAX)) refuse('events limit')
   const events = list.map((value: unknown, index) => {
     let event: RuntimeEvent
     try {
@@ -628,18 +688,104 @@ export async function openLeadTurnEventsPage(
     } catch (error) {
       return refuse(`event ${index}: ${error instanceof Error ? error.message : 'invalid'}`)
     }
-    if (event.runtimeSessionId !== runtimeSessionId) refuse(`event ${index}: runtimeSessionId`)
+    if (event.runtimeSessionId !== scope.runtimeSessionId)
+      refuse(`event ${index}: runtimeSessionId`)
     if (event.generation !== 1) refuse(`event ${index}: generation`)
     if (event.seq !== String(firstSeq + index)) refuse(`event ${index}: seq`)
     return event
   })
-  if (data.nextSeq !== request.afterSeq + events.length) refuse('nextSeq')
-  return Object.freeze({
-    contractVersion: LEAD_TURN_EVENTS_CONTRACT_VERSION,
-    dispatchId: request.dispatchId,
+  if (data.nextSeq !== scope.afterSeq + events.length) refuse('nextSeq')
+  return {
     events: Object.freeze(events),
     nextSeq: data.nextSeq as number,
     complete: data.complete as boolean,
+  }
+}
+
+/**
+ * Opens and checks one events page against its request. Any departure from the contract refuses the
+ * whole page, so a caller never holds a partial or reordered one.
+ */
+export async function openLeadTurnEventsPage(
+  data: unknown,
+  request: LeadTurnEventsRequest,
+  content: Pick<RelayLeadContent, 'openField'>
+): Promise<LeadTurnEventsPage> {
+  // The seal is bound to the first seq the page covers, so a page cannot be replayed at another.
+  const page = await openSealedEventsPage(
+    data,
+    {
+      idKey: 'dispatchId',
+      id: request.dispatchId,
+      field: `events:${request.afterSeq + 1}`,
+      runtimeSessionId: `pi-lead:${request.dispatchId}`,
+      messageId: request.messageId,
+      afterSeq: request.afterSeq,
+      ...(request.limit === undefined ? {} : { limit: request.limit }),
+    },
+    content
+  )
+  return Object.freeze({
+    contractVersion: LEAD_TURN_EVENTS_CONTRACT_VERSION,
+    dispatchId: request.dispatchId,
+    ...page,
+  })
+}
+
+/**
+ * Opens and checks one page of a session's own events (a child job's run). The machine seals it
+ * under the lead turn's prompt message, bound to the session and the first seq it covers.
+ */
+export async function openLeadSessionEventsPage(
+  data: unknown,
+  request: LeadSessionEventsRequest,
+  content: Pick<RelayLeadContent, 'openField'>
+): Promise<LeadSessionEventsPage> {
+  const page = await openSealedEventsPage(
+    data,
+    {
+      idKey: 'runtimeSessionId',
+      id: request.runtimeSessionId,
+      field: `session-events:${request.runtimeSessionId}:${request.afterSeq + 1}`,
+      runtimeSessionId: request.runtimeSessionId,
+      messageId: request.messageId,
+      afterSeq: request.afterSeq,
+      ...(request.limit === undefined ? {} : { limit: request.limit }),
+    },
+    content
+  )
+  return Object.freeze({
+    contractVersion: LEAD_TURN_EVENTS_CONTRACT_VERSION,
+    runtimeSessionId: request.runtimeSessionId,
+    ...page,
+  })
+}
+
+/** A fresh child message request id: `pi-child-message:` and 32 random hex digits. */
+export function newLeadChildMessageRequestId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return `pi-child-message:${[...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
+}
+
+const invalid = (): never => {
+  throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
+}
+
+/** Decodes the machine's account of a reply to a child; anything else is refused. */
+export function decodeLeadChildMessageResult(
+  data: unknown,
+  request: Pick<LeadChildMessageRequest, 'dispatchId' | 'delegationId' | 'requestId'>
+): LeadChildMessageResult {
+  if (!isRecord(data) || data.dispatchId !== request.dispatchId) return invalid()
+  if (data.requestId !== request.requestId) invalid()
+  if (data.outcome !== 'delivered' && data.outcome !== 'already_delivered') invalid()
+  const child = data.child
+  if (!isRecord(child) || child.delegationId !== request.delegationId) return invalid()
+  if (typeof child.state !== 'string' || !CHILD_STATES.has(child.state)) invalid()
+  return Object.freeze({
+    outcome: data.outcome as LeadChildMessageResult['outcome'],
+    requestId: request.requestId,
+    child: Object.freeze({ delegationId: request.delegationId, state: child.state as string }),
   })
 }
 
@@ -833,6 +979,16 @@ export function createRelayLeadClient(
     string,
     Readonly<{ issuedAt: string; payload: Record<string, unknown> }>
   >()
+  /** Each reply's unsettled attempt, so a retry is the very command its first attempt sent. */
+  const messageAttempts = new Map<
+    string,
+    Readonly<{
+      issuedAt: string
+      messageId: string
+      text: string
+      payload: Record<string, unknown>
+    }>
+  >()
   const answerAttempts = new Map<
     string,
     Readonly<{
@@ -1015,6 +1171,91 @@ export function createRelayLeadClient(
         ...(request.limit === undefined ? {} : { limit: request.limit }),
       })
       return openLeadTurnEventsPage(data, request, options.content)
+    },
+    /**
+     * One page of a session's own runtime events (a child job's run) after `afterSeq`, sealed by
+     * the machine under the lead turn's prompt message and opened here.
+     */
+    async sessionEvents(request: LeadSessionEventsRequest): Promise<LeadSessionEventsPage> {
+      if (
+        typeof request.runtimeSessionId !== 'string' ||
+        !/^(?:pi-lead:dispatch_[a-f0-9]{32}|ses_[0-9A-HJKMNP-TV-Z]{26})$/.test(
+          request.runtimeSessionId
+        ) ||
+        typeof request.messageId !== 'string' ||
+        !request.messageId ||
+        !Number.isSafeInteger(request.afterSeq) ||
+        request.afterSeq < 0 ||
+        !Number.isSafeInteger(request.waitMs) ||
+        request.waitMs < 0 ||
+        request.waitMs > LEAD_TURN_EVENTS_WAIT_MAX_MS ||
+        (request.limit !== undefined &&
+          (!Number.isSafeInteger(request.limit) ||
+            request.limit < 1 ||
+            request.limit > LEAD_TURN_EVENTS_LIMIT_MAX))
+      )
+        throw new RelayLeadError('LEAD_TURN_EVENTS_REQUEST_INVALID', 0)
+      if (!options.content) throw new RelayLeadError('RELAY_CONTENT_KEY_UNAVAILABLE', 0)
+      const { data } = await read(`${LEAD}/session-events`, 'pi-durable.lead.session-events', {
+        runtimeSessionId: request.runtimeSessionId,
+        messageId: request.messageId,
+        afterSeq: request.afterSeq,
+        waitMs: request.waitMs,
+        ...(request.limit === undefined ? {} : { limit: request.limit }),
+      })
+      return openLeadSessionEventsPage(data, request, options.content)
+    },
+    /**
+     * Sends a person's reply to one running child job, sealed for the machine under the lead
+     * turn's prompt message. The machine opens it only for the person who started the turn and
+     * steers it into the child's run; a child that is not running refuses with
+     * `PI_CHILD_NOT_RUNNING`. A retry of the same request id is the same message.
+     */
+    async messageChild(request: LeadChildMessageRequest): Promise<LeadChildMessageResult> {
+      const text = typeof request.text === 'string' ? request.text.trim() : ''
+      if (
+        !DISPATCH_ID.test(String(request.dispatchId)) ||
+        !DELEGATION_ID.test(String(request.delegationId)) ||
+        typeof request.messageId !== 'string' ||
+        !request.messageId ||
+        !CHILD_MESSAGE_REQUEST_ID.test(String(request.requestId)) ||
+        !text ||
+        text.length > LEAD_CHILD_MESSAGE_MAX_CHARS
+      )
+        throw new RelayLeadError('LEAD_CHILD_MESSAGE_REQUEST_INVALID', 0)
+      if (!options.content) throw new RelayLeadError('RELAY_CONTENT_KEY_UNAVAILABLE', 0)
+      const { dispatchId, delegationId, messageId, requestId } = request
+      const idempotencyKey = `lead-child-message:${dispatchId}:${requestId}`
+      const kept = messageAttempts.get(idempotencyKey)
+      const same = kept?.messageId === messageId && kept.text === text
+      const issuedAt = same ? kept.issuedAt : new Date(now()).toISOString()
+      const payload = same
+        ? kept.payload
+        : {
+            dispatchId,
+            delegationId,
+            messageId,
+            requestId,
+            sealedText: await options.content.sealField(
+              messageId,
+              `child-message:${requestId}`,
+              text
+            ),
+          }
+      messageAttempts.delete(idempotencyKey)
+      messageAttempts.set(idempotencyKey, { issuedAt, messageId, text, payload })
+      while (messageAttempts.size > QUESTION_ANSWER_RETRIES_KEPT)
+        messageAttempts.delete(messageAttempts.keys().next().value!)
+      const { data } = await command(
+        `${LEAD}/child-message`,
+        'pi-durable.lead.child-message',
+        payload,
+        idempotencyKey,
+        issuedAt,
+        await stableCommandId(idempotencyKey, issuedAt)
+      )
+      messageAttempts.delete(idempotencyKey)
+      return decodeLeadChildMessageResult(data, request)
     },
     /**
      * Answers a question the turn asked, sealed for the machine under the newest content key and

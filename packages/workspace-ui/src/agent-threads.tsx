@@ -9,6 +9,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { PanelRightClose } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 
@@ -23,7 +24,10 @@ import type { CortanaProposalView } from './cortana-add-on'
 import type { SpendAlertNotice } from './platform'
 import { CortanaMemoryProposals } from './cortana-memory-proposals'
 import { LeadApprovalDecision, pendingLeadApprovals } from './lead-approval-decision'
-import { LeadChildJobs } from './lead-child-jobs'
+import { AgentChildThread } from './agent-child-thread'
+import { childHandoff } from './agent-thread-handoff'
+import { leadChildJobRows, type LeadChildJobsRead } from './lead-child-jobs-state'
+import { useLeadChildren } from './lead-children'
 import { MachinePicker } from './machine-picker'
 import { chooseMachine, machineSelection } from './machine-selection'
 import { useLeadTurnEvents } from './lead-turn-events'
@@ -37,6 +41,8 @@ export type AgentThreadsPort = Pick<
   | 'getLeadTurnChildren'
   | 'cancelLeadTurnChild'
   | 'leadTurnEvents'
+  | 'leadSessionEvents'
+  | 'messageLeadChild'
   | 'answerLeadQuestion'
   | 'answerLeadApproval'
 >
@@ -83,12 +89,20 @@ const turnStateLabel = (turn: ApiLeadTurnStatus) => turn.state.replaceAll('_', '
 /** The read lists the channel's recent turns; older ones beyond it stay in the transcript. */
 const RECENT_TURNS = 20
 
+/** A dot for a thread's tab: live while it runs, quiet once it ends. */
+function threadTone(state: string): 'live' | 'waiting' | 'done' | 'failed' {
+  if (state === 'running' || state === 'dispatched' || state === 'requested') return 'live'
+  if (state === 'awaiting_input' || state === 'manual_intervention') return 'waiting'
+  if (state === 'failed' || state === 'cancelled' || state === 'timed_out') return 'failed'
+  return 'done'
+}
+
 /**
- * Agent view's right sidebar: every session the durable agent runs for the
- * open conversation, the way a project lists its threads. The conversation's
- * newest lead turn is the main thread; each child job it started is a thread
- * under it with its own state and cancel. Earlier turns follow, newest first.
- * A thread's session opens in Dev, where it shows as a terminal or a chat.
+ * Agent view's right sidebar: every agent the durable lead runs for the open conversation, each
+ * as its own chat thread. The newest lead turn's tabs are Octy (the lead) and one per child job
+ * it started; a job's tab shows what Octy asked it, its own run as a transcript, and a reply box
+ * that reaches the job while it runs. Earlier turns follow, newest first. A thread's session also
+ * opens in Dev, where it shows as a terminal or a chat.
  */
 export function AgentThreads(props: {
   client: AgentThreadsPort
@@ -180,6 +194,42 @@ export function AgentThreads(props: {
     progressSource() ? (turn()?.dispatchId ?? undefined) : undefined
   )
   const progress = useLeadTurnEvents({ dispatchId: progressDispatch, source: progressSource })
+  // The turn's child jobs, one thread each; read once the turn is dispatched. A memo, so a
+  // re-read of the same turn keeps the jobs already read instead of starting over.
+  const childIntent = createMemo(() => (turn()?.dispatchId ? turn()!.intentId : undefined))
+  const children = useLeadChildren({
+    client: props.client,
+    workspaceId: () => props.workspaceId,
+    intentId: childIntent,
+    live,
+  })
+  const childRows = () => {
+    const value = children.read()
+    return value?.availability === 'available'
+      ? leadChildJobRows(value.children, children.pending()).map((row, index) => ({
+          row,
+          child: value.children[index]!,
+        }))
+      : []
+  }
+  // Each child keeps one rendered thread across polls: the list is keyed by delegation id, and
+  // a thread reads its row by id, so a refresh updates it in place (its draft, retry id and
+  // stream survive) instead of recreating it.
+  const childIds = createMemo(() => childRows().map(({ row }) => row.delegationId), [], {
+    equals: (a, b) => a.length === b.length && a.every((id, index) => id === b[index]),
+  })
+  const childRow = (delegationId: string) =>
+    childRows().find(({ row }) => row.delegationId === delegationId)
+  const [tab, setTab] = createSignal('lead')
+  // A new turn opens on Octy; a re-read of the same turn keeps the open tab, and a tab whose job
+  // is gone falls back to Octy.
+  const turnIntent = createMemo(() => turn()?.intentId)
+  createEffect(() => {
+    void turnIntent()
+    setTab('lead')
+  })
+  const selectedTab = () =>
+    tab() === 'lead' || childRows().some(({ row }) => row.delegationId === tab()) ? tab() : 'lead'
   // Answers go to the same turn the progress is read from; its question.resolved settles them.
   const answerQuestion = async (
     requestId: string,
@@ -332,45 +382,148 @@ export function AgentThreads(props: {
           <Show when={turn()}>
             {(current) => (
               <>
-                <section aria-label="Lead thread" class="workspace-threads__lead">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-sm font-medium">Lead</span>
-                    <Badge variant="outline">{turnStateLabel(current())}</Badge>
-                  </div>
-                  <Show when={props.onOpenSession && current().runtimeSessionId}>
-                    {(sessionId) => openInDev(sessionId())}
-                  </Show>
-                  <Show when={current().dispatchId}>
-                    <LeadApprovalDecision
-                      approvals={pendingLeadApprovals(progress.events())}
-                      canDecide={props.isOwner === true}
-                      onDecide={(approval, decision) => {
-                        const dispatchId = current().dispatchId
-                        if (!props.workspaceId || !dispatchId)
-                          return Promise.reject(new Error('The lead turn is not dispatched.'))
-                        return props.client.answerLeadApproval(props.workspaceId, {
-                          dispatchId,
-                          approvalId: approval.approvalId,
-                          effectDigest: approval.effectDigest,
-                          decision,
-                        })
-                      }}
-                    />
-                    <LeadTurnTranscript
-                      events={progress.events()}
-                      state={progress.state()}
-                      onAnswerQuestion={answerQuestion}
-                    />
-                  </Show>
-                </section>
-                <Show when={current().dispatchId}>
-                  <LeadChildJobs
-                    client={props.client}
-                    workspaceId={props.workspaceId!}
-                    intentId={current().intentId}
-                    live={live()}
-                    onOpenSession={props.onOpenSession}
-                  />
+                <Tabs value={selectedTab()} onChange={setTab}>
+                  <TabsList aria-label="Agents in this turn" class="overflow-x-auto">
+                    <TabsTrigger value="lead" class="whitespace-nowrap">
+                      <span class="workspace-threads__avatar" aria-hidden="true">
+                        O
+                      </span>
+                      Octy
+                      <span
+                        class="workspace-threads__dot"
+                        data-tone={threadTone(current().state)}
+                        aria-hidden="true"
+                      />
+                    </TabsTrigger>
+                    <For each={childIds()}>
+                      {(delegationId) => (
+                        <Show when={childRow(delegationId)}>
+                          {(entry) => (
+                            <TabsTrigger value={delegationId} class="whitespace-nowrap">
+                              <span class="workspace-threads__avatar" aria-hidden="true">
+                                {entry().row.role.slice(0, 1).toUpperCase()}
+                              </span>
+                              {entry().row.role}
+                              <span
+                                class="workspace-threads__dot"
+                                data-tone={threadTone(entry().row.state)}
+                                aria-hidden="true"
+                              />
+                            </TabsTrigger>
+                          )}
+                        </Show>
+                      )}
+                    </For>
+                  </TabsList>
+                  <TabsContent value="lead">
+                    <section aria-label="Lead thread" class="workspace-threads__lead">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-sm font-medium">Octy</span>
+                        <Badge variant="outline">{turnStateLabel(current())}</Badge>
+                        <Show when={props.onOpenSession && current().runtimeSessionId}>
+                          {(sessionId) => openInDev(sessionId())}
+                        </Show>
+                      </div>
+                      <Show when={current().dispatchId}>
+                        <LeadApprovalDecision
+                          approvals={pendingLeadApprovals(progress.events())}
+                          canDecide={props.isOwner === true}
+                          onDecide={(approval, decision) => {
+                            const dispatchId = current().dispatchId
+                            if (!props.workspaceId || !dispatchId)
+                              return Promise.reject(new Error('The lead turn is not dispatched.'))
+                            return props.client.answerLeadApproval(props.workspaceId, {
+                              dispatchId,
+                              approvalId: approval.approvalId,
+                              effectDigest: approval.effectDigest,
+                              decision,
+                            })
+                          }}
+                        />
+                        <LeadTurnTranscript
+                          events={progress.events()}
+                          state={progress.state()}
+                          onAnswerQuestion={answerQuestion}
+                        />
+                      </Show>
+                    </section>
+                    <Show when={current().dispatchId}>
+                      <section aria-label="Lead child jobs" class="workspace-threads__jobs">
+                        <Show
+                          when={
+                            children.read()?.availability === 'unavailable'
+                              ? (children.read() as Extract<
+                                  LeadChildJobsRead,
+                                  { availability: 'unavailable' }
+                                >)
+                              : undefined
+                          }
+                        >
+                          {(value) => (
+                            <EmptyDescription role="status">
+                              {value().message}{' '}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => void children.refresh()}
+                              >
+                                Refresh jobs
+                              </Button>
+                            </EmptyDescription>
+                          )}
+                        </Show>
+                        <Show
+                          when={
+                            children.read()?.availability === 'available' &&
+                            childRows().length === 0
+                          }
+                        >
+                          <EmptyDescription>
+                            The lead has not started any child jobs.
+                          </EmptyDescription>
+                        </Show>
+                        <Show
+                          when={(() => {
+                            const value = children.read()
+                            return value?.availability === 'available' && !value.complete
+                              ? value
+                              : undefined
+                          })()}
+                        >
+                          {(value) => (
+                            <EmptyDescription>
+                              Showing {value().children.length} of {value().totalChildren} child
+                              jobs.
+                            </EmptyDescription>
+                          )}
+                        </Show>
+                      </section>
+                    </Show>
+                  </TabsContent>
+                  <For each={childIds()}>
+                    {(delegationId) => (
+                      <TabsContent value={delegationId}>
+                        <Show when={childRow(delegationId)}>
+                          {(entry) => (
+                            <AgentChildThread
+                              client={props.client}
+                              workspaceId={props.workspaceId!}
+                              dispatchId={current().dispatchId!}
+                              messageId={current().messageId}
+                              child={entry().child}
+                              handoff={childHandoff(progress.events(), delegationId)}
+                              onOpenSession={props.onOpenSession}
+                              cancel={entry().row.cancel}
+                              onCancel={() => void children.cancel(delegationId, entry().row.role)}
+                            />
+                          )}
+                        </Show>
+                      </TabsContent>
+                    )}
+                  </For>
+                </Tabs>
+                <Show when={children.notice()}>
+                  {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
                 </Show>
                 <Show when={turns().length > 1}>
                   <section aria-label="Earlier threads" class="workspace-threads__earlier">
