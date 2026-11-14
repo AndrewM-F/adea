@@ -1,176 +1,140 @@
-// The terminal toolbar's two menus: the shell menu (start a terminal with a
-// shell, choose the device default) and the toolbar customizer. Both only
-// present what the host advertised and what this device saved; neither starts
-// a process by itself.
+// The bottom toolbar's launch menu, behind the terminal icon while no agent
+// runs: start one of this machine's CLI agents in this terminal, or open a new
+// terminal with another shell (and star the default). It only lists what the
+// host reported; picking an agent types its command at the prompt.
 import type { ShellProfile } from '@adea-ai/types/dev-runtime'
-import { ChevronDown, SlidersHorizontal, SquareTerminal } from 'lucide-solid'
-import { For, Show, type JSX } from 'solid-js'
+import { SquareTerminal, Star } from 'lucide-solid'
+import { createResource, createSignal, For, Show, type JSX } from 'solid-js'
 
+import { HarnessMark } from '../harness-mark'
+import type { LaunchableHarness } from './harness-launch'
 import {
-  TOOLBAR_ITEM_IDS,
-  TOOLBAR_ITEM_LABELS,
-  isDefaultToolbar,
-  resetToolbar,
   resolveDefaultShellProfileId,
   setDefaultShellProfile,
-  setToolbarBlocks,
-  setToolbarItem,
   toolbarPreferences,
   updateToolbarPreferences,
 } from './toolbar-preferences'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
-export function ShellMenu(props: {
-  profiles: readonly ShellProfile[]
-  /** The profile the terminal in this pane was started with, when the host reports it. */
-  currentProfileId?: string
-  /** Absent when this surface cannot create terminals; the rows then only inform. */
+export type TerminalLaunchOptions = Readonly<{
+  /** This machine's CLI agents; read each time the menu opens. */
+  listHarnesses?: () => Promise<readonly LaunchableHarness[]>
+  /** Runs the agent in this terminal. Absent while nothing can type at a prompt. */
+  onLaunchHarness?: (harness: LaunchableHarness) => void
+  shellProfiles?: readonly ShellProfile[]
+  /** The profile this terminal was started with, when the host reports it. */
+  currentShellProfileId?: string
+  /** Absent when this surface cannot create terminals; the shell rows then only inform. */
   onNewTerminalWithShell?: (profileId: string) => void
-}): JSX.Element {
-  const current = () => props.profiles.find((profile) => profile.id === props.currentProfileId)
-  const defaultId = () =>
-    resolveDefaultShellProfileId(props.profiles, toolbarPreferences().defaultShellProfileId) ??
-    props.profiles[0]?.id
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        as={Button}
-        type="button"
-        variant="outline"
-        size="xs"
-        data-terminal-shell-menu=""
-        aria-label={current() ? `Shell: ${current()!.label}. Open shell menu` : 'Open shell menu'}
-      >
-        <SquareTerminal aria-hidden="true" />
-        {current()?.label ?? 'Shell'}
-        <ChevronDown aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent hideArrow placement="bottom-start">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>New terminal with</DropdownMenuLabel>
-          <For each={props.profiles}>
-            {(profile) => (
-              <DropdownMenuItem
-                disabled={props.onNewTerminalWithShell === undefined}
-                onSelect={() => props.onNewTerminalWithShell?.(profile.id)}
-                aria-label={`New terminal with ${profile.label}`}
-              >
-                <span class="flex min-w-0 flex-1 flex-col">
-                  <span>{profile.label}</span>
-                  <Text variant="code" tone="muted">
-                    {profile.argv[0]}
-                  </Text>
-                </span>
-                <Show when={profile.id === props.currentProfileId}>
-                  <Text variant="caption" tone="muted">
-                    This terminal
-                  </Text>
-                </Show>
-              </DropdownMenuItem>
-            )}
-          </For>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Default for new terminals</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={defaultId()}
-            onChange={(profileId) =>
-              updateToolbarPreferences((saved) =>
-                setDefaultShellProfile(saved, typeof profileId === 'string' ? profileId : undefined)
-              )
-            }
-          >
-            <For each={props.profiles}>
-              {(profile) => (
-                <DropdownMenuRadioItem value={profile.id} closeOnSelect={false}>
-                  {profile.label}
-                </DropdownMenuRadioItem>
-              )}
-            </For>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-        <div class="px-2 py-1.5">
-          <Text variant="caption" tone="muted">
-            Applies to new terminals on this device.
-          </Text>
-        </div>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
+}>
 
-export function CustomizeToolbarMenu(): JSX.Element {
-  const preferences = toolbarPreferences
+export function LaunchMenu(props: TerminalLaunchOptions & { shell?: string }): JSX.Element {
+  const [open, setOpen] = createSignal(false)
+  const [harnesses] = createResource(
+    () => (open() && props.listHarnesses ? props.listHarnesses : undefined),
+    (load) => load().catch(() => [] as readonly LaunchableHarness[])
+  )
+  const profiles = () => props.shellProfiles ?? []
+  const defaultId = () =>
+    resolveDefaultShellProfileId(profiles(), toolbarPreferences().defaultShellProfileId) ??
+    profiles()[0]?.id
+  const label = () => (props.shell ? `${props.shell}. Launch an agent` : 'Launch an agent')
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open()} onOpenChange={setOpen}>
       <DropdownMenuTrigger
         as={ActionButton}
         type="button"
         variant="ghost"
-        size="icon-sm"
-        tooltip="Customize toolbar"
-        aria-label="Customize toolbar"
-        data-terminal-customize=""
+        size="icon-xs"
+        tooltip={label()}
+        aria-label={label()}
+        data-chip="agent"
+        data-terminal-launch-menu=""
       >
-        <SlidersHorizontal aria-hidden="true" />
+        <SquareTerminal aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent hideArrow placement="bottom-end">
+      <DropdownMenuContent hideArrow placement="top-start">
         <DropdownMenuGroup>
-          <DropdownMenuLabel>Toolbar items</DropdownMenuLabel>
-          <For each={TOOLBAR_ITEM_IDS}>
-            {(id) => (
-              <DropdownMenuCheckboxItem
-                checked={preferences().items[id]}
-                closeOnSelect={false}
-                onChange={(visible) =>
-                  updateToolbarPreferences((saved) => setToolbarItem(saved, id, visible))
-                }
-              >
-                {TOOLBAR_ITEM_LABELS[id].label}
-              </DropdownMenuCheckboxItem>
-            )}
-          </For>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Below the toolbar</DropdownMenuLabel>
-          <DropdownMenuCheckboxItem
-            checked={preferences().blocks}
-            closeOnSelect={false}
-            onChange={(visible) =>
-              updateToolbarPreferences((saved) => setToolbarBlocks(saved, visible))
+          <DropdownMenuLabel>Launch an agent</DropdownMenuLabel>
+          <Show
+            when={(harnesses() ?? []).length > 0}
+            fallback={
+              <DropdownMenuItem disabled>
+                {harnesses.loading ? 'Finding agents…' : 'No agents found on this machine'}
+              </DropdownMenuItem>
             }
           >
-            {TOOLBAR_ITEM_LABELS.blocks.label}
-          </DropdownMenuCheckboxItem>
+            <For each={harnesses()}>
+              {(harness) => (
+                <DropdownMenuItem
+                  disabled={props.onLaunchHarness === undefined}
+                  onSelect={() => props.onLaunchHarness?.(harness)}
+                  aria-label={`Launch ${harness.name}`}
+                  title={harness.command}
+                >
+                  <HarnessMark harnessId={harness.id} name={harness.name} class="size-4" />
+                  <span class="min-w-0 flex-1 truncate">{harness.name}</span>
+                  <Text variant="code" tone="muted">
+                    {harness.command}
+                  </Text>
+                </DropdownMenuItem>
+              )}
+            </For>
+          </Show>
         </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          disabled={isDefaultToolbar(preferences())}
-          onSelect={() => updateToolbarPreferences(resetToolbar)}
-        >
-          Reset to default
-        </DropdownMenuItem>
-        <div class="px-2 py-1.5">
-          <Text variant="caption" tone="muted">
-            Saved on this device
-          </Text>
-        </div>
+        <Show when={profiles().length > 0}>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>New terminal with</DropdownMenuLabel>
+            <For each={profiles()}>
+              {(profile) => (
+                <DropdownMenuItem
+                  disabled={props.onNewTerminalWithShell === undefined}
+                  onSelect={() => props.onNewTerminalWithShell?.(profile.id)}
+                  aria-label={`New terminal with ${profile.label}`}
+                  title={profile.argv[0]}
+                >
+                  <span class="min-w-0 flex-1 truncate">{profile.label}</span>
+                  <Show when={profile.id === props.currentShellProfileId}>
+                    <Text variant="caption" tone="muted">
+                      This terminal
+                    </Text>
+                  </Show>
+                  <ActionButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    tooltip={
+                      profile.id === defaultId() ? 'Default for new terminals' : 'Make default'
+                    }
+                    aria-label={`Default shell: ${profile.label}`}
+                    aria-pressed={profile.id === defaultId()}
+                    onPointerDown={(event: PointerEvent) => event.stopPropagation()}
+                    onClick={(event: MouseEvent) => {
+                      event.stopPropagation()
+                      updateToolbarPreferences((saved) => setDefaultShellProfile(saved, profile.id))
+                    }}
+                  >
+                    <Star
+                      aria-hidden="true"
+                      fill={profile.id === defaultId() ? 'currentColor' : 'none'}
+                    />
+                  </ActionButton>
+                </DropdownMenuItem>
+              )}
+            </For>
+          </DropdownMenuGroup>
+        </Show>
       </DropdownMenuContent>
     </DropdownMenu>
   )

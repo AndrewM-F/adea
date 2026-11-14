@@ -117,3 +117,60 @@ export function createFolderPicker(options: {
     return open
   }
 }
+
+// The file picker the terminal's agent toolbar asks for: files only, several at once. On macOS it
+// runs in its own `osascript` child for the same reason as the folder picker above.
+const FILES_SCRIPT = [
+  'on run argv',
+  'activate',
+  'try',
+  'set picked to choose file with prompt "Choose files" default location (POSIX file (item 1 of argv)) with multiple selections allowed',
+  'on error number errorNumber',
+  'if errorNumber is -128 then return ""',
+  'try',
+  'set picked to choose file with prompt "Choose files" with multiple selections allowed',
+  'on error',
+  'return ""',
+  'end try',
+  'end try',
+  'set out to ""',
+  'repeat with f in picked',
+  'set out to out & POSIX path of f & linefeed',
+  'end repeat',
+  'return out',
+  'end run',
+] as const
+
+/** Each picked file as an absolute path, in the order the panel returned them. */
+export function pickedFiles(stdout: string): readonly string[] {
+  return stdout
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('/'))
+    .slice(0, 64)
+}
+
+export function createFilePicker(options: {
+  platform: NodeJS.Platform
+  native: (request: FolderPickRequest) => Promise<readonly string[]>
+  run?: FolderPickRunner
+  home?: string
+  timeoutMs?: number
+}): (request: FolderPickRequest) => Promise<readonly string[]> {
+  if (options.platform !== 'darwin') return options.native
+  const run = options.run ?? spawnRunner
+  const timeoutMs = options.timeoutMs ?? FOLDER_PICK_TIMEOUT_MS
+  let open: Promise<readonly string[]> | undefined
+  return (request) => {
+    if (open) return open
+    const home = options.home ?? homedir()
+    const start = expandHome(request.startingFolder ?? '~', home)
+    const argv = FILES_SCRIPT.flatMap((line) => ['-e', line])
+    open = run('/usr/bin/osascript', [...argv, start], timeoutMs)
+      .then((result) => (result && result.code === 0 ? pickedFiles(result.stdout) : []))
+      .catch(() => [] as readonly string[])
+      .finally(() => {
+        open = undefined
+      })
+    return open
+  }
+}

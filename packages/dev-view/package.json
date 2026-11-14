@@ -182,6 +182,20 @@
       "import": "./dist/chat/chat-preferences.js",
       "default": "./dist/chat/chat-preferences.js"
     },
+    "./harness-mark": {
+      "types": "./dist/harness-mark.d.ts",
+      "solid": "./src/harness-mark.tsx",
+      "development": "./src/harness-mark.tsx",
+      "import": "./dist/harness-mark.js",
+      "default": "./dist/harness-mark.js"
+    },
+    "./terminal-preferences": {
+      "types": "./dist/terminal/terminal-preferences.d.ts",
+      "solid": "./src/terminal/terminal-preferences.ts",
+      "development": "./src/terminal/terminal-preferences.ts",
+      "import": "./dist/terminal/terminal-preferences.js",
+      "default": "./dist/terminal/terminal-preferences.js"
+    },
     "./files-preferences": {
       "types": "./dist/files/files-preferences.d.ts",
       "solid": "./src/files/files-preferences.ts",

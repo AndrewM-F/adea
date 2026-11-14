@@ -27,6 +27,7 @@ describe('Adea settings sections', () => {
   test('Settings holds the workspace sections between Account and Workflows', () => {
     expect(settingsSections).toEqual([
       'account',
+      'terminal',
       'workspaces',
       'workspace-general',
       'workspace-providers',

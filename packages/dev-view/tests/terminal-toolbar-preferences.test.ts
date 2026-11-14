@@ -4,14 +4,10 @@ import type { DevCommand, DevReply, Scope, ShellProfile } from '@adea-ai/types/d
 import { listShellProfiles } from '../src/terminal/shell-profiles'
 import {
   DEFAULT_TOOLBAR_PREFERENCES,
-  isDefaultToolbar,
   parseToolbarPreferences,
   readToolbarPreferences,
-  resetToolbar,
   resolveDefaultShellProfileId,
   setDefaultShellProfile,
-  setToolbarBlocks,
-  setToolbarItem,
   writeToolbarPreferences,
 } from '../src/terminal/toolbar-preferences'
 
@@ -30,40 +26,22 @@ function memoryStorage(initial?: string) {
 }
 
 describe('toolbar preferences', () => {
-  test('default to every item visible with blocks on and no saved shell', () => {
+  test('default to no saved shell', () => {
     expect(parseToolbarPreferences(null)).toEqual(DEFAULT_TOOLBAR_PREFERENCES)
-    expect(isDefaultToolbar(DEFAULT_TOOLBAR_PREFERENCES)).toBe(true)
     expect(DEFAULT_TOOLBAR_PREFERENCES.defaultShellProfileId).toBeUndefined()
   })
 
-  test('toggle items, blocks and the default shell without mutating the input', () => {
-    const hidden = setToolbarItem(DEFAULT_TOOLBAR_PREFERENCES, 'cwd', false)
-    expect(hidden.items.cwd).toBe(false)
-    expect(DEFAULT_TOOLBAR_PREFERENCES.items.cwd).toBe(true)
-    expect(isDefaultToolbar(hidden)).toBe(false)
-    expect(setToolbarBlocks(hidden, false).blocks).toBe(false)
-    const saved = setDefaultShellProfile(hidden, BASH)
+  test('set the default shell without mutating the input', () => {
+    const saved = setDefaultShellProfile(DEFAULT_TOOLBAR_PREFERENCES, BASH)
     expect(saved.defaultShellProfileId).toBe(BASH)
+    expect(DEFAULT_TOOLBAR_PREFERENCES.defaultShellProfileId).toBeUndefined()
     expect(setDefaultShellProfile(saved, undefined).defaultShellProfileId).toBeUndefined()
     expect(setDefaultShellProfile(saved, 'not-a-uuid').defaultShellProfileId).toBeUndefined()
   })
 
-  test('reset restores the layout but keeps the device default shell', () => {
-    const changed = setDefaultShellProfile(
-      setToolbarBlocks(setToolbarItem(DEFAULT_TOOLBAR_PREFERENCES, 'status', false), false),
-      BASH
-    )
-    const reset = resetToolbar(changed)
-    expect(isDefaultToolbar(reset)).toBe(true)
-    expect(reset.defaultShellProfileId).toBe(BASH)
-  })
-
   test('round-trip through storage and tolerate damaged values', () => {
     const storage = memoryStorage()
-    const preferences = setDefaultShellProfile(
-      setToolbarItem(DEFAULT_TOOLBAR_PREFERENCES, 'worktree', false),
-      ZSH
-    )
+    const preferences = setDefaultShellProfile(DEFAULT_TOOLBAR_PREFERENCES, ZSH)
     writeToolbarPreferences(preferences, storage)
     expect(readToolbarPreferences(storage)).toEqual(preferences)
     for (const damaged of [

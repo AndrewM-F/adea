@@ -43,7 +43,7 @@ test('terminal attach renders authenticated shell state and remains keyboard acc
   await expect(search).toBeHidden()
 
   await expect(pane).toHaveAttribute('data-pane-id', 'dev-terminal')
-  await expect(terminal.getByRole('textbox', { name: 'Compose terminal input' })).toBeVisible()
+  await expect(terminal.getByRole('textbox', { name: 'Command input' })).toBeVisible()
 })
 
 test('terminal reconnects after a bounded transport flap and survives a split', async ({
@@ -96,5 +96,5 @@ test('terminal reconnects after a bounded transport flap and survives a split', 
     .getByRole('region', { name: 'Developer workspace panes' })
     .ariaSnapshot()
   expect(snapshot).toContain('terminal pane')
-  expect(snapshot).toContain('Compose terminal input')
+  expect(snapshot).toContain('Command input')
 })

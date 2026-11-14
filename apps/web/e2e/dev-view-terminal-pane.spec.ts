@@ -117,15 +117,9 @@ test.describe('terminal pane (real xterm surface)', () => {
     await expect(pane.locator('.xterm-rows')).toContainText(
       'scripted sidecar attached (generation 1)'
     )
-    // Authenticated shell observations light the integration affordances.
-    await expect(pane.locator('[data-terminal-integration]')).toHaveAttribute(
-      'data-status',
-      'active'
-    )
-    await expect(pane.locator('.dev-terminal-pane-cwd')).toHaveAttribute(
-      'data-cwd-source',
-      'authenticated'
-    )
+    // Authenticated shell observations mark the pane (no top bar draws them).
+    await expect(pane).toHaveAttribute('data-integration', 'active')
+    await expect(pane).toHaveAttribute('data-cwd-source', 'authenticated')
     // Live output continues on the same stream.
     await page.evaluate(() => {
       window.__adeaTerminalPaneHarness.write('adea-pane-ready\r\n$ ')
@@ -151,7 +145,7 @@ test.describe('terminal pane (real xterm surface)', () => {
         const { width, height } = element.getBoundingClientRect()
         return { width, height }
       })
-      const editor = pane.getByLabel('Compose terminal input')
+      const editor = pane.getByLabel('Command input')
       await editor.fill('unsent font draft')
       if (bufferType === 'alternate') {
         await page.evaluate(() => window.__adeaTerminalPaneHarness.write('\u001b[?1049h'))
@@ -161,8 +155,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       await expect(marker).toBeVisible()
       const box = (await marker.boundingBox())!
       await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
-      const copy = pane.locator('[data-terminal-copy]').first()
-      await expect(copy).toBeEnabled()
+      await expect(pane).toHaveAttribute('data-has-selection', 'true')
       const originalTerminal = (await pane.locator('.xterm-helper-textarea').elementHandle())!
       const beforeCodeFont = await report(page)
       const fontResponse = page.waitForResponse(
@@ -191,7 +184,7 @@ test.describe('terminal pane (real xterm surface)', () => {
         .toBe(true)
       await expect(marker).toBeVisible()
       await expect(editor).toHaveValue('unsent font draft')
-      await expect(copy).toBeEnabled()
+      await expect(pane).toHaveAttribute('data-has-selection', 'true')
       expect(await originalTerminal.evaluate((element) => element.isConnected)).toBe(true)
       const afterCodeFont = await report(page)
       expect(afterCodeFont.sockets).toBe(1)
@@ -206,7 +199,8 @@ test.describe('terminal pane (real xterm surface)', () => {
           return { width, height }
         })
       ).toEqual(fixedSurfaceSize)
-      await copy.click()
+      await pane.locator('.xterm-helper-textarea').focus()
+      await page.keyboard.press('Control+Shift+C')
       expect((await report(page)).copies).toEqual(['font-selection-marker'])
 
       const beforeSystemFont = await report(page)
@@ -232,7 +226,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       ).toEqual(fixedSurfaceSize)
       expect(await originalTerminal.evaluate((element) => element.isConnected)).toBe(true)
       await expect(pane.locator('.xterm-rows')).toContainText('font-selection-marker')
-      await expect(copy).toBeEnabled()
+      await expect(pane).toHaveAttribute('data-has-selection', 'true')
       expect(consoleErrors).toEqual([])
       expect(pageErrors).toEqual([])
     })
@@ -242,7 +236,7 @@ test.describe('terminal pane (real xterm surface)', () => {
     page,
   }) => {
     const pane = await openHarness(page)
-    const editor = pane.getByLabel('Compose terminal input')
+    const editor = pane.getByLabel('Command input')
     await editor.fill('unsent draft')
     await page.evaluate(() => window.__adeaTerminalPaneHarness.write('theme-selection-marker\r\n'))
     const selectionTarget = pane.locator('.xterm-rows').getByText('theme-selection-marker')
@@ -252,7 +246,6 @@ test.describe('terminal pane (real xterm surface)', () => {
       selectionBox.x + selectionBox.width / 2,
       selectionBox.y + selectionBox.height / 2
     )
-    const copy = pane.locator('[data-terminal-copy]').first()
     // xterm >= 6 paints the theme background on its `.xterm-scrollable-element`
     // (the propagation boundary for `terminal.options.theme`); the legacy
     // `.xterm-viewport` backdrop follows the palette through the pane's own
@@ -286,11 +279,12 @@ test.describe('terminal pane (real xterm surface)', () => {
         'scripted sidecar attached (generation 1)'
       )
       await expect(editor).toHaveValue('unsent draft')
-      await expect(copy).toBeEnabled()
+      await expect(pane).toHaveAttribute('data-has-selection', 'true')
       await expect(pane.locator('.xterm-helper-textarea')).toBeFocused()
       expect((await report(page)).sockets).toBe(1)
     }
-    await copy.click()
+    await pane.locator('.xterm-helper-textarea').focus()
+    await page.keyboard.press('Control+Shift+C')
     expect((await report(page)).copies).toEqual(['theme-selection-marker'])
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])
@@ -300,12 +294,12 @@ test.describe('terminal pane (real xterm surface)', () => {
     page,
   }) => {
     const pane = await openHarness(page)
-    const editor = pane.getByLabel('Compose terminal input')
+    const editor = pane.getByLabel('Command input')
     await expect(editor).toBeVisible()
     await editor.fill('echo $((40+2))')
     await editor.press('Enter')
     const state = await report(page)
-    expect(state.inputsByGeneration['1']).toEqual(['echo $((40+2))\n'])
+    expect(state.inputsByGeneration['1']).toEqual(['echo $((40+2))\r'])
     // The harness echoes like the PTY would; the sent command renders.
     await expect(pane.locator('.xterm-rows')).toContainText('echo $((40+2))')
     expect(consoleErrors).toEqual([])
@@ -315,21 +309,21 @@ test.describe('terminal pane (real xterm surface)', () => {
   test('compose input uses the same backpressure queue as raw typing', async ({ page }) => {
     const pane = await openHarness(page)
     await page.evaluate(() => window.__adeaTerminalPaneHarness.setBufferedAmount(2 * 1024 * 1024))
-    const editor = pane.getByLabel('Compose terminal input')
+    const editor = pane.getByLabel('Command input')
     await editor.fill('echo queued-composer')
     await editor.press('Enter')
     expect((await report(page)).inputsByGeneration['1'] ?? []).toEqual([])
     await page.evaluate(() => window.__adeaTerminalPaneHarness.setBufferedAmount(0))
     await expect
       .poll(async () => (await report(page)).inputsByGeneration['1'])
-      .toEqual(['echo queued-composer\n'])
+      .toEqual(['echo queued-composer\r'])
     expect(pageErrors).toEqual([])
   })
 
   test('a rejected compose draft remains available to edit or retry', async ({ page }) => {
     const pane = await openHarness(page)
     await page.evaluate(() => window.__adeaTerminalPaneHarness.setBufferedAmount(2 * 1024 * 1024))
-    const editor = pane.getByLabel('Compose terminal input')
+    const editor = pane.getByLabel('Command input')
     const draft = 'x'.repeat(64 * 1024)
     // Each accepted draft stays within the editor bound. Fill the transport
     // queue before submitting the draft whose rejection must preserve it.
@@ -452,16 +446,16 @@ test.describe('terminal pane (real xterm surface)', () => {
       // The terminal keeps taking output while the addon downloads.
       await page.evaluate(() => window.__adeaTerminalPaneHarness.write('while-loading\r\n'))
       await expect(pane.locator('.xterm-rows')).toContainText('while-loading')
-      const copy = pane.locator('[data-terminal-copy]').first()
-      await expect(copy).toBeDisabled()
+      await expect(pane).toHaveAttribute('data-has-selection', 'false')
 
       const loaded = page.waitForResponse((response) => SEARCH_CHUNK.test(response.url()))
       search.release()
       await loaded
       // Only the current query ('filler', not the abandoned 'need') is selected
       // once the addon lands.
-      await expect(copy).toBeEnabled({ timeout: 15_000 })
-      await copy.click()
+      await expect(pane).toHaveAttribute('data-has-selection', 'true', { timeout: 15_000 })
+      await pane.locator('.xterm-helper-textarea').focus()
+      await page.keyboard.press('Control+Shift+C')
       await expect.poll(async () => (await report(page)).copies).toEqual(['filler'])
       expect(search.requests).toHaveLength(1)
       expect(consoleErrors).toEqual([])
@@ -486,8 +480,8 @@ test.describe('terminal pane (real xterm surface)', () => {
       search.release()
       await loaded
       await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 250)))
-      // A stale find would have selected a match, enabling the copy affordance.
-      await expect(pane.locator('[data-terminal-copy]').first()).toBeDisabled()
+      // A stale find would have selected a match.
+      await expect(pane).toHaveAttribute('data-has-selection', 'false')
       expect(consoleErrors).toEqual([])
       expect(pageErrors).toEqual([])
     })
@@ -568,10 +562,9 @@ test.describe('terminal pane (real xterm surface)', () => {
     })
   })
 
-  test('selection enables the copy affordance and copy goes through the seam', async ({ page }) => {
+  test('selection and the copy shortcut go through the seam', async ({ page }) => {
     const pane = await openHarness(page)
-    const copyButton = pane.locator('[data-terminal-copy]').first()
-    await expect(copyButton).toBeDisabled()
+    await expect(pane).toHaveAttribute('data-has-selection', 'false')
     await page.evaluate(() => {
       window.__adeaTerminalPaneHarness.write('selectable-marker-word\r\n')
     })
@@ -582,9 +575,10 @@ test.describe('terminal pane (real xterm surface)', () => {
     // Playwright's hit-target check for the span element itself.
     const box = (await target.boundingBox())!
     await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
-    await expect(copyButton).toBeEnabled()
-    await copyButton.click()
-    await expect(copyButton).toHaveText('Copied')
+    await expect(pane).toHaveAttribute('data-has-selection', 'true')
+    await pane.locator('.xterm-helper-textarea').focus()
+    await page.keyboard.press('Control+Shift+C')
+    await expect(pane).toHaveAttribute('data-copy-state', 'Copied')
     const state = await report(page)
     expect(state.copies).toEqual(['selectable-marker-word'])
     expect(consoleErrors).toEqual([])
@@ -627,14 +621,14 @@ test.describe('terminal pane (real xterm surface)', () => {
     })
     await expect(pane.locator('.xterm-rows')).toContainText('generation 2)')
     // Input flows through the NEW socket under the new generation.
-    const editor = pane.getByLabel('Compose terminal input')
+    const editor = pane.getByLabel('Command input')
     await editor.fill('post-restart')
     await editor.press('Enter')
     const state = await report(page)
     expect(state.restarts).toBe(1)
     expect(state.sockets).toBe(2)
     expect(state.generation).toBe(2)
-    expect(state.inputsByGeneration['2']).toEqual(['post-restart\n'])
+    expect(state.inputsByGeneration['2']).toEqual(['post-restart\r'])
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])
   })
@@ -690,24 +684,28 @@ test.describe('terminal pane (real xterm surface)', () => {
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])
   })
-  test('the shell menu starts a new terminal with a chosen shell and saves a device default', async ({
+  test('the terminal icon menu starts a new terminal with a chosen shell and saves a device default', async ({
     page,
   }) => {
     const pane = await openHarness(page)
     await page.evaluate(() => window.localStorage.removeItem('adea.dev.terminal.toolbar.v1'))
-    const trigger = pane.getByRole('button', { name: 'Shell: sh. Open shell menu' })
+    const trigger = pane.locator('[data-terminal-launch-menu]')
     await expect(trigger).toBeVisible()
     await trigger.click()
 
     const menu = page.getByRole('menu')
+    await expect(menu.getByText('Launch an agent')).toBeVisible()
     await expect(menu.getByRole('menuitem', { name: 'New terminal with sh' })).toBeVisible()
     await expect(menu.getByText('This terminal')).toBeVisible()
     await menu.getByRole('menuitem', { name: 'New terminal with bash' }).click()
     expect((await report(page)).newTerminals).toEqual(['00000000-0000-4000-8000-00000000d0a2'])
 
     await trigger.click()
-    await page.getByRole('menuitemradio', { name: 'bash' }).click()
-    await expect(page.getByRole('menuitemradio', { name: 'bash' })).toBeChecked()
+    // One line per shell: the star on its row makes it the default without opening a terminal.
+    const star = page.getByRole('button', { name: 'Default shell: bash' })
+    await star.click()
+    await expect(star).toHaveAttribute('aria-pressed', 'true')
+    expect((await report(page)).newTerminals).toHaveLength(1)
     const saved = await page.evaluate(() =>
       JSON.parse(window.localStorage.getItem('adea.dev.terminal.toolbar.v1') ?? '{}')
     )
@@ -716,21 +714,14 @@ test.describe('terminal pane (real xterm surface)', () => {
     expect(pageErrors).toEqual([])
   })
 
-  test('the toolbar customizer hides items and command blocks, and resets', async ({ page }) => {
+  test('Shell (PS1) is a plain terminal: no command input and no toolbar', async ({ page }) => {
+    await page.addInitScript(() =>
+      window.localStorage.setItem('adea.dev.terminal.toolbar.v1', JSON.stringify({ view: 'shell' }))
+    )
     const pane = await openHarness(page)
-    await page.evaluate(() => window.localStorage.removeItem('adea.dev.terminal.toolbar.v1'))
-    await expect(pane.locator('[data-terminal-integration]')).toBeVisible()
-    await expect(pane.getByRole('list', { name: 'Command blocks' })).toBeVisible()
-
-    await pane.getByRole('button', { name: 'Customize toolbar' }).click()
-    await page.getByRole('menuitemcheckbox', { name: 'Shell integration' }).click()
-    await page.getByRole('menuitemcheckbox', { name: 'Command blocks' }).click()
-    await expect(pane.locator('[data-terminal-integration]')).toHaveCount(0)
-    await expect(pane.getByRole('list', { name: 'Command blocks' })).toHaveCount(0)
-
-    await page.getByRole('menuitem', { name: 'Reset to default' }).click()
-    await expect(pane.locator('[data-terminal-integration]')).toBeVisible()
-    await expect(pane.getByRole('list', { name: 'Command blocks' })).toBeVisible()
+    await expect(pane).toHaveAttribute('data-terminal-view', 'shell')
+    await expect(pane.getByRole('textbox', { name: 'Command input' })).toHaveCount(0)
+    await expect(pane.locator('[data-terminal-agent-toolbar]')).toHaveCount(0)
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])
   })

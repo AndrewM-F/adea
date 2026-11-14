@@ -44,7 +44,7 @@ import { retireInstallerArchive } from '../installer-archive'
 import { createMemoryStore } from '../memory/store'
 import { createWorkspaceCleanup, type WorkspaceCleanup } from '../workspace-cleanup'
 import { workspaceLocalData, assertWorkspaceDataPath } from '../workspace-local-data'
-import { createFolderPicker } from '../folder-picker'
+import { createFilePicker, createFolderPicker } from '../folder-picker'
 import { browserLaneProfileDirectory } from '../dev-runtime/browser/engine'
 import { deriveLaneProfileId } from '../dev-runtime/browser/lane-registry'
 import {
@@ -549,6 +549,17 @@ const pickFolder = createFolderPicker({
       allowsMultipleSelection: false,
     }),
 })
+// Files for the terminal's agent toolbar: files only, several at once.
+const pickFiles = createFilePicker({
+  platform: process.platform,
+  native: (request) =>
+    Utils.openFileDialog({
+      startingFolder: request.startingFolder ?? '~',
+      canChooseFiles: true,
+      canChooseDirectory: false,
+      allowsMultipleSelection: true,
+    }),
+})
 // Settings › Device sync: the persisted choice (off by default) that the Pi device manager reads
 // on every reconcile; `piDevice` is declared below and only reached once a command or reconcile
 // runs.
@@ -625,6 +636,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
     locale: () => readDictationLocale(DATA_DIR),
   }),
   pickFolder,
+  pickFiles,
   deviceSync: deviceSyncSettings,
 })
 // The M10 channel authority binds the trusted window and gates every command.

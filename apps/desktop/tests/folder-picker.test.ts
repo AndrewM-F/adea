@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  createFilePicker,
   createFolderPicker,
+  pickedFiles,
   pickedFolders,
   type FolderPickRunner,
 } from '../shell/src/folder-picker'
@@ -75,5 +77,23 @@ describe('folder picker (#243)', () => {
     expect(pickedFolders('/\n')).toEqual(['/'])
     expect(pickedFolders('relative/path\n')).toEqual([])
     expect(pickedFolders('/a\n/b\n')).toEqual([])
+  })
+})
+
+describe('file picker (terminal agent toolbar)', () => {
+  test('on macOS it returns every picked file, and a cancel is no files', async () => {
+    const run: FolderPickRunner = async (_executable, argv) => ({
+      code: 0,
+      stdout: argv.at(-1) === '/Users/me' ? '/Users/me/a.png\n/Users/me/b c.txt\n' : '',
+    })
+    const pick = createFilePicker({ platform: 'darwin', native, run, home: '/Users/me' })
+    expect(await pick({})).toEqual(['/Users/me/a.png', '/Users/me/b c.txt'])
+    expect(await pick({ startingFolder: '/elsewhere' })).toEqual([])
+    expect(pickedFiles('relative\n/abs\n')).toEqual(['/abs'])
+  })
+
+  test('other platforms use the native dialog', async () => {
+    const pick = createFilePicker({ platform: 'linux', native })
+    expect(await pick({})).toEqual(['/from/electrobun'])
   })
 })

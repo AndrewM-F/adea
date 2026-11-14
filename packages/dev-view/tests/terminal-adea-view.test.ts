@@ -1,0 +1,378 @@
+// Adea view building blocks: agent detection, input suggestions, the block
+// tracker over xterm markers, and the new device preferences.
+import { describe, expect, test } from 'bun:test'
+
+import { commandWords, detectCliAgent, harnessCommand } from '../src/terminal/agents'
+import { launchableHarnesses } from '../src/terminal/harness-launch'
+import {
+  applyCompletion,
+  commonPrefix,
+  completionsAt,
+  ghostSuggestion,
+  rememberCommand,
+} from '../src/terminal/completions'
+import {
+  agentToolbarSide,
+  DEFAULT_TOOLBAR_PREFERENCES,
+  isDefaultAgentToolbar,
+  resetAgentToolbar,
+  setAgentToolbarSide,
+  moveAgentToolbarItem,
+  parseToolbarPreferences,
+  setAgentToolbarItem,
+  setTerminalAppearance,
+  setTerminalView,
+} from '../src/terminal/toolbar-preferences'
+import {
+  blockMarkdown,
+  createBlockTracker,
+  displayPath,
+  formatDuration,
+  parseShellEvent,
+} from '../src/terminal/command-blocks'
+
+describe('CLI agent detection', () => {
+  test('names agents however they are started', () => {
+    expect(detectCliAgent('claude')).toEqual({ id: 'claude-code', name: 'Claude Code' })
+    expect(detectCliAgent('pi --model sonnet')?.id).toBe('pi')
+    expect(detectCliAgent('/opt/homebrew/bin/codex exec "fix it"')?.name).toBe('Codex')
+    expect(detectCliAgent('FOO=1 npx @openai/codex@latest')?.id).toBe('codex')
+    expect(detectCliAgent('bunx @anthropic-ai/claude-code')?.id).toBe('claude-code')
+    expect(detectCliAgent('pnpm dlx opencode')?.id).toBe('opencode')
+    expect(detectCliAgent('env FOO=1 gemini')?.name).toBe('Gemini CLI')
+  })
+
+  test('other commands are not agents', () => {
+    expect(detectCliAgent('ls -la')).toBeUndefined()
+    expect(detectCliAgent('git commit -m "claude"')).toBeUndefined()
+    expect(detectCliAgent('')).toBeUndefined()
+    expect(commandWords(`echo 'a b' "c d" e; f`)).toEqual(['echo', 'a b', 'c d', 'e'])
+  })
+})
+
+describe('input suggestions', () => {
+  const history = ['git push -u origin main', 'git status', 'bun test', 'git pull']
+
+  test('ghost text comes from the newest matching command', () => {
+    expect(ghostSuggestion('git p', history)).toBe('ush -u origin main')
+    expect(ghostSuggestion('git status', history)).toBe('')
+    expect(ghostSuggestion('', history)).toBe('')
+    expect(ghostSuggestion('a\nb', ['a\nbc'])).toBe('')
+  })
+
+  test('first words complete to commands, later words to subcommands and history', () => {
+    const first = completionsAt('gi', 2, { history })
+    expect(first.items[0]).toEqual({ value: 'git', detail: 'history' })
+    expect(first).toMatchObject({ start: 0, end: 2, word: 'gi' })
+    const sub = completionsAt('git st', 6, { history })
+    expect(sub.items.map((item) => item.value)).toEqual(['status', 'stash'])
+    expect(sub.start).toBe(4)
+    const afterPipe = completionsAt('ls | gr', 7, { history: [] })
+    expect(afterPipe.items.map((item) => item.value)).toContain('grep')
+  })
+
+  test('applying a completion and the shared prefix', () => {
+    expect(applyCompletion('git st', { start: 4, end: 6 }, 'status')).toEqual({
+      draft: 'git status ',
+      cursor: 11,
+    })
+    expect(applyCompletion('git st --x', { start: 4, end: 6 }, 'stash', false).draft).toBe(
+      'git stash --x'
+    )
+    expect(
+      commonPrefix([
+        { value: 'checkout', detail: 'subcommand' },
+        { value: 'cherry-pick', detail: 'subcommand' },
+      ])
+    ).toBe('che')
+    expect(rememberCommand(['a', 'b', 'c'], ' b ')).toEqual(['b', 'a', 'c'])
+  })
+})
+
+// ── Block tracker over a fake xterm ──────────────────────────────────────────
+
+type FakeMarker = { line: number; isDisposed: boolean; dispose(): void; onDispose(): void }
+
+function fakeTerminal(lines: string[]) {
+  let cursorLine = 0
+  const decorations: Array<{
+    line: number
+    height: number
+    disposed: boolean
+    element: HTMLElementLike
+  }> = []
+  type HTMLElementLike = { classList: { add(): void }; dataset: Record<string, string> }
+  const terminal = {
+    cols: 80,
+    get buffer() {
+      const buffer = {
+        baseY: 0,
+        cursorY: cursorLine,
+        getLine: (index: number) =>
+          index < lines.length
+            ? { translateToString: () => lines[index]!, isWrapped: lines[index]!.startsWith('~') }
+            : undefined,
+      }
+      return { normal: buffer, active: buffer }
+    },
+    registerMarker: (): FakeMarker => {
+      const marker: FakeMarker = {
+        line: cursorLine,
+        isDisposed: false,
+        dispose() {
+          marker.isDisposed = true
+        },
+        onDispose() {},
+      }
+      return marker
+    },
+    registerDecoration: (options: { marker: FakeMarker; height: number }) => {
+      const element: HTMLElementLike = { classList: { add() {} }, dataset: {} }
+      const decoration = {
+        line: options.marker.line,
+        height: options.height,
+        disposed: false,
+        element,
+        dispose() {
+          decoration.disposed = true
+        },
+        onRender(callback: (element: HTMLElementLike) => void) {
+          callback(element)
+        },
+      }
+      decorations.push(decoration)
+      return decoration
+    },
+  }
+  return {
+    terminal: terminal as never,
+    moveTo(line: number) {
+      cursorLine = line
+    },
+    live: () => decorations.filter((decoration) => !decoration.disposed),
+  }
+}
+
+describe('block tracker', () => {
+  test('a prompt, a command and its exit make one block with its output', () => {
+    const fake = fakeTerminal(['', 'ls', 'a.txt', 'b.txt', '', ''])
+    const tracker = createBlockTracker(fake.terminal)
+    tracker.apply({ kind: 'P', cwd: '/Users/me/src' })
+    tracker.apply({ kind: 'G', branch: 'main' })
+    fake.moveTo(1)
+    expect(tracker.apply({ kind: 'A' })).toBe(true)
+    fake.moveTo(2)
+    tracker.apply({ kind: 'C', command: 'ls' }, 1000)
+    fake.moveTo(4)
+    tracker.apply({ kind: 'D', exitCode: 0 }, 1250)
+    const [block] = tracker.blocks()
+    expect(block).toMatchObject({
+      state: 'done',
+      command: 'ls',
+      cwd: '/Users/me/src',
+      branch: 'main',
+      exitCode: 0,
+      durationMs: 250,
+      top: 1,
+      bottom: 4,
+    })
+    expect(tracker.outputText(block!.id)).toBe('a.txt\nb.txt')
+    expect(tracker.blockAt(3)?.id).toBe(block!.id)
+    expect(tracker.blockAt(0)).toBeUndefined()
+    const frame = fake.live().at(-1)!
+    expect(frame.height).toBe(3)
+    expect(frame.element.dataset.exit).toBe('ok')
+  })
+
+  test('an empty Enter replaces the prompt block; wrapped lines join', () => {
+    const fake = fakeTerminal(['', '', 'cat x', 'long line', '~continued', ''])
+    const tracker = createBlockTracker(fake.terminal)
+    fake.moveTo(0)
+    tracker.apply({ kind: 'A' })
+    fake.moveTo(1)
+    tracker.apply({ kind: 'A' })
+    expect(tracker.blocks()).toHaveLength(1)
+    fake.moveTo(2)
+    tracker.apply({ kind: 'A' })
+    fake.moveTo(3)
+    tracker.apply({ kind: 'C', command: 'cat x' })
+    fake.moveTo(5)
+    tracker.apply({ kind: 'D', exitCode: 2 })
+    const block = tracker.current()!
+    expect(tracker.outputText(block.id)).toBe('long line~continued')
+    expect(fake.live().at(-1)!.element.dataset.exit).toBe('error')
+  })
+
+  test('events out of order change nothing', () => {
+    const fake = fakeTerminal([''])
+    const tracker = createBlockTracker(fake.terminal)
+    expect(tracker.apply({ kind: 'C', command: 'x' })).toBe(false)
+    expect(tracker.apply({ kind: 'D', exitCode: 1 })).toBe(false)
+    expect(tracker.blocks()).toHaveLength(0)
+  })
+})
+
+describe('shell events and formatting', () => {
+  test('parses the renderer sequence bodies', () => {
+    expect(parseShellEvent('C;ls -la; echo')).toEqual({ kind: 'C', command: 'ls -la; echo' })
+    expect(parseShellEvent('D;127')).toEqual({ kind: 'D', exitCode: 127 })
+    expect(parseShellEvent('D;x')).toBeNull()
+    expect(parseShellEvent('P;relative')).toBeNull()
+    expect(parseShellEvent('S;zsh;adea')).toEqual({ kind: 'S', shell: 'zsh', promptMode: 'adea' })
+    expect(parseShellEvent('A;')).toEqual({ kind: 'A' })
+    expect(parseShellEvent('Q;')).toBeNull()
+    expect(parseShellEvent('N;v24.22.2')).toEqual({ kind: 'N', version: 'v24.22.2' })
+  })
+
+  test('markdown share, durations and paths', () => {
+    expect(blockMarkdown({ command: 'ls', exitCode: 0, durationMs: 1200, cwd: '/tmp' }, 'a')).toBe(
+      '```console\n$ ls\na\n```\nin `/tmp` · exit 0 · 1.2s'
+    )
+    expect(blockMarkdown({ command: 'cat r.md' }, 'x\n```\ny')).toStartWith('````console')
+    expect(formatDuration(450)).toBe('450ms')
+    expect(formatDuration(75_000)).toBe('1m 15s')
+    expect(displayPath('/Users/me/src/app')).toBe('~/src/app')
+    expect(displayPath('/opt/x')).toBe('/opt/x')
+  })
+})
+
+describe('terminal preferences', () => {
+  test('defaults to Adea view and survives damaged values', () => {
+    expect(DEFAULT_TOOLBAR_PREFERENCES.view).toBe('adea')
+    const parsed = parseToolbarPreferences(
+      JSON.stringify({
+        view: 'nope',
+        appearance: { fontFamily: 'x;}', fontSize: 99, lineHeight: 1.4, cursorStyle: 'block' },
+        agentToolbar: ['cwd', 'agent', 'cwd', 'bogus'],
+      })
+    )
+    expect(parsed.view).toBe('adea')
+    expect(parsed.appearance).toEqual({
+      lineHeight: 1.4,
+      cursorStyle: 'block',
+      cursorBlink: true,
+      blockDensity: 'comfortable',
+    })
+    expect(parsed.agentToolbar).toEqual(['cwd', 'agent'])
+  })
+
+  test('view, appearance and agent toolbar edits', () => {
+    let preferences = setTerminalView(DEFAULT_TOOLBAR_PREFERENCES, 'shell')
+    expect(preferences.view).toBe('shell')
+    preferences = setTerminalAppearance(preferences, { fontFamily: 'JetBrains Mono', fontSize: 14 })
+    expect(preferences.appearance).toMatchObject({ fontFamily: 'JetBrains Mono', fontSize: 14 })
+    preferences = setTerminalAppearance(preferences, { fontFamily: undefined })
+    expect(preferences.appearance.fontFamily).toBeUndefined()
+    // The default layout: logo, attach, voice on the left; folder, branch, settings on the right.
+    expect(agentToolbarSide(DEFAULT_TOOLBAR_PREFERENCES, 'left')).toEqual([
+      'agent',
+      'attach',
+      'voice',
+    ])
+    expect(agentToolbarSide(DEFAULT_TOOLBAR_PREFERENCES, 'right')).toEqual([
+      'cwd',
+      'branch',
+      'settings',
+    ])
+    preferences = setAgentToolbarItem(preferences, 'branch', false)
+    expect(preferences.agentToolbar).not.toContain('branch')
+    preferences = setAgentToolbarItem(preferences, 'branch', true)
+    expect(agentToolbarSide(preferences, 'right')).toEqual(['cwd', 'branch', 'settings'])
+    // An added chip lands on the left in catalog order.
+    preferences = setAgentToolbarItem(preferences, 'elapsed', true)
+    expect(agentToolbarSide(preferences, 'left')).toEqual(['agent', 'attach', 'voice', 'elapsed'])
+    preferences = moveAgentToolbarItem(preferences, 'agent', 1)
+    expect(agentToolbarSide(preferences, 'left').slice(0, 2)).toEqual(['attach', 'agent'])
+    expect(moveAgentToolbarItem(preferences, 'cwd', -1)).toBe(preferences)
+    preferences = setAgentToolbarSide(preferences, 'elapsed', 'right')
+    expect(agentToolbarSide(preferences, 'right')).toContain('elapsed')
+    expect(isDefaultAgentToolbar(preferences)).toBe(false)
+    expect(isDefaultAgentToolbar(resetAgentToolbar(preferences))).toBe(true)
+    // Restoring the toolbar keeps the view.
+    expect(resetAgentToolbar(preferences).view).toBe('shell')
+  })
+})
+
+const requestAt = (draft: string) => completionsAt(draft, draft.length, { history: [] })
+
+describe('path completion', () => {
+  test('path words and path commands ask the host; other words do not', async () => {
+    const { wantsPathCompletion } = await import('../src/terminal/completions')
+    expect(wantsPathCompletion(requestAt('cat src/ma'), 'cat src/ma')).toBe(true)
+    expect(wantsPathCompletion(requestAt('./sc'), './sc')).toBe(true)
+    expect(wantsPathCompletion(requestAt('cd ~/Dev'), 'cd ~/Dev')).toBe(true)
+    expect(wantsPathCompletion(requestAt('cd De'), 'cd De')).toBe(true)
+    expect(wantsPathCompletion(requestAt('git st'), 'git st')).toBe(false)
+    expect(wantsPathCompletion(requestAt('gi'), 'gi')).toBe(false)
+    expect(wantsPathCompletion(requestAt('ls | grep x && vim RE'), 'ls | grep x && vim RE')).toBe(
+      true
+    )
+  })
+
+  test('the request is bound to the terminal and a refusal completes nothing', async () => {
+    const { completeTerminalPath } = await import('../src/terminal/path-completion')
+    const scope = {
+      accountId: '11111111-1111-4111-8111-111111111111',
+      workspaceId: '22222222-2222-4222-8222-222222222222',
+      runtimeNodeId: '33333333-3333-4333-8333-333333333333',
+    }
+    const terminal = { id: '44444444-4444-4444-8444-444444444444', generation: 3 }
+    const seen: unknown[] = []
+    const items = await completeTerminalPath({
+      scope,
+      terminal,
+      prefix: 'src/',
+      execute: async (command) => {
+        seen.push(command)
+        return { ok: true, value: { items: [{ value: 'src/a.ts', directory: false }] } } as never
+      },
+    })
+    expect(items).toEqual([{ value: 'src/a.ts', directory: false }])
+    expect(seen[0]).toMatchObject({
+      operation: 'dev.terminal.pathComplete',
+      resource: { kind: 'terminal', id: terminal.id, generation: 3 },
+      body: { terminalId: terminal.id, expectedGeneration: 3, prefix: 'src/', limit: 50 },
+    })
+    expect(
+      await completeTerminalPath({
+        scope,
+        terminal,
+        prefix: 'x',
+        execute: async () => ({ ok: false }) as never,
+      })
+    ).toEqual([])
+  })
+})
+
+describe('agent toolbar attach', () => {
+  test('paths become shell words', async () => {
+    const { shellQuote } = await import('../src/terminal/adea-view')
+    expect(shellQuote('/Users/me/a.png')).toBe('/Users/me/a.png')
+    expect(shellQuote('/Users/me/my file.txt')).toBe(`'/Users/me/my file.txt'`)
+    expect(shellQuote(`/tmp/it's.txt`)).toBe(`'/tmp/it'\\''s.txt'`)
+  })
+})
+
+describe('harness launch menu', () => {
+  test('maps installed families to the command a shell runs', () => {
+    expect(harnessCommand('claude-code')).toBe('claude')
+    expect(harnessCommand('kiro')).toBe('kiro-cli')
+    expect(harnessCommand('kilo')).toBe('kilo')
+    expect(harnessCommand('unknown')).toBeUndefined()
+  })
+
+  test('lists each eligible family once, with a known command, in host order', () => {
+    expect(
+      launchableHarnesses([
+        { family: 'codex', displayName: 'Codex', eligibility: { eligible: true } },
+        { family: 'claude-code', displayName: 'Claude Code', eligibility: { eligible: true } },
+        { family: 'codex', displayName: 'Codex (second install)' },
+        { family: 'pi', displayName: 'Pi', eligibility: { eligible: false } },
+        { family: 'mystery', displayName: 'Mystery' },
+      ])
+    ).toEqual([
+      { id: 'codex', name: 'Codex', command: 'codex' },
+      { id: 'claude-code', name: 'Claude Code', command: 'claude' },
+    ])
+  })
+})

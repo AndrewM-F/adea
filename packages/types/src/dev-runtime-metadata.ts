@@ -317,6 +317,7 @@ export const devOperationMetadata = {
   'dev.terminal.input': { capabilities: capabilities40, resource: resource15 },
   'dev.terminal.list': { capabilities: capabilities38, resource: null },
   'dev.terminal.resize': { capabilities: capabilities39, resource: resource15 },
+  'dev.terminal.pathComplete': { capabilities: capabilities40, resource: resource15 },
   'dev.terminal.search': { capabilities: capabilities38, resource: resource15 },
   'dev.terminal.shellProfiles': { capabilities: capabilities38, resource: null },
   'dev.terminal.signal': { capabilities: capabilities39, resource: resource15 },

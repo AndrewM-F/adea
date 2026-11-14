@@ -512,6 +512,8 @@ type ShellProfile = {
   envAllowlistKeys: string[]
   builtin: boolean
   version: number
+  login?: boolean // the account's login shell (getpwuid, then $SHELL)
+  integration?: boolean // Adea's authenticated shell wrapper runs in it
 }
 
 // A ProfilePolicy is a named lane-permission policy: which lane permissions
@@ -4650,7 +4652,9 @@ cursor, padding, opacity, and colors; a "system terminal" opt-out leaves the
 host terminal untouched.
 
 The mounted terminal surface uses the full width of its split-layout pane;
-the surface wrapper adds no horizontal inset around xterm.
+the surface wrapper adds no horizontal inset around xterm. In the Adea view xterm
+itself takes an 8px start inset so a block's status stripe sits beside the
+text rather than on its first column.
 
 The mounted xterm renderer reads the canonical `--terminal-*` roles, including
 all sixteen ANSI slots, from its surface. Palette changes update the existing
@@ -4702,10 +4706,11 @@ and the next query change or reopen retries. The client bundle gate pins both
 chunks as the terminal pane's only dynamic edges and fails if either is
 reachable from startup or from the terminal route's static closure.
 
-A bottom editor supports multiline input, history search, palette sources, and
-send-to-active-terminal; pasting multiline or control-character text requires
-confirmation. Raw direct-keyboard mode remains available so full-screen TUIs
-work without the editor intercepting keys.
+In the Adea view a command input under the terminal drafts the next command
+(multiline, history, suggestions; Enter sends it, and a multiline paste stays in
+the input for review). Shell (PS1) has no input under the terminal: typing goes
+straight to the shell. Raw keys, a choice in the toolbar's Customize menu, hides
+the input in the Adea view too, and a full-screen program always gets every key.
 
 When trusted wrapper hooks prove command boundaries (authenticated OSC 133/7),
 prompt blocks show the command, cwd, duration, and exit code; a block can be
@@ -4717,6 +4722,96 @@ Terminal splits use the shared layout tree. Closing a split never deletes its
 worktree; closing a pane whose terminal has an active process requires
 confirmation.
 
+#### Login shell and the authenticated wrapper
+
+A terminal created without a `shellProfileId` starts the account's login shell:
+the shell the user record names (getpwuid), then `$SHELL`. `dev.terminal.shellProfiles`
+lists it first with `login: true`, followed by every other usable shell from
+`/etc/shells` and the usual Homebrew and system paths; `sh` stand-ins are left
+out and two paths to the same file appear once. Each profile says whether Adea's
+wrapper runs in it (`integration`).
+
+zsh, bash and fish start with Adea's wrapper, installed content addressed and
+owner-only under the runtime root. The wrapper never edits a startup file: zsh
+gets `ZDOTDIR` pointed at the wrapper, bash `--init-file`, fish `--init-command`,
+and the wrapper sources the user's own files in the order the shell itself would
+(including a `ZDOTDIR` the user's `.zshenv` moves), then hands `ZDOTDIR` back.
+No `ADEA_` variable reaches the programs the shell runs.
+
+Each wrapper event (`ESC ] 6973 ; key ; counter ; kind ; payload BEL`) carries the
+terminal's key, an HMAC of a host secret and the terminal id, which the shell
+reads from an owner-only file into an unexported variable, and a counter that
+must move forward. The host filters every read stream: it removes every OSC 6973
+and 6974 sequence, and re-emits each event whose key and counter verify as
+`ESC ] 6974 ; kind ; payload BEL` at the same place in the stream. The key binds
+terminal and session; the counter is the nonce; kind and payload travel only
+inside the PTY toward the host, which no program the shell runs can read. The
+renderer treats 6974 as the authenticated channel because nothing else can reach
+it. Kinds: `S` (shell and prompt mode), `A` (prompt), `C` (command line), `D`
+(exit code), `P` (cwd), `G` (git branch), `N` (the Node.js version on PATH,
+sent only when PATH changes).
+
+#### Adea and Shell (PS1)
+
+A device preference picks the view, Adea by default. The Adea view is laid out
+like a coding agent's CLI: no top bar, output flowing from the top of the grid
+until it fills and then scrolling, a fixed input at the bottom, and the bottom
+toolbar under it. When a CLI agent runs, its own input replaces Adea's and the
+toolbar stays in place. The wrapper clears the shell's prompt
+(`promptMode: 'adea'` on `dev.terminal.create`) and the pane draws:
+
+- **Blocks in the grid.** xterm markers pin each prompt, command and exit to its
+  buffer line; a decoration under the text marks each block with a status stripe
+  (running, success, failure). Hovering a block shows its status and actions:
+  copy command, copy output, share (copies the block as Markdown; no link leaves
+  the device), and put the command back in the input. A click selects a block,
+  Cmd+Up/Down (Ctrl+Shift+Up/Down elsewhere) moves between blocks, and Cmd+C
+  with no text selection copies the selected block. A block whose first line
+  scrolled away keeps a sticky header.
+- **Command input.** Fixed above the toolbar: an input with a
+  ghost suggestion from history (Tab or Right accepts it), Tab completion for
+  commands, subcommands, words from history and paths, and history on Up and
+  Down. Paths come from `dev.terminal.pathComplete`, which lists names (and
+  whether each is a folder) from the shell's last verified cwd; a terminal on an
+  added machine completes no paths.
+  Ctrl+C clears the input, or interrupts on an empty one. Typing in the grid at
+  the prompt moves to the input. While a command runs the input keeps its place
+  (so the grid never resizes between commands) but takes no typing: focus moves
+  to the terminal and every key goes to the program. A CLI agent or a
+  full-screen program removes the input, since it draws its own. The grid shows
+  no cursor while the input has focus.
+- **Bottom toolbar.** Every Adea-view terminal has one row under it. By
+  default the left side has a logo (the running CLI agent's harness mark, with a
+  dot for the state it reports, or a terminal icon when no agent runs), Attach
+  files and Voice input, and the right side has the working directory, the git
+  branch and a settings button that opens the toolbar settings. The agent is
+  detected from the command line the wrapper reported, or named by the host for
+  a harness terminal. Settings › Terminal adds the other chips (elapsed time of
+  the running command, Compose prompt, Interrupt, Node.js version), removes,
+  orders and moves any chip between sides, and restores the default. Voice input
+  uses the desktop's dictation; Attach files opens the native file picker
+  (`desktop_file_pick`: files only, several at once, names never read) and
+  writes the picked paths as shell words. At the ADEA prompt their text goes into
+  the command input; otherwise it goes to the terminal as one paste without
+  Enter. Each shows only where the host has it.
+- **Launch menu.** The terminal icon opens a menu that lists this machine's CLI
+  agents (`dev.harness.inventory`, one row per eligible family with a known
+  command) and starts the chosen one in this terminal by typing its command at
+  the prompt, so it runs like any command and the toolbar picks it up from the
+  command line. Below them, "New terminal with" lists each advertised shell (see
+  the shell choice below).
+
+Shell (PS1) is a plain terminal with the user's own prompt and line editor:
+no command input, no toolbar, no top bar. In the Adea view, a
+shell without the wrapper (or before its first verified event) shows the plain
+terminal with the command input under it. A separate agent mode with a combined agent and terminal view is not part of
+this terminal.
+
+Settings › Terminal holds the default shell (the login shell unless another is
+chosen), the view, and appearance: font family and size (the app's Code font
+when unset), line height, cursor style and blink, and block style. Nothing there
+writes to a shell startup file.
+
 #### Empty center view
 
 Every circumstance in which a center pane cannot show a live terminal renders
@@ -4724,9 +4819,17 @@ through one composed view (`DevEmptyView`, built on the shared `EmptyState`):
 a glyph, a title, a description and up to two actions, all chosen by the
 circumstance. The circumstances are `no-runtime`, `no-project` ("Select a
 project", with Add project), `no-worktree`, `no-terminal` and `machine-offline`
-("No terminal open", with New terminal), and the two outcomes of closing the
+(the terminal home, with New terminal), and the two outcomes of closing the
 last pane, `terminal-freed` and `terminal-kept`. A new circumstance adds a row
 to the copy table; the center never grows a second empty-state shape.
+
+The three terminal circumstances (`no-terminal`, `terminal-freed`,
+`terminal-kept`) are the terminal home: the ADEA name at display size over a
+large terminal glyph, a one-line description ("No terminal open. Start a new
+session.", with what the close did when one just happened), the actions, and
+the shortcuts worth knowing from an empty pane (search, new worktree, sidebar,
+moving panes, settings), drawn from the shortcut registry so a moved chord shows
+its new keys.
 
 Closing the last terminal pane replaces it with that view. The outcome is
 reported by the close: when the runtime instance was ended
@@ -4735,24 +4838,24 @@ uses memory (`terminal-freed`); when the renderer-only close left the instance
 running (no `dev.terminal.manage`) it says so (`terminal-kept`). New terminal
 starts a fresh instance for the selected session.
 
-#### Terminal toolbar and shell choice
+#### Shell choice
 
-The pane header is a configurable toolbar: the shell chip, connection status,
-worktree, shell-integration state, working directory, a Customize control and
-Copy. Command blocks render below it. This is a layout and preference surface
-only; every shell it offers is a host-advertised `ShellProfile`, and a block or
+The pane has no header. The connection state stays available to assistive
+technology and shows over the grid only when it needs attention; copy is the
+platform shortcut (Cmd+C, Ctrl+Shift+C elsewhere) and each block's hover
+actions. Every shell offered is a host-advertised `ShellProfile`, and a block or
 exit code still appears only from authenticated shell observations.
 
-- **Shell menu.** The chip names the shell the terminal in this pane was started
-  with (`TerminalRecord.shellProfileId`). Its menu lists "New terminal with" each
+- **Shell menu.** The launch menu's lower group marks the shell the terminal in
+  this pane was started with (`TerminalRecord.shellProfileId`) and lists "New terminal with" each
   advertised profile, which creates a runtime terminal with that
   `shellProfileId` (needs `dev.terminal.manage`) and opens it in a split beside
-  the focused pane, and "Default for new terminals", a radio choice saved on this
-  device. A terminal that is already running keeps its shell.
+  the focused pane. Each shell is one line; its star makes it the default for new
+  terminals on this device without opening one. A terminal that is already running keeps its shell.
 - **Create races.** One "New terminal with" create runs at a time; a second pick
   while it is in flight is ignored. After the create resolves, the pane is bound
   only if the same session is still selected and the center still has room under
-  the pane limit (the "No terminal open" action also needs its placeholder to
+  the pane limit (the terminal home's action also needs its placeholder to
   still exist). Otherwise the new terminal is ended with `dev.terminal.terminate`
   instead of being left running without a pane, and the announcement says so; if
   it cannot be ended, the announcement says it is still running.
@@ -4761,15 +4864,13 @@ exit code still appears only from authenticated shell observations.
   advertised profile), and an id the host does not advertise is refused with
   `not_found`; the host never falls back to another shell for an explicit
   request. The record carries the profile id the terminal started with.
-- **Default shell.** The new-terminal action in the "No terminal open" state uses the saved
+- **Default shell.** The new-terminal action in the terminal home uses the saved
   device default only while the host still advertises it; otherwise the host
   default starts. It is a device default, not a workspace setting; per-workspace
   overrides are a later extension of the same preference.
-- **Customize.** Each of Shell, Worktree, Working directory, Shell integration
-  and Status, and the Command blocks list, can be hidden; Reset restores the
-  default layout and keeps the default shell. Preferences are device-local
-  (`localStorage`, tolerant of damaged or blocked storage) and shared by every
-  terminal pane on the device.
+- **Preferences.** The view, appearance, default shell and toolbar layout are
+  device-local (`localStorage`, tolerant of damaged or blocked storage) and
+  shared by every terminal pane on the device.
 - **Unusable shell.** When the preferred `$SHELL` is missing the typed fallback
   chooser still appears and nothing starts until the user confirms a shell.
 

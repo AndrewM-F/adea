@@ -9,6 +9,7 @@ import type { WorkspaceSettingsSection } from './workspace-settings-section'
  */
 export const settingsSections = [
   'account',
+  'terminal',
   'workspaces',
   'workspace-general',
   'workspace-providers',
@@ -58,6 +59,7 @@ export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = 
   agents: 'Workflows',
   'source-control': 'Workflows',
   'input-notifications': 'Workflows',
+  terminal: 'Account',
   keyboard: 'Workflows',
   'privacy-data': 'Data & access',
   'device-sync': 'Data & access',
@@ -70,6 +72,7 @@ export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = 
   agents: 'Agents',
   'source-control': 'Source control',
   'input-notifications': 'Input & notifications',
+  terminal: 'Terminal',
   keyboard: 'Keyboard shortcuts',
   integrations: 'Integrations & capabilities',
   'privacy-data': 'Privacy & data',

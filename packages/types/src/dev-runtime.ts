@@ -1574,6 +1574,16 @@ export type TerminalAgentStatus = Readonly<{
   kind?: 'permission' | 'question' | 'auth'
 }>
 
+/**
+ * One file or folder that completes the path word a person is typing in a terminal, listed from
+ * the terminal's own verified working directory. Names only: nothing is read from the files.
+ */
+export type TerminalPathCompletion = Readonly<{
+  /** The whole word to put in the input: the typed directory part plus this entry's name. */
+  value: string
+  directory: boolean
+}>
+
 export type TerminalSearchMatch = Readonly<{
   terminalId: string
   generation: number
@@ -1590,6 +1600,10 @@ export type ShellProfile = Readonly<{
   envAllowlistKeys: readonly string[]
   builtin: boolean
   version: number
+  /** The account's login shell; new terminals start with it unless one is chosen. */
+  login?: boolean
+  /** Adea's shell integration (blocks, exit codes, cwd) runs in this shell. */
+  integration?: boolean
 }>
 
 /** An SSH machine this runtime node can run terminals, programs and file edits on. */
@@ -4383,12 +4397,19 @@ function namedType(name: string, value: unknown, path: string): unknown {
     stringValue(item.preview, `${path}.preview`, 0, 256)
     return value
   }
+  if (name === 'TerminalPathCompletion') {
+    const item = record(value, path)
+    exactKeys(item, ['value', 'directory'], [], path)
+    stringValue(item.value, `${path}.value`, 1, 2048)
+    if (typeof item.directory !== 'boolean') fail(`${path}.directory`, 'expected boolean')
+    return value
+  }
   if (name === 'ShellProfile') {
     const item = record(value, path)
     exactKeys(
       item,
       ['id', 'scope', 'label', 'argv', 'envAllowlistKeys', 'builtin', 'version'],
-      [],
+      ['login', 'integration'],
       path
     )
     if (!uuidPattern.test(stringValue(item.id, `${path}.id`)))
@@ -4400,6 +4421,10 @@ function namedType(name: string, value: unknown, path: string): unknown {
     validateType('string[]<=64', item.envAllowlistKeys, `${path}.envAllowlistKeys`)
     if (typeof item.builtin !== 'boolean') fail(`${path}.builtin`, 'expected boolean')
     integerValue(item.version, `${path}.version`, 1)
+    if (item.login !== undefined && typeof item.login !== 'boolean')
+      fail(`${path}.login`, 'expected boolean')
+    if (item.integration !== undefined && typeof item.integration !== 'boolean')
+      fail(`${path}.integration`, 'expected boolean')
     return value
   }
   if (name === 'Machine') {
@@ -4691,6 +4716,11 @@ function validateType(type: string, value: unknown, path: string): unknown {
 export function decodeTerminalSearchMatch(value: unknown): TerminalSearchMatch {
   namedType('TerminalSearchMatch', value, 'terminalSearchMatch')
   return value as TerminalSearchMatch
+}
+
+export function decodeTerminalPathCompletion(value: unknown): TerminalPathCompletion {
+  namedType('TerminalPathCompletion', value, 'terminalPathCompletion')
+  return value as TerminalPathCompletion
 }
 
 /** Strict decoder for the host-admitted shell configuration DTO. */
@@ -5255,6 +5285,7 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.terminal.signal': (value) => decodeTerminalRecord(value),
   'dev.terminal.terminate': (value) => decodeTerminalRecord(value),
   'dev.terminal.list': (value) => decodeDevRuntimePage(decodeTerminalRecord, value),
+  'dev.terminal.pathComplete': (value) => decodeDevRuntimePage(decodeTerminalPathCompletion, value),
   'dev.terminal.search': (value) => decodeDevRuntimePage(decodeTerminalSearchMatch, value),
   'dev.terminal.shellProfiles': (value) => decodeDevRuntimePage(decodeShellProfile, value),
   // #422 browser/device lanes. Page replies decode through the same strict

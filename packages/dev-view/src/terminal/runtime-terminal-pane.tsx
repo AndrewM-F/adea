@@ -19,6 +19,9 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import type { DevRuntimeService } from '../platform'
 import type { ClipboardOutcome } from './clipboard'
 import { createTerminalRuntimeConnection } from './runtime-connection'
+import { completeTerminalPath } from './path-completion'
+import { listLaunchableHarnesses } from './harness-launch'
+import type { TerminalAgentTools } from './adea-view'
 import { cachedShellProfiles } from './shell-profiles'
 import { resolveSelectedTerminal } from './selected-terminal'
 
@@ -58,6 +61,8 @@ export type RuntimeTerminalPaneProps = Readonly<{
   canManage?: boolean
   /** Opens a new terminal started with the chosen shell profile. */
   onNewTerminalWithShell?: (profileId: string) => void
+  /** Voice input and a file picker for the agent toolbar, when the host has them. */
+  agentTools?: TerminalAgentTools
   /** The consented external-open seam for terminal links; see `TerminalPaneProps.openExternal`. */
   openExternal?: (url: string) => Promise<ClipboardOutcome>
 }>
@@ -276,6 +281,21 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             shellProfiles={shellProfiles()}
             currentShellProfileId={ready().terminal.shellProfileId}
             started
+            {...(props.agentTools ? { agentTools: props.agentTools } : {})}
+            completePath={(prefix) =>
+              completeTerminalPath({
+                execute: (command) => props.runtime.execute(command),
+                scope: props.scope,
+                terminal: ready().terminal,
+                prefix,
+              })
+            }
+            listHarnesses={() =>
+              listLaunchableHarnesses({
+                execute: (command) => props.runtime.execute(command),
+                scope: props.scope,
+              })
+            }
             onNewTerminalWithShell={
               props.canManage === true ? props.onNewTerminalWithShell : undefined
             }

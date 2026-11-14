@@ -60,6 +60,7 @@ import type { MemoryStore } from '../memory/store'
 import type { MemoryAgentTrace } from '../memory/provenance'
 import type { ManagedPiDriver } from './harness/managed-pi-driver'
 import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './terminal/register'
+import type { ShellDetectionDeps } from './terminal/shells'
 import { createMachineRoots } from '../herdr-core/machine-roots'
 import { chooseKnownHostsPath, createMachines } from '../herdr-core/machines'
 import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
@@ -208,6 +209,8 @@ export type CreateDevRuntimeHostInput = {
   runtimeRoot: string
   /** The app's Herdr Core host; without it terminal stays typed-unavailable. */
   core?: CoreHost
+  /** Test seam: where terminal shells are looked for (see terminal/shells.ts). */
+  shellDetection?: ShellDetectionDeps
   runLsof?: () => Promise<string>
   resolveDns?: (hostname: string) => Promise<readonly { address: string; family: 4 | 6 }[]>
   ownedServices?: () => readonly AdeaOwnedService[]
@@ -658,6 +661,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           runtimeRoot: input.runtimeRoot,
           resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot ?? null,
           ...(machineRoots ? machineTerminalTargets(machineRoots) : {}),
+          ...(input.shellDetection ? { shellDetection: input.shellDetection } : {}),
         })
       : undefined
 

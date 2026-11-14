@@ -10,6 +10,7 @@
  * runtime authority boundaries, accessibility, and unavailable typed seams.
  * See NOTICE and docs/research/dev-view-donor-audit.md.
  */
+import type { TerminalAgentTools } from './terminal/adea-view'
 import { useWorkspaceState, workspaceStore, wideViewportAtLoad } from '@adea-ai/state'
 import type {
   DevCapability,
@@ -198,6 +199,8 @@ export type DevWorkspaceEntryProps = Readonly<{
    * the host has one; the typed path input remains the fallback.
    */
   pickFolder?: () => Promise<string | null | undefined>
+  /** Voice input and a file picker for terminal agent toolbars, when the host has them. */
+  terminalAgentTools?: TerminalAgentTools
   /** The person's chosen code editor on this machine; see `DevWorkspaceSidebarProps.openInEditor`. */
   openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
   /** The person's chosen terminal app on this machine; see `DevWorkspaceSidebarProps.openInTerminal`. */
@@ -1348,6 +1351,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     canAttach={capabilities().get('dev.terminal.attach')?.granted}
                     canInput={capabilities().get('dev.terminal.input')?.granted}
                     canManage={capabilities().get('dev.terminal.manage')?.granted}
+                    {...(props.terminalAgentTools ? { agentTools: props.terminalAgentTools } : {})}
                     onNewTerminalWithShell={(profileId) => void startTerminal(profileId)}
                     openExternal={props.openExternalUrl ? openTerminalLink : undefined}
                   />

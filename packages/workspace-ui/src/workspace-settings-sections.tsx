@@ -14,6 +14,7 @@ import {
   Server,
   Settings2,
   ShieldCheck,
+  SquareTerminal,
   UserRound,
 } from 'lucide-solid'
 import { Text } from '@adea-ai/ui/components/ui/typography'
@@ -34,6 +35,7 @@ const sectionIcons = {
   agents: MessagesSquare,
   'source-control': GitBranch,
   'input-notifications': Mic,
+  terminal: SquareTerminal,
   keyboard: Keyboard,
   'privacy-data': EyeOff,
   'device-sync': RefreshCw,
@@ -55,6 +57,7 @@ const sectionDescriptions: Record<
   agents: 'Sessions and agents on this device.',
   'source-control': 'Agent branches and worktrees.',
   'input-notifications': 'Dictation, background music and notification preferences.',
+  terminal: 'Shell, view and font for terminals. Your shell profile is never changed.',
   keyboard: 'Every chord Adea binds, and where it works.',
   'privacy-data': 'What this device can read, and what never leaves it.',
   'device-sync': 'Reach your files from any device, even when this one is off.',

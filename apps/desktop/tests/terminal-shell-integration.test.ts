@@ -1,0 +1,384 @@
+// The authenticated shell wrapper (Adea terminal): login-shell
+// detection, the stream filter that turns verified wrapper events into the
+// renderer's 6974 sequences, and real zsh/bash/fish sessions that load the
+// person's own startup files unchanged and report command boundaries.
+import { afterAll, describe, expect, test } from 'bun:test'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  createShellEventFilter,
+  createShellIntegration,
+  encodeVerifiedEvent,
+  wrapperFiles,
+} from '../shell/src/dev-runtime/terminal/shell-integration'
+import { completePath } from '../shell/src/dev-runtime/terminal/path-completion'
+import {
+  detectShells,
+  loginShellPath,
+  profileIdForShell,
+  shellKindOf,
+  type ShellDetectionDeps,
+} from '../shell/src/dev-runtime/terminal/shells'
+
+const roots: string[] = []
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true })
+})
+
+function tempRoot(): string {
+  const root = mkdtempSync(join(tmpdir(), 'adea-shell-int-'))
+  roots.push(root)
+  return root
+}
+
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+const bytes = (text: string) => encoder.encode(text)
+const text = (value: Uint8Array) => decoder.decode(value)
+
+function deps(overrides: Partial<ShellDetectionDeps> = {}): ShellDetectionDeps {
+  const executables = new Set([
+    '/bin/zsh',
+    '/bin/bash',
+    '/opt/homebrew/bin/fish',
+    '/opt/homebrew/bin/bash',
+  ])
+  return {
+    accountShell: () => '/opt/homebrew/bin/fish',
+    env: { SHELL: '/bin/zsh' },
+    readEtcShells: () => '# comment\n/bin/bash\n/bin/sh\n/bin/zsh\n/opt/homebrew/bin/fish\n',
+    isExecutable: (path) => executables.has(path) || path === '/bin/sh',
+    realpath: (path) => path,
+    ...overrides,
+  }
+}
+
+describe('shell detection', () => {
+  test('the account record names the login shell before $SHELL', () => {
+    expect(loginShellPath(deps())).toBe('/opt/homebrew/bin/fish')
+    expect(loginShellPath(deps({ accountShell: () => undefined }))).toBe('/bin/zsh')
+    expect(loginShellPath(deps({ accountShell: () => 'relative/zsh' }))).toBe('/bin/zsh')
+    expect(loginShellPath(deps({ accountShell: () => undefined, env: {} }))).toBeUndefined()
+  })
+
+  test('lists the login shell first, skips sh stand-ins and names duplicates by place', () => {
+    const shells = detectShells(deps())
+    expect(shells[0]).toMatchObject({ path: '/opt/homebrew/bin/fish', kind: 'fish', login: true })
+    expect(shells.filter((shell) => shell.login)).toHaveLength(1)
+    expect(shells.map((shell) => shell.path)).not.toContain('/bin/sh')
+    const bashLabels = shells.filter((shell) => shell.kind === 'bash').map((shell) => shell.label)
+    expect(bashLabels).toEqual(['bash (/bin)', 'bash (/opt/homebrew/bin)'])
+  })
+
+  test('two paths to one file appear once', () => {
+    const shells = detectShells(
+      deps({ realpath: (path) => (path === '/opt/homebrew/bin/bash' ? '/bin/bash' : path) })
+    )
+    expect(shells.filter((shell) => shell.kind === 'bash')).toHaveLength(1)
+  })
+
+  test('profile ids are stable UUIDs and keep the ids saved preferences already use', () => {
+    expect(profileIdForShell('/bin/zsh')).toBe('00000000-0000-4000-8000-00000000d001')
+    const id = profileIdForShell('/opt/homebrew/bin/fish')
+    expect(id).toBe(profileIdForShell('/opt/homebrew/bin/fish'))
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(shellKindOf('/usr/bin/pwsh-preview')).toBe('pwsh')
+    expect(shellKindOf('/opt/homebrew/bin/nu')).toBe('nu')
+  })
+})
+
+describe('shell event filter', () => {
+  const key = 'k'.repeat(32)
+  const event = (counter: number, kind: string, payload: string, end = '\x07') =>
+    `\x1b]6973;${key};${counter};${kind};${payload}${end}`
+
+  test('verified events become 6974 in place and other bytes pass unchanged', () => {
+    const seen: string[] = []
+    const filter = createShellEventFilter(key, (verified) =>
+      seen.push(`${verified.kind}:${verified.payload}`)
+    )
+    const out = text(filter.filter(bytes(`before${event(1, 'C', 'ls -la; echo hi')}after\x1b[0m`)))
+    expect(out).toBe('before\x1b]6974;C;ls -la; echo hi\x07after\x1b[0m')
+    expect(seen).toEqual(['C:ls -la; echo hi'])
+  })
+
+  test('a wrong key, a replayed counter or an unknown kind is dropped', () => {
+    const filter = createShellEventFilter(key)
+    expect(text(filter.filter(bytes(event(5, 'A', ''))))).toBe('\x1b]6974;A;\x07')
+    expect(text(filter.filter(bytes(event(5, 'A', ''))))).toBe('')
+    expect(text(filter.filter(bytes(event(4, 'A', ''))))).toBe('')
+    expect(text(filter.filter(bytes(`\x1b]6973;${'x'.repeat(32)};9;A;\x07`)))).toBe('')
+    expect(text(filter.filter(bytes(event(10, 'Z', ''))))).toBe('')
+  })
+
+  test('a program can never forge the renderer sequence', () => {
+    const filter = createShellEventFilter(key)
+    expect(text(filter.filter(bytes('x\x1b]6974;D;0\x07y\x1b]6974;C;rm -rf /\x1b\\z')))).toBe('xyz')
+    const keyless = createShellEventFilter(null)
+    expect(text(keyless.filter(bytes(event(1, 'C', 'ls'))))).toBe('')
+  })
+
+  test('sequences split across chunks, ST terminators and other OSCs', () => {
+    const filter = createShellEventFilter(key)
+    const whole = `a\x1b]0;title\x07b${event(1, 'D', '127', '\x1b\\')}c\x1b]697;x\x07d`
+    let out = ''
+    for (const char of whole) out += text(filter.filter(bytes(char)))
+    expect(out).toBe('a\x1b]0;title\x07b\x1b]6974;D;127\x07c\x1b]697;x\x07d')
+    expect(filter.pending()).toBe(0)
+  })
+
+  test('control characters in payloads are neutralised and oversize sequences dropped', () => {
+    expect(text(encodeVerifiedEvent({ kind: 'C', payload: 'a\x1b]52;c;x\x07b' }))).toBe(
+      '\x1b]6974;C;a ]52;c;x b\x07'
+    )
+    const filter = createShellEventFilter(key)
+    const big = event(1, 'C', 'x'.repeat(10_000))
+    expect(text(filter.filter(bytes(`${big}ok`)))).toBe('ok')
+  })
+
+  test('an ESC inside a sequence cancels it and starts a new one', () => {
+    const filter = createShellEventFilter(key)
+    expect(text(filter.filter(bytes(`\x1b]6973;${key};1\x1b[1mbold`)))).toBe('\x1b[1mbold')
+  })
+})
+
+describe('path completion', () => {
+  test('completes from the cwd, an absolute path and home; folders first and ending in /', () => {
+    const root = tempRoot()
+    mkdirSync(join(root, 'src', 'deep'), { recursive: true })
+    writeFileSync(join(root, 'src', 'main.ts'), '')
+    writeFileSync(join(root, 'setup.sh'), '')
+    writeFileSync(join(root, '.secret'), '')
+    const listing = {
+      home: root,
+      readdir: (path: string) => require('node:fs').readdirSync(path, { withFileTypes: true }),
+      isDirectory: () => false,
+    }
+    expect(completePath({ cwd: root, prefix: 's' }, listing)).toEqual([
+      { value: 'src/', directory: true },
+      { value: 'setup.sh', directory: false },
+    ])
+    expect(completePath({ cwd: '/', prefix: 'src/' }, listing)).toEqual([])
+    expect(completePath({ cwd: root, prefix: 'src/' }, listing).map((item) => item.value)).toEqual([
+      'src/deep/',
+      'src/main.ts',
+    ])
+    expect(completePath({ cwd: '/tmp', prefix: `${root}/se` }, listing)).toEqual([
+      { value: `${root}/setup.sh`, directory: false },
+    ])
+    expect(completePath({ cwd: '/tmp', prefix: '~/src/m' }, listing)).toEqual([
+      { value: '~/src/main.ts', directory: false },
+    ])
+    // Hidden entries only when the typed name starts with a dot.
+    expect(
+      completePath({ cwd: root, prefix: '' }, listing).map((item) => item.value)
+    ).not.toContain('.secret')
+    expect(completePath({ cwd: root, prefix: '.' }, listing).map((item) => item.value)).toEqual([
+      '.secret',
+    ])
+    expect(completePath({ cwd: 'relative', prefix: 's' }, listing)).toEqual([])
+    expect(completePath({ cwd: root, prefix: 'nope/x' }, listing)).toEqual([])
+  })
+})
+
+describe('wrapper install', () => {
+  test('files are owner-only, content addressed and reused', () => {
+    const root = tempRoot()
+    const integration = createShellIntegration(root)
+    const base = join(root, 'shell-integration')
+    const versions = readdir(base).filter((name) => /^[0-9a-f]{16}$/.test(name))
+    expect(versions).toHaveLength(1)
+    for (const [path] of wrapperFiles()) {
+      const stat = statSync(join(base, versions[0]!, path))
+      expect(stat.mode & 0o777).toBe(0o600)
+    }
+    expect(statSync(join(base, 'secret')).mode & 0o777).toBe(0o600)
+    const again = createShellIntegration(root)
+    expect(again.keyFor('t1')).toBe(integration.keyFor('t1'))
+    expect(integration.keyFor('t1')).not.toBe(integration.keyFor('t2'))
+  })
+
+  test('shells without a wrapper get no launch', () => {
+    const integration = createShellIntegration(tempRoot())
+    expect(
+      integration.launch({
+        terminalId: 'a',
+        shellPath: '/opt/homebrew/bin/nu',
+        kind: 'nu',
+        promptMode: 'adea',
+      })
+    ).toBeNull()
+  })
+})
+
+function readdir(path: string): string[] {
+  return require('node:fs').readdirSync(path) as string[]
+}
+
+// ── Real shells ───────────────────────────────────────────────────────────────
+
+type Session = { output: string; events: Array<{ kind: string; payload: string }> }
+
+/** Runs one shell under a PTY, types each line once the shell is idle, and filters what it printed. */
+async function runShell(
+  kind: 'zsh' | 'bash' | 'fish',
+  path: string,
+  home: string,
+  lines: readonly string[]
+): Promise<Session> {
+  const root = tempRoot()
+  const integration = createShellIntegration(root)
+  const terminalId = '11111111-2222-4333-8444-555555555555'
+  const launch = integration.launch({
+    terminalId,
+    shellPath: path,
+    kind,
+    promptMode: 'adea',
+    env: { HOME: home },
+  })!
+  const env: Record<string, string> = {
+    HOME: home,
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin',
+    TERM: 'xterm-256color',
+    LANG: 'en_US.UTF-8',
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_DATA_HOME: join(home, '.local', 'share'),
+    ...launch.env,
+  }
+  const filter = createShellEventFilter(integration.keyFor(terminalId))
+  let output = ''
+  let prompts = 0
+  const proc = Bun.spawn(launch.argv, {
+    cwd: home,
+    env,
+    terminal: {
+      cols: 120,
+      rows: 40,
+      data(_terminal, data) {
+        const chunk = text(filter.filter(new Uint8Array(data)))
+        prompts += chunk.split('\x1b]6974;A;').length - 1
+        output += chunk
+      },
+    },
+  })
+  const waitForPrompt = async (count: number) => {
+    const deadline = Date.now() + 10_000
+    // `prompts` moves in the PTY data callback while this loop waits.
+    // oxlint-disable-next-line no-unmodified-loop-condition
+    while (prompts < count && Date.now() < deadline) await Bun.sleep(20)
+  }
+  for (const [index, line] of lines.entries()) {
+    await waitForPrompt(index + 1)
+    proc.terminal!.write(`${line}\r`)
+  }
+  await Promise.race([proc.exited, Bun.sleep(10_000)])
+  proc.kill()
+  // oxlint-disable-next-line no-control-regex
+  const events = [...output.matchAll(/\x1b\]6974;([A-Z]);([^\x07]*)\x07/g)].map((match) => ({
+    kind: match[1]!,
+    payload: match[2]!,
+  }))
+  return { output, events }
+}
+
+function which(name: string): string | undefined {
+  for (const dir of ['/bin', '/usr/bin', '/opt/homebrew/bin', '/usr/local/bin'])
+    if (existsSync(join(dir, name))) return join(dir, name)
+  return undefined
+}
+
+const shells = (['zsh', 'bash', 'fish'] as const).flatMap((kind) => {
+  const path = which(kind)
+  return path ? [[kind, path] as const] : []
+})
+
+describe.each(shells)('%s wrapper', (kind, path) => {
+  test('loads the person’s own files, reports commands, exits and cwd, and leaves no key behind', async () => {
+    const home = tempRoot()
+    const marker = 'adea-own-rc-loaded'
+    if (kind === 'zsh') {
+      writeFileSync(join(home, '.zshrc'), `export OWN_RC=${marker}\nPS1='own> '\n`)
+      writeFileSync(join(home, '.zshenv'), 'export OWN_ENV=1\n')
+    } else if (kind === 'bash') {
+      writeFileSync(join(home, '.bash_profile'), `export OWN_RC=${marker}\nPS1='own> '\n`)
+    } else {
+      mkdirSync(join(home, '.config', 'fish'), { recursive: true })
+      writeFileSync(join(home, '.config', 'fish', 'config.fish'), `set -gx OWN_RC ${marker}\n`)
+    }
+    const before = snapshot(home)
+    const session = await runShell(kind, path, home, [
+      'echo "rc=$OWN_RC"',
+      'env | grep -c ADEA_ || true',
+      'false',
+      'cd /tmp',
+      'exit',
+    ])
+    expect(session.output).toContain(`rc=${marker}`)
+    // No ADEA_ variable (and so no key file path) reaches the programs the shell runs.
+    expect(session.output).toContain('env | grep -c ADEA_ || true\x070\r\n')
+    expect(session.output).not.toContain('6973')
+    const kinds = session.events.map((event) => event.kind)
+    expect(kinds[0]).toBe('S')
+    // The Node.js version on PATH is reported once (empty when there is none), not every prompt.
+    expect(kinds.filter((eventKind) => eventKind === 'N')).toHaveLength(1)
+    expect(session.events[0]!.payload).toBe(`${kind};adea`)
+    const commands = session.events
+      .filter((event) => event.kind === 'C')
+      .map((event) => event.payload)
+    expect(commands).toEqual([
+      'echo "rc=$OWN_RC"',
+      'env | grep -c ADEA_ || true',
+      'false',
+      'cd /tmp',
+      'exit',
+    ])
+    const exits = session.events.filter((event) => event.kind === 'D').map((event) => event.payload)
+    expect(exits.slice(0, 3)).toEqual(['0', '0', '1'])
+    const cwds = session.events.filter((event) => event.kind === 'P').map((event) => event.payload)
+    expect(cwds.at(-1)).toMatch(/\/tmp$/)
+    // The wrapper never touched the person's files.
+    expect(snapshot(home)).toEqual(before)
+  })
+})
+
+function snapshot(home: string): Record<string, string> {
+  const files: Record<string, string> = {}
+  const walk = (dir: string) => {
+    for (const name of readdir(dir)) {
+      const path = join(dir, name)
+      if (statSync(path).isDirectory()) walk(path)
+      else if (!path.includes('fish_variables') && !path.includes('history'))
+        files[path] = readFileSync(path, 'utf8')
+    }
+  }
+  walk(home)
+  return files
+}
+
+const zsh = which('zsh')
+describe.skipIf(!zsh)('zsh wrapper with a moved ZDOTDIR', () => {
+  test('follows a ZDOTDIR the person’s .zshenv sets, and hands ZDOTDIR back afterwards', async () => {
+    const home = tempRoot()
+    mkdirSync(join(home, '.config', 'zsh'), { recursive: true })
+    writeFileSync(join(home, '.zshenv'), 'export ZDOTDIR="$HOME/.config/zsh"\n')
+    writeFileSync(join(home, '.config', 'zsh', '.zshrc'), 'export OWN_RC=moved\n')
+    const session = await runShell('zsh', zsh!, home, ['echo "rc=$OWN_RC zd=$ZDOTDIR"', 'exit'])
+    expect(session.output).toContain(`rc=moved zd=${home}/.config/zsh`)
+  })
+
+  test('leaves ZDOTDIR unset when the person never set it', async () => {
+    const home = tempRoot()
+    const session = await runShell('zsh', zsh!, home, ['echo "zd=${ZDOTDIR-unset}"', 'exit'])
+    expect(session.output).toContain('zd=unset')
+  })
+})
