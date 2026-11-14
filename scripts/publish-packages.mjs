@@ -131,7 +131,9 @@ for (const relative of PUBLISH_PACKAGES) {
     // seconds, so retry the version check before concluding anything.
     const output = `${result.stdout ?? ''}
 ${result.stderr ?? ''}`
-    if (output.includes('cannot publish over the previously published versions')) {
+    // npm words it as a 403 "cannot publish over the previously published versions" or, newer,
+    // an E409 "Cannot publish over previously staged version".
+    if (/cannot publish over (the )?previously (published|staged) version/i.test(output)) {
       let converged = false
       for (let attempt = 1; attempt <= 6 && !converged; attempt++) {
         await new Promise((done) => setTimeout(done, 10_000))
