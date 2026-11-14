@@ -39,6 +39,7 @@ import {
 import { tags as t } from '@lezer/highlight'
 
 import { EDITOR_LANGUAGES } from './editor-languages'
+import { fieldName, parameterName } from './editor-role-tags'
 
 export type MirrorOptions = Readonly<{
   parent: HTMLElement
@@ -71,21 +72,45 @@ type HighlightSpec = Parameters<typeof HighlightStyle.define>[0][number]
 /**
  * The syntax palette, as Lezer-tag specs over the theme provider's
  * `--editor-*` ramp (the catalogue's per-theme syntax projection, written to
- * `<html>` on every theme switch — see `themeCssVariables`). Punctuation and
- * constants stay at the plain foreground on purpose: the published editor
- * palette projects no role for them. Exported so the token wiring stays
- * pinned by `tests/editor-mirror.test.ts`.
+ * `<html>` on every theme switch — see `themeCssVariables`).
+ *
+ * Each tag goes to the role VS Code's TypeScript grammar gives the same token,
+ * so a theme reads here as it does there: `const`, `function`, modifiers and
+ * `=>` are `storage`; object keys are `property`; declared fields are `field`;
+ * member reads are `member`; `true`, `null` and `this` are `constant`. A role
+ * the provider does not write yet falls back to the role it refines. Exported
+ * so the token wiring stays pinned by `tests/editor-mirror.test.ts`.
  */
 export const EDITOR_HIGHLIGHT_SPECS: readonly HighlightSpec[] = [
   { tag: t.comment, color: 'var(--editor-comment)' },
-  { tag: [t.keyword, t.modifier], color: 'var(--editor-keyword)' },
+  {
+    tag: [t.definitionKeyword, t.modifier, t.function(t.punctuation)],
+    color: 'var(--editor-storage, var(--editor-keyword))',
+  },
+  { tag: t.keyword, color: 'var(--editor-keyword)' },
   { tag: t.string, color: 'var(--editor-string)' },
   { tag: t.number, color: 'var(--editor-number)' },
-  { tag: t.function(t.variableName), color: 'var(--editor-function)' },
+  {
+    tag: [t.bool, t.null, t.atom, t.self, t.constant(t.variableName)],
+    color: 'var(--editor-constant, var(--editor-number))',
+  },
+  {
+    tag: [
+      t.function(t.variableName),
+      t.function(t.propertyName),
+      t.function(t.definition(t.propertyName)),
+    ],
+    color: 'var(--editor-function)',
+  },
+  { tag: parameterName, color: 'var(--editor-parameter, var(--editor-variable))' },
   { tag: t.variableName, color: 'var(--editor-variable)' },
+  { tag: fieldName, color: 'var(--editor-field, var(--editor-variable))' },
+  { tag: t.definition(t.propertyName), color: 'var(--editor-property, var(--editor-variable))' },
+  { tag: t.propertyName, color: 'var(--editor-member, var(--editor-variable))' },
   { tag: [t.typeName, t.className, t.namespace], color: 'var(--editor-type)' },
   { tag: t.tagName, color: 'var(--editor-tag)' },
   { tag: t.attributeName, color: 'var(--editor-attribute)' },
+  { tag: [t.punctuation, t.derefOperator], color: 'var(--editor-punctuation, inherit)' },
   { tag: t.operator, color: 'var(--editor-operator)' },
   { tag: t.heading, color: 'var(--editor-heading)', fontWeight: 'bold' },
   { tag: t.link, color: 'var(--editor-link)', textDecoration: 'underline' },

@@ -14,6 +14,8 @@ import {
   type StreamParser,
 } from '@codemirror/language'
 
+import { withRoleTags } from './editor-role-tags'
+
 /**
  * A legacy mode as a language. `@codemirror/legacy-modes` types its parsers
  * against `@codemirror/streamparser`, whose `StreamParser` is the same shape as
@@ -28,25 +30,28 @@ export const EDITOR_LANGUAGES: readonly LanguageDescription[] = [
     name: 'TypeScript',
     extensions: ['ts', 'mts', 'cts'],
     load: () =>
-      import('@codemirror/lang-javascript').then((m) => m.javascript({ typescript: true })),
+      import('@codemirror/lang-javascript').then((m) =>
+        withRoleTags(m.javascript({ typescript: true }))
+      ),
   }),
   LanguageDescription.of({
     name: 'TSX',
     extensions: ['tsx'],
     load: () =>
       import('@codemirror/lang-javascript').then((m) =>
-        m.javascript({ typescript: true, jsx: true })
+        withRoleTags(m.javascript({ typescript: true, jsx: true }))
       ),
   }),
   LanguageDescription.of({
     name: 'JavaScript',
     extensions: ['js', 'mjs', 'cjs'],
-    load: () => import('@codemirror/lang-javascript').then((m) => m.javascript()),
+    load: () => import('@codemirror/lang-javascript').then((m) => withRoleTags(m.javascript())),
   }),
   LanguageDescription.of({
     name: 'JSX',
     extensions: ['jsx'],
-    load: () => import('@codemirror/lang-javascript').then((m) => m.javascript({ jsx: true })),
+    load: () =>
+      import('@codemirror/lang-javascript').then((m) => withRoleTags(m.javascript({ jsx: true }))),
   }),
   LanguageDescription.of({
     name: 'JSON',
