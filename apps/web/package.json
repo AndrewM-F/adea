@@ -6,6 +6,7 @@
   "scripts": {
     "build": "bun run cf-typegen && bun ../../scripts/sync-assets.mjs && vite build && bun run check:auth-fixture-absent",
     "build:cloudflare": "bun run --cwd ../.. build:cloudflare",
+    "build:e2e": "node start/build-e2e.mjs",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
     "deploy": "bun run build:cloudflare && cf-wrangler build && cf deploy --prebuilt",
     "desktop:build": "bun ../../scripts/sync-assets.mjs && vite build --config vite.desktop.config.ts",

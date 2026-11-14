@@ -3,6 +3,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 
+import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.mjs'
+
 const root = resolve(import.meta.dir, '..')
 const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
   scripts: Record<string, string>
@@ -14,6 +16,10 @@ function e2eRunnerScript() {
   return readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8')
     .replace("import { spawnSync } from 'node:child_process'", '')
     .replace("import { readFileSync } from 'node:fs'", '')
+    .replace(
+      "import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.mjs'",
+      `const E2E_DEV_SERVER_SPECS = ${JSON.stringify(E2E_DEV_SERVER_SPECS)}`
+    )
 }
 const runnerReadFileSync = (path: string, encoding: BufferEncoding) =>
   readFileSync(resolve(root, path), encoding)
@@ -440,6 +446,8 @@ describe('test suite boundaries', () => {
       'apps/web/e2e/source-control-shell.spec.ts',
       'apps/web/e2e/workspace-navigation-presentation.spec.ts',
     ])
+    // They need the dev server, so the e2e build's runs keep them in its dev-server project.
+    for (const spec of devServerOnly) expect(E2E_DEV_SERVER_SPECS).toContain(spec)
     const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8')
     const laneSpecs = [...runner.matchAll(/^ {2}'(apps\/web\/e2e\/[\w.-]+\.spec\.ts)',$/gm)].map(
       (match) => match[1]!
@@ -459,6 +467,67 @@ describe('test suite boundaries', () => {
         bundled: !devServerOnly.has(spec),
       })
     }
+  })
+
+  test('against the e2e build, one shard runs every dev-server spec and no spec is lost', () => {
+    const runner = e2eRunnerScript()
+    const shardSpecs = (index: number, env: Record<string, string> = {}) => {
+      const calls: { command: string; args: string[] }[] = []
+      runInNewContext(runner, {
+        readFileSync: runnerReadFileSync,
+        spawnSync: (command: string, args: string[]) => {
+          calls.push({ command, args })
+          return { status: 0 }
+        },
+        process: {
+          env: { E2E_SHARD_INDEX: String(index), E2E_TOTAL_SHARDS: '4', ...env },
+        },
+        console,
+      })
+      return calls[0]!.args.filter((arg) => /^apps\/web\/e2e\/[\w.-]+\.spec\.ts$/.test(arg))
+    }
+    const shards = [1, 2, 3, 4].map((index) => shardSpecs(index, { E2E_SERVER: 'build' }))
+    const withDevServerSpecs = shards.filter((specs) =>
+      specs.some((spec) => E2E_DEV_SERVER_SPECS.includes(spec))
+    )
+    expect(withDevServerSpecs).toHaveLength(1)
+    expect(withDevServerSpecs[0]).toEqual(expect.arrayContaining(E2E_DEV_SERVER_SPECS))
+    const devServerShards = [1, 2, 3, 4].map((index) => shardSpecs(index))
+    expect(shards.flat().toSorted()).toEqual(devServerShards.flat().toSorted())
+  })
+
+  test('keeps the e2e build apart from every build that ships', () => {
+    const web = (path: string) => readFileSync(resolve(root, 'apps/web', path), 'utf8')
+    // Only the e2e config opens the Worker's root to the workspace, and only for its server build.
+    expect(web('vite.config.ts')).toContain("__ADEA_E2E_WORKSPACE_LANE__: 'false',")
+    expect(web('vite.desktop.config.ts')).toContain('__ADEA_E2E_WORKSPACE_LANE__: false,')
+    for (const config of ['vite.config.ts', 'vite.desktop.config.ts'])
+      expect(web(config).match(/__ADEA_E2E_WORKSPACE_LANE__/g)).toHaveLength(1)
+    const e2eConfig = web('vite.e2e.config.ts')
+    expect(e2eConfig).toContain("ssr: { define: { __ADEA_E2E_WORKSPACE_LANE__: 'true' } }")
+    expect(e2eConfig).toContain('localWorkerName: E2E_WORKER_NAME')
+    expect(e2eConfig).toContain("environment.mode !== 'development'")
+    // The app's build, deploy and Cloudflare scripts never name the e2e config or its output.
+    const scripts = JSON.parse(web('package.json')).scripts as Record<string, string>
+    for (const [name, command] of Object.entries(scripts)) {
+      if (name === 'build:e2e') continue
+      expect({ name, command }).not.toEqual({
+        name,
+        command: expect.stringContaining('e2e.config'),
+      })
+      expect({ name, command }).not.toEqual({
+        name,
+        command: expect.stringContaining('.e2e-build'),
+      })
+    }
+    expect(scripts['build:e2e']).toBe('node start/build-e2e.mjs')
+    const cloudflareBuild = readFileSync(resolve(root, 'scripts/build-cloudflare.mjs'), 'utf8')
+    expect(cloudflareBuild).not.toContain('e2e')
+    // The build restores the deploy redirect and refuses a Worker that could reach octy.ink.
+    const build = web('start/build-e2e.mjs')
+    expect(build).toContain('the deploy redirect was not restored after the e2e build')
+    expect(build).toContain('worker.name !== E2E_WORKER_NAME || routes.length > 0')
+    expect(web('start/e2e-build-paths.mjs')).not.toContain("'octy-web'")
   })
 
   test('pins the named M12 evidence lanes (#426) to durable harnesses', () => {

@@ -1,5 +1,9 @@
-import { expect, test, type Page } from '@playwright/test'
+import { type Page } from '@playwright/test'
 import { resolve } from 'node:path'
+
+// The destructive-action probe is answered from the bundled harness build, so the spec runs against
+// the dev server and the e2e build alike (E2E_SERVER=build has no /@fs module graph).
+import { expect, test } from './helpers/app-harness-test'
 
 /**
  * The appearance editor is the right-pane panel the top bar opens. Settings keeps an Appearance
@@ -636,7 +640,7 @@ for (const [selectedMode, themeId] of [
     await page.goto('/?view=agent')
     await expect(page.locator('html')).toHaveAttribute('data-theme', themeId)
     const panel = await openAppearance(page)
-    const entry = resolve(process.cwd(), 'apps/web/e2e/helpers/destructive-action-probe.tsx')
+    const entry = resolve(process.cwd(), 'apps/web/e2e/helpers/destructive-action-probe-app.tsx')
     await page.addScriptTag({ type: 'module', content: `import '${'/@fs' + entry}'` })
     const button = page.getByRole('button', { name: 'Destructive action probe', exact: true })
     for (const hover of [false, true]) {

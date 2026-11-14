@@ -13,7 +13,10 @@ import { chromium, type FullConfig } from '@playwright/test'
  */
 export default async function warmDevServer(config: FullConfig): Promise<void> {
   if (process.env.PERF_BASE_URL) return
-  const baseURL = config.projects[0]?.use.baseURL
+  // Against the e2e build (E2E_SERVER=build) only the dev-server project's server needs warming.
+  const project =
+    config.projects.find((candidate) => candidate.name === 'dev-server') ?? config.projects[0]
+  const baseURL = project?.use.baseURL
   if (!baseURL) return
   const started = Date.now()
   const browser = await chromium.launch()

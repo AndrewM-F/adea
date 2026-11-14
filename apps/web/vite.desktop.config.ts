@@ -224,6 +224,7 @@ export default defineConfig(({ command, mode }) => {
       ),
       __ADEA_DESKTOP_CLOUD_ORIGIN__: JSON.stringify(cloudOrigin),
       __ADEA_DESKTOP_COMPONENTS__: true,
+      __ADEA_E2E_WORKSPACE_LANE__: false,
     },
     css: { postcss: { plugins: [tailwindcss()] } },
     build: {
