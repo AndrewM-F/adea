@@ -49,6 +49,14 @@ commands:
                 unzip -q /tmp/awscli.zip -d /tmp && sudo /tmp/aws/install
               fi
             fi
+            # Electrobun's CEF helper build runs cmake, which the Xcode 26.6 image does not ship.
+            if [ "$(uname -s)" = Darwin ] && ! command -v cmake >/dev/null; then
+              curl -fsSL -o /tmp/cmake.tar.gz \
+                https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-macos-universal.tar.gz
+              mkdir -p "$HOME/.local/cmake" && tar -xzf /tmp/cmake.tar.gz -C "$HOME/.local/cmake" --strip-components 1
+              echo "export PATH=\"$HOME/.local/cmake/CMake.app/Contents/bin:\$PATH\"" >> "$BASH_ENV"
+              "$HOME/.local/cmake/CMake.app/Contents/bin/cmake" --version
+            fi
   linux-desktop-packages:
     description: The system libraries the Linux desktop build links and launches against
     parameters:
