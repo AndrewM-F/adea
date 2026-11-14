@@ -31,8 +31,8 @@
   "dependencies": {
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "drizzle-orm": "^0.45.3",
-    "postgres": "^4.0.0",
+    "drizzle-orm": "^0.45.4",
+    "postgres": "^4.1.0",
     "server-only": "^0.0.1"
   },
   "devDependencies": {

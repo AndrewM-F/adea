@@ -69,7 +69,10 @@ test('runs the framework build hook that ships main-frame-only CEF helpers (#183
     resolve(root, 'apps/desktop/shell/scripts/secure-windows-build.ts'),
     'utf8'
   )
-  expect(hook).toContain("export { default } from '@adea-ai/app-framework/desktop-build-hook'")
+  expect(hook).toContain(
+    "import secureDesktopBuild from '@adea-ai/app-framework/desktop-build-hook'"
+  )
+  expect(hook).toContain('await secureDesktopBuild()')
   const [major, minor] = desktopPackage.dependencies['@adea-ai/app-framework']
     .split('.')
     .map(Number)

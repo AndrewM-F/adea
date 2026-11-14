@@ -135,7 +135,7 @@ describe('desktop packaging and single-UI client boundary', () => {
       '@adea-ai/auth': 'workspace:*',
       '@adea-ai/dev-view': 'workspace:*',
       // The device relay's signed keyrings and sealed envelopes.
-      '@adea-ai/runtime-gateway-protocol': '1.17.1',
+      '@adea-ai/runtime-gateway-protocol': '1.17.3',
       // The host notification preference projection shared with the web client.
       '@adea-ai/types': 'workspace:*',
     })

@@ -368,16 +368,16 @@
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.154.0",
+    "@adea-ai/ui": "0.157.0",
     "@adea-ai/workspace-nav": "workspace:*",
     "@jsquash/webp": "1.5.0",
-    "lucide-solid": "^1.65.0",
-    "solid-js": "^1.9.18"
+    "lucide-solid": "^1.71.0",
+    "solid-js": "^1.9.19"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^21.0.4",
-    "@tanstack/solid-query": "^5.104.1",
-    "vite": "^8.3.5",
-    "vite-plugin-solid": "^2.11.14"
+    "@tanstack/solid-query": "^5.107.1",
+    "vite": "^8.3.7",
+    "vite-plugin-solid": "^2.11.16"
   }
 }

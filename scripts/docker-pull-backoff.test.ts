@@ -616,7 +616,7 @@ test('derives the same digest on the fallback registries and none for other imag
     'mirror.gcr.io/library/postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2',
     'docker.io/library/postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2',
   ])
-  assert.deepEqual(fallbackImages('mcr.microsoft.com/playwright:v1.63.0-noble'), [])
+  assert.deepEqual(fallbackImages('mcr.microsoft.com/playwright:v1.65.0-noble'), [])
 })
 
 test('selects a fallback image only when one is given', () => {

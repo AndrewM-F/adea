@@ -40,7 +40,8 @@ type StatementOptions = postgres.UnsafeQueryOptions
 
 /**
  * drizzle's postgres-js session executes every statement as `client.unsafe(sql, params)`, and
- * Postgres.js builds an `unsafe()` query with `prepare: false` unless the call says otherwise. So
+ * Postgres.js builds an `unsafe()` query with `prepare: false` unless the call says otherwise (and
+ * since 0.45.4 drizzle says `prepare: false` itself for every unnamed statement). So
  * with the client's own `prepare: true`, which is what Cloudflare documents for Hyperdrive, the ORM
  * path would still send every builder, relational, raw and transaction statement unprepared, and
  * Cloudflare warns that unprepared statements "can cause queries to hang or fail intermittently"
@@ -60,8 +61,10 @@ function preparedStatementView(client: Sql): Sql {
       )[method]
       return target.call(client, ...args, (scope: Sql) => callback(preparedStatementView(scope)))
     }
+  // drizzle-orm 0.45.4 passes `prepare: false` explicitly for every unnamed statement (true only
+  // for a named `.prepare()`), so the view's `prepare: true` has to win over the caller's options.
   const unsafe = (query: string, parameters?: unknown[], options?: StatementOptions) =>
-    client.unsafe(query, parameters as never, { prepare: true, ...options })
+    client.unsafe(query, parameters as never, { ...options, prepare: true })
 
   return new Proxy(client, {
     get(target, property, receiver) {
@@ -74,7 +77,7 @@ function preparedStatementView(client: Sql): Sql {
 }
 
 /**
- * Builds the same database object as `drizzle(client, { schema })` from drizzle-orm 0.45.3
+ * Builds the same database object as `drizzle(client, { schema })` from drizzle-orm 0.45.4
  * (`postgres-js/driver.js`, `construct`) with the schema config shared instead of re-derived. The
  * parser and serializer setup below is that function's, verbatim; the test in
  * tests/unit/connection.test.ts compares the two constructions and fails when drizzle-orm changes

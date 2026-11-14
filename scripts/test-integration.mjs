@@ -5,6 +5,7 @@ import { statfsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { assertLocalTestTargets } from './test-target-guard.mjs'
+import { ciCpus } from './ci-cpus.mjs'
 import {
   captureCommand,
   composePostgresImage,
@@ -658,7 +659,8 @@ try {
       'bun',
       [
         'test',
-        '--parallel',
+        // One worker per CPU the job really has (ADEA_CI_CPUS in CI), not per CPU bun sees.
+        `--parallel=${ciCpus()}`,
         '--conditions=react-server',
         '--preload',
         '@adea-ai/ui/testing/solid-transform',

@@ -225,7 +225,9 @@ describe.skipIf(!connectionUrl)('account workspace summaries', () => {
     })
     try {
       // Connection setup (type discovery) is not part of the summary's cost.
-      await counting`select 1`
+      // Postgres.js 4.1 discovers types lazily, on the first column of a type it does not know;
+      // an app enum triggers that one catalog read here, so it is not counted as the read's cost.
+      await counting`select null::app.workspace_role`
       queries = 0
       const summaries = await accountWorkspaceSummaries(drizzle(counting, { schema }), alice)
       // Two data reads plus begin, isolation setup and commit for the snapshot.

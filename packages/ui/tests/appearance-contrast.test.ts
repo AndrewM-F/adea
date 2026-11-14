@@ -54,7 +54,7 @@ describe('appearance contrast gates (ACC-05)', () => {
       const tokens = tokensAsHex(themeCssVariables(theme, { editor: 'floor' }))
       const background = tokens['--background']!
       const roles = Object.entries(tokens).filter(([name]) => name.startsWith('--editor-'))
-      expect(roles).toHaveLength(16)
+      expect(roles).toHaveLength(23)
       for (const [name, value] of roles) {
         expect(
           contrastRatio(value, background),

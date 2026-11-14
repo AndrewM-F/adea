@@ -1,17 +1,23 @@
-import { describe, expect, test } from 'bun:test'
+// The model selector's module now loads ui's input group, whose click delegation needs a window
+// when it is imported, so the DOM is registered before the selector and the composer load.
+import { afterAll, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-import {
-  findModel,
-  modelSearchValue,
-  needsSearch,
-} from '@adea-ai/ui/components/composites/model-selector'
-import {
+import type { ComposerModelOption } from '../src/chat/composer'
+
+GlobalRegistrator.register()
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const { findModel, modelSearchValue, needsSearch } =
+  await import('@adea-ai/ui/components/composites/model-selector')
+const {
   composerModelChoice,
   composerModelSelectorOptions,
   composerModelSelectorValue,
   CONTROL_PLANE_DEFAULT_MODEL_ID,
-  type ComposerModelOption,
-} from '../src/chat/composer'
+} = await import('../src/chat/composer')
 
 const hostOptions: readonly ComposerModelOption[] = [
   { id: 'model-1', label: 'Model one', provider: 'Provider A' },

@@ -50,6 +50,17 @@ unit:
     # The unit container has 2 CPUs. Four suites at once on 2 CPUs pushed slow tests past their
     # timeouts while the Mac was saturated (Nov 13), so CI runs as many suites as it has CPUs.
     ADEA_TEST_CONCURRENCY: '2'
+    # Test temp folders on the runner's tmpfs (ci-templates 1.5.18). The unit suites create
+    # hundreds of SQLite databases with synchronous=FULL; on the shared builds volume every fsync
+    # crossed the Docker VM disk, which made I/O-bound tests 10-20x slower under load.
+    ADEA_TMPFS_TMPDIR: '1'
+  # vp run starts up to 4 tasks at once by default. On a test slot with fewer CPUs that doubles up
+  # the timing-sensitive suites, so cap it at the job's CPU quota (ADEA_CI_CPUS, from ci-templates)
+  # when the templates provide it, and keep vp's default otherwise.
+  before_script:
+    - !reference [.adea-bun-test-lane, before_script]
+    - if [ -n "${ADEA_CI_CPUS:-}" ]; then export VP_RUN_CONCURRENCY_LIMIT="$ADEA_CI_CPUS"; fi
+    - 'echo "vp run concurrency limit: ${VP_RUN_CONCURRENCY_LIMIT:-default (4)}"'
   # A failing test runs once; only a runner fault is retried (#242).
   retry:
     max: 1
@@ -245,7 +256,7 @@ e2e:
     - job: unit
       optional: true
   image:
-    name: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+    name: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:6e3fb709361521eb27161606e6da6d2674e5e89fa16516cb37d6fdd91372273d
     docker:
       platform: $ADEA_RUNNER_PLATFORM
   rules:

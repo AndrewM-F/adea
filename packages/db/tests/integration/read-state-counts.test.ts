@@ -608,8 +608,10 @@ describe.skipIf(!connectionUrl)('read state unread counts', () => {
         prepare: false,
       })
       try {
-        // Connection setup (type discovery) is not part of the read's cost.
-        await counting`select 1`
+        // Connection setup (type discovery) is not part of the read's cost. Postgres.js 4.1
+        // discovers types lazily, on the first column of a type it does not know, so the warm-up
+        // reads an app enum.
+        await counting`select null::app.workspace_role`
         queries = 0
         const result = await listReadStateForUser(
           drizzle(counting, { schema }),

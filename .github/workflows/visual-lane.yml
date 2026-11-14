@@ -113,7 +113,7 @@ jobs:
     permissions:
       contents: read
     container:
-      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      image: mcr.microsoft.com/playwright:v1.65.0-noble
     env:
       # The spec mocks every API response and never opens a database
       # connection; these values only keep the app's configuration explicit.
@@ -147,7 +147,7 @@ jobs:
         run: |
           set -euo pipefail
           installed="$(node -p "require('@playwright/test/package.json').version")"
-          image='mcr.microsoft.com/playwright:v1.63.0-noble'
+          image='mcr.microsoft.com/playwright:v1.65.0-noble'
           pinned="${image#*:v}"
           pinned="${pinned%-noble}"
           if [[ "$installed" != "$pinned" ]]; then

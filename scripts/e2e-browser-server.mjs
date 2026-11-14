@@ -5,7 +5,7 @@ import { createServer } from 'node:net'
 import { resolve as resolvePath } from 'node:path'
 
 const image =
-  'mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27'
+  'mcr.microsoft.com/playwright:v1.65.0-noble@sha256:6e3fb709361521eb27161606e6da6d2674e5e89fa16516cb37d6fdd91372273d'
 const root = resolvePath(import.meta.dirname, '..')
 
 export function run(command, args, { signal, timeoutMs = 30_000, killGraceMs = 2_000 } = {}) {
@@ -96,7 +96,7 @@ export async function startBrowserServer(signal, runCommand = run, waitUntilRead
   const installed = JSON.parse(
     await readFile(resolvePath(root, 'node_modules/@playwright/test/package.json'), 'utf8')
   )
-  if (installed.version !== '1.63.0')
+  if (installed.version !== '1.65.0')
     throw new Error(`Playwright image version does not match ${installed.version}`)
   if (signal?.aborted) throw new Error('Browser startup interrupted')
   const port = await freePort()

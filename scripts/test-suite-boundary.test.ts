@@ -199,7 +199,7 @@ describe('test suite boundaries', () => {
     expect(packageJson.scripts['test:e2e:visual']).toContain('conventional-workspace.spec.ts')
     const visualLane = readFileSync(resolve(root, '.github/workflows/visual-lane.yml'), 'utf8')
     expect(visualLane).toContain('bun run test:e2e:visual')
-    expect(visualLane).toContain('mcr.microsoft.com/playwright:v1.63.0-noble')
+    expect(visualLane).toContain('mcr.microsoft.com/playwright:v1.65.0-noble')
     const startHostLane = readFileSync(
       resolve(root, '.github/workflows/tanstack-start.yml'),
       'utf8'
@@ -917,4 +917,29 @@ describe('test suite boundaries', () => {
       }
     }
   })
+})
+
+test('the exact Playwright dependency, lock and browser images stay aligned', () => {
+  const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+  const version = manifest.devDependencies['@playwright/test']
+  expect(version).toMatch(/^\d+\.\d+\.\d+$/)
+  const lock = runInNewContext('(' + readFileSync(resolve(root, 'bun.lock'), 'utf8') + ')')
+  expect(lock.workspaces[''].devDependencies['@playwright/test']).toBe(version)
+  for (const name of ['@playwright/test', 'playwright', 'playwright-core']) {
+    expect(lock.packages[name][0]).toBe(name + '@' + version)
+  }
+  expect(lock.packages['@playwright/test'][2].dependencies.playwright).toBe(version)
+  expect(lock.packages.playwright[2].dependencies['playwright-core']).toBe(version)
+  for (const path of [
+    '.gitlab-ci.yml',
+    '.github/workflows/visual-lane.yml',
+    'scripts/e2e-browser-server.mjs',
+  ]) {
+    const source = readFileSync(resolve(root, path), 'utf8')
+    const images = [...source.matchAll(/mcr\.microsoft\.com\/playwright:v([^\s'"@]+)-noble/g)]
+    expect(images.length).toBeGreaterThan(0)
+    for (const image of images) expect(image[1]).toBe(version)
+  }
+  const browserServer = readFileSync(resolve(root, 'scripts/e2e-browser-server.mjs'), 'utf8')
+  expect(browserServer).toContain("installed.version !== '" + version + "'")
 })

@@ -235,10 +235,12 @@ describe('cloudflare.config.ts preview isolation', () => {
       version: string
     }
     expect(version).toMatch(/^1\.0\.0-beta\.([2-9]\d)$/u)
+    // The comparator's chunk name changes between releases (containers-*.mjs through beta.26,
+    // static-assets-*.mjs in beta.29), so search every emitted chunk for it.
     const dist = join(root, 'dist')
     const bundles = await Promise.all(
       (await readdir(dist))
-        .filter((name) => /^containers-.*\.mjs$/u.test(name))
+        .filter((name) => name.endsWith('.mjs'))
         .map((name) => readFile(join(dist, name), 'utf8'))
     )
     const diff = bundles.find((text) => text.includes('`getRemoteConfigDiff`'))
