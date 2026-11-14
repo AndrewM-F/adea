@@ -27,6 +27,8 @@ import {
   settledData,
   workspaceQueryKeys,
   useAgentListQuery,
+  useTaskListQuery,
+  useChannelListQuery,
   useCreateWorkspaceMutation,
   useReorderWorkspacesMutation,
   useUpdateWorkspaceMutation,
@@ -168,8 +170,26 @@ import {
 } from '../lib/desktop-default-terminal'
 import { adeaFeedbackUrl } from '../lib/feedback'
 import lazyComponent from './lazy-component'
+import { homeOpensOnLaunch } from '@adea-ai/workspace-ui/home-settings'
+import { workspaceSurface } from '../lib/workspace-surface'
+import {
+  homeAnswer,
+  homeApprovalOpen,
+  homeData,
+  homeRowOpen,
+  readHomeDev,
+  type HomeDevSnapshot,
+  type HomeOpen,
+} from '../lib/home-data'
+import { readHomeLeadApprovals, type HomeLeadApproval } from '../lib/home-lead'
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
 import type { WorkspaceShellProps } from './workspace-shell'
+
+/** A greeting name: the label's first word, unless the label is an email address. */
+function homeFirstName(label: string | undefined): string | undefined {
+  const first = label?.trim().split(/\s+/)[0]
+  return first && !first.includes('@') ? first : undefined
+}
 
 // The native updater is available in local development and packaged desktop,
 // and excluded by the existing lane flag in the production web build.
@@ -177,6 +197,11 @@ declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 const VersionDialog = __ADEA_DESKTOP_COMPONENTS__
   ? lazyComponent(() => import('./version-dialog').then((module) => module.VersionDialog))
   : () => null
+
+const HomeView = lazyComponent(
+  () => import('@adea-ai/workspace-ui/home-view').then((module) => module.HomeView),
+  { loading: () => <WorkspaceEntryLoading /> }
+)
 
 const AppLibraryPage = lazyComponent(
   () => import('@adea-ai/workspace-ui/app-library-page').then((module) => module.AppLibraryPage),
@@ -960,12 +985,16 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const activeApp = () => resolveWorkspaceApp(railPreferences(), requestedAppId())
   const activeAppId = (): WorkspaceAppId => activeApp()?.id ?? 'agent'
   const libraryOpen = () => currentSearch().app === 'library' || !activeApp()
+  // Home is a fixed rail destination, not a rail app: it lays over the Agent view's route.
+  const homeOpen = () => currentSearch().app === 'home' && !libraryOpen()
+  const surface = () => workspaceSurface({ home: homeOpen(), library: libraryOpen() })
   const view = (): WorkspaceView => activeApp()?.view ?? 'agent'
   const designerActive = () =>
     view() === 'virtual' && (roomDesignerEnabled() || characterDesignerEnabled())
   const contextualUtilitiesAvailable = () =>
     ['dev', 'agent', 'virtual'].includes(activeAppId()) &&
     !libraryOpen() &&
+    !homeOpen() &&
     !designerActive() &&
     !(view() === 'dev' && props.remoteDevActive?.())
   // Dev's utilities (history, files, …) sit beside Dev only; Agent and Virtual
@@ -1564,6 +1593,127 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     if (navigation.kind === 'open-library') openAppLibrary(navigation.replace)
     else changeApp(nextView)
   }
+  const openHome = (replace = false) => {
+    workspaceStore.getState().setGlobalPanel(null)
+    if (currentSearch().app === 'home') return
+    setRoomDesignerEnabled(false)
+    setCharacterDesignerEnabled(false)
+    void navigate({
+      search: {
+        ...stripWorkspaceDeepLinkSearch(currentSearch()),
+        app: 'home',
+        roomDesigner: undefined,
+        characterDesigner: undefined,
+      } as never,
+      hash: '',
+      replace,
+    })
+  }
+  // "Open Adea on Home": a launch without a requested surface lands on Home.
+  onMount(() => {
+    const requested = currentSearch()
+    if (requested.app || requested.view || typeof window === 'undefined') return
+    if (homeOpensOnLaunch(() => window.localStorage)) openHome(true)
+  })
+
+  // Home's live sources. The Dev snapshot (sessions, pull requests, ccusage) is
+  // read while Home is open and every 30 s after; approvals, memories and tasks
+  // come from the stores the Agent view already keeps current.
+  const homeTasks = useTaskListQuery(props.client, () => props.activeWorkspace?.id)
+  const homeChannels = useChannelListQuery(props.client, () => props.activeWorkspace?.id)
+  const [homeDev, setHomeDev] = createSignal<HomeDevSnapshot>()
+  const [homeLead, setHomeLead] = createSignal<readonly HomeLeadApproval[]>([])
+  createEffect(() => {
+    if (!homeOpen()) return
+    let cancelled = false
+    const read = async () => {
+      const workspaceId = props.activeWorkspace?.id
+      const channels = homeChannels.data
+      // Only the owner decides lead approvals; others see them in the conversation.
+      if (workspaceId && channels && viewerOwnsWorkspace())
+        void readHomeLeadApprovals(props.client, workspaceId, channels).then(
+          (found) => !cancelled && setHomeLead(found)
+        )
+      try {
+        const snapshot = await readHomeDev(utilityRuntime)
+        if (!cancelled) setHomeDev(snapshot)
+      } catch {
+        if (!cancelled) setHomeDev((previous) => previous ?? { targets: new Map() })
+      }
+    }
+    void read()
+    const timer = setInterval(() => void read(), 30_000)
+    onCleanup(() => {
+      cancelled = true
+      clearInterval(timer)
+    })
+  })
+  const homeLiveData = createMemo(() =>
+    homeData({
+      dev: homeDev(),
+      relay: relayApprovals.approvals(),
+      memories: memoryProposals.proposals(),
+      tasks: homeTasks.data,
+      lead: homeLead(),
+      spend: spendAlert.notice(),
+    })
+  )
+  const openHomeTarget = (target: HomeOpen | undefined) => {
+    if (!target) return
+    if (target.kind === 'session') openDevSession(target)
+    else if (target.kind === 'url') {
+      if (openExternal) void openExternal(target.url)
+      else window.open(target.url, '_blank', 'noopener')
+    } else if (target.kind === 'task')
+      void navigate({
+        search: {
+          ...stripWorkspaceDeepLinkSearch(currentSearch()),
+          view: 'agent',
+          app: 'kanban',
+          task: target.taskId,
+        } as never,
+        hash: '',
+      })
+    else if (target.kind === 'channel')
+      void navigate({
+        search: {
+          ...stripWorkspaceDeepLinkSearch(currentSearch()),
+          view: 'agent',
+          app: undefined,
+          channel: target.channelId,
+        } as never,
+        hash: '',
+      })
+    else {
+      changeApp('agent')
+      setThreadsOpen(true)
+    }
+  }
+  const answerHome = (approvalId: string, choiceId: string) => {
+    const answer = homeAnswer(approvalId, choiceId, homeLead())
+    if (answer?.kind === 'lead') {
+      const workspaceId = props.activeWorkspace?.id
+      if (!workspaceId) return
+      const { approval, decision } = answer
+      setHomeLead((list) => list.filter((item) => item !== approval))
+      void props.client
+        .answerLeadApproval(workspaceId, {
+          dispatchId: approval.dispatchId,
+          approvalId: approval.approvalId,
+          effectDigest: approval.effectDigest,
+          decision,
+        })
+        .catch(() => setHomeLead((list) => [...list, approval]))
+    } else if (answer?.kind === 'relay')
+      void (answer.approve ? relayApprovals.approve : relayApprovals.deny)(answer.requestId)
+    else if (answer?.kind === 'memory') {
+      const proposal = memoryProposals
+        .proposals()
+        .find((candidate) => candidate.record.proposal.proposal_id === answer.proposalId)
+      if (proposal) void memoryProposals.decide(proposal, answer.decision)
+    }
+  }
+
   const openAppLibrary = (replace = false) => {
     workspaceStore.getState().setGlobalPanel(null)
     if (currentSearch().app === 'library') return
@@ -1981,6 +2131,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     get libraryActive() {
       return libraryOpen()
     },
+    onOpenHome: () => openHome(),
+    get homeActive() {
+      return homeOpen()
+    },
     get activeWorkspace() {
       return props.activeWorkspace
     },
@@ -2054,7 +2208,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       // Edit views and the task board run without a contextual sidebar, so the toggle has
       // nothing to control.
       pane={
-        designerActive() || agentShellBootstrapFallback() || activeAppId() === 'kanban'
+        designerActive() ||
+        agentShellBootstrapFallback() ||
+        activeAppId() === 'kanban' ||
+        homeOpen()
           ? undefined
           : {
               open: sidebarOpen(),
@@ -2163,45 +2320,69 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             >
               <div class="workspace-contextual-utility-frame__view">
                 <Suspense fallback={<WorkspaceEntryLoading />}>
+                  <Show when={surface() === 'home'}>
+                    <HomeView
+                      data={homeLiveData()}
+                      loading={!homeDev()}
+                      storageScope={props.activeWorkspace?.id}
+                      userName={homeFirstName(props.account.label)}
+                      onAnswer={answerHome}
+                      onOpenApproval={(id) =>
+                        openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead()))
+                      }
+                      onOpenRow={(widget, id) => openHomeTarget(homeRowOpen(widget, id, homeDev()))}
+                      onOpenApp={(destination) =>
+                        changeApp(
+                          destination === 'inbox'
+                            ? 'agent'
+                            : destination === 'sessions'
+                              ? 'dev'
+                              : destination
+                        )
+                      }
+                    />
+                  </Show>
                   <Show
-                    when={!libraryOpen()}
+                    when={surface() === 'workspace'}
                     fallback={
-                      <AppLibraryPage
-                        focusSearchRequest={librarySearchRequest()}
-                        focusSearchRequestHandled={librarySearchRequestHandled()}
-                        onFocusSearchRequestHandled={(request) =>
-                          setLibrarySearchRequestHandled((handled) => Math.max(handled, request))
-                        }
-                        preferences={railPreferences()}
-                        search={librarySearch()}
-                        onSearchChange={setLibrarySearch}
-                        enabledOnly={libraryEnabledOnly()}
-                        onEnabledOnlyChange={setLibraryEnabledOnly}
-                        onReorder={(id, targetId, position) => {
-                          const previous = railPreferences()
-                          const next = reorderWorkspaceAppsRelativeTo(
-                            previous,
-                            id,
-                            targetId,
-                            position
-                          )
-                          if (next !== previous) persistRailPreferences(next)
-                          return appLibraryMoveAnnouncementFor(id, previous, next)
-                        }}
-                        onSetEnabled={(id, enabled) => {
-                          persistRailPreferences(
-                            setWorkspaceAppEnabled(railPreferences(), id, enabled)
-                          )
-                          // Turning Usage off in the library also clears its saved results.
-                          if (id === 'usage' && !enabled && utilityRuntime)
-                            void import('@adea-ai/dev-view/usage-app').then(({ turnOffUsage }) =>
-                              turnOffUsage(utilityRuntime)
+                      <Show when={surface() === 'library'}>
+                        <AppLibraryPage
+                          focusSearchRequest={librarySearchRequest()}
+                          focusSearchRequestHandled={librarySearchRequestHandled()}
+                          onFocusSearchRequestHandled={(request) =>
+                            setLibrarySearchRequestHandled((handled) => Math.max(handled, request))
+                          }
+                          preferences={railPreferences()}
+                          search={librarySearch()}
+                          onSearchChange={setLibrarySearch}
+                          enabledOnly={libraryEnabledOnly()}
+                          onEnabledOnlyChange={setLibraryEnabledOnly}
+                          onReorder={(id, targetId, position) => {
+                            const previous = railPreferences()
+                            const next = reorderWorkspaceAppsRelativeTo(
+                              previous,
+                              id,
+                              targetId,
+                              position
                             )
-                        }}
-                        onOpen={(id) => changeApp(id)}
-                        onReset={() => persistRailPreferences(defaultRailPreferences)}
-                        cortanaAddOn={props.services.cortanaAddOn}
-                      />
+                            if (next !== previous) persistRailPreferences(next)
+                            return appLibraryMoveAnnouncementFor(id, previous, next)
+                          }}
+                          onSetEnabled={(id, enabled) => {
+                            persistRailPreferences(
+                              setWorkspaceAppEnabled(railPreferences(), id, enabled)
+                            )
+                            // Turning Usage off in the library also clears its saved results.
+                            if (id === 'usage' && !enabled && utilityRuntime)
+                              void import('@adea-ai/dev-view/usage-app').then(({ turnOffUsage }) =>
+                                turnOffUsage(utilityRuntime)
+                              )
+                          }}
+                          onOpen={(id) => changeApp(id)}
+                          onReset={() => persistRailPreferences(defaultRailPreferences)}
+                          cortanaAddOn={props.services.cortanaAddOn}
+                        />
+                      </Show>
                     }
                   >
                     <Show

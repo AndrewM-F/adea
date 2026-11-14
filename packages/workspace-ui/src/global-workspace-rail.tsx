@@ -12,7 +12,7 @@ import {
   Plug,
   SquareKanban,
 } from 'lucide-solid'
-import { createSignal, For, type JSX } from 'solid-js'
+import { createSignal, For, Show, type JSX } from 'solid-js'
 
 import type { WorkspaceView } from './workspace-view-toggle'
 import type { WorkspaceAppId } from './workspace-apps'
@@ -89,6 +89,9 @@ export function globalWorkspaceRailSlots(props: {
   onOpenPlugins: () => void
   onOpenAppLibrary: () => void
   libraryActive?: boolean
+  /** Present when the host offers Home: a fixed first rail item, above the reorderable views. */
+  onOpenHome?: () => void
+  homeActive?: boolean
   onViewChange: (view: WorkspaceAppId) => void
   /** Fires when the user hovers or focuses a view button — prefetch the target. */
   onViewIntent?: (view: WorkspaceView) => void
@@ -138,10 +141,25 @@ export function globalWorkspaceRailSlots(props: {
           aria-label="Workspace views"
           data-reordering={draggingId() !== undefined || undefined}
         >
+          <Show when={props.onOpenHome}>
+            {(openHome) => (
+              <SideRailItem
+                as="button"
+                type="button"
+                active={props.homeActive}
+                aria-pressed={props.homeActive || undefined}
+                label="Home"
+                aria-label="Home"
+                onClick={() => openHome()()}
+              >
+                <Home aria-hidden="true" />
+              </SideRailItem>
+            )}
+          </Show>
           <For each={props.views}>
             {(view) => {
               const Icon = VIEW_ICONS[view] ?? Map
-              const active = () => !props.libraryActive && props.view === view
+              const active = () => !props.libraryActive && !props.homeActive && props.view === view
               const onIntent = () => {
                 if (view === 'virtual' || view === 'agent' || view === 'dev')
                   props.onViewIntent?.(view)

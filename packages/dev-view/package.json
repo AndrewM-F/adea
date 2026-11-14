@@ -90,6 +90,12 @@
       "development": "./src/usage-app/index.ts",
       "import": "./dist/usage-app/index.js"
     },
+    "./home-sources": {
+      "types": "./dist/home-sources.d.ts",
+      "solid": "./src/home-sources.ts",
+      "development": "./src/home-sources.ts",
+      "import": "./dist/home-sources.js"
+    },
     "./editor": {
       "types": "./dist/editor/code-editor.d.ts",
       "solid": "./src/editor/code-editor.tsx",

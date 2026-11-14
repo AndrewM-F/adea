@@ -1,0 +1,226 @@
+/*
+ * Home's host-side adapters: turn the app's own stores (relay approvals, Cortana
+ * memory proposals, Kanban tasks) and the Dev snapshot into the Home view's
+ * `HomeData`, and route Home's answers and clicks back to the same actions the
+ * rest of the app uses. Pure, so each widget's shaping is tested here.
+ */
+import type { TaskSummary } from '@adea-ai/types'
+import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import type { HomeDevSnapshot } from '@adea-ai/dev-view/home-sources'
+
+export type { HomeDevSnapshot }
+
+let homeSources: Promise<typeof import('@adea-ai/dev-view/home-sources')> | undefined
+/**
+ * Reads the Dev-side Home sources. The Dev package loads lazily, on Home's
+ * first read: the workspace navigation keeps Dev View behind its dynamic
+ * boundary and never imports it statically.
+ */
+export async function readHomeDev(runtime: DevRuntimeService): Promise<HomeDevSnapshot> {
+  homeSources ??= import('@adea-ai/dev-view/home-sources')
+  return (await homeSources).readHomeDevSources(runtime)
+}
+import type { HomeApproval, HomeData, HomeRow, HomeUsage } from '@adea-ai/workspace-ui/home-view'
+import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
+import type { RelayApprovalRequest, SpendAlertNotice } from '@adea-ai/workspace-ui/platform'
+import {
+  isLeadApprovalId,
+  leadApprovalId,
+  leadApprovalItems,
+  type HomeLeadApproval,
+} from './home-lead'
+
+export type HomeAnswer =
+  | Readonly<{ kind: 'relay'; requestId: string; approve: boolean }>
+  | Readonly<{ kind: 'lead'; approval: HomeLeadApproval; decision: 'approve' | 'deny' }>
+  | Readonly<{ kind: 'memory'; proposalId: string; decision: 'approved' | 'rejected' }>
+
+export type HomeOpen =
+  | Readonly<{ kind: 'session'; runtimeSessionId: string; projectId?: string }>
+  | Readonly<{ kind: 'url'; url: string }>
+  | Readonly<{ kind: 'task'; taskId: string }>
+  | Readonly<{ kind: 'threads' }>
+  | Readonly<{ kind: 'channel'; channelId: string }>
+
+const RELAY = 'relay:'
+const MEMORY = 'memory:'
+const SESSION = 'session:'
+
+/** Machine and member requests to join this machine's relay. */
+export function relayApprovalItems(requests: readonly RelayApprovalRequest[]): HomeApproval[] {
+  return requests.map((request) => ({
+    id: `${RELAY}${request.requestId}`,
+    who: request.isSelf ? 'You' : request.memberName,
+    title: request.label,
+    detail: request.access === 'content' ? 'Wants to read content' : 'Wants to run commands',
+    choices: [
+      { id: 'approve', label: 'Approve', primary: true },
+      { id: 'deny', label: 'Deny' },
+    ],
+  }))
+}
+
+/** Cortana memories waiting for the owner's Save or Reject. */
+export function memoryProposalItems(views: readonly CortanaProposalView[]): HomeApproval[] {
+  return views
+    .filter((view) => view.record.state.state === 'pending_approval')
+    .map((view) => ({
+      id: `${MEMORY}${view.record.proposal.proposal_id}`,
+      who: 'Cortana',
+      title: view.record.proposal.title,
+      detail: 'Memory to review',
+      choices: [
+        { id: 'approved', label: 'Save', primary: true },
+        { id: 'rejected', label: 'Reject' },
+      ],
+    }))
+}
+
+const OPEN_TASK_STATES = new Set<TaskSummary['lifecycleState']>([
+  'created',
+  'queued',
+  'in_progress',
+  'in_review',
+])
+const TASK_STATE_LABELS: Partial<Record<TaskSummary['lifecycleState'], string>> = {
+  created: 'To do',
+  queued: 'Queued',
+  in_progress: 'In progress',
+  in_review: 'In review',
+}
+
+const rank = (task: TaskSummary) =>
+  task.lifecycleState === 'in_progress' ? 0 : task.lifecycleState === 'in_review' ? 1 : 2
+
+/** Tasks: open Kanban tasks, in progress first, most recently touched first. */
+export function openTaskRows(tasks: readonly TaskSummary[]): HomeRow[] {
+  return tasks
+    .filter((task) => OPEN_TASK_STATES.has(task.lifecycleState))
+    .toSorted((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt))
+    .map((task) => ({
+      id: task.id,
+      title: task.title,
+      status: TASK_STATE_LABELS[task.lifecycleState],
+    }))
+}
+
+const usd = (micro: number) => `$${(micro / 1_000_000).toFixed(2)}`
+
+/**
+ * This Mac's Pi host spend cap, the one provider limit the app knows: what is
+ * left of the cap after what providers charged and what running turns hold.
+ * The host reports it once spending reaches the alert line.
+ */
+export function spendCapUsage(notice: SpendAlertNotice | undefined): HomeUsage | undefined {
+  if (!notice || notice.capMicrounits <= 0) return undefined
+  const used = notice.spentMicrounits + notice.heldMicrounits
+  const left = Math.max(0, Math.min(1, 1 - used / notice.capMicrounits))
+  return {
+    id: 'pi-spend-cap',
+    label: 'Pi · spend cap',
+    percentLeft: Math.round(left * 100),
+    resets: `${usd(notice.spentMicrounits)} of ${usd(notice.capMicrounits)} spent`,
+  }
+}
+
+/** Everything Home shows, from the live sources; a missing source keeps its widget's empty state. */
+export function homeData(sources: {
+  dev?: HomeDevSnapshot
+  relay?: readonly RelayApprovalRequest[]
+  memories?: readonly CortanaProposalView[]
+  tasks?: readonly TaskSummary[]
+  lead?: readonly HomeLeadApproval[]
+  spend?: SpendAlertNotice
+}): HomeData {
+  const cap = spendCapUsage(sources.spend)
+  const dev = sources.dev
+  const attention: HomeApproval[] = (dev?.attention ?? []).map((item) => ({
+    id: item.id,
+    who: item.who,
+    title: item.title,
+    detail: item.detail,
+    choices: [],
+  }))
+  return {
+    approvals: [
+      ...leadApprovalItems(sources.lead ?? []),
+      ...relayApprovalItems(sources.relay ?? []),
+      ...memoryProposalItems(sources.memories ?? []),
+      ...attention,
+    ],
+    running: dev?.running,
+    recent: dev?.recent,
+    pullRequests: dev?.pullRequests?.state === 'connected' ? dev.pullRequests.rows : undefined,
+    pullRequestsDisconnected: dev?.pullRequests?.state === 'disconnected',
+    usage: dev?.usage || cap ? [...(dev?.usage ?? []), ...(cap ? [cap] : [])] : undefined,
+    tasks: sources.tasks ? openTaskRows(sources.tasks) : undefined,
+  }
+}
+
+/** What an inline answer on Needs you does, or undefined for items that only open. */
+export function homeAnswer(
+  approvalId: string,
+  choiceId: string,
+  lead: readonly HomeLeadApproval[] = []
+): HomeAnswer | undefined {
+  if (isLeadApprovalId(approvalId)) {
+    const approval = lead.find((candidate) => leadApprovalId(candidate) === approvalId)
+    return approval && (choiceId === 'approve' || choiceId === 'deny')
+      ? { kind: 'lead', approval, decision: choiceId }
+      : undefined
+  }
+  if (approvalId.startsWith(RELAY))
+    return {
+      kind: 'relay',
+      requestId: approvalId.slice(RELAY.length),
+      approve: choiceId === 'approve',
+    }
+  if (approvalId.startsWith(MEMORY) && (choiceId === 'approved' || choiceId === 'rejected'))
+    return { kind: 'memory', proposalId: approvalId.slice(MEMORY.length), decision: choiceId }
+  return undefined
+}
+
+/** Where clicking a Needs you item goes. */
+export function homeApprovalOpen(
+  approvalId: string,
+  dev: HomeDevSnapshot | undefined,
+  lead: readonly HomeLeadApproval[] = []
+): HomeOpen | undefined {
+  if (isLeadApprovalId(approvalId)) {
+    const approval = lead.find((candidate) => leadApprovalId(candidate) === approvalId)
+    return approval ? { kind: 'channel', channelId: approval.channelId } : undefined
+  }
+  if (approvalId.startsWith(SESSION)) {
+    const runtimeSessionId = approvalId.slice(SESSION.length)
+    const target = dev?.targets.get(runtimeSessionId)
+    return {
+      kind: 'session',
+      runtimeSessionId,
+      ...(target?.kind === 'session' && target.projectId ? { projectId: target.projectId } : {}),
+    }
+  }
+  // Relay and memory requests are answered in the Agent view's Threads panel.
+  if (approvalId.startsWith(RELAY) || approvalId.startsWith(MEMORY)) return { kind: 'threads' }
+  return undefined
+}
+
+/** Where clicking a widget row goes. */
+export function homeRowOpen(
+  widget: string,
+  rowId: string,
+  dev: HomeDevSnapshot | undefined
+): HomeOpen | undefined {
+  if (widget === 'tasks') return { kind: 'task', taskId: rowId }
+  const target = dev?.targets.get(rowId)
+  if (!target)
+    return widget === 'running' || widget === 'recent'
+      ? { kind: 'session', runtimeSessionId: rowId }
+      : undefined
+  return target.kind === 'url'
+    ? { kind: 'url', url: target.url }
+    : {
+        kind: 'session',
+        runtimeSessionId: target.runtimeSessionId,
+        ...(target.projectId ? { projectId: target.projectId } : {}),
+      }
+}
