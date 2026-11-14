@@ -67,7 +67,7 @@
     "solid-js": "^1.9.19"
   },
   "devDependencies": {
-    "@adea-ai/app-framework": "0.40.1",
+    "@adea-ai/app-framework": "0.43.0",
     "vite": "^8.3.7",
     "vite-plugin-solid": "^2.11.16"
   }
