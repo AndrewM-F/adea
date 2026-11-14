@@ -188,6 +188,52 @@ test('ambiguous duplicate connection or model identity cannot be selected', () =
   ).toEqual([])
 })
 
+test('a native-only subscription login is never offered to the Pi lead, while an API key connection is', () => {
+  // The machine assesses each connection for the Pi Durable target: a harness subscription login
+  // (Claude Code or Codex sign-in) is usable only by its native harness, so it reads as
+  // AUTH_MODE_UNSUPPORTED there. Adea offers exactly what the machine says the Pi lead can use.
+  const subscriptionRef = `mconn_${'c'.repeat(32)}`
+  const subscription = { connectionRef: subscriptionRef, providerModel: 'claude-sonnet' }
+  const original = connections.connections[0]!
+  const mixed: ApiModelConnectionsResponse = {
+    ...connections,
+    connections: [
+      original,
+      {
+        ...original,
+        connectionRef: subscriptionRef,
+        provider: 'anthropic',
+        accountRef: 'claude-code-login',
+        authKind: 'provider_subscription',
+        fundingSource: 'external_subscription',
+        models: [
+          {
+            providerModel: subscription.providerModel,
+            readiness: {
+              ready: false,
+              reasonCode: 'AUTH_MODE_UNSUPPORTED',
+              remedy: null,
+            },
+          },
+        ],
+      },
+    ],
+  }
+  const offered = projectSelectableModels(mixed)
+  expect(offered.map((model) => [model.choice.connectionRef, model.authKind])).toEqual([
+    [connectionRef, 'api_key'],
+  ])
+  expect(projectRoleModel(mixed, { revision: 1, lead: choice }, 'lead')?.authKind).toBe('api_key')
+  // A saved or explicit lead choice of the native-only login never resolves, and never falls back
+  // to the API key connection.
+  expect(projectRoleModel(mixed, { revision: 1, lead: subscription }, 'lead')).toBeNull()
+  expect(projectRoleModel(mixed, { revision: 1, lead: choice }, 'lead', subscription)).toBeNull()
+  // Its recovery path is choosing authentication this runtime supports, not fixing a credential.
+  expect(projectModelReadiness(mixed.connections[1]!.models[0]!.readiness).remedy?.action).toBe(
+    'choose_supported_auth'
+  )
+})
+
 test('model projections leave frozen defaults and unrelated draft/persona state intact', () => {
   const state = Object.freeze({
     defaults: Object.freeze({ revision: 1, lead: Object.freeze({ ...choice }) }),

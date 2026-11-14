@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { and, eq, sql } from 'drizzle-orm'
-import { ensureWorkspaceLead } from '../../src/agents'
+import { changeAgentProfile, ensureWorkspaceLead } from '../../src/agents'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { createDirectAgentTopic } from '../../src/conversations'
 import { createTemporaryUserSession } from '../../src/identity'
@@ -12,6 +12,7 @@ import {
   channels,
   groupAudienceGrants,
   groupEnlistmentGrants,
+  leadTurnIntents,
   messages,
   workspaceMemberships,
   workspaces,
@@ -146,6 +147,65 @@ describe.skipIf(!databaseUrl)('trusted current lead product reader', () => {
       .set({ profileRevision: changed.lead.profile.revision + 1 })
       .where(eq(agents.id, changed.lead.id))
     await expect(changed.read()).rejects.toThrow('version conflict')
+  })
+
+  test('re-pinning the lead during an active attempt keeps the admitted pin and refuses it as stale, and the next turn takes the new pin', async () => {
+    const f = await fixture()
+    expect((await f.read())?.profileRevision).toBe(f.lead.profile.revision)
+    const repinned = await changeAgentProfile(
+      connection.db,
+      f.workspace.id,
+      f.lead.id,
+      f.owner.principal,
+      {
+        expectedRevision: f.lead.profile.revision,
+        profileId: f.lead.profile.id,
+        profileVersion: f.lead.profile.version,
+      }
+    )
+    expect(repinned.profile.revision).toBe(f.lead.profile.revision + 1)
+    // The running attempt's intent is never rewritten to the new configuration...
+    const [stored] = await connection.db
+      .select({
+        profileId: leadTurnIntents.profileId,
+        profileVersion: leadTurnIntents.profileVersion,
+        profileRevision: leadTurnIntents.profileRevision,
+      })
+      .from(leadTurnIntents)
+      .where(eq(leadTurnIntents.id, f.admitted.leadTurn.intentId))
+    expect(stored).toEqual({
+      profileId: f.lead.profile.id,
+      profileVersion: f.lead.profile.version,
+      profileRevision: f.lead.profile.revision,
+    })
+    // ...and it is no longer current evidence, so nothing hands it to a machine again.
+    await expect(f.read()).rejects.toThrow('version conflict')
+    await expect(
+      withCurrentLeadTurnProduct(
+        connection.db,
+        f.mapped.controlPlaneWorkspaceId,
+        f.admitted.leadTurn.intentId,
+        async () => 'disclosed'
+      )
+    ).rejects.toThrow('version conflict')
+    // The new configuration applies from the next admitted turn.
+    const topic = await createDirectAgentTopic(
+      connection.db,
+      f.workspace.id,
+      f.lead.id,
+      f.owner.principal,
+      { title: 'After re-pin', idempotencyKey: crypto.randomUUID() }
+    )
+    const next = await createLeadTurn(connection.db, f.workspace.id, topic.id, f.owner.principal, {
+      ...sealedBody('Question after the re-pin', 'prompt'),
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const current = await readCurrentLeadTurnProduct(
+      connection.db,
+      f.mapped.controlPlaneWorkspaceId,
+      next.leadTurn.intentId
+    )
+    expect(current?.profileRevision).toBe(f.lead.profile.revision + 1)
   })
 
   test('foreign lead evidence retains its locked source identity across distinct host groups and revocation', async () => {

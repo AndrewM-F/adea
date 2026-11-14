@@ -568,6 +568,65 @@ describe('files/search provider', () => {
     expect(readFileSync(file, 'utf8')).toBe('v2\n')
   })
 
+  test('two concurrent writers on one worktree file: exactly one lands, the other is refused until it re-reads', async () => {
+    const file = join(fixtureRoot(), 'two-writers.txt')
+    writeFileSync(file, 'base\n')
+    const { authority } = runtime()
+    // Two independent clients (separate channels and credentials) on the same worktree.
+    const first = handshakeChannel(authority)
+    const second = handshakeChannel(authority)
+    expect(second.identity.channelId).not.toBe(first.identity.channelId)
+    // Both read the same version of the file before either writes.
+    const firstSeen = await identityOf(first, authority, 'two-writers.txt')
+    const secondSeen = await identityOf(second, authority, 'two-writers.txt')
+    expect(secondSeen).toEqual(firstSeen)
+
+    const writeAs = (
+      channel: ReturnType<typeof handshakeChannel>,
+      expectedIdentity: FileIdentity,
+      text: string
+    ) =>
+      execute(
+        channel,
+        authority,
+        makeCommand(
+          'dev.files.write',
+          {
+            worktreeId: WORKTREE_ID,
+            path: wsPath('two-writers.txt'),
+            expectedIdentity,
+            content: new TextEncoder().encode(text),
+            eolPolicy: 'preserve',
+          },
+          filesResource()
+        )
+      )
+    const [firstWrite, secondWrite] = await Promise.all([
+      writeAs(first, firstSeen, 'first writer\n'),
+      writeAs(second, secondSeen, 'second writer\n'),
+    ])
+    const outcomes = [firstWrite, secondWrite]
+    expect(outcomes.filter((outcome) => outcome.ok)).toHaveLength(1)
+    const refused = outcomes.find((outcome) => !outcome.ok)
+    expect(refused).toBeDefined()
+    if (refused && !refused.ok) expect(refused.error.code).toBe('file_changed')
+    // The winner's bytes stand; the loser clobbered nothing.
+    const winnerText = firstWrite.ok ? 'first writer\n' : 'second writer\n'
+    expect(readFileSync(file, 'utf8')).toBe(winnerText)
+
+    // The refused writer can write only after it re-reads the file the winner left.
+    const loser = firstWrite.ok ? second : first
+    const loserStale = firstWrite.ok ? secondSeen : firstSeen
+    const retriedStale = await writeAs(loser, loserStale, 'loser retry\n')
+    expect(retriedStale.ok).toBe(false)
+    if (!retriedStale.ok) expect(retriedStale.error.code).toBe('file_changed')
+    expect(readFileSync(file, 'utf8')).toBe(winnerText)
+    const fresh = await identityOf(loser, authority, 'two-writers.txt')
+    const retried = await writeAs(loser, fresh, 'loser after re-read\n')
+    expect(retried.ok).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe('loser after re-read\n')
+  })
+
   test('write applies an explicit EOL policy and refuses binary content', async () => {
     const file = join(fixtureRoot(), 'eol.txt')
     writeFileSync(file, 'a\nb\n')

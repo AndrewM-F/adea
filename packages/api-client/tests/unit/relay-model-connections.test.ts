@@ -62,6 +62,57 @@ test('lists the machine connections for the Pi Durable target, projected for the
   expect(JSON.stringify(result)).not.toContain('cred_secret_ref')
 })
 
+test('a native-only subscription login keeps the machine’s unsupported-auth reading for the Pi lead', async () => {
+  const subscriptionRef = `mconn_${'c'.repeat(32)}`
+  const device = machine({
+    connections: [
+      {
+        connection: connection('active'),
+        models: [{ providerModel: 'gpt-5', readiness: { ready: true, reasonCode: 'READY' } }],
+      },
+      {
+        connection: {
+          ...connection('active'),
+          connectionRef: subscriptionRef,
+          provider: 'anthropic',
+          accountRef: 'claude-code-login',
+          authKind: 'provider_subscription',
+          fundingSource: 'external_subscription',
+        },
+        models: [
+          {
+            providerModel: 'claude-sonnet',
+            readiness: { ready: false, reasonCode: 'AUTH_MODE_UNSUPPORTED' },
+          },
+        ],
+      },
+    ],
+  })
+  const result = await models(device.call).listModelConnections(adeaWorkspaceId)
+  // The listing is asked for the Pi Durable target, which is the lead's runtime.
+  expect(device.seen[0]!.body.parameters).toEqual({ target: PI_DURABLE_MODEL_TARGET })
+  expect(
+    result.connections.map((entry) => [
+      entry.authKind,
+      entry.models[0]!.readiness.ready,
+      entry.models[0]!.readiness.reasonCode,
+      entry.models[0]!.readiness.remedy?.action ?? null,
+    ])
+  ).toEqual([
+    ['api_key', true, 'READY', null],
+    ['provider_subscription', false, 'AUTH_MODE_UNSUPPORTED', 'choose_supported_auth'],
+  ])
+  // A lead selection the machine refuses for its auth mode keeps that reason, not a generic one.
+  const refused = await models(machine({}, { status: 409, code: 'AUTH_MODE_UNSUPPORTED' }).call)
+    .resolveWorkspaceModelSelection(adeaWorkspaceId, {
+      role: 'lead',
+      override: { connectionRef: subscriptionRef, providerModel: 'claude-sonnet' },
+    })
+    .catch((cause) => cause)
+  expect(refused).toBeInstanceOf(ModelMetadataUnavailable)
+  expect(refused.code).toBe('AUTH_MODE_UNSUPPORTED')
+})
+
 test('changes run as commands keyed by the request idempotency key', async () => {
   const device = machine({ connection: connection('revoked') })
   const result = await models(device.call).revokeModelConnection(adeaWorkspaceId, {

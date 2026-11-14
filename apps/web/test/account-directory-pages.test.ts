@@ -33,6 +33,8 @@ import {
   createAccountDirectoryPages,
   createAccountInboxPages,
   emptyAccountListCopy,
+  inboxUnreadModel,
+  unreadBadgeText,
 } from '../src/lib/account-directory'
 
 const tick = () => new Promise<void>((done) => setTimeout(done, 0))
@@ -932,6 +934,79 @@ if (isServer) {
       await tick()
       expect(mounted.pages.rows().map(({ id }) => id)).toEqual(['a1', 'a2'])
       expect(calls).toEqual([{ limit: 25 }, { limit: 25, after: '1' }])
+    } finally {
+      mounted.dispose()
+      mounted.queryClient.clear()
+    }
+  })
+
+  test('account inbox unread counts stay with their own workspace across workspace switches', async () => {
+    const homeUnread = {
+      ...conversation('c-home', 'Home planning'),
+      threadUnreadCount: 2,
+      topLevelUnreadCount: 3,
+      unread: true,
+      unreadMentions: 1,
+      workspaceId: 'workspace-home',
+    }
+    const workRead = { ...conversation('c-work', 'Work standup'), workspaceId: 'workspace-work' }
+    const workBusy = {
+      ...conversation('c-busy', 'Work incidents'),
+      threadUnreadCount: 40,
+      topLevelUnreadCount: 80,
+      unread: true,
+      unreadMentions: 7,
+      workspaceId: 'workspace-work',
+    }
+    const { client, calls } = pagedInboxClient([[homeUnread, workRead, workBusy]])
+    const mounted = mountInboxPages(client)
+    const summary = {
+      workspaces: [
+        { mentions: 1, unreadChannels: 1, workspaceId: 'workspace-home' },
+        { mentions: 7, unreadChannels: 1, workspaceId: 'workspace-work' },
+      ],
+    }
+    mounted.queryClient.setQueryData(accountQueryKeys.summary, summary)
+    const badges = () =>
+      mounted.pages.rows().map((entry) => {
+        const unread = inboxUnreadModel(entry)
+        return {
+          id: entry.id,
+          workspaceId: entry.workspaceId,
+          badge: unread.count > 0 ? unreadBadgeText(unread.count) : undefined,
+          mentions: unread.mentions,
+          unread: unread.unread,
+        }
+      })
+    const expected = [
+      { id: 'c-home', workspaceId: 'workspace-home', badge: '5', mentions: 1, unread: true },
+      { id: 'c-work', workspaceId: 'workspace-work', badge: undefined, mentions: 0, unread: false },
+      { id: 'c-busy', workspaceId: 'workspace-work', badge: '99+', mentions: 7, unread: true },
+    ]
+    try {
+      await settleUntil(() => mounted.pages.rows().length === 3)
+      expect(badges()).toEqual(expected)
+
+      // Switch Home -> Work -> Home, releasing each departed workspace's cache
+      // the way the shell does. The account-wide counts are keyed outside the
+      // per-workspace prefix: no switch resets them, refetches them, or lets
+      // one workspace's count stand in for another's.
+      for (const [from, to] of [
+        ['workspace-home', 'workspace-work'],
+        ['workspace-work', 'workspace-home'],
+      ] as const) {
+        workspaceStore.getState().switchWorkspace(to)
+        releaseWorkspaceCache(mounted.queryClient, from)
+        await tick()
+        await tick()
+        expect(workspaceStore.getState().selectedWorkspaceId).toBe(to)
+        expect(badges()).toEqual(expected)
+        expect(mounted.queryClient.getQueryData(accountQueryKeys.summary)).toEqual(summary)
+        expect(mounted.queryClient.getQueryState(accountQueryKeys.summary)?.isInvalidated).toBe(
+          false
+        )
+      }
+      expect(calls).toEqual([{ limit: 25 }])
     } finally {
       mounted.dispose()
       mounted.queryClient.clear()
