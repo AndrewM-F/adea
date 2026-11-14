@@ -57,10 +57,19 @@ commands:
               echo "export PATH=\"$HOME/.local/cmake/CMake.app/Contents/bin:\$PATH\"" >> "$BASH_ENV"
               "$HOME/.local/cmake/CMake.app/Contents/bin/cmake" --version
             fi
-            # The release inspection reads the .app.tar.zst with tar, which runs an external zstd; the
-            # Xcode image does not ship one.
-            if [ "$(uname -s)" = Darwin ] && ! command -v zstd >/dev/null; then
-              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install zstd
+      - run:
+          name: Ensure macOS payload inspection has zstd
+          command: |
+            set -euo pipefail
+            # tar reads the app archive through an external zstd. Keep the formula's bin directory
+            # available to the later release step, even when Homebrew's link directory is not on PATH.
+            if [ "$(uname -s)" = Darwin ]; then
+              if ! command -v zstd >/dev/null; then
+                HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install zstd
+                zstd_bin="$(brew --prefix zstd)/bin"
+                export PATH="$zstd_bin:$PATH"
+                printf 'export PATH=%q:"$PATH"\n' "$zstd_bin" >> "$BASH_ENV"
+              fi
               zstd --version
             fi
   linux-desktop-packages:
