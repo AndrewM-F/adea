@@ -379,6 +379,38 @@ describe('artifact reference policy: unsupported group authority', () => {
       if (!denied.ok) expect(denied.reason).toBe('unsupported_authority')
     }
   })
+
+  test('sending an exactly granted current version into a group is held and denied, never delivered', () => {
+    // The same reference admits both gates under its workspace grant: only the group send changes.
+    expect(authorizeArtifactReferencePublication(publicationInput()).ok).toBe(true)
+    expect(authorizeArtifactReferenceRetrieval(retrievalInput()).ok).toBe(true)
+    const group = { groupId: 'group-weekend-plan', kind: 'group' } as const
+    const held = authorizeArtifactReferencePublication(publicationInput({ authority: group }))
+    expect(held.ok).toBe(false)
+    expect(held.action).toBe('hold')
+    if (!held.ok) {
+      expect(held.reason).toBe('unsupported_authority')
+      expect(held.producerEffect).toBe('unaffected')
+    }
+    // The granted audience workspace is denied for the group authority itself; any other group
+    // member's workspace is denied earlier, as outside the grant's audience.
+    for (const [requestingWorkspaceId, reason] of [
+      [DESTINATION, 'unsupported_authority'],
+      [SOURCE, 'audience_not_authorized'],
+      [ELSEWHERE, 'audience_not_authorized'],
+    ] as const) {
+      const denied = authorizeArtifactReferenceRetrieval(
+        retrievalInput({ authority: group, requestingWorkspaceId })
+      )
+      expect(denied.ok).toBe(false)
+      expect(denied.action).toBe('deny')
+      if (!denied.ok) expect(denied.reason).toBe(reason)
+    }
+    // The refusal names no group, artifact, version or digest.
+    const serialized = JSON.stringify(held)
+    for (const leaked of [group.groupId, 'artifact-1', CHECKSUM, 'grant-1'])
+      expect(serialized).not.toContain(leaked)
+  })
 })
 
 describe('artifact reference policy: publication and retrieval are separate gates', () => {

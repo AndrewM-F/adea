@@ -4,7 +4,9 @@ import type {
   ApiModelConnectionsResponse,
   ApiWorkspaceModelDefaults,
 } from '@adea-ai/api-client/model-connections'
+import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
 import { readDirectLaunchModel } from '../../src/direct-session-model'
+import { signInRows, signInStatusText } from '../../src/providers-model'
 import { projectWorkspaceLeadSetup } from '../../src/workspace-lead-setup'
 
 const connectionRef = `mconn_${'a'.repeat(32)}`
@@ -185,5 +187,81 @@ describe('lead-specific setup projection', () => {
     expect(await readDirectLaunchModel(client(defaults), 'workspace-1')).toEqual({
       kind: 'harness_default',
     })
+  })
+  test('with the lead setup-blocked, a signed-in native child is startable and a signed-out one shows its sign-in remedy', async () => {
+    // Native child fixture: this machine's discovery found Claude Code signed in with a
+    // subscription and Codex installed but not signed in.
+    const nativeChildren: ConnectableHarness[] = [
+      {
+        harnessId: 'claude-code',
+        displayName: 'Claude Code',
+        accountHosts: ['api.anthropic.com'],
+        auth: 'ready',
+      },
+      {
+        harnessId: 'codex',
+        displayName: 'Codex',
+        accountHosts: ['api.openai.com'],
+        auth: 'required',
+      },
+    ]
+    // The Claude subscription login is listed for the Pi lead's target too, where the machine says
+    // it cannot be used: the lead stays blocked before any inference.
+    const subscriptionRef = `mconn_${'c'.repeat(32)}`
+    const connections: ApiModelConnectionsResponse = {
+      ...inventory(true),
+      connections: [
+        {
+          ...inventory(true).connections[0]!,
+          connectionRef: subscriptionRef,
+          provider: 'anthropic',
+          accountRef: 'claude-code-login',
+          authKind: 'provider_subscription',
+          fundingSource: 'external_subscription',
+          models: [
+            {
+              providerModel: 'claude-sonnet',
+              readiness: { ready: false, reasonCode: 'AUTH_MODE_UNSUPPORTED', remedy: null },
+            },
+          ],
+        },
+      ],
+    }
+    const leadDefaults: ApiWorkspaceModelDefaults = {
+      revision: 1,
+      lead: { connectionRef: subscriptionRef, providerModel: 'claude-sonnet' },
+    }
+    const setup = projectWorkspaceLeadSetup({ lead, connections, defaults: leadDefaults })
+    expect(setup.state).toBe('funding_blocked')
+    expect(setup.detail).toContain('Choose a ready model')
+
+    // Direct work to the signed-in native child starts on the harness's own sign-in and model:
+    // the blocked lead and its model listing are never consulted.
+    const rows = signInRows(nativeChildren)
+    expect(rows.map((row) => [row.provider.harnessId, row.state])).toEqual([
+      ['claude-code', 'signed_in'],
+      ['codex', 'sign_in'],
+    ])
+    expect(signInStatusText(rows[0]!)).toBe('Signed in')
+    let listed = false
+    const client = {
+      getWorkspaceModelDefaults: async () => ({
+        availability: 'available' as const,
+        canManage: true,
+        defaults: leadDefaults,
+      }),
+      listModelConnections: async () => {
+        listed = true
+        return connections
+      },
+    }
+    expect(await readDirectLaunchModel(client, 'workspace-1')).toEqual({ kind: 'harness_default' })
+    expect(listed).toBe(false)
+
+    // The signed-out native child names its own remedy, sign in, not the lead's model remedy.
+    expect(signInStatusText(rows[1]!)).toBe('Not signed in')
+    expect(signInRows([{ ...nativeChildren[1]!, auth: 'expired' }])[1]!.state).toBe('expired')
+    // Neither child's sign-in changes the lead's state.
+    expect(projectWorkspaceLeadSetup({ lead, connections, defaults: leadDefaults })).toEqual(setup)
   })
 })

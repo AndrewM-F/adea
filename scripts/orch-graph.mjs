@@ -79,6 +79,8 @@ export const PACKAGE_RULES = {
   'packages/auth': { testedByCoverage: true },
   'packages/db': { testedByCoverage: true },
   'packages/audio': { build: ['scripts/solid-library-vite-config.mts'] },
+  // `ai-elements-composition.test.ts` checks the AI Elements coverage record.
+  'packages/dev-view': { test: ['docs/evidence/ai-elements-coverage.md'] },
   'packages/workspace-nav': { build: ['scripts/solid-library-vite-config.mts'] },
   'packages/workspace-ui': { build: ['scripts/solid-library-vite-config.mts'] },
   'apps/desktop': {

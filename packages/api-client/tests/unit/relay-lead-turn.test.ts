@@ -222,6 +222,58 @@ test('a lead pinned to a profile the machine cannot run is refused before any ma
   }
 })
 
+test('an Agent re-pinned during an active attempt is never re-handed to the machine: start is refused and a dispatched run keeps its pin', async () => {
+  // Adea pins the profile into the admitted intent. Once the Agent is re-pinned, Adea no longer
+  // hands out that intent (its current evidence is a version conflict), so the session cannot
+  // carry either the old or the new profile into a later step.
+  const server = adea()
+  let repinned = false
+  let served: unknown
+  const request = async <T>(path: string, init: RequestInit): Promise<T> => {
+    if (repinned && path.endsWith('/relay-intent'))
+      throw Object.assign(new Error('Lead turn version conflict'), { status: 409 })
+    const response = await server.request<T>(path, init)
+    if (path.endsWith('/relay-intent')) served = (response as { intent: unknown }).intent
+    return response
+  }
+  const asked: string[] = []
+  const ask =
+    (name: string, data: Record<string, unknown> = {}) =>
+    async () => {
+      asked.push(name)
+      return { data, answer: answer(name) }
+    }
+  const delivered: unknown[] = []
+  const turn = createRelayLeadTurn({
+    request,
+    workspaceId,
+    lead: {
+      collectPrepare: async () => null,
+      deliverIntent: async (intent: unknown) => {
+        delivered.push(intent)
+      },
+      prepare: ask('prepare'),
+      funding: ask('funding'),
+      dispatch: ask('dispatch'),
+      status: ask('status', { state: 'running' }),
+    } as never,
+  })
+  await turn.prepare(intentId)
+  // The machine gets exactly the admitted intent Adea served, with its pinned profile.
+  expect(served).toMatchObject({ intentId, workspaceId: 'wsp', ...DEVICE_LEAD_PROFILE_PIN })
+  expect(delivered).toEqual([served])
+  repinned = true
+  await expect(turn.start(intentId, prepared)).rejects.toThrow('version conflict')
+  await expect(turn.prepare(intentId)).rejects.toThrow('version conflict')
+  expect(asked).toEqual(['prepare'])
+  expect(server.recorded.map(({ path }) => path.split('/').pop())).toEqual(['prepare'])
+  // A run the machine already dispatched is only read by its dispatch id: no intent, and so no
+  // profile, is fetched or delivered again while it runs.
+  await turn.status(intentId, { ...prepared, dispatchId: 'dsp', state: 'running' })
+  expect(asked).toEqual(['prepare', 'status'])
+  expect(delivered).toHaveLength(1)
+})
+
 test("the Pi host's profile refusals are recorded, then read as the lead-profile state", async () => {
   for (const code of ['PI_HOST_PROFILE_NOT_PUBLISHED', 'PI_PRODUCTION_PROFILE_UNAVAILABLE']) {
     const server = adea()
