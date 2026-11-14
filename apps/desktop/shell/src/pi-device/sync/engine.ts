@@ -195,6 +195,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
 
   /** Folds newly pulled entries onto each item's known heads. */
   function foldIn(current: PiSyncState, folder: string, entries: readonly OpenedSyncEntry[]) {
+    let supersededIds: Set<string> | undefined
     const byItem = new Map<string, OpenedSyncEntry[]>()
     for (const entry of entries) {
       // Phase 1 syncs the folder only; other namespaces belong to other writers.
@@ -221,13 +222,13 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         return head.kind === 'put' && version ? { ...head, dataKey: version.dataKey } : head
       })
       const at = now().toISOString()
-      for (const write of writes)
-        if (
-          write.kind === 'put' &&
-          named.has(write.entryId) &&
-          !current.superseded.some((entry) => entry.objectId === write.objectId)
-        )
-          current.superseded.push({ objectId: write.objectId, at })
+      for (const write of writes) {
+        if (write.kind !== 'put' || !named.has(write.entryId)) continue
+        supersededIds ??= new Set(current.superseded.map((entry) => entry.objectId))
+        if (supersededIds.has(write.objectId)) continue
+        supersededIds.add(write.objectId)
+        current.superseded.push({ objectId: write.objectId, at })
+      }
       // A local edit made before this change arrived replaces the heads it was made on.
       if (!item.base && item.heads.length > 0 && locallyModified(folder, item))
         item.base = headIds(item)

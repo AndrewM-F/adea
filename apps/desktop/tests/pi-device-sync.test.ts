@@ -38,6 +38,7 @@ import {
   DeviceSyncError,
   newSyncItemId,
   SYNC_REQUEST_HEADER,
+  SyncEntrySchema,
   verifySyncRequest,
   type SyncHlc,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
@@ -601,6 +602,104 @@ describe('desktop synced folder', () => {
     expect(w.server.released).toEqual([first!])
     expect(w.server.released).not.toContain(second)
     expect(readPiSyncState(w.a.statePath).superseded).toEqual([])
+  })
+
+  test('a catch-up pull keeps one history record per object and its original timestamp', async () => {
+    const w = await world()
+    w.a.write('r.txt', 'version 1')
+    await w.a.sync()
+    w.a.write('r.txt', 'version two, longer')
+    await w.a.sync()
+    w.a.write('r.txt', 'version three, longer again')
+    await w.a.sync()
+    const [first, second] = w.server.log.map((entry) => entry.objectIds[0]!)
+    const at = w.now().toISOString()
+    writePiSyncState(w.b.statePath, {
+      version: 1,
+      cursor: 0,
+      items: {},
+      superseded: [{ objectId: first!, at }],
+    })
+
+    expect(await w.b.sync()).toEqual({ status: 'synced' })
+    expect(w.b.read('r.txt')).toBe('version three, longer again')
+    const history = readPiSyncState(w.b.statePath).superseded
+    expect(history.map((entry) => entry.objectId)).toEqual([first!, second!])
+    expect(history[0]!.at).toBe(at)
+  })
+
+  test('shared object history is recorded once across items and later pulls', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-sync-history-'))
+    const statePath = join(directory, 'state.json')
+    let pulls = 0
+    let time = Date.parse('2026-10-31T00:10:00.000Z')
+    const keyId = `dpk_${'a'.repeat(32)}`
+    const objectId = `sob_${'b'.repeat(32)}`
+    const entriesFor = (number: number) => {
+      const itemId = `sit_${number.toString(16).padStart(32, '0')}`
+      const putId = `sen_${(number * 2).toString(16).padStart(32, '0')}`
+      const common = {
+        entryVersion: 1,
+        namespace: 'files',
+        itemId,
+        hlc: { wallMs: time, counter: 0, node: keyId },
+      }
+      return [
+        {
+          ...common,
+          kind: 'put',
+          entryId: putId,
+          objectId,
+          path: `${itemId}.txt`,
+          parents: [],
+          dataKey: { ckv: 1, nonce: 'A'.repeat(16), ciphertext: 'A' },
+          plaintextSha256: `sha256:${'c'.repeat(64)}`,
+          size: 1,
+        },
+        {
+          ...common,
+          kind: 'delete',
+          entryId: `sen_${(number * 2 + 1).toString(16).padStart(32, '0')}`,
+          parents: [putId],
+        },
+      ].map((entry) => ({ ...SyncEntrySchema.parse(entry), authorKeyId: keyId }))
+    }
+    const client = {
+      clock: () => undefined,
+      pull: async () => {
+        pulls += 1
+        return {
+          entries: pulls === 1 ? [...entriesFor(1), ...entriesFor(2)] : entriesFor(3),
+          rejected: [],
+          cursor: pulls === 1 ? 4 : 6,
+          waitingForKey: true,
+        }
+      },
+    } as unknown as ReturnType<Parameters<typeof createPiSyncEngine>[0]['client']>
+    const engine = createPiSyncEngine({
+      root: join(directory, 'folder'),
+      statePath,
+      keyId,
+      client: () => client,
+      now: () => new Date(time),
+      watch: false,
+      reconcile: false,
+      log: () => undefined,
+    })
+    try {
+      expect(await engine.syncOnce()).toEqual({ status: 'waiting_for_key' })
+      expect(readPiSyncState(statePath).superseded).toEqual([
+        { objectId, at: new Date(time).toISOString() },
+      ])
+      time += 60_000
+      expect(await engine.syncOnce()).toEqual({ status: 'waiting_for_key' })
+      expect(readPiSyncState(statePath).superseded).toEqual([
+        { objectId, at: new Date(time - 60_000).toISOString() },
+      ])
+    } finally {
+      engine.stop()
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   test('start syncs at once and again soon after the folder changes; stop ends both', async () => {
