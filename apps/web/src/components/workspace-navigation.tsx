@@ -1618,9 +1618,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
 
   // Home's live sources. The Dev snapshot (sessions, pull requests, ccusage) is
   // read while Home is open and every 30 s after; approvals, memories and tasks
-  // come from the stores the Agent view already keeps current.
-  const homeTasks = useTaskListQuery(props.client, () => props.activeWorkspace?.id)
-  const homeChannels = useChannelListQuery(props.client, () => props.activeWorkspace?.id)
+  // come from the stores the Agent view already keeps current. The task and
+  // channel reads run only while Home is open and go through `settledData`, so
+  // a pending, refetching or failed read never suspends the shell around Home.
+  const homeWorkspaceId = () => (homeOpen() ? props.activeWorkspace?.id : undefined)
+  const homeTasks = useTaskListQuery(props.client, homeWorkspaceId)
+  const homeChannels = useChannelListQuery(props.client, homeWorkspaceId)
   const [homeDev, setHomeDev] = createSignal<HomeDevSnapshot>()
   const [homeLead, setHomeLead] = createSignal<readonly HomeLeadApproval[]>([])
   createEffect(() => {
@@ -1628,12 +1631,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     let cancelled = false
     const read = async () => {
       const workspaceId = props.activeWorkspace?.id
-      const channels = homeChannels.data
+      const channels = settledData(homeChannels)
       // Only the owner decides lead approvals; others see them in the conversation.
       if (workspaceId && channels && viewerOwnsWorkspace())
-        void readHomeLeadApprovals(props.client, workspaceId, channels).then(
-          (found) => !cancelled && setHomeLead(found)
-        )
+        void readHomeLeadApprovals(props.client, workspaceId, channels)
+          .then((found) => !cancelled && setHomeLead(found))
+          .catch(() => undefined)
       try {
         const snapshot = await readHomeDev(utilityRuntime)
         if (!cancelled) setHomeDev(snapshot)
@@ -1653,7 +1656,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       dev: homeDev(),
       relay: relayApprovals.approvals(),
       memories: memoryProposals.proposals(),
-      tasks: homeTasks.data,
+      tasks: settledData(homeTasks),
       lead: homeLead(),
       spend: spendAlert.notice(),
     })

@@ -115,9 +115,19 @@ export function createSidebarWidth(
     onSidebarElement: (element, mobile) => {
       if (mobile) return
       setSidebar(element)
-      // Solid refs run before insertion; the root memo needs one nudge once
-      // the aside is attached to observe its frame ancestor.
-      if (element) queueMicrotask(() => setRootTick((tick) => tick + 1))
+      // Solid refs run before insertion; the root memo needs a nudge once the
+      // aside is attached to observe its frame ancestor. A view that mounts
+      // behind Suspense attaches the aside frames later than the next
+      // microtask, so keep nudging each frame until it is connected.
+      if (element) {
+        let frames = 0
+        const nudge = () => {
+          if (sidebar() !== element) return
+          setRootTick((tick) => tick + 1)
+          if (!element.isConnected && ++frames < 120) requestAnimationFrame(nudge)
+        }
+        queueMicrotask(nudge)
+      }
     },
     onWidthChange: (next) => {
       const element = root()

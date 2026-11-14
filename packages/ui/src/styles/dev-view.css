@@ -340,7 +340,7 @@
 }
 
 .dev-utility__selector > button:hover {
-  background: color-mix(in oklab, var(--primary-subtle) 60%, transparent);
+  background: var(--muted);
   color: var(--primary);
 }
 

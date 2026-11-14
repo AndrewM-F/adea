@@ -8,15 +8,7 @@
  */
 import type { FileEntry, Scope } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import {
-  Copy,
-  ExternalLink,
-  FilePlus,
-  Pencil,
-  Trash2,
-  RefreshCw,
-  Search,
-} from 'lucide-solid'
+import { Copy, ExternalLink, FilePlus, Pencil, Trash2, RefreshCw, Search } from 'lucide-solid'
 import {
   For,
   Show,
