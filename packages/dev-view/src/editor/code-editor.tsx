@@ -178,6 +178,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         onSave: () => void save(),
         lineWrapping: editorPreferences().wordWrap,
         onBlur: () => autosave.blurred(),
+        filename: props.relativePath,
       })
       setMirror(handle)
     } catch (reply) {
