@@ -233,7 +233,7 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
               >
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
                   <span class="flex min-w-0 items-center gap-1.5" data-slot="device-sync-folder">
-                    <Folder class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <Folder class="size-4 shrink-0 text-primary" aria-hidden="true" />
                     <span class="min-w-0 truncate">
                       <Text variant="code">{current().folder}</Text>
                     </span>

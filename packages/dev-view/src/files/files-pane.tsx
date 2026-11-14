@@ -15,6 +15,7 @@ import {
   FilePlus,
   Folder,
   Pencil,
+  Trash2,
   RefreshCw,
   Search,
 } from 'lucide-solid'
@@ -1537,26 +1538,36 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                               }
                               fallback={
                                 <Show when={renaming() !== row.node.relativePath}>
-                                  <Button
-                                    type="button"
-                                    variant="destructive"
-                                    size="xs"
-                                    aria-label={
+                                  {/* Delete is an icon button like Rename and Copy; the armed
+                                      second step keeps a labelled Confirm. */}
+                                  <Show
+                                    when={
                                       confirmDelete() === row.node.relativePath ||
                                       pendingTree()?.summary === row.node.relativePath
-                                        ? `Confirm delete ${row.node.relativePath}`
-                                        : `Delete ${row.node.relativePath}`
                                     }
-                                    onClick={() => void deleteFile(row.node)}
+                                    fallback={
+                                      <ActionButton
+                                        type="button"
+                                        variant="destructive"
+                                        size="icon-sm"
+                                        tooltip={`Delete ${row.node.relativePath}`}
+                                        aria-label={`Delete ${row.node.relativePath}`}
+                                        onClick={() => void deleteFile(row.node)}
+                                      >
+                                        <Trash2 aria-hidden="true" />
+                                      </ActionButton>
+                                    }
                                   >
-                                    {row.hasChildren
-                                      ? pendingTree()?.summary === row.node.relativePath
-                                        ? 'Confirm'
-                                        : 'Delete'
-                                      : confirmDelete() === row.node.relativePath
-                                        ? 'Confirm'
-                                        : 'Delete'}
-                                  </Button>
+                                    <Button
+                                      type="button"
+                                      variant="destructive"
+                                      size="xs"
+                                      aria-label={`Confirm delete ${row.node.relativePath}`}
+                                      onClick={() => void deleteFile(row.node)}
+                                    >
+                                      Confirm
+                                    </Button>
+                                  </Show>
                                 </Show>
                               }
                             >

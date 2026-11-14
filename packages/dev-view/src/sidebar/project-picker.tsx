@@ -123,6 +123,8 @@ const VIEW_TITLES: Readonly<Record<Exclude<View, 'sources'>, string>> = {
 const INITIAL_BROWSE_QUERY = '~/'
 
 const ITEM_ICON = 'size-4 shrink-0 text-muted-foreground'
+/** Folder and project icons carry the accent, like the sidebar's project rows. */
+const FOLDER_ICON = 'size-4 shrink-0 text-primary'
 
 const isMac = () => typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 
@@ -460,7 +462,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
             {
               value: 'source:new',
               terms: 'new project create empty repository git init',
-              icon: <FolderGit2 class={ITEM_ICON} aria-hidden="true" />,
+              icon: <FolderGit2 class={FOLDER_ICON} aria-hidden="true" />,
               title: 'New project',
               description: 'Start a new Git repository from a name',
               run: () => open('new'),
@@ -470,7 +472,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
       {
         value: 'source:local',
         terms: 'local folder directory browse',
-        icon: <FolderPlus class={ITEM_ICON} aria-hidden="true" />,
+        icon: <FolderPlus class={FOLDER_ICON} aria-hidden="true" />,
         title: 'Local folder',
         description: 'Browse a folder on disk',
         run: () => {
@@ -482,7 +484,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
       {
         value: 'source:github',
         terms: 'github repository repo clone remote git',
-        icon: <FolderGit2 class={ITEM_ICON} aria-hidden="true" />,
+        icon: <FolderGit2 class={FOLDER_ICON} aria-hidden="true" />,
         title: 'GitHub repository',
         description: 'Clone owner/repo from GitHub',
         run: () => open('github'),
@@ -701,7 +703,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
               {(row) => (
                 <PickerItem
                   value={`github:${row.nameWithOwner}`}
-                  icon={<FolderGit2 class={ITEM_ICON} aria-hidden="true" />}
+                  icon={<FolderGit2 class={FOLDER_ICON} aria-hidden="true" />}
                   title={projectNameFromRepository(row.nameWithOwner)}
                   description={`${row.nameWithOwner} · ${row.visibility}${row.isFork ? ' · fork' : ''}`}
                   onSelect={() => void cloneRepository(row)}
