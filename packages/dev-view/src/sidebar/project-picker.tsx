@@ -34,7 +34,7 @@ import {
   CommandList,
   CommandStatus,
 } from '@adea-ai/ui/components/ui/command'
-import { Kbd } from '@adea-ai/ui/components/ui/kbd'
+import { Kbd, KbdGroup } from '@adea-ai/ui/components/ui/kbd'
 import {
   ArrowLeft,
   CornerLeftUp,
@@ -812,7 +812,12 @@ export function ProjectPicker(props: ProjectPickerProps) {
             onClick={submitBrowsePath}
           >
             <span>Add</span>
-            <Kbd>{addShortcutLabel()}</Kbd>
+            <KbdGroup aria-hidden="true">
+              <Show when={highlightedIsBrowseRow()}>
+                <Kbd>{modLabel()}</Kbd>
+              </Show>
+              <Kbd>Enter</Kbd>
+            </KbdGroup>
           </Button>
         </Show>
       </div>

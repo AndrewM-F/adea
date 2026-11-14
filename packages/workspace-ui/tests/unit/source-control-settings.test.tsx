@@ -7,6 +7,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
+import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 
 import {
   defaultWorkspacePreferences,
@@ -260,7 +261,12 @@ describe('source control settings', () => {
     )
     expect(text(container)).toContain('New worktree')
     expect(text(container)).toContain('Creates a worktree and starts a session.')
-    expect(container.querySelector('[data-slot="kbd-group"]')?.textContent).toBe('⌘⇧N')
+    // The bound chord with the platform's modifier: ⌘ on Apple, Ctrl elsewhere.
+    expect(
+      [...container.querySelectorAll('[data-slot="kbd-group"] [data-slot="kbd"]')].map(
+        (cap) => cap.textContent
+      )
+    ).toEqual([platformModifierKey(), '⇧', 'N'])
     expect(container.querySelector('[data-slot="worktree-folder"]')?.textContent).toBe(
       '<project folder>/adea-worktrees/<repo>/<name>'
     )
