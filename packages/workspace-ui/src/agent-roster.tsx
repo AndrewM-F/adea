@@ -373,6 +373,9 @@ function AgentCustomizationForm(props: {
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
 }) {
+  // The chosen Project lives in a signal so a refreshed project list, which rebuilds
+  // the native options, keeps the user's choice instead of resetting the select.
+  const [projectId, setProjectId] = createSignal(props.agent.projectId ?? '')
   return (
     <form
       class="conventional-agent-form conventional-agent-customization"
@@ -433,7 +436,8 @@ function AgentCustomizationForm(props: {
                 <NativeSelect
                   class="w-full"
                   name="projectId"
-                  value={props.agent.projectId ?? ''}
+                  value={projectId()}
+                  onChange={(event) => setProjectId(event.currentTarget.value)}
                   options={[
                     { value: '', label: 'Unassigned' },
                     ...props.projects.map((project) => ({
