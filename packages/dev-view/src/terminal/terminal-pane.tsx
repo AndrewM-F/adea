@@ -179,6 +179,12 @@ export type TerminalPaneProps = {
   completePath?: (prefix: string) => Promise<readonly { value: string; directory: boolean }[]>
   /** This machine's CLI agents, for the toolbar's launch menu. */
   listHarnesses?: () => Promise<readonly LaunchableHarness[]>
+  /**
+   * A command to run as the terminal opens (an agent picked for a new tab), typed at the prompt
+   * as the person would. Read once; `onInitialCommandSent` tells the owner not to offer it again.
+   */
+  initialCommand?: string
+  onInitialCommandSent?: () => void
   onClose?: () => void
 }
 
@@ -960,6 +966,10 @@ export function TerminalPane(props: TerminalPaneProps) {
     })
     onCleanup(() => typedInput.dispose())
     transport.start(props.fromSequence)
+    // Input queues until the stream opens, so the command reaches the shell once it reads.
+    const initialCommand = props.initialCommand
+    if (initialCommand && transport.write(ENCODER.encode(`${initialCommand}\r`)))
+      props.onInitialCommandSent?.()
     const unsubscribe = props.subscribeToObservations?.((observation) =>
       recordObservation(observation, transport.snapshot().nextOutputSeq)
     )

@@ -181,6 +181,35 @@
   visibility: hidden;
 }
 
+/* Optional tabs (Appearance): the strip sits above the pane layout, which takes the rest. */
+.dev-center-panes[data-tabs] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dev-center-panes[data-tabs] > [data-slot='split-layout'] {
+  flex: 1 1 0;
+  height: auto;
+}
+
+.dev-tab-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  /* The panes below are cards with their own border, so the strip draws no rule. */
+  padding: 0.125rem 0.25rem 0.25rem;
+}
+
+.dev-tab-strip > [data-slot='tabs'] {
+  scrollbar-width: none;
+}
+
 /* Domain icon/label composition inside the shared stable pane header. */
 /* No terminal open: the lone empty pane shows no "Terminal" header or close button. */
 .dev-center[data-center-empty] [data-slot='split-layout'] > section > header {

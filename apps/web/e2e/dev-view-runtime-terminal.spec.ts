@@ -388,3 +388,61 @@ test('a workspace with no selected project asks for one instead of reporting a r
   await addProject.first().click()
   await expect(page.getByRole('dialog', { name: 'Add project' })).toBeVisible()
 })
+
+test('with tabs on, a new terminal opens in its own tab and each tab keeps its panes', async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem('adea.dev-tabs.enabled.v1', 'true'))
+  await openHarness(page, 'primary')
+  await expect(
+    page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane-status')
+  ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
+  const tabs = page.getByRole('tab')
+  await expect(tabs).toHaveCount(1)
+  // One tab has nothing to close.
+  await expect(page.getByRole('button', { name: /^Close tab/ })).toHaveCount(0)
+
+  // A split stays in the tab.
+  await page.getByRole('button', { name: 'Split pane', exact: true }).click()
+  await expect(page.locator('[data-pane-id]')).toHaveCount(2)
+  await expect(tabs).toHaveCount(1)
+
+  // The New tab menu lists what a tab can open; a terminal takes a tab of its own.
+  await page.getByRole('button', { name: 'New tab', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'New agent tab' })).toBeVisible()
+  await page.getByRole('menuitem', { name: 'New terminal tab' }).click()
+  await expect(tabs).toHaveCount(2)
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('[data-pane-id]')).toHaveCount(1)
+  await expect(
+    page.locator('[data-pane-id^="dev-terminal-"] .dev-terminal-pane-status')
+  ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
+  expect(
+    (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.create')
+  ).toHaveLength(2)
+
+  // The first tab still holds its two panes.
+  await tabs.nth(0).click()
+  await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('[data-pane-id]')).toHaveCount(2)
+  await expect(page.locator('[data-pane-id="dev-terminal"]')).toBeVisible()
+
+  // Closing the second tab leaves the first as it was and ends the one terminal the tab held.
+  await page.getByRole('button', { name: 'Close tab 2' }).click()
+  await expect(tabs).toHaveCount(1)
+  await expect(page.locator('[data-pane-id]')).toHaveCount(2)
+  await expect
+    .poll(async () =>
+      (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.terminate')
+    )
+    .toHaveLength(1)
+})
+
+test('with tabs off there is no tab strip', async ({ page }) => {
+  await openHarness(page, 'primary')
+  await expect(
+    page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane-status')
+  ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
+  await expect(page.getByRole('tab')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'New tab', exact: true })).toHaveCount(0)
+})

@@ -67,6 +67,9 @@ export type RuntimeTerminalPaneProps = Readonly<{
   onEnded?: (terminalId: string) => void
   /** Starts a new terminal in this pane, in place of one that has exited. */
   onReplace?: () => void
+  /** See `TerminalPaneProps.initialCommand`. */
+  initialCommand?: string
+  onInitialCommandSent?: () => void
   /** Voice input and a file picker for the agent toolbar, when the host has them. */
   agentTools?: TerminalAgentTools
   /** The consented external-open seam for terminal links; see `TerminalPaneProps.openExternal`. */
@@ -359,6 +362,12 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             onNewTerminal={props.canManage === true ? props.onNewTerminal : undefined}
             onConnectionClosed={() => checkEnded(ready().terminal)}
             openExternal={props.openExternal}
+            {...(props.initialCommand !== undefined
+              ? {
+                  initialCommand: props.initialCommand,
+                  onInitialCommandSent: props.onInitialCommandSent,
+                }
+              : {})}
           />
         </Suspense>
       )}
