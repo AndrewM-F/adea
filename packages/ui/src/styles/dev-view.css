@@ -89,28 +89,88 @@
 }
 
 .dev-center {
+  /* The space around and between the center's surfaces, and their corner. Half
+     the gap is the center's own padding and half belongs to each surface, so
+     two neighbours and a surface against the edge are the same distance apart. */
+  --dev-pane-gap: 0.375rem;
+  --dev-pane-radius: var(--radius-md, 0.5rem);
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   background: var(--card);
-  /* One pixel of the card background beside the sidebar. The sidebar's edge,
-     its resize ruler and the rung grip all paint on that edge; without the
-     inset they cover the focused pane's accent border on its leading side. */
-  padding-inline-start: 1px;
+  /* The gap keeps every surface clear of the sidebar's edge, its resize ruler
+     and the rung grip, of a neighbouring pane's separator and of the window's
+     rounded corners, so the focused pane's accent border shows on all four
+     sides. */
+  padding: calc(var(--dev-pane-gap) / 2);
   position: relative;
+}
+
+/* A center pane is an inset rounded card. The published SplitLayout places
+   panes edge to edge by percentage, so the pane's own half of the gap is a
+   transparent border that its background stops short of, and the visible
+   border is drawn over the pane's padding edge, above the content that the
+   rounded corner clips. */
+.dev-center [data-slot='split-layout'] > section[data-pane-id] {
+  isolation: isolate;
+  padding: 1px;
+  border: calc(var(--dev-pane-gap) / 2) solid transparent;
+  border-radius: calc(var(--dev-pane-radius) + var(--dev-pane-gap) / 2);
+  background-clip: padding-box;
+  outline-offset: calc(var(--dev-pane-gap) / -2);
+}
+
+.dev-center [data-slot='split-layout'] > section[data-pane-id]::after {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-docked);
+  border: 1px solid var(--border);
+  border-radius: var(--dev-pane-radius);
+  content: '';
+  pointer-events: none;
+}
+
+.dev-center [data-slot='split-layout'] > section[data-pane-id][data-focused]::after {
+  border-color: var(--primary);
+}
+
+/* The separator sits in the gap between two cards, so it draws no line at rest
+   and shows the accent only while it is hovered, focused or dragged. */
+.dev-center [role='separator'] {
+  background: transparent;
+}
+
+.dev-center [role='separator']:is(:hover, :focus-visible, [data-dragging]) {
+  background: var(--primary);
+}
+
+/* The surfaces that take the whole center without the pane layout (a session
+   shown as chat, a location's terminal, the placeholder with no session) are
+   the same card, the same distance from the center's edge. */
+.dev-center > :is(.dev-location, [data-slot='empty'], [data-slot='empty-state']),
+.dev-center-chat {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--dev-pane-radius);
+  background: var(--background);
+}
+
+.dev-center > :is(.dev-location, [data-slot='empty'], [data-slot='empty-state']) {
+  box-sizing: border-box;
+  height: calc(100% - var(--dev-pane-gap));
+  margin: calc(var(--dev-pane-gap) / 2);
 }
 
 /* A session shown as chat covers the whole center. The pane layout stays laid out at its
    own size underneath (only hidden), so terminals keep their dimensions and stream. */
 .dev-center-chat {
   position: absolute;
-  inset: 0;
+  inset: var(--dev-pane-gap);
   z-index: 1;
   display: flex;
   min-width: 0;
   min-height: 0;
-  background: var(--card);
 }
 
 .dev-center-panes {
@@ -119,17 +179,6 @@
 
 .dev-center-panes[data-covered] {
   visibility: hidden;
-}
-
-/* On the macOS desktop the window clips its own corners. With the right utility
-   closed the Dev center ends at the window's bottom-right corner, so the pane
-   that sits there takes the window's radius and its border curves with it
-   instead of being cut off square. The radius is the OS window corner; override
-   --window-corner-radius where a window style uses another. */
-.workspace-frame--macos:not(.workspace-frame--right-open)
-  .dev-center
-  section[data-pane-id]:last-of-type {
-  border-end-end-radius: var(--window-corner-radius, 0.75rem);
 }
 
 /* Domain icon/label composition inside the shared stable pane header. */

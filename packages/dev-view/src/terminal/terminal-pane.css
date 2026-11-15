@@ -161,8 +161,11 @@
  * "bottom"); they never take pointer events, so selection and links work as
  * in any terminal. Colors come from the same theme tokens as the pane.
  */
-/* Adea view gives the grid a small start inset so a block's stripe sits beside the text, not on it. */
-.dev-terminal-pane[data-terminal-view='adea'] .xterm {
+/* The grid keeps clear of the pane's rounded border: a small inset above, below and at the
+   start. The fit addon subtracts this padding, so the rows and columns still fill the pane.
+   In Adea view the start inset also lets a block's stripe sit beside the text, not on it. */
+.dev-terminal-pane .xterm {
+  padding-block: 0.375rem;
   padding-inline-start: 8px;
 }
 
