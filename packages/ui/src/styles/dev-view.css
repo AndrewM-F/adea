@@ -291,8 +291,11 @@
   border-block-end: 1px solid var(--border);
 }
 
-/* The panel title is a shared Heading; the host only truncates it. */
+/* The panel title is a shared Heading; the host truncates it and lets it take the free room, so
+   the collapse button (and any action before it) sits at the panel's trailing edge. */
 [data-utility-panel-title] {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   font-family: var(--font-ui, var(--font-sans));
   text-overflow: ellipsis;
@@ -431,19 +434,6 @@
 .dev-workspace--focus .dev-utility,
 .dev-workspace--focus .dev-utility-splitter {
   display: none;
-}
-
-.dev-workspace--left-full .dev-sidebar,
-.dev-workspace--left-full .dev-center,
-.dev-workspace--left-full .dev-utility--right,
-.dev-workspace--left-full .dev-utility-splitter {
-  display: none;
-}
-
-.dev-workspace--left-full .dev-utility--left {
-  flex: 1 1 auto;
-  width: auto;
-  border-inline-end: 0;
 }
 
 .dev-workspace--right-full .dev-sidebar,

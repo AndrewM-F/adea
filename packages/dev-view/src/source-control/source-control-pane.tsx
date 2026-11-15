@@ -1,8 +1,10 @@
 /*
  * Source Control pane (#399): local branch/status read model, stage/unstage,
- * explicit discard with a per-file confirmation step, a CAS local commit with
+ * explicit discard behind a confirmation dialog, a CAS local commit with
  * a validated message, fetch, paged history, and a bounded plain-text diff
- * fallback. The remote section (#423) layers GitHub push, draft-PR creation,
+ * fallback. The layout (a commit box over one Changes list with a stage box per
+ * row and one for the list, hover Discard, list keys) is adapted from Terax's
+ * source control panel; see NOTICE. The remote section (#423) layers GitHub push, draft-PR creation,
  * PR/check state, and update-branch — every mutation through its plan/commit
  * pair, all provider text rendered as untrusted bounded plain text.
  */
@@ -15,7 +17,7 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { Download, GitCommitHorizontal, RefreshCw } from 'lucide-solid'
+import { ChevronRight, Download, GitBranch, Minus, Plus, RefreshCw, Undo2, X } from 'lucide-solid'
 import {
   For,
   Show,
@@ -28,13 +30,19 @@ import {
   type JSX,
 } from 'solid-js'
 
+import { isMacPlatform } from '../keyboard'
+import { createStore, reconcile } from 'solid-js/store'
+
 import type { DevRuntimeService } from '../platform'
 import {
   branchLabel,
-  commitPlaceholder,
-  groupStatus,
+  changeEntries,
+  changeLabel,
+  commitHint,
+  listCheckState,
+  moveChangeFocus,
   sentenceCase,
-  statusLabel,
+  type ChangeEntry,
 } from './source-control-model'
 import {
   aheadBehindLabel,
@@ -73,11 +81,29 @@ import {
   type WorktreeContext,
 } from '../files/worktree-context'
 import '../files/files-pane.css'
+import { FileTypeIcon } from '../file-icons/file-icon'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@adea-ai/ui/components/ui/alert-dialog'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@adea-ai/ui/components/ui/context-menu'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
-import { Text } from '@adea-ai/ui/components/ui/typography'
 
 export type SourceControlPaneProps = Readonly<{
   runtime: DevRuntimeService
@@ -90,8 +116,6 @@ export type SourceControlPaneProps = Readonly<{
    */
   worktreeId?: string
 }>
-
-type StatusEntry = GitStatus['entries'][number]
 
 /** First re-check while the selected session's worktree is not ready yet; doubles up to the cap. */
 const NOT_READY_RETRY_MS = 1_500
@@ -122,7 +146,12 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   >([])
   const [message, setMessage] = createSignal('')
   const [notice, setNotice] = createSignal<string | undefined>()
-  const [confirmDiscard, setConfirmDiscard] = createSignal<string | undefined>()
+  // The row whose Discard is waiting on the confirmation dialog.
+  const [discardTarget, setDiscardTarget] = createSignal<ChangeEntry | undefined>()
+  // The action in flight ("commit", "fetch", "refresh", "stage"): its control shows as busy and
+  // the list's stage boxes wait, so two index writes never interleave.
+  const [busy, setBusy] = createSignal<string | undefined>()
+  const [sections, setSections] = createSignal({ changes: true, remote: true, history: true })
   // The fetched diff page stays structural so each hunk can carry its own
   // stage/unstage affordance (#399 residue); the page's grouping and line
   // rendering run OFF the main thread through the diff render worker (#677),
@@ -221,7 +250,8 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     setHistory([])
     setMessage('')
     setNotice(undefined)
-    setConfirmDiscard(undefined)
+    setDiscardTarget(undefined)
+    setBusy(undefined)
     diffRenderToken += 1
     setDiffHunks([])
     setDiffRendered(undefined)
@@ -299,6 +329,17 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     await currentLoad
   }
 
+  /** Runs one named action at a time; the pane shows it as busy until it settles. */
+  async function run(name: string, action: () => Promise<void>): Promise<void> {
+    if (busy()) return
+    setBusy(name)
+    try {
+      await action()
+    } finally {
+      setBusy((current) => (current === name ? undefined : current))
+    }
+  }
+
   /** True while the pane is still bound to the worktree a read was issued for. */
   function sameWorktree(context: WorktreeContext): boolean {
     return worktree()?.worktreeId === context.worktreeId
@@ -362,18 +403,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     }
   }
 
-  async function discard(entry: StatusEntry): Promise<void> {
+  /** Discards the confirmed row's worktree changes through the plan/commit pair. */
+  async function discard(entry: ChangeEntry): Promise<void> {
     const context = worktree()
     const activeScope = scope()
     if (!context || !activeScope) return
-    // Explicit preview + confirmation: the same click position requires a
-    // second press before anything destructive happens.
-    if (confirmDiscard() !== entry.path.relativePath) {
-      setConfirmDiscard(entry.path.relativePath)
-      setNotice(`Select Confirm to discard the changes to ${entry.path.relativePath}.`)
-      return
-    }
-    setConfirmDiscard(undefined)
     setNotice(undefined)
     try {
       const plan = await exec<{
@@ -382,7 +416,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         blockers: readonly { message: string }[]
       }>(context, activeScope, 'dev.git.discardPlan', {
         worktreeId: context.worktreeId,
-        paths: [toWorkspacePath(context)(entry.path.relativePath)],
+        paths: [toWorkspacePath(context)(entry.path)],
       })
       if (plan.blockers.length > 0) {
         setNotice(plan.blockers.map((blocker) => blocker.message).join('; '))
@@ -392,6 +426,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         planId: plan.id,
         planDigest: plan.digest,
       })
+      if (diffTarget() === entry.path) closeDiff()
       await refreshStatus()
     } catch (reply) {
       setNotice(describeError(reply))
@@ -432,7 +467,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
         remoteName: 'origin',
         prune: true,
       })
-      setNotice('Fetch completed.')
+      setNotice('Fetched origin.')
     } catch (reply) {
       setNotice(describeError(reply))
     }
@@ -525,12 +560,65 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     }
   }
 
-  const grouped = () => {
+  function closeDiff(): void {
+    diffRenderToken += 1
+    setDiffTarget(undefined)
+    setDiffHunks([])
+    setDiffRendered(undefined)
+    setDiffFocus(undefined)
+    hunkButtons.clear()
+  }
+
+  // Rows are reconciled by path, so a status re-read (every stage, unstage and watcher push)
+  // updates a row in place: the row keeps its DOM node, and with it keyboard focus.
+  const [rowStore, setRowStore] = createStore<{ items: ChangeEntry[] }>({ items: [] })
+  createEffect(() => {
     const current = status()
-    if (!current) {
-      return { staged: [], unstaged: [], untracked: [], conflicted: [] }
+    setRowStore('items', reconcile(current ? [...changeEntries(current)] : [], { key: 'path' }))
+  })
+  const rows = (): readonly ChangeEntry[] => rowStore.items
+  const stagedCount = () => rows().filter((row) => row.check !== 'unchecked').length
+  const listCheck = () => listCheckState(rows())
+  const canCommit = () => stagedCount() > 0 && message().trim().length > 0 && !busy()
+
+  const toggleStage = (row: ChangeEntry) =>
+    run('stage', () =>
+      row.check === 'checked' ? unstagePaths([row.path]) : stagePaths([row.path])
+    )
+  const toggleAll = () =>
+    run('stage', () =>
+      listCheck() === 'checked'
+        ? unstagePaths(rows().map((row) => row.path))
+        : stagePaths(
+            rows()
+              .filter((row) => row.check !== 'checked')
+              .map((row) => row.path)
+          )
+    )
+  const toggleSection = (section: keyof ReturnType<typeof sections>) =>
+    setSections((current) => ({ ...current, [section]: !current[section] }))
+
+  // List keys (adapted from Terax): the arrows walk the rows, S stages or unstages the focused
+  // row and D asks to discard it. Enter and Space stay the row button's own (open the diff).
+  let list: HTMLUListElement | undefined
+  const rowButtons = () =>
+    [...(list?.querySelectorAll<HTMLElement>('[data-sc-row]') ?? [])] as HTMLElement[]
+  function onListKeyDown(event: KeyboardEvent): void {
+    if (event.metaKey || event.ctrlKey || event.altKey) return
+    const buttons = rowButtons()
+    const index = buttons.indexOf(event.target as HTMLElement)
+    if (index < 0) return
+    const row = rows()[index]
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      buttons[moveChangeFocus(buttons.length, index, event.key === 'ArrowDown' ? 1 : -1)]?.focus()
+    } else if (row && (event.key === 's' || event.key === 'S')) {
+      event.preventDefault()
+      void toggleStage(row)
+    } else if (row?.discardable && (event.key === 'd' || event.key === 'D')) {
+      event.preventDefault()
+      setDiscardTarget(row)
     }
-    return groupStatus(current)
   }
 
   // A plain reactive read: a `<Show>` callback returning a string is evaluated
@@ -539,175 +627,252 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const current = status()
     return current ? branchLabel(current) : 'no repository state'
   }
+  const hunkDirection = () => (diffMode() === 'staged' ? ('unstage' as const) : ('stage' as const))
+  const commitShortcut = isMacPlatform() ? '⌘↩' : 'Ctrl+Enter'
+
+  const remote = createRemote({
+    runtime: props.runtime,
+    scope,
+    worktree,
+    status,
+    onRefresh: () => void refresh(),
+  })
 
   return (
     <section class="dev-sc" aria-label="Source control">
       <div class="dev-sc__header">
-        <GitCommitHorizontal class="size-4" aria-hidden="true" />
-        <strong>{headerLabel()}</strong>
+        <GitBranch class="size-3.5 shrink-0" aria-hidden="true" />
+        <strong class="dev-sc__branch" title={headerLabel()}>
+          {headerLabel()}
+        </strong>
         <ActionButton
           type="button"
-          variant="outline"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Fetch from origin"
+          tooltip="Fetch"
+          disabled={busy() === 'fetch'}
+          onClick={() => void run('fetch', fetch)}
+        >
+          <Download aria-hidden="true" />
+        </ActionButton>
+        <ActionButton
+          type="button"
+          variant="ghost"
           size="icon-sm"
           aria-label="Refresh status"
-          tooltip="Refresh the selected worktree's Git status."
+          tooltip="Refresh"
           onClick={() => void refresh()}
         >
           <RefreshCw aria-hidden="true" />
         </ActionButton>
-        <ActionButton
-          type="button"
-          variant="outline"
-          size="icon-sm"
-          aria-label="Fetch from origin"
-          tooltip="Fetch updates from the configured origin remote."
-          onClick={() => void fetch()}
-        >
-          <Download aria-hidden="true" />
-        </ActionButton>
       </div>
-      <Show when={notice()}>
-        {(shown) => (
-          <p class="dev-sc__notice" role="alert">
-            {sentenceCase(shown())}
-          </p>
-        )}
-      </Show>
-      <RemoteSection
-        runtime={props.runtime}
-        scope={scope()}
-        worktree={worktree()}
-        status={status()}
-        onNotice={setNotice}
-        onRefresh={() => void refresh()}
-      />
       <Show when={worktree()} fallback={<p class="dev-empty-state">No worktree ready yet.</p>}>
         <div class="dev-sc__commit">
           <Textarea
             variant="code"
+            rows={3}
             aria-label="Commit message"
-            placeholder={commitPlaceholder(grouped())}
+            placeholder="Commit message"
             value={message()}
             onInput={(event) => setMessage(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return
+              event.preventDefault()
+              if (canCommit()) void run('commit', commitStaged)
+            }}
           />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={grouped().staged.length === 0}
-            onClick={() => void commitStaged()}
-          >
-            Commit staged
-          </Button>
-        </div>
-        <Show when={grouped().conflicted.length > 0}>
-          <Text variant="overline" class="mt-1.5 mx-2 block">
-            Conflicts
-          </Text>
-          <For each={grouped().conflicted}>
-            {(entry) => <StatusRow entry={entry} kind="conflicted" onDiff={showDiff} />}
-          </For>
-        </Show>
-        <Text variant="overline" class="mt-1.5 mx-2 block">
-          Staged
-        </Text>
-        <div class="dev-sc__list">
-          <For each={grouped().staged}>
-            {(entry) => (
-              <StatusRow
-                entry={entry}
-                kind="staged"
-                onDiff={showDiff}
-                onUnstage={() => void unstagePaths([entry.path.relativePath])}
-              />
-            )}
-          </For>
-        </div>
-        <Text variant="overline" class="mt-1.5 mx-2 block">
-          Changes
-        </Text>
-        <div class="dev-sc__list">
-          <For each={[...grouped().unstaged, ...grouped().untracked]}>
-            {(entry) => (
-              <StatusRow
-                entry={entry}
-                kind={entry.untracked ? 'untracked' : 'unstaged'}
-                onDiff={showDiff}
-                onStage={() => void stagePaths([entry.path.relativePath])}
-                onDiscard={entry.untracked ? undefined : () => void discard(entry)}
-                discardArmed={confirmDiscard() === entry.path.relativePath}
-              />
-            )}
-          </For>
-        </div>
-        <Text variant="overline" class="mt-1.5 mx-2 block">
-          History
-        </Text>
-        <div class="dev-sc__list">
-          <For each={history()}>
-            {(commit) => (
-              <div class="dev-files__row">
-                <span class="dev-files__name" title={commit.sha}>
-                  {commit.subject} — {commit.authorName}
-                </span>
-              </div>
-            )}
-          </For>
-          <div class="dev-sc__actions">
-            <Button type="button" variant="outline" size="sm" onClick={() => void loadHistory()}>
-              Load history
-            </Button>
+          <div class="dev-sc__commit-actions">
+            <ActionButton
+              type="button"
+              size="sm"
+              class="min-w-0 flex-1"
+              tooltip={commitHint(stagedCount(), message().trim().length > 0, commitShortcut)}
+              disabled={!canCommit()}
+              onClick={() => void run('commit', commitStaged)}
+            >
+              Commit
+            </ActionButton>
+            <Show when={remote.available()}>
+              <ActionButton
+                type="button"
+                variant="outline"
+                size="sm"
+                class="min-w-0 flex-1"
+                tooltip={remote.pushHint()}
+                disabled={!remote.canPush()}
+                onClick={() => void remote.push()}
+              >
+                {remote.pushArmed() ? 'Confirm push' : 'Push'}
+              </ActionButton>
+            </Show>
           </div>
         </div>
-        <Show when={diffTarget()}>
-          <Text variant="overline" class="mt-1.5 mx-2 block">
-            Diff — {diffTarget()} ({diffMode() === 'staged' ? 'staged' : 'worktree'})
-          </Text>
-          <Show
-            when={diffRendered()}
-            fallback={<div class="dev-sc__diff-line--meta">Rendering diff…</div>}
+        <Show when={notice()}>
+          {(shown) => (
+            <p class="dev-sc__notice" role="alert">
+              {sentenceCase(shown())}
+            </p>
+          )}
+        </Show>
+        <div class="dev-sc__scroll">
+          <SectionHead
+            label="Changes"
+            count={rows().length}
+            open={sections().changes}
+            onToggle={() => toggleSection('changes')}
           >
-            {(rendered) => (
-              <>
-                <Show when={rendered().mode === 'main-thread'}>
-                  <p class="dev-sc__notice" role="status">
-                    Rendered on the main thread.
-                  </p>
-                </Show>
-                <div
-                  class="dev-sc__diff"
-                  aria-label={`Diff for ${diffTarget()}`}
-                  onKeyDown={(event) => {
-                    const action = diffKeyAction(event)
-                    if (!action || action === 'primary') return
-                    // Enter already activates the focused hunk's own button.
-                    event.preventDefault()
-                    moveKeyboardFocus(action)
-                  }}
+            <Show when={rows().length > 0}>
+              <Checkbox
+                aria-label={listCheck() === 'checked' ? 'Unstage all changes' : 'Stage all changes'}
+                checked={listCheck() === 'checked'}
+                indeterminate={listCheck() === 'indeterminate'}
+                disabled={busy() === 'stage'}
+                onChange={() => void toggleAll()}
+              />
+            </Show>
+          </SectionHead>
+          <Show when={sections().changes}>
+            <Show
+              when={rows().length > 0}
+              fallback={
+                <p class="dev-sc__empty">{status() ? 'No changes' : 'Status unavailable'}</p>
+              }
+            >
+              <ul
+                class="dev-sc__rows"
+                aria-label="Changed files"
+                ref={(element) => {
+                  list = element
+                }}
+                onKeyDown={onListKeyDown}
+              >
+                <For each={rows()}>
+                  {(row) => (
+                    <ChangeRow
+                      row={row}
+                      selected={diffTarget() === row.path}
+                      busy={busy() === 'stage'}
+                      onDiff={() => void showDiff(row.path, row.diffMode)}
+                      onToggleStage={() => void toggleStage(row)}
+                      onDiscard={() => setDiscardTarget(row)}
+                    />
+                  )}
+                </For>
+              </ul>
+            </Show>
+          </Show>
+          <Show when={remote.available()}>
+            <SectionHead
+              label="Pull request"
+              open={sections().remote}
+              onToggle={() => toggleSection('remote')}
+            >
+              <ActionButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Refresh remote"
+                tooltip="Refresh"
+                onClick={() => void remote.reload()}
+              >
+                <RefreshCw aria-hidden="true" />
+              </ActionButton>
+            </SectionHead>
+            <Show when={sections().remote}>
+              <RemoteBody remote={remote} />
+            </Show>
+          </Show>
+          <SectionHead
+            label="History"
+            open={sections().history}
+            onToggle={() => toggleSection('history')}
+          >
+            <ActionButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Load history"
+              tooltip="Refresh"
+              onClick={() => void loadHistory()}
+            >
+              <RefreshCw aria-hidden="true" />
+            </ActionButton>
+          </SectionHead>
+          <Show when={sections().history}>
+            <ul class="dev-sc__rows" aria-label="Recent commits">
+              <For each={history()}>
+                {(commit) => (
+                  <li class="dev-sc__row dev-sc__row--plain" title={commit.sha}>
+                    <span class="dev-sc__row-name">{commit.subject}</span>
+                    <span class="dev-sc__row-dir">{commit.authorName}</span>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </div>
+        <Show when={diffTarget()}>
+          {(target) => (
+            <div class="dev-sc__diff-dock">
+              <div class="dev-sc__section-head">
+                <span class="dev-sc__diff-title" title={target()}>
+                  {target().slice(target().lastIndexOf('/') + 1)}
+                </span>
+                <span class="dev-sc__row-dir">
+                  {diffMode() === 'staged' ? 'Staged' : 'Working tree'}
+                </span>
+                <ActionButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Close diff"
+                  tooltip="Close"
+                  onClick={closeDiff}
                 >
-                  <For each={rendered().files}>
-                    {(group, groupIndex) => (
-                      <For each={group.hunks}>
-                        {(entry, hunkIndex) => (
-                          <div
-                            class={cn('dev-sc__diff-hunk', {
-                              'dev-sc__diff-hunk--focused':
-                                diffFocus()?.group === groupIndex() &&
-                                diffFocus()?.hunk === hunkIndex(),
-                            })}
-                          >
-                            <div class="dev-sc__diff-hunk-bar">
-                              <span class="dev-sc__diff-line--meta">
-                                {`hunk ${hunkIndex() + 1}: @@ -${diffHunks()[entry.index]?.oldStart ?? '?'},${diffHunks()[entry.index]?.oldLines ?? '?'} +${diffHunks()[entry.index]?.newStart ?? '?'},${diffHunks()[entry.index]?.newLines ?? '?'} @@`}
-                              </span>
-                              <Show
-                                when={diffMode() === 'staged'}
-                                fallback={
-                                  <Button
+                  <X aria-hidden="true" />
+                </ActionButton>
+              </div>
+              <Show
+                when={diffRendered()}
+                fallback={<div class="dev-sc__diff-line--meta">Rendering diff…</div>}
+              >
+                {(rendered) => (
+                  <div
+                    class="dev-sc__diff"
+                    aria-label={`Diff for ${target()}`}
+                    onKeyDown={(event) => {
+                      const action = diffKeyAction(event)
+                      if (!action || action === 'primary') return
+                      // Enter already activates the focused hunk's own button.
+                      event.preventDefault()
+                      moveKeyboardFocus(action)
+                    }}
+                  >
+                    <For each={rendered().files}>
+                      {(group, groupIndex) => (
+                        <For each={group.hunks}>
+                          {(entry, hunkIndex) => {
+                            const direction = hunkDirection
+                            const label = () =>
+                              `${direction() === 'stage' ? 'Stage' : 'Unstage'} hunk ${hunkIndex() + 1} of ${group.path}`
+                            return (
+                              <div
+                                class={cn('dev-sc__diff-hunk', {
+                                  'dev-sc__diff-hunk--focused':
+                                    diffFocus()?.group === groupIndex() &&
+                                    diffFocus()?.hunk === hunkIndex(),
+                                })}
+                              >
+                                <div class="dev-sc__diff-hunk-bar">
+                                  <span class="dev-sc__diff-line--meta">
+                                    {`@@ -${diffHunks()[entry.index]?.oldStart ?? '?'},${diffHunks()[entry.index]?.oldLines ?? '?'} +${diffHunks()[entry.index]?.newStart ?? '?'},${diffHunks()[entry.index]?.newLines ?? '?'} @@`}
+                                  </span>
+                                  <ActionButton
                                     type="button"
                                     variant="ghost"
-                                    size="sm"
-                                    ref={(element) => {
+                                    size="icon-xs"
+                                    ref={(element: HTMLButtonElement) => {
                                       hunkButtons.set(
                                         hunkButtonKey({ group: groupIndex(), hunk: hunkIndex() }),
                                         element
@@ -721,70 +886,196 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                         setDiffFocus({ group: groupIndex(), hunk: hunkIndex() })
                                       }
                                     }}
-                                    aria-label={`Stage hunk ${hunkIndex() + 1} of ${group.path}`}
+                                    aria-label={label()}
+                                    tooltip={
+                                      direction() === 'stage' ? 'Stage hunk' : 'Unstage hunk'
+                                    }
                                     onClick={() => {
                                       const hunk = diffHunks()[entry.index]
-                                      if (hunk) void stageHunk(hunk, 'stage')
+                                      if (hunk) void stageHunk(hunk, direction())
                                     }}
                                   >
-                                    Stage hunk
-                                  </Button>
-                                }
-                              >
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  ref={(element) => {
-                                    hunkButtons.set(
-                                      hunkButtonKey({ group: groupIndex(), hunk: hunkIndex() }),
-                                      element
-                                    )
-                                  }}
-                                  onFocusIn={() => {
-                                    if (
-                                      diffFocus()?.group !== groupIndex() ||
-                                      diffFocus()?.hunk !== hunkIndex()
-                                    ) {
-                                      setDiffFocus({ group: groupIndex(), hunk: hunkIndex() })
-                                    }
-                                  }}
-                                  aria-label={`Unstage hunk ${hunkIndex() + 1} of ${group.path}`}
-                                  onClick={() => {
-                                    const hunk = diffHunks()[entry.index]
-                                    if (hunk) void stageHunk(hunk, 'unstage')
-                                  }}
-                                >
-                                  Unstage hunk
-                                </Button>
-                              </Show>
-                            </div>
-                            <For each={entry.lines}>
-                              {(line) => (
-                                <div
-                                  class={cn(
-                                    `dev-sc__diff-line--${line.kind === 'meta' ? 'meta' : line.kind}`
-                                  )}
-                                >
-                                  {line.text}
+                                    <Show
+                                      when={direction() === 'stage'}
+                                      fallback={<Minus aria-hidden="true" />}
+                                    >
+                                      <Plus aria-hidden="true" />
+                                    </Show>
+                                  </ActionButton>
                                 </div>
-                              )}
-                            </For>
-                          </div>
-                        )}
-                      </For>
-                    )}
-                  </For>
-                  <Show when={diffHunks().length === 0}>
-                    <div class="dev-sc__diff-line--meta">no textual changes</div>
-                  </Show>
-                </div>
-              </>
-            )}
-          </Show>
+                                <For each={entry.lines}>
+                                  {(line) => (
+                                    <div
+                                      class={cn(
+                                        `dev-sc__diff-line--${line.kind === 'meta' ? 'meta' : line.kind}`
+                                      )}
+                                    >
+                                      {line.text}
+                                    </div>
+                                  )}
+                                </For>
+                              </div>
+                            )
+                          }}
+                        </For>
+                      )}
+                    </For>
+                    <Show when={diffHunks().length === 0}>
+                      <div class="dev-sc__diff-line--meta">No textual changes</div>
+                    </Show>
+                  </div>
+                )}
+              </Show>
+            </div>
+          )}
         </Show>
       </Show>
+      <AlertDialog
+        open={discardTarget() !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setDiscardTarget(undefined)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard changes?</AlertDialogTitle>
+            <AlertDialogDescription>{discardTarget()?.path}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel as={Button} type="button" variant="outline">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              as={Button}
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                const target = discardTarget()
+                setDiscardTarget(undefined)
+                if (target) void run('discard', () => discard(target))
+              }}
+            >
+              Discard
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
+  )
+}
+
+/** A section's one-line header: a toggle with the section's name and count, then its actions. */
+function SectionHead(props: {
+  label: string
+  count?: number
+  open: boolean
+  onToggle(): void
+  children?: JSX.Element
+}): JSX.Element {
+  return (
+    <div class="dev-sc__section-head">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        class="min-w-0 flex-1 justify-start"
+        aria-expanded={props.open}
+        onClick={() => props.onToggle()}
+      >
+        <ChevronRight
+          class={cn('dev-sc__chevron', { 'dev-sc__chevron--open': props.open })}
+          aria-hidden="true"
+        />
+        <span class="dev-sc__section-label">{props.label}</span>
+        <Show when={props.count}>
+          <span class="dev-sc__count">{props.count}</span>
+        </Show>
+      </Button>
+      {props.children}
+    </div>
+  )
+}
+
+/**
+ * One changed file: its type icon, name and folder on one line, the status letter, and the stage
+ * box. Discard shows on hover or focus; the same actions are in the row's context menu.
+ */
+function ChangeRow(props: {
+  row: ChangeEntry
+  selected: boolean
+  busy: boolean
+  onDiff(): void
+  onToggleStage(): void
+  onDiscard(): void
+}): JSX.Element {
+  const staged = () => props.row.check === 'checked'
+  return (
+    <li
+      class="dev-sc__row"
+      data-status={props.row.code}
+      data-selected={props.selected ? '' : undefined}
+    >
+      <ContextMenu>
+        <ContextMenuTrigger class="contents">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            class="min-w-0 flex-1 justify-start"
+            data-sc-row=""
+            aria-current={props.selected ? 'true' : undefined}
+            title={`${sentenceCase(changeLabel(props.row))}: ${props.row.path}`}
+            onClick={() => props.onDiff()}
+          >
+            <FileTypeIcon path={props.row.name} class="size-4" />
+            <span class="dev-sc__row-name">{props.row.name}</span>
+            <Show when={props.row.directory}>
+              <span class="dev-sc__row-dir">{props.row.directory}</span>
+            </Show>
+          </Button>
+          <Show when={props.row.discardable}>
+            <span class="dev-sc__row-action">
+              <ActionButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Discard changes to ${props.row.path}`}
+                tooltip="Discard"
+                onClick={() => props.onDiscard()}
+              >
+                <Undo2 aria-hidden="true" />
+              </ActionButton>
+            </span>
+          </Show>
+          <span class="dev-sc__status" aria-hidden="true">
+            {props.row.code}
+          </span>
+          <Checkbox
+            aria-label={`${staged() ? 'Unstage' : 'Stage'} ${props.row.path}`}
+            checked={staged()}
+            indeterminate={props.row.check === 'indeterminate'}
+            disabled={props.busy}
+            onChange={() => props.onToggleStage()}
+          />
+        </ContextMenuTrigger>
+        <ContextMenuContent>
+          <ContextMenuItem onSelect={() => props.onDiff()}>Open diff</ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem disabled={props.busy} onSelect={() => props.onToggleStage()}>
+            {staged() ? 'Unstage' : 'Stage'}
+          </ContextMenuItem>
+          <Show when={props.row.discardable}>
+            <ContextMenuItem variant="destructive" onSelect={() => props.onDiscard()}>
+              Discard changes
+            </ContextMenuItem>
+          </Show>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => void navigator.clipboard?.writeText(props.row.path)}>
+            Copy path
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+    </li>
   )
 }
 
@@ -794,15 +1085,29 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
  * and update-branch preview + explicit commit. Every provider-derived string
  * passes through `truncateUntrusted` and renders as a Solid text node —
  * check names, PR titles, and error text can never become markup or commands.
+ * The state lives in `createRemote` so Push sits beside Commit while the pull
+ * request reads in its own section.
  */
-function RemoteSection(props: {
+function createRemote(input: {
   runtime: DevRuntimeService
-  scope?: ReturnType<NonNullable<DevRuntimeService['preferenceScope']>>
-  worktree: WorktreeContext | undefined
-  status: GitStatusReply | undefined
-  onNotice(message: string | undefined): void
+  scope(): ReturnType<NonNullable<DevRuntimeService['preferenceScope']>> | undefined
+  worktree(): WorktreeContext | undefined
+  status(): GitStatusReply | undefined
   onRefresh(): void
-}): JSX.Element {
+}) {
+  const props = {
+    runtime: input.runtime,
+    get scope() {
+      return input.scope()
+    },
+    get worktree() {
+      return input.worktree()
+    },
+    get status() {
+      return input.status()
+    },
+    onRefresh: input.onRefresh,
+  }
   const [repository, setRepository] = createSignal<GitHubRepository | undefined>()
   const [pullRequest, setPullRequest] = createSignal<GitHubPullRequest | undefined>()
   const [checks, setChecks] = createSignal<readonly GitHubCheck[]>([])
@@ -1006,7 +1311,7 @@ function RemoteSection(props: {
     if (!activeScope || !context || !pr) return
     if (!updateArmed()) {
       setUpdateArmed(true)
-      setRemoteNotice(`Select Confirm update branch to merge ${pr.baseRef} into ${pr.headRef}.`)
+      setRemoteNotice(`Select Confirm update to merge ${pr.baseRef} into ${pr.headRef}.`)
       return
     }
     setUpdateArmed(false)
@@ -1061,58 +1366,63 @@ function RemoteSection(props: {
     }
   }
 
-  const checkSummary = (): CheckSummary => summarizeChecks(checks())
+  return {
+    available: remoteAvailable,
+    notice: remoteNotice,
+    repository,
+    pullRequest,
+    checks,
+    prBase,
+    setPrBase,
+    pushArmed,
+    updateArmed,
+    canPush: () => Boolean(props.status?.headRef && props.status.headSha),
+    pushHint: () =>
+      !props.status?.headSha
+        ? 'No commits to push'
+        : !props.status.headRef
+          ? 'Check out a branch to push'
+          : pushArmed()
+            ? `Push ${truncateUntrusted(props.status.headRef)} to origin`
+            : 'Push to origin',
+    push,
+    reload: async () => {
+      await loadRepository()
+      await loadPullRequest()
+    },
+    createDraftPullRequest,
+    loadChecks,
+    updateBranch,
+  }
+}
 
+function RemoteBody(props: { remote: ReturnType<typeof createRemote> }): JSX.Element {
+  const remote = props.remote
+  const checkSummary = (): CheckSummary => summarizeChecks(remote.checks())
   return (
-    <Show when={remoteAvailable()}>
-      <Text variant="overline" class="mt-1.5 mx-2 block">
-        Remote
-      </Text>
-      <Show when={remoteNotice()}>
+    <>
+      <Show when={remote.notice()}>
         {(shown) => (
           <p class="dev-sc__notice" role="alert">
             {sentenceCase(shown())}
           </p>
         )}
       </Show>
-      <div class="dev-sc__actions">
-        <Button type="button" variant="outline" size="sm" onClick={() => void loadRepository()}>
-          Refresh remote
-        </Button>
-        <Show
-          when={props.status?.headSha}
-          fallback={<span class="dev-terminal-muted">no commits to push</span>}
-        >
-          <Button type="button" variant="outline" size="sm" onClick={() => void push()}>
-            {pushArmed() ? 'Confirm push' : 'Push'}
-          </Button>
-        </Show>
-      </div>
-      <Show when={repository()}>
-        {(repo) => (
-          <div class="dev-files__row">
-            <span class="dev-files__name">
-              {truncateUntrusted(repo().fullName)} ({truncateUntrusted(repo().defaultBranch)},{' '}
-              {repo().freshness})
-            </span>
-          </div>
-        )}
-      </Show>
       <Show
-        when={pullRequest()}
+        when={remote.pullRequest()}
         fallback={
           <div class="dev-sc__actions">
             <Input
               aria-label="Base branch for the new pull request"
-              placeholder="base branch"
-              value={prBase()}
-              onInput={(event) => setPrBase(event.currentTarget.value)}
+              placeholder="Base branch"
+              value={remote.prBase()}
+              onInput={(event) => remote.setPrBase(event.currentTarget.value)}
             />
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => void createDraftPullRequest()}
+              onClick={() => void remote.createDraftPullRequest()}
             >
               Create draft PR
             </Button>
@@ -1121,100 +1431,67 @@ function RemoteSection(props: {
       >
         {(pr) => (
           <>
-            <div class="dev-files__row">
-              <span class="dev-files__name">
-                #{pr().number} {truncateUntrusted(pr().title)} — {pullRequestStateLabel(pr())}
+            <div
+              class="dev-sc__row dev-sc__row--plain"
+              title={(() => {
+                const repo = remote.repository()
+                return repo ? truncateUntrusted(repo.fullName) : undefined
+              })()}
+            >
+              <span class="dev-sc__row-name">
+                #{pr().number} {truncateUntrusted(pr().title)}
+              </span>
+              <span class="dev-sc__row-dir">
+                {pullRequestStateLabel(pr())}
                 <Show when={reviewDecisionLabel(pr().reviewDecision)}>
-                  {(decision) => <> — {decision()}</>}
+                  {(decision) => <>, {decision()}</>}
                 </Show>
               </span>
             </div>
             <Show when={pr().aheadBehind}>
               {(aheadBehind) => (
-                <div class="dev-files__row">
-                  <span class="dev-terminal-muted">{aheadBehindLabel(aheadBehind())}</span>
+                <div class="dev-sc__row dev-sc__row--plain">
+                  <span class="dev-sc__row-dir">{aheadBehindLabel(aheadBehind())}</span>
                 </div>
               )}
             </Show>
-            <div class="dev-files__row">
-              <span class="dev-files__badge">{checksLabel(checkSummary())}</span>
-              <Button type="button" variant="outline" size="sm" onClick={() => void loadChecks()}>
-                Load checks
-              </Button>
+            <div class="dev-sc__row dev-sc__row--plain">
+              <span class="dev-sc__row-name">{checksLabel(checkSummary())}</span>
+              <ActionButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Load checks"
+                tooltip="Load checks"
+                onClick={() => void remote.loadChecks()}
+              >
+                <RefreshCw aria-hidden="true" />
+              </ActionButton>
             </div>
-            <div class="dev-sc__list">
-              <For each={checks()}>
-                {(check) => (
-                  <div class="dev-files__row">
-                    <span class="dev-files__name" title={truncateUntrusted(check.name, 400)}>
-                      {truncateUntrusted(check.name)}
-                    </span>
-                    <span class="dev-files__badge">{checkStateLabel(check)}</span>
-                  </div>
-                )}
-              </For>
-            </div>
+            <For each={remote.checks()}>
+              {(check) => (
+                <div class="dev-sc__row dev-sc__row--plain">
+                  <span class="dev-sc__row-name" title={truncateUntrusted(check.name, 400)}>
+                    {truncateUntrusted(check.name)}
+                  </span>
+                  <span class="dev-sc__row-dir">{checkStateLabel(check)}</span>
+                </div>
+              )}
+            </For>
             <div class="dev-sc__actions">
-              <Button type="button" variant="outline" size="sm" onClick={() => void updateBranch()}>
-                {updateArmed() ? 'Confirm update branch' : 'Update branch (merge base)'}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void remote.updateBranch()}
+              >
+                {remote.updateArmed() ? 'Confirm update' : 'Update branch'}
               </Button>
             </div>
           </>
         )}
       </Show>
-    </Show>
-  )
-}
-
-function StatusRow(props: {
-  entry: StatusEntry
-  kind: 'staged' | 'unstaged' | 'untracked' | 'conflicted'
-  onDiff(path: string, mode: 'worktree' | 'staged'): Promise<void> | void
-  onStage?: () => void
-  onUnstage?: () => void
-  onDiscard?: () => void
-  discardArmed?: boolean
-}): JSX.Element {
-  const code = () =>
-    props.kind === 'staged'
-      ? props.entry.staged
-      : props.kind === 'untracked'
-        ? '?'
-        : props.entry.unstaged
-  return (
-    <div class="dev-files__row">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        class="min-w-0 flex-1 justify-start"
-        title={`${statusLabel(code())}: ${props.entry.path.relativePath}`}
-        onClick={() =>
-          void props.onDiff(
-            props.entry.path.relativePath,
-            props.kind === 'staged' ? 'staged' : 'worktree'
-          )
-        }
-      >
-        <span class="dev-files__name">{props.entry.path.relativePath}</span>
-      </Button>
-      <span class="dev-files__badge">{code()}</span>
-      <Show when={props.onStage}>
-        <Button type="button" variant="outline" size="sm" onClick={() => props.onStage?.()}>
-          Stage
-        </Button>
-      </Show>
-      <Show when={props.onUnstage}>
-        <Button type="button" variant="outline" size="sm" onClick={() => props.onUnstage?.()}>
-          Unstage
-        </Button>
-      </Show>
-      <Show when={props.onDiscard}>
-        <Button type="button" variant="destructive" size="sm" onClick={() => props.onDiscard?.()}>
-          {props.discardArmed ? 'Confirm' : 'Discard'}
-        </Button>
-      </Show>
-    </div>
+    </>
   )
 }
 

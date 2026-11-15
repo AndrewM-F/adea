@@ -28,8 +28,6 @@ import {
   MessageSquareText,
   TerminalSquare,
   GitBranch,
-  Maximize2,
-  Minimize2,
   PanelRightClose,
   PanelRightOpen,
   SquareX,
@@ -1253,9 +1251,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     utilityOwner.toggleRightUtility(selectedCanonicalBinding() ?? null)
     setAnnouncement('Right utility slot opened')
   }
-  const setPaneFullWidth = (pane: DevUtilityPane, fullWidth: boolean) => {
-    utilityOwner.setUtilityPaneFullWidth(pane, fullWidth, selectedCanonicalBinding() ?? null)
-  }
   const setPaneSize = (pane: DevUtilityPane, size: number) => {
     utilityOwner.setUtilityPaneSize(pane, size, selectedCanonicalBinding() ?? null)
   }
@@ -1368,7 +1363,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     onCleanup(() => controller.dispose())
   })
 
-  const leftFullWidth = () => visiblePaneOf('left')?.fullWidth ?? false
   const rightFullWidth = () => visiblePaneOf('right')?.fullWidth ?? false
   // The right collapse control remains available when its pane is full width;
   // the pane's own heading owns the separate restore-width action.
@@ -1724,7 +1718,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     <main
       class={cn('dev-workspace', {
         'dev-workspace--focus': focusMode(),
-        'dev-workspace--left-full': leftFullWidth(),
         'dev-workspace--right-full': !props.utilityHostOwnedByShell && rightFullWidth(),
       })}
     >
@@ -1772,7 +1765,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           compactOpen={
             compactSidebarOpen() &&
             !focusMode() &&
-            !leftFullWidth() &&
             (props.utilityHostOwnedByShell || !rightFullWidth())
           }
           onOpenChange={(open) => workspaceStore.getState().setMobileSidebarOpen(open)}
@@ -1830,7 +1822,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             capabilityOf={capabilityOf}
             onShow={showPane}
             onCollapse={() => collapseSide('left')}
-            onToggleFullWidth={setPaneFullWidth}
             onResize={setPaneSize}
             onOpenFile={openFileInEditorLeaf}
           />
@@ -2059,15 +2050,11 @@ function FileSourceControlSlot(props: {
     }
   }): void
   onCollapse(): void
-  onToggleFullWidth(pane: DevUtilityPane, fullWidth: boolean): void
   onResize(pane: DevUtilityPane, size: number): void
 }) {
   const visibleItem = () =>
     props.visiblePane ? utilityPaneById.get(props.visiblePane.pane) : undefined
-  const resizablePane = () => {
-    const pane = props.visiblePane
-    return pane && !pane.fullWidth ? pane : undefined
-  }
+  const resizablePane = () => props.visiblePane
   // Memos, so a width change (a new preference object per resize step) never re-creates the pane.
   const runtimeReady = createMemo(() => props.runtime.state().status === 'ready')
   const shownPane = createMemo(() => props.visiblePane?.pane)
@@ -2169,23 +2156,6 @@ function FileSourceControlSlot(props: {
           >
             {visibleItem()?.title}
           </Heading>
-          <ActionButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            tooltip={props.visiblePane?.fullWidth ? 'Restore utility pane' : 'Expand utility pane'}
-            aria-label={
-              props.visiblePane?.fullWidth ? 'Restore utility pane' : 'Expand utility pane'
-            }
-            aria-pressed={props.visiblePane?.fullWidth ?? false}
-            onClick={() =>
-              props.onToggleFullWidth(props.visiblePane!.pane, !props.visiblePane!.fullWidth)
-            }
-          >
-            <Show when={props.visiblePane?.fullWidth} fallback={<Maximize2 aria-hidden="true" />}>
-              <Minimize2 aria-hidden="true" />
-            </Show>
-          </ActionButton>
           <ActionButton
             type="button"
             variant="ghost"

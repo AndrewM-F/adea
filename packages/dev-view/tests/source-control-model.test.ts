@@ -9,8 +9,12 @@ import type { DiffHunk, GitStatus } from '@adea-ai/types/dev-runtime'
 import { checkStateLabel } from '../src/source-control/remote-model'
 import {
   branchLabel,
-  commitPlaceholder,
+  changeEntries,
+  changeLabel,
+  commitHint,
   groupStatus,
+  listCheckState,
+  moveChangeFocus,
   sentenceCase,
   hunkHeader,
   renderUnifiedDiff,
@@ -78,14 +82,87 @@ describe('source control model', () => {
     ])
   })
 
-  test('the commit placeholder counts a path staged and modified once', () => {
-    const one = groupStatus({ entries: [entry('a.ts', 'M', 'M')] })
-    expect(commitPlaceholder(one)).toBe('Commit message (1 staged file)')
-    const two = groupStatus({ entries: [entry('a.ts', 'M', 'M'), entry('b.ts', 'A', '.')] })
-    expect(commitPlaceholder(two)).toBe('Commit message (2 staged files)')
-    expect(commitPlaceholder(groupStatus({ entries: [entry('c.ts', '.', 'M')] }))).toBe(
-      'Commit message (nothing staged)'
+  test('the Changes list shows each path once with its stage state', () => {
+    const rows = changeEntries({
+      entries: [
+        entry('src/staged.ts', 'A', '.'),
+        entry('src/deep/both.ts', 'M', 'M'),
+        entry('edited.ts', '.', 'D'),
+        entry('new.ts', '.', '.', true),
+        entry('clash.ts', 'U', 'U'),
+        entry('clean.ts', '.', '.'),
+      ],
+    })
+    // Conflicts lead; a clean entry is no row.
+    expect(rows.map((row) => row.path)).toEqual([
+      'clash.ts',
+      'src/staged.ts',
+      'src/deep/both.ts',
+      'edited.ts',
+      'new.ts',
+    ])
+    const byPath = new Map(rows.map((row) => [row.path, row]))
+    expect(byPath.get('src/staged.ts')).toMatchObject({
+      name: 'staged.ts',
+      directory: 'src',
+      code: 'A',
+      check: 'checked',
+      diffMode: 'staged',
+      discardable: false,
+    })
+    // Staged with later edits on top: half-checked, and the row shows the worktree side.
+    expect(byPath.get('src/deep/both.ts')).toMatchObject({
+      name: 'both.ts',
+      directory: 'src/deep',
+      code: 'M',
+      check: 'indeterminate',
+      diffMode: 'worktree',
+      discardable: true,
+    })
+    expect(byPath.get('edited.ts')).toMatchObject({
+      directory: '',
+      code: 'D',
+      check: 'unchecked',
+      discardable: true,
+    })
+    expect(byPath.get('new.ts')).toMatchObject({
+      code: 'U',
+      check: 'unchecked',
+      discardable: false,
+    })
+    expect(byPath.get('clash.ts')).toMatchObject({
+      code: '!',
+      conflicted: true,
+      check: 'unchecked',
+      discardable: false,
+    })
+    expect(rows.map(changeLabel)).toEqual(['conflict', 'added', 'modified', 'deleted', 'untracked'])
+  })
+
+  test('the list stage box follows its rows', () => {
+    expect(listCheckState([])).toBe('unchecked')
+    expect(listCheckState(changeEntries({ entries: [entry('a.ts', 'M', '.')] }))).toBe('checked')
+    expect(
+      listCheckState(changeEntries({ entries: [entry('a.ts', 'M', '.'), entry('b.ts', '.', 'M')] }))
+    ).toBe('indeterminate')
+    expect(listCheckState(changeEntries({ entries: [entry('a.ts', 'M', 'M')] }))).toBe(
+      'indeterminate'
     )
+    expect(listCheckState(changeEntries({ entries: [entry('b.ts', '.', 'M')] }))).toBe('unchecked')
+  })
+
+  test('list keys stop at the first and last row', () => {
+    expect(moveChangeFocus(3, 0, -1)).toBe(0)
+    expect(moveChangeFocus(3, 0, 1)).toBe(1)
+    expect(moveChangeFocus(3, 2, 1)).toBe(2)
+    expect(moveChangeFocus(0, 0, 1)).toBe(-1)
+  })
+
+  test('the Commit hint says what a press commits or why it cannot', () => {
+    expect(commitHint(0, true, '⌘↩')).toBe('Stage changes to commit')
+    expect(commitHint(2, false, '⌘↩')).toBe('Enter a commit message')
+    expect(commitHint(1, true, '⌘↩')).toBe('Commit 1 staged file (⌘↩)')
+    expect(commitHint(2, true, 'Ctrl+Enter')).toBe('Commit 2 staged files (Ctrl+Enter)')
   })
 
   test('pane notices and check states read as words', () => {

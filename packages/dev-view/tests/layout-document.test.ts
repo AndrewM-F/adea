@@ -22,8 +22,9 @@ const pane = (
   side: name === 'files' || name === 'source_control' ? 'left' : 'right',
   order: 0,
   visible: false,
-  size: 288,
-  lastNonzeroSize: 288,
+  // A width no decode migration touches (see "stored legacy left default").
+  size: 384,
+  lastNonzeroSize: 384,
   fullWidth: false,
   ...overrides,
 })
@@ -471,24 +472,40 @@ describe('stored legacy right default', () => {
 })
 
 describe('stored legacy left default', () => {
-  // Builds before the narrower files sidebar wrote the 336 left default into
-  // stored documents, so decode resolves a stored left-side 336 to 288; every
-  // other left width, and a right-side 336, stays verbatim.
+  // Builds before the files sidebar opened at its narrowest step wrote the 336, then the 288,
+  // left default into stored documents, so decode resolves a stored left-side 336 or 288 to 240;
+  // every other left width, and a right-side 336, stays verbatim.
 
-  test('resolves a stored left-side 336 to the current 288 default', () => {
+  test('resolves a stored left-side 336 or 288 to the current 240 default', () => {
+    for (const legacy of [336, 288]) {
+      const decoded = decodeLayoutDocument(
+        JSON.stringify({ ...preferences(), utility: atLeftSize(legacy) })
+      )
+      if (decoded.state !== 'ready') throw new Error('expected a ready decode')
+      for (const paneName of ['files', 'source_control'] as const)
+        expect(decoded.value.utility.find((entry) => entry.pane === paneName)).toMatchObject({
+          size: 240,
+          lastNonzeroSize: 240,
+        })
+    }
+  })
+
+  test('a stored expanded files sidebar opens at its width', () => {
     const decoded = decodeLayoutDocument(
-      JSON.stringify({ ...preferences(), utility: atLeftSize(336) })
+      JSON.stringify({
+        ...preferences(),
+        utility: preferences().utility.map((entry) =>
+          entry.pane === 'files' || entry.pane === 'browser' ? { ...entry, fullWidth: true } : entry
+        ),
+      })
     )
     if (decoded.state !== 'ready') throw new Error('expected a ready decode')
-    for (const paneName of ['files', 'source_control'] as const)
-      expect(decoded.value.utility.find((entry) => entry.pane === paneName)).toMatchObject({
-        size: 288,
-        lastNonzeroSize: 288,
-      })
+    expect(decoded.value.utility.find((entry) => entry.pane === 'files')?.fullWidth).toBe(false)
+    expect(decoded.value.utility.find((entry) => entry.pane === 'browser')?.fullWidth).toBe(true)
   })
 
   test('keeps every other left width and the right-side 336', () => {
-    for (const size of [240, 288, 384]) {
+    for (const size of [240, 384]) {
       const decoded = decodeLayoutDocument(
         JSON.stringify({ ...preferences(), utility: atLeftSize(size) })
       )
