@@ -313,9 +313,14 @@ job-groups:
           filters: *release-tags
 
 workflows:
+  # Temporary cutover hold. These literal-false conditions are reviewed config,
+  # not pipeline parameters, so a tag or main pipeline cannot override the hold.
+  # Remove each condition only after its release path has fresh qualification.
   release:
     when:
-      equal: [main, << pipeline.git.branch >>]
+      and:
+        - equal: [true, false]
+        - equal: [main, << pipeline.git.branch >>]
     jobs:
       - release:
           context: release-please
@@ -325,9 +330,11 @@ workflows:
 
   desktop-release:
     when:
-      matches:
-        pattern: ^v[0-9]+\.[0-9]+\.[0-9]+$
-        value: << pipeline.git.tag >>
+      and:
+        - equal: [true, false]
+        - matches:
+            pattern: ^v[0-9]+\.[0-9]+\.[0-9]+$
+            value: << pipeline.git.tag >>
     jobs:
       - desktop-release-lane:
           serial-group: << pipeline.project.slug >>/desktop-release
