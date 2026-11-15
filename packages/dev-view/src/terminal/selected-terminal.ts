@@ -18,7 +18,12 @@ export type SelectedTerminalIdentity = Readonly<{
 }>
 export type SelectedTerminalResult =
   | Readonly<{ status: 'ready'; terminal: TerminalRecord }>
-  | Readonly<{ status: 'unavailable'; reason: DevErrorCode }>
+  | Readonly<{
+      status: 'unavailable'
+      reason: DevErrorCode
+      /** The terminal is listed and its process has exited: asking again cannot bring it back. */
+      ended?: true
+    }>
 
 const unavailable = (reason: DevErrorCode): SelectedTerminalResult => ({
   status: 'unavailable',
@@ -93,6 +98,8 @@ export async function resolveSelectedTerminal(options: {
       }
       if (page.nextCursor === undefined) {
         if (!match) return unavailable('not_found')
+        if (match.state === 'exited')
+          return { status: 'unavailable', reason: 'unavailable', ended: true }
         if ((match.state !== 'running' && match.state !== 'detached') || match.health === 'faulted')
           return unavailable('unavailable')
         return { status: 'ready', terminal: match }

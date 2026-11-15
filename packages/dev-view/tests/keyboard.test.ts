@@ -44,6 +44,13 @@ function terminalKeyEvent(init: Partial<KeyboardEvent> & { key: string }): Event
   return event
 }
 
+/** A keydown whose target is a text field outside any terminal. */
+function fieldKeyEvent(init: Partial<KeyboardEvent> & { key: string }): Event {
+  const event = keyEvent(init)
+  Object.defineProperty(event, 'target', { value: { tagName: 'INPUT' } })
+  return event
+}
+
 describe('Dev keyboard controller', () => {
   test('registers focus and move shortcuts centrally and removes them on dispose', () => {
     const target = new EventTarget()
@@ -79,6 +86,38 @@ describe('Dev keyboard controller', () => {
     expect(actions.calls).toEqual([])
 
     controller.dispose()
+  })
+
+  test('on a Mac the two new-terminal chords also run from a text field; nothing else does', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions, mac: true })
+    target.dispatchEvent(fieldKeyEvent({ key: 't', metaKey: true }))
+    // Option+T reports a symbol on a Mac; the physical key names the chord.
+    const agent = fieldKeyEvent({ key: '†', code: 'KeyT', metaKey: true, altKey: true })
+    target.dispatchEvent(agent)
+    expect(actions.calls).toEqual(['terminal', 'agent-terminal'])
+    expect((agent as KeyboardEvent).defaultPrevented).toBe(true)
+    // The field's own Cmd keys, and the pane chords, stay with the field.
+    for (const init of [
+      { key: 'd', metaKey: true },
+      { key: 'w', metaKey: true },
+      { key: 'f', metaKey: true, shiftKey: true },
+      { key: 't', ctrlKey: true },
+    ]) {
+      const event = fieldKeyEvent(init)
+      target.dispatchEvent(event)
+      expect((event as KeyboardEvent).defaultPrevented).toBe(false)
+    }
+    expect(actions.calls).toEqual(['terminal', 'agent-terminal'])
+    controller.dispose()
+
+    // Elsewhere Ctrl+T in a field is the field's own key.
+    const other = createDevKeyboardController({ target, actions, mac: false })
+    target.dispatchEvent(fieldKeyEvent({ key: 't', ctrlKey: true }))
+    target.dispatchEvent(fieldKeyEvent({ key: 't', metaKey: true }))
+    expect(actions.calls).toEqual(['terminal', 'agent-terminal'])
+    other.dispose()
   })
 
   test('maps arrow move shortcuts to reading-order directions', () => {

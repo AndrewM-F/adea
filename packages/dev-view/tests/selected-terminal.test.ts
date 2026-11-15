@@ -227,6 +227,28 @@ test('terminal lifecycle and health prevent attaching ended or faulted terminals
   }
 })
 
+const resolveOnly = (candidate: TerminalRecord) =>
+  resolveSelectedTerminal({
+    scope,
+    selection,
+    execute: async (command) => success(command, [candidate]),
+  })
+
+test('only an exited terminal is reported as ended, so its pane offers a new one in place of Retry', async () => {
+  expect(await resolveOnly(record({ state: 'exited' }))).toEqual({
+    status: 'unavailable',
+    reason: 'unavailable',
+    ended: true,
+  })
+  // A terminal still starting or stopping, or one that faulted, may yet change: Retry stays.
+  for (const candidate of [
+    record({ state: 'terminating' }),
+    record({ state: 'creating' }),
+    record({ health: 'faulted' }),
+  ])
+    expect(await resolveOnly(candidate)).toEqual({ status: 'unavailable', reason: 'unavailable' })
+})
+
 test('rejects malformed page metadata using the canonical reply contract', async () => {
   for (const change of [
     { nextCursor: 'x'.repeat(513) },
