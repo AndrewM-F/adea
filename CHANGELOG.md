@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.137.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.136.0...v0.137.0) (2026-11-15)
+
+
+### Features
+
+* **home:** per-theme backgrounds with Koi garden, Seaside balcony and Moonlit harbor ([92b96ac](https://gitlab.com/adea-ai/ade/adea/commit/92b96ac1665a124435a7331c106637ff34f31690))
+
+
+### Bug Fixes
+
+* **dev-view:** bare Ctrl keys on a Mac are not Dev view chords ([d257250](https://gitlab.com/adea-ai/ade/adea/commit/d2572501bea5a4757252d47fdc7d22c346af1657))
+
 ## [0.136.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.135.2...v0.136.0) (2026-11-15)
 
 
