@@ -10,6 +10,7 @@ import {
   MarketplaceCatalogError,
   type VerifiedRegistryCatalog,
   loadBrowsingCatalog,
+  loadPublicBrowsingCatalog,
   navigationCatalogIndexUrl,
 } from './marketplace-catalog'
 import type {
@@ -351,6 +352,21 @@ export function createRegistryPluginsProvider(
         // lost it as soon as the cache served a read, silently falling back to
         // a third-party favicon service.
         return mapRegistryCatalog(cache.catalog, cache.installations, cache.brandMarks)
+      }
+      // The hosted read refused this workspace (a device-local workspace has no hosted one,
+      // and no account is required): browse the catalog the marketplace publishes instead of failing the dialog.
+      const status = (error as { status?: unknown } | null)?.status
+      const published =
+        status === 401 || status === 403 ? await loadPublicBrowsingCatalog() : undefined
+      if (published && scopeIsCurrent(scope)) {
+        const plugins = mapRegistryCatalog(published.catalog, [], published.brandMarks)
+        writePersistedGlobalCatalog({
+          catalogId: published.catalog.catalogId,
+          cachedAt: Date.now(),
+          plugins,
+        })
+        state = 'ready'
+        return plugins
       }
       state = error instanceof MarketplaceCatalogError ? error.state : 'unavailable'
       throw error

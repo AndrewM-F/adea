@@ -19,6 +19,29 @@ export type BrowserNavigationRequest = Readonly<{
   }>
 }>
 
+const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
+const LOCAL_HOST = /^(localhost|\[[0-9a-f:]+\]|\d{1,3}(\.\d{1,3}){3})(:\d+)?([/?#].*)?$/i
+const HOST_LIKE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([/?#].*)?$/i
+
+/** A lane with nothing loaded reports `about:blank`; the address field shows that as empty. */
+export function displayBrowserUrl(url: string | undefined): string {
+  return !url || url === 'about:blank' ? '' : url
+}
+
+/**
+ * What the address field navigates to: a URL as typed, a bare host with its
+ * scheme added (http for this machine, https otherwise), or a web search for
+ * anything else.
+ */
+export function resolveBrowserAddress(input: string): string {
+  const text = input.trim()
+  if (!text) return ''
+  if (SCHEME.test(text)) return text
+  if (LOCAL_HOST.test(text)) return `http://${text}`
+  if (HOST_LIKE.test(text)) return `https://${text}`
+  return `https://duckduckgo.com/?q=${encodeURIComponent(text)}`
+}
+
 export function buildBrowserNavigationRequest(
   url: string,
   lane: BrowserNavigationLane | undefined

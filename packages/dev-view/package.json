@@ -96,6 +96,12 @@
       "development": "./src/home-sources.ts",
       "import": "./dist/home-sources.js"
     },
+    "./installed-skills": {
+      "types": "./dist/installed-skills.d.ts",
+      "solid": "./src/installed-skills.ts",
+      "development": "./src/installed-skills.ts",
+      "import": "./dist/installed-skills.js"
+    },
     "./editor": {
       "types": "./dist/editor/code-editor.d.ts",
       "solid": "./src/editor/code-editor.tsx",

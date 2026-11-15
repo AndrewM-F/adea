@@ -58,6 +58,7 @@ import { PluginLogo } from './plugin-logo'
 
 // The Skills tab loads with its tab, never with the catalog.
 const SkillsPane = lazy(() => import('./skills-pane'))
+type InstalledSkillsReader = import('./skills-pane').InstalledSkillsReader
 import type { WorkspaceAppActivation, WorkspacePlugin, WorkspacePluginsProvider } from './platform'
 import { workspaceAppActivation } from './platform'
 import type { RailItem, RailPreferencesV1 } from './rail-preferences'
@@ -495,8 +496,11 @@ export function PluginsDialog(props: {
   open: boolean
   provider?: WorkspacePluginsProvider
   navigation?: AppLibraryNavigation
-  /** The workspace's skills, managed in the Skills tab. Absent without an Adea session. */
-  skills?: { client?: AgentHqApiClient; workspaceId: string }
+  /**
+   * The Skills tab: the skills installed on this device (`installed`, no account needed) and,
+   * for a signed-in workspace, the ones its Control Plane catalog holds.
+   */
+  skills?: { client?: AgentHqApiClient; workspaceId: string; installed?: InstalledSkillsReader }
 }) {
   const [plugins, setPlugins] = createSignal<readonly WorkspacePlugin[]>([])
   const [loadedIdentity, setLoadedIdentity] = createSignal<string>()
@@ -748,7 +752,11 @@ export function PluginsDialog(props: {
             <Show when={props.skills}>
               {(skills) => (
                 <Suspense fallback={<p role="status">Loading skills…</p>}>
-                  <SkillsPane client={skills().client} workspaceId={skills().workspaceId} />
+                  <SkillsPane
+                    client={skills().client}
+                    workspaceId={skills().workspaceId}
+                    installed={skills().installed}
+                  />
                 </Suspense>
               )}
             </Show>

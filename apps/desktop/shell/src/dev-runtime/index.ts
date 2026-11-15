@@ -103,6 +103,7 @@ import {
 } from '../gitbutler/host'
 import { withGitButlerSessions } from '../gitbutler/driver'
 import { registerGitButlerRuntime } from './gitbutler/register'
+import { registerSkillsRuntime } from './skills/register'
 import { createCcusageInstaller } from '../ccusage/install'
 import type { Project, RetainedDataRecord } from '../../../../../packages/types/src/dev-runtime'
 import { registerWorktreeRuntime } from './worktrees/register'
@@ -460,6 +461,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   const gitButler: GitButlerHost =
     input.gitButlerHost ?? createGitButlerHost({ dataDir: input.dataDir })
   registerGitButlerRuntime({ authority: input.authority, host: gitButler })
+  // Plugins › Skills: the skills installed on this machine, with no account behind the read.
+  registerSkillsRuntime({ authority: input.authority })
   /** Non-throwing lookup for the resolver seams: an unknown or out-of-scope
    *  worktree is `undefined`; every other failure (corrupt state) surfaces. */
   const lookupWorktree = (worktreeId: string): WorktreeRecord | undefined => {

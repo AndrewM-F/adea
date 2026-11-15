@@ -8,7 +8,11 @@ import { devOperationMetadataFor_dev_browser_navigate } from '@adea-ai/types/dev
 
 import { resolveDeviceMiniPlayerSourceSize } from '../src/browser/mini-preview-layout'
 import { canonicalKey, isPreviewableRow, mergeServers } from '../src/browser/ports-model'
-import { buildPortNavigationRequest } from '../src/browser/navigation-model'
+import {
+  buildPortNavigationRequest,
+  displayBrowserUrl,
+  resolveBrowserAddress,
+} from '../src/browser/navigation-model'
 import {
   isPickedElementPayload,
   isPreviewAnnotationPayload,
@@ -331,5 +335,27 @@ describe('responsive presets and command builder', () => {
         body: {},
       })
     ).toThrow(/requires a resource/)
+  })
+})
+
+describe('browser address field', () => {
+  test('a lane with nothing loaded shows an empty address', () => {
+    expect(displayBrowserUrl('about:blank')).toBe('')
+    expect(displayBrowserUrl(undefined)).toBe('')
+    expect(displayBrowserUrl('https://adea.dev/docs')).toBe('https://adea.dev/docs')
+  })
+
+  test('typed text becomes a URL or a search', () => {
+    expect(resolveBrowserAddress('  https://adea.dev/docs ')).toBe('https://adea.dev/docs')
+    expect(resolveBrowserAddress('adea.dev/docs?x=1')).toBe('https://adea.dev/docs?x=1')
+    expect(resolveBrowserAddress('localhost:5173')).toBe('http://localhost:5173')
+    expect(resolveBrowserAddress('127.0.0.1:3000/a')).toBe('http://127.0.0.1:3000/a')
+    expect(resolveBrowserAddress('solid js signals')).toBe(
+      'https://duckduckgo.com/?q=solid%20js%20signals'
+    )
+    expect(resolveBrowserAddress('what is 1.5 + 2')).toBe(
+      'https://duckduckgo.com/?q=what%20is%201.5%20%2B%202'
+    )
+    expect(resolveBrowserAddress('   ')).toBe('')
   })
 })

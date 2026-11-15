@@ -102,6 +102,8 @@ import { decodeUsageAppState, decodeUsageReport } from './dev-runtime-usage-repo
 export * from './dev-runtime-usage-report'
 import { decodeGitButlerState } from './dev-runtime-gitbutler'
 export * from './dev-runtime-gitbutler'
+import { decodeInstalledSkillsSnapshot } from './dev-runtime-skills'
+export * from './dev-runtime-skills'
 export { decodeTerminalRecord } from './dev-runtime-terminal'
 export {
   decodeDevStreamGrant,
@@ -5407,6 +5409,8 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.gitbutler.cancelInstall': (value) => decodeGitButlerState(value),
   'dev.gitbutler.setPreferences': (value) => decodeGitButlerState(value),
   'dev.gitbutler.openApp': (value) => decodeGitButlerState(value),
+  // Skills installed on this machine, for Plugins › Skills.
+  'dev.skills.installed': (value) => decodeInstalledSkillsSnapshot(value),
   'dev.resources.stopPlan': (value) => namedType('MutationPlan', value, 'reply.value'),
   'dev.resources.stopCommit': (value) => namedType('ProcessRecord', value, 'reply.value'),
   'dev.resources.foreignStopPlan': (value) => namedType('MutationPlan', value, 'reply.value'),

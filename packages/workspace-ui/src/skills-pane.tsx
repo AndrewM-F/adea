@@ -1,9 +1,9 @@
-// Workspace settings › Skills (ADR 0013). Lazy: loaded only when the section
-// opens. Lists the Skills and agent profiles this workspace sees in the
-// Control Plane catalog — its own and read-only system items — and lets
-// owners and admins publish a skill and deprecate or revoke workspace items.
-// Without an API client (a host with no Adea session) the pane renders its
-// typed unavailable state instead of dead controls.
+// Plugins › Skills. Lazy: loaded only when the tab opens. First the skills
+// installed on this device, read by the desktop runtime with no account. Then,
+// for a signed-in workspace, the Skills and agent profiles it sees in the
+// Control Plane catalog (ADR 0013) — its own and read-only system items — which
+// owners and admins can publish, deprecate or revoke. Signed out, only the
+// device's skills show; the tab never asks for a sign-in.
 import type { AgentHqApiClient, ApiCatalogItem, ApiCatalogListResponse } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
 import {
@@ -37,7 +37,8 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { RefreshCw } from 'lucide-solid'
-import { For, Show, createSignal } from 'solid-js'
+import type { InstalledSkill } from '@adea-ai/types/dev-runtime'
+import { For, Show, createResource, createSignal } from 'solid-js'
 
 import {
   canRetire,
@@ -67,20 +68,92 @@ const CONTENT_PLACEHOLDER = `{
   "artifactRefs": []
 }`
 
-export default function SkillsPane(props: { client?: AgentHqApiClient; workspaceId: string }) {
+/** Reads the skills installed on this device; resolves `undefined` where no desktop runtime answers. */
+export type InstalledSkillsReader = () => Promise<readonly InstalledSkill[] | undefined>
+
+export default function SkillsPane(props: {
+  client?: AgentHqApiClient
+  workspaceId: string
+  installed?: InstalledSkillsReader
+}) {
   return (
-    <Show
-      when={props.client}
-      fallback={
-        <EmptyDescription role="status">Skills are unavailable in this view.</EmptyDescription>
-      }
-    >
-      {(client) => <SkillsContent client={client()} workspaceId={props.workspaceId} />}
+    <>
+      <Show when={props.installed}>{(read) => <InstalledSkills read={read()} />}</Show>
+      <Show
+        when={props.client}
+        fallback={
+          <Show when={!props.installed}>
+            <EmptyDescription role="status">Skills are unavailable in this view.</EmptyDescription>
+          </Show>
+        }
+      >
+        {(client) => (
+          <SkillsContent
+            client={client()}
+            workspaceId={props.workspaceId}
+            hideSignedOut={Boolean(props.installed)}
+          />
+        )}
+      </Show>
+    </>
+  )
+}
+
+function InstalledSkills(props: { read: InstalledSkillsReader }) {
+  const [skills, { refetch }] = createResource(() => props.read())
+  return (
+    <Show when={!skills.error && (skills.loading || skills.latest !== undefined)}>
+      <SettingsSection
+        title="On this device"
+        action={
+          <ActionButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            tooltip="Rescan"
+            aria-label="Rescan installed skills"
+            disabled={skills.loading}
+            onClick={() => void refetch()}
+          >
+            <RefreshCw aria-hidden="true" />
+          </ActionButton>
+        }
+      >
+        <Show
+          when={skills.latest}
+          fallback={<EmptyDescription role="status">Loading skills…</EmptyDescription>}
+        >
+          {(list) => (
+            <Show
+              when={list().length > 0}
+              fallback={<EmptyDescription role="status">No skills installed.</EmptyDescription>}
+            >
+              <For each={list()}>
+                {(skill) => (
+                  <SettingsRow label={skill.name} description={skill.description}>
+                    <Badge variant="outline" title={skill.path}>
+                      {skill.source}
+                    </Badge>
+                  </SettingsRow>
+                )}
+              </For>
+            </Show>
+          )}
+        </Show>
+      </SettingsSection>
     </Show>
   )
 }
 
-function SkillsContent(props: { client: AgentHqApiClient; workspaceId: string }) {
+const signedOut = (error: unknown) =>
+  typeof error === 'object' && error !== null && (error as { status?: unknown }).status === 401
+
+function SkillsContent(props: {
+  client: AgentHqApiClient
+  workspaceId: string
+  /** With the device's skills on screen, a signed-out workspace shows nothing here. */
+  hideSignedOut: boolean
+}) {
   const workspaceId = () => props.workspaceId
   const skills = useWorkspaceSkillsQuery(props.client, workspaceId)
   const profiles = useWorkspaceAgentProfilesQuery(props.client, workspaceId)
@@ -147,8 +220,10 @@ function SkillsContent(props: { client: AgentHqApiClient; workspaceId: string })
     void profiles.refetch()
   }
 
+  const hidden = () => props.hideSignedOut && signedOut(skills.error) && signedOut(profiles.error)
+
   return (
-    <>
+    <Show when={!hidden()}>
       <SettingsSection
         title="Skills"
         description="Instructions for cloud agents."
@@ -276,7 +351,7 @@ function SkillsContent(props: { client: AgentHqApiClient; workspaceId: string })
           </Alert>
         )}
       </Show>
-    </>
+    </Show>
   )
 }
 

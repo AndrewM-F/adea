@@ -77,6 +77,8 @@ import {
 import { CookieImportPanel } from './cookie-import-panel'
 import {
   buildBrowserNavigationRequest,
+  displayBrowserUrl,
+  resolveBrowserAddress,
   buildPortNavigationRequest,
   type BrowserNavigationRequest,
 } from './navigation-model'
@@ -221,6 +223,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   }
   const [urlDraft, setUrlDraft] = createSignal('')
   const [urlFocused, setUrlFocused] = createSignal(false)
+  let urlInput: HTMLInputElement | undefined
   const [miniPreviewOpen, setMiniPreviewOpen] = createSignal(false)
   const [cookiesOpen, setCookiesOpen] = createSignal(false)
   const [appliedViewports, setAppliedViewports] = createSignal<
@@ -656,7 +659,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     buildPortNavigationRequest(row, laneItems(), activeLane())
 
   function currentUrl(): string {
-    return activePageTarget()?.url ?? ''
+    return displayBrowserUrl(activePageTarget()?.url)
   }
 
   function dispatchNavigation(request: BrowserNavigationRequest): void {
@@ -688,8 +691,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   }
 
   function submitUrl(): void {
-    const value = urlFocused() ? urlDraft() : ''
-    navigateToUrl(value)
+    navigateToUrl(resolveBrowserAddress(urlInput?.value ?? urlDraft()))
   }
 
   function reloadCurrentPage(): void {
@@ -1084,6 +1086,16 @@ export function BrowserPane(props: BrowserPaneProps) {
     latestAnnotationRequest += 1
   })
 
+  // A lane that opens with nothing loaded puts the caret in the address field.
+  let focusedEmptyLane: string | undefined
+  createEffect(() => {
+    const lane = activeLane()
+    const page = targets()
+    if (!lane || !page || targets.loading || focusedEmptyLane === lane.id) return
+    focusedEmptyLane = lane.id
+    if (!currentUrl()) urlInput?.focus()
+  })
+
   function handleUrlKeyDown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       setUrlDraft(currentUrl())
@@ -1125,7 +1137,11 @@ export function BrowserPane(props: BrowserPaneProps) {
           }}
         >
           <Input
-            type="url"
+            ref={(element: HTMLInputElement) => (urlInput = element)}
+            type="text"
+            inputmode="url"
+            autocapitalize="off"
+            autocomplete="off"
             size="sm"
             placeholder="Search or enter URL"
             spellcheck={false}
@@ -1135,6 +1151,9 @@ export function BrowserPane(props: BrowserPaneProps) {
               setUrlDraft(currentUrl())
               setUrlFocused(true)
             }}
+            onInput={(event: InputEvent & { currentTarget: HTMLInputElement }) =>
+              setUrlDraft(event.currentTarget.value)
+            }
             onBlur={() => setUrlFocused(false)}
             onKeyDown={handleUrlKeyDown}
           />

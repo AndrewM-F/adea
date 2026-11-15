@@ -475,6 +475,62 @@ export async function loadBrowsingCatalog(
 }
 
 /**
+ * The marketplace repository's file API. Unlike its raw file pages it answers
+ * cross-origin, so the app can read the published catalog with no session.
+ */
+const PUBLIC_CATALOG_FILES =
+  'https://gitlab.com/api/v4/projects/adea-ai%2Fade%2Fplugins/repository/files'
+
+const publicCatalogFile = (path: string, ref: string) =>
+  `${PUBLIC_CATALOG_FILES}/${encodeURIComponent(path)}/raw?ref=${ref}`
+
+/**
+ * Loads the published browsing catalog with no account and no workspace.
+ *
+ * A device-local workspace has no hosted workspace for the Control Plane read
+ * to authorize, and Plugins must still open. The marketplace publishes its
+ * current `integrity.json` and navigation on `main` and each catalog's index
+ * under its own id; the index is accepted only when it matches the digest
+ * `integrity.json` states for it and carries the same catalog id. This is for
+ * browsing: an install still goes through the verified Control Plane read.
+ */
+export async function loadPublicBrowsingCatalog(
+  fetchImpl: typeof fetch = fetch
+): Promise<{ catalog: RegistryCatalog; brandMarks: ReadonlyMap<string, string> } | undefined> {
+  const read = async (path: string, ref: string) => {
+    const response = await fetchImpl(publicCatalogFile(path, ref), {
+      headers: { accept: 'application/json' },
+    })
+    return response.ok ? response.text() : undefined
+  }
+  try {
+    const [integrityText, navigationText] = await Promise.all([
+      read('generated/integrity.json', 'main'),
+      read('generated/categories.v1.json', 'main'),
+    ])
+    if (!integrityText) return undefined
+    const integrity: unknown = JSON.parse(integrityText)
+    if (!isObject(integrity) || typeof integrity.catalogId !== 'string') return undefined
+    const id = /^catalog:([0-9a-f]{64})$/.exec(integrity.catalogId)?.[1]
+    const declared = declaredArtifactDigest(integrityText, 'catalog-index.v1.json')
+    if (!id || !declared) return undefined
+    const indexText = await read(`catalogs/${id}/catalog-index.v1.json`, 'catalog-assets')
+    if (!indexText || (await canonicalDigest(indexText)) !== declared) return undefined
+    const catalog = catalogFromIndex(indexText)
+    if (!catalog || catalog.catalogId !== integrity.catalogId) return undefined
+    // The navigation artifact only adds mirrored vendor marks; without a match the cards
+    // fall back to the icons the index resolves.
+    const marksTrusted =
+      navigationText !== undefined &&
+      (await canonicalDigest(navigationText)) ===
+        declaredArtifactDigest(integrityText, 'categories.v1.json')
+    return { catalog, brandMarks: marksTrusted ? compiledBrandMarks(navigationText) : new Map() }
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Builds a catalog from the deduplicated product index.
  *
  * The index carries one record per product with the release facts an install

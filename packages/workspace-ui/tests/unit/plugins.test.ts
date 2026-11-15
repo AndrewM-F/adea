@@ -1,5 +1,5 @@
 import { describe, expect, setSystemTime, test } from 'bun:test'
-import { pluginBrandIconUrl, pluginIconUrl } from '../../src/marketplace-catalog'
+import { catalogFromIndex, pluginBrandIconUrl, pluginIconUrl } from '../../src/marketplace-catalog'
 
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 
@@ -23,6 +23,17 @@ import {
   workspacePluginCategoryOrder,
 } from '../../src/plugins'
 import type { RegistryArtifactBundle, RegistryCatalog } from '../../src/marketplace-catalog'
+
+const refusingProvider = (status: number) =>
+  createRegistryPluginsProvider({
+    client: {
+      getMarketplaceCatalog: async () => {
+        throw Object.assign(new Error('Workspace unavailable'), { status })
+      },
+    } as unknown as AgentHqApiClient,
+    getWorkspaceId: () => 'local-workspace',
+    getUserId: () => null,
+  })
 
 function pagedInstallation(n: number) {
   return {
@@ -512,6 +523,57 @@ describe('registry marketplace catalog', () => {
       state: 'unavailable',
     })
     expect(reads).toBe(2)
+  })
+
+  test('browses the published catalog when the hosted read refuses a device-local workspace', async () => {
+    const storage = installInMemoryStorage()
+    const previousFetch = globalThis.fetch
+    const catalogId = `catalog:${'a'.repeat(64)}`
+    const index = JSON.stringify({
+      catalogId,
+      products: {
+        github: {
+          name: 'GitHub',
+          description: 'Repositories and pull requests.',
+          category: 'developer-tools',
+          release: { releaseId: 'rel_1', version: '1.0.0' },
+        },
+      },
+    })
+    try {
+      const requested: string[] = []
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = decodeURIComponent(String(input))
+        requested.push(url)
+        if (url.includes('generated/integrity.json'))
+          return new Response(
+            JSON.stringify({
+              catalogId,
+              files: { 'catalog-index.v1.json': await canonicalDigest(index) },
+            })
+          )
+        if (url.includes(`catalogs/${'a'.repeat(64)}/catalog-index.v1.json`))
+          return new Response(index)
+        return new Response('', { status: 404 })
+      }) as unknown as typeof fetch
+      const provider = refusingProvider(403)
+      const plugins = await provider.list()
+      expect(provider.getState?.()).toBe('ready')
+      expect(plugins.length).toBe(catalogFromIndex(index)!.plugins.length)
+      expect(requested.every((url) => url.startsWith('https://gitlab.com/api/v4/'))).toBe(true)
+
+      // An outage is not a refusal: it still reports the catalog unavailable.
+      storage.restore()
+      const again = installInMemoryStorage()
+      try {
+        await expect(refusingProvider(503).list()).rejects.toThrow()
+      } finally {
+        again.restore()
+      }
+    } finally {
+      globalThis.fetch = previousFetch
+      storage.restore()
+    }
   })
 
   test('skips the full read when the published index reports the identity already held', async () => {
