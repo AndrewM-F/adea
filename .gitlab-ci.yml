@@ -36,11 +36,21 @@ include:
 
 static:
   cache: *adea-vp-task-cache
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"
+      when: never
+    - !reference [.adea-rules, skip-main-push]
+    - exists: [package.json]
 
 build:
   # Independent checkout and job-specific cache; no static artifacts are consumed.
   needs: []
   cache: *adea-vp-task-cache
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"
+      when: never
+    - !reference [.adea-rules, skip-main-push]
+    - exists: [package.json]
 
 # Several of adea's unit tests assert on timing and fail while the Mac is under heavy load.
 # The test scripts pass --timeout=$ADEA_TEST_TIMEOUT_MS (5 seconds when unset, as locally). A preload
@@ -82,7 +92,8 @@ bundled-pins:
   extends: .adea-linux
   stage: static
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - !reference [.adea-rules, not-draft]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "merge_train"
       changes:
         - apps/desktop/shell/src/herdr-core/pin.json
         - apps/desktop/shell/src/pi-device/pi-host-pin.json
@@ -307,6 +318,8 @@ sim-frame-host:
   stage: test
   cache: *adea-vp-task-cache
   rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"
+      when: never
     - !reference [.adea-rules, skip-main-push]
     - when: on_success
   variables:
@@ -343,6 +356,8 @@ cloudflare-preview-guard:
       artifacts: false
   cache: *adea-vp-task-cache
   rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"
+      when: never
     - !reference [.adea-rules, skip-main-push]
     - changes:
         - .gitlab-ci.yml
@@ -579,3 +594,45 @@ cloudflare-preview-tests:
     - bun install --frozen-lockfile
   script:
     - bun test apps/web/test/cloudflare-config.test.ts scripts/preview-availability.test.ts
+
+# Queue admission only. Verification runs on the integrated merge-train commit.
+mr-admission:
+  stage: static
+  image: registry.gitlab.com/adea-ai/misc/ci-templates/ci:2026.11.5-7
+  tags: [linux-arm64, light]
+  variables:
+    GIT_STRATEGY: none
+  before_script: []
+  after_script: []
+  timeout: 2m
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "detached"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "merged_result"
+  script:
+    - echo "Queue admission only; no code verification was performed. Static and build checks run on the merge train."
+
+# Security checks run on the integrated train commit, once per merge.
+
+secret-scan:
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "merge_train"
+
+semgrep:
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "merge_train"
+
+dependency-audit:
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "merge_train"
+      exists: [bun.lock]
+
+commit-identity:
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^renovate\//
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "merge_train"
