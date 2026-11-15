@@ -138,7 +138,8 @@ describe('Dev Runtime operation registry', () => {
     // project), both ported from T3 Code.
     // The project picker's GitLab source adds dev.gitlab.repositories.
     // Terminal path completion adds dev.terminal.pathComplete.
-    expect(devOperations).toHaveLength(274)
+    // Plugins › Skills adds dev.skills.installed.
+    expect(devOperations).toHaveLength(275)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

@@ -18,6 +18,7 @@ import {
 import type { StreamProvider } from '../channel/server'
 
 import { createLaneScreencast, type LaneScreencast } from './screencast'
+import { createSubprocessWebView } from './webview-host'
 import type {
   LaneEngine,
   LaneHopAdmission,
@@ -182,6 +183,9 @@ export function browserLaneProfileDirectory(
 }
 
 function defaultFactory(options: Parameters<BrowserWebViewFactory>[0]): BrowserWebView {
+  // Bun's Chrome backend only runs on a main thread. The packaged shell is a worker, so there the
+  // view lives in a child process (webview-host.ts).
+  if (!Bun.isMainThread) return createSubprocessWebView(options)
   return new Bun.WebView(options) as unknown as BrowserWebView
 }
 
@@ -198,6 +202,8 @@ function probeBunWebViewBackend(): boolean {
 
 function messageFrom(value: unknown): string {
   if (typeof value === 'string') return value.slice(0, 4096)
+  // An Error serializes to `{}`; its message is the diagnostic.
+  if (value instanceof Error) return (value.message || value.name).slice(0, 4096)
   if (value && typeof value === 'object') {
     const descriptor = value as { description?: unknown; value?: unknown }
     if (typeof descriptor.description === 'string') return descriptor.description.slice(0, 4096)

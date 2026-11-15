@@ -1015,8 +1015,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const selectionAuthority = () => selectionAuthorityGuard.capture()
   const isCurrentSelectionAuthority = selectionAuthorityGuard.isCurrent
 
+  // Home is not an app: `app=home` lays Home over the view the route already names. Reading it
+  // as an app id made recovery "repair" the link back to that view the moment Home opened.
   const requestedAppId = () =>
-    currentSearch().app ??
+    (currentSearch().app === 'home' ? undefined : currentSearch().app) ??
     (roomDesignerEnabled() || characterDesignerEnabled() ? 'virtual' : currentSearch().view) ??
     (props.virtual ? 'virtual' : 'agent')
   const activeApp = () => resolveWorkspaceApp(railPreferences(), requestedAppId())
@@ -1559,7 +1561,13 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     if (!destination || destination.id !== id) return
     setLibrarySearchRequestHandled(librarySearchRequest())
     workspaceStore.getState().setGlobalPanel(null)
-    if (requestedAppId() === id && currentSearch().app !== 'library' && !designerActive()) return
+    if (
+      requestedAppId() === id &&
+      currentSearch().app !== 'library' &&
+      currentSearch().app !== 'home' &&
+      !designerActive()
+    )
+      return
     setRoomDesignerEnabled(false)
     setCharacterDesignerEnabled(false)
     void navigate({
@@ -2643,7 +2651,14 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                 open
                 onClose={() => workspaceStore.getState().setGlobalPanel(null)}
                 provider={props.services.plugins}
-                skills={{ client: props.client, workspaceId: workspace().id }}
+                skills={{
+                  client: props.client,
+                  workspaceId: workspace().id,
+                  installed: () =>
+                    import('@adea-ai/dev-view/installed-skills').then((module) =>
+                      module.readInstalledSkills(utilityRuntime)
+                    ),
+                }}
               />
             )}
           </Show>

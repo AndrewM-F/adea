@@ -1744,6 +1744,13 @@ export const devOperationDefinitions = {
     resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },
     stream: null,
   },
+  'dev.skills.installed': {
+    body: '{}',
+    capabilities: ['dev.harness.read'],
+    reply: 'InstalledSkillsSnapshot',
+    resource: null,
+    stream: null,
+  },
   'dev.summary.workspaces': {
     body: '{}',
     capabilities: ['dev.summary.read'],

@@ -311,6 +311,7 @@ export const devOperationMetadata = {
   'dev.session.resumeHarness': { capabilities: capabilities35, resource: resource10 },
   'dev.session.transferInput': { capabilities: capabilities35, resource: resource10 },
   'dev.session.unarchive': { capabilities: capabilities35, resource: resource10 },
+  'dev.skills.installed': { capabilities: capabilities22, resource: null },
   'dev.summary.workspaces': { capabilities: capabilities37, resource: null },
   'dev.terminal.attach': { capabilities: capabilities38, resource: resource15 },
   'dev.terminal.create': { capabilities: capabilities39, resource: null },

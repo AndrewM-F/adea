@@ -10380,6 +10380,19 @@ device-local guest identity without consulting cloud credentials, and uses the
 returned workspace ID for content authorization and Home. A paired cloud identity
 is not presented as local Home. Superseded opens cannot commit Home UI state.
 
+### Installed skills
+
+`dev.skills.installed` serves Plugins › Skills: the skills installed on this machine, as an
+`InstalledSkillsSnapshot` (`packages/types/src/dev-runtime-skills.ts`). It is a local read with no
+account behind it, so the tab works signed out. `apps/desktop/shell/src/dev-runtime/skills/scan.ts`
+walks a fixed list of harness skills folders under the home directory (`~/.agents/skills`,
+`~/.claude/skills`, installed and synced Claude Code plugins, `~/.codex/skills`,
+`~/.pi/agent/skills`, OpenCode, Cursor and the others listed there) to a fixed depth, following
+links, and treats a folder holding a `SKILL.md` as one skill. Only the first 8 KiB of that file is
+read, for the frontmatter `name` and `description`; skill content is never returned or run. A
+folder reached through several links is one row whose `source` names each harness. The reply is
+capped at 2,000 skills and the scan is reused for 30 seconds.
+
 ### GitButler: one checkout, a branch per session
 
 `dev.gitbutler.status`, `dev.gitbutler.install`, `dev.gitbutler.cancelInstall`,

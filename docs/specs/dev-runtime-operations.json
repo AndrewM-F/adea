@@ -1536,6 +1536,12 @@
       "body": "{ runtimeSessionId: string; expectedGeneration: integer }",
       "reply": "ArchiveRecord"
     },
+    "dev.skills.installed": {
+      "capabilities": ["dev.harness.read"],
+      "resource": null,
+      "body": "{}",
+      "reply": "InstalledSkillsSnapshot"
+    },
     "dev.summary.workspaces": {
       "capabilities": ["dev.summary.read"],
       "resource": null,
