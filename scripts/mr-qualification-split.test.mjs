@@ -10,7 +10,16 @@ const job = (name) => {
   return remaining.split(/\n(?=[^\s#])/)[0]
 }
 
-for (const name of ['unit', 'integration', 'e2e-build', 'e2e', '.adea-db-proof']) {
+for (const name of [
+  'unit',
+  'integration',
+  'e2e-build',
+  'e2e',
+  '.adea-db-proof',
+  'mr-smoke',
+  'sim-frame-host-tests',
+  'cloudflare-preview-tests',
+]) {
   test(name + ' omits MR suites but retains qualification commands', () => {
     assert.match(
       job(name),
@@ -19,7 +28,7 @@ for (const name of ['unit', 'integration', 'e2e-build', 'e2e', '.adea-db-proof']
     assert.match(job(name), /!reference \[.adea-rules, skip-main-push\]/)
   })
 }
-test('security/build guards and bounded smoke remain real checks', () => {
+test('security/build guards remain real checks and smoke is retained for qualification', () => {
   for (const name of ['sim-frame-host', 'cloudflare-preview-guard']) {
     assert.match(job(name), /ADEA_TEST_LANE: '0'/)
     assert.doesNotMatch(job(name), /CI_PIPELINE_SOURCE == "merge_request_event"\n      when: never/)
@@ -59,4 +68,12 @@ test('concurrent jobs retain distinct cache keys and the general runner', () => 
     assert.match(job(name), /extends: \.adea-linux\n/)
     assert.doesNotMatch(job(name), /tags:/)
   }
+})
+
+test('MR build/security guards contain no test suite commands', () => {
+  for (const name of ['sim-frame-host', 'cloudflare-preview-guard']) {
+    assert.doesNotMatch(job(name), /node --test|bun test/)
+  }
+  assert.match(job('sim-frame-host-tests'), /node --test/)
+  assert.match(job('cloudflare-preview-tests'), /bun test/)
 })

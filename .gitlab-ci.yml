@@ -319,8 +319,6 @@ sim-frame-host:
     - !reference [.adea-tests-selection, script]
     - bun install --frozen-lockfile
   script:
-    - node --test scripts/write-sim-host-wrangler-config.test.mjs scripts/check-sim-host-live.test.mjs scripts/verify-sim-host-deployment-prerequisites.test.mjs
-    - bun test scripts/verify-sim-host-fixture-build.test.ts
     - node scripts/write-sim-host-wrangler-config.mjs
     - bun scripts/build-sim-host.ts apps/web/dist-sim-host
     - cd apps/web
@@ -373,7 +371,6 @@ cloudflare-preview-guard:
     - |
       grep -qx 'Preview availability: unavailable' "$TMPDIR/preview-availability.txt"
     - (cd apps/web && bun run build:cloudflare)
-    - bun test apps/web/test/cloudflare-config.test.ts scripts/preview-availability.test.ts
     - |
       cd apps/web
       # Same binary lookup as the old deploy workflow: bun hoists workspace bins to arbitrary levels.
@@ -536,8 +533,7 @@ db-proof-built-worker:
     paths: [db-proof-receipts/]
     expire_in: 14 days
 
-# Fast MR smoke executes the real bounded HTTP request parser. Full application,
-# database and browser qualification remains in the preserved nightly lanes above.
+# Qualification smoke is retained off the MR/train path during the temporary test pause.
 mr-smoke:
   extends: .adea-linux
   stage: test
@@ -545,10 +541,41 @@ mr-smoke:
   needs: []
   timeout: 5m
   rules:
-    - !reference [.adea-rules, skip-main-push]
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - !reference [.adea-rules, skip-main-push]
+    - when: on_success
   variables:
     ADEA_MR_SMOKE: '1'
   script:
     - bun test --timeout=5000 apps/web/test/bounded-json-body.test.ts
     - node --test scripts/mr-qualification-split.test.mjs
+
+sim-frame-host-tests:
+  extends: .adea-linux
+  stage: test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - !reference [.adea-rules, skip-main-push]
+    - when: on_success
+  before_script:
+    - !reference [.adea-linux, before_script]
+    - bun install --frozen-lockfile
+  script:
+    - node --test scripts/write-sim-host-wrangler-config.test.mjs scripts/check-sim-host-live.test.mjs scripts/verify-sim-host-deployment-prerequisites.test.mjs
+    - bun test scripts/verify-sim-host-fixture-build.test.ts
+
+cloudflare-preview-tests:
+  extends: .adea-linux
+  stage: test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - !reference [.adea-rules, skip-main-push]
+    - when: on_success
+  before_script:
+    - !reference [.adea-linux, before_script]
+    - bun install --frozen-lockfile
+  script:
+    - bun test apps/web/test/cloudflare-config.test.ts scripts/preview-availability.test.ts
