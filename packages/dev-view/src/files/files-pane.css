@@ -318,39 +318,6 @@
   font-size: var(--text-xs);
 }
 
-/* Git pane rows: one aligned row per fact instead of unaligned inline runs.
-   The name truncates on its line; the state badge keeps its own place at the
-   row end and never wraps under the name. */
-.dev-files__row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 0.375rem;
-  min-height: 1.75rem;
-  padding: 0 0.5rem;
-}
-
-.dev-files__row > .dev-files__name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dev-files__row > .dev-files__badge {
-  flex: none;
-  max-width: 40%;
-  overflow: hidden;
-  padding: 0 0.375rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--muted-foreground);
-  font-size: var(--text-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* The open file's diff docks under the lists and takes up to half the pane. */
 .dev-sc__diff-dock {
   display: flex;
