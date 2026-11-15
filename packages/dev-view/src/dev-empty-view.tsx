@@ -129,6 +129,8 @@ const TERMINAL_HOME: ReadonlySet<DevEmptyCircumstance> = new Set([
 
 /** Shortcuts worth knowing from an empty terminal pane. */
 const HOME_SHORTCUTS = [
+  'dev.new-terminal',
+  'dev.new-agent-terminal',
   'app.search',
   'dev.new-worktree',
   'app.sidebar',

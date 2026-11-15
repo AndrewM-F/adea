@@ -1,9 +1,12 @@
-import { matchShortcut } from './shortcuts'
+import { matchShortcut, matchingShortcut } from './shortcuts'
 
 /**
  * Centrally registered Dev keyboard shortcuts. Every handler is registered on
  * one target and removed on dispose so a pane unmount can never leak global
- * listeners into terminal/editor keymaps. Shortcuts ignore editable targets.
+ * listeners into terminal/editor keymaps. Shortcuts ignore editable targets,
+ * except inside a terminal pane, where the terminal is the thing being driven:
+ * there a chord works when the program in the terminal could not have meant it
+ * (see `terminalYieldsChord`).
  */
 export type DevShortcutActions = {
   toggleFocusMode(): void
@@ -14,6 +17,50 @@ export type DevShortcutActions = {
    * while the Worktrees switch is off (GitButler mode).
    */
   newWorktree(): void
+  /** Opens a terminal running the default shell, in the empty pane or beside the focused one. */
+  newTerminal(): void
+  /** The same, running the person's default agent harness. */
+  newAgentTerminal(): void
+  /** Splits the focused pane: `row` puts the new pane to the right, `column` below. */
+  splitFocusedPane(direction: 'row' | 'column'): void
+  closeFocusedPane(): void
+  reopenClosedPane(): void
+  /** Moves focus to the next or previous pane in reading order, wrapping at the ends. */
+  focusNeighborPane(step: 1 | -1): void
+  /** Opens New session for the selected project. */
+  newSession(): void
+}
+
+const isMacPlatform = () => typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+
+/** Whether the event came from inside a terminal pane (its grid, input line or search field). */
+export function isTerminalTarget(target: EventTarget | null): boolean {
+  const element = target as { closest?: unknown } | null
+  if (!element || typeof element.closest !== 'function') return false
+  return (element as Element).closest('.dev-terminal-pane') !== null
+}
+
+type ModifierEvent = Partial<Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>>
+
+/**
+ * Whether a chord typed in a terminal may be taken from the program running there. Control keys
+ * are that program's own (Ctrl+W deletes a word, Ctrl+D ends input, Ctrl+T transposes), so on a
+ * Mac only Cmd chords are taken, and elsewhere only Ctrl chords that also hold Shift or Alt.
+ */
+export function terminalYieldsChord(event: ModifierEvent, mac = isMacPlatform()): boolean {
+  if (mac) return event.metaKey === true
+  return event.ctrlKey === true && (event.shiftKey === true || event.altKey === true)
+}
+
+/**
+ * True for a keydown the terminal must leave alone because it is a Dev view chord. The terminal
+ * pane asks this before it encodes a key, so the chord is not also typed into the program.
+ */
+export function isDevChordInTerminal(
+  event: Pick<KeyboardEvent, 'key'> & ModifierEvent & Partial<Pick<KeyboardEvent, 'code'>>,
+  mac = isMacPlatform()
+): boolean {
+  return terminalYieldsChord(event, mac) && matchingShortcut(event, 'dev') !== undefined
 }
 
 export function isEditableTarget(target: EventTarget | null): boolean {
@@ -32,6 +79,17 @@ export type DevShortcut = Readonly<{
   run(event: KeyboardEvent): void
 }>
 
+function bind(id: string, action: () => void): DevShortcut {
+  return {
+    id,
+    test: (event) => matchShortcut(event, id),
+    run: (event) => {
+      event.preventDefault()
+      action()
+    },
+  }
+}
+
 export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[] {
   const move = (id: string, step: 1 | -1, direction: 'row' | 'column'): DevShortcut => ({
     id,
@@ -42,6 +100,15 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
     },
   })
   return [
+    bind('dev.new-terminal', () => actions.newTerminal()),
+    bind('dev.new-agent-terminal', () => actions.newAgentTerminal()),
+    bind('dev.split-right', () => actions.splitFocusedPane('row')),
+    bind('dev.split-down', () => actions.splitFocusedPane('column')),
+    bind('dev.close-pane', () => actions.closeFocusedPane()),
+    bind('dev.reopen-pane', () => actions.reopenClosedPane()),
+    bind('dev.pane-next', () => actions.focusNeighborPane(1)),
+    bind('dev.pane-previous', () => actions.focusNeighborPane(-1)),
+    bind('dev.new-session', () => actions.newSession()),
     {
       id: 'dev.focus-mode',
       test: (event) => matchShortcut(event, 'dev.focus-mode'),
@@ -68,11 +135,16 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
 export function createDevKeyboardController(options: {
   target: EventTarget
   actions: DevShortcutActions
+  /** The platform, when the caller knows it; read from the browser otherwise. */
+  mac?: boolean
 }): { dispose(): void } {
   const shortcuts = devShortcuts(options.actions)
   const handler = (event: Event) => {
     const keyEvent = event as KeyboardEvent
-    if (keyEvent.repeat || isEditableTarget(keyEvent.target)) return
+    if (keyEvent.repeat) return
+    if (isTerminalTarget(keyEvent.target)) {
+      if (!terminalYieldsChord(keyEvent, options.mac)) return
+    } else if (isEditableTarget(keyEvent.target)) return
     const shortcut = shortcuts.find((candidate) => candidate.test(keyEvent))
     if (shortcut) shortcut.run(keyEvent)
   }

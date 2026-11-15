@@ -60,6 +60,49 @@ export function createExclusiveRunner() {
   }
 }
 
+/**
+ * How a launch with a deadline ended. `settled`: it answered, in time or because the deadline
+ * fenced it before it dispatched. `dispatched`: the deadline passed with the request already
+ * sent, so `late` still carries the real answer and must be reconciled, not dropped.
+ */
+export type FencedLaunch<T> =
+  | Readonly<{ kind: 'settled'; value: T }>
+  | Readonly<{ kind: 'dispatched'; late: Promise<T> }>
+
+/**
+ * Runs a launch against a deadline without abandoning it. At `ms` the signal aborts: a launch
+ * that has not dispatched yet must answer at once without dispatching, and one that has keeps
+ * running. A launch that never answers would otherwise hold the single-flight guard and block
+ * every later terminal; one that is merely raced would start a harness nobody shows.
+ */
+export async function launchWithin<T>(
+  start: (signal: AbortSignal) => Promise<T>,
+  ms: number
+): Promise<FencedLaunch<T>> {
+  const controller = new AbortController()
+  const task = start(controller.signal)
+  const timedOut = Symbol('timedOut')
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<typeof timedOut>((resolve) => {
+    timer = setTimeout(() => resolve(timedOut), ms)
+  })
+  try {
+    const first = await Promise.race([task, deadline])
+    if (first !== timedOut) return { kind: 'settled', value: first }
+  } finally {
+    clearTimeout(timer)
+  }
+  controller.abort()
+  // A fenced launch answers within the abort's own microtasks; a turn of the loop covers them.
+  const turn = new Promise<typeof timedOut>((resolve) => {
+    setTimeout(() => resolve(timedOut), 0)
+  })
+  const second = await Promise.race([task, turn])
+  return second === timedOut
+    ? { kind: 'dispatched', late: task }
+    : { kind: 'settled', value: second }
+}
+
 /** Swap one leaf by id inside the center tree, keeping every other node —
  *  ratios, split ids and surviving leaves — untouched. Used to bind a fresh
  *  terminal record onto the placeholder's position. */

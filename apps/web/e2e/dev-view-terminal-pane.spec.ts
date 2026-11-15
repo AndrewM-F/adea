@@ -684,32 +684,50 @@ test.describe('terminal pane (real xterm surface)', () => {
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])
   })
-  test('the terminal icon menu starts a new terminal with a chosen shell and saves a device default', async ({
+  test('a Dev view chord typed in the terminal reaches the workspace, not the program', async ({
     page,
   }) => {
     const pane = await openHarness(page)
-    await page.evaluate(() => window.localStorage.removeItem('adea.dev.terminal.toolbar.v1'))
+    await pane.locator('.xterm').click()
+    await page.evaluate(() => {
+      const seen: string[] = []
+      ;(window as unknown as { devChordsSeen: string[] }).devChordsSeen = seen
+      window.addEventListener('keydown', (event) => {
+        if (event.ctrlKey && event.key.length === 1) seen.push(event.key.toLowerCase())
+      })
+    })
+    // Split down and the agent terminal: held with Shift or Alt, they are not control bytes.
+    await page.keyboard.press('Control+Shift+D')
+    await page.keyboard.press('Control+Alt+T')
+    await page.keyboard.type('x')
+    expect((await report(page)).inputsByGeneration['1']).toEqual(['x'])
+    expect(
+      await page.evaluate(() => (window as unknown as { devChordsSeen: string[] }).devChordsSeen)
+    ).toEqual(['d', 't'])
+    // Plain Ctrl+D is the program's own end-of-input and still arrives byte for byte.
+    await page.keyboard.press('Control+D')
+    expect((await report(page)).inputsByGeneration['1']).toEqual(['x', '\u0004'])
+    expect(consoleErrors).toEqual([])
+    expect(pageErrors).toEqual([])
+  })
+
+  test('the terminal icon menu has one New terminal row that shows its shortcut', async ({
+    page,
+  }) => {
+    const pane = await openHarness(page)
     const trigger = pane.locator('[data-terminal-launch-menu]')
     await expect(trigger).toBeVisible()
     await trigger.click()
 
     const menu = page.getByRole('menu')
     await expect(menu.getByText('Launch an agent')).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: 'New terminal with sh' })).toBeVisible()
-    await expect(menu.getByText('This terminal')).toBeVisible()
-    await menu.getByRole('menuitem', { name: 'New terminal with bash' }).click()
-    expect((await report(page)).newTerminals).toEqual(['00000000-0000-4000-8000-00000000d0a2'])
-
-    await trigger.click()
-    // One line per shell: the star on its row makes it the default without opening a terminal.
-    const star = page.getByRole('button', { name: 'Default shell: bash' })
-    await star.click()
-    await expect(star).toHaveAttribute('aria-pressed', 'true')
-    expect((await report(page)).newTerminals).toHaveLength(1)
-    const saved = await page.evaluate(() =>
-      JSON.parse(window.localStorage.getItem('adea.dev.terminal.toolbar.v1') ?? '{}')
-    )
-    expect(saved.defaultShellProfileId).toBe('00000000-0000-4000-8000-00000000d0a2')
+    // The shells are chosen in Settings; the menu offers the one terminal and names its chord.
+    await expect(menu.getByText('New terminal with')).toHaveCount(0)
+    const row = menu.getByRole('menuitem', { name: 'New terminal' })
+    await expect(row).toContainText('Terminal')
+    await expect(row).toContainText(/(⌘|Ctrl\+)T/)
+    await row.click()
+    expect((await report(page)).newTerminals).toEqual(['default'])
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])
   })

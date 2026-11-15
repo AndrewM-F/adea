@@ -31,6 +31,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@adea-ai/ui/components/u
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Switch as Toggle } from '@adea-ai/ui/components/ui/switch'
 import { Toaster, toast } from '@adea-ai/ui/components/ui/toast'
+import { TOAST_REGION_HOTKEY } from '../shortcuts'
 import { RefreshCw, Search } from 'lucide-solid'
 import {
   For,
@@ -698,7 +699,7 @@ function ConnectedApp(
           Embedded (hostToaster), the host's default stack carries these instead. */}
       <Show when={!props.hostToaster}>
         <Portal>
-          <Toaster region={TOAST_REGION} position="bottom-right" />
+          <Toaster region={TOAST_REGION} position="bottom-right" hotkey={TOAST_REGION_HOTKEY} />
         </Portal>
       </Show>
     </main>

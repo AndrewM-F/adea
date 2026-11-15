@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createDevKeyboardController, devShortcuts, isEditableTarget } from '../src/keyboard'
+import {
+  createDevKeyboardController,
+  devShortcuts,
+  isDevChordInTerminal,
+  isEditableTarget,
+  terminalYieldsChord,
+} from '../src/keyboard'
 import type { DevShortcutActions } from '../src/keyboard'
 
 function keyEvent(init: Partial<KeyboardEvent> & { key: string }): Event {
@@ -16,7 +22,26 @@ function recordingActions(): DevShortcutActions & { calls: string[] } {
     toggleFocusMode: () => calls.push('focus'),
     moveFocusedPane: ({ step, direction }) => calls.push(`move:${step}:${direction}`),
     newWorktree: () => calls.push('new-worktree'),
+    newTerminal: () => calls.push('terminal'),
+    newAgentTerminal: () => calls.push('agent-terminal'),
+    splitFocusedPane: (direction) => calls.push(`split:${direction}`),
+    closeFocusedPane: () => calls.push('close'),
+    reopenClosedPane: () => calls.push('reopen'),
+    focusNeighborPane: (step) => calls.push(`focus:${step}`),
+    newSession: () => calls.push('session'),
   }
+}
+
+/** A keydown whose target sits inside a terminal pane (xterm's own textarea). */
+function terminalKeyEvent(init: Partial<KeyboardEvent> & { key: string }): Event {
+  const event = keyEvent(init)
+  Object.defineProperty(event, 'target', {
+    value: {
+      tagName: 'TEXTAREA',
+      closest: (selector: string) => (selector === '.dev-terminal-pane' ? {} : null),
+    },
+  })
+  return event
 }
 
 describe('Dev keyboard controller', () => {
@@ -71,7 +96,7 @@ describe('Dev keyboard controller', () => {
     expect(actions.calls).toEqual(['move:-1:row', 'move:1:row', 'move:-1:column', 'move:1:column'])
   })
 
-  test('Cmd/Ctrl+Shift+N opens New worktree; plain or unshifted N does not', () => {
+  test('Cmd/Ctrl+Shift+N opens New worktree; unshifted N is New session; plain N is typing', () => {
     const target = new EventTarget()
     const actions = recordingActions()
     const controller = createDevKeyboardController({ target, actions })
@@ -82,7 +107,7 @@ describe('Dev keyboard controller', () => {
     target.dispatchEvent(keyEvent({ key: 'n', ctrlKey: true, shiftKey: true }))
     target.dispatchEvent(keyEvent({ key: 'n', metaKey: true }))
     target.dispatchEvent(keyEvent({ key: 'n' }))
-    expect(actions.calls).toEqual(['new-worktree', 'new-worktree'])
+    expect(actions.calls).toEqual(['new-worktree', 'new-worktree', 'session'])
     controller.dispose()
   })
 
@@ -102,5 +127,85 @@ describe('Dev keyboard controller', () => {
     expect(isEditableTarget({ tagName: 'DIV', isContentEditable: true })).toBe(true)
     expect(isEditableTarget({ tagName: 'DIV' })).toBe(false)
     expect(isEditableTarget(null)).toBe(false)
+  })
+
+  test('the terminal chords open, split, close and walk the panes', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions, mac: true })
+    const press = (init: Partial<KeyboardEvent> & { key: string }) =>
+      target.dispatchEvent(keyEvent({ metaKey: true, ...init }))
+
+    press({ key: 't' })
+    press({ key: '†', code: 'KeyT', altKey: true })
+    press({ key: 'd' })
+    press({ key: 'D', shiftKey: true })
+    press({ key: 'w' })
+    press({ key: 'T', shiftKey: true })
+    press({ key: ']' })
+    press({ key: '[' })
+    press({ key: 'n' })
+    expect(actions.calls).toEqual([
+      'terminal',
+      'agent-terminal',
+      'split:row',
+      'split:column',
+      'close',
+      'reopen',
+      'focus:1',
+      'focus:-1',
+      'session',
+    ])
+    controller.dispose()
+  })
+
+  test('inside a terminal on a Mac, Cmd chords work and Ctrl keys stay with the program', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions, mac: true })
+
+    target.dispatchEvent(terminalKeyEvent({ key: 't', metaKey: true }))
+    target.dispatchEvent(terminalKeyEvent({ key: 'w', metaKey: true }))
+    expect(actions.calls).toEqual(['terminal', 'close'])
+
+    // Ctrl+W deletes a word, Ctrl+D ends input, Ctrl+T transposes: none of them is ours.
+    for (const key of ['w', 'd', 't', 'n', ']'])
+      target.dispatchEvent(terminalKeyEvent({ key, ctrlKey: true }))
+    expect(actions.calls).toEqual(['terminal', 'close'])
+    expect(isDevChordInTerminal({ key: 'w', ctrlKey: true }, true)).toBe(false)
+    expect(isDevChordInTerminal({ key: 'w', metaKey: true }, true)).toBe(true)
+    // A Cmd chord nothing is bound to still reaches the terminal (Cmd+V, Cmd+C).
+    expect(isDevChordInTerminal({ key: 'v', metaKey: true }, true)).toBe(false)
+    controller.dispose()
+  })
+
+  test('inside a terminal elsewhere, plain Ctrl keys stay with the program', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions, mac: false })
+
+    for (const key of ['w', 'd', 't', 'n'])
+      target.dispatchEvent(terminalKeyEvent({ key, ctrlKey: true }))
+    expect(actions.calls).toEqual([])
+
+    target.dispatchEvent(terminalKeyEvent({ key: 'D', ctrlKey: true, shiftKey: true }))
+    target.dispatchEvent(terminalKeyEvent({ key: 't', code: 'KeyT', ctrlKey: true, altKey: true }))
+    expect(actions.calls).toEqual(['split:column', 'agent-terminal'])
+    expect(terminalYieldsChord({ ctrlKey: true }, false)).toBe(false)
+    expect(terminalYieldsChord({ ctrlKey: true, shiftKey: true }, false)).toBe(true)
+    controller.dispose()
+  })
+
+  test('an editor or a form field outside a terminal still keeps every key', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions, mac: true })
+    const event = keyEvent({ key: 'd', metaKey: true })
+    Object.defineProperty(event, 'target', {
+      value: { tagName: 'DIV', isContentEditable: true, closest: () => null },
+    })
+    target.dispatchEvent(event)
+    expect(actions.calls).toEqual([])
+    controller.dispose()
   })
 })

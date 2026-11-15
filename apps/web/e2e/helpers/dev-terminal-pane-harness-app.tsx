@@ -221,7 +221,7 @@ function mount() {
         shellProfiles={shellProfiles}
         preferredShell="/bin/sh"
         currentShellProfileId={SH_PROFILE_ID}
-        onNewTerminalWithShell={(profileId) => state.newTerminals.push(profileId)}
+        onNewTerminal={() => state.newTerminals.push('default')}
       />
     ),
     container

@@ -40,6 +40,13 @@ describe('rebinding shortcuts', () => {
       'agent.mark-all-read',
       'agent.mark-unread',
       'agent.focus-composer',
+      'dev.new-terminal',
+      'dev.new-agent-terminal',
+      'dev.split-right',
+      'dev.split-down',
+      'dev.close-pane',
+      'dev.reopen-pane',
+      'dev.new-session',
       'dev.focus-mode',
       'dev.new-worktree',
     ])

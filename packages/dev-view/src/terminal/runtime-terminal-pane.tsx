@@ -60,7 +60,7 @@ export type RuntimeTerminalPaneProps = Readonly<{
   canInput?: boolean
   canManage?: boolean
   /** Opens a new terminal started with the chosen shell profile. */
-  onNewTerminalWithShell?: (profileId: string) => void
+  onNewTerminal?: () => void
   /** Voice input and a file picker for the agent toolbar, when the host has them. */
   agentTools?: TerminalAgentTools
   /** The consented external-open seam for terminal links; see `TerminalPaneProps.openExternal`. */
@@ -296,9 +296,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                 scope: props.scope,
               })
             }
-            onNewTerminalWithShell={
-              props.canManage === true ? props.onNewTerminalWithShell : undefined
-            }
+            onNewTerminal={props.canManage === true ? props.onNewTerminal : undefined}
             openExternal={props.openExternal}
           />
         </Suspense>

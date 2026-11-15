@@ -176,7 +176,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
               canAttach={props.canAttach}
               canInput={props.canInput}
               canManage={props.canManage}
-              onNewTerminalWithShell={() => void controller.newTerminal()}
+              onNewTerminal={() => void controller.newTerminal()}
             />
           </Suspense>
         )}
