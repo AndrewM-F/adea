@@ -919,13 +919,14 @@ function DesktopWorkspace(props: {
         }}
         devSessionChat={{
           // Loaded on first use: only a newly created session needs it.
-          launchHarnessTerminal: (target) =>
+          launchHarnessTerminal: (target, options) =>
             import('../lib/dev-harness-terminal').then(({ launchDefaultHarnessTerminal }) =>
               launchDefaultHarnessTerminal({
                 client: props.client,
                 runtime: devRuntime,
                 workspaceId: props.activeWorkspace.id,
                 target,
+                signal: options?.signal,
               })
             ),
           renderSessionChat: (target) => (

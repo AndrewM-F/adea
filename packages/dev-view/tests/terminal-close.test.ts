@@ -11,6 +11,7 @@ import {
   TERMINAL_PLACEHOLDER_PREFIX,
   createExclusiveRunner,
   isTerminalPlaceholderLeaf,
+  launchWithin,
   replaceLeaf,
   terminatesOnLastClose,
 } from '../src/terminal/terminal-close'
@@ -417,5 +418,55 @@ describe('createExclusiveRunner', () => {
       })
       .catch(() => undefined)
     expect(runner.running()).toBe(false)
+  })
+})
+
+/** A launch that honours the fence: aborted before `dispatch`, it answers without dispatching. */
+function fencedLaunch(read: Promise<void>, answer: Promise<string>) {
+  let dispatched = 0
+  const start = async (signal: AbortSignal) => {
+    const fenced = await Promise.race([
+      read.then(() => false),
+      new Promise<boolean>((resolve) => {
+        signal.addEventListener('abort', () => resolve(true), { once: true })
+      }),
+    ])
+    if (fenced || signal.aborted) return 'fenced'
+    dispatched += 1
+    return answer
+  }
+  return { start, dispatched: () => dispatched }
+}
+
+describe('launchWithin', () => {
+  test('an answer in time settles, and a rejection still rejects', async () => {
+    expect(await launchWithin(async () => 'ok', 1000)).toEqual({ kind: 'settled', value: 'ok' })
+    await expect(launchWithin(() => Promise.reject(new Error('no')), 1000)).rejects.toThrow('no')
+  })
+
+  test('a deadline during the pre-launch read fences it: no dispatch, even once the read answers', async () => {
+    const read = Promise.withResolvers<void>()
+    const launch = fencedLaunch(read.promise, Promise.resolve('terminal'))
+    const runner = createExclusiveRunner()
+    expect(await runner.run(() => launchWithin(launch.start, 5))).toEqual({
+      kind: 'settled',
+      value: 'fenced',
+    })
+    expect(runner.running()).toBe(false)
+    read.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(launch.dispatched()).toBe(0)
+  })
+
+  test('a deadline after dispatch frees the runner and keeps the late answer', async () => {
+    const answer = Promise.withResolvers<string>()
+    const launch = fencedLaunch(Promise.resolve(), answer.promise)
+    const runner = createExclusiveRunner()
+    const outcome = await runner.run(() => launchWithin(launch.start, 5))
+    expect(outcome?.kind).toBe('dispatched')
+    expect(runner.running()).toBe(false)
+    expect(launch.dispatched()).toBe(1)
+    answer.resolve('terminal')
+    expect(outcome?.kind === 'dispatched' && (await outcome.late)).toBe('terminal')
   })
 })

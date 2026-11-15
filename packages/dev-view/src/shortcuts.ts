@@ -26,6 +26,7 @@ export type ShortcutEntry = Readonly<{
 }>
 
 const paneMove = { id: 'dev.pane-move', label: 'Move the focused pane' } as const
+const paneFocus = { id: 'dev.pane-focus', label: 'Previous or next pane' } as const
 const channelMove = { id: 'agent.channel-move', label: 'Move between channels' } as const
 
 export const shortcutRegistry: readonly ShortcutEntry[] = [
@@ -81,6 +82,52 @@ export const shortcutRegistry: readonly ShortcutEntry[] = [
     key: 'arrowdown',
     group: channelMove,
   },
+  // The terminal chords follow the terminals and multiplexers people already know (iTerm, Ghostty,
+  // tmux, Zellij, Herdr): T opens, D splits, W closes, the brackets walk the panes.
+  { id: 'dev.new-terminal', label: 'New terminal', scope: 'dev', mod: true, key: 't' },
+  {
+    id: 'dev.new-agent-terminal',
+    label: 'New agent terminal',
+    scope: 'dev',
+    mod: true,
+    alt: true,
+    key: 't',
+  },
+  { id: 'dev.split-right', label: 'Split right', scope: 'dev', mod: true, key: 'd' },
+  {
+    id: 'dev.split-down',
+    label: 'Split down',
+    scope: 'dev',
+    mod: true,
+    shift: true,
+    key: 'd',
+  },
+  { id: 'dev.close-pane', label: 'Close the focused pane', scope: 'dev', mod: true, key: 'w' },
+  {
+    id: 'dev.reopen-pane',
+    label: 'Reopen the last closed pane',
+    scope: 'dev',
+    mod: true,
+    shift: true,
+    key: 't',
+  },
+  {
+    id: 'dev.pane-previous',
+    label: 'Previous pane',
+    scope: 'dev',
+    mod: true,
+    key: '[',
+    group: paneFocus,
+  },
+  {
+    id: 'dev.pane-next',
+    label: 'Next pane',
+    scope: 'dev',
+    mod: true,
+    key: ']',
+    group: paneFocus,
+  },
+  { id: 'dev.new-session', label: 'New session', scope: 'dev', mod: true, key: 'n' },
   {
     id: 'dev.focus-mode',
     label: 'Toggle focus mode',
@@ -316,7 +363,19 @@ export function shortcutEntry(id: string): ShortcutEntry {
 }
 
 type ChordEvent = Pick<KeyboardEvent, 'key'> &
-  Partial<Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey'>>
+  Partial<Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'code'>>
+
+/**
+ * The key a chord is matched and saved by, lower-cased. With Alt held, macOS reports the character
+ * the layout types (Alt+T is `†`), so a letter or digit is read from the physical key instead.
+ */
+export function chordKeyOf(event: ChordEvent): string {
+  if (event.altKey && typeof event.code === 'string') {
+    const physical = /^(?:Key([A-Z])|Digit(\d))$/.exec(event.code)
+    if (physical) return (physical[1] ?? physical[2] ?? '').toLowerCase()
+  }
+  return event.key.toLowerCase()
+}
 
 /** The one test for a chord: the key and every modifier must match exactly. */
 export function matchShortcut(event: ChordEvent, entry: ShortcutEntry | string): boolean {
@@ -324,7 +383,7 @@ export function matchShortcut(event: ChordEvent, entry: ShortcutEntry | string):
   const chord = effectiveShortcuts().find((candidate) => candidate.id === id) ?? shortcutEntry(id)
   if (typeof event.key !== 'string') return false
   return (
-    event.key.toLowerCase() === chord.key &&
+    chordKeyOf(event) === chord.key &&
     Boolean(event.metaKey || event.ctrlKey) === chord.mod &&
     Boolean(event.shiftKey) === Boolean(chord.shift) &&
     Boolean(event.altKey) === Boolean(chord.alt)
@@ -424,3 +483,9 @@ export function shortcutConflicts(
   }
   return found
 }
+
+/**
+ * The toast stack's focus hotkey. The library default, Alt+T, matches any chord that holds Alt
+ * and T, so it would also fire on New agent terminal (⌘⌥T) and pull focus out of the pane.
+ */
+export const TOAST_REGION_HOTKEY: string[] = ['altKey', 'shiftKey', 'KeyT']

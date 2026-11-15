@@ -22,7 +22,38 @@ type Input = Readonly<{
   target: DevSessionChatTarget
   /** The remembered pick; defaults to the shared launch-selection memory. */
   selection?: LaunchSelection
+  /**
+   * The caller's deadline. Aborted before the launch is dispatched, nothing is dispatched and the
+   * answer is a refusal; after dispatch it is ignored, so the real answer is always reported.
+   */
+  signal?: AbortSignal
 }>
+
+const TOO_LONG: DevHarnessTerminalLaunch = { ok: false, message: 'it took too long' }
+const aborted = Symbol('aborted')
+
+/** The read's value, or `aborted` as soon as the signal fires: a slow read does not hold the caller. */
+function beforeAbort<T>(
+  read: Promise<T>,
+  signal: AbortSignal | undefined
+): Promise<T | typeof aborted> {
+  if (!signal) return read
+  if (signal.aborted) return Promise.resolve(aborted)
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve(aborted)
+    signal.addEventListener('abort', onAbort, { once: true })
+    read.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      }
+    )
+  })
+}
 
 function refusal(reply: DevReply, fallback: string): string {
   return !reply.ok && reply.error.message ? reply.error.message : fallback
@@ -31,14 +62,19 @@ function refusal(reply: DevReply, fallback: string): string {
 export async function launchDefaultHarnessTerminal(
   input: Input
 ): Promise<DevHarnessTerminalLaunch> {
-  const { runtime, target } = input
-  const facts = await readLaunchFacts({
-    client: input.client,
-    runtime,
-    scope: target.scope,
-    workspaceId: input.workspaceId,
-    readDefaultModel: async () => ({ kind: 'harness_default' }),
-  })
+  const { runtime, target, signal } = input
+  if (signal?.aborted) return TOO_LONG
+  const facts = await beforeAbort(
+    readLaunchFacts({
+      client: input.client,
+      runtime,
+      scope: target.scope,
+      workspaceId: input.workspaceId,
+      readDefaultModel: async () => ({ kind: 'harness_default' }),
+    }),
+    signal
+  )
+  if (facts === aborted) return TOO_LONG
   const choice = deviceLaunchChoice(
     facts.installations,
     input.selection ?? launchSelectionMemory().last
@@ -46,19 +82,25 @@ export async function launchDefaultHarnessTerminal(
   if (!choice) return { ok: false, message: 'no harness is installed on this machine' }
 
   // The launch is fenced on the session's generation, read fresh: it was just created.
-  const listed = await runtime.execute(
-    buildDevCommand({
-      operation: 'dev.session.list',
-      scope: target.scope,
-      body: { runtimeSessionId: target.runtimeSessionId, limit: 1 },
-    })
+  const listed = await beforeAbort(
+    runtime.execute(
+      buildDevCommand({
+        operation: 'dev.session.list',
+        scope: target.scope,
+        body: { runtimeSessionId: target.runtimeSessionId, limit: 1 },
+      })
+    ),
+    signal
   )
+  if (listed === aborted) return TOO_LONG
   if (!listed.ok) return { ok: false, message: refusal(listed, 'the session could not be read') }
   const session = (listed.value as { items?: readonly { id?: unknown; generation?: unknown }[] })
     .items?.[0]
   if (session?.id !== target.runtimeSessionId || typeof session.generation !== 'number')
     return { ok: false, message: 'the session is not listed yet' }
 
+  // The fence: nothing below awaits before the dispatch, and past it the signal is not read.
+  if (signal?.aborted) return TOO_LONG
   const launched = await runtime.execute(
     buildDevCommand({
       operation: 'dev.session.launchHarness',

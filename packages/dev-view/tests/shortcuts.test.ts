@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  TOAST_REGION_HOTKEY,
   matchShortcut,
   matchingShortcut,
   shortcutConflicts,
@@ -31,6 +32,15 @@ describe('shortcut registry', () => {
     )
   })
 
+  test('with Alt held, a letter is read from the physical key (macOS types a symbol)', () => {
+    const optionT = { key: '†', code: 'KeyT', altKey: true, metaKey: true }
+    expect(matchShortcut(optionT, 'dev.new-agent-terminal')).toBe(true)
+    expect(matchShortcut(optionT, 'dev.new-terminal')).toBe(false)
+    expect(matchShortcut({ key: 't', code: 'KeyT', metaKey: true }, 'dev.new-terminal')).toBe(true)
+    // Without Alt the layout's own character decides, so a remapped layout keeps its letters.
+    expect(matchShortcut({ key: 'k', code: 'KeyT', metaKey: true }, 'dev.new-terminal')).toBe(false)
+  })
+
   test('a view lists its own chords, and the app-wide ones only when asked', () => {
     expect(shortcutsForView('dev').every((entry) => entry.scope === 'dev')).toBe(true)
     expect(shortcutsForView('agent', true).some((entry) => entry.id === 'app.settings')).toBe(true)
@@ -39,6 +49,24 @@ describe('shortcut registry', () => {
 
   test('the Help Center rows read as before: arrow chords collapse to one row', () => {
     expect(shortcutRows(shortcutsForView('dev'), '⌘')).toEqual([
+      { id: 'dev.new-terminal', label: 'New terminal', keys: ['⌘', 'T'], conflicts: [] },
+      {
+        id: 'dev.new-agent-terminal',
+        label: 'New agent terminal',
+        keys: ['⌘', 'Alt', 'T'],
+        conflicts: [],
+      },
+      { id: 'dev.split-right', label: 'Split right', keys: ['⌘', 'D'], conflicts: [] },
+      { id: 'dev.split-down', label: 'Split down', keys: ['⌘', '⇧', 'D'], conflicts: [] },
+      { id: 'dev.close-pane', label: 'Close the focused pane', keys: ['⌘', 'W'], conflicts: [] },
+      {
+        id: 'dev.reopen-pane',
+        label: 'Reopen the last closed pane',
+        keys: ['⌘', '⇧', 'T'],
+        conflicts: [],
+      },
+      { id: 'dev.pane-focus', label: 'Previous or next pane', keys: ['⌘', '[/]'], conflicts: [] },
+      { id: 'dev.new-session', label: 'New session', keys: ['⌘', 'N'], conflicts: [] },
       { id: 'dev.focus-mode', label: 'Toggle focus mode', keys: ['⌘', '⇧', 'F'], conflicts: [] },
       { id: 'dev.new-worktree', label: 'New worktree', keys: ['⌘', '⇧', 'N'], conflicts: [] },
       {
@@ -90,5 +118,18 @@ describe('shortcut registry', () => {
       ['agent.focus-composer', ['agent.mark-unread']],
       ['agent.mark-unread', ['agent.focus-composer']],
     ])
+  })
+})
+
+/** The toast library's own test: every named modifier or key code is down. */
+const toastHotkeyFires = (event: Record<string, unknown>) =>
+  TOAST_REGION_HOTKEY.every((key) => Boolean(event[key]) || event.code === key)
+
+describe('toast region hotkey', () => {
+  test('New agent terminal does not also focus the toast stack', () => {
+    const chord = { key: '†', code: 'KeyT', metaKey: true, altKey: true, shiftKey: false }
+    expect(matchShortcut(chord, 'dev.new-agent-terminal')).toBe(true)
+    expect(toastHotkeyFires(chord)).toBe(false)
+    expect(toastHotkeyFires({ ...chord, metaKey: false, shiftKey: true })).toBe(true)
   })
 })

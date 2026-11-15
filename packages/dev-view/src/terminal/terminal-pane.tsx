@@ -40,6 +40,7 @@ import {
   integrationPresentation,
   reduceIntegration,
 } from './integration'
+import { isDevChordInTerminal } from '../keyboard'
 import { isImeComposing, routePaneKey } from './pane-keys'
 import { attachLazyWebgl, createLazySearch } from './lazy-addons'
 import { createRendererPolicy } from './renderer-policy'
@@ -155,10 +156,10 @@ export type TerminalPaneProps = {
    */
   started?: boolean
   /**
-   * Starts a new terminal with the chosen shell. Absent where the surface
-   * cannot create terminals; the shell menu then only informs.
+   * Starts a new terminal with the default shell. Absent where the surface
+   * cannot create terminals; the launch menu then has no such row.
    */
-  onNewTerminalWithShell?: (profileId: string) => void
+  onNewTerminal?: () => void
   /** Reports the user's confirmed shell choice; never called automatically. */
   onShellProfileSelected?: (profileId: string) => void
   /** Per-worktree seed for the bottom editor's command history. */
@@ -952,6 +953,9 @@ export function TerminalPane(props: TerminalPaneProps) {
     terminal.loadAddon(new WebLinksAddon((_event, uri) => void openWithConsent(uri)))
     terminal.onSelectionChange(() => setHasSelection(terminal.hasSelection()))
     terminal.attachCustomKeyEventHandler((event) => {
+      // A Dev view chord (new terminal, split, close) is handled by the workspace as the key
+      // bubbles; the terminal must not also encode it for the program.
+      if (isDevChordInTerminal(event)) return false
       if (runPaneKeyAction(routePaneKey(event, editor().mode), event)) return false
       return !runGridKey(event)
     })
@@ -1225,13 +1229,7 @@ export function TerminalPane(props: TerminalPaneProps) {
           launch={{
             ...(props.listHarnesses ? { listHarnesses: props.listHarnesses } : {}),
             ...(showCommandInput() && !inputBusy() ? { onLaunchHarness: launchHarness } : {}),
-            ...(props.shellProfiles ? { shellProfiles: props.shellProfiles } : {}),
-            ...(props.currentShellProfileId
-              ? { currentShellProfileId: props.currentShellProfileId }
-              : {}),
-            ...(props.onNewTerminalWithShell
-              ? { onNewTerminalWithShell: props.onNewTerminalWithShell }
-              : {}),
+            ...(props.onNewTerminal ? { onNewTerminal: props.onNewTerminal } : {}),
           }}
         />
       </Show>

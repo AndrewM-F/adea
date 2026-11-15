@@ -4,6 +4,7 @@
 // the reason, and Reset puts a chord (or all of them) back. The app-wide chords belong to the
 // framework and the arrow-key groups read as one row, so those are listed without a Change button.
 import {
+  chordKeyOf,
   effectiveShortcuts,
   isRebindable,
   isShortcutChanged,
@@ -53,7 +54,7 @@ export function KeyboardShortcutsSettings() {
         mod: event.metaKey || event.ctrlKey,
         shift: event.shiftKey,
         alt: event.altKey,
-        key: event.key.toLowerCase(),
+        key: chordKeyOf(event),
       })
       if (result.ok) {
         setListening(undefined)

@@ -47,6 +47,7 @@ import {
 } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
+import { TOAST_REGION_HOTKEY } from '@adea-ai/dev-view/shortcuts'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from 'lucide-solid'
@@ -628,7 +629,10 @@ export function createDeferredPluginsProvider(
 type DevSessionChatSlots = Readonly<{
   renderSessionChat: (session: DevSessionChatTarget) => JSX.Element
   /** Opens a new session's first terminal running the person's default CLI harness. */
-  launchHarnessTerminal?: (session: DevSessionChatTarget) => Promise<DevHarnessTerminalLaunch>
+  launchHarnessTerminal?: (
+    session: DevSessionChatTarget,
+    options?: Readonly<{ signal?: AbortSignal }>
+  ) => Promise<DevHarnessTerminalLaunch>
   renderFirstRun: (context: {
     fallback: JSX.Element
     onAddProject: () => void
@@ -2317,7 +2321,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             </Alert>
           </Show>
           <Portal>
-            <Toaster position="bottom-right" />
+            <Toaster position="bottom-right" hotkey={TOAST_REGION_HOTKEY} />
           </Portal>
           <Show when={contextualUtilitiesAvailable() && sidebarActionMount()}>
             {(mount) => (
