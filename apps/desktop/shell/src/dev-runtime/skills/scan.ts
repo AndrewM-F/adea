@@ -1,7 +1,7 @@
 // Finds the skills installed on this machine: folders holding a `SKILL.md` under each harness's
 // own skills directory. Read-only and bounded: a fixed list of roots under the home directory, a
 // fixed depth, a capped file read, and no skill content beyond its name and description.
-import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -9,6 +9,8 @@ import {
   INSTALLED_SKILLS_MAX,
   type InstalledSkill,
 } from '../../../../../../packages/types/src/dev-runtime'
+
+import { readSkillHead } from './read-head'
 
 type SkillRoot = Readonly<{
   source: string
@@ -51,8 +53,6 @@ const SKILL_ROOTS: readonly SkillRoot[] = Object.freeze([
 ])
 
 const SKILL_FILE = 'SKILL.md'
-/** Frontmatter sits at the top of the file; nothing past this is read. */
-const HEAD_BYTES = 8 * 1024
 /** Folders listed per directory; a larger one is not a skills folder. */
 const ENTRIES_MAX = 2000
 const SKIPPED = new Set(['node_modules', '.git'])
@@ -98,15 +98,6 @@ export function parseSkillFrontmatter(text: string): { name?: string; descriptio
   }
 }
 
-async function readHead(path: string): Promise<string | undefined> {
-  try {
-    const bytes = await readFile(path)
-    return bytes.subarray(0, HEAD_BYTES).toString('utf8')
-  } catch {
-    return undefined
-  }
-}
-
 async function collect(
   directory: string,
   source: string,
@@ -129,7 +120,7 @@ async function collect(
       if (!known.sources.includes(source)) known.sources.push(source)
       return
     }
-    const head = await readHead(join(directory, SKILL_FILE))
+    const head = await readSkillHead(join(directory, SKILL_FILE))
     if (head === undefined) return
     const { name, description } = parseSkillFrontmatter(head)
     found.set(real, {
