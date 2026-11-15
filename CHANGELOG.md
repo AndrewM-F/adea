@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.133.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.132.0...v0.133.0) (2026-11-15)
+
+
+### Features
+
+* **ui:** one line per row in menus, pickers and settings lists ([2338b18](https://gitlab.com/adea-ai/ade/adea/commit/2338b183a2cb77d10df2c9def9ae59cbd73c6347))
+
 ## [0.132.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.131.0...v0.132.0) (2026-11-14)
 
 
