@@ -52,6 +52,17 @@ export function terminalYieldsChord(event: ModifierEvent, mac = isMacPlatform())
   return event.ctrlKey === true && (event.shiftKey === true || event.altKey === true)
 }
 
+/** A Ctrl chord with no Cmd, Shift or Alt on a Mac: the shell's own key, not a Dev view chord. */
+export function isBareControlOnMac(event: ModifierEvent, mac = isMacPlatform()): boolean {
+  return (
+    mac &&
+    event.ctrlKey === true &&
+    event.metaKey !== true &&
+    event.shiftKey !== true &&
+    event.altKey !== true
+  )
+}
+
 /**
  * True for a keydown the terminal must leave alone because it is a Dev view chord. The terminal
  * pane asks this before it encodes a key, so the chord is not also typed into the program.
@@ -145,6 +156,9 @@ export function createDevKeyboardController(options: {
     if (isTerminalTarget(keyEvent.target)) {
       if (!terminalYieldsChord(keyEvent, options.mac)) return
     } else if (isEditableTarget(keyEvent.target)) return
+    // On a Mac a bare Ctrl+letter is a shell key (Ctrl+W, Ctrl+D, Ctrl+T), never the Cmd chord,
+    // also when focus sits on a pane outside its terminal.
+    else if (isBareControlOnMac(keyEvent, options.mac)) return
     const shortcut = shortcuts.find((candidate) => candidate.test(keyEvent))
     if (shortcut) shortcut.run(keyEvent)
   }
