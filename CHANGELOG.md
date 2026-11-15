@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.134.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.133.0...v0.134.0) (2026-11-15)
+
+
+### Features
+
+* **dev:** complete workspace follower wiring on Framework 0.43 ([6737451](https://gitlab.com/adea-ai/ade/adea/commit/67374515c1efc53d0faecc265b0c9a9f08ecf366))
+
+
+### Maintenance
+
+* **deps:** adopt app-framework 0.44.0 ([b51cf4e](https://gitlab.com/adea-ai/ade/adea/commit/b51cf4eedb06107061ebe1357e72fd90a8c2ad80))
+
 ## [0.133.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.132.0...v0.133.0) (2026-11-15)
 
 
