@@ -232,24 +232,94 @@ test('Customize offers the light scenes in light theme and keeps the dark pick',
   expect(latest.catalog).toEqual({ dark: 'rainy-studio', light: 'seaside-balcony' })
 })
 
-test('Usage left switches to gauges, one meter per subscription, and remembers it', async () => {
+test('Usage left draws one ring per subscription, switches to bars and remembers it', async () => {
+  const opened: string[] = []
   const usage = ['Claude 5-hour', 'Claude week', 'OpenCode month'].map((label, index) => ({
     id: String(index),
     label,
-    percentLeft: 60 - index * 20,
+    percentLeft: 60 - index * 25,
     resets: 'resets soon',
   }))
-  dispose = render(() => <HomeView data={{ usage }} />, document.body)
-  await settle()
-  expect(document.querySelectorAll('[role="meter"]')).toHaveLength(0)
-  expect(button('Bars')!.getAttribute('aria-pressed')).toBe('true')
-  button('Gauges')!.click()
+  dispose = render(
+    () => <HomeView data={{ usage }} onOpenApp={(app) => opened.push(app)} />,
+    document.body
+  )
   await settle()
   const meters = [...document.querySelectorAll('[role="meter"]')]
-  expect(meters.map((meter) => meter.getAttribute('aria-valuenow'))).toEqual(['60', '40', '20'])
+  expect(meters.map((meter) => meter.getAttribute('aria-valuenow'))).toEqual(['60', '35', '10'])
   expect(meters[0]!.getAttribute('title')).toBe('Claude 5-hour · resets soon')
-  expect(meters[0]!.parentElement!.className).toContain('grid-cols-3')
-  expect(readHomeSettings(() => localStorage).usageView).toBe('gauges')
+  expect(meters[0]!.closest('.grid')!.className).toContain('grid-cols-3')
+  // The arc warns as a quota runs low: accent, then warning under a quarter.
+  expect(meters.map((meter) => meter.querySelectorAll('circle')[1]!.getAttribute('class'))).toEqual(
+    ['stroke-primary', 'stroke-primary', 'stroke-warning']
+  )
+  meters[0]!.closest('button')!.click()
+  expect(opened).toEqual(['usage'])
+  expect(button('Rings')!.getAttribute('aria-pressed')).toBe('true')
+  button('Bars')!.click()
+  await settle()
+  expect(document.querySelectorAll('[role="meter"]')).toHaveLength(0)
+  expect(readHomeSettings(() => localStorage).usageView).toBe('bars')
+})
+
+test('rows draw a state dot, a reference and a figure, and the header opens the widget’s view', async () => {
+  const opened: string[] = []
+  dispose = render(
+    () => (
+      <HomeView
+        data={{
+          running: [
+            {
+              id: 's1',
+              title: 'Usage store',
+              detail: 'adea · feat/usage',
+              tone: 'accent',
+              live: true,
+              meta: '12m',
+            },
+          ],
+          pullRequests: [
+            {
+              id: 'p1',
+              title: 'Tokens',
+              reference: '!12',
+              tone: 'danger',
+              status: 'Checks failing',
+            },
+            {
+              id: 'p2',
+              title: 'Home',
+              reference: '!228',
+              tone: 'success',
+              status: 'Checks passed',
+              review: true,
+            },
+          ],
+        }}
+        onOpenApp={(app) => opened.push(app)}
+        onOpenRow={(widget, row) => opened.push(`${widget}:${row}`)}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  const running = document.querySelector('[data-home-widget="running"]')!
+  expect(running.querySelector('.animate-ping')?.className).toContain('bg-primary')
+  expect(running.textContent).toContain('12m')
+  const prs = document.querySelector('[data-home-widget="pull-requests"]')!
+  const bar = prs.querySelector('[role="img"]')!
+  expect(bar.getAttribute('aria-label')).toBe('1 Checks failing, 1 Checks passed')
+  // Segments run good to bad, whatever the row order.
+  expect([...bar.children].map((segment) => segment.className.match(/bg-\w+/)?.[0])).toEqual([
+    'bg-success',
+    'bg-destructive',
+  ])
+  expect(prs.querySelector('[aria-label="Review requested"]')).not.toBeNull()
+  ;[...prs.querySelectorAll('button')].find((b) => b.textContent?.includes('Tokens'))!.click()
+  ;[...prs.querySelectorAll('button')]
+    .find((b) => b.textContent?.trim() === 'Pull requests')!
+    .click()
+  expect(opened).toEqual(['pull-requests:p1', 'source-control'])
 })
 
 test('Pull requests offers Connect when no forge is connected', async () => {
@@ -296,6 +366,7 @@ test('a reminder past its due time reads in the warning color', async () => {
   const label = [...document.querySelectorAll('span')].find(
     (span) =>
       span.className.includes('tabular-nums') &&
+      span.className.includes('text-xs') &&
       /\d/.test(span.textContent ?? '') &&
       span.closest('[data-home-widget="reminders"]')
   )

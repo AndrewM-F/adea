@@ -89,6 +89,14 @@ const TASK_STATE_LABELS: Partial<Record<TaskSummary['lifecycleState'], string>> 
   in_review: 'In review',
 }
 
+const TASK_STATE_TONES: Partial<
+  Record<TaskSummary['lifecycleState'], NonNullable<HomeRow['tone']>>
+> = {
+  queued: 'info',
+  in_progress: 'accent',
+  in_review: 'warning',
+}
+
 const rank = (task: TaskSummary) =>
   task.lifecycleState === 'in_progress' ? 0 : task.lifecycleState === 'in_review' ? 1 : 2
 
@@ -101,6 +109,7 @@ export function openTaskRows(tasks: readonly TaskSummary[]): HomeRow[] {
       id: task.id,
       title: task.title,
       status: TASK_STATE_LABELS[task.lifecycleState],
+      tone: TASK_STATE_TONES[task.lifecycleState] ?? 'neutral',
     }))
 }
 

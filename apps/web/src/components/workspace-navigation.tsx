@@ -2400,15 +2400,17 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                         openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead()))
                       }
                       onOpenRow={(widget, id) => openHomeTarget(homeRowOpen(widget, id, homeDev()))}
-                      onOpenApp={(destination) =>
-                        changeApp(
+                      onOpenApp={(destination) => {
+                        const id =
                           destination === 'inbox'
                             ? 'agent'
                             : destination === 'sessions'
                               ? 'dev'
                               : destination
-                        )
-                      }
+                        // An app that is not in the rail cannot open: offer it in the App Library.
+                        if (resolveWorkspaceApp(railPreferences(), id)?.id === id) changeApp(id)
+                        else openAppLibrary()
+                      }}
                     />
                   </Show>
                   <Show

@@ -10,12 +10,21 @@ import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import {
+  Activity,
+  Bell,
   CalendarClock,
   ChartBar,
+  Check,
+  ChevronRight,
+  CircleCheck,
   Eye,
   EyeOff,
   Gauge,
+  GitPullRequest,
   GripVertical,
+  History,
+  Inbox,
+  ListTodo,
   SlidersHorizontal,
   X,
 } from 'lucide-solid'
@@ -68,7 +77,26 @@ export type HomeApproval = Readonly<{
   choices: readonly Readonly<{ id: string; label: string; primary?: boolean }>[]
 }>
 
-export type HomeRow = Readonly<{ id: string; title: string; detail?: string; status?: string }>
+/** What a status dot, ring or bar segment says, as a color. */
+export type HomeTone = 'accent' | 'success' | 'warning' | 'danger' | 'info' | 'neutral'
+
+export type HomeRow = Readonly<{
+  id: string
+  title: string
+  /** Muted context beside the title. */
+  detail?: string
+  /** The state in words: the row's tooltip. */
+  status?: string
+  tone?: HomeTone
+  /** The dot pulses: work is happening now. */
+  live?: boolean
+  /** A short reference before the title, such as `!412`. */
+  reference?: string
+  /** A short figure at the row's end, such as elapsed time. */
+  meta?: string
+  /** The viewer was asked to review this one. */
+  review?: boolean
+}>
 
 export type HomeUsage = Readonly<{
   id: string
@@ -210,53 +238,161 @@ const launchSeed = Math.floor(Math.random() * 1_000_000)
 
 const GAUGE_GRID = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' } as const
 
+const TONE_FILL: Record<HomeTone, string> = {
+  accent: 'bg-primary',
+  success: 'bg-success',
+  warning: 'bg-warning',
+  danger: 'bg-destructive',
+  info: 'bg-info',
+  neutral: 'bg-muted-foreground',
+}
+const TONE_STROKE: Record<HomeTone, string> = {
+  accent: 'stroke-primary',
+  success: 'stroke-success',
+  warning: 'stroke-warning',
+  danger: 'stroke-destructive',
+  info: 'stroke-info',
+  neutral: 'stroke-muted-foreground',
+}
+/** Bar segments run good to bad, so the bar reads left to right like a grade. */
+const TONE_ORDER: readonly HomeTone[] = [
+  'success',
+  'accent',
+  'info',
+  'warning',
+  'danger',
+  'neutral',
+]
+
+/** What is left of a quota, as a color: accent, then warning under a quarter, danger under a tenth. */
+export const homeUsageTone = (percentLeft: number): HomeTone =>
+  percentLeft < 10 ? 'danger' : percentLeft < 25 ? 'warning' : 'accent'
+
+/** A row's state as a dot; a live one pulses. */
+function Dot(props: { tone?: HomeTone; live?: boolean }) {
+  return (
+    <span aria-hidden="true" class="relative flex size-2 shrink-0">
+      <Show when={props.live}>
+        <span
+          class={cn(
+            'absolute inline-flex size-full animate-ping rounded-full opacity-50 motion-reduce:animate-none',
+            TONE_FILL[props.tone ?? 'neutral']
+          )}
+        />
+      </Show>
+      <span
+        class={cn('relative inline-flex size-2 rounded-full', TONE_FILL[props.tone ?? 'neutral'])}
+      />
+    </span>
+  )
+}
+
+/** A widget's rows at a glance: one segment per row, colored by its state, good to bad. */
+function ToneBar(props: { rows: readonly HomeRow[]; label: string }) {
+  const tones = () =>
+    props.rows
+      .map((row) => row.tone ?? 'neutral')
+      .toSorted((a, b) => TONE_ORDER.indexOf(a) - TONE_ORDER.indexOf(b))
+  return (
+    <div role="img" aria-label={props.label} class="flex h-1 gap-0.5 px-2">
+      <For each={tones()}>
+        {(tone) => <span class={cn('min-w-1 flex-1 rounded-full', TONE_FILL[tone])} />}
+      </For>
+    </div>
+  )
+}
+
+/** One state per tone, counted, for a bar's accessible name: "2 Checks passed, 1 Checks failing". */
+const toneSummary = (rows: readonly HomeRow[]) => {
+  const counts = new Map<string, number>()
+  for (const row of rows) {
+    const name = row.status?.split(' · ').at(-1) ?? 'Open'
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return [...counts].map(([name, count]) => `${count} ${name}`).join(', ')
+}
+
 /**
- * One subscription as a semicircle: the track, the arc filled to what is left,
- * the percentage under the arc's opening and the short name below.
+ * One subscription as a ring: the track, the arc filled to what is left in a
+ * color that warns as it runs low, the percentage inside and the short name below.
  */
-function UsageGauge(props: { usage: HomeUsage }) {
+function UsageGauge(props: { usage: HomeUsage; onOpen?: () => void }) {
   const value = () => Math.round(Math.max(0, Math.min(100, props.usage.percentLeft)))
   return (
-    <div
-      role="meter"
-      aria-label={`${props.usage.label} left`}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={value()}
-      aria-valuetext={`${value()}% left`}
-      title={[props.usage.label, props.usage.resets].filter(Boolean).join(' · ')}
-      class="flex min-w-0 flex-col items-center"
+    <Button variant="ghost" size="sm" class="h-auto min-w-0 flex-col" onClick={props.onOpen}>
+      <div
+        role="meter"
+        aria-label={`${props.usage.label} left`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={value()}
+        aria-valuetext={`${value()}% left`}
+        title={[props.usage.label, props.usage.resets].filter(Boolean).join(' · ')}
+        class="flex w-full min-w-0 flex-col items-center gap-1 py-1.5"
+      >
+        <svg viewBox="0 0 60 60" class="size-14!" aria-hidden="true">
+          <circle
+            cx="30"
+            cy="30"
+            r="24"
+            fill="none"
+            stroke-width="6"
+            class="stroke-foreground/10"
+          />
+          <circle
+            cx="30"
+            cy="30"
+            r="24"
+            fill="none"
+            stroke-width="6"
+            stroke-linecap="round"
+            pathLength="100"
+            stroke-dasharray={`${homeGaugeArc(props.usage.percentLeft)} 100`}
+            transform="rotate(-90 30 30)"
+            class={cn(TONE_STROKE[homeUsageTone(props.usage.percentLeft)], {
+              invisible: value() === 0,
+            })}
+          />
+          <text
+            x="30"
+            y="36"
+            text-anchor="middle"
+            class="fill-current text-base font-semibold tabular-nums"
+          >
+            {value()}
+          </text>
+        </svg>
+        <span class="w-full truncate text-center text-xs font-normal text-muted-foreground">
+          {homeGaugeLabel(props.usage.label)}
+        </span>
+      </div>
+    </Button>
+  )
+}
+
+/** How much of a list is done, as a small ring beside its count. */
+function DoneRing(props: { done: number; total: number }) {
+  return (
+    <svg
+      viewBox="0 0 18 18"
+      class="size-4 shrink-0"
+      role="img"
+      aria-label={`${props.done} of ${props.total} done`}
     >
-      <svg viewBox="0 0 100 56" class="w-full max-w-28" aria-hidden="true">
-        <path
-          d="M 8 50 A 42 42 0 0 1 92 50"
-          fill="none"
-          stroke-width="8"
-          stroke-linecap="round"
-          class="stroke-muted"
-        />
-        <path
-          d="M 8 50 A 42 42 0 0 1 92 50"
-          fill="none"
-          stroke-width="8"
-          stroke-linecap="round"
-          pathLength="100"
-          stroke-dasharray={`${homeGaugeArc(props.usage.percentLeft)} 100`}
-          class={cn('stroke-primary', { invisible: value() === 0 })}
-        />
-        <text
-          x="50"
-          y="50"
-          text-anchor="middle"
-          class="fill-current text-xl font-medium tabular-nums"
-        >
-          {value()}%
-        </text>
-      </svg>
-      <span class="w-full truncate text-center text-xs text-muted-foreground">
-        {homeGaugeLabel(props.usage.label)}
-      </span>
-    </div>
+      <circle cx="9" cy="9" r="7" fill="none" stroke-width="3" class="stroke-foreground/15" />
+      <circle
+        cx="9"
+        cy="9"
+        r="7"
+        fill="none"
+        stroke-width="3"
+        stroke-linecap="round"
+        pathLength="100"
+        stroke-dasharray={`${props.total ? (props.done / props.total) * 100 : 0} 100`}
+        transform="rotate(-90 9 9)"
+        class={cn('stroke-primary', { invisible: props.done === 0 })}
+      />
+    </svg>
   )
 }
 
@@ -288,19 +424,35 @@ const MOVE_HINT = 'Drag to move, or press Alt with an arrow key.'
 function Widget(props: {
   id: HomeWidgetId
   title: string
+  icon: JSX.Element
   count?: number
+  /** The count is a call to act: drawn as the accent badge. */
+  urgent?: boolean
+  /** Items Home had no room for. */
+  hidden?: number
+  /** What the header opens, for its tooltip; the header is plain text without `onOpen`. */
+  opens?: string
+  onOpen?: () => void
   action?: JSX.Element
   drag?: WidgetDrag
   children: JSX.Element
 }) {
+  const heading = () => (
+    <span class="flex min-w-0 items-center gap-2">
+      <span class="flex size-6 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary [&_svg]:size-3.5">
+        {props.icon}
+      </span>
+      <span class="truncate text-sm font-semibold">{props.title}</span>
+    </span>
+  )
   return (
     <section
       aria-label={props.title}
       data-home-widget={props.id}
       class={cn(
-        'flex min-h-0 min-w-0 shrink-0 flex-col gap-2 overflow-hidden rounded-xl border border-border bg-card/80 px-3.5 pt-3 pb-2 text-card-foreground backdrop-blur-md transition-opacity',
+        'group/widget flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden rounded-2xl border border-foreground/10 bg-card/60 px-2.5 pt-2.5 pb-2 text-card-foreground shadow-lg backdrop-blur-xl backdrop-saturate-150 transition-opacity',
         {
-          'opacity-60 shadow-lg': props.drag?.dragging,
+          'opacity-60': props.drag?.dragging,
           'border-t-2 border-t-primary': props.drag?.drop === 'before',
           'border-b-2 border-b-primary': props.drag?.drop === 'after',
         }
@@ -309,40 +461,67 @@ function Widget(props: {
       onDrop={(event) => props.drag?.onDrop(event)}
     >
       <header
-        class={cn('flex min-h-6 min-w-0 items-center gap-2 rounded-sm', {
+        class={cn('flex min-h-7 min-w-0 items-center gap-1.5 rounded-sm', {
           'cursor-grab active:cursor-grabbing': props.drag?.draggable,
         })}
         draggable={props.drag?.draggable}
         onDragStart={(event) => props.drag?.onDragStart(event)}
         onDragEnd={() => props.drag?.onDragEnd()}
       >
-        <Show when={props.drag}>
-          {(drag) => (
+        <h2 class="flex min-w-0 flex-1">
+          <Show when={props.onOpen} fallback={<span class="flex min-w-0 px-1">{heading()}</span>}>
             <ActionButton
               variant="ghost"
-              size="icon-2xs"
-              aria-label={`Move ${props.title}`}
-              aria-description={MOVE_HINT}
-              tooltip={MOVE_HINT}
-              onKeyDown={(event: KeyboardEvent) => drag().onKeyDown(event)}
+              size="sm"
+              class="min-w-0 justify-start"
+              tooltip={props.opens}
+              onClick={() => props.onOpen?.()}
             >
-              <GripVertical aria-hidden="true" />
+              {heading()}
             </ActionButton>
+          </Show>
+        </h2>
+        <span class="flex items-center">{props.action}</span>
+        <Show when={props.hidden}>
+          <span class="text-xs text-muted-foreground tabular-nums">+{props.hidden}</span>
+        </Show>
+        <Show when={props.count}>
+          <Show
+            when={props.urgent}
+            fallback={<span class="px-1 text-sm font-semibold tabular-nums">{props.count}</span>}
+          >
+            <Badge>{props.count}</Badge>
+          </Show>
+        </Show>
+        <Show when={props.drag}>
+          {(drag) => (
+            <span class="opacity-0 transition-opacity group-hover/widget:opacity-100 focus-within:opacity-100">
+              <ActionButton
+                variant="ghost"
+                size="icon-2xs"
+                aria-label={`Move ${props.title}`}
+                aria-description={MOVE_HINT}
+                tooltip={MOVE_HINT}
+                onKeyDown={(event: KeyboardEvent) => drag().onKeyDown(event)}
+              >
+                <GripVertical aria-hidden="true" />
+              </ActionButton>
+            </span>
           )}
         </Show>
-        <h2 class="truncate text-sm font-medium">{props.title}</h2>
-        <Show when={props.count}>
-          <Badge>{props.count}</Badge>
-        </Show>
-        <span class="ms-auto flex items-center">{props.action}</span>
       </header>
       {props.children}
     </section>
   )
 }
 
-function Empty(props: { children: JSX.Element }) {
-  return <p class="truncate py-1 text-sm text-muted-foreground">{props.children}</p>
+function Empty(props: { icon?: JSX.Element; children: JSX.Element }) {
+  return (
+    <p class="flex min-w-0 items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0">
+      {props.icon}
+      <span class="truncate">{props.children}</span>
+    </p>
+  )
 }
 
 /**
@@ -380,6 +559,7 @@ function RowList<T>(props: {
   )
 }
 
+/** One line per row: state dot, reference, title, muted context, then a figure at the end. */
 function Rows(props: {
   rows?: readonly HomeRow[]
   visible: number
@@ -395,17 +575,35 @@ function Rows(props: {
             type="button"
             class="text-start"
             dense
-            description={row.detail}
-            truncateDescription
-            stackTrailing={false}
+            tooltip={row.status}
+            leading={<Dot tone={row.tone} live={row.live} />}
             trailing={
-              row.status ? (
-                <span class="text-xs text-muted-foreground">{row.status}</span>
+              row.review || row.meta ? (
+                <>
+                  <Show when={row.review}>
+                    <Eye class="size-3.5 text-primary" aria-label="Review requested" />
+                  </Show>
+                  <Show when={row.meta}>
+                    <span class="font-mono text-xs tabular-nums">{row.meta}</span>
+                  </Show>
+                </>
               ) : undefined
             }
             onClick={() => props.onOpen?.(row.id)}
           >
-            {row.title}
+            <span class="flex min-w-0 items-baseline gap-2">
+              <Show when={row.reference}>
+                <span class="shrink-0 font-mono text-xs text-muted-foreground">
+                  {row.reference}
+                </span>
+              </Show>
+              <span class="min-w-0 truncate font-medium">{row.title}</span>
+              <Show when={row.detail}>
+                <span class="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground">
+                  {row.detail}
+                </span>
+              </Show>
+            </span>
           </ListRow>
         )}
       </RowList>
@@ -621,15 +819,9 @@ export function HomeView(props: HomeViewProps) {
     if (id !== 'usage') return visible(id)
     return homeUsageShown(settings().usageView, props.data?.usage?.length ?? 0, visible(id))
   }
-  const link = (label: string, id: HomeWidgetId, total: number, open: () => void) => {
-    const hidden =
-      Math.max(0, Math.min(total, MAX_ROWS) - shownItems(id)) + Math.max(0, total - MAX_ROWS)
-    return (
-      <Button variant="ghost" size="2xs" onClick={open}>
-        {hidden ? `${label} +${hidden}` : label}
-      </Button>
-    )
-  }
+  const hidden = (id: HomeWidgetId, total: number) =>
+    Math.max(0, Math.min(total, MAX_ROWS) - shownItems(id)) + Math.max(0, total - MAX_ROWS)
+  let reminderInput: HTMLInputElement | undefined
 
   const widget = (id: HomeWidgetId, drag: WidgetDrag): JSX.Element => {
     switch (id) {
@@ -638,47 +830,93 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Needs you"
+            icon={<Inbox aria-hidden="true" />}
             count={pending().length}
+            urgent
+            hidden={hidden(id, pending().length)}
+            opens="Inbox"
+            onOpen={() => props.onOpenApp?.('inbox')}
             drag={drag}
-            action={link('Inbox', id, pending().length, () => props.onOpenApp?.('inbox'))}
           >
-            <Show when={pending().length} fallback={<Empty>All clear</Empty>}>
-              <RowList items={pending()} visible={visible(id)} gap="loose">
-                {(approval) => (
-                  <div class="flex min-w-0 flex-col gap-1">
-                    <ListRow
-                      as="button"
-                      type="button"
-                      class="text-start"
-                      dense
-                      description={approval.detail}
-                      truncateDescription
-                      stackTrailing={false}
-                      trailing={<span class="text-xs text-muted-foreground">{approval.who}</span>}
-                      onClick={() => props.onOpenApproval?.(approval.id)}
-                    >
-                      {approval.title}
-                    </ListRow>
-                    <Show when={approval.choices.length}>
-                      <div class="flex flex-wrap gap-1.5">
-                        <For each={approval.choices}>
-                          {(choice) => (
-                            <Button
-                              size="xs"
-                              variant={choice.primary ? 'default' : 'outline'}
-                              onClick={() => {
-                                setAnswered((all) => ({ ...all, [approval.id]: choice.id }))
-                                props.onAnswer?.(approval.id, choice.id)
-                              }}
-                            >
-                              {choice.label}
-                            </Button>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
-                  </div>
-                )}
+            <Show
+              when={pending().length}
+              fallback={
+                <Empty icon={<CircleCheck class="text-success" aria-hidden="true" />}>
+                  All clear
+                </Empty>
+              }
+            >
+              <RowList items={pending()} visible={visible(id)}>
+                {(approval) => {
+                  const answer = (choiceId: string) => {
+                    setAnswered((all) => ({ ...all, [approval.id]: choiceId }))
+                    props.onAnswer?.(approval.id, choiceId)
+                  }
+                  const yes = () => approval.choices.find((choice) => choice.primary)
+                  const no = () => approval.choices.find((choice) => !choice.primary)
+                  /** Approve and deny draw as a check and a cross; any other set keeps its words. */
+                  const pair = () => approval.choices.length === 2 && yes() && no()
+                  return (
+                    <div class="flex min-w-0 items-center gap-1">
+                      <ListRow
+                        as="button"
+                        type="button"
+                        class="min-w-0 flex-1 text-start"
+                        dense
+                        tooltip={[approval.who, approval.detail].filter(Boolean).join(' · ')}
+                        leading={
+                          <span
+                            aria-hidden="true"
+                            class="flex size-5 items-center justify-center rounded-md bg-primary/15 text-xs font-semibold text-primary"
+                          >
+                            {approval.who.slice(0, 1).toUpperCase()}
+                          </span>
+                        }
+                        trailing={
+                          approval.choices.length ? undefined : <ChevronRight aria-hidden="true" />
+                        }
+                        onClick={() => props.onOpenApproval?.(approval.id)}
+                      >
+                        <span class="font-medium">{approval.title}</span>
+                      </ListRow>
+                      <Show
+                        when={pair()}
+                        fallback={
+                          <For each={approval.choices}>
+                            {(choice) => (
+                              <Button
+                                size="xs"
+                                variant={choice.primary ? 'default' : 'outline'}
+                                onClick={() => answer(choice.id)}
+                              >
+                                {choice.label}
+                              </Button>
+                            )}
+                          </For>
+                        }
+                      >
+                        <ActionButton
+                          variant="default"
+                          size="icon-xs"
+                          aria-label={yes()!.label}
+                          tooltip={yes()!.label}
+                          onClick={() => answer(yes()!.id)}
+                        >
+                          <Check aria-hidden="true" />
+                        </ActionButton>
+                        <ActionButton
+                          variant="outline"
+                          size="icon-xs"
+                          aria-label={no()!.label}
+                          tooltip={no()!.label}
+                          onClick={() => answer(no()!.id)}
+                        >
+                          <X aria-hidden="true" />
+                        </ActionButton>
+                      </Show>
+                    </div>
+                  )
+                }}
               </RowList>
             </Show>
           </Widget>
@@ -688,11 +926,12 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Running now"
+            icon={<Activity aria-hidden="true" />}
             count={props.data?.running?.length}
+            hidden={hidden(id, props.data?.running?.length ?? 0)}
+            opens="Sessions"
+            onOpen={() => props.onOpenApp?.('sessions')}
             drag={drag}
-            action={link('Sessions', id, props.data?.running?.length ?? 0, () =>
-              props.onOpenApp?.('sessions')
-            )}
           >
             <Rows
               rows={props.data?.running}
@@ -707,11 +946,12 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Pull requests"
+            icon={<GitPullRequest aria-hidden="true" />}
             count={props.data?.pullRequests?.length}
+            hidden={hidden(id, props.data?.pullRequests?.length ?? 0)}
+            opens="Source control"
+            onOpen={() => props.onOpenApp?.('source-control')}
             drag={drag}
-            action={link('All', id, props.data?.pullRequests?.length ?? 0, () =>
-              props.onOpenApp?.('source-control')
-            )}
           >
             <Show
               when={!props.data?.pullRequestsDisconnected}
@@ -729,6 +969,12 @@ export function HomeView(props: HomeViewProps) {
                 </div>
               }
             >
+              <Show when={props.data?.pullRequests?.length}>
+                <ToneBar
+                  rows={props.data!.pullRequests!}
+                  label={toneSummary(props.data!.pullRequests!)}
+                />
+              </Show>
               <Rows
                 rows={props.data?.pullRequests}
                 visible={visible(id)}
@@ -743,10 +989,14 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Usage left"
+            icon={<Gauge aria-hidden="true" />}
+            hidden={hidden(id, props.data?.usage?.length ?? 0)}
+            opens="Usage"
+            onOpen={() => props.onOpenApp?.('usage')}
             drag={drag}
             action={
-              <span class="flex items-center gap-0.5">
-                <Show when={props.data?.usage?.length}>
+              <Show when={props.data?.usage?.length}>
+                <span class="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/widget:opacity-100 focus-within:opacity-100">
                   <ActionButton
                     variant="ghost"
                     size="icon-2xs"
@@ -760,18 +1010,15 @@ export function HomeView(props: HomeViewProps) {
                   <ActionButton
                     variant="ghost"
                     size="icon-2xs"
-                    aria-label="Gauges"
+                    aria-label="Rings"
                     aria-pressed={settings().usageView === 'gauges'}
-                    tooltip="Gauges"
+                    tooltip="Rings"
                     onClick={() => update({ ...settings(), usageView: 'gauges' })}
                   >
                     <Gauge aria-hidden="true" />
                   </ActionButton>
-                </Show>
-                {link('Usage', id, props.data?.usage?.length ?? 0, () =>
-                  props.onOpenApp?.('usage')
-                )}
-              </span>
+                </span>
+              </Show>
             }
           >
             <Show
@@ -796,10 +1043,12 @@ export function HomeView(props: HomeViewProps) {
                   fallback={
                     <RowList items={usage()} visible={visible(id)} gap="loose">
                       {(row) => (
-                        <div class="flex min-w-0 flex-col gap-1 pb-1" title={row.resets}>
+                        <div class="flex min-w-0 flex-col gap-1 px-2 pb-1" title={row.resets}>
                           <span class="flex min-w-0 items-baseline gap-2 text-sm">
                             <span class="truncate">{row.label}</span>
-                            <span class="ms-auto tabular-nums">{Math.round(row.percentLeft)}%</span>
+                            <span class="ms-auto font-semibold tabular-nums">
+                              {Math.round(row.percentLeft)}%
+                            </span>
                           </span>
                           <Progress
                             aria-label={`${row.label} left`}
@@ -811,12 +1060,14 @@ export function HomeView(props: HomeViewProps) {
                     </RowList>
                   }
                 >
-                  <RowList items={homeGaugeRows(usage())} visible={visible(id)} gap="loose">
+                  <RowList items={homeGaugeRows(usage())} visible={visible(id)} gap="tight">
                     {(row) => (
-                      <div
-                        class={cn('grid gap-3 pb-1', GAUGE_GRID[homeGaugeColumns(usage().length)])}
-                      >
-                        <For each={row}>{(gauge) => <UsageGauge usage={gauge} />}</For>
+                      <div class={cn('grid gap-2', GAUGE_GRID[homeGaugeColumns(usage().length)])}>
+                        <For each={row}>
+                          {(gauge) => (
+                            <UsageGauge usage={gauge} onOpen={() => props.onOpenApp?.('usage')} />
+                          )}
+                        </For>
                       </div>
                     )}
                   </RowList>
@@ -830,23 +1081,25 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Reminders"
+            icon={<Bell aria-hidden="true" />}
             count={openReminders()}
+            hidden={Math.max(0, reminders().length - visible(id))}
+            opens="Add a reminder"
+            onOpen={() => reminderInput?.focus()}
             drag={drag}
             action={
-              <Show when={reminders().length > visible(id)}>
-                <span class="text-xs text-muted-foreground">
-                  +{reminders().length - visible(id)}
-                </span>
+              <Show when={reminders().length}>
+                <DoneRing done={reminders().length - openReminders()} total={reminders().length} />
               </Show>
             }
           >
             <Show when={reminders().length}>
               <RowList items={reminders().toReversed()} visible={visible(id)} gap="tight">
                 {(reminder) => (
-                  <div class="flex min-w-0 items-center gap-2">
+                  <div class="group/reminder flex min-w-0 items-center gap-2 px-2">
                     <Checkbox
-                      class="min-w-0 flex-1"
-                      label={reminder.text}
+                      class="min-w-0 flex-1 items-center [&>div]:min-w-0"
+                      label={<span class="block truncate">{reminder.text}</span>}
                       checked={reminder.done}
                       onChange={(done: boolean) =>
                         setReminders((list) =>
@@ -859,37 +1112,43 @@ export function HomeView(props: HomeViewProps) {
                     >
                       {(due) => (
                         <span
+                          title={due().label}
                           class={cn('shrink-0 text-xs text-muted-foreground tabular-nums', {
                             'text-warning': due().overdue && !reminder.done,
                           })}
                         >
-                          {due().label}
+                          {due().short}
                         </span>
                       )}
                     </Show>
-                    <ActionButton
-                      variant="ghost"
-                      size="icon-2xs"
-                      aria-label={`Remove ${reminder.text}`}
-                      tooltip="Remove"
-                      onClick={() =>
-                        setReminders((list) => list.filter((r) => r.id !== reminder.id))
-                      }
-                    >
-                      <X aria-hidden="true" />
-                    </ActionButton>
+                    <span class="opacity-0 transition-opacity group-hover/reminder:opacity-100 focus-within:opacity-100">
+                      <ActionButton
+                        variant="ghost"
+                        size="icon-2xs"
+                        aria-label={`Remove ${reminder.text}`}
+                        tooltip="Remove"
+                        onClick={() =>
+                          setReminders((list) => list.filter((r) => r.id !== reminder.id))
+                        }
+                      >
+                        <X aria-hidden="true" />
+                      </ActionButton>
+                    </span>
                   </div>
                 )}
               </RowList>
             </Show>
             <form
-              class="flex min-w-0 items-center gap-1"
+              class="flex min-w-0 items-center gap-1 px-1"
               onSubmit={(event) => {
                 event.preventDefault()
                 addReminder()
               }}
             >
               <Input
+                ref={(element: HTMLInputElement) => {
+                  reminderInput = element
+                }}
                 class="min-w-0 flex-1"
                 aria-label="Add a reminder"
                 placeholder="Add a reminder"
@@ -951,7 +1210,15 @@ export function HomeView(props: HomeViewProps) {
         )
       case 'recent':
         return (
-          <Widget id={id} title="Recent sessions" drag={drag}>
+          <Widget
+            id={id}
+            title="Recent sessions"
+            icon={<History aria-hidden="true" />}
+            hidden={hidden(id, props.data?.recent?.length ?? 0)}
+            opens="Sessions"
+            onOpen={() => props.onOpenApp?.('sessions')}
+            drag={drag}
+          >
             <Rows
               rows={props.data?.recent}
               visible={visible(id)}
@@ -965,12 +1232,16 @@ export function HomeView(props: HomeViewProps) {
           <Widget
             id={id}
             title="Tasks"
+            icon={<ListTodo aria-hidden="true" />}
             count={props.data?.tasks?.length}
+            hidden={hidden(id, props.data?.tasks?.length ?? 0)}
+            opens="Board"
+            onOpen={() => props.onOpenApp?.('kanban')}
             drag={drag}
-            action={link('Board', id, props.data?.tasks?.length ?? 0, () =>
-              props.onOpenApp?.('kanban')
-            )}
           >
+            <Show when={props.data?.tasks?.length}>
+              <ToneBar rows={props.data!.tasks!} label={toneSummary(props.data!.tasks!)} />
+            </Show>
             <Rows
               rows={props.data?.tasks}
               visible={visible(id)}
@@ -1087,7 +1358,7 @@ export function HomeView(props: HomeViewProps) {
             <div
               ref={setGrid}
               class={cn(
-                'mt-5 grid shrink-0 grid-cols-1 gap-4 min-[900px]:max-h-160 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:shrink',
+                'mt-5 grid shrink-0 grid-cols-1 gap-3.5 min-[900px]:max-h-160 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:shrink',
                 {
                   'min-[900px]:grid-cols-2': columns().length > 1,
                 }
@@ -1097,7 +1368,7 @@ export function HomeView(props: HomeViewProps) {
                 {(column) => (
                   <div
                     data-home-column
-                    class="flex min-w-0 flex-col gap-4 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden"
+                    class="flex min-w-0 flex-col gap-3.5 min-[900px]:h-full min-[900px]:min-h-0 min-[900px]:overflow-hidden"
                     onDragOver={(event) => {
                       if (!dragging()) return
                       event.preventDefault()

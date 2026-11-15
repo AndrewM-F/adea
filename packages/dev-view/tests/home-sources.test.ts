@@ -46,13 +46,16 @@ const catalog = {
 }
 
 describe('running and recent sessions', () => {
-  test('running rows show title, project · branch · elapsed and state', () => {
+  test('running rows show title, project · branch, elapsed and a live accent dot', () => {
     expect(homeRunningRows([run('s1', 'working')], catalog, NOW)).toEqual([
       {
         id: 's1',
         title: 'Usage store refactor',
-        detail: 'adea · feat/usage-store · 12m 0s',
+        detail: 'adea · feat/usage-store',
         status: 'Working',
+        tone: 'accent',
+        live: true,
+        meta: '12m',
       },
     ])
   })
@@ -68,6 +71,7 @@ describe('running and recent sessions', () => {
         id: 's2',
         title: 'Sidebar overflow fix',
         detail: 'adea · fix/sidebar',
+        tone: 'success',
       }),
     ])
   })
@@ -121,12 +125,20 @@ describe('pull requests', () => {
       viewers
     )
     expect(rows).toEqual([
-      { id: 'gl:adea/ui!12', title: '!12 Tokens', detail: 'Review requested', status: '2 running' },
+      {
+        id: 'gl:adea/ui!12',
+        title: 'Tokens',
+        reference: '!12',
+        status: 'Review requested · 2 running',
+        tone: 'warning',
+        review: true,
+      },
       {
         id: 'gl:adea/adea!228',
-        title: '!228 Home view',
-        detail: undefined,
+        title: 'Home view',
+        reference: '!228',
         status: 'Checks passed',
+        tone: 'success',
       },
     ])
   })
