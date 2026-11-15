@@ -144,6 +144,9 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
   ]
 }
 
+/** The chords that also run while a text field outside a terminal has focus (Mac, Cmd held). */
+const FIELD_CHORDS: ReadonlySet<string> = new Set(['dev.new-terminal', 'dev.new-agent-terminal'])
+
 export function createDevKeyboardController(options: {
   target: EventTarget
   actions: DevShortcutActions
@@ -154,14 +157,21 @@ export function createDevKeyboardController(options: {
   const handler = (event: Event) => {
     const keyEvent = event as KeyboardEvent
     if (keyEvent.repeat) return
+    let fromField = false
     if (isTerminalTarget(keyEvent.target)) {
       if (!terminalYieldsChord(keyEvent, options.mac)) return
-    } else if (isEditableTarget(keyEvent.target)) return
+    } else if (isEditableTarget(keyEvent.target)) {
+      // A text field keeps its own keys. On a Mac a Cmd chord types nothing, so the two that open
+      // a terminal still work from one (the Browser pane's address field, a search box): pressed
+      // there they did nothing at all, which read as the shortcut being dead.
+      if (!(options.mac ?? isMacPlatform()) || keyEvent.metaKey !== true) return
+      fromField = true
+    }
     // On a Mac a bare Ctrl+letter is a shell key (Ctrl+W, Ctrl+D, Ctrl+T), never the Cmd chord,
     // also when focus sits on a pane outside its terminal.
     else if (isBareControlOnMac(keyEvent, options.mac)) return
     const shortcut = shortcuts.find((candidate) => candidate.test(keyEvent))
-    if (shortcut) shortcut.run(keyEvent)
+    if (shortcut && (!fromField || FIELD_CHORDS.has(shortcut.id))) shortcut.run(keyEvent)
   }
   options.target.addEventListener('keydown', handler)
   return {

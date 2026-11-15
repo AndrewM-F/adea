@@ -84,6 +84,8 @@ import {
   launchWithin,
   isTerminalPlaceholderLeaf,
   replaceLeaf,
+  endedTerminalLeafId,
+  terminalsLeftBehind,
   terminatesOnLastClose,
 } from './terminal/terminal-close'
 import type { ClipboardOutcome } from './terminal/clipboard'
@@ -873,15 +875,52 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       expected ?? null
     )
   }
+  // Terminals a pane found exited. Their panes show "This terminal has ended." and count as empty.
+  const [endedTerminals, setEndedTerminals] = createSignal<ReadonlySet<string>>(new Set())
+  const noteTerminalEnded = (terminalId: string) => {
+    if (!endedTerminals().has(terminalId))
+      setEndedTerminals(new Set([...endedTerminals(), terminalId]))
+  }
   // A restored layout keeps its saved pane ids; new ids are numbered above them.
   nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(layout()))
   const updateLayout = (update: (state: DevLayoutState) => DevLayoutState) => {
-    const next = update(layout())
+    const before = layout()
+    const next = update(before)
     setLayout(next)
+    endTerminalsLeftBehind(before, next)
     schedulePreferences(next)
     return next
   }
   const canManageTerminal = () => capabilities().get('dev.terminal.manage')?.granted === true
+  /**
+   * Ends the split terminals a layout change left with no pane and no way to reopen one. Until
+   * then a closed pane's terminal keeps running, so Reopen pane brings it back as it was.
+   */
+  const endTerminalsLeftBehind = (before: DevLayoutState, after: DevLayoutState) => {
+    const scope = activeScope()
+    const runtimeSessionId = selectedSession()
+    const worktreeId = selectedSessionWorktreeId()
+    if (!scope || !runtimeSessionId || !worktreeId || fixtureMode() || !canManageTerminal()) return
+    const left = terminalsLeftBehind({
+      before,
+      after,
+      primaryTerminalId: selectedSessionRecord()?.terminalId,
+    }).filter((terminalId) => !endedTerminals().has(terminalId))
+    if (left.length === 0) return
+    void loadTerminals().then((terminals) => {
+      for (const terminalId of left)
+        // Resolved within this session only; a terminal that is already gone answers false.
+        void terminals
+          .terminateSessionTerminal({
+            execute: (command) => props.runtime.execute(command),
+            scope,
+            runtimeSessionId,
+            worktreeId,
+            terminalId,
+          })
+          .catch(() => false)
+    })
+  }
   /**
    * Real close semantics for the last terminal leaf: when closing a leaf
    * empties the center onto the placeholder and that leaf carried the
@@ -1044,6 +1083,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
     const stillHere = () => selectedSession() === target.runtimeSessionId && hasRoom()
     const showHarnessTerminal = (terminalId: string) => {
+      // The launch can answer with the run already going; its pane is focused, not doubled.
+      const shown = listLeaves(layout().center).find(
+        (entry) => entry.pane === 'terminal' && entry.resourceId === terminalId
+      )
+      if (shown) {
+        updateLayout((state) => focusPane(state, shown.id))
+        focusPaneElement(shown.id, { typing: true })
+        setAnnouncement('The default harness is already running')
+        return
+      }
       const leaf: PaneLeaf = {
         kind: 'leaf',
         id: `dev-terminal-${++nextPaneId}`,
@@ -1121,10 +1170,26 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (record.terminalId) return
     void untrack(() => openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId))
   })
-  /** The terminal pane with nothing running in it, when there is one: a new terminal fills it. */
-  const emptyTerminalLeafId = () =>
-    listLeaves(layout().center).find(isTerminalPlaceholderLeaf)?.id ??
-    (selectedSessionRecord()?.terminalId ? undefined : firstUnboundTerminalLeafId())
+  /**
+   * The terminal pane with nothing running in it, when there is one: a new terminal fills it. That
+   * is the placeholder, an unbound pane with no primary terminal, or a pane whose terminal has
+   * exited (the focused one first), so a fresh terminal or harness replaces the dead pane instead
+   * of opening beside it.
+   */
+  const emptyTerminalLeafId = () => {
+    const state = layout()
+    const leaves = listLeaves(state.center)
+    const placeholder = leaves.find(isTerminalPlaceholderLeaf)?.id
+    if (placeholder) return placeholder
+    const primaryTerminalId = selectedSessionRecord()?.terminalId
+    if (!primaryTerminalId && firstUnboundTerminalLeafId()) return firstUnboundTerminalLeafId()
+    return endedTerminalLeafId({
+      leaves,
+      focusedLeafId: state.focusedLeafId,
+      primaryTerminalId,
+      ended: endedTerminals(),
+    })
+  }
   /**
    * ⌘T and ⌘⌥T: a terminal with the default shell, or with the default harness. Chat covers the
    * panes, so the session is shown as terminals first. Returns false when nothing can open.
@@ -1494,6 +1559,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     canManage={capabilities().get('dev.terminal.manage')?.granted}
                     {...(props.terminalAgentTools ? { agentTools: props.terminalAgentTools } : {})}
                     onNewTerminal={() => void startTerminal('device-default')}
+                    onEnded={noteTerminalEnded}
+                    onReplace={() => void startTerminal('device-default', leaf.id)}
                     openExternal={props.openExternalUrl ? openTerminalLink : undefined}
                   />
                 </Suspense>

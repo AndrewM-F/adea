@@ -160,6 +160,8 @@ export type TerminalPaneProps = {
    * cannot create terminals; the launch menu then has no such row.
    */
   onNewTerminal?: () => void
+  /** Told each time the stream to the terminal closes for good, as it does when the terminal exits. */
+  onConnectionClosed?: () => void
   /** Reports the user's confirmed shell choice; never called automatically. */
   onShellProfileSelected?: (profileId: string) => void
   /** Per-worktree seed for the bottom editor's command history. */
@@ -317,6 +319,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     onConnectionState: (state) => {
       setConnection(state)
       if (state === 'open') setConnectionError(null)
+      if (state === 'closed') props.onConnectionClosed?.()
     },
     onConnectionError: ({ code }) =>
       setConnectionError({ code, message: terminalConnectionErrorMessage(code) }),

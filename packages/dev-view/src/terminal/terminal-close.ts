@@ -39,6 +39,65 @@ export function terminatesOnLastClose(input: {
   )
 }
 
+type LayoutSnapshot = Readonly<{
+  center: PaneNode
+  closed: readonly Readonly<{ center: PaneNode }>[]
+}>
+
+function boundTerminalIds(node: PaneNode, into: Set<string>): void {
+  if (node.kind === 'leaf') {
+    if (node.pane === 'terminal' && node.resourceId !== undefined) into.add(node.resourceId)
+    return
+  }
+  for (const child of node.children) boundTerminalIds(child, into)
+}
+
+/** Every split terminal a layout can still show: in a pane now, or in a pane that can be reopened. */
+function reachableTerminalIds(state: LayoutSnapshot): Set<string> {
+  const ids = new Set<string>()
+  boundTerminalIds(state.center, ids)
+  for (const entry of state.closed) boundTerminalIds(entry.center, ids)
+  return ids
+}
+
+/**
+ * The split terminals a layout change left with no way back: shown or reopenable before, neither
+ * after. A closed pane stays reopenable until the next split or move clears the undo history, so
+ * its terminal lives until then; after that nothing in the app shows it and it would run unseen
+ * for good, so the caller ends it. The session's primary terminal is never listed: the last-pane
+ * close owns it (`terminatesOnLastClose`).
+ */
+export function terminalsLeftBehind(input: {
+  before: LayoutSnapshot
+  after: LayoutSnapshot
+  primaryTerminalId: string | undefined
+}): readonly string[] {
+  if (input.before === input.after) return []
+  const after = reachableTerminalIds(input.after)
+  return [...reachableTerminalIds(input.before)].filter(
+    (terminalId) => !after.has(terminalId) && terminalId !== input.primaryTerminalId
+  )
+}
+
+/**
+ * The pane to refill when a new terminal starts and a pane's terminal has exited: the focused pane
+ * when it is one of them, otherwise the first in reading order. An unbound pane shows the session's
+ * primary terminal.
+ */
+export function endedTerminalLeafId(input: {
+  leaves: readonly PaneLeaf[]
+  focusedLeafId: string
+  primaryTerminalId: string | undefined
+  ended: ReadonlySet<string>
+}): string | undefined {
+  const dead = input.leaves.filter((leaf) => {
+    if (leaf.pane !== 'terminal' || isTerminalPlaceholderLeaf(leaf)) return false
+    const terminalId = leaf.resourceId ?? input.primaryTerminalId
+    return terminalId !== undefined && input.ended.has(terminalId)
+  })
+  return (dead.find((leaf) => leaf.id === input.focusedLeafId) ?? dead[0])?.id
+}
+
 /**
  * A single-flight guard: `run` starts the task unless one is already in
  * flight, and resolves `undefined` for the ignored call. The flag is set

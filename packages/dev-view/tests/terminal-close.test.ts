@@ -10,9 +10,11 @@ import type {
 import {
   TERMINAL_PLACEHOLDER_PREFIX,
   createExclusiveRunner,
+  endedTerminalLeafId,
   isTerminalPlaceholderLeaf,
   launchWithin,
   replaceLeaf,
+  terminalsLeftBehind,
   terminatesOnLastClose,
 } from '../src/terminal/terminal-close'
 import {
@@ -468,5 +470,83 @@ describe('launchWithin', () => {
     expect(launch.dispatched()).toBe(1)
     answer.resolve('terminal')
     expect(outcome?.kind === 'dispatched' && (await outcome.late)).toBe('terminal')
+  })
+})
+
+const boundLeaf = (id: string, resourceId?: string): PaneLeaf => ({
+  kind: 'leaf',
+  id,
+  pane: 'terminal',
+  ...(resourceId !== undefined ? { resourceId } : {}),
+})
+const rowOf = (id: string, first: PaneLeaf, second: PaneLeaf) => ({
+  kind: 'split' as const,
+  id,
+  direction: 'row' as const,
+  ratio: 0.5,
+  children: [first, second] as [PaneLeaf, PaneLeaf],
+})
+
+describe('terminals whose pane is gone for good', () => {
+  const shell = boundLeaf('dev-terminal-1', 'shell')
+  const harness = boundLeaf('dev-terminal-2', 'harness')
+  const open = { center: rowOf('dev-split-2', shell, harness), closed: [] }
+  // Cmd+W on the harness pane: the layout before it is kept, so Reopen pane can bring it back.
+  const closed = { center: shell, closed: [{ center: open.center }] }
+
+  test('a closed pane keeps its terminal while it can still be reopened', () => {
+    expect(
+      terminalsLeftBehind({ before: open, after: closed, primaryTerminalId: undefined })
+    ).toEqual([])
+    // Reopening restores the pane; nothing was lost on the way.
+    expect(
+      terminalsLeftBehind({ before: closed, after: open, primaryTerminalId: undefined })
+    ).toEqual([])
+  })
+
+  test('the terminal is listed once a split clears the undo history', () => {
+    const fresh = boundLeaf('dev-terminal-3', 'fresh')
+    const split = { center: rowOf('dev-split-3', shell, fresh), closed: [] }
+    expect(
+      terminalsLeftBehind({ before: closed, after: split, primaryTerminalId: undefined })
+    ).toEqual(['harness'])
+  })
+
+  test('a terminal still shown in another pane, and the primary terminal, are never listed', () => {
+    const twice = {
+      center: rowOf('dev-split-4', harness, boundLeaf('dev-pane-4', 'harness')),
+      closed: [],
+    }
+    const once = { center: harness, closed: [] }
+    expect(
+      terminalsLeftBehind({ before: twice, after: once, primaryTerminalId: undefined })
+    ).toEqual([])
+    const gone = { center: boundLeaf('dev-terminal-5', 'other'), closed: [] }
+    expect(terminalsLeftBehind({ before: open, after: gone, primaryTerminalId: 'shell' })).toEqual([
+      'harness',
+    ])
+    expect(
+      terminalsLeftBehind({ before: open, after: open, primaryTerminalId: undefined })
+    ).toEqual([])
+  })
+
+  test('a new terminal refills the pane of an exited one, the focused pane first', () => {
+    const leaves = [boundLeaf('a', 'one'), boundLeaf('b'), boundLeaf('c', 'three')]
+    const pick = (focusedLeafId: string, ended: string[], primaryTerminalId?: string) =>
+      endedTerminalLeafId({ leaves, focusedLeafId, primaryTerminalId, ended: new Set(ended) })
+    expect(pick('a', [])).toBeUndefined()
+    expect(pick('a', ['three'])).toBe('c')
+    expect(pick('c', ['one', 'three'])).toBe('c')
+    // An unbound pane shows the primary terminal.
+    expect(pick('a', ['primary'], 'primary')).toBe('b')
+    expect(pick('a', ['primary'])).toBeUndefined()
+    expect(
+      endedTerminalLeafId({
+        leaves: [boundLeaf(`${TERMINAL_PLACEHOLDER_PREFIX}1`)],
+        focusedLeafId: 'x',
+        primaryTerminalId: 'primary',
+        ended: new Set(['primary']),
+      })
+    ).toBeUndefined()
   })
 })

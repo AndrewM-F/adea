@@ -40,6 +40,8 @@ type RuntimeTerminalState =
       reason: DevErrorCode
       message: string
       retryable: boolean
+      /** The terminal's process has exited; the pane offers a new terminal in its place. */
+      ended?: true
     }>
   | Readonly<{
       status: 'ready'
@@ -61,6 +63,10 @@ export type RuntimeTerminalPaneProps = Readonly<{
   canManage?: boolean
   /** Opens a new terminal started with the chosen shell profile. */
   onNewTerminal?: () => void
+  /** Told when this pane's terminal turns out to have exited, so a new one can take the pane. */
+  onEnded?: (terminalId: string) => void
+  /** Starts a new terminal in this pane, in place of one that has exited. */
+  onReplace?: () => void
   /** Voice input and a file picker for the agent toolbar, when the host has them. */
   agentTools?: TerminalAgentTools
   /** The consented external-open seam for terminal links; see `TerminalPaneProps.openExternal`. */
@@ -80,6 +86,9 @@ function messageFor(reason: DevErrorCode): string {
       return 'Couldn’t verify this terminal.'
   }
 }
+
+/** How long after a closed stream the terminal's record is read again, while it is not yet ended. */
+const ENDED_RECHECK_MS = [400, 1500, 5000]
 
 export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
   const [state, setState] = createSignal<RuntimeTerminalState>({ status: 'loading' })
@@ -129,6 +138,44 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
   const retryable = () => {
     const current = state()
     return current.status === 'unavailable' && current.retryable
+  }
+  const ended = () => {
+    const current = state()
+    return current.status === 'unavailable' && current.ended === true
+  }
+
+  let mounted = true
+  onCleanup(() => {
+    mounted = false
+  })
+  /**
+   * The stream of the terminal on show closed. When that is because its process exited, the pane
+   * keeps the last output on screen and is reported as ended, so a new terminal takes it. The
+   * check waits a tick: the stream also closes as this pane is taken down.
+   */
+  const checkEnded = (terminal: TerminalRecord, attempt = 0) => {
+    const { runtime, scope } = props
+    const expired = () => !mounted || readyState()?.terminal !== terminal
+    queueMicrotask(() => {
+      if (expired()) return
+      void resolveSelectedTerminal({
+        execute: (command) => runtime.execute(command),
+        scope,
+        selection: {
+          runtimeSessionId: terminal.runtimeSessionId,
+          worktreeId: terminal.worktreeId,
+          terminalId: terminal.id,
+        },
+      })
+        .then((result) => {
+          if (expired()) return
+          if (result.status !== 'ready' && result.ended) props.onEnded?.(terminal.id)
+          // The record can still read as running or stopping right after the stream closes.
+          else if (attempt < ENDED_RECHECK_MS.length)
+            setTimeout(() => checkEnded(terminal, attempt + 1), ENDED_RECHECK_MS[attempt])
+        })
+        .catch(() => undefined)
+    })
   }
 
   createEffect(() => {
@@ -215,6 +262,12 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       .then((result) => {
         if (controller.signal.aborted) return
         if (result.status !== 'ready') {
+          if (result.ended) {
+            // An exited terminal stays exited: no Retry, a new terminal takes the pane instead.
+            setState({ ...result, message: 'This terminal has ended.', retryable: false })
+            props.onEnded?.(terminalId)
+            return
+          }
           setState({
             ...result,
             message: messageFor(result.reason),
@@ -260,6 +313,13 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
               Retry terminal
             </Button>
           </Show>
+          <Show when={ended() && props.canManage === true && props.onReplace}>
+            {(replace) => (
+              <Button type="button" size="sm" variant="outline" onClick={() => replace()()}>
+                New terminal
+              </Button>
+            )}
+          </Show>
         </div>
       }
     >
@@ -297,6 +357,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
               })
             }
             onNewTerminal={props.canManage === true ? props.onNewTerminal : undefined}
+            onConnectionClosed={() => checkEnded(ready().terminal)}
             openExternal={props.openExternal}
           />
         </Suspense>
