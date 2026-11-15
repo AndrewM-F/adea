@@ -1,4 +1,4 @@
-import { homeCatalog, type HomeCatalogEntry } from './home-catalog'
+import { homeCatalog, homeCatalogFor, type HomeTheme } from './home-catalog'
 
 /**
  * Home's local settings: the background, the widgets and the header. They are
@@ -44,7 +44,8 @@ export type HomeColorId = (typeof HOME_COLORS)[number]['id']
 export type HomeSettingsV1 = Readonly<{
   version: 1
   background: HomeBackgroundMode
-  catalogId: string
+  /** The catalog scene picked for each theme. */
+  catalog: Readonly<Record<HomeTheme, string>>
   color: HomeColorId
   rotate: readonly string[]
   rotation: HomeRotation
@@ -64,7 +65,10 @@ export const HOME_SETTINGS_STORAGE_KEY = 'adea:home-settings:v1'
 export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
   version: 1,
   background: 'catalog',
-  catalogId: homeCatalog[0]?.id ?? 'rainy-studio',
+  catalog: Object.freeze({
+    dark: homeCatalogFor('dark')[0]?.id ?? 'rainy-studio',
+    light: homeCatalogFor('light')[0]?.id ?? 'koi-garden',
+  }),
   color: 'theme',
   rotate: Object.freeze(homeCatalog.map((entry) => entry.id)),
   rotation: 'daily',
@@ -120,10 +124,7 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
   return Object.freeze({
     version: 1,
     background: pick(r.background, MODES, d.background),
-    catalogId:
-      typeof r.catalogId === 'string' && catalogIds.includes(r.catalogId)
-        ? r.catalogId
-        : d.catalogId,
+    catalog: normalizeHomeCatalogPick(r),
     color: pick(
       r.color,
       HOME_COLORS.map((c) => c.id),
@@ -140,6 +141,22 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
     focus: flag(r.focus, d.focus),
     openOnLaunch: flag(r.openOnLaunch, d.openOnLaunch),
   })
+}
+
+/**
+ * The stored scene per theme, each falling back to that theme's default. A
+ * record from before scenes were per theme holds one `catalogId`, kept as the
+ * dark pick.
+ */
+function normalizeHomeCatalogPick(r: Record<string, unknown>): HomeSettingsV1['catalog'] {
+  const stored = (typeof r.catalog === 'object' && r.catalog) || { dark: r.catalogId }
+  const pickFor = (theme: HomeTheme) => {
+    const id = (stored as Record<string, unknown>)[theme]
+    return homeCatalogFor(theme).some((entry) => entry.id === id)
+      ? (id as string)
+      : defaultHomeSettings.catalog[theme]
+  }
+  return Object.freeze({ dark: pickFor('dark'), light: pickFor('light') })
 }
 
 const WIDGET_IDS: readonly string[] = HOME_WIDGETS.map((widget) => widget.id)
@@ -261,21 +278,12 @@ export function rotationSlot(rotation: HomeRotation, now: Date, launchSeed: numb
 }
 
 /**
- * The variant for the current theme. A light theme with no light variant drawn
- * yet falls back to the plain theme color.
- */
-function catalogImage(entry: HomeCatalogEntry, theme: 'dark' | 'light'): HomeBackground {
-  const src = entry[theme]
-  return src ? { kind: 'image', src, name: entry.name } : themeColor
-}
-
-/**
- * What Home paints behind its content: a catalog scene (or one picked by
- * rotation) in the variant for the theme, a plain color, or the upload.
+ * What Home paints behind its content: the theme's catalog scene (or one of
+ * the theme's scenes picked by rotation), a plain color, or the upload.
  */
 export function resolveHomeBackground(
   settings: HomeSettingsV1,
-  context: { theme: 'dark' | 'light'; now: Date; launchSeed: number; hasUpload: boolean }
+  context: { theme: HomeTheme; now: Date; launchSeed: number; hasUpload: boolean }
 ): HomeBackground {
   switch (settings.background) {
     case 'color': {
@@ -285,14 +293,19 @@ export function resolveHomeBackground(
     case 'upload':
       return context.hasUpload ? { kind: 'upload' } : themeColor
     case 'rotate': {
-      const pool = homeCatalog.filter((entry) => settings.rotate.includes(entry.id))
+      const pool = homeCatalogFor(context.theme).filter((entry) =>
+        settings.rotate.includes(entry.id)
+      )
       if (pool.length === 0) return themeColor
       const slot = rotationSlot(settings.rotation, context.now, context.launchSeed)
-      return catalogImage(pool[Math.abs(slot) % pool.length]!, context.theme)
+      const entry = pool[Math.abs(slot) % pool.length]!
+      return { kind: 'image', src: entry.src, name: entry.name }
     }
     case 'catalog': {
-      const entry = homeCatalog.find((candidate) => candidate.id === settings.catalogId)
-      return entry ? catalogImage(entry, context.theme) : themeColor
+      const entry = homeCatalogFor(context.theme).find(
+        (candidate) => candidate.id === settings.catalog[context.theme]
+      )
+      return entry ? { kind: 'image', src: entry.src, name: entry.name } : themeColor
     }
   }
 }

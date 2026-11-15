@@ -30,9 +30,9 @@ const context = (theme: 'dark' | 'light', hasUpload = false) => ({
 })
 
 describe('home settings', () => {
-  test('defaults to the first catalog image, dimmed 20%', () => {
+  test("defaults to each theme's first catalog scene, dimmed 20%", () => {
     expect(defaultHomeSettings.background).toBe('catalog')
-    expect(defaultHomeSettings.catalogId).toBe('rainy-studio')
+    expect(defaultHomeSettings.catalog).toEqual({ dark: 'rainy-studio', light: 'koi-garden' })
     expect(defaultHomeSettings.dim).toBe(20)
   })
 
@@ -43,14 +43,29 @@ describe('home settings', () => {
       dim: 400,
       clock: '12h',
       widgets: { tasks: true, running: 'yes' },
-      catalogId: 'missing',
+      catalog: { dark: 'missing', light: 'seaside-balcony' },
     })
     expect(settings.background).toBe('catalog')
     expect(settings.dim).toBe(80)
     expect(settings.clock).toBe('12h')
     expect(settings.widgets.tasks).toBe(true)
     expect(settings.widgets.running).toBe(true)
-    expect(settings.catalogId).toBe('rainy-studio')
+    expect(settings.catalog).toEqual({ dark: 'rainy-studio', light: 'seaside-balcony' })
+  })
+
+  test('a scene never counts for the other theme', () => {
+    const settings = normalizeHomeSettings({
+      version: 1,
+      catalog: { dark: 'koi-garden', light: 'moonlit-harbor' },
+    })
+    expect(settings.catalog).toEqual(defaultHomeSettings.catalog)
+  })
+
+  test('a record from before per-theme scenes keeps its pick as the dark scene', () => {
+    expect(normalizeHomeSettings({ version: 1, catalogId: 'moonlit-harbor' }).catalog).toEqual({
+      dark: 'moonlit-harbor',
+      light: 'koi-garden',
+    })
   })
 
   test('rejects records from another version', () => {
@@ -184,7 +199,7 @@ describe('reminder due dates', () => {
 })
 
 describe('home background', () => {
-  test('a dark catalog image shows in dark theme', () => {
+  test('dark theme shows its default scene', () => {
     expect(resolveHomeBackground(defaultHomeSettings, context('dark'))).toEqual({
       kind: 'image',
       src: '/home/rainy-studio.webp',
@@ -192,10 +207,24 @@ describe('home background', () => {
     })
   })
 
-  test('light theme with no light image falls back to the theme color', () => {
+  test('light theme shows its default scene', () => {
     expect(resolveHomeBackground(defaultHomeSettings, context('light'))).toEqual({
-      kind: 'color',
-      swatch: 'bg-background',
+      kind: 'image',
+      src: '/home/koi-garden.webp',
+      name: 'Koi garden',
+    })
+  })
+
+  test('each theme shows its own pick', () => {
+    const settings = {
+      ...defaultHomeSettings,
+      catalog: { dark: 'moonlit-harbor', light: 'seaside-balcony' },
+    }
+    expect(resolveHomeBackground(settings, context('dark'))).toMatchObject({
+      src: '/home/moonlit-harbor.webp',
+    })
+    expect(resolveHomeBackground(settings, context('light'))).toMatchObject({
+      src: '/home/seaside-balcony.webp',
     })
   })
 
@@ -205,10 +234,22 @@ describe('home background', () => {
     )
   })
 
-  test('rotation paints the matching variant, or the theme color when it is not drawn yet', () => {
+  test('rotation stays within the scenes of the theme', () => {
     const settings = { ...defaultHomeSettings, background: 'rotate' as const }
-    expect(resolveHomeBackground(settings, context('dark')).kind).toBe('image')
-    expect(resolveHomeBackground(settings, context('light')).kind).toBe('color')
+    const srcs = (theme: 'dark' | 'light') =>
+      [0, 1, 2, 3].map((launchSeed) => {
+        const background = resolveHomeBackground(
+          { ...settings, rotation: 'launch' },
+          { ...context(theme), launchSeed }
+        )
+        return background.kind === 'image' ? background.src : background.kind
+      })
+    expect(new Set(srcs('dark'))).toEqual(
+      new Set(['/home/rainy-studio.webp', '/home/moonlit-harbor.webp'])
+    )
+    expect(new Set(srcs('light'))).toEqual(
+      new Set(['/home/koi-garden.webp', '/home/seaside-balcony.webp'])
+    )
   })
 
   test('color mode paints the chosen swatch', () => {

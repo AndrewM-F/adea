@@ -16,7 +16,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { ImageUp, RefreshCw, Trash2 } from 'lucide-solid'
 import { createSignal, For, Match, onCleanup, Show, Switch as Branch } from 'solid-js'
-import { homeCatalog, homeCatalogThumbnail } from './home-catalog'
+import { homeCatalogFor, type HomeTheme } from './home-catalog'
 import {
   defaultHomeSettings,
   HOME_COLORS,
@@ -39,10 +39,15 @@ import {
 const ROTATE = 'rotate'
 
 /**
- * The catalog row: one card per bundled scene, then Rotate (cycle through the
- * catalog) and a "More soon" placeholder, all the size of a thumbnail.
+ * The catalog row: one card per scene drawn for the current theme, then Rotate
+ * (cycle through them) and a "More soon" placeholder, all the size of a thumbnail.
  */
-function CatalogRow(props: { rotating: boolean; catalogId: string; onPick: (id: string) => void }) {
+function CatalogRow(props: {
+  theme: HomeTheme
+  rotating: boolean
+  catalogId: string
+  onPick: (id: string) => void
+}) {
   return (
     <div class="flex flex-wrap items-start gap-2">
       <ToggleGroup
@@ -51,14 +56,10 @@ function CatalogRow(props: { rotating: boolean; catalogId: string; onPick: (id: 
         value={props.rotating ? ROTATE : props.catalogId}
         onChange={(value: string | null) => value && props.onPick(value)}
       >
-        <For each={homeCatalog}>
+        <For each={homeCatalogFor(props.theme)}>
           {(entry) => (
             <ToggleGroupItem value={entry.id} aria-label={entry.name} title={entry.name}>
-              <img
-                alt=""
-                src={homeCatalogThumbnail(entry)}
-                class="aspect-video w-20 rounded-sm object-cover"
-              />
+              <img alt="" src={entry.src} class="aspect-video w-20 rounded-sm object-cover" />
             </ToggleGroupItem>
           )}
         </For>
@@ -81,6 +82,8 @@ export function HomeCustomizeSheet(props: {
   open: boolean
   onOpenChange: (open: boolean) => void
   settings: HomeSettingsV1
+  /** The app theme, which decides the scenes the catalog offers. */
+  theme: HomeTheme
   onChange: (settings: HomeSettingsV1) => void
   hasUpload: boolean
   onUploaded: () => void
@@ -150,12 +153,16 @@ export function HomeCustomizeSheet(props: {
                 <Match when={tab() === 'catalog'}>
                   <CatalogRow
                     rotating={props.settings.background === 'rotate'}
-                    catalogId={props.settings.catalogId}
+                    theme={props.theme}
+                    catalogId={props.settings.catalog[props.theme]}
                     onPick={(id) =>
                       set(
                         id === ROTATE
                           ? { background: 'rotate' }
-                          : { background: 'catalog', catalogId: id }
+                          : {
+                              background: 'catalog',
+                              catalog: { ...props.settings.catalog, [props.theme]: id },
+                            }
                       )
                     }
                   />
