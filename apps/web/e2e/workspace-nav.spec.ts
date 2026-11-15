@@ -194,3 +194,23 @@ test('the Projects heading actions stay visible without hover or focus', async (
       .toBe(true)
   }
 })
+
+test('group-by descriptions follow keyboard focus without hover', async ({ page }) => {
+  await openHarness(page)
+  const trigger = page.getByRole('button', { name: /Group by/ })
+  await trigger.focus()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Home')
+  const project = page.getByRole('menuitemradio', { name: 'Project', exact: true })
+  await expect(project).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText('Each project with its worktrees and tasks.')
+  await expect(project).toHaveAccessibleDescription('Each project with its worktrees and tasks.')
+  await page.keyboard.press('ArrowDown')
+  const status = page.getByRole('menuitemradio', { name: 'Status', exact: true })
+  await expect(status).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText('What needs you first, then running work.')
+  await page.keyboard.press('Enter')
+  await expect(events(page)).toContainText('group:status')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+})

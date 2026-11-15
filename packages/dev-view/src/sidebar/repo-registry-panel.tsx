@@ -425,14 +425,19 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                         }
                       >
                         <ItemTitle title={row.canonicalRoot}>
-                          {repoBaseName(row.canonicalRoot)}
+                          <span class="flex min-w-0 items-baseline gap-2">
+                            <span class="shrink-0">{repoBaseName(row.canonicalRoot)}</span>
+                            <Show when={row.record?.remote}>
+                              <span class="min-w-0 truncate text-xs font-normal text-muted-foreground">
+                                {row.record?.remote?.displayUrl}
+                                <Show when={row.record?.defaultRef}>
+                                  {' '}
+                                  · {row.record?.defaultRef}
+                                </Show>
+                              </span>
+                            </Show>
+                          </span>
                         </ItemTitle>
-                        <Show when={row.record?.remote}>
-                          <ItemDescription clamp={false}>
-                            {row.record?.remote?.displayUrl}
-                            <Show when={row.record?.defaultRef}> · {row.record?.defaultRef}</Show>
-                          </ItemDescription>
-                        </Show>
                         <Show when={row.inspection}>
                           <ItemDescription clamp={false} role="status">
                             {inspectionLine(row.inspection!)}

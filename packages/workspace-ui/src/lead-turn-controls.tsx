@@ -339,9 +339,9 @@ export function LeadTurnControls(props: {
               title={`${providerName(value().provider)} · account ${value().accountRef} · paid with ${fundingLabels[value().fundingSource]} · payer ${value().fundingOwner.displayName} (${value().fundingOwner.ownerRef})`}
             >
               <ModelMark provider={value().provider} />
-              <div class="flex min-w-0 flex-1 flex-col">
-                <span class="truncate font-semibold">{value().providerModel}</span>
-                <span class="truncate text-xs text-muted-foreground">
+              <div class="flex min-w-0 flex-1 items-baseline gap-2">
+                <span class="shrink-0 truncate font-semibold">{value().providerModel}</span>
+                <span class="min-w-0 truncate text-xs text-muted-foreground">
                   {value().fundingOwner.displayName} · {authLabels[value().authKind]}
                 </span>
               </div>

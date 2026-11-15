@@ -165,14 +165,26 @@ test('the lead menu orders models by Cost, Balanced or Latency and says why', as
       .evaluateAll((rows) => rows.map((row) => row.querySelector('.font-medium')?.textContent))
   const orderBy = (label: string) =>
     page.getByRole('menuitemradio').filter({ has: page.getByText(label, { exact: true }) })
-  await picker(page, 'Lead model').click()
-  // Balanced is the default: the cheap, fast model leads, and each row names its price and speed.
+  await picker(page, 'Lead model').focus()
+  await page.keyboard.press('ArrowDown')
+  // Wait for the menu's deferred autofocus before issuing navigation keys.
+  await expect(option(page, 'Workspace default')).toBeFocused()
+  // Compact rows expose price and speed on keyboard focus, without pointer hover.
   await expect(orderBy('Balanced')).toHaveAttribute('aria-checked', 'true')
   await expect.poll(order).toEqual(['model-b', 'model-a'])
-  await expect(option(page, 'model-b')).toContainText(
+  await page.keyboard.press('Home')
+  await expect(option(page, 'Workspace default')).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(option(page, 'model-b')).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText(
     '$0.25 per 1M tokens · about 600 ms (measured here)'
   )
-  await expect(option(page, 'model-a')).toContainText(
+  await expect(option(page, 'model-b')).toHaveAccessibleDescription(
+    '$0.25 per 1M tokens · about 600 ms (measured here)'
+  )
+  await page.keyboard.press('ArrowDown')
+  await expect(option(page, 'model-a')).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText(
     '$3.50 per 1M tokens · about 4.0 s (estimated)'
   )
   for (const label of ['Cost', 'Latency']) {
@@ -182,6 +194,7 @@ test('the lead menu orders models by Cost, Balanced or Latency and says why', as
     await expect.poll(order).toEqual(['model-b', 'model-a'])
   }
   await page.keyboard.press('Escape')
+  await expect(picker(page, 'Lead model')).toBeFocused()
   // Ordering never picks for the person: nothing is requested until one is chosen.
   await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: Lead: default')
 })
