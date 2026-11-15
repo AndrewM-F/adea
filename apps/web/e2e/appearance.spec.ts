@@ -188,6 +188,104 @@ test.describe('appearance', () => {
     await expect.poll(() => inlineTerminalBackground(page)).toBe('')
   })
 
+  test('Code palette pinning and UI theme inheritance survive Save and Cancel', async ({
+    page,
+  }) => {
+    const codeBackground = () =>
+      page.evaluate(() =>
+        document.documentElement.style.getPropertyValue('--editor-background').trim()
+      )
+    const panel = await openAppearance(page)
+    await modeGroup(panel).getByText('Dark', { exact: true }).click()
+    const code = themeRow(panel, 'Code')
+    await expect(code).toHaveText('UI theme')
+    await expect.poll(codeBackground).toBe('')
+
+    await code.click()
+    await page.getByRole('menuitemradio', { name: 'Nord', exact: true }).click()
+    await expect(code).toHaveText('Nord')
+    await expect.poll(codeBackground).toBe('#2e3440')
+    await panel.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(panel).toBeHidden()
+    await page.reload()
+    const reopened = await openAppearance(page)
+    await expect(themeRow(reopened, 'Code')).toHaveText('Nord')
+    await expect.poll(codeBackground).toBe('#2e3440')
+    expect(
+      JSON.parse(await page.evaluate(() => localStorage.getItem('appearance')!)).codeThemeId
+    ).toBe('nord')
+
+    // A preview that drops the pin must not alter the committed code palette.
+    await themeRow(reopened, 'Code').click()
+    await page.getByRole('menuitemradio', { name: 'UI theme', exact: true }).click()
+    await expect.poll(codeBackground).toBe('')
+    await reopened.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(reopened).toBeHidden()
+    await expect.poll(codeBackground).toBe('#2e3440')
+    const inherited = await openAppearance(page)
+    await expect(themeRow(inherited, 'Code')).toHaveText('Nord')
+    await themeRow(inherited, 'Code').click()
+    await page.getByRole('menuitemradio', { name: 'UI theme', exact: true }).click()
+    await themeRow(inherited, 'Dark theme').click()
+    await page.getByRole('menuitemradio', { name: 'Catppuccin Mocha', exact: true }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha')
+    await expect.poll(codeBackground).toBe('')
+    await inherited.getByRole('button', { name: 'Save', exact: true }).click()
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha')
+    await expect(themeRow(await openAppearance(page), 'Code')).toHaveText('UI theme')
+    await expect.poll(codeBackground).toBe('')
+    expect(
+      JSON.parse(await page.evaluate(() => localStorage.getItem('appearance')!)).codeThemeId
+    ).toBe('theme')
+  })
+
+  test('Reset then Save clears a persisted Code pin and survives reopening', async ({ page }) => {
+    const panel = await openAppearance(page)
+    await modeGroup(panel).getByText('Dark', { exact: true }).click()
+    await themeRow(panel, 'Code').click()
+    await page.getByRole('menuitemradio', { name: 'Nord', exact: true }).click()
+    await panel.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(panel).toBeHidden()
+
+    const reset = await openAppearance(page)
+    await expect(themeRow(reset, 'Code')).toHaveText('Nord')
+    await reset.getByRole('button', { name: 'Reset', exact: true }).click()
+    await expect(modeGroup(reset).getByRole('radio', { name: 'System', exact: true })).toBeChecked()
+    await expect(themeRow(reset, 'Code')).toHaveText('UI theme')
+    // Reset is only a preview until Save.
+    expect(
+      JSON.parse(await page.evaluate(() => localStorage.getItem('appearance')!)).codeThemeId
+    ).toBe('nord')
+    await reset.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(reset).toBeHidden()
+    await page.reload()
+    const reopened = await openAppearance(page)
+    await expect(
+      modeGroup(reopened).getByRole('radio', { name: 'System', exact: true })
+    ).toBeChecked()
+    await expect(themeRow(reopened, 'Code')).toHaveText('UI theme')
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          document.documentElement.style.getPropertyValue('--editor-background').trim()
+        )
+      )
+      .toBe('')
+    expect(
+      JSON.parse(await page.evaluate(() => localStorage.getItem('appearance')!))
+    ).toMatchObject({
+      mode: 'system',
+      lightThemeId: 'adea-light',
+      darkThemeId: 'adea-dark',
+      terminalThemeId: 'theme',
+      codeThemeId: 'theme',
+      surface: 'opaque',
+      accent: 'violet',
+      reduceTransparency: false,
+    })
+  })
+
   test('Light mode applies, saves, and survives a reload against a dark OS', async ({ page }) => {
     // Reported as "unable to enable light mode": pinned Light must beat the
     // host's dark appearance, keep doing so through a save, and survive a
