@@ -32,3 +32,31 @@ test('security/build guards and bounded smoke remain real checks', () => {
   assert.match(job('static'), /cache:/)
   assert.match(job('build'), /cache:/)
 })
+
+test('independent build and smoke do not wait for unrelated stages', () => {
+  for (const name of ['build', 'mr-smoke']) {
+    assert.match(job(name), /needs: \[\]/)
+    assert.doesNotMatch(job(name), /allow_failure: true|when: always/)
+  }
+})
+test('preview guard keeps static fail-fast without downloading artifacts', () => {
+  assert.match(
+    job('cloudflare-preview-guard'),
+    /needs:\n    - job: static\n      optional: true\n      artifacts: false/
+  )
+  assert.match(job('cloudflare-preview-guard'), /bun run build:cloudflare/)
+  assert.match(
+    job('cloudflare-preview-guard'),
+    /Preview deployment blocked: no isolated preview resources are configured/
+  )
+})
+test('concurrent jobs retain distinct cache keys and the general runner', () => {
+  assert.match(config, /prefix: vp-task-\$CI_JOB_NAME_SLUG/)
+  for (const name of ['static', 'build', 'cloudflare-preview-guard']) {
+    assert.match(job(name), /cache: \*adea-vp-task-cache/)
+  }
+  for (const name of ['cloudflare-preview-guard', 'mr-smoke']) {
+    assert.match(job(name), /extends: \.adea-linux\n/)
+    assert.doesNotMatch(job(name), /tags:/)
+  }
+})

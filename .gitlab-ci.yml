@@ -38,6 +38,8 @@ static:
   cache: *adea-vp-task-cache
 
 build:
+  # Independent checkout and job-specific cache; no static artifacts are consumed.
+  needs: []
   cache: *adea-vp-task-cache
 
 # Several of adea's unit tests assert on timing and fail while the Mac is under heavy load.
@@ -336,6 +338,11 @@ sim-frame-host:
 cloudflare-preview-guard:
   extends: .adea-linux
   stage: test
+  # Fail fast after static; this guard builds its own web output, not build artifacts.
+  needs:
+    - job: static
+      optional: true
+      artifacts: false
   cache: *adea-vp-task-cache
   rules:
     - !reference [.adea-rules, skip-main-push]
@@ -534,6 +541,8 @@ db-proof-built-worker:
 mr-smoke:
   extends: .adea-linux
   stage: test
+  # Source-only parser/config checks need no build output.
+  needs: []
   timeout: 5m
   rules:
     - !reference [.adea-rules, skip-main-push]
