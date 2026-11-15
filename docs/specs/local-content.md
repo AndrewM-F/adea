@@ -253,6 +253,15 @@ transitional device-key storage, not the OS-keyring/SQLite local-content target.
 
 ## Primary device relay state
 
+The primary shell checks for relay approvals after five seconds. Empty or failed
+rounds back off for at most thirty seconds before the next five-second timer tick
+(up to thirty-five seconds after completion, plus network time); handled requests
+restore five-second polling. An empty queue does not fetch workspace members. Pending approvals still
+read current membership and require fingerprint confirmation. The separate
+sixty-second member-revocation check is unchanged. Stopping or switching the
+workspace stops its poller; hiding the window does not imply the shell stopped.
+This behavior ships in the desktop artifact, not just the web Worker.
+
 The primary device keeps the workspace's signed sender keyring in
 `<workspace>.keyring.json`, a last-good copy in `<workspace>.keyring.json.bak`, and
 its content-key versions (no key, only version numbers, rotation time, the revoked

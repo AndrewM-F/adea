@@ -13,6 +13,8 @@
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 
+import { createRelayApprovalPoll } from './relay-approval-poll'
+
 import type { DesktopSessionLoader } from '../dev-runtime/channel/identity'
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import type { VaultKeyStore } from '../dev-runtime/vault'
@@ -497,16 +499,22 @@ export function createPiDeviceManager(
     let answering = false
     // Both sign keyring revisions, so they never run at the same time.
     let revoking = false
+    const approvalPoll = createRelayApprovalPoll({
+      now,
+      blocked: () => revoking,
+      run: async () => {
+        answering = true
+        try {
+          return await answerApprovals({ ...keyringInput, confirm: confirm! })
+        } finally {
+          answering = false
+        }
+      },
+    })
     const approvals =
       confirm && pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId
         ? setInterval(() => {
-            if (answering || revoking) return
-            answering = true
-            void answerApprovals({ ...keyringInput, confirm })
-              .catch(() => 'refused')
-              .finally(() => {
-                answering = false
-              })
+            void approvalPoll.tick()
           }, RELAY_APPROVAL_POLL_MS)
         : undefined
     // It also revokes the keys of members who left, which rotates the content key.
@@ -580,6 +588,7 @@ export function createPiDeviceManager(
         if (!stopped) {
           stopped = true
           clearInterval(enrollment)
+          approvalPoll.stop()
           if (approvals) clearInterval(approvals)
           if (departures) clearInterval(departures)
           if (wrapsKeeper) clearInterval(wrapsKeeper)

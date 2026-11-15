@@ -76,6 +76,35 @@ async function publish(
 }
 
 describe('primary device sender keyring', () => {
+  test('an idle approval round fetches only pending approvals, never members', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-idle-'))
+    try {
+      const calls: string[] = []
+      const result = await answerRelaySessionApprovals({
+        cloudOrigin: 'https://octy.ink',
+        shellOrigin: 'http://127.0.0.1:4789',
+        session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+        workspaceId: WORKSPACE,
+        pairing,
+        identity,
+        statePath: join(directory, 'keyring.json'),
+        fetchImpl: (async (url: string) => {
+          calls.push(url)
+          return Response.json({ approvals: [], members: [] })
+        }) as unknown as typeof fetch,
+        confirm: async () => {
+          throw new Error('idle round must not prompt')
+        },
+      })
+      expect(result).toEqual({ approved: 0, declined: 0 })
+      expect(calls).toEqual([
+        `https://octy.ink/api/v1/workspaces/${WORKSPACE}/relay/session-approvals?members=all`,
+      ])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   test('the primary signs a first revision listing itself, which every device verifies', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-'))
     try {
