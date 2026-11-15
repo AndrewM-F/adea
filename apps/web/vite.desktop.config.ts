@@ -224,6 +224,8 @@ export default defineConfig(({ command, mode }) => {
       ),
       __ADEA_DESKTOP_CLOUD_ORIGIN__: JSON.stringify(cloudOrigin),
       __ADEA_DESKTOP_COMPONENTS__: true,
+      // Served by the Vite dev server only for the developer app, Adea (Dev) (`bun run desktop:live`).
+      __ADEA_DEVELOPER_APP__: command === 'serve',
       __ADEA_E2E_WORKSPACE_LANE__: false,
     },
     css: { postcss: { plugins: [tailwindcss()] } },

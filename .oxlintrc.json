@@ -57,6 +57,7 @@
         "allow": [
           "__ADEA_DESKTOP_CLOUD_ORIGIN__",
           "__ADEA_DESKTOP_COMPONENTS__",
+          "__ADEA_DEVELOPER_APP__",
           "__ADEA_E2E_WORKSPACE_LANE__",
           "__ADEA_DEV_SCOPE__",
           "__ADEA_INITIAL_HASH__",

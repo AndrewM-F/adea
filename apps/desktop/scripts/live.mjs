@@ -25,8 +25,15 @@ import {
   DEVELOPER_APP_NAME_VARIABLE,
   DEVELOPER_APP_VARIABLE,
   createShellRestarter,
+  followWorkspace,
+  DEVELOPER_APP_RESTART_EXIT_CODE,
   developerAppIdentity,
 } from '@adea-ai/app-framework/developer-app'
+import {
+  createLiveWorkspaceLifecycle,
+  createGroupDrainer,
+  restartLiveShell,
+} from './live-workspace.mjs'
 import { stageShellBuildInputs } from './stage-shell.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -84,16 +91,54 @@ for (const size of [16, 32, 128, 256, 512]) {
   }
 }
 
-const children = new Set()
+const groups = new Set()
+const drainGroup = createGroupDrainer(groups)
 // Each child leads its own process group, so stopping it also stops what it
 // started (Electrobun's launcher and the app it runs).
 function start(command, args, options) {
   const child = spawn(command, args, { stdio: 'inherit', detached: true, ...options })
-  children.add(child)
-  child.on('exit', () => children.delete(child))
+  if (child.pid) groups.add(child)
+  child.on('error', () => shutdown(1))
+  child.on('exit', () => {
+    if (!child.pid) return
+    try {
+      process.kill(-child.pid, 0)
+    } catch (error) {
+      if (error.code === 'ESRCH') groups.delete(child)
+    }
+  })
   return child
 }
 
+const lifecycle = createLiveWorkspaceLifecycle({
+  followWorkspace,
+  restartExitCode: DEVELOPER_APP_RESTART_EXIT_CODE,
+  checkout: repositoryRoot,
+  run: (command, args, cwd) => {
+    const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 300_000 })
+    return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
+  },
+  stopChildren: async () => {
+    shellWatcher?.close()
+    await Promise.all([...groups].map((group) => drainGroup(group)))
+  },
+  install: () => spawnSync('bun', ['install'], { cwd: repositoryRoot, stdio: 'inherit' }).status,
+  exit: (code) => process.exit(code),
+  notify: (branches) => {
+    if (process.platform !== 'darwin') return
+    const message = JSON.stringify(
+      `Unapplied ${branches.join(', ')}: conflicts with main. Rebase and apply again in GitButler.`
+    )
+    const child = spawn(
+      'osascript',
+      ['-e', `display notification ${message} with title "Adea (Dev)"`],
+      { stdio: 'ignore' }
+    )
+    child.on('error', () => {})
+    child.unref()
+  },
+})
+let shellWatcher
 const vite = start('bun', ['run', 'desktop:live'], {
   cwd: webRoot,
   env: {
@@ -130,6 +175,7 @@ const shellEnv = {
 let shell
 let restarting = false
 function startShell() {
+  if (lifecycle.isStopping()) return
   shell = start('bunx', ['--bun', 'electrobun', 'dev'], { cwd: shellRoot, env: shellEnv })
   shell.on('exit', (code) => {
     if (restarting) return
@@ -139,7 +185,7 @@ function startShell() {
 }
 
 // Shell (main process) edits cannot hot-reload; restart the shell on change.
-watch(
+shellWatcher = watch(
   join(shellRoot, 'src'),
   { recursive: true },
   createShellRestarter({
@@ -147,29 +193,20 @@ watch(
     log: console.log,
     // One restart at a time: resolves once the replacement shell has started.
     restart: (running) =>
-      new Promise((started) => {
-        restarting = true
-        running.once('exit', () => {
-          restarting = false
-          startShell()
-          started()
-        })
-        stop(running)
+      restartLiveShell(running, {
+        drain: drainGroup,
+        isStopping: lifecycle.isStopping,
+        start: startShell,
+        setRestarting: (value) => {
+          restarting = value
+        },
+        fail: () => lifecycle.shutdown(1),
       }),
   })
 )
 
-function stop(child) {
-  try {
-    process.kill(-child.pid, 'SIGTERM')
-  } catch {
-    child.kill('SIGTERM')
-  }
-}
-
 function shutdown(code) {
-  for (const child of children) stop(child)
-  process.exit(code)
+  void lifecycle.shutdown(code)
 }
 process.on('SIGINT', () => shutdown(0))
 process.on('SIGTERM', () => shutdown(0))
@@ -179,6 +216,7 @@ process.on('SIGTERM', () => shutdown(0))
 async function waitForVite() {
   const url = `http://127.0.0.1:${vitePort}/@vite/client`
   for (;;) {
+    if (lifecycle.isStopping()) return
     try {
       if ((await fetch(url)).ok) break
     } catch {
@@ -198,3 +236,5 @@ console.log(
   `desktop live: UI on http://127.0.0.1:${vitePort} (hot reload), shell on http://127.0.0.1:${shellPort}, cloud ${target.cloudOrigin}, data ${dataDir}`
 )
 startShell()
+
+if (!lifecycle.isStopping()) lifecycle.start()
