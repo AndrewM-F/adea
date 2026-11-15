@@ -54,6 +54,8 @@ type MirrorHandle = {
   getText(): string
   setEditable(editable: boolean): void
   setLineWrapping(wrapping: boolean): void
+  setLineNumbers(shown: boolean): void
+  setHighlightActiveLine(highlighted: boolean): void
   destroy(): void
 }
 
@@ -105,6 +107,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     const stopPreferences = subscribeEditorPreferences(() => {
       const preferences = editorPreferences()
       mirror()?.setLineWrapping(preferences.wordWrap)
+      mirror()?.setLineNumbers(preferences.lineNumbers)
+      mirror()?.setHighlightActiveLine(preferences.highlightActiveLine)
       autosave.setMode(preferences.autosave)
     })
     onCleanup(stopPreferences)
@@ -178,6 +182,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         },
         onSave: () => void save(),
         lineWrapping: editorPreferences().wordWrap,
+        lineNumbers: editorPreferences().lineNumbers,
+        highlightActiveLine: editorPreferences().highlightActiveLine,
         onBlur: () => autosave.blurred(),
         filename: props.relativePath,
       })

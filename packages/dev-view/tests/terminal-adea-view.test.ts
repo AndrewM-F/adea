@@ -19,6 +19,7 @@ import {
   setAgentToolbarSide,
   moveAgentToolbarItem,
   parseToolbarPreferences,
+  placeAgentToolbarItem,
   setAgentToolbarItem,
   setTerminalAppearance,
   setTerminalView,
@@ -259,10 +260,12 @@ describe('terminal preferences', () => {
   test('view, appearance and agent toolbar edits', () => {
     let preferences = setTerminalView(DEFAULT_TOOLBAR_PREFERENCES, 'shell')
     expect(preferences.view).toBe('shell')
-    preferences = setTerminalAppearance(preferences, { fontFamily: 'JetBrains Mono', fontSize: 14 })
-    expect(preferences.appearance).toMatchObject({ fontFamily: 'JetBrains Mono', fontSize: 14 })
-    preferences = setTerminalAppearance(preferences, { fontFamily: undefined })
-    expect(preferences.appearance.fontFamily).toBeUndefined()
+    preferences = setTerminalAppearance(preferences, { cursorStyle: 'underline', lineHeight: 1.5 })
+    expect(preferences.appearance).toMatchObject({ cursorStyle: 'underline', lineHeight: 1.5 })
+    // The typeface is Appearance's Terminal font now; an older saved font is dropped.
+    expect(
+      Object.keys(setTerminalAppearance(preferences, { fontFamily: 'JetBrains Mono' }).appearance)
+    ).not.toContain('fontFamily')
     // The default layout: logo, attach, voice on the left; folder, branch, settings on the right.
     expect(agentToolbarSide(DEFAULT_TOOLBAR_PREFERENCES, 'left')).toEqual([
       'agent',
@@ -290,6 +293,24 @@ describe('terminal preferences', () => {
     expect(isDefaultAgentToolbar(resetAgentToolbar(preferences))).toBe(true)
     // Restoring the toolbar keeps the view.
     expect(resetAgentToolbar(preferences).view).toBe('shell')
+  })
+
+  test('a dragged chip lands where it is dropped', () => {
+    // Across sides, at a place among that side's chips.
+    let preferences = placeAgentToolbarItem(DEFAULT_TOOLBAR_PREFERENCES, 'voice', 'right', 1)
+    expect(agentToolbarSide(preferences, 'left')).toEqual(['agent', 'attach'])
+    expect(agentToolbarSide(preferences, 'right')).toEqual(['cwd', 'voice', 'branch', 'settings'])
+    // Within a side.
+    preferences = placeAgentToolbarItem(preferences, 'settings', 'right', 0)
+    expect(agentToolbarSide(preferences, 'right')).toEqual(['settings', 'cwd', 'voice', 'branch'])
+    // A hidden chip becomes visible where it is dropped; an index past the end appends.
+    preferences = placeAgentToolbarItem(preferences, 'elapsed', 'left', 99)
+    expect(agentToolbarSide(preferences, 'left')).toEqual(['agent', 'attach', 'elapsed'])
+    expect(preferences.agentToolbarRight).not.toContain('elapsed')
+    // Dropping a chip on its own place changes nothing a reader would see.
+    const same = placeAgentToolbarItem(preferences, 'agent', 'left', 0)
+    expect(agentToolbarSide(same, 'left')).toEqual(agentToolbarSide(preferences, 'left'))
+    expect(agentToolbarSide(same, 'right')).toEqual(agentToolbarSide(preferences, 'right'))
   })
 })
 

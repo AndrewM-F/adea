@@ -158,14 +158,27 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Play a sound', ['notification sound', 'chime', 'mute', 'silent', 'audio']],
     ['Workspace soundtrack', ['music', 'ambient', 'sound']],
   ],
+  // Terminal and Code open the Appearance panel on their tab: nothing to flash in the dialog.
   terminal: [
-    ['Default shell', ['login shell', 'zsh', 'bash', 'fish', 'nushell', 'pwsh', 'shell']],
-    ['Terminal view', ['adea view', 'blocks', 'ps1', 'prompt', 'shell view', 'input editor']],
-    ['Font', ['terminal font', 'font family', 'monospace', 'nerd font']],
-    ['Font size', ['terminal font size', 'text size', 'zoom']],
-    ['Line height', ['spacing', 'line spacing']],
-    ['Cursor', ['cursor style', 'caret', 'blink', 'bar', 'block', 'underline']],
-    ['Block style', ['blocks', 'dividers', 'density', 'compact']],
+    ['Terminal theme', ['terminal colors', 'terminal palette', 'ansi'], { flash: false }],
+    [
+      'Terminal font',
+      ['font family', 'font size', 'monospace', 'nerd font', 'text size'],
+      { flash: false },
+    ],
+    [
+      'Default shell',
+      ['login shell', 'zsh', 'bash', 'fish', 'nushell', 'pwsh', 'shell'],
+      { flash: false },
+    ],
+    [
+      'Terminal view',
+      ['adea view', 'blocks', 'ps1', 'prompt', 'shell view', 'input editor'],
+      { flash: false },
+    ],
+    ['Line height', ['spacing', 'line spacing'], { flash: false }],
+    ['Cursor', ['cursor style', 'caret', 'blink', 'bar', 'block', 'underline'], { flash: false }],
+    ['Block style', ['blocks', 'dividers', 'density', 'compact'], { flash: false }],
     [
       'Bottom toolbar',
       [
@@ -179,7 +192,15 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
         'attach',
         'node',
       ],
+      { flash: false },
     ],
+  ],
+  code: [
+    ['Code theme', ['syntax colors', 'editor theme', 'diff colors'], { flash: false }],
+    ['Code font', ['editor font', 'font family', 'font size', 'monospace'], { flash: false }],
+    ['Word wrap', ['wrap lines', 'line wrapping', 'soft wrap'], { flash: false }],
+    ['Line numbers', ['gutter', 'line number'], { flash: false }],
+    ['Highlight current line', ['active line', 'caret line'], { flash: false }],
   ],
   'privacy-data': [
     ['On this device', ['private', 'local']],
@@ -192,18 +213,13 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['What syncs', ['sync', 'include']],
     ['Storage', ['space', 'disk', 'used']],
   ],
-  integrations: [
-    ['Agent profiles', ['profiles', 'agent templates']],
-    ['Capabilities', ['tools', 'skills', 'mcp']],
-    ['Plugins', ['extensions', 'add-ons']],
-    ['Plugin runtime connections', ['plugin runtime', 'mcp servers']],
-  ],
   permissions: [
     [
       'Permissions',
       ['accessibility', 'screen recording', 'microphone', 'camera', 'full disk access', 'macos'],
       { flash: false },
     ],
+    ['Capabilities', ['tools', 'device capabilities', 'local capabilities']],
   ],
 }
 

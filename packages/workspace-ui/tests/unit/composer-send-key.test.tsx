@@ -95,12 +95,14 @@ describe('the setting row', () => {
     const host = document.createElement('div')
     document.body.append(host)
     disposers.push(render(() => <ComposerSendKeySetting />, host))
-    const select = host.querySelector('select')!
-    expect(select.value).toBe('enter')
-    select.value = 'mod-enter'
-    select.dispatchEvent(new Event('change', { bubbles: true }))
+    const buttons = [...host.querySelectorAll('button')]
+    const enter = buttons.find((button) => button.textContent === 'Enter')!
+    const modEnter = buttons.find((button) => button.textContent?.endsWith('+Enter'))!
+    expect(enter.getAttribute('aria-pressed')).toBe('true')
+    modEnter.click()
     expect(composerSendKey()).toBe('mod-enter')
+    expect(modEnter.getAttribute('aria-pressed')).toBe('true')
     setComposerSendKey('enter')
-    expect(select.value).toBe('enter')
+    expect(enter.getAttribute('aria-pressed')).toBe('true')
   })
 })

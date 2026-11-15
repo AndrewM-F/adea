@@ -13,7 +13,7 @@ export const DEVICE_DEFAULT_VALUE = ''
 const DEVICE_DEFAULT_LABEL = 'Use device default'
 
 /** Git hosts every workspace offers even before a credential exists. */
-const DEFAULT_GIT_HOSTS = ['github.com'] as const
+const DEFAULT_GIT_HOSTS = ['github.com', 'gitlab.com', 'bitbucket.org'] as const
 /** Provider API hosts belong to harness accounts, never to git hosting. */
 const PROVIDER_HOSTS: ReadonlySet<string> = new Set(['api.anthropic.com', 'api.openai.com'])
 
@@ -66,7 +66,10 @@ export function gitHostingRows(snapshot: WorkspaceConnectionsSnapshot): GitHosti
     if (ref.kind !== 'ssh_key' && !PROVIDER_HOSTS.has(host) && !accountHosts.has(host))
       hosts.add(host)
   }
-  return [...hosts].toSorted().map((host) => {
+  // The hosts every workspace offers come first, in their own order; the rest follow by name.
+  const defaults: readonly string[] = DEFAULT_GIT_HOSTS
+  const ordered = [...defaults, ...[...hosts].filter((host) => !defaults.includes(host)).toSorted()]
+  return ordered.map((host) => {
     const bound = connections.gitHosting.find((binding) => binding.host === host)
     const options = withBound(
       [

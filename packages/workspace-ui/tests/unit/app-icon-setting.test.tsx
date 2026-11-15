@@ -60,27 +60,33 @@ function mount(options: { save(variant: Variant): Promise<boolean>; applied?: bo
 }
 
 describe('app icon setting', () => {
-  test('a failed save keeps its error, skips the native apply, and never reads as saved', async () => {
-    const { container, applies, pick } = mount({ save: async () => false })
+  test('a failed save keeps its error and puts the Dock back on the saved icon', async () => {
+    const { container, applies, pick } = mount({ save: async () => false, applied: true })
     pick('violet')
     await waitFor(() => container.querySelector('[role="alert"]') !== null, 'the save error')
     expect(container.textContent).toContain('Could not save the app icon')
-    expect(container.textContent).not.toContain('Saved')
-    expect(applies).toEqual([])
+    expect(applies).toEqual(['violet', 'white'])
   })
 
-  test('a persisted pick is applied, and says so only when the shell cannot change the icon', async () => {
+  test('a pick changes the Dock as it is clicked, without waiting for the save', async () => {
+    const save = Promise.withResolvers<boolean>()
+    const pending = mount({ save: () => save.promise, applied: true })
+    pending.pick('black')
+    expect(pending.applies).toEqual(['black'])
+    save.resolve(true)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(pending.container.textContent).not.toContain('Could not')
+    expect(pending.container.textContent).not.toContain('restart')
+  })
+
+  test('says so when the shell cannot change the Dock icon', async () => {
     const kept = mount({ save: async () => true, applied: false })
     kept.pick('violet')
-    await waitFor(() => (kept.container.textContent ?? '').includes('Saved.'), 'the saved note')
+    await waitFor(
+      () => (kept.container.textContent ?? '').includes('Could not change the Dock icon.'),
+      'the note'
+    )
     expect(kept.applies).toEqual(['violet'])
     expect(kept.container.querySelector('[role="alert"]')).toBeNull()
-
-    const applied = mount({ save: async () => true, applied: true })
-    applied.pick('black')
-    await waitFor(() => applied.applies.length === 1, 'the native apply')
-    expect(applied.applies).toEqual(['black'])
-    expect(applied.container.textContent).not.toContain('Saved.')
-    expect(applied.container.querySelector('[role="alert"]')).toBeNull()
   })
 })

@@ -95,7 +95,8 @@ import {
   isUnavailableCredentialStoreError,
   resolveBootCredentialStore,
 } from './boot-credential-store'
-import { appIconFor, createAppIconApplier } from '../app-icon'
+import { appIconToApplyAtStart, createAppIconApplier } from '../app-icon'
+import { createNativeDockIcon } from '../dock-icon-native'
 import { createDictation, readDictationLocale } from '../dictation'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { windowTransparentFor } from '../window-surface'
@@ -469,16 +470,18 @@ try {
 } catch (error) {
   console.error('desktop shell: the device key could not be prepared', error)
 }
-// The Dock icon colourway (Settings > Appearance). Electrobun 2.0.5 has no
-// setter for the icon image, so no native port is supplied yet: the pick is
-// persisted and the renderer is told it was not applied (see app-icon.ts).
+// The Dock icon colourway (Settings > Appearance). Electrobun has no setter for
+// the icon image, so the shell sets it through AppKit itself (dock-icon-native.ts);
+// a pick changes the Dock at once and is re-applied here at every start.
 const applyAppIcon = createAppIconApplier({
   iconsDir: existsSync(join(import.meta.dir, '../app-icons'))
     ? join(import.meta.dir, '../app-icons')
     : join(import.meta.dir, '../../resources/app-icons'),
   platform: process.platform,
+  native: createNativeDockIcon(),
 })
-void applyAppIcon(appIconFor(DATA_DIR))
+const startAppIcon = appIconToApplyAtStart(DATA_DIR)
+if (startAppIcon) void applyAppIcon(startAppIcon)
 // The version Electrobun recorded in the bundle: the release version for a
 // release build, the package version otherwise.
 let APP_VERSION = process.env.ADEA_APP_VERSION ?? desktopPackage.version

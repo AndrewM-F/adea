@@ -63,6 +63,10 @@ for (const width of [1280, 390]) {
         ['Content', '14'],
         ['Code', '12'],
       ]) {
+        // The code face has its own tab; the interface and reading faces are on Global.
+        await popup
+          .getByRole('tab', { name: role === 'Code' ? 'Code' : 'Global', exact: true })
+          .click()
         await expect(
           popup.getByRole('button', { name: labelled(`${role} font family`) })
         ).toHaveText('System')
@@ -71,6 +75,7 @@ for (const width of [1280, 390]) {
         ).toHaveValue(size!)
       }
 
+      await popup.getByRole('tab', { name: 'Global', exact: true }).click()
       const contentFamily = popup.getByRole('button', { name: labelled('Content font family') })
       await contentFamily.click()
       const menu = page.getByRole('menu', { name: labelled('Content font family') })
@@ -95,6 +100,7 @@ for (const width of [1280, 390]) {
       expect(await page.evaluate(() => localStorage.getItem('appearance'))).toBeNull()
 
       const reopened = await openLiveAppearance(page)
+      await reopened.getByRole('tab', { name: 'Code', exact: true }).click()
       const codeFamily = reopened.getByRole('button', { name: labelled('Code font family') })
       await codeFamily.click()
       await page
@@ -133,6 +139,7 @@ for (const width of [1280, 390]) {
         )
         .toBe('16px')
       const restored = await openLiveAppearance(page)
+      await restored.getByRole('tab', { name: 'Code', exact: true }).click()
       await expect(restored.getByRole('button', { name: labelled('Code font family') })).toHaveText(
         'JetBrains Mono'
       )

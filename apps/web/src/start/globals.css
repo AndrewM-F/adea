@@ -46,6 +46,41 @@ html {
   stroke-width: 2.5;
 }
 
+/*
+ * Settings to Appearance hand-over (lib/appearance-panel-morph.ts): the Settings dialog's box
+ * slides and resizes into the docked panel's box. Both surfaces skip their own fades for that
+ * moment so the snapshots are the settled boxes. Each snapshot keeps its own size inside the
+ * moving box (clipped, never stretched), so text does not scale while the proportions change.
+ */
+:root[data-appearance-morph] [role='dialog'],
+:root[data-appearance-morph] [data-slot='dialog-overlay'] {
+  animation: none !important;
+}
+
+::view-transition-group(adea-appearance-panel) {
+  overflow: clip;
+  border-radius: var(--radius-lg);
+  animation-duration: 280ms;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+::view-transition-old(adea-appearance-panel),
+::view-transition-new(adea-appearance-panel) {
+  width: 100%;
+  height: 100%;
+  object-fit: none;
+  animation-duration: 180ms;
+}
+
+::view-transition-old(adea-appearance-panel) {
+  object-position: left top;
+}
+
+/* The panel docks at the end edge, so its picture stays pinned there while the box arrives. */
+::view-transition-new(adea-appearance-panel) {
+  object-position: right top;
+}
+
 .workspace-shell {
   position: relative;
   width: 100%;

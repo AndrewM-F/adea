@@ -471,6 +471,8 @@ export type WorkspacePlatformServices = Readonly<{
    * shell finds no supported terminal.
    */
   defaultTerminal?: DefaultTerminalService
+  /** Desktop-only scan for service command-line tools (Settings › Connections). */
+  serviceClis?: ServiceClisService
   client?: AgentHqApiClient
   capabilities?: CapabilityProvider
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
@@ -577,7 +579,8 @@ export type SyncedBridge = Readonly<{
 
 /** The code editors found on this machine and the one the person chose, if any. */
 export type DefaultEditorState = Readonly<{
-  installed: readonly Readonly<{ id: string; label: string }>[]
+  /** `icon` is the installed app's own icon as an image URL, where the shell could read it. */
+  installed: readonly Readonly<{ id: string; label: string; icon?: string }>[]
   selected: string | null
   /** Per-file-type overrides, by lowercase extension without the dot (`ts`), to an editor id. */
   byExtension: Readonly<Record<string, string>>
@@ -591,9 +594,18 @@ export type DefaultEditorService = Readonly<{
   setFileOpener(extension: string, id: string | null): Promise<DefaultEditorState>
 }>
 
+/** A service's command-line tool found on this machine: the company, and the command typed. */
+export type ServiceCli = Readonly<{ id: string; label: string; command: string }>
+
+export type ServiceClisService = Readonly<{
+  /** The service tools installed on this machine; found by name, never run. */
+  scan(): Promise<readonly ServiceCli[]>
+}>
+
 /** The terminal apps found on this machine and the one the person chose, if any. */
 export type DefaultTerminalState = Readonly<{
-  installed: readonly Readonly<{ id: string; label: string }>[]
+  /** `icon` is the installed app's own icon as an image URL, where the shell could read it. */
+  installed: readonly Readonly<{ id: string; label: string; icon?: string }>[]
   selected: string | null
 }>
 

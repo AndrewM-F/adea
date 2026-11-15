@@ -4,6 +4,15 @@
  * comes from the theme tokens the other pane hooks use.
  */
 
+/*
+ * The terminal's typeface is its own Appearance choice. It follows the Code font until one is
+ * picked, and an older shared stylesheet without the terminal axis falls back the same way.
+ */
+:root {
+  --dev-terminal-font: var(--font-terminal, var(--font-code, var(--font-mono)));
+  --dev-terminal-font-size: calc(0.75rem * var(--font-terminal-scale, var(--font-code-scale, 1)));
+}
+
 .dev-terminal-pane {
   position: relative;
   display: flex;
@@ -57,8 +66,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-code, var(--font-mono));
-  font-size: var(--text-code);
+  font-family: var(--dev-terminal-font);
+  font-size: var(--dev-terminal-font-size);
   color: var(--muted-foreground);
 }
 
@@ -79,8 +88,8 @@
   min-height: 0;
   flex: 1;
   padding: 0;
-  font-family: var(--font-code, var(--font-mono));
-  font-size: var(--text-code);
+  font-family: var(--dev-terminal-font);
+  font-size: var(--dev-terminal-font-size);
 }
 
 .dev-terminal-surface:focus-visible {
@@ -91,8 +100,8 @@
 /* The DOM fixture renderer prints into a shared ScrollArea. */
 .dev-terminal-surface__output {
   margin: 0;
-  font-family: var(--font-code, var(--font-mono));
-  font-size: var(--text-code);
+  font-family: var(--dev-terminal-font);
+  font-size: var(--dev-terminal-font-size);
 }
 
 /* Search bar: pane-local overlay anchored over the surface, stacked on the
@@ -228,8 +237,8 @@
   border-block-end: 1px solid var(--border);
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-code, var(--font-mono));
-  font-size: var(--text-code);
+  font-family: var(--dev-terminal-font);
+  font-size: var(--dev-terminal-font-size);
   text-align: start;
   cursor: pointer;
 }
@@ -315,7 +324,7 @@
   border-radius: 999px;
   overflow: hidden;
   color: var(--foreground);
-  font-family: var(--font-code, var(--font-mono));
+  font-family: var(--dev-terminal-font);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -347,8 +356,8 @@
   overflow: hidden;
   padding: 0.5rem 0.75rem;
   border: 1px solid transparent;
-  font-family: var(--font-code, var(--font-mono));
-  font-size: var(--text-code);
+  font-family: var(--dev-terminal-font);
+  font-size: var(--dev-terminal-font-size);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -370,8 +379,8 @@
   min-height: 0;
   padding: 0.5rem 0.75rem;
   background: var(--surface-hover, transparent);
-  font-family: var(--font-code, var(--font-mono));
-  font-size: var(--text-code);
+  font-family: var(--dev-terminal-font);
+  font-size: var(--dev-terminal-font-size);
   line-height: 1.5;
 }
 

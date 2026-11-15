@@ -8,7 +8,9 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-export type ExternalTerminal = Readonly<{ id: string; label: string }>
+import { appBundleIcon } from './app-bundle-icon'
+
+export type ExternalTerminal = Readonly<{ id: string; label: string; icon?: string }>
 
 const TABLE: readonly Readonly<{ id: string; label: string; app: string }>[] = [
   { id: 'terminal', label: 'Terminal', app: 'Terminal.app' },
@@ -48,7 +50,10 @@ export function externalTerminalBundle(id: string, options: Lookup = {}): string
 
 /** The terminals installed on this machine, in the table's order. */
 export function installedExternalTerminals(options: Lookup = {}): readonly ExternalTerminal[] {
-  return TABLE.filter((entry) => externalTerminalBundle(entry.id, options) !== undefined).map(
-    ({ id, label }) => ({ id, label })
-  )
+  return TABLE.flatMap(({ id, label }) => {
+    const bundle = externalTerminalBundle(id, options)
+    if (bundle === undefined) return []
+    const icon = appBundleIcon(bundle)
+    return [icon ? { id, label, icon } : { id, label }]
+  })
 }

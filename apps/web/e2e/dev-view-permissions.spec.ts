@@ -29,7 +29,7 @@ async function openPermissions(page: Page) {
     // phantom), every pointer move releases it, the focus scope puts focus
     // back, and the tab list's focus-in handler scrolls the rail to the top
     // again — so Playwright's scroll-into-view is undone before each click
-    // and the next row, Integrations, keeps intercepting it. A user's Tab, End
+    // and a row above it keeps intercepting it. A user's Tab, End
     // and Enter are not pointer moves; `press` focuses the tab without one.
     await settings.getByRole('tab', { name: 'Permissions' }).press('Enter')
     await expect(pane).toBeVisible()

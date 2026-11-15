@@ -3,6 +3,7 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, onMount, Show } from 'solid-js'
 
+import { ExternalAppIcon } from './external-app-icon'
 import type { DefaultTerminalService, DefaultTerminalState } from './platform'
 
 const NONE = ''
@@ -50,6 +51,9 @@ export function DefaultTerminalSetting(props: { service: DefaultTerminalService 
                   Could not change this.
                 </Text>
               </Show>
+              <ExternalAppIcon
+                app={current().installed.find((terminal) => terminal.id === current().selected)}
+              />
               <NativeSelect
                 aria-label="Default terminal app"
                 value={current().selected ?? NONE}

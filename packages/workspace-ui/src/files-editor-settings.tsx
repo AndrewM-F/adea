@@ -1,3 +1,4 @@
+import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import {
   editorPreferences,
   setEditorPreferences,
@@ -10,11 +11,16 @@ import {
   subscribeFilesPreferences,
 } from '@adea-ai/dev-view/files-preferences'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { createSignal, onCleanup } from 'solid-js'
 
-/** Settings › Input & notifications › Files: what the tree lists, and word wrap and autosave for an open file. */
+const AUTOSAVE_OPTIONS = [
+  { value: 'off', label: 'Off' },
+  { value: 'delay', label: 'After typing' },
+  { value: 'blur', label: 'On blur' },
+] as const satisfies ReadonlyArray<{ value: EditorAutosave; label: string }>
+
+/** Settings › Input & notifications › Files: what the tree lists and when an open file saves itself. Word wrap is in Appearance › Code. */
 export function FilesEditorSettings() {
   const [preferences, setPreferences] = createSignal(editorPreferences())
   onCleanup(subscribeEditorPreferences(() => setPreferences(editorPreferences())))
@@ -33,31 +39,12 @@ export function FilesEditorSettings() {
           children={false}
         />
       </SettingsRow>
-      <SettingsRow label="Word wrap" help="Wrap long lines to the editor width.">
-        <Switch
-          checked={preferences().wordWrap}
-          onChange={(checked: boolean) => setEditorPreferences({ wordWrap: checked })}
-          aria-label="Word wrap"
-          children={false}
-        />
-      </SettingsRow>
       <SettingsRow label="Autosave" help="Save edits automatically. Never overwrites disk changes.">
-        <NativeSelect
+        <ChoiceGroup
           aria-label="Autosave"
           value={preferences().autosave}
-          options={[
-            { value: 'off', label: 'Off' },
-            { value: 'delay', label: 'After you stop typing' },
-            { value: 'blur', label: 'When the editor loses focus' },
-          ]}
-          onChange={(event) => {
-            const value = event.currentTarget.value
-            setEditorPreferences({
-              autosave: (value === 'delay' || value === 'blur'
-                ? value
-                : 'off') satisfies EditorAutosave,
-            })
-          }}
+          options={AUTOSAVE_OPTIONS}
+          onChange={(autosave) => setEditorPreferences({ autosave })}
         />
       </SettingsRow>
     </SettingsSection>

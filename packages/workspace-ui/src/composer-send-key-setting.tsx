@@ -1,5 +1,5 @@
+import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
-import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { createSignal, onCleanup } from 'solid-js'
 
@@ -17,16 +17,14 @@ export function ComposerSendKeySetting() {
   const modifier = platformModifierKey()
   return (
     <SettingsRow label="Send messages with" help="Choose which key sends.">
-      <NativeSelect
+      <ChoiceGroup<ComposerSendKey>
         aria-label="Send messages with"
         value={value()}
         options={[
           { value: 'enter', label: 'Enter' },
           { value: 'mod-enter', label: `${modifier}+Enter` },
         ]}
-        onChange={(event) =>
-          setComposerSendKey(event.currentTarget.value === 'mod-enter' ? 'mod-enter' : 'enter')
-        }
+        onChange={setComposerSendKey}
       />
     </SettingsRow>
   )

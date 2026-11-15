@@ -15,6 +15,9 @@ import { WorkspaceExportSettings, WorkspaceRestoreSettings } from './workspace-p
 // The panes load when their section opens, never with the dialog chrome — the
 // same lazy boundaries the app Settings dialog used for them.
 const MemoryPane = lazy(() => import('./memory-pane'))
+const ServiceClisSection = lazy(() =>
+  import('./service-clis-section').then((module) => ({ default: module.ServiceClisSection }))
+)
 const ConnectionsPane = lazy(() =>
   import('./connections-pane').then((module) => ({ default: module.ConnectionsPane }))
 )
@@ -154,6 +157,9 @@ export function WorkspaceSettingsSectionBody(props: {
       <Show when={props.open && props.section === 'connections'}>
         <Suspense fallback={<p role="status">Loading connections…</p>}>
           <ConnectionsPane part="git" service={props.services?.connections} />
+          <Show when={props.services?.serviceClis}>
+            {(serviceClis) => <ServiceClisSection service={serviceClis()} />}
+          </Show>
         </Suspense>
       </Show>
     </>

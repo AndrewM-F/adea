@@ -3,6 +3,7 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, onMount, Show } from 'solid-js'
 
+import { ExternalAppIcon } from './external-app-icon'
 import type { DefaultEditorService, DefaultEditorState } from './platform'
 
 const NONE = ''
@@ -50,6 +51,9 @@ export function DefaultEditorSetting(props: { service: DefaultEditorService }) {
                   Could not change this.
                 </Text>
               </Show>
+              <ExternalAppIcon
+                app={current().installed.find((editor) => editor.id === current().selected)}
+              />
               <NativeSelect
                 aria-label="Default editor"
                 value={current().selected ?? NONE}

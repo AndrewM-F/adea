@@ -29,6 +29,15 @@ export function appIconFor(dataDir: string): AppIconVariant {
   }
 }
 
+/**
+ * The pick to apply at start, or undefined when the bundle's own icon already shows it. The
+ * default colourway is the packaged icon, so a default pick never touches the Dock at boot.
+ */
+export function appIconToApplyAtStart(dataDir: string): AppIconVariant | undefined {
+  const pick = appIconFor(dataDir)
+  return pick === DEFAULT_APP_ICON ? undefined : pick
+}
+
 /** The 512px PNG for a colourway, staged by `build.copy` as `Resources/app/app-icons`. */
 export function appIconFile(iconsDir: string, variant: AppIconVariant): string {
   return join(iconsDir, `${variant}.png`)
@@ -36,10 +45,9 @@ export function appIconFile(iconsDir: string, variant: AppIconVariant): string {
 
 /**
  * The native side of changing the Dock icon while the app runs. Electrobun
- * 2.0.5 exposes `Utils.setDockIconVisible` but no setter for the icon image,
- * so the shell passes no port today and the applier reports `false`; the
- * choice is still persisted and the web says so. A shell build that gains a
- * setter supplies it here, and nothing else changes.
+ * exposes `Utils.setDockIconVisible` but no setter for the icon image, so the
+ * shell supplies its own (dock-icon-native.ts). Without one, or when it throws,
+ * the applier reports `false` and the web says the Dock was not changed.
  */
 export type NativeDockIcon = (imageFile: string) => void | Promise<void>
 

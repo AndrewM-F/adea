@@ -3,13 +3,15 @@ import type { WorkspaceSettingsSection } from './workspace-settings-section'
 /**
  * Adea's Settings sections. The shared framework dialog owns the layout,
  * navigation, `#settings/<section>` deep links and the Appearance section; these
- * are the app-owned destinations it lists. App-wide and account settings come
+ * are the app-owned destinations it lists. Terminal and Code sit beside Appearance and, like
+ * it, open the Appearance panel on their tab. App-wide and account settings come
  * first; the Workspaces group holds the directory of the member's workspaces and
  * the selected workspace's own settings (identity, Providers, Machines, Connections, Memory).
  */
 export const settingsSections = [
   'account',
   'terminal',
+  'code',
   'workspaces',
   'workspace-general',
   'workspace-providers',
@@ -22,7 +24,6 @@ export const settingsSections = [
   'keyboard',
   'privacy-data',
   'device-sync',
-  'integrations',
   'permissions',
 ] as const
 
@@ -60,10 +61,10 @@ export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = 
   'source-control': 'Workflows',
   'input-notifications': 'Workflows',
   terminal: 'Account',
+  code: 'Account',
   keyboard: 'Workflows',
   'privacy-data': 'Data & access',
   'device-sync': 'Data & access',
-  integrations: 'Data & access',
   permissions: 'Data & access',
 }
 
@@ -73,8 +74,8 @@ export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = 
   'source-control': 'Source control',
   'input-notifications': 'Input & notifications',
   terminal: 'Terminal',
+  code: 'Code',
   keyboard: 'Keyboard shortcuts',
-  integrations: 'Integrations & capabilities',
   'privacy-data': 'Privacy & data',
   'device-sync': 'Device sync',
   permissions: 'Permissions',

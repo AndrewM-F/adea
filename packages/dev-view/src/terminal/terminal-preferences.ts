@@ -9,6 +9,7 @@ export {
   agentToolbarSide,
   isDefaultAgentToolbar,
   moveAgentToolbarItem,
+  placeAgentToolbarItem,
   resetAgentToolbar,
   setAgentToolbarItem,
   setAgentToolbarSide,

@@ -49,6 +49,10 @@ export type MirrorOptions = Readonly<{
   onSave(): void
   /** Wrap long lines instead of scrolling sideways. Defaults to off. */
   lineWrapping?: boolean
+  /** Line numbers in the gutter. Defaults to on. */
+  lineNumbers?: boolean
+  /** Tint the line the caret is on. Defaults to on. */
+  highlightActiveLine?: boolean
   /** The editor lost focus. */
   onBlur?(): void
   /** The file's name or path; picks the grammar. Absent, the text stays plain. */
@@ -59,10 +63,14 @@ export type MirrorHandle = Readonly<{
   getText(): string
   setEditable(editable: boolean): void
   setLineWrapping(wrapping: boolean): void
+  setLineNumbers(shown: boolean): void
+  setHighlightActiveLine(highlighted: boolean): void
   destroy(): void
 }>
 
 const wrapCompartment = new Compartment()
+const lineNumbersCompartment = new Compartment()
+const activeLineCompartment = new Compartment()
 const languageCompartment = new Compartment()
 const editableCompartment = new Compartment()
 
@@ -213,8 +221,8 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
     extensions: [
       editorChromeTheme,
       editorSyntaxHighlighting,
-      lineNumbers(),
-      highlightActiveLine(),
+      lineNumbersCompartment.of(options.lineNumbers === false ? [] : lineNumbers()),
+      activeLineCompartment.of(options.highlightActiveLine === false ? [] : highlightActiveLine()),
       highlightSelectionMatches(),
       drawSelection(),
       indentOnInput(),
@@ -251,6 +259,14 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
     setLineWrapping: (wrapping: boolean) => {
       view.dispatch({
         effects: wrapCompartment.reconfigure(wrapping ? EditorView.lineWrapping : []),
+      })
+    },
+    setLineNumbers: (shown: boolean) => {
+      view.dispatch({ effects: lineNumbersCompartment.reconfigure(shown ? lineNumbers() : []) })
+    },
+    setHighlightActiveLine: (highlighted: boolean) => {
+      view.dispatch({
+        effects: activeLineCompartment.reconfigure(highlighted ? highlightActiveLine() : []),
       })
     },
     destroy: () => {

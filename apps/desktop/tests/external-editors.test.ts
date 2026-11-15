@@ -31,6 +31,25 @@ describe('external editors', () => {
     expect(externalEditorBundle('Cursor.app', lookup)).toBeUndefined()
   })
 
+  test('finds an editor under any of its bundle names, a stable build first', () => {
+    const names = new Set([
+      '/Applications/Zed Preview.app',
+      '/Users/a/Applications/IntelliJ IDEA CE.app',
+      '/Users/a/Applications/Visual Studio Code.app',
+      '/Applications/Visual Studio Code - Insiders.app',
+    ])
+    const options = { ...lookup, exists: (path: string) => names.has(path) }
+    expect(installedExternalEditors(options)).toEqual([
+      { id: 'vscode', label: 'Visual Studio Code' },
+      { id: 'zed', label: 'Zed' },
+      { id: 'intellij', label: 'IntelliJ IDEA' },
+    ])
+    expect(externalEditorBundle('vscode', options)).toBe(
+      '/Users/a/Applications/Visual Studio Code.app'
+    )
+    expect(externalEditorBundle('zed', options)).toBe('/Applications/Zed Preview.app')
+  })
+
   test('offers nothing off macOS', () => {
     expect(installedExternalEditors({ ...lookup, platform: 'linux' })).toEqual([])
     expect(externalEditorBundle('cursor', { ...lookup, platform: 'win32' })).toBeUndefined()

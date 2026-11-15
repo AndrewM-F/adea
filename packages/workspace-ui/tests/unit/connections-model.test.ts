@@ -75,7 +75,12 @@ function snapshot(overrides: Partial<WorkspaceConnectionsSnapshot['connections']
 describe('workspace connections view model', () => {
   test('git hosting rows: one per host, device default first, usable refs only', () => {
     const rows = gitHostingRows(snapshot())
-    expect(rows.map((row) => row.host)).toEqual(['github.com', 'gitlab.example.com'])
+    expect(rows.map((row) => row.host)).toEqual([
+      'github.com',
+      'gitlab.com',
+      'bitbucket.org',
+      'gitlab.example.com',
+    ])
     const github = rows[0]!
     expect(github.value).toBe(DEVICE_DEFAULT_VALUE)
     expect(github.options).toEqual([

@@ -41,7 +41,7 @@ import {
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
-import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
+import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { X } from 'lucide-solid'
@@ -214,18 +214,15 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                 {(member) => (
                   <li class="flex items-center gap-2">
                     <span class="min-w-0 flex-1 truncate text-sm">{memberLabel(member)}</span>
-                    <NativeSelect
+                    <ChoiceGroup
                       aria-label={`Role for ${memberLabel(member)}`}
+                      size="xs"
                       value={member.role}
                       disabled={!canManage() || setMember.isPending}
                       options={PROJECT_ROLE_OPTIONS}
-                      onChange={(event) =>
+                      onChange={(role) =>
                         void run(
-                          () =>
-                            setMember.mutateAsync({
-                              role: event.currentTarget.value === 'viewer' ? 'viewer' : 'editor',
-                              userId: member.userId,
-                            }),
+                          () => setMember.mutateAsync({ role, userId: member.userId }),
                           'The role could not be changed. Try again.'
                         )
                       }
@@ -279,13 +276,11 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                   </ComboboxControl>
                   <ComboboxContent />
                 </Combobox>
-                <NativeSelect
+                <ChoiceGroup
                   aria-label="Role for the new member"
                   value={candidateRole()}
                   options={PROJECT_ROLE_OPTIONS}
-                  onChange={(event) =>
-                    setCandidateRole(event.currentTarget.value === 'viewer' ? 'viewer' : 'editor')
-                  }
+                  onChange={setCandidateRole}
                 />
                 <Button
                   type="button"
@@ -322,13 +317,11 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                 value={inviteEmail()}
                 onInput={(event) => setInviteEmail(event.currentTarget.value)}
               />
-              <NativeSelect
+              <ChoiceGroup
                 aria-label="Workspace role for the invitation"
                 value={inviteRole()}
                 options={INVITATION_ROLE_OPTIONS}
-                onChange={(event) =>
-                  setInviteRole(event.currentTarget.value === 'admin' ? 'admin' : 'member')
-                }
+                onChange={setInviteRole}
               />
               <Button type="submit" disabled={createInvitation.isPending}>
                 {createInvitation.isPending ? 'Creating…' : 'Create link'}

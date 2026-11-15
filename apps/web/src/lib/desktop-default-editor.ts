@@ -6,7 +6,7 @@ import { createSignal } from 'solid-js'
 
 import { invoke } from './desktop-bridge'
 
-export type DefaultEditorChoice = Readonly<{ id: string; label: string }>
+export type DefaultEditorChoice = Readonly<{ id: string; label: string; icon?: string }>
 
 const [state, setState] = createSignal<DefaultEditorState | undefined>()
 

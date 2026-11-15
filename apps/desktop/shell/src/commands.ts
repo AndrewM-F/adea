@@ -28,6 +28,7 @@ import {
   normalizeFileExtension,
   type ExternalEditor,
 } from './external-editors'
+import { installedServiceClis, type ServiceCli } from './service-clis'
 import { installedExternalTerminals, type ExternalTerminal } from './external-terminals'
 import { DICTATION_LABEL, type Dictation } from './dictation'
 import type { LoginItem } from './login-item'
@@ -373,6 +374,8 @@ export function createCommandSurface(
      * external-terminals.ts). Defaults to the apps found in the applications folders.
      */
     externalTerminals?: () => readonly ExternalTerminal[]
+    /** The service command-line tools on this machine (`service_clis_scan`, service-clis.ts). */
+    serviceClis?: () => readonly ServiceCli[]
     /**
      * Settings › Device sync (`device_sync_*`, device-sync-settings.ts). Absent, every
      * `device_sync_*` command refuses with `device_sync_unavailable`.
@@ -746,6 +749,8 @@ export function createCommandSurface(
         applied: applied ?? false,
       }))
     },
+    // Settings › Connections: which service command-line tools this machine has.
+    service_clis_scan: () => ({ installed: (options?.serviceClis ?? installedServiceClis)() }),
     default_editor_get: () => defaultEditorReply(),
     default_editor_set: (args) => {
       const id = args?.id

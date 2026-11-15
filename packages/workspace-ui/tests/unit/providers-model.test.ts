@@ -66,8 +66,8 @@ describe('Add provider', () => {
       { harnessId: 'claude-code', displayName: 'Claude Code', accountHosts: [], auth: 'ready' },
     ])
     expect(rows.map((row) => [row.provider.name, row.state])).toEqual([
-      ['Claude', 'signed_in'],
-      ['ChatGPT', 'not_installed'],
+      ['Anthropic', 'signed_in'],
+      ['OpenAI', 'not_installed'],
     ])
     expect(signInStatusText(rows[1]!)).toBe('Install Codex to sign in')
     expect(
