@@ -13,6 +13,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@adea-ai/ui/components/ui/tooltip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { ChevronDown, FolderPlus, ListFilter } from 'lucide-solid'
 import {
@@ -175,14 +176,16 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
                   >
                     <For each={navGroupModes}>
                       {(entry) => (
-                        <DropdownMenuRadioItem value={entry.mode} closeOnSelect>
-                          <span class="flex min-w-0 flex-col">
-                            <span>{entry.label}</span>
-                            <Text variant="caption" tone="muted">
-                              {entry.description}
-                            </Text>
-                          </span>
-                        </DropdownMenuRadioItem>
+                        <Tooltip>
+                          <TooltipTrigger
+                            as={DropdownMenuRadioItem}
+                            value={entry.mode}
+                            closeOnSelect
+                          >
+                            {entry.label}
+                          </TooltipTrigger>
+                          <TooltipContent>{entry.description}</TooltipContent>
+                        </Tooltip>
                       )}
                     </For>
                   </DropdownMenuRadioGroup>

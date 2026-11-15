@@ -129,11 +129,11 @@ function RuntimeNodesContent(props: {
               </Show>
               <For each={page().nodes}>
                 {(node) => (
-                  <SettingsRow
-                    label={node.displayName}
-                    description={`${node.platform} · ${node.softwareVersion}`}
-                  >
+                  <SettingsRow label={node.displayName}>
                     <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-xs text-muted-foreground">
+                        {node.platform} · {node.softwareVersion}
+                      </span>
                       <Badge variant={node.pairingState === 'revoked' ? 'destructive' : 'outline'}>
                         {node.pairingState === 'revoked' ? 'Revoked' : 'Paired'}
                       </Badge>
@@ -380,26 +380,35 @@ function RuntimeConnectionDetails(props: {
       title={connection().runtimeDefinitionId}
       description={`${connection().family} · ${runtimeStateLabel(connection().connectionType)} · ${connection().id}`}
     >
-      <SettingsRow label="Current assessment" orientation="vertical">
-        <Badge variant="outline">
-          {runtimeInspectionState(connection(), props.node, props.now())}
-        </Badge>
-      </SettingsRow>
       <Collapsible>
-        <div class="px-4 pb-3">
-          <CollapsibleTrigger
-            as={Button}
-            variant="ghost"
-            size="sm"
-            aria-label={`Details for ${connection().runtimeDefinitionId}`}
-          >
-            Show details
-          </CollapsibleTrigger>
-        </div>
+        <SettingsRow label="Current assessment">
+          <div class="flex items-center gap-2">
+            <Badge variant="outline">
+              {runtimeInspectionState(connection(), props.node, props.now())}
+            </Badge>
+            <CollapsibleTrigger
+              as={Button}
+              variant="ghost"
+              size="sm"
+              aria-label={`Details for ${connection().runtimeDefinitionId}`}
+            >
+              Details
+            </CollapsibleTrigger>
+          </div>
+        </SettingsRow>
         <CollapsibleContent>
-          <For each={detail()}>
-            {([label, description]) => <SettingsRow label={label!} description={description!} />}
-          </For>
+          <dl class="border-t border-border px-4 py-2 text-sm" data-slot="runtime-details">
+            <For each={detail()}>
+              {([label, value]) => (
+                <div class="flex items-baseline gap-6 py-1">
+                  <dt class="w-44 shrink-0 text-muted-foreground">{label}</dt>
+                  <dd class="min-w-0 truncate" title={value}>
+                    {value}
+                  </dd>
+                </div>
+              )}
+            </For>
+          </dl>
         </CollapsibleContent>
       </Collapsible>
       <Show when={connection().eligibility.state !== 'eligible'}>

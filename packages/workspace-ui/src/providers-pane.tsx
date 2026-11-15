@@ -41,7 +41,7 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Input } from '@adea-ai/ui/components/ui/input'
-import { Item, ItemDescription, ItemTitle } from '@adea-ai/ui/components/ui/item'
+import { Item, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
@@ -530,9 +530,9 @@ function AddProviderDialog(props: {
             <For each={props.signInRows}>
               {(row) => (
                 <li class="flex items-center justify-between gap-3 p-3">
-                  <div class="flex min-w-0 flex-col">
-                    <span class="text-sm font-medium">{row.provider.name}</span>
-                    <span class="text-sm text-muted-foreground">
+                  <div class="flex min-w-0 flex-1 items-baseline gap-2">
+                    <span class="shrink-0 text-sm font-medium">{row.provider.name}</span>
+                    <span class="min-w-0 truncate text-xs text-muted-foreground">
                       {props.signingIn === row.provider.harnessId
                         ? 'Finish signing in in your browser…'
                         : row.state === 'signed_in' || row.state === 'not_installed'
@@ -658,8 +658,14 @@ function ChoiceItem(props: {
         </Button>
       }
     >
-      <ItemTitle>{props.title}</ItemTitle>
-      <ItemDescription>{props.text}</ItemDescription>
+      <ItemTitle>
+        <span class="flex min-w-0 items-baseline gap-2">
+          <span class="shrink-0">{props.title}</span>
+          <span class="min-w-0 truncate text-xs font-normal text-muted-foreground">
+            {props.text}
+          </span>
+        </span>
+      </ItemTitle>
     </Item>
   )
 }

@@ -436,11 +436,13 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
                 kind="agent"
                 avatarRef={props.addressing.agentAvatar(agent.agentId)}
               />
-              <span class="flex min-w-0 flex-col">
+              <span class="flex min-w-0 items-baseline gap-2">
                 <Text variant="label">{agent.name ?? `Agent ${agent.agentId.slice(0, 8)}`}</Text>
-                <Text variant="micro" tone="muted">
-                  {agent.workspaceLabel}
-                </Text>
+                <span class="truncate">
+                  <Text variant="micro" tone="muted">
+                    {agent.workspaceLabel}
+                  </Text>
+                </span>
               </span>
             </li>
           )}

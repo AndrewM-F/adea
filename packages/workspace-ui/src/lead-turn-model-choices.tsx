@@ -18,6 +18,7 @@ import {
   DropdownMenuSeparator,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { DropdownMenuTrigger } from '@adea-ai/ui/components/ui/dropdown-menu'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@adea-ai/ui/components/ui/tooltip'
 import { ChevronDown, CreditCard, RefreshCw, Sparkles, Users } from 'lucide-solid'
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 import { readCostLatencyPreference, writeCostLatencyPreference } from './cost-latency-preference'
@@ -191,13 +192,21 @@ function LeadTurnModelChoicesForClient(props: {
           </DropdownMenuRadioItem>
           <For each={models()}>
             {(model) => (
-              <DropdownMenuRadioItem closeOnSelect value={choiceId(model.choice)}>
-                <OptionText
-                  name={model.choice.providerModel}
-                  detail={`${providerName(model.provider)} · ${model.accountRef}`}
-                  hint={modelCostLatencyHint(model.costLatency)}
-                />
-              </DropdownMenuRadioItem>
+              <Tooltip disabled={!modelCostLatencyHint(model.costLatency)}>
+                <TooltipTrigger
+                  as={DropdownMenuRadioItem}
+                  closeOnSelect
+                  value={choiceId(model.choice)}
+                >
+                  <OptionText
+                    name={model.choice.providerModel}
+                    detail={`${providerName(model.provider)} · ${model.accountRef}`}
+                  />
+                </TooltipTrigger>
+                <Show when={modelCostLatencyHint(model.costLatency)}>
+                  {(hint) => <TooltipContent>{hint()}</TooltipContent>}
+                </Show>
+              </Tooltip>
             )}
           </For>
           <For each={unready()}>
@@ -341,15 +350,12 @@ function LeadTurnReadyLineForClient(props: {
   )
 }
 
-function OptionText(props: { name: string; detail?: string; hint?: string }) {
+function OptionText(props: { name: string; detail?: string }) {
   return (
-    <span class="flex min-w-0 flex-col">
-      <span class="truncate text-sm font-medium">{props.name}</span>
+    <span class="flex min-w-0 items-baseline gap-2">
+      <span class="shrink-0 truncate text-sm font-medium">{props.name}</span>
       <Show when={props.detail}>
-        <span class="text-muted-foreground truncate text-xs">{props.detail}</span>
-      </Show>
-      <Show when={props.hint}>
-        <span class="text-muted-foreground truncate text-xs">{props.hint}</span>
+        <span class="text-muted-foreground min-w-0 truncate text-xs">{props.detail}</span>
       </Show>
     </span>
   )

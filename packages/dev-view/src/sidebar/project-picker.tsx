@@ -180,10 +180,12 @@ function PickerItem(props: {
       onMouseDown={(event: MouseEvent) => event.preventDefault()}
     >
       {props.icon}
-      <span class="flex min-w-0 flex-1 flex-col">
-        <span class="truncate text-sm text-foreground">{props.title}</span>
+      <span class="flex min-w-0 flex-1 items-baseline gap-2">
+        <span class="shrink-0 truncate text-sm text-foreground">{props.title}</span>
         <Show when={props.description}>
-          <span class="truncate text-xs text-muted-foreground">{props.description}</span>
+          <span class="min-w-0 flex-1 truncate text-end text-xs text-muted-foreground">
+            {props.description}
+          </span>
         </Show>
       </span>
     </CommandItem>

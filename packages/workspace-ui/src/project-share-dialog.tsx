@@ -374,9 +374,9 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                 <For each={pending()}>
                   {(invitation) => (
                     <li class="flex items-center gap-2">
-                      <span class="flex min-w-0 flex-1 flex-col">
-                        <span class="truncate text-sm">{invitation.email}</span>
-                        <span class="text-xs text-muted-foreground">
+                      <span class="flex min-w-0 flex-1 items-baseline gap-2">
+                        <span class="min-w-0 truncate text-sm">{invitation.email}</span>
+                        <span class="shrink-0 text-xs text-muted-foreground">
                           {invitationDetail(invitation)}
                         </span>
                       </span>
