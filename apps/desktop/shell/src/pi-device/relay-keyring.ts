@@ -219,8 +219,6 @@ export async function answerRelaySessionApprovals(
   const current = await primaryKeyring(input)
   if (typeof current === 'string') return current
   const base = `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals`
-  const members = await workspaceMembers(input)
-  if (!members) return 'refused'
   let listed: unknown
   try {
     const response = await cloudFetch(input.fetchImpl)(`${base}?members=all`, {
@@ -239,6 +237,9 @@ export async function answerRelaySessionApprovals(
   )
     .map(parsePiRelaySessionApproval)
     .filter((approval): approval is PiRelaySessionApproval => approval !== null)
+  if (approvals.length === 0) return { approved: 0, declined: 0 }
+  const members = await workspaceMembers(input)
+  if (!members) return 'refused'
   const deviceFingerprint = await piRelayKeyFingerprint(current.primary.publicKey)
   let keyring = current.keyring
   let approved = 0
