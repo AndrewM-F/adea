@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.138.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.138.0...v0.138.1) (2026-11-15)
+
+
+### Bug Fixes
+
+* **dev-view:** ended terminal panes are refilled; closed panes end their terminal; new-terminal chords from a text field ([da8a8b4](https://gitlab.com/adea-ai/ade/adea/commit/da8a8b427b77ae412aaee70890d49a2733fc0c73))
+
 ## [0.138.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.137.1...v0.138.0) (2026-11-15)
 
 
