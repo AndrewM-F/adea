@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.135.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.134.2...v0.135.0) (2026-11-15)
+
+
+### Features
+
+* one resizable sidebar, session and project menus, steady top bar ([420a546](https://gitlab.com/adea-ai/ade/adea/commit/420a546af15a2e530b22e300e4bdba2867f7dbf5))
+
 ## [0.134.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.134.1...v0.134.2) (2026-11-15)
 
 
