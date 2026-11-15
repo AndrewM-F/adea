@@ -105,3 +105,31 @@ export function closePane(
     pane: 'terminal',
   }))
 }
+
+/**
+ * The highest number any pane, split or closed-pane id in a layout ends with. New ids are numbered
+ * by a counter that starts again with each page load, while a restored layout keeps the ids it was
+ * saved with (`dev-terminal-1` and so on), so the counter must start above them: otherwise the next
+ * new pane reuses a live id and the split is refused as a duplicate.
+ */
+export function highestPaneIdNumber(state: DevLayoutState): number {
+  let highest = 0
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    if (value === null || typeof value !== 'object') return
+    for (const [key, item] of Object.entries(value)) {
+      if (key === 'id' && typeof item === 'string') {
+        const match = /-(\d+)$/.exec(item)
+        if (match) highest = Math.max(highest, Number(match[1]))
+      } else {
+        visit(item)
+      }
+    }
+  }
+  visit(state.center)
+  visit(state.closed)
+  return highest
+}

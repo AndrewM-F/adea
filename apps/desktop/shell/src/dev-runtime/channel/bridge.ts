@@ -232,7 +232,66 @@ export function createBridgeScript(options: {
     })
   }
 
-  function listen(event, handler) {
+  // Every listener shares ONE event stream. A browser allows about six connections to an origin and
+  // each EventSource holds one for good, so a stream per listener (menu, sign-in, git status, plus
+  // one for every terminal) used them all with two terminals open, and every later invoke waited for
+  // a free connection for good. The stream names the event on each frame; listeners after the first
+  // are added to it with a signed request.
+  var handlers = {}
+  var mux = null
+  var subscriptionChain = Promise.resolve()
+  var recoverTimer = null
+  var recoverDelay = 1000
+
+  function wanted(event) {
+    return !!handlers[event] && handlers[event].length > 0
+  }
+
+  function wantedEvents() {
+    return Object.keys(handlers).filter(wanted)
+  }
+
+  function dispatch(event, payload) {
+    var list = (handlers[event] || []).slice()
+    for (var i = 0; i < list.length; i += 1) {
+      try {
+        // Handlers receive {payload}: the event's own payload, the envelope removed.
+        list[i]({ payload: payload })
+      } catch (_error) {
+        /* one listener failing never stops the others */
+      }
+    }
+  }
+
+  function closeMux() {
+    var held = mux
+    mux = null
+    if (held) held.source.close()
+  }
+
+  // The stream's token is single use, so the browser's own reconnect would be refused. A dropped
+  // stream is opened again with a fresh token, for every event still listened for.
+  function scheduleRecover() {
+    if (recoverTimer !== null) return
+    recoverTimer = setTimeout(function () {
+      recoverTimer = null
+      var pending = wantedEvents().filter(function (event) {
+        return !mux || !mux.events[event]
+      })
+      if (pending.length === 0) return
+      Promise.all(pending.map(sync)).then(
+        function () {
+          recoverDelay = 1000
+        },
+        function () {
+          recoverDelay = Math.min(recoverDelay * 2, 30000)
+          scheduleRecover()
+        }
+      )
+    }, recoverDelay)
+  }
+
+  function openMux(event) {
     return signedRequest('/__adea/events-token', { event: event })
       .then(function (signed) {
         return signed.responsePromise.then(function (response) {
@@ -251,17 +310,23 @@ export function createBridgeScript(options: {
           '&credential=' +
           encodeURIComponent(opened.open.clientCredentialId) +
           '&token=' +
-          encodeURIComponent(opened.minted.token)
+          encodeURIComponent(opened.minted.token) +
+          '&mux=1'
         // Resolve only once the stream is connected. The shell publishes to the subscribers it has at
         // that moment, so a caller that starts work as soon as this resolves (a stream open asks the
         // shell to send its first frame right away) would otherwise race the connection and lose
         // frames: a terminal sat on "connecting" because its opened frame went nowhere.
         return new Promise(function (resolve, reject) {
           var source = new EventSource(SHELL_ORIGIN + '/__adea/events?' + query)
-          var connected = false
+          var state = { source: source, events: {} }
+          state.events[event] = true
+          var settled = false
           var timer = null
-          function dispose() {
-            source.close()
+          function adopt() {
+            settled = true
+            if (timer !== null) clearTimeout(timer)
+            mux = state
+            resolve()
           }
           source.onmessage = function (message) {
             try {
@@ -270,34 +335,119 @@ export function createBridgeScript(options: {
               // the connection, not an event, and must never reach a handler: with the stream held
               // open it would fire every listener, such as opening Settings, every half minute.
               if (!frame || typeof frame !== 'object' || !('payload' in frame)) return
-              // Handlers receive {payload}: the event's own payload, the envelope removed.
-              handler({ payload: frame.payload })
+              if (typeof frame.event !== 'string') return
+              dispatch(frame.event, frame.payload)
             } catch (_error) {
               /* a malformed frame is dropped, never trusted */
             }
           }
           source.onopen = function () {
-            if (connected) return
-            connected = true
-            if (timer !== null) clearTimeout(timer)
-            resolve(dispose)
+            if (!settled) adopt()
           }
           source.onerror = function () {
+            if (settled) {
+              if (mux !== state) return
+              closeMux()
+              scheduleRecover()
+              return
+            }
             // Before the first connection a failure means the shell refused the subscription.
-            if (connected) return
-            connected = true
+            settled = true
             if (timer !== null) clearTimeout(timer)
             source.close()
             reject(new Error('event channel refused'))
           }
           // A slow connection must not stall the caller for good; it proceeds as before.
           timer = setTimeout(function () {
-            if (connected) return
-            connected = true
-            resolve(dispose)
+            if (!settled) adopt()
           }, 5000)
         })
       })
+  }
+
+  function setSubscribed(event, subscribed) {
+    return signedRequest('/__adea/events-subscribe', { event: event, subscribed: subscribed }).then(
+      function (signed) {
+        return signed.responsePromise.then(function (response) {
+          if (response.status === 409) {
+            var missing = new Error('event channel refused')
+            missing.noStream = true
+            throw missing
+          }
+          if (!response.ok) throw new Error('event channel refused')
+        })
+      }
+    )
+  }
+
+  // Brings the shell's view of one event in line with whether anything here still listens for it.
+  function reconcile(event) {
+    if (wanted(event)) {
+      if (mux && mux.events[event]) return undefined
+      if (!mux) return openMux(event)
+      var held = mux
+      return setSubscribed(event, true).then(
+        function () {
+          held.events[event] = true
+          if (mux !== held) scheduleRecover()
+        },
+        function (error) {
+          if (!error || !error.noStream) throw error
+          // The shell no longer holds this page's stream (it was dropped, or the channel changed
+          // after a sign-in). Open a new one; the other events follow it.
+          if (mux === held) closeMux()
+          return openMux(event).then(scheduleRecover)
+        }
+      )
+    }
+    if (!mux || !mux.events[event]) return undefined
+    delete mux.events[event]
+    if (Object.keys(mux.events).length === 0 && wantedEvents().length === 0) {
+      closeMux()
+      return undefined
+    }
+    return setSubscribed(event, false).catch(function () {
+      /* best effort: the shell drops the stream's events with the stream */
+    })
+  }
+
+  // Subscription changes run one at a time, so a listener removed and added again in quick
+  // succession cannot reach the shell out of order.
+  function sync(event) {
+    var run = subscriptionChain.then(function () {
+      return reconcile(event)
+    })
+    subscriptionChain = run.catch(function () {})
+    return run
+  }
+
+  function listen(event, handler) {
+    var entry = function (message) {
+      handler(message)
+    }
+    ;(handlers[event] = handlers[event] || []).push(entry)
+    function remove() {
+      var list = handlers[event] || []
+      var index = list.indexOf(entry)
+      if (index !== -1) list.splice(index, 1)
+    }
+    return sync(event).then(
+      function () {
+        var disposed = false
+        return function dispose() {
+          if (disposed) return
+          disposed = true
+          remove()
+          // Nothing listens any more: release the connection now.
+          if (wantedEvents().length === 0) closeMux()
+          sync(event).catch(function () {})
+        }
+      },
+      function (error) {
+        remove()
+        throw error
+      }
+    )
   }
 
   Object.defineProperty(window, '__adeaDesktop', {

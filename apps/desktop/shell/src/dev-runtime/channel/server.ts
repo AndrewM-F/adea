@@ -26,6 +26,8 @@ export type BridgeResult = { ok: true; value: unknown } | { ok: false; error: st
 const LEGACY_COMMAND_PATTERN = /^[a-z][a-z0-9_]*$/
 const HANDSHAKE_MAX_BYTES = 64 * 1024
 const EVENT_TOKEN_MAX_BYTES = 4 * 1024
+/** Most events one multiplexed stream carries; a page listens for a handful. */
+const MAX_MULTIPLEXED_EVENTS = 64
 const MAX_WS_EVENT_SUBSCRIPTIONS = 8
 
 type StreamSession = {
@@ -128,10 +130,17 @@ export function createChannelGateway(input: {
   shellOrigin: string
 }) {
   const { authority } = input
-  const eventSubscribers = new Set<{
-    event: string
-    deliver: (payload: unknown) => void
-  }>()
+  type EventSubscriber = {
+    events: Set<string>
+    deliver: (event: string, payload: unknown) => void
+    close: () => void
+  }
+  const eventSubscribers = new Set<EventSubscriber>()
+  // One multiplexed event stream per channel. A browser allows about six connections to one origin,
+  // and a page that held one stream per listener (menu, sign-in, git status, plus one for every
+  // terminal) used them all up with two terminals open: every later request then waited for a free
+  // connection for good. A page now holds this one stream and names its events on it.
+  const multiplexedStreams = new Map<string, EventSubscriber>()
   const streamHandlers = new Map<string, StreamProvider>()
 
   function bridgeScript(): string {
@@ -154,21 +163,35 @@ export function createChannelGateway(input: {
     })
   }
 
-  function sseStream(event: string): Response {
+  function sseStream(event: string, multiplexedChannelId?: string): Response {
     let heartbeat: ReturnType<typeof setInterval> | undefined
     const encoder = new TextEncoder()
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined
-    const subscriber = {
-      event,
-      deliver: (payload: unknown) => {
+    const multiplexed = multiplexedChannelId !== undefined
+    const write = (frame: unknown): void => {
+      try {
+        controller?.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`))
+      } catch {
+        /* subscriber vanished mid-write */
+      }
+    }
+    const retire = (): void => {
+      eventSubscribers.delete(subscriber)
+      if (heartbeat) clearInterval(heartbeat)
+      if (multiplexed && multiplexedStreams.get(multiplexedChannelId) === subscriber) {
+        multiplexedStreams.delete(multiplexedChannelId)
+      }
+    }
+    const subscriber: EventSubscriber = {
+      events: new Set([event]),
+      // A multiplexed stream carries several events, so each frame names its own.
+      deliver: (name, payload) => write(multiplexed ? { event: name, payload } : { payload }),
+      close: () => {
+        retire()
         try {
-          controller?.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ payload })}
-
-`)
-          )
+          controller?.close()
         } catch {
-          /* subscriber vanished mid-write */
+          /* already closed */
         }
       },
     }
@@ -176,23 +199,17 @@ export function createChannelGateway(input: {
       start(streamController) {
         controller = streamController
         controller.enqueue(encoder.encode(': connected\n\n'))
-        heartbeat = setInterval(() => {
-          try {
-            controller?.enqueue(
-              encoder.encode(`data: ${JSON.stringify({ at: Date.now() })}
-
-`)
-            )
-          } catch {
-            /* closed */
-          }
-        }, 30_000)
+        heartbeat = setInterval(() => write({ at: Date.now() }), 30_000)
       },
       cancel() {
-        eventSubscribers.delete(subscriber)
-        if (heartbeat) clearInterval(heartbeat)
+        retire()
       },
     })
+    if (multiplexed) {
+      // A channel holds one multiplexed stream; a newer one (the page reconnected) replaces it.
+      multiplexedStreams.get(multiplexedChannelId)?.close()
+      multiplexedStreams.set(multiplexedChannelId, subscriber)
+    }
     eventSubscribers.add(subscriber)
     return new Response(stream, {
       headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' },
@@ -202,7 +219,7 @@ export function createChannelGateway(input: {
   /** Delivers a shell event to every authenticated subscriber. */
   function publish(event: string, payload: unknown): void {
     for (const subscriber of eventSubscribers) {
-      if (subscriber.event === event) subscriber.deliver(payload)
+      if (subscriber.events.has(event)) subscriber.deliver(event, payload)
     }
   }
 
@@ -332,12 +349,13 @@ export function createChannelGateway(input: {
       }
       data.subscriptions.add(event)
       eventSubscribers.add({
-        event,
-        deliver: (eventPayload) =>
+        events: new Set([event]),
+        deliver: (_event, eventPayload) =>
           socket.send(
             JSON.stringify({ method: 'dev.runtime.events.v1', payload: eventPayload }),
             false
           ),
+        close: () => {},
       })
       return
     }
@@ -463,7 +481,32 @@ export function createChannelGateway(input: {
           token
         )
         if (!ok) return unauthenticated()
-        return sseStream(event)
+        return sseStream(event, url.searchParams.get('mux') === '1' ? channel : undefined)
+      }
+      if (path === '/__adea/events-subscribe' && request.method === 'POST') {
+        if (!trusted(request)) return untrusted()
+        const body = await readBody(request, EVENT_TOKEN_MAX_BYTES)
+        const identity = authority.authenticateLegacyRequest({
+          headers: Object.fromEntries(request.headers),
+          body,
+        })
+        const change = parseJson(body) as { event?: unknown; subscribed?: unknown }
+        const event = change.event
+        if (typeof event !== 'string' || event.length === 0 || event.length > 256) {
+          throw new ChannelRejection('invalid_state', 'event name is malformed', 400)
+        }
+        // The signed request proves the channel, and the stream it changes is that channel's own.
+        const stream = multiplexedStreams.get(identity.channelId)
+        if (!stream) return Response.json({ ok: false, error: 'no event stream' }, { status: 409 })
+        if (change.subscribed === false) {
+          stream.events.delete(event)
+        } else {
+          if (!stream.events.has(event) && stream.events.size >= MAX_MULTIPLEXED_EVENTS) {
+            throw new ChannelRejection('invalid_state', 'too many event subscriptions', 400)
+          }
+          stream.events.add(event)
+        }
+        return Response.json({ ok: true })
       }
       if (path === '/__adea/channel' && request.method === 'GET') {
         if (!trusted(request)) return untrusted()

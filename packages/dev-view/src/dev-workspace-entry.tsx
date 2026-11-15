@@ -60,6 +60,7 @@ import {
   countLeaves,
   createLayoutState,
   focusPane,
+  highestPaneIdNumber,
   listLeaves,
   neighborLeaf,
   normalizeLayout,
@@ -874,6 +875,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       expected ?? null
     )
   }
+  // A restored layout keeps its saved pane ids; new ids are numbered above them.
+  nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(layout()))
   const updateLayout = (update: (state: DevLayoutState) => DevLayoutState) => {
     const next = update(layout())
     setLayout(next)
@@ -1284,6 +1287,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (loadState === 'corrupt' || loadState === 'unsupported')
       setAnnouncement('Stored Dev layout was unreadable and is kept for recovery.')
     const restored = normalizeLayout(createLayoutState<PaneLeaf>(saved.center))
+    nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(restored))
     setLayout({
       ...restored,
       focusedLeafId: saved.focusTargetId ?? restored.focusedLeafId,

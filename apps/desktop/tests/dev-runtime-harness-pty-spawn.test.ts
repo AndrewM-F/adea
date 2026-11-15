@@ -100,7 +100,14 @@ const fakeWorktreeService = {
 } as unknown as WorktreeService
 
 /** Boots the full composition on a real Herdr Core. */
-async function boot(options: { withCore?: boolean } = {}): Promise<{
+async function boot(
+  options: {
+    withCore?: boolean
+    /** Boots a second shell on an earlier boot's data and Core, as a restarted app would be. */
+    restartOf?: { dataDir: string; core: TestCore | undefined }
+  } = {}
+): Promise<{
+  core: TestCore | undefined
   authority: ReturnType<typeof createChannelAuthority>
   host(): DevRuntimeHost
   dataDir: string
@@ -117,11 +124,13 @@ async function boot(options: { withCore?: boolean } = {}): Promise<{
     execute(command: DevCommand): Promise<DevReply>
   }>
 }> {
-  const dataDir = mkdtempSync(join(tmpdir(), 'adea-harness-ptyspawn-'))
+  const dataDir =
+    options.restartOf?.dataDir ?? mkdtempSync(join(tmpdir(), 'adea-harness-ptyspawn-'))
   const stateDir = join(dataDir, 'desktop-state')
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
-  const deviceKey = randomBytes(32)
-  writeFileSync(join(stateDir, 'device.key'), deviceKey, { mode: 0o600 })
+  if (!options.restartOf) {
+    writeFileSync(join(stateDir, 'device.key'), randomBytes(32), { mode: 0o600 })
+  }
   const identity = createDesktopIdentityAuthority({
     dataDir,
     verifier: fakeCloudVerifier(),
@@ -143,7 +152,11 @@ async function boot(options: { withCore?: boolean } = {}): Promise<{
   await identity.bind({ session: SESSION, claimed: SCOPE_A })
 
   mkdirSync(WORKTREE_ROOT, { recursive: true })
-  const core: TestCore | undefined = options.withCore === false ? undefined : await startTestCore()
+  const core: TestCore | undefined = options.restartOf
+    ? options.restartOf.core
+    : options.withCore === false
+      ? undefined
+      : await startTestCore()
   const exitFile = join(dataDir, 'harness-exit')
   const reportFile = join(dataDir, 'harness-report')
 
@@ -169,6 +182,7 @@ async function boot(options: { withCore?: boolean } = {}): Promise<{
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
   return {
+    core,
     authority,
     host: () => host,
     dataDir,
@@ -388,6 +402,54 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
       ) as unknown as { id: string }
       expect(relaunched.id).toBe(launched.id)
       expect(shell.coreTerminals()).toHaveLength(1)
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('a launch never hands back a run whose terminal exited unobserved', async () => {
+    const shell = await boot()
+    try {
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      await installManagedPi(channel, shell)
+      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const launched = okValue(
+        await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
+      ) as unknown as { id: string; terminalId: string }
+
+      // The app restarts: the old shell stops listening to Core, and a new shell on the same data
+      // and the same Core never bound an exit observer to the run. The harness then exits.
+      shell.host().terminal!.dispose()
+      const restarted = await boot({ restartOf: { dataDir: shell.dataDir, core: shell.core } })
+      const restartedChannel = await restarted.openChannel()
+      expect(restarted.host().harness!.history.get(launched.id)?.state).toBe('starting')
+      shell.exitHarnessWith(0)
+      await waitFor(() => shell.coreTerminals().every((terminal) => terminal.state === 'finished'))
+      rmSync(join(shell.dataDir, 'harness-exit'))
+
+      // Launching again starts a fresh run on a fresh terminal, and the old run is ended.
+      const live = await currentSession(restartedChannel, session.id)
+      const relaunched = okValue(
+        await restartedChannel.execute(
+          launchCommand(live, installationId, { attachTerminal: true })
+        )
+      ) as unknown as { id: string; terminalId: string; state: string }
+      expect(relaunched.id).not.toBe(launched.id)
+      expect(relaunched.terminalId).not.toBe(launched.terminalId)
+      const old = restarted.host().harness!.history.get(launched.id)!
+      expect(old.state).toBe('disconnected')
+      expect(
+        restarted
+          .host()
+          .harness!.events.read(session.id)
+          .some((event) => event.sourceEventId === `host:run-exit:${launched.id}:unobserved`)
+      ).toBe(true)
+      expect(
+        shell.coreTerminals().filter((terminal) => terminal.state !== 'finished')
+      ).toHaveLength(1)
+      shell.exitHarnessWith(0)
     } finally {
       await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })

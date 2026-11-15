@@ -146,6 +146,12 @@ export type TerminalRuntimeRegistration = {
   /** What a terminal's program last reported, for a subscriber that started after the report. */
   terminalStatus(terminalId: string): TerminalStatusNotice | undefined
   /**
+   * Whether this terminal generation still has its process. `false` only when Core is reachable and
+   * says the terminal is gone or finished; `undefined` while Core cannot be asked, so a caller never
+   * takes a pause in Core for an exit.
+   */
+  terminalAlive(terminalId: string, generation: number | undefined): boolean | undefined
+  /**
    * #424 read-only live census: one entry per terminal bound to this scope
    * whose process is still running. A Core failure THROWS rather than
    * resolving empty: a census that cannot observe cannot prove absence.
@@ -1138,6 +1144,14 @@ export function registerTerminalRuntime(
       : undefined
   }
 
+  function terminalAlive(terminalId: string, generation: number | undefined): boolean | undefined {
+    if (input.core.state().status !== 'ready') return undefined
+    const entry = backend.get(terminalId)
+    if (!entry) return false
+    if (generation !== undefined && entry.generation !== generation) return false
+    return stateOf(entry) !== 'exited'
+  }
+
   function onTerminalStatus(cb: (notice: TerminalStatusNotice) => void): () => void {
     statusObservers.add(cb)
     return () => {
@@ -1178,6 +1192,7 @@ export function registerTerminalRuntime(
     onTerminalExited,
     onTerminalStatus,
     terminalStatus,
+    terminalAlive,
     census,
     dispose() {
       for (const state of readSessions.values()) {

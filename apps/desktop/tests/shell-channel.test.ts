@@ -1218,6 +1218,63 @@ describe('channel gateway', () => {
     }
   }
 
+  // An EventSource that really opens the stream the bridge asked for, against the real shell.
+  type LiveSource = {
+    url: string
+    closed: boolean
+    reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+    onopen: (() => void) | null
+    onerror: (() => void) | null
+    onmessage: ((message: { data: string }) => void) | null
+  }
+  const liveSources = () => {
+    const sources: LiveSource[] = []
+    const Source = class implements LiveSource {
+      url: string
+      closed = false
+      reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+      onopen: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onmessage: ((message: { data: string }) => void) | null = null
+      constructor(url: string) {
+        this.url = url
+        sources.push(this)
+        void fetch(url, { headers: { origin } }).then((response) => {
+          if (response.status !== 200) return this.onerror?.()
+          this.reader = response.body!.getReader()
+          this.onopen?.()
+        })
+      }
+      close() {
+        this.closed = true
+        void this.reader?.cancel()
+      }
+    }
+    return { sources, Source }
+  }
+
+  const readFrames = async (
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+    count: number
+  ): Promise<unknown[]> => {
+    const decoder = new TextDecoder()
+    const frames: unknown[] = []
+    let received = ''
+    while (frames.length < count) {
+      const { value, done } = await reader.read()
+      if (done) break
+      received += decoder.decode(value, { stream: true })
+      for (;;) {
+        const match = /data: (\{.*\})\n\n/.exec(received)
+        if (!match) break
+        received = received.slice(match.index + match[0].length)
+        const frame = JSON.parse(match[1]!) as Record<string, unknown>
+        if ('payload' in frame) frames.push(frame)
+      }
+    }
+    return frames
+  }
+
   test('listen resolves only once the stream is connected, so work started on it is not lost', async () => {
     let open: (() => void) | undefined
     const Source = class {
@@ -1265,8 +1322,167 @@ describe('channel gateway', () => {
     sources[0]!.onmessage?.({ data: JSON.stringify({ at: Date.now() }) })
     sources[0]!.onmessage?.({ data: 'not json' })
     expect(received).toEqual([])
-    sources[0]!.onmessage?.({ data: JSON.stringify({ payload: null }) })
+    // A frame for an event nobody here listens for is not delivered either.
+    sources[0]!.onmessage?.({ data: JSON.stringify({ event: 'other', payload: 1 }) })
+    expect(received).toEqual([])
+    sources[0]!.onmessage?.({
+      data: JSON.stringify({ event: 'desktop-menu-open-settings', payload: null }),
+    })
     expect(received).toEqual([{ payload: null }])
+  })
+
+  test('every listener shares one event stream, however many terminals are open', async () => {
+    // A browser allows about six connections to the shell's origin. One stream per listener used
+    // them all with two terminals open and every later invoke then hung.
+    const { sources, Source } = liveSources()
+    const bridge = evaluate(Source)
+    const seen: string[] = []
+    const disposers = await Promise.all([
+      bridge.listen('desktop-menu-open-settings', () => void seen.push('menu')),
+      bridge.listen('desktop-auth-callback-ready', () => void seen.push('auth')),
+      bridge.listen('git.statusInvalidated', () => void seen.push('git')),
+      ...Array.from({ length: 8 }, (_, index) =>
+        bridge.listen('desktop_file_stream', () => void seen.push(`terminal-${index}`))
+      ),
+    ])
+    expect(sources).toHaveLength(1)
+    expect(sources[0]!.url).toContain('mux=1')
+
+    // The real shell delivers each of the events on that one stream.
+    const reader = sources[0]!.reader!
+    gateway.publish('git.statusInvalidated', { n: 1 })
+    gateway.publish('desktop_file_stream', { n: 2 })
+    gateway.publish('never-subscribed', { n: 3 })
+    gateway.publish('desktop-menu-open-settings', { n: 4 })
+    const frames = await readFrames(reader, 3)
+    expect(frames).toEqual([
+      { event: 'git.statusInvalidated', payload: { n: 1 } },
+      { event: 'desktop_file_stream', payload: { n: 2 } },
+      { event: 'desktop-menu-open-settings', payload: { n: 4 } },
+    ])
+    for (const frame of frames) sources[0]!.onmessage?.({ data: JSON.stringify(frame) })
+    expect(seen).toEqual([
+      'git',
+      ...Array.from({ length: 8 }, (_, index) => `terminal-${index}`),
+      'menu',
+    ])
+
+    // Closing one terminal keeps the event for the others; closing the last one drops it.
+    for (const dispose of disposers.slice(3, 10)) dispose()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    gateway.publish('desktop_file_stream', { n: 5 })
+    expect(await readFrames(reader, 1)).toEqual([
+      { event: 'desktop_file_stream', payload: { n: 5 } },
+    ])
+    disposers[10]!()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    gateway.publish('desktop_file_stream', { n: 6 })
+    gateway.publish('git.statusInvalidated', { n: 7 })
+    expect(await readFrames(reader, 1)).toEqual([
+      { event: 'git.statusInvalidated', payload: { n: 7 } },
+    ])
+    expect(sources[0]!.closed).toBe(false)
+
+    // A terminal opened again right after rejoins the same stream.
+    const again = await bridge.listen('desktop_file_stream', () => {})
+    expect(sources).toHaveLength(1)
+    gateway.publish('desktop_file_stream', { n: 8 })
+    expect(await readFrames(reader, 1)).toEqual([
+      { event: 'desktop_file_stream', payload: { n: 8 } },
+    ])
+    again()
+    for (const dispose of disposers.slice(0, 3)) dispose()
+    expect(sources[0]!.closed).toBe(true)
+  })
+
+  test('a dropped event stream is opened again for every event still listened for', async () => {
+    const { sources, Source } = liveSources()
+    const bridge = evaluate(Source)
+    await bridge.listen('git.statusInvalidated', () => {})
+    await bridge.listen('desktop_file_stream', () => {})
+    expect(sources).toHaveLength(1)
+    await sources[0]!.reader!.cancel()
+    sources[0]!.onerror?.()
+    expect(sources[0]!.closed).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 1300))
+    expect(sources).toHaveLength(2)
+    const reader = sources[1]!.reader!
+    // Both events are back, the second one re-added with a signed request.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    gateway.publish('desktop_file_stream', { n: 1 })
+    gateway.publish('git.statusInvalidated', { n: 2 })
+    expect(
+      (await readFrames(reader, 2)).map((frame) => (frame as { event: string }).event).toSorted()
+    ).toEqual(['desktop_file_stream', 'git.statusInvalidated'])
+    await reader.cancel()
+  })
+
+  test('an event is added only to the stream of the channel that signed for it', async () => {
+    const { reply } = await handshake(bootstrap())
+    const identity = reply as unknown as {
+      channelId: string
+      clientCredentialId: string
+      clientSecret: string
+    }
+    const signed = async (path: string, payload: unknown) => {
+      const body = JSON.stringify(payload)
+      const timestamp = String(Date.now())
+      const nonce = Buffer.from(randomUUID()).toString('base64url')
+      const proof = createHmac('sha256', Buffer.from(identity.clientSecret, 'base64url'))
+        .update(
+          [
+            LEGACY_INVOKE_PROOF_CONTEXT,
+            identity.channelId,
+            identity.clientCredentialId,
+            nonce,
+            timestamp,
+            createHash('sha256').update(body, 'utf8').digest('hex'),
+          ].join('\u001f')
+        )
+        .digest('base64url')
+      return fetch(`${origin}${path}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-adea-channel': identity.channelId,
+          'x-adea-credential': identity.clientCredentialId,
+          'x-adea-nonce': nonce,
+          'x-adea-timestamp': timestamp,
+          'x-adea-proof': proof,
+          origin,
+        },
+        body,
+      })
+    }
+    // No stream yet: nothing to add the event to.
+    expect((await signed('/__adea/events-subscribe', { event: 'demo' })).status).toBe(409)
+    // An unsigned request is refused.
+    const unsigned = await fetch(`${origin}/__adea/events-subscribe`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ event: 'demo' }),
+    })
+    expect(unsigned.status).toBe(401)
+    const { token } = (await (await signed('/__adea/events-token', { event: 'first' })).json()) as {
+      token: string
+    }
+    const stream = await fetch(
+      `${origin}/__adea/events?event=first&channel=${identity.channelId}&credential=${identity.clientCredentialId}&token=${token}&mux=1`,
+      { headers: { origin } }
+    )
+    expect(stream.status).toBe(200)
+    const reader = stream.body!.getReader()
+    expect((await signed('/__adea/events-subscribe', { event: 'demo' })).status).toBe(200)
+    expect((await signed('/__adea/events-subscribe', { event: '' })).status).toBe(400)
+    gateway.publish('demo', 1)
+    expect(await readFrames(reader, 1)).toEqual([{ event: 'demo', payload: 1 }])
+    expect(
+      (await signed('/__adea/events-subscribe', { event: 'demo', subscribed: false })).status
+    ).toBe(200)
+    gateway.publish('demo', 2)
+    gateway.publish('first', 3)
+    expect(await readFrames(reader, 1)).toEqual([{ event: 'first', payload: 3 }])
+    await reader.cancel()
   })
 
   test('a subscription the shell refuses rejects instead of looking connected', async () => {
