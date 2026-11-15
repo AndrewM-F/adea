@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.136.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.135.2...v0.136.0) (2026-11-15)
+
+
+### Features
+
+* **dev-view:** terminal and pane shortcuts, one New terminal menu row ([0393622](https://gitlab.com/adea-ai/ade/adea/commit/0393622ac8dac865d16dc89361afeb3ed8ef444d))
+
 ## [0.135.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.135.1...v0.135.2) (2026-11-15)
 
 
