@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.137.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.137.0...v0.137.1) (2026-11-15)
+
+
+### Bug Fixes
+
+* **desktop:** one shared event stream per page; fresh run when a harness terminal is gone; unique pane ids after restore ([333c1ea](https://gitlab.com/adea-ai/ade/adea/commit/333c1ea870aa69fcc5ff1e805d5ef2a743448b78))
+
 ## [0.137.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.136.0...v0.137.0) (2026-11-15)
 
 
