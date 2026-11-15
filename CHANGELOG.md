@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.135.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.135.0...v0.135.1) (2026-11-15)
+
+
+### CI
+
+* remove unnecessary MR job stage dependencies ([8460f4b](https://gitlab.com/adea-ai/ade/adea/commit/8460f4beb8a0fedfd831dc6edfb6b3ed7ed3c45f))
+
 ## [0.135.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.134.2...v0.135.0) (2026-11-15)
 
 
