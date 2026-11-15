@@ -77,3 +77,37 @@ test('MR build/security guards contain no test suite commands', () => {
   assert.match(job('sim-frame-host-tests'), /node --test/)
   assert.match(job('cloudflare-preview-tests'), /bun test/)
 })
+
+test('expensive verification is excluded from pre-train MR pipelines', () => {
+  for (const name of ['static', 'build', 'sim-frame-host', 'cloudflare-preview-guard']) {
+    assert.match(
+      job(name),
+      /rules:\n    - if: \$CI_PIPELINE_SOURCE == "merge_request_event" && \$CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"\n      when: never/
+    )
+    assert.match(job(name), /!reference \[.adea-rules, skip-main-push\]/)
+  }
+})
+test('admission is honest, checkout-free and excludes drafts and trains', () => {
+  assert.match(job('mr-admission'), /GIT_STRATEGY: none/)
+  assert.match(job('mr-admission'), /before_script: \[\]/)
+  assert.match(job('mr-admission'), /!reference \[.adea-rules, skip-main-push\]/)
+  assert.match(job('mr-admission'), /CI_MERGE_REQUEST_EVENT_TYPE == "detached"/)
+  assert.match(job('mr-admission'), /CI_MERGE_REQUEST_EVENT_TYPE == "merged_result"/)
+  assert.match(job('mr-admission'), /no code verification was performed/)
+  assert.doesNotMatch(job('mr-admission'), /bun install|bun test|node --test/)
+})
+
+test('security and pin checks are moved to the train, not dropped', () => {
+  for (const name of [
+    'secret-scan',
+    'semgrep',
+    'dependency-audit',
+    'commit-identity',
+    'bundled-pins',
+  ]) {
+    assert.match(job(name), /CI_MERGE_REQUEST_EVENT_TYPE == "merge_train"/)
+    assert.doesNotMatch(job(name), /skip-merge-train/)
+  }
+  assert.match(job('dependency-audit'), /exists: \[bun.lock\]/)
+  assert.match(job('bundled-pins'), /changes:/)
+})
