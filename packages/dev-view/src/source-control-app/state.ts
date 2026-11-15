@@ -26,7 +26,39 @@ import {
 } from './model/types'
 
 const SYNC_INTERVAL_MS = 60_000
-const CONCURRENCY = 3
+// Each repository costs two provider reads (its open pull requests and its
+// metadata); six in flight fills a ten-project sidebar in two rounds.
+const CONCURRENCY = 6
+
+/**
+ * What the last sync read, kept for the life of the app window per runtime
+ * scope. Opening Source control again paints the accounts, projects and pull
+ * requests from here at once and re-syncs behind them, instead of starting
+ * from an empty sidebar and waiting on every provider read again. Nothing is
+ * written to disk: a fresh launch always reads the providers.
+ */
+type Snapshot = Readonly<{
+  accounts: ReadonlyMap<ScmProvider, AccountState>
+  projects: Awaited<ReturnType<ScmClient['projects']>>
+  repos: Awaited<ReturnType<ScmClient['repos']>>
+  sessionIndex: ReadonlyMap<string, LinkedSession>
+  pulls: ReadonlyMap<string, RepoPulls>
+  repoMeta: ReadonlyMap<string, GitHubRepository>
+  syncedAt: number | undefined
+}>
+const snapshots = new Map<string, Snapshot>()
+
+/** Drop every remembered sync (sign-out, tests). */
+export function clearSourceControlSnapshots(): void {
+  snapshots.clear()
+}
+
+const repoProviderPairs = (repoList: Snapshot['repos']) =>
+  repoList.flatMap((repo) =>
+    repo.remote?.provider === 'github' || repo.remote?.provider === 'gitlab'
+      ? [[repo.id, repo.remote.provider] as const]
+      : []
+  )
 
 export type AccountState =
   | Readonly<{ status: 'loading' }>
@@ -48,11 +80,21 @@ export function createSourceControlState(options: {
   client: ScmClient
   storage: AppStorage
   now: () => number
+  /**
+   * Names the runtime scope whose last sync this state may start from and
+   * remembers its own under. Absent, every state starts empty.
+   */
+  cacheKey?: string
   /** Cloud project names keyed by project id; absent names show the short id. */
   projectNames?: () => DevProjectNames | undefined
 }) {
   const { client, storage } = options
-  const [accounts, setAccounts] = createSignal<ReadonlyMap<ScmProvider, AccountState>>(new Map())
+  const cached = options.cacheKey === undefined ? undefined : snapshots.get(options.cacheKey)
+  // The client is new with this state: it needs the remembered routing too.
+  if (cached) client.setRepoProviders(repoProviderPairs(cached.repos))
+  const [accounts, setAccounts] = createSignal<ReadonlyMap<ScmProvider, AccountState>>(
+    cached?.accounts ?? new Map()
+  )
   // A check flips an account to an explicit `loading` state first so the UI
   // never reads a stale verdict as current. Rendering that flip literally
   // would tear the affected row down — the Git providers dialog's sign-in
@@ -66,17 +108,23 @@ export function createSourceControlState(options: {
       if (state.status !== 'loading') next.set(provider, state)
     return next
   })
-  const [projects, setProjects] = createSignal<Awaited<ReturnType<ScmClient['projects']>>>([])
-  const [repos, setRepos] = createSignal<Awaited<ReturnType<ScmClient['repos']>>>([])
-  const [sessionIndex, setSessionIndex] = createSignal<ReadonlyMap<string, LinkedSession>>(
-    new Map()
+  const [projects, setProjects] = createSignal<Awaited<ReturnType<ScmClient['projects']>>>(
+    cached?.projects ?? []
   )
-  const [pulls, setPulls] = createSignal<ReadonlyMap<string, RepoPulls>>(new Map())
-  const [repoMeta, setRepoMeta] = createSignal<ReadonlyMap<string, GitHubRepository>>(new Map())
+  const [repos, setRepos] = createSignal<Awaited<ReturnType<ScmClient['repos']>>>(
+    cached?.repos ?? []
+  )
+  const [sessionIndex, setSessionIndex] = createSignal<ReadonlyMap<string, LinkedSession>>(
+    cached?.sessionIndex ?? new Map()
+  )
+  const [pulls, setPulls] = createSignal<ReadonlyMap<string, RepoPulls>>(cached?.pulls ?? new Map())
+  const [repoMeta, setRepoMeta] = createSignal<ReadonlyMap<string, GitHubRepository>>(
+    cached?.repoMeta ?? new Map()
+  )
   const [catalogError, setCatalogError] = createSignal<string>()
-  const [catalogLoaded, setCatalogLoaded] = createSignal(false)
+  const [catalogLoaded, setCatalogLoaded] = createSignal(cached !== undefined)
   const [syncing, setSyncing] = createSignal(false)
-  const [syncedAt, setSyncedAt] = createSignal<number>()
+  const [syncedAt, setSyncedAt] = createSignal<number | undefined>(cached?.syncedAt)
   const [preferences, setPreferencesSignal] = createSignal<AppPreferences>(
     storage.loadPreferences()
   )
@@ -278,13 +326,7 @@ export function createSourceControlState(options: {
       client.worktrees().catch(() => []),
       client.sessions().catch(() => []),
     ])
-    client.setRepoProviders(
-      repoList.flatMap((repo) =>
-        repo.remote?.provider === 'github' || repo.remote?.provider === 'gitlab'
-          ? [[repo.id, repo.remote.provider] as const]
-          : []
-      )
-    )
+    client.setRepoProviders(repoProviderPairs(repoList))
     batch(() => {
       setProjects(projectList)
       setRepos(repoList)
@@ -309,6 +351,20 @@ export function createSourceControlState(options: {
       )
       setCatalogError(undefined)
       setCatalogLoaded(true)
+    })
+  }
+
+  /** Keep what is on screen for the next time this scope opens Source control. */
+  function remember(): void {
+    if (options.cacheKey === undefined || !catalogLoaded() || catalogError() !== undefined) return
+    snapshots.set(options.cacheKey, {
+      accounts: settledAccounts(),
+      projects: projects(),
+      repos: repos(),
+      sessionIndex: sessionIndex(),
+      pulls: pulls(),
+      repoMeta: repoMeta(),
+      syncedAt: syncedAt(),
     })
   }
 
@@ -372,13 +428,19 @@ export function createSourceControlState(options: {
         const queue = activeProjects()
           .filter((row) => account(row.provider).status === 'connected')
           .map((row) => row.repoId)
-        const unique = [...new Set(queue)]
+        // The open project first: its inbox is what the viewer is looking at.
+        const current = selection()
+        const first = current?.kind === 'project' ? current.repoId : undefined
+        const unique = [...new Set(queue)].toSorted(
+          (left, right) => Number(right === first) - Number(left === first)
+        )
         const workers = Array.from({ length: Math.min(CONCURRENCY, unique.length) }, async () => {
           for (let next = unique.shift(); next !== undefined; next = unique.shift())
             await loadRepo(next)
         })
         await Promise.all(workers)
         setSyncedAt(options.now())
+        remember()
       } finally {
         setSyncing(false)
         inFlight = undefined
@@ -406,6 +468,7 @@ export function createSourceControlState(options: {
         items: items as GitHubPullRequestSummary[],
       })
     })
+    remember()
   }
 
   /** Re-sync on focus unless the last sync is recent. */

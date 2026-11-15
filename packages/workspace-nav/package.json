@@ -33,6 +33,13 @@
       "import": "./dist/sidebar-width.js",
       "default": "./dist/sidebar-width.js"
     },
+    "./workspace-sidebar": {
+      "types": "./dist/workspace-sidebar.d.ts",
+      "solid": "./src/workspace-sidebar.tsx",
+      "development": "./src/workspace-sidebar.tsx",
+      "import": "./dist/workspace-sidebar.js",
+      "default": "./dist/workspace-sidebar.js"
+    },
     "./project-identity-fields": {
       "types": "./dist/project-identity-fields.d.ts",
       "solid": "./src/project-identity-fields.tsx",

@@ -44,8 +44,11 @@ async function openShellWithSourceControl(page: Page) {
   await page.getByRole('button', { name: 'Enable Source control', exact: true }).click()
   await page.getByRole('button', { name: 'Open Source control', exact: true }).click()
   // The harness router uses a memory history, so the switch shows in the
-  // surface, not the address bar.
-  await expect(page.getByRole('complementary', { name: 'Accounts and projects' })).toBeVisible()
+  // surface, not the address bar. The shared sidebar is inline above 48rem
+  // and a closed drawer at or below it, like every other view's.
+  await expect(page.locator('.dev-scm')).toBeVisible()
+  if ((page.viewportSize()?.width ?? 0) > 768)
+    await expect(page.getByRole('complementary', { name: 'Accounts and projects' })).toBeVisible()
 }
 
 async function bounds(locator: Locator, label: string) {
@@ -180,6 +183,26 @@ for (const width of [768, 1024, 1440]) {
     }
   })
 }
+
+test('source control sidebar resizes from its edge like every other view', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openShellWithSourceControl(page)
+  const sidebar = page.locator('.dev-scm .dev-sidebar')
+  const handle = page.getByRole('separator', { name: 'Resize workspace navigation' })
+  const before = await bounds(sidebar, 'Sidebar')
+  const grip = await bounds(handle, 'Resize handle')
+  // The handle sits on the sidebar's trailing edge.
+  expect(Math.abs(grip.x + grip.width / 2 - (before.x + before.width))).toBeLessThanOrEqual(4)
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 200)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + grip.width / 2 + 64, grip.y + 200, { steps: 4 })
+  await page.mouse.up()
+  await expect
+    .poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width))
+    .toBe(before.width + 64)
+  // The top bar's divider follows the new edge.
+  await expectBoundary(page, 1440)
+})
 
 for (const hostPlatform of ['web', 'desktop'] as const) {
   for (const rememberedWidth of [208, 272, 448]) {

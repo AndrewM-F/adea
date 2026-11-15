@@ -1697,6 +1697,13 @@ run:     resolving → starting → working ↔ awaiting_input|awaiting_approval
 state. Resume creates a new `HarnessRun` generation under the same compatible
 `RuntimeSession`; it does not silently reuse stale write authority.
 
+`dev.session.rename` sets `RuntimeSession.displayName` (1..120 characters after
+whitespace is collapsed and trimmed; a blank name is refused `invalid_state`) and
+bumps the session version, not its generation. Like archive it is navigation
+metadata: it never touches a terminal, harness, or worktree, and an archived
+session may be renamed. Renaming to the current name returns the session
+unchanged.
+
 `dev.session.archive` and `dev.session.unarchive` produce the `ArchiveRecord`
 that drives `archived → restoring → restored` and set/clear
 `RuntimeSession.archived`. Session archive is navigation/history metadata: it

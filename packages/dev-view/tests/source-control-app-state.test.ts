@@ -4,7 +4,10 @@ import type { GitHubAccount } from '@adea-ai/types/dev-runtime'
 import type { ScmClient } from '../src/source-control-app/client'
 import { defaultPreferences } from '../src/source-control-app/model/persistence'
 import type { ScmProvider } from '../src/source-control-app/model/types'
-import { createSourceControlState } from '../src/source-control-app/state'
+import {
+  clearSourceControlSnapshots,
+  createSourceControlState,
+} from '../src/source-control-app/state'
 
 const ACCOUNT: GitHubAccount = {
   provider: 'github',
@@ -94,5 +97,92 @@ describe('source control app provider accounts', () => {
     await github
     expect(state.settledAccount('gitlab')).toBeUndefined()
     expect(state.settledAccount('github')?.status).toBe('connected')
+  })
+})
+
+const catalogRepo = (id: string) => ({
+  id,
+  remote: {
+    provider: 'github',
+    host: 'github.com',
+    ownerPath: 'adea-ai',
+    displayUrl: `https://github.com/adea-ai/${id}`,
+  },
+})
+function catalogClient(log: string[]): ScmClient {
+  return {
+    account: async () => ACCOUNT,
+    projects: async () => [
+      { id: 'project-a', repoIds: ['repo-a'], lifecycle: 'active' },
+      { id: 'project-b', repoIds: ['repo-b'], lifecycle: 'active' },
+    ],
+    repos: async () => [catalogRepo('repo-a'), catalogRepo('repo-b')],
+    worktrees: async () => [],
+    sessions: async () => [],
+    setRepoProviders: () => undefined,
+    summaries: async (repoId: string) => {
+      log.push(repoId)
+      return { items: [] }
+    },
+    repository: async (repoId: string) => ({ id: repoId }),
+  } as unknown as ScmClient
+}
+const storage = (selection?: unknown) =>
+  ({
+    loadPreferences: () => ({ ...defaultPreferences, ...(selection ? { selection } : {}) }),
+    savePreferences: () => undefined,
+  }) as never
+
+describe('source control app session snapshot', () => {
+  test('a reopened view starts from the last sync and still re-syncs', async () => {
+    clearSourceControlSnapshots()
+    const log: string[] = []
+    const first = createSourceControlState({
+      client: catalogClient(log),
+      storage: storage(),
+      now: () => 5,
+      cacheKey: 'scope-1',
+    })
+    expect(first.catalogLoaded()).toBe(false)
+    await first.sync()
+    expect(first.pulls().get('repo-a')?.loadedAt).toBe(5)
+
+    const reopened = createSourceControlState({
+      client: catalogClient(log),
+      storage: storage(),
+      now: () => 9,
+      cacheKey: 'scope-1',
+    })
+    // Painted before any read settles.
+    expect(reopened.catalogLoaded()).toBe(true)
+    expect(reopened.syncedAt()).toBe(5)
+    expect(reopened.account().status).toBe('connected')
+    expect(reopened.pulls().get('repo-b')?.loadedAt).toBe(5)
+    expect(reopened.tree().owners.flatMap((owner) => owner.projects)).toHaveLength(2)
+    await reopened.sync()
+    expect(reopened.syncedAt()).toBe(9)
+
+    // Another scope, and a state with no key, start empty.
+    for (const cacheKey of ['scope-2', undefined])
+      expect(
+        createSourceControlState({
+          client: catalogClient(log),
+          storage: storage(),
+          now: () => 0,
+          ...(cacheKey ? { cacheKey } : {}),
+        }).catalogLoaded()
+      ).toBe(false)
+  })
+
+  test('a sync reads the open project first', async () => {
+    clearSourceControlSnapshots()
+    const log: string[] = []
+    const state = createSourceControlState({
+      client: catalogClient(log),
+      storage: storage({ kind: 'project', repoId: 'repo-b', projectId: 'project-b' }),
+      now: () => 0,
+    })
+    await state.sync()
+    expect(log[0]).toBe('repo-b')
   })
 })

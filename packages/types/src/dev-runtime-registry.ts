@@ -1716,6 +1716,13 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.session.rename': {
+    body: '{ runtimeSessionId: string; expectedGeneration: integer; displayName: string(1..120) }',
+    capabilities: ['dev.session.manage'],
+    reply: 'RuntimeSession',
+    resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },
+    stream: null,
+  },
   'dev.session.restoreCheckpoint': {
     body: '{ runtimeSessionId: string(1..256); expectedGeneration: integer(0..9007199254740990); checkpointEventId: string(1..256) }',
     capabilities: ['dev.session.manage'],

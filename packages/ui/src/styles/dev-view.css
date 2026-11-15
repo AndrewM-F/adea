@@ -61,7 +61,7 @@
   /* The shared contextual-sidebar width: the same stored value drives the
      chat/virtual navigation, and the Dev top-bar section alignment reads it
      through the workspace frame. */
-  width: var(--dev-context-sidebar-width, 16rem);
+  width: var(--dev-context-sidebar-width, 13rem);
   background: var(--card);
 }
 
@@ -207,7 +207,7 @@
     --dev-left-utility-taken: 0rem;
     max-width: max(
       15rem,
-      calc(100% - var(--dev-context-sidebar-width, 16rem) - var(--dev-left-utility-taken) - 6rem)
+      calc(100% - var(--dev-context-sidebar-width, 13rem) - var(--dev-left-utility-taken) - 6rem)
     );
   }
 
@@ -375,6 +375,35 @@
   flex-direction: column;
   gap: 0.5rem;
   padding: 0.5rem;
+}
+
+/* A harness row always stacks: the name and its version line, then the
+   capability chips and the actions wrapping from the leading edge. The shared
+   row only stacks below its own container breakpoint, and above it the
+   unshrinkable trailing slot (four chips and up to three actions) squeezed the
+   name and the version line into a one-character column. */
+.dev-harness-status [data-slot='list-row'][data-description] [data-slot='list-row-content'] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.375rem;
+}
+
+.dev-harness-status [data-slot='list-row'][data-description] [data-slot='list-row-label'],
+.dev-harness-status [data-slot='list-row'][data-description] [data-slot='list-row-trailing'] {
+  flex: none;
+  width: 100%;
+  min-width: 0;
+}
+
+.dev-harness-status [data-slot='list-row-trailing'],
+.dev-harness-status [data-slot='list-row-trailing'] > span {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  margin-inline-start: 0;
+}
+
+.dev-harness-status [data-slot='list-row-trailing'] button {
+  max-width: 100%;
 }
 
 /* The Agents pane stacks status, Machines and Activity. The content area clips, so this wrapper

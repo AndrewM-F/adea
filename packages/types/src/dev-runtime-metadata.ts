@@ -307,6 +307,7 @@ export const devOperationMetadata = {
   'dev.session.launchDefault': { capabilities: capabilities35, resource: resource10 },
   'dev.session.launchHarness': { capabilities: capabilities35, resource: resource10 },
   'dev.session.list': { capabilities: capabilities36, resource: null },
+  'dev.session.rename': { capabilities: capabilities35, resource: resource10 },
   'dev.session.restoreCheckpoint': { capabilities: capabilities35, resource: resource10 },
   'dev.session.resumeHarness': { capabilities: capabilities35, resource: resource10 },
   'dev.session.transferInput': { capabilities: capabilities35, resource: resource10 },

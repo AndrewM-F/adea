@@ -376,6 +376,7 @@ describe('dev runtime composition', () => {
         'dev.session.transferInput',
         'dev.session.archive',
         'dev.session.unarchive',
+        'dev.session.rename',
         // #31/#32 harness substrate: managed Pi, ACP lane, and run status.
         'dev.harness.managedPiStatus',
         'dev.harness.managedPiInstall',

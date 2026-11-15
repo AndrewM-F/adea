@@ -188,6 +188,15 @@ describe('sortProjectLeaves', () => {
     ])
     expect(sorted.map((entry) => entry.id)).toEqual(['c', 'a', 'b'])
   })
+
+  test('lists pinned leaves after the checkout and before more recent ones', () => {
+    const sorted = sortProjectLeaves([
+      leaf({ id: 'recent', lastActivityAt: at(9) }),
+      leaf({ id: 'pinned', lastActivityAt: at(1), pinned: true }),
+      leaf({ id: 'main', kind: 'checkout', lastActivityAt: at(0) }),
+    ])
+    expect(sorted.map((entry) => entry.id)).toEqual(['main', 'pinned', 'recent'])
+  })
 })
 
 describe('summaries', () => {

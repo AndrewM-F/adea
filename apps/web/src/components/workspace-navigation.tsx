@@ -844,7 +844,15 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
 
 function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const workspaceList = useWorkspaceListQuery(props.client)
-  const orderedWorkspaces = () => settledData(workspaceList) ?? props.workspaces
+  // The Home that lives only on this device keeps its look on the device: the listed copy
+  // carries the saved name, mark and accent, so the top bar's switcher follows a change made in
+  // Settings at once instead of after a restart.
+  const orderedWorkspaces = createMemo(() => {
+    const listed = settledData(workspaceList) ?? props.workspaces
+    return props.deviceLocal === true
+      ? listed.map((workspace) => deviceLocalIdentity.apply(workspace))
+      : listed
+  })
   const unavailableRuntime = createUnavailableDevUtilityRuntime('channel_unauthenticated')
   const utilityRuntime = props.services.devRuntime ?? {
     ...unavailableRuntime,
@@ -868,7 +876,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   if (!props.utilityOwner) onCleanup(() => utilityOwner.dispose())
   const [updatesOpener, setUpdatesOpener] = createSignal<HTMLButtonElement>()
   const [feedbackError, setFeedbackError] = createSignal('')
-  // Send Feedback opens GitHub's prefilled issue form. The browser gives no
+  // Send Feedback opens GitLab's prefilled issue form. The browser gives no
   // success signal (noopener returns null even on success), so only a thrown
   // error surfaces the banner below. On the desktop shell window.open cannot
   // leave the CEF webview, so the link hands off to the system browser
@@ -2103,9 +2111,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         : {})}
       accountMenu={{
         label: 'User settings',
-        // The profile photo from Settings › Account stays on this device; the rail shows it only
-        // while signed in.
-        avatarSrc: props.account.authenticated ? localProfile().photo || undefined : undefined,
+        // The profile photo from Settings › Account stays on this device, and the rail shows it
+        // signed in or not: ADEA needs no account.
+        avatarSrc: localProfile().photo || undefined,
         busy: props.account.busy,
         // The menu is the path to Settings: warm its panels when the user reaches for it.
         onIntent: () => preloadPanel('settings'),

@@ -22,12 +22,30 @@ export type NavMenuItemId =
   | 'switch-branch'
   /** Dev: bind a local repository to a project that has none on this device. */
   | 'add-repository'
+  /** Keep a project or a session at the top of its list on this device. */
+  | 'pin'
+  | 'unpin'
+  /** A manual unread mark on a session, and clearing every mark in a project. */
+  | 'mark-unread'
+  | 'mark-read'
+  | 'mark-all-read'
+  /** Move a session to another project. */
+  | 'move'
+  | 'fork'
+  /** Archive every session in a project. */
+  | 'archive-sessions'
+  /** Remove a project from the workspace. */
+  | 'remove'
 
 export type NavMenuItem = Readonly<{
   id: NavMenuItemId
   label: string
   destructive?: boolean
   separatorBefore?: boolean
+  /** Listed but not selectable yet. */
+  disabled?: boolean
+  /** A short muted note at the item's trailing edge, e.g. "Soon" on a disabled item. */
+  hint?: string
 }>
 
 export type NavLabel = Readonly<{ text: string; mono: boolean }>
@@ -52,6 +70,11 @@ export type ViewAdapter = Readonly<{
   createLeafLabel(project: NavProject): string
   createProjectLabel: string
   projectMenu(project: NavProject): readonly NavMenuItem[]
+  /**
+   * The project row's own ⋯ menu (and its right-click menu). Absent or empty leaves the row
+   * without one.
+   */
+  projectRowMenu?(project: NavProject): readonly NavMenuItem[]
   leafMenu(leaf: NavLeaf): readonly NavMenuItem[]
 }>
 

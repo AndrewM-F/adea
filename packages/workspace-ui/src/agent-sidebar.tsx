@@ -43,17 +43,9 @@ import {
 } from 'solid-js'
 import { createMediaQuery } from '@adea-ai/app-framework/app-utilities'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import {
-  ContextualSidebar,
-  type ContextualSidebarRenderContext,
-} from '@adea-ai/ui/components/layout/contextual-sidebar'
+import { type ContextualSidebarRenderContext } from '@adea-ai/ui/components/layout/contextual-sidebar'
 import { useWorkspaceState, wideViewportAtLoad } from '@adea-ai/state'
-import {
-  createSidebarWidth,
-  SIDEBAR_MAX_WIDTH,
-  SIDEBAR_MIN_WIDTH,
-  SIDEBAR_WIDTH_STEP,
-} from '@adea-ai/workspace-nav/sidebar-width'
+import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
 
 import { keyedRows } from './keyed-rows'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
@@ -420,11 +412,6 @@ type Props = Readonly<{
  * in Dev view's sidebar. The top bar's switcher changes the workspace.
  */
 export function AgentSidebar(props: Props) {
-  // One stored width with the Dev sidebar; the toolbar and each contextual
-  // sidebar inherit it from the shell root.
-  const sidebarWidth = createSidebarWidth({
-    fallbackRootSelector: '.conventional-workspace',
-  })
   const isNarrowViewport = createMediaQuery('(max-width: 48rem)')
   const [renaming, setRenaming] = createSignal<ChannelSummary | null>(null)
   const [actionError, setActionError] = createSignal<string | null>(null)
@@ -561,29 +548,22 @@ export function AgentSidebar(props: Props) {
           onOpen={() => props.onToggleMobile(true)}
         />
       </Show>
-      <ContextualSidebar
+      <WorkspaceSidebar
+        fallbackRootSelector=".conventional-workspace"
         label="Workspace navigation"
         title={props.activeWorkspace?.name ?? 'Workspace'}
         headingAs="h1"
         open={props.mobileOpen}
         onOpenChange={props.onToggleMobile}
-        width={sidebarWidth.width()}
-        minimum={SIDEBAR_MIN_WIDTH}
-        maximum={SIDEBAR_MAX_WIDTH}
-        step={SIDEBAR_WIDTH_STEP}
         wideViewportAtLoad={wideViewportAtLoad}
-        resizeLabel="Resize workspace navigation"
         restoreFocusRef={props.restoreFocusRef}
-        onSidebarElement={(element, mobile) => {
+        onSidebarElement={(element) => {
           // The workspace shell's layout rules find both asides by this hook;
           // the desktop aside's open state is the shared `data-open`.
           element?.setAttribute('data-conventional-sidebar', '')
-          sidebarWidth.onSidebarElement(element, mobile)
         }}
         titleVisibility="mobile"
         content={renderSidebarContent}
-        onWidthChange={sidebarWidth.onWidthChange}
-        onWidthCommit={sidebarWidth.onWidthCommit}
       />
       <Suspense fallback={null}>
         <Show when={renaming()}>

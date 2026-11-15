@@ -2,7 +2,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Tree, TreeRow, type TreeItemDescriptor } from '@adea-ai/ui/components/composites/tree'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { CircleAlert, House, Plus, Settings2 } from 'lucide-solid'
+import { Archive, CircleAlert, House, Pin, Plus } from 'lucide-solid'
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 
 import type { NavMenuItemId, ViewAdapter } from './adapters'
@@ -29,8 +29,8 @@ export type NavLeafTreeProps = {
   selectedLeafId?: string | null
   onSelectLeaf: (leaf: NavLeaf, project: NavProject) => void
   onCreateLeaf?: (project: NavProject) => void
-  /** Opens the project's settings dialog; the row shows the button only when present. */
-  onOpenProjectSettings?: (project: NavProject) => void
+  /** An item of the project row's ⋯ (and right-click) menu, from `adapter.projectRowMenu`. */
+  onProjectMenuAction?: (id: NavMenuItemId, project: NavProject) => void
   onLeafMenuAction?: (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => void
   /** Hover or focus on a leaf: the host may prefetch what selecting it shows. */
   onLeafIntent?: (leaf: NavLeaf) => void
@@ -192,13 +192,24 @@ export function NavLeafTree(props: NavLeafTreeProps) {
       placement === 'recent' ? navTimeAgo(leaf.lastActivityAt, now()) : undefined
     // Named for the noun, like the project menu: "Worktree options for main".
     const menuLabel = () => `${props.adapter.leafNoun(leaf)} options for ${label().text}`
+    const menuItems = () => props.adapter.leafMenu(leaf)
+    // Archive is the one action a row offers without opening its menu.
+    const canArchive = () => menuItems().some((item) => item.id === 'archive' && !item.disabled)
+    // Right-click opens the row's own ⋯ menu, so both routes list the same actions.
+    const [menuOpen, setMenuOpen] = createSignal(false)
     return (
       <TreeRow
         item={descriptor(leafKey(leaf.id))}
         selected={props.selectedLeafId === leaf.id}
         data-leaf-id={leaf.id}
         data-leaf-kind={leaf.kind}
+        data-pinned={leaf.pinned ? '' : undefined}
         title={props.adapter.leafSecondary(leaf)}
+        onContextMenu={(event) => {
+          if (menuItems().length === 0) return
+          event.preventDefault()
+          setMenuOpen(true)
+        }}
         onPointerEnter={() => props.onLeafIntent?.(leaf)}
         onFocusIn={() => props.onLeafIntent?.(leaf)}
         leading={
@@ -214,15 +225,30 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                 </span>
               </Show>
             </Show>
+            <PinMark pinned={leaf.pinned} />
             <LeafUnread leaf={leaf} />
             {/* A leaf with nothing to offer gets no empty menu trigger. */}
-            <Show when={props.adapter.leafMenu(leaf).length > 0}>
+            <Show when={menuItems().length > 0}>
               <span class="workspace-nav-row-actions">
+                <Show when={canArchive()}>
+                  <ActionButton
+                    variant="ghost"
+                    size="icon-xs"
+                    tooltip={props.tooltips === false ? undefined : 'Archive'}
+                    aria-label={`Archive ${label().text}`}
+                    data-slot="workspace-nav-archive"
+                    onClick={() => props.onLeafMenuAction?.('archive', leaf, project)}
+                  >
+                    <Archive aria-hidden="true" />
+                  </ActionButton>
+                </Show>
                 <NavRowMenu
                   label={menuLabel()}
-                  items={props.adapter.leafMenu(leaf)}
+                  items={menuItems()}
                   portalMount={props.portalMount}
                   tooltips={props.tooltips}
+                  open={menuOpen()}
+                  onOpenChange={setMenuOpen}
                   onSelect={(id) => props.onLeafMenuAction?.(id, leaf, project)}
                 />
               </span>
@@ -290,11 +316,22 @@ export function NavLeafTree(props: NavLeafTreeProps) {
             const createLabel = () => props.adapter.createLeafLabel(group.project)
             const summary = () => projectCollapsedSummary(group.project)
             const projectLabel = () => props.adapter.projectLabel(group.project)
+            const menuItems = () =>
+              group.project.machine || !props.onProjectMenuAction
+                ? []
+                : (props.adapter.projectRowMenu?.(group.project) ?? [])
+            const [menuOpen, setMenuOpen] = createSignal(false)
             return (
               <>
                 <TreeRow
                   item={descriptor(projectKey(group.project.id))}
                   data-project-id={group.project.id}
+                  data-pinned={group.project.pinned ? '' : undefined}
+                  onContextMenu={(event) => {
+                    if (menuItems().length === 0) return
+                    event.preventDefault()
+                    setMenuOpen(true)
+                  }}
                   leading={
                     <ProjectGlyph iconKey={group.project.iconKey} accent={group.project.accent} />
                   }
@@ -310,24 +347,22 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                           </Text>
                         </span>
                       </Show>
+                      <PinMark pinned={group.project.pinned} />
                       <span class="workspace-nav-row-actions">
                         <Show when={!group.project.machine && props.projectActions}>
                           {(actions) => actions()(group.project)}
                         </Show>
-                        <Show when={props.onOpenProjectSettings && !group.project.machine}>
-                          <ActionButton
-                            variant="ghost"
-                            size="icon-xs"
-                            tooltip={
-                              props.tooltips === false
-                                ? undefined
-                                : `${props.adapter.nouns.project} settings`
-                            }
-                            aria-label={`${props.adapter.nouns.project} settings for ${projectLabel().text}`}
-                            onClick={() => props.onOpenProjectSettings?.(group.project)}
-                          >
-                            <Settings2 aria-hidden="true" />
-                          </ActionButton>
+                        {/* Settings, pinning and the folder's actions live in one menu. */}
+                        <Show when={menuItems().length > 0}>
+                          <NavRowMenu
+                            label={`${props.adapter.nouns.project} options for ${projectLabel().text}`}
+                            items={menuItems()}
+                            portalMount={props.portalMount}
+                            tooltips={props.tooltips}
+                            open={menuOpen()}
+                            onOpenChange={setMenuOpen}
+                            onSelect={(id) => props.onProjectMenuAction?.(id, group.project)}
+                          />
                         </Show>
                         {/* New session is always the row's right-most action. */}
                         <Show when={props.onCreateLeaf && !group.project.machine}>
@@ -427,6 +462,18 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     const current = grouping()
     return current.mode === 'recent' ? current.items : []
   }
+}
+
+/** A pinned row's mark; it gives way to the row's actions on hover like the other metadata. */
+function PinMark(props: { pinned?: boolean }) {
+  return (
+    <Show when={props.pinned}>
+      <span class="workspace-nav-row-meta flex items-center" data-slot="workspace-nav-pin">
+        <Pin aria-hidden="true" class="size-3" />
+        <span class="visually-hidden">Pinned</span>
+      </span>
+    </Show>
+  )
 }
 
 /**

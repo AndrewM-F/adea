@@ -3,7 +3,7 @@ import { createSignal } from 'solid-js'
 /**
  * The person's profile photo and optional username (Settings › Account). Local first: both stay
  * on this device, signed in or not, and never reach the account server. The side rail shows the
- * photo only while signed in; signed out, the rail keeps the default user icon.
+ * photo in place of the default user icon either way.
  */
 export const LOCAL_PROFILE_STORAGE_KEY = 'adea:local-profile:v1'
 export const PROFILE_NAME_MAX_LENGTH = 40

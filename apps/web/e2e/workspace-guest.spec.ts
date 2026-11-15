@@ -105,8 +105,8 @@ test('a guest can use a workspace before opening the optional persistence flow',
   ).toBeLessThanOrEqual(1)
   await expect(accountMenu.getByRole('menuitem', { name: 'Get ADEA mobile' })).toBeDisabled()
   await expect(accountMenu.getByRole('menuitem', { name: 'Help Center' })).toBeEnabled()
-  // Send Feedback is live: it opens the prefilled GitHub issue form
-  // (.github/ISSUE_TEMPLATE/feedback.yml). Help Center opens the shared
+  // Send Feedback is live: it opens the prefilled GitLab issue form
+  // (.gitlab/issue_templates/Feedback.md). Help Center opens the shared
   // shortcuts-and-resources dialog; both are available to guests.
   await expect(accountMenu.getByRole('menuitem', { name: 'Send Feedback' })).toBeEnabled()
   await expect(accountMenu.getByRole('menuitem', { name: 'Updates' })).toHaveCount(0)
