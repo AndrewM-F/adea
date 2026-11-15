@@ -21,12 +21,15 @@ export type ShortcutEntry = Readonly<{
   /** `KeyboardEvent.key`, lower-cased. */
   key: string
   /** Chords that read as one row (the four pane-move arrows) share a group. */
-  group?: Readonly<{ id: string; label: string }>
+  group?: Readonly<{ id: string; label: string; keys?: string }>
   nativeMenu?: Readonly<{ menu: string; label: string }>
 }>
 
 const paneMove = { id: 'dev.pane-move', label: 'Move the focused pane' } as const
 const paneFocus = { id: 'dev.pane-focus', label: 'Previous or next pane' } as const
+// The tab chords act only while Appearance has the Dev tabs on.
+const tabFocus = { id: 'dev.tab-focus', label: 'Previous or next tab' } as const
+const tabGo = { id: 'dev.tab-go', label: 'Go to tab', keys: '1–9' } as const
 const channelMove = { id: 'agent.channel-move', label: 'Move between channels' } as const
 
 export const shortcutRegistry: readonly ShortcutEntry[] = [
@@ -127,6 +130,32 @@ export const shortcutRegistry: readonly ShortcutEntry[] = [
     key: ']',
     group: paneFocus,
   },
+  {
+    id: 'dev.tab-previous',
+    label: 'Previous tab',
+    scope: 'dev',
+    mod: true,
+    shift: true,
+    key: '{',
+    group: tabFocus,
+  },
+  {
+    id: 'dev.tab-next',
+    label: 'Next tab',
+    scope: 'dev',
+    mod: true,
+    shift: true,
+    key: '}',
+    group: tabFocus,
+  },
+  ...Array.from({ length: 9 }, (_, index): ShortcutEntry => ({
+    id: `dev.tab-${index + 1}`,
+    label: `Go to tab ${index + 1}`,
+    scope: 'dev',
+    mod: true,
+    key: String(index + 1),
+    group: tabGo,
+  })),
   { id: 'dev.new-session', label: 'New session', scope: 'dev', mod: true, key: 'n' },
   {
     id: 'dev.focus-mode',
@@ -410,6 +439,9 @@ const keyLabels: Readonly<Record<string, string>> = {
   arrowdown: '↓',
   arrowleft: '←',
   arrowright: '→',
+  // With Shift held the bracket keys report their braces; the row names the key.
+  '{': '[',
+  '}': ']',
 }
 
 function keyLabel(entry: ShortcutEntry): string {
@@ -451,7 +483,12 @@ export function shortcutRows(entries: readonly ShortcutEntry[], modLabel: string
   }
   return rows.map((row) => {
     const group = grouped.get(row.id)
-    return group ? { ...row, keys: chordKeys(group.entry, modLabel, group.keys.join('/')) } : row
+    return group
+      ? {
+          ...row,
+          keys: chordKeys(group.entry, modLabel, group.entry.group?.keys ?? group.keys.join('/')),
+        }
+      : row
   })
 }
 

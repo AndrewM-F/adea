@@ -71,6 +71,22 @@ import {
   type DevLayoutState,
 } from './layout/operations'
 import type { LayoutStorage } from './layout/storage'
+import {
+  MAX_DEV_TABS,
+  addTab,
+  closeTab as closeTabOf,
+  devTabsEnabled,
+  initialTabSet,
+  leavesOf,
+  neighborTabId,
+  readTabSet,
+  selectTab,
+  summarizeTab,
+  tabSetStorageKey,
+  writeTabSet,
+  type DevTabLayout,
+  type DevTabSet,
+} from './layout/tabs'
 import type { DevProjectNames, DevRuntimeService, DevWorkspaceProjection } from './platform'
 import type { CanonicalRuntimeBinding } from './utility-context'
 import { createSharedDevUtilityOwner, type SharedDevUtilityOwner } from './utility-owner'
@@ -115,6 +131,9 @@ import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 // Keep the sidebar and runtime controls independent of the central split
 // renderer. Its resize dependency is loaded when the panes actually mount.
+const DevTabStrip = lazy(() =>
+  import('./layout/tab-strip').then((module) => ({ default: module.DevTabStrip }))
+)
 const DevLayoutView = lazy(() =>
   import('./layout/layout-view').then((module) => ({ default: module.DevLayoutView }))
 )
@@ -892,6 +911,144 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     schedulePreferences(next)
     return next
   }
+
+  // ── Tabs (Appearance, off by default) ──────────────────────────────────────
+  // The layout above is always the showing tab's; the set keeps the others. With tabs off
+  // nothing below runs and the center is the one layout it always was.
+  const tabsOn = () => devTabsEnabled() && !fixtureMode()
+  const [tabSet, setTabSet] = createSignal<DevTabSet>(initialTabSet())
+  const tabStorage = (): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined => {
+    if (props.storage) return props.storage
+    try {
+      return typeof localStorage === 'undefined' ? undefined : localStorage
+    } catch {
+      return undefined
+    }
+  }
+  const tabStorageKey = createMemo(() => {
+    const scope = activeScope()
+    const projectId = selectedProject()
+    const runtimeSessionId = selectedSession()
+    return scope && projectId && runtimeSessionId
+      ? tabSetStorageKey(scope, projectId, runtimeSessionId)
+      : undefined
+  })
+  createEffect(() => {
+    const key = tabStorageKey()
+    const set = key && tabsOn() ? readTabSet(tabStorage(), key) : initialTabSet()
+    // New pane ids are numbered above every saved tab's, as they are above the showing layout's.
+    for (const tab of set.tabs)
+      if (tab.center)
+        nextPaneId = Math.max(
+          nextPaneId,
+          highestPaneIdNumber(createLayoutState<PaneLeaf>(tab.center))
+        )
+    setTabSet(set)
+  })
+  const liveTabLayout = (): DevTabLayout => ({
+    center: layout().center,
+    focusTargetId: layout().focusedLeafId,
+  })
+  const commitTabs = (set: DevTabSet, show?: DevTabLayout) => {
+    setTabSet(set)
+    const key = tabStorageKey()
+    if (key) writeTabSet(tabStorage(), key, set)
+    if (!show) return
+    const restored = normalizeLayout(createLayoutState<PaneLeaf>(show.center))
+    const next = { ...restored, focusedLeafId: show.focusTargetId ?? restored.focusedLeafId }
+    nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(next))
+    setLayout(next)
+    schedulePreferences(next)
+  }
+  /**
+   * A tab that stops showing loses its Reopen pane history, so the terminals only that history
+   * could bring back are ended, as they are when a split or move clears it.
+   */
+  const endUndoneTerminals = () => {
+    const live = layout()
+    if (live.closed.length > 0) endTerminalsLeftBehind(live, { ...live, closed: [] })
+  }
+  /**
+   * Opens a tab holding one pane and shows it. Returns the pane's id, or undefined at the limit.
+   * A terminal tab starts on the empty pane a new terminal fills.
+   */
+  const openTab = (pane: 'terminal' | 'editor' = 'terminal'): string | undefined => {
+    if (tabSet().tabs.length >= MAX_DEV_TABS) {
+      setAnnouncement('Close a tab to open another.')
+      return undefined
+    }
+    const suffix = ++nextPaneId
+    const id = pane === 'editor' ? `dev-editor-${suffix}` : `dev-placeholder-${suffix}`
+    endUndoneTerminals()
+    commitTabs(addTab(tabSet(), liveTabLayout()), { center: { kind: 'leaf', id, pane } })
+    setTerminalCloseOutcome(undefined)
+    return id
+  }
+  const showTab = (id: string): boolean => {
+    const change = selectTab(tabSet(), id, liveTabLayout())
+    if (!change) return false
+    endUndoneTerminals()
+    commitTabs(change.set, change.show)
+    setTerminalCloseOutcome(undefined)
+    focusPaneElement(layout().focusedLeafId, { typing: true })
+    return true
+  }
+  /** Closing a tab closes its panes one by one, under the same rule as closing them by hand. */
+  const closeTab = (id: string) => {
+    const live = layout()
+    const result = closeTabOf(tabSet(), id, liveTabLayout())
+    if (!result) return
+    const closed = result.closed
+      ? result.show
+        ? live
+        : createLayoutState<PaneLeaf>(result.closed)
+      : undefined
+    if (closed) {
+      // The session's primary terminal ends under the last-pane rule.
+      let state = closed
+      for (const leaf of listLeaves(closed.center)) {
+        const before = state
+        state = closePane(state, leaf.id, () => `dev-placeholder-${++nextPaneId}`)
+        maybeTerminateClosedTerminal(before, leaf)
+      }
+    }
+    commitTabs(result.set, result.show)
+    // Every other terminal of the tab has no pane left anywhere, so it is ended too. The check
+    // runs after the tab is gone from the screen.
+    if (closed)
+      endTerminalsLeftBehind(
+        closed,
+        createLayoutState<PaneLeaf>({
+          kind: 'leaf',
+          id: `dev-placeholder-${++nextPaneId}`,
+          pane: 'terminal',
+        })
+      )
+    if (result.show) focusPaneElement(layout().focusedLeafId, { typing: true })
+    setAnnouncement('Tab closed')
+  }
+  const tabItems = createMemo(() => {
+    const set = tabSet()
+    return set.tabs.map((tab) => ({
+      id: tab.id,
+      summary:
+        tab.id === set.activeId || !tab.center
+          ? summarizeTab(layout().center, layout().focusedLeafId)
+          : summarizeTab(tab.center, tab.focusTargetId),
+    }))
+  })
+  /** This machine's CLI agents, for the New tab menu. */
+  const listTabHarnesses = async () => {
+    const scope = activeScope()
+    if (!scope) return []
+    const { listLaunchableHarnesses } = await import('./terminal/harness-launch')
+    return listLaunchableHarnesses({
+      execute: (command) => props.runtime.execute(command),
+      scope,
+    })
+  }
+  /** A command to run in a terminal as it opens: the agent picked for a new tab. */
+  const [initialCommands, setInitialCommands] = createSignal<ReadonlyMap<string, string>>(new Map())
   const canManageTerminal = () => capabilities().get('dev.terminal.manage')?.granted === true
   /**
    * Ends the split terminals a layout change left with no pane and no way to reopen one. Until
@@ -991,7 +1148,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     shellProfileId: string,
     placeholderId?: string,
     /** A side asked for by name (Split right, Split down); otherwise the split picks what fits. */
-    direction?: 'row' | 'column'
+    direction?: 'row' | 'column',
+    /** Typed at the new terminal's prompt as it opens. */
+    initialCommand?: string
   ) => {
     const scope = activeScope()
     const runtimeSessionId = selectedSession()
@@ -1020,6 +1179,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               selectedSessionWorktreeId() === worktreeId &&
               hasRoom(),
             attach: (terminal) => {
+              if (initialCommand)
+                setInitialCommands((current) => new Map(current).set(terminal.id, initialCommand))
               const suffix = ++nextPaneId
               const leaf: PaneLeaf = {
                 kind: 'leaf',
@@ -1213,17 +1374,30 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (chatShown()) setSessionSurface(sessionId, 'terminal')
     return true
   }
-  const newTerminalFromShortcut = (direction?: 'row' | 'column') => {
-    if (!terminalFromShortcut()) return
+  /**
+   * Where a new terminal goes: the empty terminal pane when there is one; otherwise, with tabs
+   * on, a new tab; otherwise beside the focused pane (undefined). False when no tab can open.
+   */
+  const newTerminalLeafId = (): string | undefined | false => {
     const empty = emptyTerminalLeafId()
-    void startTerminal('device-default', empty, empty ? undefined : direction)
+    if (empty || !tabsOn()) return empty
+    return openTab() ?? false
+  }
+  const newTerminalFromShortcut = (direction?: 'row' | 'column', initialCommand?: string) => {
+    if (!terminalFromShortcut()) return
+    // A split names its side, so it stays in the tab; a new terminal takes a tab of its own.
+    const leafId = direction ? emptyTerminalLeafId() : newTerminalLeafId()
+    if (leafId === false) return
+    void startTerminal('device-default', leafId, leafId ? undefined : direction, initialCommand)
   }
   const newAgentTerminalFromShortcut = () => {
     const scope = activeScope()
     const projectId = selectedProject()
     const runtimeSessionId = selectedSession()
     if (!scope || !projectId || !runtimeSessionId || !terminalFromShortcut()) return
-    void openFirstTerminal({ scope, projectId, runtimeSessionId }, emptyTerminalLeafId())
+    const leafId = newTerminalLeafId()
+    if (leafId === false) return
+    void openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId)
   }
   /**
    * The center shows its "no terminal" state: one terminal pane with nothing in it. Its pane
@@ -1270,6 +1444,26 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       updateLayout((state) => focusPane(state, existing.id))
       focusPaneElement(existing.id)
       return
+    }
+    // With tabs on a file opens in a tab of its own: the tab that already holds the editor, or
+    // a new one. At the tab limit it opens beside the focused pane as before.
+    if (tabsOn()) {
+      const editorTab = tabSet().tabs.find(
+        (tab) => tab.center && leavesOf(tab.center).some((leaf) => leaf.pane === 'editor')
+      )
+      if (editorTab && showTab(editorTab.id)) {
+        const leaf = listLeaves(layout().center).find((candidate) => candidate.pane === 'editor')
+        if (leaf) {
+          updateLayout((state) => focusPane(state, leaf.id))
+          focusPaneElement(leaf.id)
+        }
+        return
+      }
+      const leafId = openTab('editor')
+      if (leafId) {
+        focusPaneElement(leafId)
+        return
+      }
     }
     const suffix = ++nextPaneId
     updateLayout((state) =>
@@ -1432,6 +1626,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         newSession: () => {
           if (selectedProject()) openNewSessionPanel?.(selectedProject())
         },
+        focusNeighborTab: (step) => {
+          if (!tabsOn() || chatShown()) return false
+          const id = neighborTabId(tabSet(), step)
+          return id !== undefined && showTab(id)
+        },
+        focusTabAt: (index) => {
+          if (!tabsOn() || chatShown()) return false
+          const id = tabSet().tabs[index]?.id
+          if (id === undefined) return false
+          showTab(id)
+          return true
+        },
       },
     })
     onCleanup(() => controller.dispose())
@@ -1567,10 +1773,22 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     canInput={capabilities().get('dev.terminal.input')?.granted}
                     canManage={capabilities().get('dev.terminal.manage')?.granted}
                     {...(props.terminalAgentTools ? { agentTools: props.terminalAgentTools } : {})}
-                    onNewTerminal={() => void startTerminal('device-default')}
+                    onNewTerminal={() => newTerminalFromShortcut()}
                     onEnded={noteTerminalEnded}
                     onReplace={() => void startTerminal('device-default', leaf.id)}
                     openExternal={props.openExternalUrl ? openTerminalLink : undefined}
+                    {...(current.terminalId !== undefined &&
+                    initialCommands().has(current.terminalId)
+                      ? {
+                          initialCommand: initialCommands().get(current.terminalId),
+                          onInitialCommandSent: () =>
+                            setInitialCommands((commands) => {
+                              const next = new Map(commands)
+                              next.delete(current.terminalId!)
+                              return next
+                            }),
+                        }
+                      : {})}
                   />
                 </Suspense>
               )
@@ -1691,6 +1909,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     })
   }
   const closeLeaf = (leafId: string): string => {
+    // The last pane of a tab takes the tab with it, while another tab remains to show.
+    if (tabsOn() && tabSet().tabs.length > 1 && countLeaves(layout().center) === 1) {
+      closeTab(tabSet().activeId)
+      return layout().focusedLeafId
+    }
     const stateBefore = layout()
     const closedLeaf = listLeaves(stateBefore.center).find((leaf) => leaf.id === leafId)
     let nextFocusId = stateBefore.focusedLeafId
@@ -1934,10 +2157,31 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       centerPanes = element
                     }}
                     class="dev-center-panes"
+                    data-tabs={tabsOn() ? '' : undefined}
                     data-covered={chatShown() ? '' : undefined}
                     inert={chatShown() || undefined}
                     aria-hidden={chatShown() || undefined}
                   >
+                    <Show when={tabsOn()}>
+                      <Suspense>
+                        <DevTabStrip
+                          tabs={tabItems()}
+                          activeId={tabSet().activeId}
+                          canAdd={tabSet().tabs.length < MAX_DEV_TABS}
+                          onSelect={(id) => void showTab(id)}
+                          onClose={closeTab}
+                          {...(selectedSession() && canManageTerminal()
+                            ? {
+                                onNewTerminal: () => newTerminalFromShortcut(),
+                                onNewAgent: newAgentTerminalFromShortcut,
+                                onLaunchHarness: (harness) =>
+                                  newTerminalFromShortcut(undefined, harness.command),
+                                listHarnesses: listTabHarnesses,
+                              }
+                            : {})}
+                        />
+                      </Suspense>
+                    </Show>
                     <Suspense
                       fallback={<p class="dev-pane-state__line">Loading workspace panes…</p>}
                     >

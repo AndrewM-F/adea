@@ -1,9 +1,11 @@
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import {
+  devTabsEnabled,
   listShellProfiles,
   resolveDefaultShellProfileId,
   setDefaultShellProfile,
+  setDevTabsEnabled,
   setTerminalAppearance,
   setTerminalView,
   toolbarPreferences,
@@ -20,6 +22,7 @@ import {
   LayoutPanelTop,
   MoveVertical,
   PanelBottom,
+  PanelsTopLeft,
   Rows3,
   SquareTerminal,
   TextCursor,
@@ -112,6 +115,14 @@ export function TerminalAppearanceRows(props: { runtime?: DevRuntimeService }) {
           value={preferences().view}
           options={VIEW_OPTIONS}
           onChange={(view) => updateToolbarPreferences((saved) => setTerminalView(saved, view))}
+        />
+      </AppearanceSettingsRow>
+      <AppearanceSettingsRow title="Tabs" icon={<PanelsTopLeft />}>
+        <Switch
+          checked={devTabsEnabled()}
+          onChange={(checked: boolean) => setDevTabsEnabled(checked)}
+          aria-label="Tabs"
+          children={false}
         />
       </AppearanceSettingsRow>
       <AppearanceSettingsRow title="Line height" icon={<MoveVertical />}>

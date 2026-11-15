@@ -176,6 +176,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
       ['adea view', 'blocks', 'ps1', 'prompt', 'shell view', 'input editor'],
       { flash: false },
     ],
+    ['Tabs', ['tab strip', 'terminal tabs', 'dev tabs', 'new tab'], { flash: false }],
     ['Line height', ['spacing', 'line spacing'], { flash: false }],
     ['Cursor', ['cursor style', 'caret', 'blink', 'bar', 'block', 'underline'], { flash: false }],
     ['Block style', ['blocks', 'dividers', 'density', 'compact'], { flash: false }],

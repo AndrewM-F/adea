@@ -27,3 +27,5 @@ export {
   type TerminalView,
 } from './toolbar-preferences'
 export { listShellProfiles } from './shell-profiles'
+// The Dev center's optional tabs, switched in Appearance.
+export { devTabsEnabled, setDevTabsEnabled } from '../layout/tabs'

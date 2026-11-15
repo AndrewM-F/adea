@@ -29,8 +29,19 @@ function recordingActions(): DevShortcutActions & { calls: string[] } {
     reopenClosedPane: () => calls.push('reopen'),
     focusNeighborPane: (step) => calls.push(`focus:${step}`),
     newSession: () => calls.push('session'),
+    focusNeighborTab: (step) => {
+      calls.push(`tab:${step}`)
+      return tabsOn
+    },
+    focusTabAt: (index) => {
+      calls.push(`tab-at:${index}`)
+      return tabsOn
+    },
   }
 }
+
+/** What the tab actions report: false while tabs are off, so the chord is left alone. */
+let tabsOn = true
 
 /** A keydown whose target sits inside a terminal pane (xterm's own textarea). */
 function terminalKeyEvent(init: Partial<KeyboardEvent> & { key: string }): Event {
@@ -259,5 +270,38 @@ describe('Dev keyboard controller', () => {
     target.dispatchEvent(event)
     expect(actions.calls).toEqual([])
     controller.dispose()
+  })
+})
+
+describe('Dev tab chords', () => {
+  test('the brace pair walks the tabs and a digit goes to one', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions })
+    target.dispatchEvent(keyEvent({ key: '}', metaKey: true, shiftKey: true }))
+    target.dispatchEvent(keyEvent({ key: '{', metaKey: true, shiftKey: true }))
+    target.dispatchEvent(keyEvent({ key: '3', metaKey: true }))
+    expect(actions.calls).toEqual(['tab:1', 'tab:-1', 'tab-at:2'])
+    controller.dispose()
+  })
+
+  test('a tab chord is not taken while tabs are off', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions })
+    tabsOn = false
+    const off = keyEvent({ key: '2', metaKey: true })
+    target.dispatchEvent(off)
+    expect(off.defaultPrevented).toBe(false)
+    tabsOn = true
+    const on = keyEvent({ key: '2', metaKey: true })
+    target.dispatchEvent(on)
+    expect(on.defaultPrevented).toBe(true)
+    controller.dispose()
+  })
+
+  test('the terminal keeps the tab keys while tabs are off', () => {
+    expect(isDevChordInTerminal({ key: '2', metaKey: true }, true)).toBe(false)
+    expect(isDevChordInTerminal({ key: 't', metaKey: true }, true)).toBe(true)
   })
 })

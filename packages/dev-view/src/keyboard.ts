@@ -1,3 +1,4 @@
+import { devTabsEnabled } from './layout/tabs'
 import { matchShortcut, matchingShortcut } from './shortcuts'
 
 /**
@@ -29,6 +30,10 @@ export type DevShortcutActions = {
   focusNeighborPane(step: 1 | -1): void
   /** Opens New session for the selected project. */
   newSession(): void
+  /** Shows the next or previous tab, wrapping. Returns false while tabs are off or there is one. */
+  focusNeighborTab(step: 1 | -1): boolean
+  /** Shows the tab at `index` (0-based). Returns false while tabs are off or there is no such tab. */
+  focusTabAt(index: number): boolean
 }
 
 export const isMacPlatform = () =>
@@ -72,7 +77,10 @@ export function isDevChordInTerminal(
   event: Pick<KeyboardEvent, 'key'> & ModifierEvent & Partial<Pick<KeyboardEvent, 'code'>>,
   mac = isMacPlatform()
 ): boolean {
-  return terminalYieldsChord(event, mac) && matchingShortcut(event, 'dev') !== undefined
+  if (!terminalYieldsChord(event, mac)) return false
+  const chord = matchingShortcut(event, 'dev')
+  // The tab chords are the program's own keys again while tabs are off.
+  return chord !== undefined && (!chord.id.startsWith('dev.tab-') || devTabsEnabled())
 }
 
 export function isEditableTarget(target: EventTarget | null): boolean {
@@ -102,6 +110,17 @@ function bind(id: string, action: () => void): DevShortcut {
   }
 }
 
+/** A tab chord is taken only when it did something, so the keys stay free while tabs are off. */
+function tab(id: string, action: () => boolean): DevShortcut {
+  return {
+    id,
+    test: (event) => matchShortcut(event, id),
+    run: (event) => {
+      if (action()) event.preventDefault()
+    },
+  }
+}
+
 export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[] {
   const move = (id: string, step: 1 | -1, direction: 'row' | 'column'): DevShortcut => ({
     id,
@@ -121,6 +140,11 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
     bind('dev.pane-next', () => actions.focusNeighborPane(1)),
     bind('dev.pane-previous', () => actions.focusNeighborPane(-1)),
     bind('dev.new-session', () => actions.newSession()),
+    tab('dev.tab-next', () => actions.focusNeighborTab(1)),
+    tab('dev.tab-previous', () => actions.focusNeighborTab(-1)),
+    ...Array.from({ length: 9 }, (_, index) =>
+      tab(`dev.tab-${index + 1}`, () => actions.focusTabAt(index))
+    ),
     {
       id: 'dev.focus-mode',
       test: (event) => matchShortcut(event, 'dev.focus-mode'),

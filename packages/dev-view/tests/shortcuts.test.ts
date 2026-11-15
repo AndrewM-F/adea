@@ -66,6 +66,13 @@ describe('shortcut registry', () => {
         conflicts: [],
       },
       { id: 'dev.pane-focus', label: 'Previous or next pane', keys: ['⌘', '[/]'], conflicts: [] },
+      {
+        id: 'dev.tab-focus',
+        label: 'Previous or next tab',
+        keys: ['⌘', '⇧', '[/]'],
+        conflicts: [],
+      },
+      { id: 'dev.tab-go', label: 'Go to tab', keys: ['⌘', '1–9'], conflicts: [] },
       { id: 'dev.new-session', label: 'New session', keys: ['⌘', 'N'], conflicts: [] },
       { id: 'dev.focus-mode', label: 'Toggle focus mode', keys: ['⌘', '⇧', 'F'], conflicts: [] },
       { id: 'dev.new-worktree', label: 'New worktree', keys: ['⌘', '⇧', 'N'], conflicts: [] },
