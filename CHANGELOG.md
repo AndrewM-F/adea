@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.139.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.138.1...v0.139.0) (2026-11-15)
+
+
+### Features
+
+* **dev-view:** inset rounded cards for the center panes ([2bf7abf](https://gitlab.com/adea-ai/ade/adea/commit/2bf7abfc61f34472a731f523c525c71aa844cfb3))
+
 ## [0.138.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.138.0...v0.138.1) (2026-11-15)
 
 
