@@ -70,7 +70,7 @@
   border-radius: 9999px;
   background: var(--primary);
   color: var(--primary-foreground);
-  font-size: 0.5625rem;
+  font-size: var(--text-2xs);
   font-weight: 600;
   line-height: 0.8125rem;
   text-align: center;
