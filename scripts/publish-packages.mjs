@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PUBLISH_PACKAGES, shouldPublishVersion } from './publish-version.mjs'
+import { readBuildPlan } from './publish-build-plan.mjs'
 
 // Publishes the moat-free shared packages (@adea-ai/audio, @adea-ai/spatial)
 // to the public npm registry so the
@@ -87,7 +88,10 @@ for (const kind of ['packages', 'apps']) {
   }
 }
 
-for (const relative of PUBLISH_PACKAGES) {
+const selectedPackages = process.env.NPM_PUBLICATION_PLAN
+  ? readBuildPlan(repoRoot, process.env.NPM_PUBLICATION_PLAN).map((pkg) => pkg.path)
+  : PUBLISH_PACKAGES
+for (const relative of selectedPackages) {
   const source = resolve(repoRoot, relative)
   const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'))
   const { name, version } = manifest
