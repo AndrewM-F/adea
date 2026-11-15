@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.138.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.137.1...v0.138.0) (2026-11-15)
+
+
+### Features
+
+* **dev-view:** narrower Files sidebar and a one-list Source control pane ([59b45cf](https://gitlab.com/adea-ai/ade/adea/commit/59b45cf38d0bdbf3e9baa1d67f1bc2069e3bcc91))
+
 ## [0.137.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.137.0...v0.137.1) (2026-11-15)
 
 
