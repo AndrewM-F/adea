@@ -83,7 +83,7 @@ export const defaultHomeSettings: HomeSettingsV1 = Object.freeze({
     tasks: false,
   }),
   layout: defaultHomeLayout,
-  usageView: 'bars',
+  usageView: 'gauges',
   clock: '24h',
   greeting: true,
   focus: true,
@@ -407,12 +407,13 @@ const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(),
 
 /**
  * A reminder's due label: "Today 15:00", "Tomorrow 09:00", a weekday within a
- * week, else a date; `overdue` once the time has passed.
+ * week, else a date; `short` is the part a row has room for ("15:00",
+ * "Tomorrow"); `overdue` once the time has passed.
  */
 export function homeReminderDueLabel(
   due: string,
   now: Date
-): { label: string; overdue: boolean } | undefined {
+): { label: string; short: string; overdue: boolean } | undefined {
   const date = new Date(due)
   if (Number.isNaN(date.getTime())) return undefined
   const days = Math.round((startOfDay(date).getTime() - startOfDay(now).getTime()) / 86_400_000)
@@ -429,5 +430,10 @@ export function homeReminderDueLabel(
           : days > 1 && days < 7
             ? new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(date)
             : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date)
-  return { label: `${day} ${time}`, overdue: date.getTime() < now.getTime() }
+  // One line per reminder: today shows its time, any other day its name.
+  return {
+    label: `${day} ${time}`,
+    short: days === 0 ? time : day,
+    overdue: date.getTime() < now.getTime(),
+  }
 }

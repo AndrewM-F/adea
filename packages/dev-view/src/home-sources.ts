@@ -17,13 +17,33 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { buildDevCommand } from './browser/command'
 import type { DevRuntimeService } from './platform'
-import { ACTIVITY_STATE_LABELS, formatElapsed } from './resources/activity-model'
+import { ACTIVITY_STATE_LABELS } from './resources/activity-model'
 import { createScmClient } from './source-control-app/client'
 import { providerOf, type ScmProvider } from './source-control-app/model/types'
 import { createUsageClient } from './usage-app/client'
 
+/** What a row's status dot says (structurally the Home view's `HomeTone`). */
+export type HomeDevTone = 'accent' | 'success' | 'warning' | 'danger' | 'info' | 'neutral'
+
 /** A Home list row (structurally the Home view's `HomeRow`). */
-export type HomeDevRow = Readonly<{ id: string; title: string; detail?: string; status?: string }>
+export type HomeDevRow = Readonly<{
+  id: string
+  title: string
+  /** Muted context beside the title: project · branch. */
+  detail?: string
+  /** The state in words; Home shows it as the row's tooltip. */
+  status?: string
+  /** The status dot's color. */
+  tone?: HomeDevTone
+  /** The dot pulses: work is happening now. */
+  live?: boolean
+  /** A short reference before the title, such as `!412`. */
+  reference?: string
+  /** A short figure at the row's end, such as elapsed time. */
+  meta?: string
+  /** The viewer was asked to review this one. */
+  review?: boolean
+}>
 
 /** Where a Home row opens. */
 export type HomeDevTarget =
@@ -123,7 +143,17 @@ function latestRuns(runs: readonly HarnessRun[]): HarnessRun[] {
   )
 }
 
-/** Running now: sessions whose latest run is working, with project · branch · elapsed. */
+/** Elapsed time in one unit, short enough for a row's end: `45s`, `12m`, `3h`, `2d`. */
+export function homeShortElapsed(ms: number): string | undefined {
+  if (!Number.isFinite(ms) || ms < 0) return undefined
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 1) return `${Math.floor(ms / 1000)}s`
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
+}
+
+/** Running now: sessions whose latest run is working, with project · branch and elapsed time. */
 export function homeRunningRows(
   runs: readonly HarnessRun[],
   catalog: Catalog,
@@ -134,14 +164,15 @@ export function homeRunningRows(
     .map((run) => {
       const context = sessionContext(run.runtimeSessionId, catalog)
       const started = run.startedAt ? Date.parse(run.startedAt) : Number.NaN
-      const elapsed = Number.isFinite(started)
-        ? formatElapsed(Math.max(0, now - started))
-        : undefined
+      const working = run.state === 'working'
       return {
         id: run.runtimeSessionId,
         title: context.title || run.agentProfile.displayName,
-        detail: [context.place, elapsed].filter(Boolean).join(' · ') || undefined,
+        detail: context.place || undefined,
         status: ACTIVITY_STATE_LABELS[run.state],
+        tone: working ? 'accent' : 'info',
+        ...(working ? { live: true } : {}),
+        meta: Number.isFinite(started) ? homeShortElapsed(Math.max(0, now - started)) : undefined,
       }
     })
 }
@@ -168,18 +199,33 @@ export function homeAttentionItems(
     })
 }
 
-/** Recent sessions: the latest finished runs, one per session. */
-export function homeRecentRows(runs: readonly HarnessRun[], catalog: Catalog): HomeDevRow[] {
+const FINISHED_TONES: Partial<Record<HarnessRun['state'], HomeDevTone>> = {
+  completed: 'success',
+  failed: 'danger',
+}
+
+/** Recent sessions: the latest finished runs, one per session, with how long ago each ended. */
+export function homeRecentRows(
+  runs: readonly HarnessRun[],
+  catalog: Catalog,
+  now?: number
+): HomeDevRow[] {
   return latestRuns(runs)
     .filter((run) => FINISHED.has(run.state))
     .toSorted((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
     .map((run) => {
       const context = sessionContext(run.runtimeSessionId, catalog)
+      const finished = run.finishedAt ? Date.parse(run.finishedAt) : Number.NaN
       return {
         id: run.runtimeSessionId,
         title: context.title || run.agentProfile.displayName,
         detail: context.place || undefined,
         status: ACTIVITY_STATE_LABELS[run.state],
+        tone: FINISHED_TONES[run.state] ?? 'neutral',
+        meta:
+          now !== undefined && Number.isFinite(finished)
+            ? homeShortElapsed(Math.max(0, now - finished))
+            : undefined,
       }
     })
 }
@@ -195,6 +241,15 @@ function checksLabel(pr: GitHubPullRequestSummary): string {
   if (pr.reviewDecision === 'changes_requested') return 'Changes requested'
   if (pr.reviewDecision === 'approved') return 'Approved'
   return checks.state === 'success' ? 'Checks passed' : 'Open'
+}
+
+function checksTone(pr: GitHubPullRequestSummary): HomeDevTone {
+  const { checks } = pr
+  if (pr.draft) return 'neutral'
+  if (checks.state === 'failure' || checks.failing > 0) return 'danger'
+  if (checks.state === 'pending' || checks.running > 0) return 'warning'
+  if (pr.reviewDecision === 'changes_requested') return 'warning'
+  return pr.reviewDecision === 'approved' || checks.state === 'success' ? 'success' : 'neutral'
 }
 
 /**
@@ -221,9 +276,13 @@ export function homePullRequestRows(
     )
     .map(({ pr, requested }) => ({
       id: pr.id,
-      title: `${providerOf(pr.id) === 'gitlab' ? '!' : '#'}${pr.number} ${pr.title}`,
-      detail: requested ? 'Review requested' : undefined,
-      status: checksLabel(pr),
+      title: pr.title,
+      reference: `${providerOf(pr.id) === 'gitlab' ? '!' : '#'}${pr.number}`,
+      status: [requested ? 'Review requested' : undefined, checksLabel(pr)]
+        .filter(Boolean)
+        .join(' · '),
+      tone: checksTone(pr),
+      ...(requested ? { review: true } : {}),
     }))
 }
 
@@ -338,7 +397,7 @@ export async function readHomeDevSources(
   return {
     targets,
     running: runs ? homeRunningRows(runs, catalog, now) : undefined,
-    recent: runs ? homeRecentRows(runs, catalog) : undefined,
+    recent: runs ? homeRecentRows(runs, catalog, now) : undefined,
     attention: runs ? homeAttentionItems(runs, catalog) : undefined,
     pullRequests: repos ? await readPullRequests(scm, repos, targets) : undefined,
     usage: homeUsageRows(usageState, report?.blocks, now),

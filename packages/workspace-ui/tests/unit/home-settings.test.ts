@@ -170,10 +170,10 @@ describe('usage gauges', () => {
     expect([0, 1, 2, 5, 64, 140].map(homeGaugeArc)).toEqual([0, 3, 3, 5, 64, 100])
   })
 
-  test('the view defaults to bars and a stored gauges choice survives', () => {
-    expect(defaultHomeSettings.usageView).toBe('bars')
-    expect(normalizeHomeSettings({ version: 1, usageView: 'gauges' }).usageView).toBe('gauges')
-    expect(normalizeHomeSettings({ version: 1, usageView: 'pies' }).usageView).toBe('bars')
+  test('the view defaults to rings and a stored bars choice survives', () => {
+    expect(defaultHomeSettings.usageView).toBe('gauges')
+    expect(normalizeHomeSettings({ version: 1, usageView: 'bars' }).usageView).toBe('bars')
+    expect(normalizeHomeSettings({ version: 1, usageView: 'pies' }).usageView).toBe('gauges')
   })
 })
 
