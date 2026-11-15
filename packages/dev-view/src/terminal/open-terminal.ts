@@ -30,6 +30,11 @@ export async function terminateSessionTerminal(options: {
   runtimeSessionId: string
   worktreeId: string
   terminalId: string
+  /**
+   * Asked after the record is read and right before the terminate is sent. A cleanup decided
+   * earlier answers false when the terminal has a pane again, and nothing is issued.
+   */
+  stillWanted?: () => boolean
 }): Promise<boolean> {
   const resolved = await resolveSelectedTerminal({
     execute: options.execute,
@@ -41,6 +46,7 @@ export async function terminateSessionTerminal(options: {
     },
   })
   if (resolved.status !== 'ready') return false
+  if (options.stillWanted && !options.stillWanted()) return false
   const terminal = resolved.terminal
   const command = buildDevCommandFromMetadata(devOperationMetadataFor_dev_terminal_terminate, {
     scope: options.scope,

@@ -85,6 +85,7 @@ import {
   isTerminalPlaceholderLeaf,
   replaceLeaf,
   endedTerminalLeafId,
+  terminalReachable,
   terminalsLeftBehind,
   terminatesOnLastClose,
 } from './terminal/terminal-close'
@@ -907,8 +908,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       primaryTerminalId: selectedSessionRecord()?.terminalId,
     }).filter((terminalId) => !endedTerminals().has(terminalId))
     if (left.length === 0) return
+    // The cleanup is decided here and sent later, after the terminal's record is read. In between
+    // the same terminal can get a pane again (the default harness is asked for and its live run is
+    // shown): it is asked once more right before the terminate, and left alone when it has one.
+    const stillLeftBehind = (terminalId: string) =>
+      selectedSession() === runtimeSessionId && !terminalReachable(layout(), terminalId)
     void loadTerminals().then((terminals) => {
-      for (const terminalId of left)
+      for (const terminalId of left) {
+        if (!stillLeftBehind(terminalId)) continue
         // Resolved within this session only; a terminal that is already gone answers false.
         void terminals
           .terminateSessionTerminal({
@@ -917,8 +924,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             runtimeSessionId,
             worktreeId,
             terminalId,
+            stillWanted: () => stillLeftBehind(terminalId),
           })
           .catch(() => false)
+      }
     })
   }
   /**
