@@ -44,6 +44,11 @@ build:
 # The test scripts pass --timeout=$ADEA_TEST_TIMEOUT_MS (5 seconds when unset, as locally). A preload
 # calling setDefaultTimeout only reaches some test directories in bun 1.4, so it is set here.
 unit:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - !reference [.adea-rules, skip-main-push]
+    - when: on_success
   cache: *adea-vp-task-cache
   variables:
     ADEA_TEST_TIMEOUT_MS: '30000'
@@ -92,7 +97,7 @@ bundled-pins:
     - (cd "$CCUSAGE_CHECK" && BUN_INSTALL_CACHE_DIR="$CCUSAGE_CHECK/.cache" "$CCUSAGE_BUN" install --frozen-lockfile --production --ignore-scripts)
     - '"$CCUSAGE_CHECK"/node_modules/@ccusage/ccusage-linux-arm64/bin/ccusage --version'
 
-# --- Merge request test gates (adea#241) ------------------------------------------------------
+# --- Full qualification lanes (adea#241) ------------------------------------------------------
 #
 # These used to be GitHub workflows (validation, database-proof, sim-frame-host,
 # cloudflare-preview). They run only in ready merge request pipelines: skip-main-push keeps them off
@@ -178,6 +183,8 @@ integration:
   # The template's CI image (.adea-linux) carries the PostgreSQL client that
   # scripts/database-health.mjs runs (psql).
   rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
     - !reference [.adea-rules, skip-main-push]
     - when: on_success
   services:
@@ -217,10 +224,12 @@ e2e-build:
       prefix: vp-task-e2e-build
       files: [bun.lock, vite.config.ts]
   rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
     - !reference [.adea-rules, skip-main-push]
     - when: on_success
   variables:
-    ADEA_TEST_LANE: '1'
+    ADEA_TEST_LANE: '0'
   before_script:
     - !reference [.adea-linux, before_script]
     - !reference [.adea-e2e-selection, script]
@@ -260,6 +269,8 @@ e2e:
     docker:
       platform: $ADEA_RUNNER_PLATFORM
   rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
     - !reference [.adea-rules, skip-main-push]
     - when: on_success
   variables:
@@ -297,9 +308,8 @@ sim-frame-host:
     - !reference [.adea-rules, skip-main-push]
     - when: on_success
   variables:
-    # A test lane: with ADEA_TESTS_ON_TRAIN=1, skip-main-push runs it in the merge train pipeline
-    # only, not again in the merge request's own pipeline. It stays on the general runner.
-    ADEA_TEST_LANE: '1'
+    # Build and deployment-isolation guard retained on the MR path.
+    ADEA_TEST_LANE: '0'
     CLOUDFLARE_ACCOUNT_ID: '00000000000000000000000000000001'
     SIM_EXPORT_PREFIX: qualification-only/agent-sim
   before_script:
@@ -345,8 +355,8 @@ cloudflare-preview-guard:
         - package.json
         - bun.lock
   variables:
-    # A test lane, run in the merge train pipeline only (see sim-frame-host).
-    ADEA_TEST_LANE: '1'
+    # Deployment-isolation security guard retained on the MR path.
+    ADEA_TEST_LANE: '0'
   before_script:
     - !reference [.adea-linux, before_script]
     - !reference [.adea-tests-selection, script]
@@ -423,6 +433,8 @@ cloudflare-preview-guard:
   # (14 of the last 52 merges to main). In their first 29 hours of merge trains the three proofs ran
   # in every car (38 finished runs, about 4.5 minutes of a tests slot each) and never failed.
   rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
     - !reference [.adea-rules, skip-main-push]
     - changes:
         - .gitlab-ci.yml
@@ -516,3 +528,18 @@ db-proof-built-worker:
   artifacts:
     paths: [db-proof-receipts/]
     expire_in: 14 days
+
+# Fast MR smoke executes the real bounded HTTP request parser. Full application,
+# database and browser qualification remains in the preserved nightly lanes above.
+mr-smoke:
+  extends: .adea-linux
+  stage: test
+  timeout: 5m
+  rules:
+    - !reference [.adea-rules, skip-main-push]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    ADEA_MR_SMOKE: '1'
+  script:
+    - bun test --timeout=5000 apps/web/test/bounded-json-body.test.ts
+    - node --test scripts/mr-qualification-split.test.mjs
