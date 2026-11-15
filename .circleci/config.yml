@@ -148,9 +148,27 @@ jobs:
           command: |
             npm install --prefix "$HOME/tools" --no-audit --no-fund bun@1.4.4 npm@12.2.0
             echo "export PATH=$HOME/tools/node_modules/.bin:\$PATH" >> "$BASH_ENV"
+      - run:
+          name: Plan pending package builds
+          command: |
+            if [ ! -f scripts/publish-build-plan.mjs ]; then
+              echo "historical release: preserving full publication build"; exit 0
+            fi
+            export NPM_PUBLICATION_PLAN=/tmp/npm-publication-plan.json
+            node scripts/publish-build-plan.mjs plan "$NPM_PUBLICATION_PLAN"
+            node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.env.NPM_PUBLICATION_PLAN)).packages.length ? 0 : 1)' ||
+              { echo "no public packages need publishing"; circleci-agent step halt; exit 0; }
+            echo "export NPM_PUBLICATION_PLAN=$NPM_PUBLICATION_PLAN" >> "$BASH_ENV"
       - run: bun install --frozen-lockfile
-      - run: bun run --cwd packages/audio build
-      - run: bun run --cwd packages/spatial build
+      - run:
+          name: Build pending packages and their dependencies
+          command: |
+            if [ -n "${NPM_PUBLICATION_PLAN:-}" ]; then
+              node scripts/publish-build-plan.mjs build "$NPM_PUBLICATION_PLAN"
+            else
+              bun run --cwd packages/audio build
+              bun run --cwd packages/spatial build
+            fi
       - run:
           name: Drop publishConfig.provenance, which npm cannot honour on CircleCI
           command: |
