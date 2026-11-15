@@ -1,23 +1,32 @@
 /**
- * Home's bundled backgrounds. Each scene comes as a dark and a light looping
- * WebP under `apps/web/public/home/`; add the files and one entry here. The
- * light variant is optional until it is drawn: without it, light theme shows
- * the plain theme color. Home always paints the variant for the current theme.
+ * Home's bundled backgrounds: looping WebP scenes under `apps/web/public/home/`.
+ * Each scene belongs to one theme, so dark and light each have their own list
+ * and their own pick; the first scene of a theme is its default. Add the file
+ * and one entry here.
  */
+export type HomeTheme = 'dark' | 'light'
+
 export type HomeCatalogEntry = Readonly<{
   id: string
   name: string
-  /** Served path of the dark variant. */
-  dark: string
-  /** Served path of the light variant, once it exists. */
-  light?: string
+  theme: HomeTheme
+  /** Served path of the looping WebP. */
+  src: string
 }>
 
 export const homeCatalog: readonly HomeCatalogEntry[] = Object.freeze([
-  { id: 'rainy-studio', name: 'Rainy studio', dark: '/home/rainy-studio.webp' },
+  { id: 'rainy-studio', name: 'Rainy studio', theme: 'dark', src: '/home/rainy-studio.webp' },
+  { id: 'moonlit-harbor', name: 'Moonlit harbor', theme: 'dark', src: '/home/moonlit-harbor.webp' },
+  { id: 'koi-garden', name: 'Koi garden', theme: 'light', src: '/home/koi-garden.webp' },
+  {
+    id: 'seaside-balcony',
+    name: 'Seaside balcony',
+    theme: 'light',
+    src: '/home/seaside-balcony.webp',
+  },
 ])
 
-/** The thumbnail for a catalog entry: its dark variant, which every entry has. */
-export function homeCatalogThumbnail(entry: HomeCatalogEntry): string {
-  return entry.dark
+/** The scenes drawn for a theme, default first. */
+export function homeCatalogFor(theme: HomeTheme): readonly HomeCatalogEntry[] {
+  return homeCatalog.filter((entry) => entry.theme === theme)
 }

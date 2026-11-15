@@ -177,6 +177,7 @@ test('Customize offers Catalog, Color and Upload, with Rotate as a card in the c
         open
         onOpenChange={() => {}}
         settings={settings()}
+        theme="dark"
         onChange={(next) => {
           changes.push(next.background)
           setSettings(next)
@@ -203,6 +204,32 @@ test('Customize offers Catalog, Color and Upload, with Rotate as a card in the c
   await settle()
   expect(changes.at(-1)).toBe('catalog')
   expect(document.querySelector('[aria-label="Change"]')).toBeNull()
+  expect(button('Moonlit harbor')).toBeDefined()
+  expect(button('Koi garden')).toBeUndefined()
+})
+
+test('Customize offers the light scenes in light theme and keeps the dark pick', async () => {
+  const { HomeCustomizeSheet } = await import('../../src/home-customize')
+  let latest = defaultHomeSettings
+  dispose = render(
+    () => (
+      <HomeCustomizeSheet
+        open
+        onOpenChange={() => {}}
+        settings={defaultHomeSettings}
+        theme="light"
+        onChange={(next) => (latest = next)}
+        hasUpload={false}
+        onUploaded={() => {}}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  expect(button('Rainy studio')).toBeUndefined()
+  button('Seaside balcony')!.click()
+  await settle()
+  expect(latest.catalog).toEqual({ dark: 'rainy-studio', light: 'seaside-balcony' })
 })
 
 test('Usage left switches to gauges, one meter per subscription, and remembers it', async () => {

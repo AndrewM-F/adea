@@ -1129,6 +1129,7 @@ export function HomeView(props: HomeViewProps) {
             open={customizing()}
             onOpenChange={setCustomizing}
             settings={settings()}
+            theme={theme()}
             onChange={update}
             hasUpload={Boolean(uploadUrl())}
             onUploaded={() => void loadUpload()}
