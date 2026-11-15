@@ -131,36 +131,37 @@ test('the Dev git pane lays its rows out and sizes its glyphs', async ({ page })
   const pane = left.getByRole('region', { name: 'Source control' })
   await expect(pane).toBeVisible()
 
-  // The header's commit glyph rides the text at the shared inline-icon size,
-  // not lucide's unsized 24px default.
+  // The header's branch glyph is sized for the compact header (14px), not
+  // lucide's unsized 24px default.
   const glyph = pane.locator('.dev-sc__header svg').first()
   await expect(glyph).toBeVisible()
   await expect
     .poll(() => glyph.evaluate((node) => Math.round(node.getBoundingClientRect().width)))
-    .toBe(16)
+    .toBe(14)
 
-  // Git pane rows are aligned flex rows whose names truncate on their line;
-  // before the pane's stylesheet rules existed these were unaligned inline
-  // runs.
-  const row = pane.locator('.dev-files__row').first()
+  // Pane rows are aligned flex rows whose names truncate on their line.
+  const row = pane.locator('.dev-sc__row').first()
   await expect(row).toBeVisible()
   await expect.poll(() => row.evaluate((node) => getComputedStyle(node).display)).toBe('flex')
-  const name = row.locator('.dev-files__name')
+  const name = row.locator('.dev-sc__row-name')
   await expect(name).toBeVisible()
   expect(await name.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe('nowrap')
 
-  // Check badges share their run's row instead of wrapping under the name.
+  // A check's state shares its run's row instead of wrapping under the name.
   await pane.getByRole('button', { name: 'Load checks' }).click()
-  const checkRow = pane.locator('.dev-sc__list .dev-files__row').first()
+  const checkRow = pane
+    .locator('.dev-sc__row--plain')
+    .filter({ has: page.locator('.dev-sc__row-name[title]') })
+    .first()
   await expect(checkRow).toBeVisible()
   await expect
     .poll(() =>
       checkRow.evaluate((node) => {
-        const badge = node.querySelector('.dev-files__badge')
-        if (!badge) return null
+        const state = node.querySelector('.dev-sc__row-dir')
+        if (!state) return null
         const rowBox = node.getBoundingClientRect()
-        const badgeBox = badge.getBoundingClientRect()
-        return badgeBox.top >= rowBox.top && badgeBox.bottom <= rowBox.bottom + 1
+        const stateBox = state.getBoundingClientRect()
+        return stateBox.top >= rowBox.top && stateBox.bottom <= rowBox.bottom + 1
       })
     )
     .toBe(true)
