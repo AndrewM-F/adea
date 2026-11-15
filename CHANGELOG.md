@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.134.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.134.1...v0.134.2) (2026-11-15)
+
+
+### Bug Fixes
+
+* bound installed skill reads and reject nonregular files ([5ed6ee4](https://gitlab.com/adea-ai/ade/adea/commit/5ed6ee44ab47dec4c31a414f90d9a41607510e23))
+
 ## [0.134.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.134.0...v0.134.1) (2026-11-15)
 
 
