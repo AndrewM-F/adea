@@ -6,6 +6,7 @@ import {
   closePane,
   countLeaves,
   createLayoutState,
+  highestPaneIdNumber,
   layoutDepth,
   listLeaves,
   movePane,
@@ -420,5 +421,45 @@ describe('closing every pane', () => {
     // layout just before the last pane closed.
     const reopened = undoClosePane(state)
     expect(listLeaves(reopened.center)).toEqual([leaf('three', 'editor')])
+  })
+})
+
+describe('pane ids after a restored layout', () => {
+  test('a new pane numbered above the restored ids is accepted where a restarted count is refused', () => {
+    // The layout a page restores: ids from the last run, while its own counter starts at zero.
+    let restored = createLayoutState(leaf('dev-terminal-1'))
+    restored = splitPane(restored, 'dev-terminal-1', {
+      direction: 'row',
+      placement: 'after',
+      leaf: leaf('dev-terminal-2'),
+      splitId: 'dev-split-2',
+    })
+    restored = splitPane(restored, 'dev-terminal-2', {
+      direction: 'column',
+      placement: 'after',
+      leaf: leaf('dev-terminal-5'),
+      splitId: 'dev-split-7',
+    })
+    restored = closePane(restored, 'dev-terminal-2', () => 'dev-placeholder-9')
+    expect(() =>
+      splitPane(restored, restored.focusedLeafId, {
+        direction: 'row',
+        placement: 'after',
+        leaf: leaf('dev-terminal-1'),
+        splitId: 'dev-split-1',
+      })
+    ).toThrow('duplicate pane id')
+
+    // Splits and closed panes count too: a reopened pane brings its id back.
+    const next = highestPaneIdNumber(restored) + 1
+    expect(next).toBeGreaterThan(7)
+    const split = splitPane(restored, restored.focusedLeafId, {
+      direction: 'row',
+      placement: 'after',
+      leaf: leaf(`dev-terminal-${next}`),
+      splitId: `dev-split-${next}`,
+    })
+    expect(listLeaves(split.center).map((entry) => entry.id)).toContain(`dev-terminal-${next}`)
+    expect(highestPaneIdNumber(createLayoutState(leaf('dev-pane')))).toBe(0)
   })
 })

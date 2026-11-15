@@ -6198,6 +6198,22 @@ MUST consume the token before subscribing. After validation, the gateway passes
 that validated event value directly to the subscriber. A token minted for one
 event therefore cannot be substituted into another event stream.
 
+A page holds ONE event stream. A browser allows about six connections to the
+shell's origin and each stream holds one for as long as it is open, so a stream
+per listener (the native menu, the sign-in callback, git status, and one for
+every terminal) used all of them with two terminals open and every later
+`/__adea/invoke` request then waited for a free connection for good. The bridge
+therefore opens `GET /__adea/events` once with `mux=1`, and a multiplexed stream
+names the event on every frame (`{"event", "payload"}`). Each further event is
+added to, or removed from, that stream with a signed
+`POST /__adea/events-subscribe` request (`{"event", "subscribed"}`), which MUST
+authenticate the channel exactly as `events-token` does and MUST change only the
+stream of the channel that signed it; it answers 409 when that channel holds no
+stream. A channel holds at most one multiplexed stream, a newer one replaces it,
+and one stream carries at most 64 events. Because the stream's token is single
+use, the bridge opens a dropped stream again with a fresh token (backing off
+from 1 to 30 seconds) for every event still listened for.
+
 ### Off-thread diff rendering (M12 #677 residue)
 
 The Dev View bundle owns one module worker for the source-control diff pane:

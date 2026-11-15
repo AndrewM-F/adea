@@ -729,6 +729,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               observeTerminalExit: terminal.onTerminalExited,
               observeTerminalStatus: terminal.onTerminalStatus,
               readTerminalStatus: terminal.terminalStatus,
+              terminalAlive: terminal.terminalAlive,
             }
           : {}),
       })

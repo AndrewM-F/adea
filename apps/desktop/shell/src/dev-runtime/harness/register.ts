@@ -167,6 +167,12 @@ export type HarnessRuntimeInput = {
   /** The last report of one terminal, so a run bound after the program reported still sees it. */
   readTerminalStatus?: (terminalId: string) => TerminalStatusNotice | undefined
   /**
+   * Whether a run's bound terminal still has its process (`undefined` when that cannot be asked).
+   * An exit is normally observed as it happens, but one that happened while nothing was listening
+   * (the app was restarted, or the terminal was closed first) leaves the run reading as active.
+   */
+  terminalAlive?: (terminalId: string, generation: number | undefined) => boolean | undefined
+  /**
    * ADR 0012 workspace memory: compiles the bounded launch preamble for ONE
    * workspace's active entries (undefined when injection is off or there is
    * nothing to inject). The launch transaction always passes the session's
@@ -1333,6 +1339,50 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
   }
 
+  /**
+   * Ends an active run whose bound terminal Core no longer runs, as `disconnected`: the exit itself
+   * was never observed, so no exit status is claimed. Returns whether the run was ended.
+   */
+  function retireRunWithoutTerminal(run: HarnessRun, session: RuntimeSession): boolean {
+    if (run.terminalId === undefined || !input.terminalAlive) return false
+    if (input.terminalAlive(run.terminalId, run.terminalGeneration) !== false) return false
+    const detail = 'terminal no longer running (exit not observed)'
+    try {
+      runs.observe({
+        runId: run.id,
+        to: 'disconnected',
+        source: 'host',
+        observedAt: iso(),
+        detail,
+      })
+    } catch {
+      return false
+    }
+    const live = input.resolveSession(session.id) ?? session
+    appendEventFact({
+      session: live,
+      harnessRunId: run.id,
+      kind: 'run.disconnected',
+      payload: {
+        harnessRunId: run.id,
+        terminalId: run.terminalId,
+        ...(run.terminalGeneration !== undefined
+          ? { terminalGeneration: run.terminalGeneration }
+          : {}),
+        exitCode: null,
+        detail,
+      },
+      sourceEventId: `host:run-exit:${run.id}:unobserved`,
+    })
+    publish('run.status', {
+      harnessRunId: run.id,
+      runtimeSessionId: session.id,
+      from: run.state,
+      to: 'disconnected',
+    })
+    return true
+  }
+
   /** The shared launch transaction body for launchHarness/launchDefault:
    * idempotent on a live identical run, fenced to one active run, and
    * emitting the canonical created/starting facts. With the `attachTerminal`
@@ -1353,7 +1403,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     initialPrompt?: string
     attachTerminal?: boolean
   }): Promise<HarnessRun> {
-    const active = activeRunFor(params.session.id)
+    let active = activeRunFor(params.session.id)
+    // A run whose terminal is gone is not a live run to hand back: the caller would be told the
+    // harness started and shown a pane on a terminal that no longer exists. End it and start fresh.
+    if (active && retireRunWithoutTerminal(active, params.session)) active = undefined
     if (
       active &&
       active.installationId === params.installationId &&
