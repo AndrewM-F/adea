@@ -14,9 +14,9 @@ import { createSignal, For, Show } from 'solid-js'
  * The Settings row for the Dock and desktop icon colourway (desktop only). It
  * never changes the icon drawn inside the app, which follows light and dark
  * appearance. The pick only counts once `save` reports it persisted: a failed
- * save keeps its error, leaves the Dock alone, and never reads as saved.
- * `apply` then asks the shell to change the icon now; false means the shell
- * kept the pick but cannot change the icon while it runs.
+ * save keeps its error, puts the Dock back, and never reads as saved.
+ * `apply` asks the shell to change the Dock icon as the option is clicked;
+ * false means the shell could not change it.
  */
 export function AppIconSetting(props: {
   value: AppIconVariant
@@ -24,27 +24,27 @@ export function AppIconSetting(props: {
   save(variant: AppIconVariant): Promise<boolean>
   apply(variant: AppIconVariant): Promise<boolean>
 }) {
-  const [outcome, setOutcome] = createSignal<'error' | 'idle' | 'saved'>('idle')
+  const [outcome, setOutcome] = createSignal<'error' | 'idle' | 'not-applied'>('idle')
   let request = 0
   const choose = async (variant: AppIconVariant) => {
     const current = ++request
     setOutcome('idle')
-    const persisted = await props.save(variant)
+    // The Dock follows the click at once; saving the pick does not hold it up.
+    const [applied, persisted] = await Promise.all([
+      props.apply(variant).catch(() => false),
+      props.save(variant),
+    ])
     if (current !== request) return
     if (!persisted) {
       setOutcome('error')
+      // The Dock shows what is saved, not a pick that did not stick.
+      void props.apply(props.value).catch(() => false)
       return
     }
-    const applied = await props.apply(variant).catch(() => false)
-    if (current === request) setOutcome(applied ? 'idle' : 'saved')
+    setOutcome(applied ? 'idle' : 'not-applied')
   }
   return (
-    <SettingsRow
-      label="App icon"
-      description={
-        outcome() === 'saved' ? 'Saved. Applies after restart.' : 'Dock and desktop icon.'
-      }
-    >
+    <SettingsRow label="App icon">
       <div class="flex flex-col gap-2">
         <ToggleGroup
           aria-label="App icon"
@@ -63,6 +63,11 @@ export function AppIconSetting(props: {
             )}
           </For>
         </ToggleGroup>
+        <Show when={outcome() === 'not-applied'}>
+          <Alert role="status">
+            <AlertDescription>Could not change the Dock icon.</AlertDescription>
+          </Alert>
+        </Show>
         <Show when={outcome() === 'error'}>
           <Alert variant="destructive" role="alert">
             <AlertDescription>Could not save the app icon.</AlertDescription>

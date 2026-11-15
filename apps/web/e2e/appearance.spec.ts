@@ -36,6 +36,16 @@ function themeRow(panel: ReturnType<Page['getByRole']>, label: string) {
   return editor(panel).getByRole('button', { name: new RegExp(`^${label}: `) })
 }
 
+/**
+ * The same row, after showing the tab it lives under: the terminal and code palettes each have
+ * their own tab, and everything else is on Global.
+ */
+async function rowIn(panel: ReturnType<Page['getByRole']>, label: string) {
+  const tab = label === 'Terminal' || label === 'Code' ? label : 'Global'
+  await panel.getByRole('tab', { name: tab, exact: true }).click()
+  return themeRow(panel, label)
+}
+
 function modeGroup(panel: ReturnType<Page['getByRole']>) {
   return editor(panel).getByRole('radiogroup', { name: 'Appearance mode' })
 }
@@ -113,7 +123,7 @@ test.describe('appearance', () => {
     await editor(panel).getByText('Adea Dark', { exact: true }).click()
     await page.getByRole('menuitemradio', { name: 'Nord', exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'nord')
-    await expect(themeRow(panel, 'Dark theme')).toHaveText('Nord')
+    await expect(await rowIn(panel, 'Dark theme')).toHaveText('Nord')
 
     await panel.getByRole('button', { name: 'Save' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'nord')
@@ -143,7 +153,7 @@ test.describe('appearance', () => {
     // tokens, and the editor's own preview follows it.
     await page.getByRole('menuitemradio', { name: 'Catppuccin Mocha' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha')
-    await expect(themeRow(panel, 'Dark theme')).toHaveText('Catppuccin Mocha')
+    await expect(await rowIn(panel, 'Dark theme')).toHaveText('Catppuccin Mocha')
 
     await panel.getByRole('button', { name: 'Save' }).click()
     await page.reload()
@@ -155,7 +165,7 @@ test.describe('appearance', () => {
   test('the terminal row pins a palette separate from the interface theme', async ({ page }) => {
     const panel = await openAppearance(page)
     await modeGroup(panel).getByText('Dark', { exact: true }).click()
-    const terminal = themeRow(panel, 'Terminal')
+    const terminal = await rowIn(panel, 'Terminal')
 
     // Default: the terminal follows the interface theme, so no inline
     // --terminal-* override exists on the root.
@@ -177,7 +187,7 @@ test.describe('appearance', () => {
     await page.reload()
     // The pin survives the reload through the mounted provider; the pre-paint
     // script skips terminal paint on purpose (no terminal exists pre-mount).
-    const reloaded = themeRow(await openAppearance(page), 'Terminal')
+    const reloaded = await rowIn(await openAppearance(page), 'Terminal')
     await expect(reloaded).toHaveText('Nord')
     await expect.poll(() => inlineTerminalBackground(page)).toBe('#2e3440')
 
@@ -197,7 +207,7 @@ test.describe('appearance', () => {
       )
     const panel = await openAppearance(page)
     await modeGroup(panel).getByText('Dark', { exact: true }).click()
-    const code = themeRow(panel, 'Code')
+    const code = await rowIn(panel, 'Code')
     await expect(code).toHaveText('UI theme')
     await expect.poll(codeBackground).toBe('')
 
@@ -209,31 +219,31 @@ test.describe('appearance', () => {
     await expect(panel).toBeHidden()
     await page.reload()
     const reopened = await openAppearance(page)
-    await expect(themeRow(reopened, 'Code')).toHaveText('Nord')
+    await expect(await rowIn(reopened, 'Code')).toHaveText('Nord')
     await expect.poll(codeBackground).toBe('#2e3440')
     expect(
       JSON.parse(await page.evaluate(() => localStorage.getItem('appearance')!)).codeThemeId
     ).toBe('nord')
 
     // A preview that drops the pin must not alter the committed code palette.
-    await themeRow(reopened, 'Code').click()
+    await (await rowIn(reopened, 'Code')).click()
     await page.getByRole('menuitemradio', { name: 'UI theme', exact: true }).click()
     await expect.poll(codeBackground).toBe('')
     await reopened.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(reopened).toBeHidden()
     await expect.poll(codeBackground).toBe('#2e3440')
     const inherited = await openAppearance(page)
-    await expect(themeRow(inherited, 'Code')).toHaveText('Nord')
-    await themeRow(inherited, 'Code').click()
+    await expect(await rowIn(inherited, 'Code')).toHaveText('Nord')
+    await (await rowIn(inherited, 'Code')).click()
     await page.getByRole('menuitemradio', { name: 'UI theme', exact: true }).click()
-    await themeRow(inherited, 'Dark theme').click()
+    await (await rowIn(inherited, 'Dark theme')).click()
     await page.getByRole('menuitemradio', { name: 'Catppuccin Mocha', exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha')
     await expect.poll(codeBackground).toBe('')
     await inherited.getByRole('button', { name: 'Save', exact: true }).click()
     await page.reload()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha')
-    await expect(themeRow(await openAppearance(page), 'Code')).toHaveText('UI theme')
+    await expect(await rowIn(await openAppearance(page), 'Code')).toHaveText('UI theme')
     await expect.poll(codeBackground).toBe('')
     expect(
       JSON.parse(await page.evaluate(() => localStorage.getItem('appearance')!)).codeThemeId
@@ -243,16 +253,17 @@ test.describe('appearance', () => {
   test('Reset then Save clears a persisted Code pin and survives reopening', async ({ page }) => {
     const panel = await openAppearance(page)
     await modeGroup(panel).getByText('Dark', { exact: true }).click()
-    await themeRow(panel, 'Code').click()
+    await (await rowIn(panel, 'Code')).click()
     await page.getByRole('menuitemradio', { name: 'Nord', exact: true }).click()
     await panel.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(panel).toBeHidden()
 
     const reset = await openAppearance(page)
-    await expect(themeRow(reset, 'Code')).toHaveText('Nord')
+    await expect(await rowIn(reset, 'Code')).toHaveText('Nord')
     await reset.getByRole('button', { name: 'Reset', exact: true }).click()
+    await reset.getByRole('tab', { name: 'Global', exact: true }).click()
     await expect(modeGroup(reset).getByRole('radio', { name: 'System', exact: true })).toBeChecked()
-    await expect(themeRow(reset, 'Code')).toHaveText('UI theme')
+    await expect(await rowIn(reset, 'Code')).toHaveText('UI theme')
     // Reset is only a preview until Save.
     expect(
       JSON.parse(await page.evaluate(() => localStorage.getItem('appearance')!)).codeThemeId
@@ -264,7 +275,7 @@ test.describe('appearance', () => {
     await expect(
       modeGroup(reopened).getByRole('radio', { name: 'System', exact: true })
     ).toBeChecked()
-    await expect(themeRow(reopened, 'Code')).toHaveText('UI theme')
+    await expect(await rowIn(reopened, 'Code')).toHaveText('UI theme')
     await expect
       .poll(() =>
         page.evaluate(() =>

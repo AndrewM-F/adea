@@ -6,7 +6,7 @@ import { createSignal } from 'solid-js'
 
 import { invoke } from './desktop-bridge'
 
-export type DefaultTerminalChoice = Readonly<{ id: string; label: string }>
+export type DefaultTerminalChoice = Readonly<{ id: string; label: string; icon?: string }>
 
 const [state, setState] = createSignal<DefaultTerminalState | undefined>()
 

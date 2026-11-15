@@ -5,6 +5,7 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, For, onMount, Show } from 'solid-js'
 
+import { ExternalAppIcon } from './external-app-icon'
 import type { DefaultEditorService, DefaultEditorState } from './platform'
 
 const DEFAULT = ''
@@ -68,6 +69,9 @@ export function FileOpenersSetting(props: { service: DefaultEditorService }) {
             {([type, editorId]) => (
               <SettingsRow label={`.${type} files`}>
                 <div class="flex items-center gap-2">
+                  <ExternalAppIcon
+                    app={current().installed.find((editor) => editor.id === editorId)}
+                  />
                   <NativeSelect
                     aria-label={`Opener for .${type} files`}
                     value={editorId}

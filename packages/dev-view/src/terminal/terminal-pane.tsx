@@ -814,16 +814,8 @@ export function TerminalPane(props: TerminalPaneProps) {
     const element = surface()
     if (!element) return
     terminal.open(element)
-    let themeTypography: { fontFamily: string; fontSize: number } | undefined
-    const applyTypography = (theme: { fontFamily: string; fontSize: number }) => {
-      themeTypography = theme
-      // Settings › Terminal can name its own font; otherwise the app's Code font is used.
-      const typography = {
-        fontFamily: appearance().fontFamily
-          ? `${appearance().fontFamily}, ${theme.fontFamily}`
-          : theme.fontFamily,
-        fontSize: appearance().fontSize ?? theme.fontSize,
-      }
+    // The typeface is Appearance's Terminal font, read from the surface's computed style.
+    const applyTypography = (typography: { fontFamily: string; fontSize: number }) => {
       const familyChanged = typography.fontFamily !== terminal.options.fontFamily
       const sizeChanged = typography.fontSize !== terminal.options.fontSize
       if (!familyChanged && !sizeChanged) return
@@ -836,15 +828,6 @@ export function TerminalPane(props: TerminalPaneProps) {
     onCleanup(() => fontBinding.dispose())
     createEffect(() => {
       const current = appearance()
-      if (themeTypography) {
-        const wanted = current.fontFamily
-        if (wanted && element.ownerDocument.fonts?.load)
-          void element.ownerDocument.fonts
-            .load(`${current.fontSize ?? themeTypography.fontSize}px ${wanted}`)
-            .catch(() => undefined)
-            .then(() => themeTypography && applyTypography(themeTypography))
-        else applyTypography(themeTypography)
-      }
       if (terminal.options.lineHeight !== current.lineHeight)
         fitAndReportResize(() => {
           terminal.options.lineHeight = current.lineHeight

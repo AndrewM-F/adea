@@ -22,7 +22,7 @@ export function terminalThemeFromStyles(
   return theme
 }
 
-/** xterm consumes the shared code typography without defining a competing stack. */
+/** xterm consumes the shared terminal typography without defining a competing stack. */
 export function terminalFontFromStyles(
   styles: Pick<CSSStyleDeclaration, 'fontFamily' | 'fontSize'>
 ): {
@@ -96,6 +96,7 @@ export function observeTerminalTheme(
         'data-ui-font',
         'data-content-font',
         'data-code-font',
+        'data-terminal-font',
       ],
     })
   update()

@@ -83,7 +83,17 @@ import {
 } from '@adea-ai/workspace-ui/workspace-settings-sections'
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
 import { localProfile } from '@adea-ai/workspace-ui/local-profile'
-import { requestAppearancePanel } from './workspace-appearance-control'
+import {
+  provideAppearanceRuntime,
+  requestAppearancePanel,
+  type AppearancePanelTab,
+} from './workspace-appearance-control'
+import { morphSettingsIntoAppearancePanel } from '../lib/appearance-panel-morph'
+import {
+  appearancePanelTabForHash,
+  appearancePanelTabForSection,
+  appearancePanelTabForEvent,
+} from '../lib/appearance-panel-sections'
 import type { WorkspaceSettingsPanelProps } from '@adea-ai/workspace-ui/workspace-settings'
 import { createProjectShare, ProjectShareHost } from '@adea-ai/workspace-ui/project-share'
 import { updatePending } from '@adea-ai/workspace-ui/update-pending'
@@ -733,9 +743,6 @@ function writeThreadsOpen(open: boolean): void {
 function applyLegacyDirectorySection(section: 'agents' | 'inbox') {
   workspaceStore.getState().setActiveSurface(section === 'agents' ? 'agents' : 'conversation')
 }
-
-/** The id the framework gives its Appearance tab in the Settings dialog. */
-const appearanceSectionId = 'appearance'
 
 /** Whether a location hash addresses Settings. */
 function isSettingsLink(hash: string): boolean {
@@ -1896,6 +1903,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     if (enabled && view() !== 'virtual') void setViewParam('virtual')
   }
   const openSettings = (section: SettingsSection) => {
+    // Terminal and Code live in the Appearance panel; asking for them opens it on that tab.
+    const panelTab = appearancePanelTabForSection(section)
+    if (panelTab) {
+      openAppearancePanel(panelTab)
+      return
+    }
     setSettingsSection(section)
     setHashSettingsOpen(true)
     // Settings is a global overlay. Keep the current surface mounted so the
@@ -1962,101 +1975,134 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     const listed = orderedWorkspaces().find(({ id }) => id === active.id)
     return listed && listed.version >= active.version ? listed : active
   }
+  // Terminal and Code only forward to the Appearance panel (see `openAppearancePanel`). A
+  // keyboard pass over the Settings list lands here, on one row with the button.
+  const panelSectionRow = (tab: Exclude<AppearancePanelTab, 'global'>) => (
+    <SettingsRow label={tab === 'terminal' ? 'Terminal' : 'Code'}>
+      <Button type="button" onClick={() => openAppearancePanel(tab)}>
+        {tab === 'terminal' ? 'Open terminal appearance' : 'Open code appearance'}
+      </Button>
+    </SettingsRow>
+  )
   const settingsSectionPanel = (section: SettingsSection) => (
-    <Show when={settingsWorkspace()}>
-      {(workspace) => (
-        <Suspense fallback={<p role="status">Loading settings…</p>}>
-          <WorkspaceSettingsSection
-            section={section}
-            accountAuthenticated={props.account.authenticated}
-            accountLabel={props.account.label}
-            busy={props.account.busy}
-            client={props.client}
-            hosted={!settingsOnDevice()}
-            onClose={closeSettings}
-            onSelectSection={openSettings}
-            onCreateWorkspace={() => setCreatingWorkspace(true)}
-            onOpenAgents={() => {
-              workspaceStore.getState().setActiveSurface('agents')
-              closeSettings()
-              changeView('agent')
-            }}
-            onOpenWorkspace={(workspaceId) => {
-              const owner = props.activeWorkspace?.id
-              return restoredWorkspaceOpener.open(
-                workspaceId,
-                () => settingsOpen() && props.activeWorkspace?.id === owner
-              )
-            }}
-            onSignIn={props.account.onSignIn}
-            onSignOut={() => void props.account.onSignOut()}
-            onSwitchWorkspace={(next) => switchToWorkspace(next)}
-            permissionsService={isDesktopRuntime() ? desktopMacPermissionsService : undefined}
-            services={props.services}
-            workspace={workspace()}
-            workspaces={orderedWorkspaces()}
-          />
-          <Show
-            when={
-              section === 'account' &&
-              props.account.authenticated &&
-              props.account.deleteAccountHref
-            }
-          >
-            {(href) => (
-              <SettingsGroup title="Delete account">
-                <SettingsRow
-                  label="Delete this account"
-                  description="Signs out everywhere. Your computers keep their data."
-                >
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    disabled={props.account.busy}
-                    onClick={() => window.location.assign(href())}
+    <Show
+      when={section !== 'terminal' && section !== 'code'}
+      fallback={panelSectionRow(section === 'code' ? 'code' : 'terminal')}
+    >
+      <Show when={settingsWorkspace()}>
+        {(workspace) => (
+          <Suspense fallback={<p role="status">Loading settings…</p>}>
+            <WorkspaceSettingsSection
+              section={section}
+              accountAuthenticated={props.account.authenticated}
+              accountLabel={props.account.label}
+              busy={props.account.busy}
+              client={props.client}
+              hosted={!settingsOnDevice()}
+              onClose={closeSettings}
+              onSelectSection={openSettings}
+              onCreateWorkspace={() => setCreatingWorkspace(true)}
+              onOpenAgents={() => {
+                workspaceStore.getState().setActiveSurface('agents')
+                closeSettings()
+                changeView('agent')
+              }}
+              onOpenWorkspace={(workspaceId) => {
+                const owner = props.activeWorkspace?.id
+                return restoredWorkspaceOpener.open(
+                  workspaceId,
+                  () => settingsOpen() && props.activeWorkspace?.id === owner
+                )
+              }}
+              onSignIn={props.account.onSignIn}
+              onSignOut={() => void props.account.onSignOut()}
+              onSwitchWorkspace={(next) => switchToWorkspace(next)}
+              permissionsService={isDesktopRuntime() ? desktopMacPermissionsService : undefined}
+              services={props.services}
+              workspace={workspace()}
+              workspaces={orderedWorkspaces()}
+            />
+            <Show
+              when={
+                section === 'account' &&
+                props.account.authenticated &&
+                props.account.deleteAccountHref
+              }
+            >
+              {(href) => (
+                <SettingsGroup title="Delete account">
+                  <SettingsRow
+                    label="Delete this account"
+                    description="Signs out everywhere. Your computers keep their data."
                   >
-                    Delete account…
-                  </Button>
-                </SettingsRow>
-              </SettingsGroup>
-            )}
-          </Show>
-          <Show
-            when={
-              section === 'account' && props.account.authenticated && props.account.deleteAccount
-            }
-          >
-            {(deletion) => (
-              <DesktopAccountDeletionSettings busy={props.account.busy} deletion={deletion()} />
-            )}
-          </Show>
-        </Suspense>
-      )}
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={props.account.busy}
+                      onClick={() => window.location.assign(href())}
+                    >
+                      Delete account…
+                    </Button>
+                  </SettingsRow>
+                </SettingsGroup>
+              )}
+            </Show>
+            <Show
+              when={
+                section === 'account' && props.account.authenticated && props.account.deleteAccount
+              }
+            >
+              {(deletion) => (
+                <DesktopAccountDeletionSettings busy={props.account.busy} deletion={deletion()} />
+              )}
+            </Show>
+          </Suspense>
+        )}
+      </Show>
     </Show>
   )
-  // Appearance has one home, the right-pane panel from the top bar. Its Settings tab only
-  // forwards there: a click closes the dialog and opens the panel. Arrow keys select tabs as
-  // they move, so a keyboard pass over the tab list lands on a short note with a button instead
-  // of leaving Settings.
+  // Appearance has one home, the right-pane panel from the top bar, with three tabs. Settings
+  // lists Appearance, Terminal and Code, and each only forwards there: a click closes the dialog
+  // and opens the panel on that tab, the dialog's box sliding and resizing into the panel's.
+  // Arrow keys select tabs as they move, so a keyboard pass over the list lands on a one-line
+  // row with a button instead of leaving Settings.
   let lastRealSettingsSection = 'account'
-  const openAppearancePanel = () => {
-    setSettingsSection(lastRealSettingsSection)
-    closeSettings()
-    // After the dialog has released focus, so the panel keeps it.
-    setTimeout(requestAppearancePanel, 0)
-  }
+  const openAppearancePanel = (tab: AppearancePanelTab = 'global') =>
+    morphSettingsIntoAppearancePanel(() => {
+      setSettingsSection(lastRealSettingsSection)
+      closeSettings()
+      // After the dialog has released focus, so the panel keeps it.
+      setTimeout(() => requestAppearancePanel(tab), 0)
+    })
+  createEffect(() => provideAppearanceRuntime(props.services.devRuntime))
   createEffect(() => {
     if (!settingsOpen()) return
-    // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const onTabClick = (event: MouseEvent) => {
-      const tab = event.target instanceof Element ? event.target.closest('[role="tab"]') : null
-      if (!tab?.id.endsWith(`-trigger-${appearanceSectionId}`)) return
+    // The tab list selects on pointer down, before any click: taking the press itself keeps the
+    // section's stand-in row from flashing ahead of the hand-over. A click with no press before
+    // it is the keyboard (Enter or Space on the focused tab).
+    let pressedAt = 0
+    const onTabPress = (event: PointerEvent) => {
+      if (event.button !== 0) return
+      const tab = appearancePanelTabForEvent(event)
+      if (!tab) return
       event.preventDefault()
       event.stopPropagation()
-      openAppearancePanel()
+      pressedAt = event.timeStamp
+      openAppearancePanel(tab)
     }
+    const onTabClick = (event: MouseEvent) => {
+      const tab = appearancePanelTabForEvent(event)
+      if (!tab) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.timeStamp - pressedAt > 1_000) openAppearancePanel(tab)
+    }
+    document.addEventListener('pointerdown', onTabPress, { capture: true })
     document.addEventListener('click', onTabClick, { capture: true })
-    onCleanup(() => document.removeEventListener('click', onTabClick, { capture: true }))
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', onTabPress, { capture: true })
+      document.removeEventListener('click', onTabClick, { capture: true })
+    })
   })
   // One settings config for the frame's lifetime. The framework rebuilds its
   // section list whenever this prop is read again with new values, which remounts
@@ -2081,11 +2127,18 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         closeSettings()
         return
       }
+      // A link to one of the panel's sections (the terminal toolbar's settings chip uses
+      // `#settings/terminal`) opens the panel on that tab, not the dialog.
+      const linked = appearancePanelTabForHash(window.location.hash)
+      if (linked) {
+        openAppearancePanel(linked)
+        return
+      }
       setHashSettingsOpen(true)
       workspaceStore.getState().setGlobalPanel('settings')
     },
     onSectionChange: (id) => {
-      if (id !== appearanceSectionId) lastRealSettingsSection = id
+      if (!appearancePanelTabForSection(id)) lastRealSettingsSection = id
       setSettingsSection(id)
     },
   }
@@ -2132,11 +2185,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         updates: props.platform === 'desktop' ? 'always' : 'updater',
       }}
       appearance={
-        <SettingsRow
-          label="Appearance"
-          description="Theme, accent and fonts open in the side panel."
-        >
-          <Button type="button" onClick={openAppearancePanel}>
+        <SettingsRow label="Appearance">
+          <Button type="button" onClick={() => openAppearancePanel('global')}>
             Open appearance
           </Button>
         </SettingsRow>

@@ -5,6 +5,7 @@
  * answers with the stored document, which is what the view shows next.
  * Only settings something reads today are offered here.
  */
+import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import type { ResourcePreferencesInput } from '@adea-ai/types/dev-runtime'
 import { ChevronLeft, X } from 'lucide-solid'
 import { createSignal, For, Show } from 'solid-js'
@@ -197,23 +198,16 @@ export function ResourceSettings(props: {
           hint="Not available in this version."
           controlId="dev-resources-cleanup-mode"
         >
-          <NativeSelect
-            id="dev-resources-cleanup-mode"
+          <ChoiceGroup<ResourcePreferencesInput['cleanup']['mode']>
+            aria-label="Cleanup suggestions"
             value={prefs().cleanup.mode}
             disabled={disabled()}
             options={[
               { value: 'ask', label: 'Ask first' },
               { value: 'off', label: 'Off' },
-              { value: 'automatic', label: 'Automatic (not available yet)', disabled: true },
+              { value: 'automatic', label: 'Automatic', disabled: true },
             ]}
-            onChange={(event) =>
-              update({
-                cleanup: {
-                  ...prefs().cleanup,
-                  mode: event.currentTarget.value as ResourcePreferencesInput['cleanup']['mode'],
-                },
-              })
-            }
+            onChange={(mode) => update({ cleanup: { ...prefs().cleanup, mode } })}
           />
         </FormField>
         <NumberField

@@ -11,6 +11,7 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { For, Show, createSignal, onMount } from 'solid-js'
 
 import { HarnessAccountsList } from './harness-accounts-list'
+import { gitHostMark, ServiceRow } from './service-mark'
 
 import {
   CONNECTIONS_UNAVAILABLE_TEXT,
@@ -185,7 +186,7 @@ export function ConnectionsPane(props: {
             <SettingsSection title="Git hosting" help="Used for clone, push and pull requests.">
               <For each={gitHostingRows(ready().snapshot)}>
                 {(row) => (
-                  <SettingsRow label={row.host}>
+                  <ServiceRow serviceId={gitHostMark(row.host)} name={row.host}>
                     <NativeSelect
                       aria-label={`Credential for ${row.host}`}
                       value={row.value}
@@ -193,7 +194,7 @@ export function ConnectionsPane(props: {
                       options={row.options}
                       onChange={(event) => bindGitHosting(row.host, event.currentTarget.value)}
                     />
-                  </SettingsRow>
+                  </ServiceRow>
                 )}
               </For>
             </SettingsSection>

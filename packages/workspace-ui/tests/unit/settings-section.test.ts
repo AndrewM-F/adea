@@ -28,6 +28,7 @@ describe('Adea settings sections', () => {
     expect(settingsSections).toEqual([
       'account',
       'terminal',
+      'code',
       'workspaces',
       'workspace-general',
       'workspace-providers',
@@ -40,7 +41,6 @@ describe('Adea settings sections', () => {
       'keyboard',
       'privacy-data',
       'device-sync',
-      'integrations',
       'permissions',
     ])
     expect(Object.keys(workspaceScopedSettingsSections)).toEqual([

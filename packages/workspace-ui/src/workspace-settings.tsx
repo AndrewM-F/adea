@@ -36,7 +36,6 @@ import {
 import { DictationAutoSendSetting } from './dictation-auto-send-setting'
 import { ChatTimesSetting } from './chat-times-setting'
 import { FilesEditorSettings } from './files-editor-settings'
-import { TerminalSettings } from './terminal-settings'
 import { LaunchSelectionSetting } from './launch-selection-setting'
 import { ThreadNamingSetting } from './thread-naming-setting'
 import { ProfileSettings } from './profile-settings'
@@ -320,7 +319,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       .catch(() => {
         if (!disposed) setSaveState('error')
       })
-    if (props.section === 'integrations') void refreshCapabilities(false)
+    if (props.section === 'permissions') void refreshCapabilities(false)
     const privateContent = props.services?.privateContent
     const health = privateContent?.health?.bind(privateContent)
     const workspaceId = props.workspace.id
@@ -555,9 +554,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           {...(props.services?.pickFolder ? { pickFolder: props.services.pickFolder } : {})}
         />
       </Show>
-      <Show when={props.section === 'terminal'}>
-        <TerminalSettings runtime={props.services?.devRuntime} />
-      </Show>
       <Show when={props.section === 'input-notifications'}>
         <Section title="Composer">
           <ComposerSendKeySetting />
@@ -680,22 +676,8 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       <Show when={props.section === 'device-sync'}>
         <DeviceSyncSettings service={props.services?.deviceSync} />
       </Show>
-      <Show when={props.section === 'integrations'}>
-        <Section title="Agent profiles" help="Listed profiles may not run on this device.">
-          <Show
-            when={props.agents.length}
-            fallback={<EmptyDescription>No agents yet.</EmptyDescription>}
-          >
-            <For each={topAgentRows()}>
-              {(entry) => (
-                <SettingsRow
-                  label={entry.item().name}
-                  description={entry.item().lifecycleState.replace('_', ' ')}
-                />
-              )}
-            </For>
-          </Show>
-        </Section>
+      <Show when={props.section === 'permissions'}>
+        <PermissionsPane service={props.permissionsService} />
         <Show when={capabilities()}>
           {(snapshot) => (
             <Section title="Capabilities" bodyLayout="content">
@@ -707,17 +689,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             </Section>
           )}
         </Show>
-        <Section title="Plugins">
-          <SettingsRow
-            label="Plugin runtime connections"
-            help="Manage plugins from the Plugins menu."
-          >
-            <span class="text-sm text-muted-foreground">Managed in the Plugins menu</span>
-          </SettingsRow>
-        </Section>
-      </Show>
-      <Show when={props.section === 'permissions'}>
-        <PermissionsPane service={props.permissionsService} />
       </Show>
       <Show when={props.section === 'workspaces'}>
         <WorkspaceDirectory

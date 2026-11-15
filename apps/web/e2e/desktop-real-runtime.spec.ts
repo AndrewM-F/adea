@@ -394,7 +394,9 @@ for (const window of SETTINGS_WINDOWS) {
         expect(stuckBelow, `${name}: controls out of reach below the dialog`).toEqual([])
       }
       await open()
-      await dialog.getByRole('tab', { name: 'Integrations & capabilities', exact: true }).click()
+      // The Integrations page is gone: agent profiles are listed on Agents, with no raw ids.
+      await expect(dialog.getByRole('tab', { name: 'Integrations & capabilities' })).toHaveCount(0)
+      await dialog.getByRole('tab', { name: 'Agents', exact: true }).click()
       await expect(dialog.getByRole('tabpanel')).toContainText('Octy')
       await expect(dialog.getByRole('tabpanel')).not.toContainText(/prf_|pfv_|vpfv_/)
 

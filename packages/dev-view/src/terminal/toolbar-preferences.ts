@@ -15,11 +15,12 @@ export const TERMINAL_VIEWS: readonly TerminalView[] = ['adea', 'shell']
 export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
 export type BlockDensity = 'comfortable' | 'compact'
 
+/**
+ * How the terminal draws beyond its palette and typeface. Those two belong to Appearance: the
+ * Terminal tab there holds the theme override and the Terminal font, and both reach the
+ * terminal as CSS (`--terminal-*`, `--font-terminal`).
+ */
 export type TerminalAppearance = Readonly<{
-  /** A CSS font-family list; absent follows the app's Code font. */
-  fontFamily?: string
-  /** Pixels; absent follows the app's Code font size. */
-  fontSize?: number
   lineHeight: number
   cursorStyle: TerminalCursorStyle
   cursorBlink: boolean
@@ -100,25 +101,11 @@ export const DEFAULT_TOOLBAR_PREFERENCES: TerminalToolbarPreferences = {
 
 const CURSOR_STYLES: readonly TerminalCursorStyle[] = ['block', 'bar', 'underline']
 const DENSITIES: readonly BlockDensity[] = ['comfortable', 'compact']
-const MAX_FONT_FAMILY = 200
 
 function parseAppearance(value: unknown): TerminalAppearance {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return DEFAULT_APPEARANCE
   const record = value as Record<string, unknown>
-  const fontFamily =
-    typeof record.fontFamily === 'string' &&
-    record.fontFamily.trim() !== '' &&
-    record.fontFamily.length <= MAX_FONT_FAMILY &&
-    !/[;{}<>]/.test(record.fontFamily)
-      ? record.fontFamily.trim()
-      : undefined
-  const fontSize =
-    typeof record.fontSize === 'number' && record.fontSize >= 8 && record.fontSize <= 32
-      ? Math.round(record.fontSize)
-      : undefined
   return {
-    ...(fontFamily !== undefined ? { fontFamily } : {}),
-    ...(fontSize !== undefined ? { fontSize } : {}),
     lineHeight:
       typeof record.lineHeight === 'number' && record.lineHeight >= 1 && record.lineHeight <= 2
         ? Math.round(record.lineHeight * 100) / 100
@@ -189,7 +176,7 @@ export function setTerminalView(
   return { ...preferences, view }
 }
 
-/** Merges an appearance change; an empty font family or size goes back to the app's Code font. */
+/** Merges an appearance change, keeping only values the terminal accepts. */
 export function setTerminalAppearance(
   preferences: TerminalToolbarPreferences,
   change: Partial<Record<keyof TerminalAppearance, unknown>>
@@ -241,6 +228,23 @@ export function setAgentToolbarSide(
 ): TerminalToolbarPreferences {
   const right = preferences.agentToolbarRight.filter((entry) => entry !== item)
   return { ...preferences, agentToolbarRight: side === 'right' ? [...right, item] : right }
+}
+
+/**
+ * Drops an item at `index` within one side: it becomes visible, joins that side and takes that
+ * place among the side's other items. The move a dragged chip makes.
+ */
+export function placeAgentToolbarItem(
+  preferences: TerminalToolbarPreferences,
+  item: AgentToolbarItem,
+  side: AgentToolbarSide,
+  index: number
+): TerminalToolbarPreferences {
+  const left = agentToolbarSide(preferences, 'left').filter((entry) => entry !== item)
+  const right = agentToolbarSide(preferences, 'right').filter((entry) => entry !== item)
+  const target = side === 'right' ? right : left
+  target.splice(Math.max(0, Math.min(index, target.length)), 0, item)
+  return { ...preferences, agentToolbar: [...left, ...right], agentToolbarRight: right }
 }
 
 /** The visible items of one side, in order. */

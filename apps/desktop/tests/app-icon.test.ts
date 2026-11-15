@@ -10,6 +10,7 @@ import {
   APP_ICON_VARIANTS,
   appIconFile,
   appIconFor,
+  appIconToApplyAtStart,
   createAppIconApplier,
   isAppIconVariant,
 } from '../shell/src/app-icon'
@@ -29,6 +30,16 @@ function preferencesDir(body: string): string {
 }
 
 describe('app icon preference', () => {
+  test('applies a pick at start only when it differs from the packaged icon', () => {
+    expect(appIconToApplyAtStart(preferencesDir(JSON.stringify({ appIcon: 'violet' })))).toBe(
+      'violet'
+    )
+    expect(
+      appIconToApplyAtStart(preferencesDir(JSON.stringify({ appIcon: 'white' })))
+    ).toBeUndefined()
+    expect(appIconToApplyAtStart(preferencesDir('{}'))).toBeUndefined()
+  })
+
   test('reads the three colourways and defaults everything else to white', () => {
     for (const variant of APP_ICON_VARIANTS)
       expect(appIconFor(preferencesDir(JSON.stringify({ appIcon: variant })))).toBe(variant)

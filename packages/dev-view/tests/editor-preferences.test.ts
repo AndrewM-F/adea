@@ -28,8 +28,13 @@ afterEach(() => {
 })
 
 describe('editor preferences', () => {
-  test('default to no wrap and no autosave, and keep nothing in storage', () => {
-    expect(editorPreferences()).toEqual({ wordWrap: false, autosave: 'off' })
+  test('default to no wrap, no autosave, line numbers and the active line, and keep nothing in storage', () => {
+    expect(editorPreferences()).toEqual({
+      wordWrap: false,
+      autosave: 'off',
+      lineNumbers: true,
+      highlightActiveLine: true,
+    })
     expect(localStorage.getItem(EDITOR_PREFERENCES_KEY)).toBeNull()
   })
 
@@ -38,7 +43,7 @@ describe('editor preferences', () => {
     const stop = subscribeEditorPreferences(() => (calls += 1))
     setEditorPreferences({ wordWrap: true })
     setEditorPreferences({ autosave: 'delay' })
-    expect(editorPreferences()).toEqual({ wordWrap: true, autosave: 'delay' })
+    expect(editorPreferences()).toMatchObject({ wordWrap: true, autosave: 'delay' })
     expect(JSON.parse(localStorage.getItem(EDITOR_PREFERENCES_KEY)!)).toEqual({
       wordWrap: true,
       autosave: 'delay',
@@ -55,10 +60,33 @@ describe('editor preferences', () => {
     expect(localStorage.getItem(EDITOR_PREFERENCES_KEY)).toBeNull()
   })
 
+  test('line numbers and the active line are stored only when turned off', () => {
+    setEditorPreferences({ lineNumbers: false })
+    expect(JSON.parse(localStorage.getItem(EDITOR_PREFERENCES_KEY)!)).toEqual({
+      wordWrap: false,
+      autosave: 'off',
+      lineNumbers: false,
+    })
+    setEditorPreferences({ highlightActiveLine: false, lineNumbers: true })
+    expect(JSON.parse(localStorage.getItem(EDITOR_PREFERENCES_KEY)!)).toEqual({
+      wordWrap: false,
+      autosave: 'off',
+      highlightActiveLine: false,
+    })
+    expect(parseEditorPreferences(localStorage.getItem(EDITOR_PREFERENCES_KEY))).toMatchObject({
+      lineNumbers: true,
+      highlightActiveLine: false,
+    })
+    setEditorPreferences({ highlightActiveLine: true })
+    expect(localStorage.getItem(EDITOR_PREFERENCES_KEY)).toBeNull()
+  })
+
   test('a stored value keeps what is valid and defaults the rest', () => {
     expect(parseEditorPreferences('{"wordWrap":true,"autosave":"blur"}')).toEqual({
       wordWrap: true,
       autosave: 'blur',
+      lineNumbers: true,
+      highlightActiveLine: true,
     })
     expect(parseEditorPreferences('{"wordWrap":"yes","autosave":"always"}')).toEqual(
       DEFAULT_EDITOR_PREFERENCES

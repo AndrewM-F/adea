@@ -1,0 +1,48 @@
+import {
+  editorPreferences,
+  setEditorPreferences,
+  subscribeEditorPreferences,
+} from '@adea-ai/dev-view/editor-preferences'
+import { AppearanceSettingsRow } from '@adea-ai/ui/components/composites/appearance-editor'
+import { Switch } from '@adea-ai/ui/components/ui/switch'
+import { Highlighter, ListOrdered, WrapText } from 'lucide-solid'
+import { createSignal, onCleanup } from 'solid-js'
+
+export { TerminalAppearanceRows } from './terminal-settings'
+
+/**
+ * The editor's rows in Appearance › Code, after the theme and the Code font: word wrap, line
+ * numbers and the active-line highlight. An open file follows each switch as it is flipped.
+ */
+export function CodeAppearanceRows() {
+  const [preferences, setPreferences] = createSignal(editorPreferences())
+  onCleanup(subscribeEditorPreferences(() => setPreferences(editorPreferences())))
+  return (
+    <>
+      <AppearanceSettingsRow title="Word wrap" icon={<WrapText />}>
+        <Switch
+          checked={preferences().wordWrap}
+          onChange={(checked: boolean) => setEditorPreferences({ wordWrap: checked })}
+          aria-label="Word wrap"
+          children={false}
+        />
+      </AppearanceSettingsRow>
+      <AppearanceSettingsRow title="Line numbers" icon={<ListOrdered />}>
+        <Switch
+          checked={preferences().lineNumbers}
+          onChange={(checked: boolean) => setEditorPreferences({ lineNumbers: checked })}
+          aria-label="Line numbers"
+          children={false}
+        />
+      </AppearanceSettingsRow>
+      <AppearanceSettingsRow title="Highlight current line" icon={<Highlighter />}>
+        <Switch
+          checked={preferences().highlightActiveLine}
+          onChange={(checked: boolean) => setEditorPreferences({ highlightActiveLine: checked })}
+          aria-label="Highlight current line"
+          children={false}
+        />
+      </AppearanceSettingsRow>
+    </>
+  )
+}
