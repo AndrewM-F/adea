@@ -179,6 +179,19 @@ describe('Dev keyboard controller', () => {
     controller.dispose()
   })
 
+  test('on a Mac a bare Ctrl key outside a terminal is not the Cmd chord', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions, mac: true })
+
+    // Focus on a pane whose terminal has no input: Ctrl+W must not close it.
+    for (const key of ['w', 'd', 't']) target.dispatchEvent(keyEvent({ key, ctrlKey: true }))
+    expect(actions.calls).toEqual([])
+    target.dispatchEvent(keyEvent({ key: 'w', metaKey: true }))
+    expect(actions.calls).toEqual(['close'])
+    controller.dispose()
+  })
+
   test('inside a terminal elsewhere, plain Ctrl keys stay with the program', () => {
     const target = new EventTarget()
     const actions = recordingActions()
