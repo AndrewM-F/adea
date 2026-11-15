@@ -1,11 +1,22 @@
-// The Send Feedback action opens GitHub's issue form in a new window with the
-// app/version/platform context prefilled into the form's `context` field
-// (.github/ISSUE_TEMPLATE/feedback.yml). Nothing is submitted automatically:
-// the user reviews the draft issue before filing it.
+// The Send Feedback action opens the new-issue form of ADEA's GitLab project in
+// a new window. The description follows the project's Feedback template
+// (.gitlab/issue_templates/Feedback.md) with the app/version/platform context
+// filled in. Nothing is submitted automatically: the user reviews the draft
+// issue before filing it.
+const ADEA_ISSUES_URL = 'https://gitlab.com/adea-ai/ade/adea/-/issues/new'
+
 export function adeaFeedbackUrl(version: string | undefined, platform: 'desktop' | 'web') {
-  const params = new URLSearchParams({
-    template: 'feedback.yml',
-    context: `App: Adea\nVersion: ${version || 'unavailable'}\nPlatform: ${platform}`,
-  })
-  return `https://github.com/adea-ai/adea/issues/new?${params.toString()}`
+  const description = [
+    '## Context',
+    '',
+    'App: ADEA',
+    `Version: ${version || 'unavailable'}`,
+    `Platform: ${platform}`,
+    '',
+    '## Feedback',
+    '',
+    '',
+  ].join('\n')
+  const params = new URLSearchParams({ 'issue[description]': description })
+  return `${ADEA_ISSUES_URL}?${params.toString()}`
 }

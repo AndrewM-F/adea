@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
 
 /*
  * One stored width for every contextual workspace sidebar (Dev, Chat and
@@ -16,7 +16,7 @@ export const SIDEBAR_WIDTH_STORAGE_KEY = 'adea:workspace-sidebar-width'
  */
 export const SIDEBAR_MIN_WIDTH = 208
 export const SIDEBAR_MAX_WIDTH = 448
-export const SIDEBAR_DEFAULT_WIDTH = 256
+export const SIDEBAR_DEFAULT_WIDTH = SIDEBAR_MIN_WIDTH
 /** The keyboard resize step, in pixels. */
 export const SIDEBAR_WIDTH_STEP = 16
 
@@ -80,6 +80,13 @@ export type SidebarWidthController = Readonly<{
   onWidthCommit: (width: number) => void
 }>
 
+/** The workspace frame, when the document has one: the root every view's sidebar shares. */
+function documentFrame(): HTMLElement | null {
+  return typeof document === 'undefined'
+    ? null
+    : document.querySelector<HTMLElement>('.workspace-frame')
+}
+
 /**
  * The resizable sidebar's width state. The inline panel is unmounted below
  * 48rem, so the layout root only becomes observable once the desktop aside
@@ -87,12 +94,20 @@ export type SidebarWidthController = Readonly<{
  * viewport mounts and immediately detaches the inline aside before the media
  * query resolves, so only a connected node names the root. The persisted
  * width is restored as soon as that root exists.
+ *
+ * The resize handle is drawn at `width`, while the sidebar's box follows the
+ * variable on the root, so the two must never disagree. `width` therefore
+ * starts from the stored value (not a default that waits for the root), the
+ * workspace frame stands in for a root that has not been found yet, and the
+ * inline aside's measured width corrects `width` whenever the layout gave the
+ * sidebar a different one (another view applied the variable first, or the
+ * frame capped it).
  */
 export function createSidebarWidth(
   options: Readonly<{ fallbackRootSelector?: string }> = {}
 ): SidebarWidthController {
   const [sidebar, setSidebar] = createSignal<HTMLElement>()
-  const [width, setWidth] = createSignal(SIDEBAR_DEFAULT_WIDTH)
+  const [width, setWidth] = createSignal(readStoredSidebarWidth() ?? SIDEBAR_DEFAULT_WIDTH)
   const [rootTick, setRootTick] = createSignal(0)
   const root = createMemo(() => {
     const element = sidebar()
@@ -101,12 +116,26 @@ export function createSidebarWidth(
   })
 
   createEffect(() => {
-    const element = root()
+    const element = root() ?? documentFrame()
     if (!element) return
     const stored = readStoredSidebarWidth()
     if (stored === undefined) return
     applySidebarWidth(element, stored)
     setWidth(stored)
+  })
+
+  // Keep the handle on the sidebar's real edge. A collapsed or detached aside
+  // measures zero and is ignored; a live drag already writes the same width.
+  createEffect(() => {
+    const element = sidebar()
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      const measured = Math.round(element.getBoundingClientRect().width)
+      if (measured < SIDEBAR_MIN_WIDTH || measured > SIDEBAR_MAX_WIDTH) return
+      if (measured !== width()) setWidth(measured)
+    })
+    observer.observe(element)
+    onCleanup(() => observer.disconnect())
   })
 
   return {
@@ -130,7 +159,7 @@ export function createSidebarWidth(
       }
     },
     onWidthChange: (next) => {
-      const element = root()
+      const element = root() ?? documentFrame()
       if (!element) return
       const clamped = clampSidebarWidth(next)
       applySidebarWidth(element, clamped)

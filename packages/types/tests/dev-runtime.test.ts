@@ -139,7 +139,8 @@ describe('Dev Runtime operation registry', () => {
     // The project picker's GitLab source adds dev.gitlab.repositories.
     // Terminal path completion adds dev.terminal.pathComplete.
     // Plugins › Skills adds dev.skills.installed.
-    expect(devOperations).toHaveLength(275)
+    // The sidebar's session menu adds dev.session.rename.
+    expect(devOperations).toHaveLength(276)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

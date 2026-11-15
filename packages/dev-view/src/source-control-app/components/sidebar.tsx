@@ -8,20 +8,18 @@
  * dragging a row across it moves the row between the list and the group,
  * while the per-row hide/show controls remain the keyboard path. Archived
  * projects collapse at the bottom; Connect account stays in the footer. It
- * shares the Dev view's contextual sidebar frame, so the top bar's toggle
- * and the drawer behave the same.
+ * is content inside the shared `WorkspaceSidebar`, so the stored width, the
+ * resize handle, the top bar's toggle and the drawer are the same as in
+ * every other view.
  */
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
-  SidebarNav,
-  SidebarNavContent,
-  SidebarNavFooter,
-  SidebarNavHeader,
   SidebarNavItem,
   SidebarNavRow,
   SidebarNavSection,
-  SidebarNavTitle,
 } from '@adea-ai/ui/components/layout/sidebar-nav'
+import { wideViewportAtLoad } from '@adea-ai/state'
+import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -177,6 +175,7 @@ function ProjectRow(props: {
 export function SourceControlSidebar(props: {
   state: SourceControlState
   open: boolean
+  onOpenChange(open: boolean): void
   onConnect(): void
 }): JSX.Element {
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set())
@@ -271,176 +270,187 @@ export function SourceControlSidebar(props: {
 
   return (
     <div class={cn('dev-sidebar', { 'dev-sidebar--open': props.open })}>
-      <SidebarNav as="aside" class="h-full w-full" aria-label="Accounts and projects">
-        <SidebarNavHeader>
-          <SidebarNavTitle as="h2">Source control</SidebarNavTitle>
-        </SidebarNavHeader>
-        <SidebarNavContent>
-          <nav class="flex flex-col gap-1" aria-label="Pull request shortcuts">
-            <SidebarNavItem
-              as="button"
-              type="button"
-              active={shortcutActive('needs_you')}
-              aria-current={shortcutActive('needs_you') ? 'page' : undefined}
-              onClick={() => props.state.select({ kind: 'shortcut', id: 'needs_you' })}
-              trailing={
-                <Badge
-                  size="sm"
-                  variant={props.state.shortcutCounts().needsYou > 0 ? 'default' : 'secondary'}
-                >
-                  {props.state.shortcutCounts().needsYou}
-                </Badge>
-              }
-            >
-              <Inbox aria-hidden="true" />
-              <span>Needs you</span>
-            </SidebarNavItem>
-            <SidebarNavItem
-              as="button"
-              type="button"
-              active={shortcutActive('ready')}
-              aria-current={shortcutActive('ready') ? 'page' : undefined}
-              onClick={() => props.state.select({ kind: 'shortcut', id: 'ready' })}
-              trailing={
-                <Badge size="sm" variant="secondary">
-                  {props.state.shortcutCounts().ready}
-                </Badge>
-              }
-            >
-              <GitMerge aria-hidden="true" />
-              <span>Ready to merge</span>
-            </SidebarNavItem>
-          </nav>
-          <nav class="mt-3 flex flex-col gap-3" aria-label="Accounts and projects">
-            <Show
-              when={props.state.tree().owners.some((owner) => owner.projects.length > 0)}
-              fallback={
-                <Show when={props.state.catalogLoaded()}>
-                  <Show
-                    when={
-                      props.state.tree().unregistered > 0 ||
-                      props.state.tree().unregisteredArchived > 0
-                    }
-                    fallback={
-                      <EmptyDescription>No GitHub or GitLab projects yet.</EmptyDescription>
-                    }
+      <WorkspaceSidebar
+        fallbackRootSelector=".dev-scm"
+        label="Accounts and projects"
+        title="Source control"
+        headingAs="h2"
+        open={props.open}
+        onOpenChange={props.onOpenChange}
+        wideViewportAtLoad={wideViewportAtLoad}
+        sidebarClass="h-full w-full"
+        content={() => (
+          <>
+            <nav class="flex flex-col gap-1" aria-label="Pull request shortcuts">
+              <SidebarNavItem
+                as="button"
+                type="button"
+                active={shortcutActive('needs_you')}
+                aria-current={shortcutActive('needs_you') ? 'page' : undefined}
+                onClick={() => props.state.select({ kind: 'shortcut', id: 'needs_you' })}
+                trailing={
+                  <Badge
+                    size="sm"
+                    variant={props.state.shortcutCounts().needsYou > 0 ? 'default' : 'secondary'}
                   >
-                    <EmptyDescription>
-                      {unregisteredNotice(
-                        props.state.tree().unregistered,
-                        props.state.tree().unregisteredArchived
-                      )}
-                    </EmptyDescription>
-                  </Show>
-                </Show>
-              }
-            >
-              <>
-                <For each={props.state.tree().owners}>
-                  {(owner) => (
-                    <Show
-                      when={owner.projects.some((row) => !props.state.isRepoHidden(row.repoId))}
-                    >
-                      <SidebarNavSection
-                        label={owner.owner}
-                        headingAs="h3"
-                        collapsible
-                        open={!collapsed().has(owner.key)}
-                        onOpenChange={() => toggle(owner.key)}
-                        action={
-                          <span class="dev-scm-tree__owner" aria-hidden="true">
-                            <span class="dev-scm-mark">{monogram(owner.owner)}</span>
-                            <span class="dev-scm-provider">{owner.providerName}</span>
-                          </span>
-                        }
-                      >
-                        <For each={owner.projects}>
-                          {(row) => (
-                            <Show when={!props.state.isRepoHidden(row.repoId)}>
-                              <ProjectRow
-                                row={row}
-                                state={props.state}
-                                hidden={false}
-                                drag={dragControls(row.repoId, 'above')}
-                              />
-                            </Show>
-                          )}
-                        </For>
-                      </SidebarNavSection>
-                    </Show>
-                  )}
-                </For>
-                <div
-                  ref={(element) => (barElement = element)}
-                  class="dev-scm-dragbar"
-                  data-dragging={dragging() ? '' : undefined}
-                  data-armed={dropArmed() ? '' : undefined}
-                >
-                  <Separator orientation="horizontal" data-scm-dragbar-line="" />
-                  <Show when={hiddenRows().length > 0}>
-                    <ActionButton
-                      variant="ghost"
-                      size="icon-2xs"
-                      class="relative"
-                      tooltip={
-                        hiddenOpen() ? 'Collapse the show-more group' : 'Expand the show-more group'
-                      }
-                      aria-label={
-                        hiddenOpen() ? 'Collapse the show-more group' : 'Expand the show-more group'
-                      }
-                      onClick={() => setHiddenOpen((open) => !open)}
-                    >
-                      <ChevronsUpDown aria-hidden="true" />
-                    </ActionButton>
-                  </Show>
-                </div>
-                <Show when={hiddenRows().length > 0}>
-                  <SidebarNavSection
-                    label="Hidden repositories"
-                    headingAs="h3"
-                    collapsible
-                    open={hiddenOpen()}
-                    onOpenChange={setHiddenOpen}
-                    count={hiddenRows().length}
-                  >
-                    <For each={hiddenRows()}>
-                      {(row) => (
-                        <ProjectRow
-                          row={row}
-                          state={props.state}
-                          hidden
-                          drag={dragControls(row.repoId, 'below')}
-                        />
-                      )}
-                    </For>
-                  </SidebarNavSection>
-                </Show>
-              </>
-            </Show>
-            <Show when={props.state.tree().archived.length > 0}>
-              <SidebarNavSection
-                label="Archived projects"
-                headingAs="h3"
-                collapsible
-                open={archivedOpen()}
-                onOpenChange={setArchivedOpen}
-                count={props.state.tree().archived.length}
+                    {props.state.shortcutCounts().needsYou}
+                  </Badge>
+                }
               >
-                <For each={props.state.tree().archived}>
-                  {(row) => <ProjectRow row={row} state={props.state} />}
-                </For>
-              </SidebarNavSection>
-            </Show>
-            <Show when={props.state.tree().skipped > 0}>
-              <EmptyDescription>
-                {props.state.tree().skipped === 1
-                  ? '1 project has no GitHub or GitLab repository.'
-                  : `${props.state.tree().skipped} projects have no GitHub or GitLab repository.`}
-              </EmptyDescription>
-            </Show>
-          </nav>
-        </SidebarNavContent>
-        <SidebarNavFooter>
+                <Inbox aria-hidden="true" />
+                <span>Needs you</span>
+              </SidebarNavItem>
+              <SidebarNavItem
+                as="button"
+                type="button"
+                active={shortcutActive('ready')}
+                aria-current={shortcutActive('ready') ? 'page' : undefined}
+                onClick={() => props.state.select({ kind: 'shortcut', id: 'ready' })}
+                trailing={
+                  <Badge size="sm" variant="secondary">
+                    {props.state.shortcutCounts().ready}
+                  </Badge>
+                }
+              >
+                <GitMerge aria-hidden="true" />
+                <span>Ready to merge</span>
+              </SidebarNavItem>
+            </nav>
+            <nav class="mt-3 flex flex-col gap-3" aria-label="Accounts and projects">
+              <Show
+                when={props.state.tree().owners.some((owner) => owner.projects.length > 0)}
+                fallback={
+                  <Show when={props.state.catalogLoaded()}>
+                    <Show
+                      when={
+                        props.state.tree().unregistered > 0 ||
+                        props.state.tree().unregisteredArchived > 0
+                      }
+                      fallback={
+                        <EmptyDescription>No GitHub or GitLab projects yet.</EmptyDescription>
+                      }
+                    >
+                      <EmptyDescription>
+                        {unregisteredNotice(
+                          props.state.tree().unregistered,
+                          props.state.tree().unregisteredArchived
+                        )}
+                      </EmptyDescription>
+                    </Show>
+                  </Show>
+                }
+              >
+                <>
+                  <For each={props.state.tree().owners}>
+                    {(owner) => (
+                      <Show
+                        when={owner.projects.some((row) => !props.state.isRepoHidden(row.repoId))}
+                      >
+                        <SidebarNavSection
+                          label={owner.owner}
+                          headingAs="h3"
+                          collapsible
+                          open={!collapsed().has(owner.key)}
+                          onOpenChange={() => toggle(owner.key)}
+                          action={
+                            <span class="dev-scm-tree__owner" aria-hidden="true">
+                              <span class="dev-scm-mark">{monogram(owner.owner)}</span>
+                              <span class="dev-scm-provider">{owner.providerName}</span>
+                            </span>
+                          }
+                        >
+                          <For each={owner.projects}>
+                            {(row) => (
+                              <Show when={!props.state.isRepoHidden(row.repoId)}>
+                                <ProjectRow
+                                  row={row}
+                                  state={props.state}
+                                  hidden={false}
+                                  drag={dragControls(row.repoId, 'above')}
+                                />
+                              </Show>
+                            )}
+                          </For>
+                        </SidebarNavSection>
+                      </Show>
+                    )}
+                  </For>
+                  <div
+                    ref={(element) => (barElement = element)}
+                    class="dev-scm-dragbar"
+                    data-dragging={dragging() ? '' : undefined}
+                    data-armed={dropArmed() ? '' : undefined}
+                  >
+                    <Separator orientation="horizontal" data-scm-dragbar-line="" />
+                    <Show when={hiddenRows().length > 0}>
+                      <ActionButton
+                        variant="ghost"
+                        size="icon-2xs"
+                        class="relative"
+                        tooltip={
+                          hiddenOpen()
+                            ? 'Collapse the show-more group'
+                            : 'Expand the show-more group'
+                        }
+                        aria-label={
+                          hiddenOpen()
+                            ? 'Collapse the show-more group'
+                            : 'Expand the show-more group'
+                        }
+                        onClick={() => setHiddenOpen((open) => !open)}
+                      >
+                        <ChevronsUpDown aria-hidden="true" />
+                      </ActionButton>
+                    </Show>
+                  </div>
+                  <Show when={hiddenRows().length > 0}>
+                    <SidebarNavSection
+                      label="Hidden repositories"
+                      headingAs="h3"
+                      collapsible
+                      open={hiddenOpen()}
+                      onOpenChange={setHiddenOpen}
+                      count={hiddenRows().length}
+                    >
+                      <For each={hiddenRows()}>
+                        {(row) => (
+                          <ProjectRow
+                            row={row}
+                            state={props.state}
+                            hidden
+                            drag={dragControls(row.repoId, 'below')}
+                          />
+                        )}
+                      </For>
+                    </SidebarNavSection>
+                  </Show>
+                </>
+              </Show>
+              <Show when={props.state.tree().archived.length > 0}>
+                <SidebarNavSection
+                  label="Archived projects"
+                  headingAs="h3"
+                  collapsible
+                  open={archivedOpen()}
+                  onOpenChange={setArchivedOpen}
+                  count={props.state.tree().archived.length}
+                >
+                  <For each={props.state.tree().archived}>
+                    {(row) => <ProjectRow row={row} state={props.state} />}
+                  </For>
+                </SidebarNavSection>
+              </Show>
+              <Show when={props.state.tree().skipped > 0}>
+                <EmptyDescription>
+                  {props.state.tree().skipped === 1
+                    ? '1 project has no GitHub or GitLab repository.'
+                    : `${props.state.tree().skipped} projects have no GitHub or GitLab repository.`}
+                </EmptyDescription>
+              </Show>
+            </nav>
+          </>
+        )}
+        footer={() => (
           <Button
             type="button"
             variant="ghost"
@@ -451,8 +461,8 @@ export function SourceControlSidebar(props: {
             <Plus aria-hidden="true" />
             Connect account
           </Button>
-        </SidebarNavFooter>
-      </SidebarNav>
+        )}
+      />
     </div>
   )
 }

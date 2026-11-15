@@ -252,6 +252,84 @@ describe('project/session authority store', () => {
     }
   })
 
+  test('rename sets the display name, survives a restart, and refuses a stale or blank name', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const runtime = seedRuntime(dataDir)
+      const rename = provider(runtime, 'dev.session.rename')
+      const renamed = rename(
+        command({
+          runtimeSessionId: session.id,
+          expectedGeneration: session.generation,
+          displayName: '  Fix   the sidebar ',
+        })
+      ) as RuntimeSession
+      // Whitespace is collapsed; the version moves, the generation (input authority) does not.
+      expect(renamed.displayName).toBe('Fix the sidebar')
+      expect(renamed.generation).toBe(session.generation)
+      expect(renamed.version).toBe(session.version + 1)
+      // The same name again is a no-op, not a second version.
+      const again = rename(
+        command({
+          runtimeSessionId: session.id,
+          expectedGeneration: session.generation,
+          displayName: 'Fix the sidebar',
+        })
+      ) as RuntimeSession
+      expect(again.version).toBe(renamed.version)
+
+      expectCode(
+        () =>
+          rename(
+            command({
+              runtimeSessionId: session.id,
+              expectedGeneration: session.generation + 1,
+              displayName: 'Other',
+            })
+          ),
+        'stale_generation'
+      )
+      expectCode(
+        () =>
+          rename(
+            command({
+              runtimeSessionId: session.id,
+              expectedGeneration: session.generation,
+              displayName: '   ',
+            })
+          ),
+        'invalid_state'
+      )
+      expectCode(
+        () =>
+          rename(
+            command(
+              {
+                runtimeSessionId: session.id,
+                expectedGeneration: session.generation,
+                displayName: 'Other',
+              },
+              otherScope
+            )
+          ),
+        'unauthorized'
+      )
+
+      const restarted = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+      const persisted = provider(
+        restarted,
+        'dev.session.get'
+      )(command({ runtimeSessionId: session.id })) as RuntimeSession
+      expect(persisted.displayName).toBe('Fix the sidebar')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('archive and unarchive enforce scope, existence, generation, and state', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {

@@ -4,7 +4,7 @@
   /* One contextual-sidebar width across views: the shared sidebar writes the
      stored width into --conventional-sidebar-width on this frame, and the Dev
      sidebar plus the Dev top-bar section alignment follow it. */
-  --dev-context-sidebar-width: var(--conventional-sidebar-width, 16rem);
+  --dev-context-sidebar-width: var(--conventional-sidebar-width, 13rem);
   /* The shared top bar's divider lands on the contextual sidebar's edge. */
   --shell-sidebar-width: var(--dev-context-sidebar-width);
   min-width: 0;
@@ -19,7 +19,7 @@
     /* The narrow drawer caps the shared width so a wide desktop value cannot
        overflow a small viewport. */
     --dev-context-sidebar-width: min(
-      var(--conventional-sidebar-width, 16rem),
+      var(--conventional-sidebar-width, 13rem),
       16rem,
       84vw,
       calc(100vw - var(--workspace-rail-width, 0px))
@@ -62,17 +62,17 @@
 /* A closed Threads counts the session requests waiting at its top. */
 .workspace-threads__toggle-count {
   position: absolute;
-  inset-block-start: -0.25rem;
-  inset-inline-end: -0.25rem;
-  min-width: 1rem;
-  height: 1rem;
-  padding-inline: 0.25rem;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  min-width: 0.8125rem;
+  height: 0.8125rem;
+  padding-inline: 0.1875rem;
   border-radius: 9999px;
   background: var(--primary);
   color: var(--primary-foreground);
-  font-size: var(--text-2xs);
+  font-size: 0.5625rem;
   font-weight: 600;
-  line-height: 1rem;
+  line-height: 0.8125rem;
   text-align: center;
   pointer-events: none;
 }
@@ -270,7 +270,7 @@
 .conventional-workspace {
   position: relative;
   display: grid;
-  grid-template: minmax(0, 1fr) / var(--conventional-sidebar-width, 16rem) minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / var(--conventional-sidebar-width, 13rem) minmax(0, 1fr);
   min-width: 0;
   width: 100%;
   height: 100svh;
@@ -317,7 +317,7 @@
   transform: none;
 }
 [data-conventional-sidebar] {
-  --sidebar-width: var(--conventional-sidebar-width, 16rem);
+  --sidebar-width: var(--conventional-sidebar-width, 13rem);
   position: relative;
   flex: none;
   grid-row: 1;
@@ -838,7 +838,7 @@
 
 @media (max-width: 64rem) {
   .conventional-workspace {
-    grid-template-columns: var(--conventional-sidebar-width, 16rem) minmax(0, 1fr);
+    grid-template-columns: var(--conventional-sidebar-width, 13rem) minmax(0, 1fr);
   }
 }
 
@@ -892,29 +892,70 @@
   color: var(--primary);
 }
 
-/* While the leading half tracks an open sidebar, the workspace switcher takes
-   what is left after the history arrows and the toggle: its name ellipsizes,
-   and below about four characters of name it keeps only the mark and the
-   chevron. The slot's basis is that compact form (padding, mark, gap,
-   chevron), so the half only wraps when even the compact switcher cannot fit,
-   which at the default text size no sidebar width allows: SIDEBAR_MIN_WIDTH
-   (workspace-nav/sidebar-width.ts) is the width the compact form needs beside
-   the macOS window controls. Enlarged text may still wrap (WCAG reflow). */
+/* The leading half keeps one width on every view and in both sidebar states:
+   the rail plus the stored sidebar width, less the bar's start inset. The
+   divider, the title and the view's actions therefore stay put when the
+   sidebar collapses or when a view (Home, the App Library) has no sidebar. */
 @media (min-width: 48rem) {
+  .workspace-frame [data-slot='shell-top-bar-leading'] {
+    width: calc(
+      var(--rail-width) + var(--shell-sidebar-width, 13rem) - var(--shell-top-bar-inset, 0.75rem)
+    );
+    /* Enlarged text beside a narrow sidebar: the fixed controls and the compact
+       switcher take priority over divider alignment (WCAG reflow). */
+    min-width: min-content;
+    flex-wrap: nowrap;
+  }
+  /* A view without a sidebar renders no toggle: the history arrows keep the
+     toggle's room so the workspace switcher never moves or grows. */
   .workspace-frame
-    [data-slot='shell-top-bar-leading'][data-sidebar-open='true']
-    > [data-slot='shell-top-bar-workspace'] {
+    [data-slot='shell-top-bar-leading']:not(:has(> [data-slot='shell-top-bar-toggle']))
+    > [data-slot='shell-top-bar-navigation'] {
+    margin-inline-end: calc(var(--control-height-sm) + 0.5rem);
+  }
+  /* The workspace switcher takes what is left after the history arrows and the
+     toggle: its name ellipsizes, and below about four characters of name it
+     keeps only the mark and the chevron. The slot's basis is that compact form
+     (padding, mark, gap, chevron). SIDEBAR_MIN_WIDTH
+     (workspace-nav/sidebar-width.ts) is the width the compact form needs
+     beside the macOS window controls. */
+  .workspace-frame [data-slot='shell-top-bar-leading'] > [data-slot='shell-top-bar-workspace'] {
     flex: 1 1 3.75rem;
     min-width: 3.75rem;
     container: topbar-workspace / inline-size;
   }
   .workspace-frame
-    [data-slot='shell-top-bar-leading'][data-sidebar-open='true']
+    [data-slot='shell-top-bar-leading']
     [data-slot='shell-top-bar-workspace']
     button
     > [id$='-name'] {
     max-width: none;
   }
+}
+/* The switcher button spans its slot with the chevron at the trailing edge, so
+   its right edge sits one sidebar inset (0.5rem) before the divider at every
+   width instead of leaving a gap that changes with the name's length. */
+@media (min-width: 48rem) {
+  .workspace-frame [data-slot='shell-top-bar-leading'] {
+    padding-inline-end: 0.5rem;
+  }
+  .workspace-frame [data-slot='shell-top-bar-workspace'] [data-slot='workspace-switcher'] {
+    flex: 1 1 auto;
+    justify-content: flex-start;
+  }
+  .workspace-frame
+    [data-slot='shell-top-bar-workspace']
+    [data-slot='workspace-switcher']
+    > svg:last-child {
+    margin-inline-start: auto;
+  }
+}
+/* The contextual sidebar pads both edges alike: a scrollbar takes room only
+   while the list overflows, rather than a reserved gutter that reads as extra
+   padding on the right at narrow widths. */
+.workspace-frame [data-contextual-sidebar] [data-slot='sidebar-nav-content'] {
+  scrollbar-gutter: auto;
+  scrollbar-width: thin;
 }
 @container topbar-workspace (max-width: 6rem) {
   [data-slot='shell-top-bar-workspace'] button > [id$='-name'] {
@@ -1245,4 +1286,12 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
+}
+
+/* The rail's account button draws the profile photo as a circle inset from the
+   button's edge, so the button's own hover and pressed tint still shows around it. */
+.workspace-frame [data-slot='account-menu-trigger'] [data-slot='account-menu-avatar'] {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
 }

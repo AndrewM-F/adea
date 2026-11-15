@@ -9,7 +9,9 @@ import {
   devOperationMetadataFor_dev_files_openExternal,
   devOperationMetadataFor_dev_project_authorizeRoot,
   devOperationMetadataFor_dev_project_unbind,
+  devOperationMetadataFor_dev_session_archive,
   devOperationMetadataFor_dev_session_create,
+  devOperationMetadataFor_dev_session_rename,
   devOperationMetadataFor_dev_worktree_archive,
   devOperationMetadataFor_dev_worktree_cleanupCommit,
   devOperationMetadataFor_dev_worktree_cleanupPlan,
@@ -213,7 +215,7 @@ export function openWorktreeExternally(
     scope,
     body: {
       worktreeId: record.id,
-      path: { worktreeId: record.id, rootIdentity: record.rootIdentity, relativePath: '' },
+      path: { worktreeId: record.id, rootIdentity: record.rootIdentity, relativePath: '.' },
       expectedIdentity: record.rootIdentity,
       ...(applicationId !== undefined ? { applicationId } : {}),
     },
@@ -239,6 +241,47 @@ export async function createSessionOn(
   return typeof result.value?.id === 'string'
     ? { ok: true, value: result.value.id }
     : { ok: false, message: 'The runtime returned an unreadable session.' }
+}
+
+/** The part of a session the sidebar's session actions bind: its id at its generation. */
+type SessionRef = Readonly<{ id: string; generation?: number }>
+
+function sessionResource(session: SessionRef) {
+  return { kind: 'runtime_session', id: session.id, generation: session.generation ?? 1 }
+}
+
+/**
+ * Archive a session (`dev.session.archive`): it leaves the list and nothing else changes. The
+ * archive shelf restores it.
+ */
+export function archiveSession(
+  runtime: Execute,
+  scope: Scope,
+  session: SessionRef
+): Promise<DevNavActionResult<unknown>> {
+  return run(runtime, devOperationMetadataFor_dev_session_archive, {
+    scope,
+    body: { runtimeSessionId: session.id, expectedGeneration: session.generation ?? 1 },
+    resource: sessionResource(session),
+  })
+}
+
+/** Name a session (`dev.session.rename`); the name shows wherever the session is listed. */
+export function renameSession(
+  runtime: Execute,
+  scope: Scope,
+  session: SessionRef,
+  displayName: string
+): Promise<DevNavActionResult<unknown>> {
+  return run(runtime, devOperationMetadataFor_dev_session_rename, {
+    scope,
+    body: {
+      runtimeSessionId: session.id,
+      expectedGeneration: session.generation ?? 1,
+      displayName,
+    },
+    resource: sessionResource(session),
+  })
 }
 
 /** Remove a project's local binding (`dev.project.unbind`); files are never touched. */

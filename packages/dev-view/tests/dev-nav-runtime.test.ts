@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
+import {
+  devOperationDecoders,
+  type DevCommand,
+  type DevReply,
+  type Scope,
+} from '@adea-ai/types/dev-runtime'
 
 import {
   archiveWorktree,
@@ -231,16 +236,19 @@ describe('Dev sidebar runtime mutations', () => {
     expect(open!.resource).toEqual({ kind: 'workspace_root', id: 'wt-1', generation: 4 })
     expect(open!.body).toMatchObject({
       worktreeId: 'wt-1',
-      path: { worktreeId: 'wt-1', relativePath: '' },
+      path: { worktreeId: 'wt-1', relativePath: '.' },
       expectedIdentity: record.rootIdentity,
     })
+    // The wire decoder refuses an empty path ("command frame was malformed" in the shell); '.' is
+    // the worktree root's canonical spelling.
+    expect(() => devOperationDecoders['dev.files.openExternal'].request(open!.body)).not.toThrow()
     expect(open!.body).not.toHaveProperty('applicationId')
     // A chosen editor travels as the application the shell checks against what it found installed.
     expect(openInEditor!.body).toMatchObject({ worktreeId: 'wt-1', applicationId: 'cursor' })
     // A chosen terminal app travels the same way, and opens the worktree folder itself.
     expect(openInTerminal!.body).toMatchObject({
       worktreeId: 'wt-1',
-      path: { worktreeId: 'wt-1', relativePath: '' },
+      path: { worktreeId: 'wt-1', relativePath: '.' },
       applicationId: 'ghostty',
     })
   })

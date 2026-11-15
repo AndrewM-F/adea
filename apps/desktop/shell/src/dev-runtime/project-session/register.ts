@@ -1278,6 +1278,31 @@ export function registerProjectSessionRuntime(input: {
       publishSession(next, 'session.archived')
       return archived
     },
+    'dev.session.rename': (command) => {
+      requireScope(command, input.scope)
+      const body = devOperationDecoders['dev.session.rename'].request(command.body)
+      const session = findSession(body.runtimeSessionId as string)
+      if (session.generation !== (body.expectedGeneration as number))
+        throw new DevAuthorityError(
+          'stale_generation',
+          `runtime session ${session.id} is owned by generation ${session.generation}`,
+          session.version
+        )
+      // The name is navigation metadata, like the archive flag: it never touches the terminal,
+      // the harness or the worktree, so an archived session can be renamed too.
+      const displayName = (body.displayName as string).replace(/\s+/g, ' ').trim()
+      if (!displayName)
+        throw new DevAuthorityError('invalid_state', 'a session name cannot be blank')
+      if (session.displayName === displayName) return session
+      const next = { ...session, displayName, version: session.version + 1 }
+      record = {
+        ...record,
+        sessions: record.sessions.map((entry) => (entry.id === session.id ? next : entry)),
+      }
+      save()
+      publishSession(next, 'session.renamed')
+      return next
+    },
     'dev.session.unarchive': (command) => {
       requireScope(command, input.scope)
       const body = command.body as { runtimeSessionId: string; expectedGeneration: number }

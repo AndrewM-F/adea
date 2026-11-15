@@ -51,6 +51,8 @@ export type NavLeaf = Readonly<{
    * a manual unread mark with no count. Absent or zero shows nothing.
    */
   unread?: Readonly<{ count: number; marked: boolean }>
+  /** Pinned on this device: listed first among its project's sessions, with a pin mark. */
+  pinned?: boolean
   /** ISO-8601 timestamp of the latest activity. */
   lastActivityAt: string
   /**
@@ -70,6 +72,8 @@ export type NavProject = Readonly<{
   accent?: WorkspaceAccent | null
   source: ProjectSource
   sortOrder: number
+  /** Pinned on this device: listed before the other projects, with a pin mark. */
+  pinned?: boolean
   leaves: readonly NavLeaf[]
   /**
    * The divider between the checkout row and the other leaves; "Worktrees" when absent (Dev:
@@ -151,11 +155,12 @@ export function compareByRecentActivity(left: NavLeaf, right: NavLeaf): number {
   return activityTime(right) - activityTime(left) || left.id.localeCompare(right.id)
 }
 
-/** Checkout first, then everything else most recent first. */
+/** Checkout first, then pinned leaves, then everything else most recent first. */
 export function sortProjectLeaves(leaves: readonly NavLeaf[]): NavLeaf[] {
   return leaves.toSorted((left, right) => {
     if (left.kind === 'checkout' && right.kind !== 'checkout') return -1
     if (right.kind === 'checkout' && left.kind !== 'checkout') return 1
+    if (Boolean(left.pinned) !== Boolean(right.pinned)) return left.pinned ? -1 : 1
     return compareByRecentActivity(left, right)
   })
 }
@@ -263,9 +268,16 @@ export const navGroupModes: readonly Readonly<{
 export const defaultNavGroupMode: NavGroupMode = 'project'
 
 /** A leaf outside its project's tree carries the project's name with it. */
-export type NavLeafEntry = Readonly<{ leaf: NavLeaf; projectId: string; projectName: string }>
+export type NavLeafEntry = Readonly<{
+  leaf: NavLeaf
+  projectId: string
+  projectName: string
+}>
 
-export type NavProjectGroup = Readonly<{ project: NavProject; leaves: readonly NavLeaf[] }>
+export type NavProjectGroup = Readonly<{
+  project: NavProject
+  leaves: readonly NavLeaf[]
+}>
 
 export type NavStatusGroup = Readonly<{
   status: LeafStatus
@@ -278,9 +290,13 @@ export type NavGrouping =
   | Readonly<{ mode: 'status'; groups: readonly NavStatusGroup[] }>
   | Readonly<{ mode: 'recent'; items: readonly NavLeafEntry[] }>
 
+/** Pinned projects first, then the member's own order. */
 function sortProjects(projects: readonly NavProject[]): NavProject[] {
   return projects.toSorted(
-    (left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name)
+    (left, right) =>
+      Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)) ||
+      left.sortOrder - right.sortOrder ||
+      left.name.localeCompare(right.name)
   )
 }
 

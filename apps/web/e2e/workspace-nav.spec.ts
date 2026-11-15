@@ -85,10 +85,29 @@ test('project action buttons act on their own and never toggle the row', async (
   await adea.getByRole('button', { name: 'New session in adea' }).click()
   await expect(events(page)).toContainText('create-leaf:adea')
   await adea.hover()
-  await adea.getByRole('button', { name: 'Project settings for adea' }).click()
-  await expect(events(page)).toContainText('project-settings:adea')
+  // Project settings lives in the row's options menu, not on a button of its own.
+  await expect(adea.getByRole('button', { name: 'Project settings for adea' })).toHaveCount(0)
+  await adea.getByRole('button', { name: 'Project options for adea' }).click()
+  await page.getByRole('menuitem', { name: 'Project settings' }).click()
+  await expect(events(page)).toContainText('project-menu:settings:adea')
   await expect(adea).toHaveAttribute('aria-expanded', 'true')
   await expect(events(page)).not.toContainText('collapse:adea')
+})
+
+test('a right-click on a project or a session opens its options menu', async ({ page }) => {
+  await openHarness(page)
+  const tree = page.getByRole('tree', { name: 'ADEA projects' })
+  await tree.locator('[data-project-id="adea"]').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Pin' }).click()
+  await expect(events(page)).toContainText('project-menu:pin:adea')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+
+  await page.locator('[data-leaf-id="sidebar-tree-primitive"]').click({ button: 'right' })
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.getByRole('menuitem').first().click()
+  await expect(events(page)).toContainText(/leaf-menu:[a-z-]+:sidebar-tree-primitive/)
+  // Opening the menu never selects the row.
+  await expect(events(page)).not.toContainText('leaf:sidebar-tree-primitive')
 })
 
 test('group-by switches between project, status and recent renderings', async ({ page }) => {
@@ -141,12 +160,12 @@ test('row menus come from the adapter and the checkout has no delete', async ({ 
   await expect(page.getByRole('menuitem', { name: 'Delete' })).toHaveCount(0)
   await page.keyboard.press('Escape')
 
-  // A project row has no menu of its own: Share, Archive and Delete live in
-  // its settings dialog beside every other setting.
+  // A project row's menu is the host's (`adapter.projectRowMenu`). Share,
+  // Archive and Delete stay in the settings dialog it opens.
   await page.locator('[data-project-id="adea"]').hover()
-  await expect(
-    page.getByRole('button', { name: 'Project options for adea', exact: true })
-  ).toHaveCount(0)
+  await page.getByRole('button', { name: 'Project options for adea', exact: true }).click()
+  await expect(page.getByRole('menuitem')).toHaveText(['Pin', 'Project settings'])
+  await page.keyboard.press('Escape')
 })
 
 test('the tree supports keyboard navigation, disclosure and selection', async ({ page }) => {

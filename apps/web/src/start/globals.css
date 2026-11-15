@@ -158,7 +158,7 @@ html {
   height: 100%;
 }
 .workspace-shell--contextual > [data-conventional-sidebar] {
-  flex-basis: var(--conventional-sidebar-width, 16rem);
+  flex-basis: var(--conventional-sidebar-width, 13rem);
 }
 .workspace-shell--contextual:has(> [data-conventional-sidebar]:not([data-open='true']))
   > [data-conventional-sidebar] {
@@ -167,4 +167,11 @@ html {
 .workspace-shell--contextual > .workspace-scene-viewport {
   flex: 1;
   min-width: 0;
+}
+
+/* About holds an icon, three short lines and two actions: the shared dialog's
+   24rem cap leaves it mostly margin, so ADEA draws it at 18rem. The shared
+   dialog exposes no slot, so its accessible name is the hook. */
+[role='dialog'][aria-label^='About '] {
+  max-width: 18rem;
 }

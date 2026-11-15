@@ -272,12 +272,16 @@ function ConnectedApp(
     client,
     storage,
     now,
+    cacheKey: `${props.scope.accountId}:${props.scope.workspaceId}:${props.scope.runtimeNodeId}`,
     projectNames: () => props.projectNames,
   })
   const sidebarOpen = useWorkspaceState((store) => store.mobileSidebarOpen)
   const [revision, setRevision] = createSignal(0)
   const [providersOpen, setProvidersOpen] = createSignal(false)
-  const [newPr, setNewPr] = createSignal<{ repoId: string; headRef?: string }>()
+  const [newPr, setNewPr] = createSignal<{
+    repoId: string
+    headRef?: string
+  }>()
   const [mergeTarget, setMergeTarget] = createSignal<PullRequestView>()
   const [updateTarget, setUpdateTarget] = createSignal<{
     pr: PullRequestView
@@ -432,6 +436,7 @@ function ConnectedApp(
         <SourceControlSidebar
           state={state}
           open={sidebarOpen()}
+          onOpenChange={(open) => workspaceStore.getState().setMobileSidebarOpen(open)}
           onConnect={() => setProvidersOpen(true)}
         />
         <div class="dev-scm__main">

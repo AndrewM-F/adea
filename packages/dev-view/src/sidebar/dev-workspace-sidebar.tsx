@@ -1,6 +1,6 @@
 /*
  * The Dev contextual sidebar (ADR 0011): the shared `WorkspaceNav` accordion,
- * Dev adapter, inside the resizable `ContextualSidebar` shell. The active
+ * Dev adapter, inside the shared resizable `WorkspaceSidebar` shell. The active
  * workspace lists its cloud projects, each joined with its local repository
  * binding; a bound project lists its checkout and worktrees. Selecting a leaf
  * opens that worktree's most recent session (starting one when it has none).
@@ -24,7 +24,6 @@ import { displayBranch } from '../branch-name'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import type { Scope } from '@adea-ai/types/dev-runtime'
-import { ContextualSidebar } from '@adea-ai/ui/components/layout/contextual-sidebar'
 import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -42,13 +41,7 @@ import {
 } from '@adea-ai/workspace-nav/adapters'
 import { DEFAULT_PROJECT_ICON_KEY } from '@adea-ai/workspace-nav/project-identity-fields'
 import { stabilizeNavTree, type NavLeaf, type NavProject } from '@adea-ai/workspace-nav/model'
-import {
-  createSidebarWidth,
-  SIDEBAR_MAX_WIDTH,
-  SIDEBAR_MIN_WIDTH,
-  SIDEBAR_WIDTH_STEP,
-} from '@adea-ai/workspace-nav/sidebar-width'
-import { NavRowMenu } from '@adea-ai/workspace-nav/nav-row-menu'
+import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
 import { WorkspaceNav } from '@adea-ai/workspace-nav/workspace-nav'
 import {
   For,
@@ -95,6 +88,14 @@ import {
 import type { TaskLifecycleState, WorkspaceAccent } from '@adea-ai/types'
 import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popover'
 import { suggestWorktreeName } from './worktree-name'
+import {
+  applyDevNavMarks,
+  clearDevNavUnread,
+  readDevNavMarks,
+  setDevNavMark,
+  writeDevNavMarks,
+  type DevNavMarks,
+} from './nav-marks'
 
 const DevNameDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
@@ -175,7 +176,11 @@ export type DevWorkspaceNavHost = Readonly<{
   /** Save a project's shared identity: its name, icon and icon colour. */
   onUpdateProject?: (
     projectId: string,
-    update: Readonly<{ name?: string; iconKey?: string; accent?: WorkspaceAccent | null }>
+    update: Readonly<{
+      name?: string
+      iconKey?: string
+      accent?: WorkspaceAccent | null
+    }>
   ) => Promise<void>
   /** Record on the cloud project whether a repository backs it. */
   onSetProjectSource?: (projectId: string, sourceKind: 'none' | 'repository') => Promise<void>
@@ -260,18 +265,72 @@ type DialogState =
       /** Other bases the popover offers after `baseRef`. */
       baseRefs?: readonly string[]
     }>
-  | Readonly<{ kind: 'rename-worktree'; record: DevNavWorktreeRecord; label: string }>
-  | Readonly<{ kind: 'archive-worktree'; record: DevNavWorktreeRecord; label: string }>
+  | Readonly<{
+      kind: 'rename-worktree'
+      record: DevNavWorktreeRecord
+      label: string
+    }>
+  | Readonly<{
+      kind: 'archive-worktree'
+      record: DevNavWorktreeRecord
+      label: string
+    }>
   | Readonly<{
       kind: 'delete-worktree'
       record: DevNavWorktreeRecord
       label: string
       plan: DevCleanupPlan
     }>
-  | Readonly<{ kind: 'archive-project' | 'delete-project'; projectId: string; name: string }>
+  | Readonly<{
+      kind: 'archive-project' | 'delete-project'
+      projectId: string
+      name: string
+    }>
+  | Readonly<{
+      kind: 'rename-session'
+      session: DevNavSessionRef
+      label: string
+    }>
+  | Readonly<{ kind: 'archive-sessions'; projectId: string; name: string }>
   | Readonly<{ kind: 'project-settings'; projectId: string; name: string }>
-  | Readonly<{ kind: 'add-repository'; projectId: string; name: string; path?: string }>
+  | Readonly<{
+      kind: 'add-repository'
+      projectId: string
+      name: string
+      path?: string
+    }>
   | Readonly<{ kind: 'new-project' }>
+
+/** What a session action needs from a session row: its id, generation and current title. */
+type DevNavSessionRef = Readonly<{
+  id: string
+  generation?: number
+  title: string
+}>
+
+/** The marks every row can carry on this device: a pin, and a manual unread mark on a leaf. */
+const pinItem = (pinned: boolean | undefined): NavMenuItem =>
+  pinned ? { id: 'unpin', label: 'Unpin' } : { id: 'pin', label: 'Pin' }
+const unreadItem = (leaf: NavLeaf): NavMenuItem =>
+  leaf.unread?.marked
+    ? { id: 'mark-read', label: 'Mark as read' }
+    : { id: 'mark-unread', label: 'Mark as unread' }
+/** Listed so the menu keeps one shape, but the runtime cannot do it yet. */
+const soon = (id: NavMenuItemId, label: string, more: Partial<NavMenuItem> = {}): NavMenuItem => ({
+  id,
+  label,
+  disabled: true,
+  hint: 'Soon',
+  ...more,
+})
+
+function marksStorage(): Storage | undefined {
+  try {
+    return globalThis.localStorage
+  } catch {
+    return undefined
+  }
+}
 
 /** A Dev deep link to a leaf's session (or its project when it has none). */
 function leafLink(projectId: string, sessionId: string | undefined): string {
@@ -295,7 +354,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // One stored width with the Chat and Virtual navigation. The variable must
   // reach the workspace frame (the Dev top bar's section alignment reads it
   // there); hosts without a frame fall back to the dev workspace root.
-  const sidebarWidth = createSidebarWidth({ fallbackRootSelector: '.dev-workspace' })
   const [worktrees, setWorktrees] = createSignal<readonly DevNavWorktreeRecord[]>([])
   const [runs, setRuns] = createSignal<readonly DevNavRun[]>([])
   const [locations, setLocations] = createSignal<readonly DevNavLocation[]>([])
@@ -365,10 +423,26 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         : {}),
     })
   })
+  // Pins and manual unread marks are this device's own arrangement of the list, per workspace.
+  const [marks, setMarks] = createSignal<DevNavMarks>(
+    readDevNavMarks(activeWorkspaceId(), marksStorage())
+  )
+  createEffect(
+    on(activeWorkspaceId, (id) => setMarks(readDevNavMarks(id, marksStorage())), { defer: true })
+  )
+  const updateMarks = (change: (current: DevNavMarks) => DevNavMarks) => {
+    const next = change(marks())
+    if (next === marks()) return
+    setMarks(next)
+    writeDevNavMarks(activeWorkspaceId(), next, marksStorage())
+  }
   // Rebuilds that change nothing keep the rendered rows (and their focus).
   const source = createMemo<ReturnType<typeof buildDevNavSource>>((previous) => {
     const next = built()
-    return { ...next, tree: stabilizeNavTree(previous?.tree, next.tree) }
+    return {
+      ...next,
+      tree: stabilizeNavTree(previous?.tree, applyDevNavMarks(next.tree, marks())),
+    }
   })
 
   // A binding with no cloud project row is hidden; say so once per binding.
@@ -595,15 +669,25 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         : []),
     ]
   }
-  // Leaf sharing ships separately; until then Share stays out of the menu.
   const leafMenu = (leaf: NavLeaf): readonly NavMenuItem[] => {
-    // A session row (Worktrees OFF) is not a worktree: no rename, archive, merge or cleanup. It runs
-    // in the project's checkout, so it offers that folder's actions.
+    // A session row (Worktrees OFF) runs in the project's checkout: it is renamed, pinned and
+    // archived as a session, and the checkout's folder actions sit on its project row.
     if (isSessionLeafId(leaf.id))
-      return [{ id: 'copy-link', label: 'Copy link' }, ...checkoutFolderMenu()]
+      return [
+        { id: 'rename', label: 'Rename' },
+        pinItem(leaf.pinned),
+        unreadItem(leaf),
+        soon('move', 'Project'),
+        soon('fork', 'Fork'),
+        soon('share', 'Share'),
+        { id: 'copy-link', label: 'Copy link' },
+        { id: 'archive', label: 'Archive', separatorBefore: true },
+        soon('delete', 'Permanently delete', { destructive: true }),
+      ]
     const editor = props.openInEditor?.()
     const terminal = props.openInTerminal?.()
-    return baseAdapter
+    // Leaf sharing ships separately; until then Share stays out of the worktree menu.
+    const items = baseAdapter
       .leafMenu(leaf)
       .filter((item) => item.id !== 'share')
       .flatMap((item) =>
@@ -619,10 +703,61 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             ]
           : [item]
       )
+    // The checkout is the repository itself and always leads its project, so it is not pinned.
+    if (leaf.kind === 'checkout') return items
+    // Rename leads, as on a session row; the device marks follow it.
+    return items.flatMap((item, index) =>
+      index === 0 ? [item, pinItem(leaf.pinned), unreadItem(leaf)] : [item]
+    )
+  }
+  /**
+   * The project row's ⋯ menu, which is also its right-click menu. Settings used to be a button of
+   * its own on the row; it and the checkout folder's actions now share this one list.
+   */
+  const projectRowMenu = (project: NavProject): readonly NavMenuItem[] => {
+    const entry = source().projects.get(project.id)
+    const hasFolder = project.source !== 'remote_only' && Boolean(primaryCheckout(project.id))
+    const sessionCount = liveSessionsOf(project.id).length
+    const unreadCount = project.leaves.filter((leaf) => leaf.unread?.marked).length
+    return [
+      pinItem(project.pinned),
+      { id: 'settings', label: 'Project settings' },
+      ...(hasFolder
+        ? checkoutFolderMenu().map((item) =>
+            item.id === 'open-in-finder' ? { ...item, label: 'Reveal in Finder' } : item
+          )
+        : []),
+      {
+        id: 'mark-all-read',
+        label: 'Mark all as read',
+        disabled: unreadCount === 0,
+      },
+      {
+        id: 'archive-sessions',
+        label: 'Archive sessions',
+        disabled: sessionCount === 0 || !production(),
+        separatorBefore: true,
+      },
+      ...(props.host?.onDeleteProject && entry?.cloud
+        ? [
+            {
+              id: 'remove' as const,
+              label: 'Remove project',
+              destructive: true,
+            },
+          ]
+        : []),
+    ]
   }
   const leafNoun = (leaf: NavLeaf) =>
     isSessionLeafId(leaf.id) ? 'Session' : baseAdapter.leafNoun(leaf)
-  const adapter: ViewAdapter = { ...baseAdapter, projectMenu, leafMenu, leafNoun }
+  const adapter: ViewAdapter = {
+    ...baseAdapter,
+    projectMenu,
+    projectRowMenu,
+    leafMenu,
+    leafNoun,
+  }
 
   let copyGeneration = 0
   const fail = (text: string) => {
@@ -661,18 +796,101 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     await run(await loadActions(), scope)
   }
 
+  /** The project's sessions that are still listed (not archived). */
+  const liveSessionsOf = (projectId: string): readonly DevNavSessionRef[] =>
+    props.bindings
+      .find((binding) => binding.id === projectId)
+      ?.sessions.filter((session) => session.state !== 'archived') ?? []
+
+  const archiveSessions = async (
+    sessions: readonly DevNavSessionRef[],
+    label: string
+  ): Promise<string | undefined> => {
+    const scope = props.scope
+    if (!scope) return 'Dev Runtime isn’t ready yet.'
+    const actions = await loadActions()
+    const failures: string[] = []
+    for (const session of sessions) {
+      const result = await actions.archiveSession(props.runtime, scope, session)
+      if (!result.ok) failures.push(result.message)
+    }
+    await props.onBindingsChanged()
+    if (failures.length > 0)
+      return sessions.length === 1
+        ? `${label} could not be archived: ${failures[0]}`
+        : `${failures.length} of ${sessions.length} sessions could not be archived: ${failures[0]}`
+    props.announce(`${label} archived.`)
+    return undefined
+  }
+
   const leafAction = (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => {
     const target = source().targets.get(leaf.id)
+    const label = leafLabel(leaf, project)
     if (id === 'copy-link') {
       copyText(leafLink(project.id, target ? sessionForLeaf(target) : undefined), 'Link')
       return
     }
-    worktreeAction(id, target?.worktree, leafLabel(leaf, project))
+    if (id === 'pin' || id === 'unpin') {
+      updateMarks((current) => setDevNavMark(current, 'pinnedLeaves', leaf.id, id === 'pin'))
+      props.announce(`${label} ${id === 'pin' ? 'pinned' : 'unpinned'}.`)
+      return
+    }
+    if (id === 'mark-unread' || id === 'mark-read') {
+      updateMarks((current) =>
+        setDevNavMark(current, 'unreadLeaves', leaf.id, id === 'mark-unread')
+      )
+      return
+    }
+    if (isSessionLeafId(leaf.id)) {
+      const session = target?.sessions[0]
+      if (!session) fail(`${label} is not listed by the runtime yet.`)
+      else if (id === 'rename') setDialog({ kind: 'rename-session', session, label })
+      else if (id === 'archive') {
+        // Archiving only takes the session off the list, and the archive shelf restores it, so
+        // it needs no confirmation.
+        setActionError(undefined)
+        void archiveSessions([session], label).then((error) => {
+          if (error) fail(error)
+          else updateMarks((current) => clearDevNavUnread(current, [leaf.id]))
+        })
+      }
+      return
+    }
+    worktreeAction(id, target?.worktree, label)
   }
 
   /** Worktrees OFF: the project row's ⋯ menu acts on the project's checkout. */
   const projectCheckoutAction = (id: NavMenuItemId, project: NavProject) =>
     worktreeAction(id, primaryCheckout(project.id), project.name)
+
+  /** The project row's ⋯ and right-click menu. */
+  const projectRowAction = (id: NavMenuItemId, project: NavProject) => {
+    setActionError(undefined)
+    if (id === 'pin' || id === 'unpin') {
+      updateMarks((current) => setDevNavMark(current, 'pinnedProjects', project.id, id === 'pin'))
+      props.announce(`${project.name} ${id === 'pin' ? 'pinned' : 'unpinned'}.`)
+    } else if (id === 'settings') openProjectSettings(project)
+    else if (id === 'mark-all-read')
+      updateMarks((current) =>
+        clearDevNavUnread(
+          current,
+          project.leaves.map((leaf) => leaf.id)
+        )
+      )
+    else if (id === 'archive-sessions')
+      setDialog({
+        kind: 'archive-sessions',
+        projectId: project.id,
+        name: project.name,
+      })
+    else if (id === 'remove')
+      setDialog({
+        kind: 'delete-project',
+        projectId: project.id,
+        name: project.name,
+      })
+    else projectCheckoutAction(id, project)
+  }
 
   const worktreeAction = (
     id: NavMenuItemId,
@@ -995,6 +1213,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return
     }
     props.onSelectLocation?.(undefined)
+    // Opening a session reads it.
+    updateMarks((current) => clearDevNavUnread(current, [leaf.id]))
     const target = source().targets.get(leaf.id)
     if (!target) return
     const sessionId = sessionForLeaf(target, props.selectedSessionId)
@@ -1177,22 +1397,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   return (
     <>
       <div class={cn('dev-sidebar', { 'dev-sidebar--open': props.compactOpen })}>
-        <ContextualSidebar
+        <WorkspaceSidebar
+          fallbackRootSelector=".dev-workspace"
           label="Workspace navigation"
           title={workspaceName()}
           open={props.compactOpen}
           onOpenChange={props.onOpenChange}
           wideViewportAtLoad={props.wideViewportAtLoad}
           restoreFocusRef={props.restoreFocusRef}
-          width={sidebarWidth.width()}
-          minimum={SIDEBAR_MIN_WIDTH}
-          maximum={SIDEBAR_MAX_WIDTH}
-          step={SIDEBAR_WIDTH_STEP}
-          resizeLabel="Resize workspace navigation"
           sidebarClass="h-full w-full"
           titleVisibility="mobile"
           footerClass="max-h-1/2 overflow-y-auto"
-          onSidebarElement={sidebarWidth.onSidebarElement}
           content={(context) => {
             const closeSheet = () => {
               if (context.mobile) props.onOpenChange(false)
@@ -1211,7 +1426,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 onCreateProject={props.fixture ? undefined : () => openNewProject()}
                 createDisabled={!production()}
                 createDisabledReason="Start the runtime to add projects."
-                onOpenProjectSettings={openProjectSettings}
+                onProjectMenuAction={projectRowAction}
                 onCreateLeaf={createLeaf}
                 onLeafMenuAction={leafAction}
                 projectsLeading={
@@ -1222,18 +1437,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 projectActions={
                   production() && !worktreesOff()
                     ? (project) => projectNewWorktree(project)
-                    : worktreesOff()
-                      ? (project) =>
-                          project.source === 'remote_only' ? undefined : (
-                            <NavRowMenu
-                              label={`Folder options for ${project.name}`}
-                              items={checkoutFolderMenu()}
-                              portalMount={context.mobile ? context.portalMount() : undefined}
-                              tooltips={!context.mobile}
-                              onSelect={(id) => projectCheckoutAction(id, project)}
-                            />
-                          )
-                      : undefined
+                    : undefined
                 }
                 collapsedProjectIds={collapsed()}
                 onProjectExpandedChange={(projectId, expanded) => {
@@ -1260,8 +1464,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             )
           }}
           footer={footer() ? () => footer() : undefined}
-          onWidthChange={sidebarWidth.onWidthChange}
-          onWidthCommit={sidebarWidth.onWidthCommit}
         />
       </div>
       <Suspense fallback={null}>
@@ -1328,6 +1530,43 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                     await afterWorktreeChange()
                     return undefined
                   }}
+                  onClose={close}
+                />
+              )
+            if (state.kind === 'rename-session')
+              return (
+                <DevNameDialog
+                  title={`Rename ${state.label}`}
+                  description="Shown wherever this session is listed."
+                  label="Session name"
+                  initialValue={state.session.title}
+                  confirmLabel="Rename"
+                  onSubmit={async (name) => {
+                    const scope = props.scope
+                    if (!scope) return 'Dev Runtime is unavailable.'
+                    const actions = await loadActions()
+                    const result = await actions.renameSession(
+                      props.runtime,
+                      scope,
+                      state.session,
+                      name
+                    )
+                    if (!result.ok) return result.message
+                    await props.onBindingsChanged()
+                    return undefined
+                  }}
+                  onClose={close}
+                />
+              )
+            if (state.kind === 'archive-sessions')
+              return (
+                <DevConfirmDialog
+                  title={`Archive every session in ${state.name}?`}
+                  description="Hides them from the list. Restore them from Archived sessions."
+                  confirmLabel="Archive sessions"
+                  onConfirm={() =>
+                    archiveSessions(liveSessionsOf(state.projectId), `${state.name}'s sessions`)
+                  }
                   onClose={close}
                 />
               )

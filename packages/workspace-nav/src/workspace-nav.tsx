@@ -60,8 +60,8 @@ export type WorkspaceNavProps = {
   createDisabled?: boolean
   /** Why adding is unavailable; shown in the tooltip and read by assistive tech while disabled. */
   createDisabledReason?: string
-  /** Opens a project's settings; each project row shows the button only when present. */
-  onOpenProjectSettings?: (project: NavProject) => void
+  /** An item of a project row's ⋯ menu (`adapter.projectRowMenu`); also its right-click menu. */
+  onProjectMenuAction?: (id: NavMenuItemId, project: NavProject) => void
   onCreateLeaf?: (project: NavProject) => void
   onLeafMenuAction?: (id: NavMenuItemId, leaf: NavLeaf, project: NavProject) => void
   /** Hover or focus on a leaf, for prefetching what selecting it shows. */
@@ -144,11 +144,15 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
       >
         {/* The heading's actions stay visible: grouping and adding a project
             are primary affordances, not hover extras. */}
-        <div class="flex min-w-0 items-center gap-1 py-1 ps-2 pe-1">
-          <Text as="h2" variant="overline" id={headingId} class="min-w-0 flex-1">
+        <div class="flex min-w-0 items-center gap-1 py-1 ps-2">
+          {/* The heading keeps its width; a narrow sidebar clips the grouping's label instead. */}
+          <Text as="h2" variant="overline" id={headingId} class="shrink-0">
             Projects
           </Text>
-          <span class="flex shrink-0 items-center gap-0.5" data-slot="workspace-nav-actions">
+          <span
+            class="flex min-w-0 flex-1 items-center justify-end gap-0.5"
+            data-slot="workspace-nav-actions"
+          >
             <DropdownMenu>
               {/* The current grouping is visible text, not only a tooltip. */}
               <DropdownMenuTrigger
@@ -157,9 +161,10 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
                 size="xs"
                 aria-label={`Group by, currently ${groupLabel()}`}
                 data-slot="workspace-nav-group-by"
+                class="min-w-0"
               >
                 <ListFilter aria-hidden="true" />
-                <span>{groupLabel()}</span>
+                <span class="truncate">{groupLabel()}</span>
                 <ChevronDown aria-hidden="true" />
               </DropdownMenuTrigger>
               <DropdownMenuContent
@@ -240,7 +245,7 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             selectedLeafId={props.selectedLeafId}
             onSelectLeaf={props.onSelectLeaf}
             onCreateLeaf={props.onCreateLeaf}
-            onOpenProjectSettings={props.onOpenProjectSettings}
+            onProjectMenuAction={props.onProjectMenuAction}
             onLeafMenuAction={props.onLeafMenuAction}
             onLeafIntent={props.onLeafIntent}
             collapsedProjectIds={props.collapsedProjectIds}

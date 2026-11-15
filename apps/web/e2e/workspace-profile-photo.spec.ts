@@ -1,5 +1,5 @@
 // The profile photo from Settings › Account replaces the user glyph on the rail's account menu
-// trigger while signed in. It stays on this device, so a guest on the same device keeps the glyph.
+// trigger, signed in or not: ADEA needs no account, and the photo never leaves this device.
 // The real shell is mounted; only the bootstrap principal is supplied.
 import type { Page } from '@playwright/test'
 
@@ -48,8 +48,14 @@ test('a signed-in account sees its profile photo on the rail', async ({ page }) 
   )
 })
 
-test('a guest keeps the user glyph even with a photo on this device', async ({ page }) => {
+test('a guest sees the photo too, as a circle inside the rail button', async ({ page }) => {
   const trigger = await openWithPhoto(page, { temporary: true })
-  await expect(trigger.locator('[data-slot="account-menu-avatar"]')).toHaveCount(0)
-  await expect(trigger.locator('svg')).toBeVisible()
+  const avatar = trigger.locator('[data-slot="account-menu-avatar"]')
+  await expect(avatar.locator('img')).toHaveAttribute('src', PHOTO)
+  // The circle is inset from the button's edge, so the button's hover tint shows around it.
+  const [button, photo] = await Promise.all([trigger.boundingBox(), avatar.boundingBox()])
+  expect(photo!.width).toBe(28)
+  expect(photo!.height).toBe(28)
+  expect(button!.width).toBeGreaterThan(photo!.width + 6)
+  await expect(avatar).toHaveCSS('border-radius', /^(9999px|50%)/)
 })

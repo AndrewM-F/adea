@@ -20,9 +20,15 @@ export function NavRowMenu(props: {
   portalMount?: HTMLElement
   /** False inside a modal sheet, where a focus tooltip would swallow Escape. */
   tooltips?: boolean
+  /**
+   * Controlled open state: the row opens this same menu on right-click, so the pointer and the
+   * keyboard reach one list of actions. Omit both to let the trigger own it.
+   */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
   return (
-    <DropdownMenu>
+    <DropdownMenu open={props.open} onOpenChange={props.onOpenChange}>
       <DropdownMenuTrigger
         as={ActionButton}
         variant="ghost"
@@ -48,9 +54,13 @@ export function NavRowMenu(props: {
               <DropdownMenuItem
                 variant={item.destructive ? 'destructive' : 'default'}
                 data-menu-item-id={item.id}
+                disabled={item.disabled}
                 onSelect={() => props.onSelect(item.id)}
               >
                 {item.label}
+                <Show when={item.hint}>
+                  <span class="ms-auto ps-4 text-2xs text-muted-foreground">{item.hint}</span>
+                </Show>
               </DropdownMenuItem>
             </>
           )}

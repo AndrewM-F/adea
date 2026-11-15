@@ -2,6 +2,7 @@ import './harness.css'
 import { render } from 'solid-js/web'
 import { For, createMemo, createSignal } from 'solid-js'
 import { TooltipProvider } from '@adea-ai/ui/components/ui/tooltip'
+import { createViewAdapter } from '../../../../packages/workspace-nav/src/adapters'
 import { WorkspaceNav } from '../../../../packages/workspace-nav/src/workspace-nav'
 import type { NavGroupMode, NavTree } from '../../../../packages/workspace-nav/src/model'
 import { workspaceNavFixtures } from './workspace-nav-fixtures'
@@ -24,6 +25,16 @@ const tree = createMemo<NavTree>(() => {
   return { activeWorkspaceId: workspace.id, workspaces: [workspace] }
 })
 
+// A host's project row menu (Dev supplies the real one); the row's ⋯ button
+// and a right-click both open it.
+const adapter = {
+  ...createViewAdapter(),
+  projectRowMenu: () => [
+    { id: 'pin' as const, label: 'Pin' },
+    { id: 'settings' as const, label: 'Project settings' },
+  ],
+}
+
 // Expansion is controlled by the host in the app (the store); the harness does
 // the same so the spec proves one project never collapses another.
 const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set())
@@ -34,7 +45,7 @@ render(
       <div class="flex w-64 flex-col p-2">
         <WorkspaceNav
           tree={tree()}
-          view="dev"
+          adapter={adapter}
           groupBy={groupBy()}
           onGroupByChange={(mode) => {
             log(`group:${mode}`)
@@ -46,7 +57,7 @@ render(
             setSelectedLeafId(leaf.id)
           }}
           onCreateProject={() => log('add-project')}
-          onOpenProjectSettings={(project) => log(`project-settings:${project.id}`)}
+          onProjectMenuAction={(id, project) => log(`project-menu:${id}:${project.id}`)}
           onCreateLeaf={(project) => log(`create-leaf:${project.id}`)}
           onLeafMenuAction={(id, leaf) => log(`leaf-menu:${id}:${leaf.id}`)}
           collapsedProjectIds={collapsed()}

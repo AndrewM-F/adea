@@ -13,7 +13,7 @@ import {
 } from './local-profile'
 
 /**
- * Settings › Account: a profile photo (shown on the side rail while signed in) and an optional
+ * Settings › Account: a profile photo (shown on the side rail) and an optional
  * username. Both stay on this device.
  */
 export function ProfileSettings(props: { readPhoto?: (file: Blob) => Promise<string> }) {
