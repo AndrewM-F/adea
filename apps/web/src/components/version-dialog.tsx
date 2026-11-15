@@ -1,6 +1,7 @@
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type { Accessor } from 'solid-js'
 import { createEffect, createSignal, Show } from 'solid-js'
+import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
 import type { UpdatesService } from '@adea-ai/workspace-ui/platform'
 import lazyComponent from './lazy-component'
@@ -21,6 +22,38 @@ const desktopUpdateAdapter = createDesktopUpdateAdapter()
 /** Adea's names for the release channels: the pre-release feed ships daily. */
 const channelLabels = { 'pre-release': 'Daily' } as const
 
+// Defined only by the desktop build (vite.desktop.config.ts); absent from the web build.
+declare const __ADEA_DEVELOPER_APP__: boolean | undefined
+/** Adea (Dev): the shell runs from the checkout with the UI on the Vite dev server. */
+const developerApp = typeof __ADEA_DEVELOPER_APP__ !== 'undefined' && __ADEA_DEVELOPER_APP__
+
+/**
+ * Adea (Dev) has no release channel to pick and nothing to install: it follows the
+ * GitButler workspace (latest main plus the applied branches) and reloads as it changes.
+ */
+function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; open?: boolean }) {
+  return (
+    <ModalDialog
+      open={props.open ?? false}
+      onClose={() => props.onOpenChange?.(false)}
+      title="Adea (Dev)"
+      description={`Version ${packageVersion} · Dev (auto)`}
+    >
+      <div class="flex flex-col gap-3 text-sm text-muted-foreground">
+        <p>
+          This app runs from your GitButler workspace: the latest main plus every branch you have
+          applied. It updates the workspace from main every few minutes, and edits reload in this
+          window, so there is nothing to build or install.
+        </p>
+        <p>
+          A branch that conflicts with main is unapplied and announced in a notification. Rebase it,
+          then apply it again in GitButler.
+        </p>
+      </div>
+    </ModalDialog>
+  )
+}
+
 export function VersionDialog(props: {
   channelService?: UpdatesService
   onOpenChange?: (open: boolean) => void
@@ -35,6 +68,9 @@ export function VersionDialog(props: {
   createEffect(() => {
     if (props.open) setHasOpened(true)
   })
+
+  if (developerApp)
+    return <DeveloperAppVersion open={props.open} onOpenChange={props.onOpenChange} />
 
   return (
     <Show when={hasOpened()}>
