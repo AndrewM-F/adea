@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.135.2](https://gitlab.com/adea-ai/ade/adea/compare/v0.135.1...v0.135.2) (2026-11-15)
+
+
+### Bug Fixes
+
+* **desktop:** bound idle relay approval polling ([c138df8](https://gitlab.com/adea-ai/ade/adea/commit/c138df8f59aea723f1b3b3178b2ebfc2e6112143))
+
 ## [0.135.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.135.0...v0.135.1) (2026-11-15)
 
 
