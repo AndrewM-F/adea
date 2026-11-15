@@ -47,7 +47,6 @@ import {
 } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
-import { TOAST_REGION_HOTKEY } from '@adea-ai/dev-view/shortcuts'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from 'lucide-solid'
@@ -702,6 +701,12 @@ const relayApprovalLabel = (count: number) =>
   count === 1 ? '1 request waiting' : `${count} requests waiting`
 
 const THREADS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
+/**
+ * The toast stack's focus hotkey. The library default, Alt+T, also fires on Dev view's New agent
+ * terminal chord. Dev view keeps the same value; it is repeated here because this file may load
+ * the Dev package only through its dynamic import.
+ */
+const TOAST_REGION_HOTKEY: string[] = ['altKey', 'shiftKey', 'KeyT']
 
 /**
  * Agent view's Threads sidebar starts open; a device remembers closing it. A
