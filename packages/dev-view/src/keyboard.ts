@@ -31,7 +31,8 @@ export type DevShortcutActions = {
   newSession(): void
 }
 
-const isMacPlatform = () => typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+export const isMacPlatform = () =>
+  typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
 
 /** Whether the event came from inside a terminal pane (its grid, input line or search field). */
 export function isTerminalTarget(target: EventTarget | null): boolean {

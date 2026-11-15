@@ -45,8 +45,8 @@ const canonicalUtilitySides: Readonly<Record<DevUtilityPane, 'left' | 'right'>> 
   agents: 'right',
   history: 'right',
 }
-/** Left panes (files/source control) open at the 288 step. */
-const defaultLeftUtilitySize = 288
+/** Left panes (files/source control) open at their narrowest step, 240. */
+const defaultLeftUtilitySize = 240
 /** Right panes (browser/devices/agents/history) open at the 336 step; the layout clamps them. */
 const defaultRightUtilitySize = 336
 /**
@@ -58,9 +58,12 @@ const defaultRightUtilitySize = 336
  * to an old default also resolves to the new one, because the two states
  * cannot be told apart on disk.
  * - right 512: the v0.83.0 default.
- * - left 336: the default until the files sidebar opened narrower.
+ * - left 336, then 288: the defaults before the files sidebar opened at its narrowest step.
  */
-const legacyDefaultUtilitySize = { left: 336, right: 512 } as const
+const legacyDefaultUtilitySize: Readonly<Record<'left' | 'right', readonly number[]>> = {
+  left: [336, 288],
+  right: [512],
+}
 const currentDefaultUtilitySize = {
   left: defaultLeftUtilitySize,
   right: defaultRightUtilitySize,
@@ -68,8 +71,8 @@ const currentDefaultUtilitySize = {
 
 /**
  * Applies the stored-legacy-default resolution to the six normalized utility
- * panes. Idempotent: neither current default re-matches its side's legacy
- * width. The map preserves the fixed document cardinality, so the tuple cast
+ * panes. Idempotent: neither current default re-matches one of its side's
+ * legacy widths. The map preserves the fixed document cardinality, so the tuple cast
  * stays exact.
  */
 function resolveLegacyDefaults(
@@ -80,8 +83,11 @@ function resolveLegacyDefaults(
     const current = currentDefaultUtilitySize[entry.side]
     return {
       ...entry,
-      size: entry.size === legacy ? current : entry.size,
-      lastNonzeroSize: entry.lastNonzeroSize === legacy ? current : entry.lastNonzeroSize,
+      size: legacy.includes(entry.size) ? current : entry.size,
+      lastNonzeroSize: legacy.includes(entry.lastNonzeroSize) ? current : entry.lastNonzeroSize,
+      // The files sidebar no longer expands over the workspace, so a stored expanded state
+      // (which has no button to leave it) opens at its width.
+      fullWidth: entry.side === 'left' ? false : entry.fullWidth,
     }
   }) as unknown as DevLayoutPreferencesV2['utility']
 }

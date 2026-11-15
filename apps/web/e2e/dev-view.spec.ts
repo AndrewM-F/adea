@@ -1199,9 +1199,9 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   await expect
     .poll(async () => Number(await rightSeparator.getAttribute('aria-valuemax')))
     .toBeGreaterThanOrEqual(1680)
-  // The left pane opens at its 288 default, between the 240 floor and the 384
-  // cap: shrink first so both drags land on a movable step.
-  await dragAt(leftSeparator, 'top', -64)
+  // The left pane opens at its 240 floor, under the 384 cap: widen it so both
+  // drags and the keyboard step below land on a movable step.
+  await dragAt(leftSeparator, 'top', 64)
   await dragAt(leftSeparator, 'bottom', 64)
   await leftSeparator.focus()
   const leftBeforeKeyboard = Number(await leftSeparator.getAttribute('aria-valuenow'))

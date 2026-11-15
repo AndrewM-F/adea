@@ -45,6 +45,85 @@ export function groupStatus(status: Pick<GitStatus, 'entries'>): GroupedStatus {
   return { staged, unstaged, untracked, conflicted }
 }
 
+export type CheckState = 'checked' | 'unchecked' | 'indeterminate'
+
+/**
+ * One row of the Changes list: a changed path shown once, whether its changes are staged,
+ * unstaged or both. The list model (one merged list, a three-state stage box per row and one for
+ * the whole list) is adapted from Terax's source control panel; see NOTICE.
+ */
+export type ChangeEntry = Readonly<{
+  path: string
+  /** The last path segment. */
+  name: string
+  /** The folder the file is in, relative to the worktree; empty at its root. */
+  directory: string
+  /** The status letter the row shows: the worktree's change when there is one, else the index's. */
+  code: string
+  /** Staged in full, not at all, or in part (staged with later edits on top). */
+  check: CheckState
+  /** The side a click on the row shows: the worktree's changes when there are any. */
+  diffMode: 'worktree' | 'staged'
+  untracked: boolean
+  conflicted: boolean
+  /** Has tracked worktree changes, so Discard applies. */
+  discardable: boolean
+}>
+
+function splitPath(path: string): { name: string; directory: string } {
+  const index = path.lastIndexOf('/')
+  return index < 0
+    ? { name: path, directory: '' }
+    : { name: path.slice(index + 1), directory: path.slice(0, index) }
+}
+
+/** The Changes list: conflicts first, then every other changed path in the order git reported. */
+export function changeEntries(status: Pick<GitStatus, 'entries'>): readonly ChangeEntry[] {
+  const grouped = groupStatus(status)
+  const conflicted = new Set(grouped.conflicted)
+  const rows: ChangeEntry[] = []
+  for (const entry of [
+    ...grouped.conflicted,
+    ...status.entries.filter((e) => !conflicted.has(e)),
+  ]) {
+    const isConflict = conflicted.has(entry)
+    const staged = !isConflict && !entry.untracked && entry.staged !== '.'
+    const unstaged = isConflict || entry.untracked || entry.unstaged !== '.'
+    if (!staged && !unstaged) continue
+    rows.push({
+      path: entry.path.relativePath,
+      ...splitPath(entry.path.relativePath),
+      code: isConflict ? '!' : entry.untracked ? 'U' : unstaged ? entry.unstaged : entry.staged,
+      check: staged ? (unstaged ? 'indeterminate' : 'checked') : 'unchecked',
+      diffMode: unstaged ? 'worktree' : 'staged',
+      untracked: entry.untracked,
+      conflicted: isConflict,
+      discardable: !isConflict && !entry.untracked && entry.unstaged !== '.',
+    })
+  }
+  return rows
+}
+
+/** The list's own stage box: checked when every row is staged in full. */
+export function listCheckState(rows: readonly ChangeEntry[]): CheckState {
+  if (rows.length === 0) return 'unchecked'
+  if (rows.every((row) => row.check === 'checked')) return 'checked'
+  return rows.some((row) => row.check !== 'unchecked') ? 'indeterminate' : 'unchecked'
+}
+
+/** What a row shows for its status letter, for the tooltip and assistive names. */
+export function changeLabel(row: Pick<ChangeEntry, 'code'>): string {
+  if (row.code === '!') return 'conflict'
+  if (row.code === 'U') return 'untracked'
+  return statusLabel(row.code)
+}
+
+/** The row a list key moves to from `current`, clamped to the list. */
+export function moveChangeFocus(count: number, current: number, step: 1 | -1): number {
+  if (count === 0) return -1
+  return Math.min(count - 1, Math.max(0, current + step))
+}
+
 /** Human label for a porcelain code (editor-facing copy). */
 export function statusLabel(code: string): string {
   switch (code) {
@@ -71,12 +150,11 @@ export function statusLabel(code: string): string {
   }
 }
 
-/** The commit box placeholder, counting each staged path once: an entry
- *  with both staged and unstaged edits is still one staged file. */
-export function commitPlaceholder(grouped: Pick<GroupedStatus, 'staged'>): string {
-  const count = grouped.staged.length
-  if (count === 0) return 'Commit message (nothing staged)'
-  return `Commit message (${count.toLocaleString('en-US')} staged ${count === 1 ? 'file' : 'files'})`
+/** The Commit button's tooltip: what a press commits, or why it cannot. */
+export function commitHint(staged: number, hasMessage: boolean, shortcut: string): string {
+  if (staged === 0) return 'Stage changes to commit'
+  if (!hasMessage) return 'Enter a commit message'
+  return `Commit ${staged.toLocaleString('en-US')} staged ${staged === 1 ? 'file' : 'files'} (${shortcut})`
 }
 
 /** A pane notice in sentence case: provider and runtime messages arrive as

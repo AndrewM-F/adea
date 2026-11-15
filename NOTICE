@@ -300,6 +300,17 @@ adapted from the Terax explorer icon engine
 Version 2.0. The Files / Source control switcher follows Terax's
 `SidebarRail.tsx`.
 
+The Dev View Source control pane's layout and list model
+(`packages/dev-view/src/source-control/source-control-pane.tsx` and
+`changeEntries` in `source-control-model.ts`: a commit box over one Changes list
+with a stage box per row and one for the list, hover Discard and the list keys)
+are adapted from the Terax source control panel
+(https://github.com/crynta/terax-ai,
+`src/modules/source-control/SourceControlPanel.tsx` and
+`useSourceControlPanel.ts`, revision
+`8d68145`). Copyright the Terax authors. Licensed under the Apache License,
+Version 2.0.
+
 The icons themselves come from the Catppuccin VS Code icon theme
 (https://github.com/catppuccin/vscode-icons), distributed as
 @iconify-json/catppuccin:
