@@ -60,6 +60,11 @@ function reachableTerminalIds(state: LayoutSnapshot): Set<string> {
   return ids
 }
 
+/** Whether a layout still shows this terminal in a pane, or can reopen a pane that does. */
+export function terminalReachable(state: LayoutSnapshot, terminalId: string): boolean {
+  return reachableTerminalIds(state).has(terminalId)
+}
+
 /**
  * The split terminals a layout change left with no way back: shown or reopenable before, neither
  * after. A closed pane stays reopenable until the next split or move clears the undo history, so

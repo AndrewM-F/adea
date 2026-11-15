@@ -3,6 +3,7 @@ import type {
   DevCommand,
   DevReply,
   PaneLeaf,
+  PaneNode,
   Scope,
   TerminalRecord,
 } from '@adea-ai/types/dev-runtime'
@@ -14,6 +15,7 @@ import {
   isTerminalPlaceholderLeaf,
   launchWithin,
   replaceLeaf,
+  terminalReachable,
   terminalsLeftBehind,
   terminatesOnLastClose,
 } from '../src/terminal/terminal-close'
@@ -487,6 +489,9 @@ const rowOf = (id: string, first: PaneLeaf, second: PaneLeaf) => ({
   children: [first, second] as [PaneLeaf, PaneLeaf],
 })
 
+const listed = (command: DevCommand) =>
+  success(command, { items: [record()], observedAt: '2026-10-07T20:00:00.000Z' })
+
 describe('terminals whose pane is gone for good', () => {
   const shell = boundLeaf('dev-terminal-1', 'shell')
   const harness = boundLeaf('dev-terminal-2', 'harness')
@@ -548,5 +553,55 @@ describe('terminals whose pane is gone for good', () => {
         ended: new Set(['primary']),
       })
     ).toBeUndefined()
+  })
+
+  test('a queued cleanup is dropped when the terminal has a pane again before it is sent', async () => {
+    // Cmd+W on the harness pane, then a split: the undo entry is gone and the cleanup is queued.
+    const fresh = boundLeaf('dev-terminal-3', 'fresh')
+    const split = { center: rowOf('dev-split-3', shell, fresh), closed: [] }
+    let layout: { center: PaneNode; closed: { center: PaneNode }[] } = split
+    expect(
+      terminalsLeftBehind({ before: closed, after: split, primaryTerminalId: undefined })
+    ).toEqual(['harness'])
+
+    const commands: DevCommand[] = []
+    let answerList!: (reply: DevReply) => void
+    const run = (terminalId: string) =>
+      terminateSessionTerminal({
+        scope,
+        runtimeSessionId: session,
+        worktreeId: worktree,
+        terminalId,
+        stillWanted: () => !terminalReachable(layout, terminalId),
+        execute: (command) => {
+          commands.push(command)
+          if (command.operation !== 'dev.terminal.list')
+            return Promise.resolve(success(command, record({ state: 'terminating' })))
+          return new Promise<DevReply>((resolve) => {
+            answerList = (reply) => resolve(reply)
+          })
+        },
+      })
+    // While the record is being read, the default harness is asked for: its run is still alive, so
+    // the same terminal is shown again in a new pane.
+    const pending = run(primary)
+    layout = {
+      center: rowOf('dev-split-4', split.center.children[0], boundLeaf('dev-terminal-4', primary)),
+      closed: [],
+    }
+    answerList(listed(commands[0]!))
+    expect(await pending).toBe(false)
+    expect(commands.map((command) => command.operation)).toEqual(['dev.terminal.list'])
+
+    // A terminal that is still left behind when its record arrives is ended as before.
+    commands.length = 0
+    layout = split
+    const orphan = run(primary)
+    answerList(listed(commands[0]!))
+    expect(await orphan).toBe(true)
+    expect(commands.map((command) => command.operation)).toEqual([
+      'dev.terminal.list',
+      'dev.terminal.terminate',
+    ])
   })
 })
