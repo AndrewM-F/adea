@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.134.1](https://gitlab.com/adea-ai/ade/adea/compare/v0.134.0...v0.134.1) (2026-11-15)
+
+
+### Bug Fixes
+
+* **ci:** build only pending npm packages ([a4ea1ec](https://gitlab.com/adea-ai/ade/adea/commit/a4ea1ecc90127a907e046067be99698293675d86))
+* Home livelock, plugins catalog and skills without an account, browser lanes ([1e847a2](https://gitlab.com/adea-ai/ade/adea/commit/1e847a2b2244338ffc63e6031c33687fd8a9e3c4))
+
+
+### CI
+
+* move full Adea suites off the merge request path ([efa89c4](https://gitlab.com/adea-ai/ade/adea/commit/efa89c47a24795607d366e2dfc32c735f98b0c78))
+
 ## [0.134.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.133.0...v0.134.0) (2026-11-15)
 
 
