@@ -159,7 +159,7 @@ never downloads the private engine archive.
 
 The client build runs `node scripts/check-desktop-sim-payload.mjs --client
 apps/web/dist-desktop/client`. The release workflow's contents gate
-(`scripts/verify-release-payload.mjs`) checks the app archive, rejecting engine
+(`apps/desktop/scripts/verify-release-payload.mjs`) checks the app archive, rejecting engine
 paths and scene binaries before publication. These checks prove payload exclusion for the artifact inspected;
 they do not prove that a hosted service is deployed or entitled.
 

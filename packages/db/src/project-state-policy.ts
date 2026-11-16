@@ -32,13 +32,13 @@
 // reads that version under the project-row lock and compares it in the same
 // transaction as the channel cascade and event writes.
 import type { ProjectSummary, UserPrincipalRef } from '@adea-ai/types'
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, type SQL, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { requireProjectAccessScope, requireProjectWrite } from './project-access'
 import { projectSummary } from './project-summary'
 import { channels, projects } from './schema'
-import { appendWorkspaceEvent } from './transactions'
+import { appendWorkspaceEvent, appendWorkspaceEvents } from './transactions'
 import {
   decideProjectStatePromotion,
   ProjectStatePromotionError,
@@ -98,6 +98,54 @@ export async function lockProjectForStateChange(
 }
 
 /**
+ * Move a project's locked channels to their new state in one compare-and-swap
+ * statement: each channel moves only from the `version` observed under its row
+ * lock and only if it still matches `from`, and every channel must move or the
+ * transaction aborts. The events follow in channel id order, appended together.
+ */
+async function cascadeChannelState(
+  transaction: AgentHqTransaction,
+  workspaceId: string,
+  projectId: string,
+  principal: UserPrincipalRef,
+  observed: readonly Readonly<{ id: string; version: number }>[],
+  change: Readonly<{
+    eventType: 'channel.archived' | 'channel.restored'
+    from: SQL | undefined
+    set: Readonly<{
+      archiveSource: 'individual' | 'project_cascade'
+      lifecycleState: 'active' | 'archived'
+    }>
+  }>
+): Promise<void> {
+  if (observed.length === 0) return
+  const moved = await transaction
+    .update(channels)
+    .set({ ...change.set, updatedAt: new Date(), version: sql`${channels.version} + 1` })
+    .where(
+      and(
+        eq(channels.workspaceId, workspaceId),
+        change.from,
+        sql`(${channels.id}, ${channels.version}) in (${sql.join(
+          observed.map(({ id, version }) => sql`(${id}::uuid, ${version}::integer)`),
+          sql`, `
+        )})`
+      )
+    )
+    .returning({ id: channels.id })
+  if (moved.length !== observed.length) throw new ProjectStateConflictError()
+  await appendWorkspaceEvents(
+    transaction,
+    workspaceId,
+    observed.map((channel) => ({
+      eventType: change.eventType,
+      payload: { actorUserId: principal.userId, channelId: channel.id, projectId },
+      workspaceId,
+    }))
+  )
+}
+
+/**
  * Archive every active channel of a project as the project cascade. The set
  * is marked `project_cascade` so a later promotion knows exactly which
  * channels it may wake; channels already archived individually stay
@@ -121,31 +169,11 @@ export async function archiveProjectChannels(
     )
     .orderBy(asc(channels.id))
     .for('update')
-  for (const channel of projectChannels) {
-    const [archived] = await transaction
-      .update(channels)
-      .set({
-        archiveSource: 'project_cascade',
-        lifecycleState: 'archived',
-        updatedAt: new Date(),
-        version: channel.version + 1,
-      })
-      .where(
-        and(
-          eq(channels.id, channel.id),
-          eq(channels.workspaceId, workspaceId),
-          eq(channels.lifecycleState, 'active'),
-          eq(channels.version, channel.version)
-        )
-      )
-      .returning({ id: channels.id })
-    if (!archived) throw new ProjectStateConflictError()
-    await appendWorkspaceEvent(transaction, {
-      eventType: 'channel.archived',
-      payload: { actorUserId: principal.userId, channelId: channel.id, projectId },
-      workspaceId,
-    })
-  }
+  await cascadeChannelState(transaction, workspaceId, projectId, principal, projectChannels, {
+    eventType: 'channel.archived',
+    from: eq(channels.lifecycleState, 'active'),
+    set: { archiveSource: 'project_cascade', lifecycleState: 'archived' },
+  })
   return projectChannels.length
 }
 
@@ -175,32 +203,14 @@ export async function restoreProjectChannels(
     )
     .orderBy(asc(channels.id))
     .for('update')
-  for (const channel of projectChannels) {
-    const [restored] = await transaction
-      .update(channels)
-      .set({
-        archiveSource: 'individual',
-        lifecycleState: 'active',
-        updatedAt: new Date(),
-        version: channel.version + 1,
-      })
-      .where(
-        and(
-          eq(channels.id, channel.id),
-          eq(channels.workspaceId, workspaceId),
-          eq(channels.lifecycleState, 'archived'),
-          eq(channels.archiveSource, 'project_cascade'),
-          eq(channels.version, channel.version)
-        )
-      )
-      .returning({ id: channels.id })
-    if (!restored) throw new ProjectStateConflictError()
-    await appendWorkspaceEvent(transaction, {
-      eventType: 'channel.restored',
-      payload: { actorUserId: principal.userId, channelId: channel.id, projectId },
-      workspaceId,
-    })
-  }
+  await cascadeChannelState(transaction, workspaceId, projectId, principal, projectChannels, {
+    eventType: 'channel.restored',
+    from: and(
+      eq(channels.lifecycleState, 'archived'),
+      eq(channels.archiveSource, 'project_cascade')
+    ),
+    set: { archiveSource: 'individual', lifecycleState: 'active' },
+  })
   return projectChannels.length
 }
 

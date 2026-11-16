@@ -1,5 +1,7 @@
 import { chromium, type FullConfig } from '@playwright/test'
 
+import { assertE2eDatabaseReady } from './database-preflight'
+
 /**
  * Global setup: load the app shells once before the first test.
  *
@@ -9,7 +11,8 @@ import { chromium, type FullConfig } from '@playwright/test'
  * that cold load ran past the first test's 20 s wait, so whichever spec a shard
  * happened to start with failed its first attempt. This walk pays that cost
  * once, outside any test's budget. A failed warm-up is only logged: the tests
- * themselves still report a real outage.
+ * themselves still report a real outage. A missing database role or database is
+ * the exception: it fails the run here, in seconds, instead.
  */
 export default async function warmDevServer(config: FullConfig): Promise<void> {
   if (process.env.PERF_BASE_URL) return
@@ -18,6 +21,7 @@ export default async function warmDevServer(config: FullConfig): Promise<void> {
     config.projects.find((candidate) => candidate.name === 'dev-server') ?? config.projects[0]
   const baseURL = project?.use.baseURL
   if (!baseURL) return
+  assertE2eDatabaseReady(config.webServer?.env?.DATABASE_URL ?? process.env.DATABASE_URL)
   const started = Date.now()
   const browser = await chromium.launch()
   try {

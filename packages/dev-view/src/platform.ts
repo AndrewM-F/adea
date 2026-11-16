@@ -20,22 +20,15 @@ export type DevRuntimeAvailability =
   | Readonly<{ status: 'ready' }>
   | Readonly<{ status: 'unavailable'; reason: DevErrorCode; keyringProblem?: DevKeyringProblem }>
 
-/**
- * The authoritative Dev workspace projection: groups, projects, and canonical
- * `RuntimeSession` records from the runtime service. Optional versioning and
- * freshness fields are carried when the provider maps them; the production
- * selection uses them for reorder concurrency and stale detection, and never
- * invents them when absent.
- */
+/** The projected code source of one Dev project binding. */
+export type DevProjectSource = 'local_repo' | 'remote_only' | 'none'
+
 /**
  * The Dev register's flat projection: one entry per local repository binding,
  * keyed by the cloud project id. The register holds no names, order, or
  * groups — the cloud project list owns those — so hosts supply display names
  * through `DevProjectNames` and order follows the projection.
  */
-/** The projected code source of one Dev project binding. */
-export type DevProjectSource = 'local_repo' | 'remote_only' | 'none'
-
 export type DevWorkspaceProjection = Readonly<{
   observedAt?: string
   projects: readonly Readonly<{

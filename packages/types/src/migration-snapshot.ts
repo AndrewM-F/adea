@@ -500,7 +500,7 @@ export type LegacyAudienceQuarantineSnapshotRecord = Readonly<{
 }>
 
 /** The canonical lifecycle values reported by the runtime's session read. */
-const nativeSessionLifecycles = [
+export const nativeSessionLifecycles = [
   'preparing',
   'ready',
   'active',
@@ -758,10 +758,7 @@ function isTimestamp(value: unknown): boolean {
 
 /** A persisted expiry: `null` (never expires) or a non-empty string that parses as an instant. */
 function isNullableTimestamp(value: unknown): boolean {
-  return (
-    value === null ||
-    (typeof value === 'string' && value.length > 0 && Number.isFinite(Date.parse(value)))
-  )
+  return value === null || isTimestamp(value)
 }
 
 function isInList<T extends string>(value: unknown, values: readonly T[]): value is T {
@@ -1092,13 +1089,7 @@ export function migrationSnapshotRecordIssue(
         identifierField('audienceWorkspaceId', record.audienceWorkspaceId),
         identifierField('artifactId', record.artifactId),
         check('checksumSha256', isDigest(record.checksumSha256)),
-        check(
-          'expiresAt',
-          record.expiresAt === null ||
-            (typeof record.expiresAt === 'string' &&
-              record.expiresAt.length > 0 &&
-              Number.isFinite(Date.parse(record.expiresAt)))
-        ),
+        check('expiresAt', isNullableTimestamp(record.expiresAt)),
         check('version', isNonNegativeSafeInteger(record.version) && record.version > 0),
         check('revision', isNonNegativeSafeInteger(record.revision) && record.revision > 0),
         check('revokedAt', isNullableTimestamp(record.revokedAt)),

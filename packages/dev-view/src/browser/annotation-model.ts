@@ -185,13 +185,16 @@ export function isPreviewAnnotationPayload(value: unknown): value is PreviewAnno
         typeof stroke.width === 'number' &&
         Number.isFinite(stroke.width) &&
         Array.isArray(stroke.points) &&
-        stroke.points.every((point) =>
-          isRect({
-            x: (point as { x: number }).x,
-            y: (point as { y: number }).y,
-            width: 1,
-            height: 1,
-          })
+        stroke.points.every(
+          (point) =>
+            typeof point === 'object' &&
+            point !== null &&
+            isRect({
+              x: (point as { x: unknown }).x,
+              y: (point as { y: unknown }).y,
+              width: 1,
+              height: 1,
+            })
         ) &&
         isRect(stroke.bounds)
       )

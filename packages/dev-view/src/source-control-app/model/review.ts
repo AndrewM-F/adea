@@ -10,6 +10,7 @@ import {
   approvalsMet,
   changesRequested,
   reviewFacet,
+  sameLogin,
   viewerIsAuthor,
   viewerIsRequested,
 } from './status'
@@ -21,8 +22,6 @@ export type ReviewCopy = Readonly<{
   approve: string
   requestChanges: string
 }>
-
-const sameLogin = (left: string, right: string) => left.toLowerCase() === right.toLowerCase()
 
 export function reviewCopy(pr: PullRequestView, viewer: string | undefined): ReviewCopy {
   const own = viewerIsAuthor(pr, viewer)

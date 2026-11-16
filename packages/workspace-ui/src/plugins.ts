@@ -418,6 +418,13 @@ export function createRegistryPluginsProvider(
           : 'This plugin has no portable Agent Plugins components for this catalog release'
       )
     }
+    // A release with Agent Plugins components activates only under a verified installation plan,
+    // which Control Plane does not serve to the cloud. It fails closed here, without a request.
+    if (release.agentPlugins)
+      throw new MarketplaceCatalogError(
+        'unavailable',
+        'This plugin cannot be enabled from this workspace yet'
+      )
     const installationInstanceDigest = await canonicalDigest({
       pluginId,
       userId,
@@ -425,38 +432,6 @@ export function createRegistryPluginsProvider(
     })
     assertScopeIsCurrent(scope)
     const installationInstanceId = `marketplace:${installationInstanceDigest.slice('sha256:'.length)}`
-    let installationPlan: WorkspacePluginDefinition['installationPlan']
-    if (release.agentPlugins) {
-      const plan = await apiClient().requestMarketplaceInstallPlan(workspaceId, {
-        instanceId: installationInstanceId,
-        pluginId,
-        releaseId: release.releaseId,
-        requestedHarness,
-        workspaceIdentity: { userId, workspaceId },
-      })
-      assertScopeIsCurrent(scope)
-      if (
-        plan.planVersion !== 2 ||
-        plan.pluginId !== pluginId ||
-        plan.releaseId !== release.releaseId ||
-        plan.instanceId !== installationInstanceId ||
-        plan.allowedToActivate !== false ||
-        plan.approvalRequired !== true
-      ) {
-        state = 'verification-failure'
-        throw new MarketplaceCatalogError(
-          'verification-failure',
-          'Control Plane returned an invalid or mismatched installation plan'
-        )
-      }
-      installationPlan = {
-        allowedToActivate: false,
-        approvalRequired: true,
-        compatibility: plan.compatibility,
-        planVersion: 2,
-        strategy: plan.strategy,
-      }
-    }
     const idempotencyDigest = await canonicalDigest({
       canonicalContentDigest: release.canonicalContentDigest,
       installationInstanceId,
@@ -499,10 +474,7 @@ export function createRegistryPluginsProvider(
     }
     // Same omission as the stale-cache read: a post-install refresh dropped the
     // brand marks it had just been displaying.
-    const mapped = mapRegistryCatalog(cache.catalog, cache.installations, cache.brandMarks)
-    return mapped.map((candidate) =>
-      candidate.id === pluginId && installationPlan ? { ...candidate, installationPlan } : candidate
-    )
+    return mapRegistryCatalog(cache.catalog, cache.installations, cache.brandMarks)
   }
 
   const requestUninstall = async (pluginId: string): Promise<readonly WorkspacePlugin[]> => {

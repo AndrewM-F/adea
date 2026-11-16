@@ -11,11 +11,6 @@
       "development": "./src/index.ts",
       "import": "./dist/index.js"
     },
-    "./workspace-scene": {
-      "types": "./dist/workspace-scene.d.ts",
-      "development": "./src/workspace-scene.ts",
-      "import": "./dist/workspace-scene.js"
-    },
     "./scene-graph": {
       "types": "./dist/scene-graph/index.d.ts",
       "development": "./src/scene-graph/index.ts",

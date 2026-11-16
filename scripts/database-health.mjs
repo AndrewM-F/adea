@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 import { inspectDatabaseConfiguration } from './database-config.mjs'
 import { assertLocalTestTargets } from './test-target-guard.mjs'
 
+class QueryFailure extends Error {}
+
 const PRIVILEGE_QUERY = [
   'SELECT current_user,',
   "has_schema_privilege(current_user, 'app', 'CREATE'),",
@@ -61,7 +63,7 @@ export function queryPrivileges(rawUrl, { spawn = spawnSync, inherited = process
     throw new Error('psql is required for the database health check')
   }
   if (result.status !== 0) {
-    throw new Error('Database health query failed; connection details were redacted')
+    throw new QueryFailure('Database health query failed; connection details were redacted')
   }
 
   const values = result.stdout.trim().split('|')
@@ -74,6 +76,21 @@ export function queryPrivileges(rawUrl, { spawn = spawnSync, inherited = process
     elevated: values.slice(3).some((value) => value === 't'),
     role: values[0],
   }
+}
+
+/**
+ * The local database and roles were renamed from agent_hq* to adea*. A machine set up before that
+ * still has the old names in its Compose volume, so a failing local check names the one-time fix.
+ */
+export function legacyNameHint(env = process.env) {
+  try {
+    const url = new URL(env.DATABASE_URL ?? '')
+    const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost'
+    if (!loopback || url.pathname !== '/adea') return null
+  } catch {
+    return null
+  }
+  return 'If this machine was set up before the rename, its PostgreSQL still has the agent_hq database and roles: run `bun run db:rename-local` once.'
 }
 
 function main() {
@@ -106,6 +123,9 @@ function main() {
     )
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Database health check failed')
+    // Only a failed connection can be the old names; a privilege refusal reached the server.
+    const hint = error instanceof QueryFailure ? legacyNameHint(process.env) : null
+    if (hint) console.error(hint)
     process.exitCode = 1
   }
 }

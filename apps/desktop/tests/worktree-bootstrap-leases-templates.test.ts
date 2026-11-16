@@ -491,6 +491,60 @@ describe('dependency-template cache', () => {
     }
   })
 
+  test('materializing a large template lets the event loop turn between clones', async () => {
+    const dir = scratch()
+    try {
+      const repo = initRepo(join(dir, 'repo'))
+      const worktree = join(dir, 'feature')
+      git(repo, ['worktree', 'add', worktree, '-b', 'feature'])
+      const identity = directoryIdentity(worktree).identity
+      const cache = createTemplateCache({ dataDir: dir })
+      const build = await cache.beginBuild({
+        scope,
+        projectId: 'proj',
+        components,
+        approval: { method: 'owner_setting', reference: 'r' },
+      })
+      for (let dependency = 0; dependency < 60; dependency += 1) {
+        const path = join(build.stagingDir, 'node_modules', `dep-${dependency}`)
+        mkdirSync(path, { recursive: true })
+        for (let file = 0; file < 50; file += 1) writeFileSync(join(path, `f${file}.js`), '')
+      }
+      await build.commit()
+      let longest = 0
+      let last = performance.now()
+      const gaps = setInterval(() => {
+        const now = performance.now()
+        longest = Math.max(longest, now - last)
+        last = now
+      }, 1)
+      const started = performance.now()
+      let result
+      try {
+        result = await cache.materialize({
+          scope,
+          projectId: 'proj',
+          validityDigest: computeValidityDigest(components),
+          worktreeRoot: worktree,
+          worktreeIdentity: identity,
+        })
+        // One more tick, so a block that ran right up to the answer is measured too.
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      } finally {
+        clearInterval(gaps)
+      }
+      const total = performance.now() - started
+      expect(result.copied).toBe(3000)
+      // Before: the 3,000 clones ran as one synchronous loop, most of the whole call; the scan
+      // and the content proof before them blocked for about a third of it.
+      expect(longest).toBeLessThan(total / 3)
+      // Before the scan and the proof were sliced: 90-140 ms in one block here; after, about 20 ms.
+      expect(longest).toBeLessThan(60)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 20_000)
+
   test('materializes via CoW clones into a proven worktree; stale digest refuses', async () => {
     const dir = scratch()
     try {

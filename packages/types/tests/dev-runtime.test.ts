@@ -623,6 +623,29 @@ describe('Dev Runtime reply envelope', () => {
     ).toThrow('unknown key')
   })
 
+  test('refuses an operation name every object inherits', () => {
+    const base = {
+      schemaVersion: 1,
+      requestId: '00000000-0000-4000-8000-000000000004',
+      ok: false,
+      error: { code: 'unavailable', retryable: true, message: 'Project data is unavailable' },
+    }
+    for (const operation of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+      expect(() => decodeDevReply({ ...base, operation })).toThrow('unknown operation')
+      expect(() =>
+        decodeDevReply({
+          ...base,
+          operation,
+          ok: true,
+          value: {},
+          observedAt: '2026-09-15T12:00:00.000Z',
+        })
+      ).toThrow('unknown operation')
+      const request = command('dev.project.get', {})
+      expect(() => decodeDevCommand({ ...request, operation })).toThrow('unknown operation')
+    }
+  })
+
   test('fails closed for success DTOs until their provider-owned decoder lands', () => {
     expect(() =>
       decodeDevReply({
@@ -1138,6 +1161,9 @@ describe('Dev Runtime authenticated channel (M10 #33)', () => {
     expect(() => decodeDevStreamGrant({ ...grant, protocol: 'terminal-bytes-v2' })).toThrow(
       'protocol'
     )
+    // A name every object inherits is not a protocol.
+    for (const protocol of ['toString', 'constructor', '__proto__'])
+      expect(() => decodeDevStreamGrant({ ...grant, protocol })).toThrow('protocol')
     expect(() => decodeDevStreamGrant({ ...grant, direction: 'write' })).not.toThrow()
     expect(() => decodeDevStreamGrant({ ...grant, fromSequence: '01' })).toThrow('uint64')
     expect(() => decodeDevStreamGrant({ ...grant, maxFrameBytes: 0 })).toThrow('maxFrameBytes')

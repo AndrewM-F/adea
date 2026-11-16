@@ -1,6 +1,9 @@
 // Mixed-version Pi host store inspection is deterministic and mocked; these tests never inspect
 // or signal a live process.
 import { describe, expect, test } from 'bun:test'
+import { closeSync, mkdtempSync, openSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   confirmLegacyPiHosts,
@@ -60,9 +63,9 @@ const holders = (inspection: LegacyStoreInspection) => {
 }
 
 describe('legacy Pi host store inspection', () => {
-  test('finds an orphan holding this store, running the bundle and listening on loopback', () => {
+  test('finds an orphan holding this store, running the bundle and listening on loopback', async () => {
     const calls: string[][] = []
-    const found = findLegacyPiHostCandidates({
+    const found = await findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'darwin',
@@ -80,8 +83,8 @@ describe('legacy Pi host store inspection', () => {
     expect(calls[0]).toEqual(['lsof', '-n', '-P', '-F', 'p', '--', STORE])
   })
 
-  test('identifies a host whose shell is still running as an active holder', () => {
-    const found = findLegacyPiHostCandidates({
+  test('identifies a host whose shell is still running as an active holder', async () => {
+    const found = await findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'darwin',
@@ -93,8 +96,8 @@ describe('legacy Pi host store inspection', () => {
     expect(holders(found)).toEqual([{ pid: 43450, relation: 'active', ports: [] }])
   })
 
-  test('keeps an unrecognized store holder as unknown instead of treating it as clear', () => {
-    const found = findLegacyPiHostCandidates({
+  test('keeps an unrecognized store holder as unknown instead of treating it as clear', async () => {
+    const found = await findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'darwin',
@@ -118,8 +121,8 @@ describe('legacy Pi host store inspection', () => {
     ])
   })
 
-  test('keeps exact-bundle orphans without a loopback listener but makes them ineligible to signal', () => {
-    const found = findLegacyPiHostCandidates({
+  test('keeps exact-bundle orphans without a loopback listener but makes them ineligible to signal', async () => {
+    const found = await findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'darwin',
@@ -135,8 +138,8 @@ describe('legacy Pi host store inspection', () => {
     ])
   })
 
-  test('keeps a holder unknown when ps or listener inspection is unreadable', () => {
-    const found = findLegacyPiHostCandidates({
+  test('keeps a holder unknown when ps or listener inspection is unreadable', async () => {
+    const found = await findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'linux',
@@ -152,8 +155,8 @@ describe('legacy Pi host store inspection', () => {
     ])
   })
 
-  test('keeps the current shell and explicitly accounted pids as unknown holders', () => {
-    const found = findLegacyPiHostCandidates({
+  test('keeps the current shell and explicitly accounted pids as unknown holders', async () => {
+    const found = await findLegacyPiHostCandidates({
       dataDir: DATA_DIR,
       bundlePath: BUNDLE,
       platform: 'linux',
@@ -171,10 +174,10 @@ describe('legacy Pi host store inspection', () => {
     )
   })
 
-  test('distinguishes a clear store from unsupported platforms and inspection failures', () => {
+  test('distinguishes a clear store from unsupported platforms and inspection failures', async () => {
     const calls: string[][] = []
     expect(
-      findLegacyPiHostCandidates({
+      await findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'darwin',
@@ -183,7 +186,7 @@ describe('legacy Pi host store inspection', () => {
       })
     ).toEqual({ status: 'clear' })
     expect(
-      findLegacyPiHostCandidates({
+      await findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'win32',
@@ -193,7 +196,7 @@ describe('legacy Pi host store inspection', () => {
     ).toEqual({ status: 'unavailable', reason: 'unsupported_platform' })
     expect(calls).toHaveLength(1)
     expect(
-      findLegacyPiHostCandidates({
+      await findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'darwin',
@@ -204,7 +207,7 @@ describe('legacy Pi host store inspection', () => {
       })
     ).toEqual({ status: 'unavailable', reason: 'lsof_unavailable' })
     expect(
-      findLegacyPiHostCandidates({
+      await findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'darwin',
@@ -213,7 +216,7 @@ describe('legacy Pi host store inspection', () => {
       })
     ).toEqual({ status: 'unavailable', reason: 'lsof_failed' })
     expect(
-      findLegacyPiHostCandidates({
+      await findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'darwin',
@@ -222,7 +225,7 @@ describe('legacy Pi host store inspection', () => {
       })
     ).toEqual({ status: 'unavailable', reason: 'lsof_failed' })
     expect(
-      findLegacyPiHostCandidates({
+      await findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'darwin',
@@ -231,7 +234,7 @@ describe('legacy Pi host store inspection', () => {
       })
     ).toEqual({ status: 'unavailable', reason: 'lsof_failed' })
     expect(
-      findLegacyPiHostCandidates({
+      await findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'darwin',
@@ -240,7 +243,7 @@ describe('legacy Pi host store inspection', () => {
       })
     ).toEqual({ status: 'unavailable', reason: 'lsof_failed' })
     expect(
-      findLegacyPiHostCandidates({
+      await findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'darwin',
@@ -249,10 +252,10 @@ describe('legacy Pi host store inspection', () => {
     ).toEqual({ status: 'unavailable', reason: 'store_inspection_failed' })
   })
 
-  test('an absent fresh store is clear without requiring platform handle enumeration', () => {
+  test('an absent fresh store is clear without requiring platform handle enumeration', async () => {
     const calls: string[][] = []
     expect(
-      findLegacyPiHostCandidates({
+      await findLegacyPiHostCandidates({
         dataDir: DATA_DIR,
         bundlePath: BUNDLE,
         platform: 'win32',
@@ -262,6 +265,33 @@ describe('legacy Pi host store inspection', () => {
     ).toEqual({ status: 'clear' })
     expect(calls).toEqual([])
   })
+})
+
+describe('legacy Pi host store inspection on this machine', () => {
+  test.skipIf(
+    !Bun.which('lsof') || (process.platform !== 'darwin' && process.platform !== 'linux')
+  )(
+    'lists the store holders without holding the event loop while lsof walks the processes',
+    async () => {
+      const dataDir = mkdtempSync(join(tmpdir(), 'pi-legacy-'))
+      const store = openSync(join(dataDir, 'control-plane.sqlite'), 'w')
+      try {
+        let ticks = 0
+        const ticker = setInterval(() => (ticks += 1), 1)
+        const inspection = findLegacyPiHostCandidates({ dataDir, bundlePath: BUNDLE })
+        // Before: lsof ran with spawnSync, so the answer was ready before any timer could fire.
+        expect(inspection).toBeInstanceOf(Promise)
+        const found = await inspection
+        clearInterval(ticker)
+        expect(ticks).toBeGreaterThan(0)
+        // This test process holds the store, and the shell's own pid is never signalable.
+        expect(holders(found)).toContainEqual({ pid: process.pid, relation: 'unknown', ports: [] })
+      } finally {
+        closeSync(store)
+        rmSync(dataDir, { recursive: true, force: true })
+      }
+    }
+  )
 })
 
 describe('legacy Pi host confirmation', () => {
@@ -299,6 +329,8 @@ describe('legacy Pi host confirmation', () => {
 describe('legacy Pi host parsers', () => {
   test('lsof pids, loopback listeners and ps lines', () => {
     expect(parseLsofPids('p86373\np43450\np1\n')).toEqual([86373, 43450, 1])
+    expect(parseLsofPids('p123\nf9\np456\nfcwd\n')).toEqual([123, 456])
+    expect(parseLsofPids('f9\np123\n')).toBeUndefined()
     expect(parseLsofPids('p123')).toBeUndefined()
     expect(parseLsofPids('p123\nnot-a-pid-record\n')).toBeUndefined()
     expect(parseLsofPids('p0\n')).toBeUndefined()

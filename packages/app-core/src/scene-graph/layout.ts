@@ -116,7 +116,9 @@ export function layoutSceneGraph(graph: SceneGraph, options: SceneLayoutOptions 
     const lead = agent.detail.kind === 'agent' && agent.detail.role === 'lead'
     if (lead) leadId ??= agent.id
     const area = lead ? commonsId : (home.get(agent.id) ?? commonsId)
-    residents.set(area, [...(residents.get(area) ?? []), agent])
+    const members = residents.get(area)
+    if (members) members.push(agent)
+    else residents.set(area, [agent])
   }
   for (const [area, members] of residents) {
     const rect = areaRects.get(area)!
@@ -149,8 +151,11 @@ export function layoutSceneGraph(graph: SceneGraph, options: SceneLayoutOptions 
   }
   const childJobs = new Map<SceneEntityId, SceneEntity[]>()
   for (const entity of graph.entities)
-    if (entity.detail.kind === 'child_job' && entity.parentId)
-      childJobs.set(entity.parentId, [...(childJobs.get(entity.parentId) ?? []), entity])
+    if (entity.detail.kind === 'child_job' && entity.parentId) {
+      const jobs = childJobs.get(entity.parentId)
+      if (jobs) jobs.push(entity)
+      else childJobs.set(entity.parentId, [entity])
+    }
   const shown = new Map<SceneEntityId, number>()
   const routes: SceneRoute[] = []
   // Newest first, as the lead-turn read lists them; turns it does not name follow by id.

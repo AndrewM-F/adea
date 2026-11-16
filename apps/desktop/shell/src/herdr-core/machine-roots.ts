@@ -328,10 +328,14 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
       const fields = result.stdout.split('\0').filter((field) => field !== '')
       let branch: string | null = null
       const entries: { index: string; worktree: string; path: string }[] = []
-      for (const field of fields) {
+      for (let index = 0; index < fields.length; index += 1) {
+        const field = fields[index]!
         if (field.startsWith('## ')) branch = field.slice(3).split('...')[0]!.split(' ')[0] ?? null
-        else if (field.length > 3)
+        else if (field.length > 3) {
           entries.push({ index: field[0]!, worktree: field[1]!, path: field.slice(3) })
+          // A rename or copy is followed by the path it came from, as a field of its own.
+          if (field[0] === 'R' || field[0] === 'C') index += 1
+        }
       }
       return { branch, entries }
     },

@@ -2208,22 +2208,71 @@ function defaultOpenPath(
 
 /** Names per `git check-ignore` call: keeps its argv far below the platform limit. */
 const IGNORE_CHECK_BATCH = 200
-/** A directory larger than this skips the ignore check (dotfiles are still left out). */
+/** Up to this many names, one `git check-ignore` call answers faster than a directory walk. */
+const SMALL_DIRECTORY_NAMES = 64
+/** A directory larger than this skips the per-name fallback check (dotfiles are still left out). */
 const IGNORE_CHECK_MAX_NAMES = 5_000
 
 /**
  * The names of one directory a listing that hides things still shows: no dotfile, and nothing Git
  * ignores. Read-only, fixed-argv, bounded; Git failing, timing out, or the directory not being in a
  * repository means nothing is read as ignored, so a name is only ever hidden on Git's own word.
- * Tracked files are never reported as ignored. `core.quotepath=false` keeps non-ASCII names exact;
- * a name Git still has to quote (a control character, a quote or backslash) is not matched, so it
- * stays visible.
+ * Tracked files are never reported as ignored.
+ *
+ * One `git ls-files --others --ignored --directory` over the directory's own children answers for
+ * every name at once (an ignored directory is reported once, as `name/`, and never walked). The
+ * per-name `git check-ignore` costs Git about 0.3 ms a name, so a 4,000-entry directory took 20
+ * children and over a second for every page; it remains only as the fallback for the one place
+ * `ls-files` refuses: a directory inside an ignored one.
  */
 async function visibleNames(directory: string, names: readonly string[]): Promise<string[]> {
   const undotted = names.filter((name) => !name.startsWith('.'))
-  if (undotted.length === 0 || undotted.length > IGNORE_CHECK_MAX_NAMES) return undotted
+  if (undotted.length === 0) return undotted
+  // A few names are cheaper to ask about one by one than to have Git walk the directory.
+  const ignored =
+    (undotted.length > SMALL_DIRECTORY_NAMES ? await ignoredChildren(directory) : undefined) ??
+    (await checkIgnoredNames(directory, undotted))
+  return ignored.size === 0 ? undotted : undotted.filter((name) => !ignored.has(name))
+}
+
+/** The ignored, untracked direct children of `directory`, or undefined when Git cannot list them. */
+async function ignoredChildren(directory: string): Promise<Set<string> | undefined> {
+  try {
+    const result = await runGit(
+      [
+        'ls-files',
+        '-z',
+        '--others',
+        '--ignored',
+        '--exclude-standard',
+        '--directory',
+        '--',
+        // Glob magic: `*` never crosses a `/`, so only this directory's own children match and
+        // Git does not walk the subdirectories it cannot report.
+        ':(glob)*',
+      ],
+      { cwd: directory, timeoutMs: 3_000 }
+    )
+    if (result.exitCode !== 0) return undefined
+    const ignored = new Set<string>()
+    for (const entry of result.stdout.split('\u0000')) {
+      const name = entry.endsWith('/') ? entry.slice(0, -1) : entry
+      if (name.length > 0 && !name.includes('/')) ignored.add(name)
+    }
+    return ignored
+  } catch {
+    return undefined
+  }
+}
+
+/** The fallback: Git's verdict name by name, in bounded batches. */
+async function checkIgnoredNames(
+  directory: string,
+  names: readonly string[]
+): Promise<Set<string>> {
   const ignored = new Set<string>()
-  for (let start = 0; start < undotted.length; start += IGNORE_CHECK_BATCH) {
+  if (names.length > IGNORE_CHECK_MAX_NAMES) return ignored
+  for (let start = 0; start < names.length; start += IGNORE_CHECK_BATCH) {
     try {
       const result = await runGit(
         [
@@ -2231,7 +2280,7 @@ async function visibleNames(directory: string, names: readonly string[]): Promis
           'core.quotepath=false',
           'check-ignore',
           '--',
-          ...undotted.slice(start, start + IGNORE_CHECK_BATCH),
+          ...names.slice(start, start + IGNORE_CHECK_BATCH),
         ],
         { cwd: directory, timeoutMs: 3_000 }
       )
@@ -2242,7 +2291,7 @@ async function visibleNames(directory: string, names: readonly string[]): Promis
       // Not read as ignored.
     }
   }
-  return undotted.filter((name) => !ignored.has(name))
+  return ignored
 }
 
 function mapFilesError(error: unknown): unknown {

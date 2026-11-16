@@ -1,5 +1,10 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { searchOpenedMessages, settledData, useWorkspaceSearchQuery } from '@adea-ai/data'
+import {
+  messageQueryOptions,
+  searchOpenedMessages,
+  settledData,
+  useWorkspaceSearchQuery,
+} from '@adea-ai/data'
 import type {
   AgentSummary,
   ArtifactSummary,
@@ -19,12 +24,22 @@ import {
   Settings,
 } from 'lucide-solid'
 import { useQueryClient } from '@tanstack/solid-query'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  Show,
+  untrack,
+  type JSX,
+} from 'solid-js'
 import { keyedRows } from './keyed-rows'
+import { staticIcon } from './static-icon'
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
-import { fuzzySearchMatch } from './workspace-text-match'
+import { fuzzyMatcher } from './workspace-text-match'
 import { searchSettings, settingResultId, settingsSectionName } from './settings-search'
 import type { PrivateContentResolver } from './platform'
 import {
@@ -38,24 +53,18 @@ import {
 
 type SearchResult = WorkspaceSearchResult
 
-const searchResultIcon = (kind: SearchResult['kind']) =>
-  kind === 'agent' ? (
-    <Bot aria-hidden="true" />
-  ) : kind === 'project' ? (
-    <DoorOpen aria-hidden="true" />
-  ) : kind === 'task' ? (
-    <ListTodo aria-hidden="true" />
-  ) : kind === 'artifact' ? (
-    <FileText aria-hidden="true" />
-  ) : kind === 'message' ? (
-    <MessageSquare aria-hidden="true" />
-  ) : kind === 'action' ? (
-    <CheckCheck aria-hidden="true" />
-  ) : kind === 'settings' ? (
-    <Settings aria-hidden="true" />
-  ) : (
-    <Hash aria-hidden="true" />
-  )
+// Drawn once per kind and copied into each result row (see static-icon).
+const resultIcons = {
+  action: staticIcon(CheckCheck),
+  agent: staticIcon(Bot),
+  artifact: staticIcon(FileText),
+  channel: staticIcon(Hash),
+  message: staticIcon(MessageSquare),
+  project: staticIcon(DoorOpen),
+  settings: staticIcon(Settings),
+  task: staticIcon(ListTodo),
+} satisfies Record<SearchResult['kind'], () => JSX.Element>
+const searchResultIcon = (kind: SearchResult['kind']) => resultIcons[kind]()
 
 /**
  * cmdk resolves `aria-activedescendant` through an `encodeURIComponent()`d
@@ -68,6 +77,19 @@ const searchResultKey = (result: SearchResult) =>
   encodeURIComponent(`${result.kind}:${result.id}`).replaceAll('_', '_5F').replaceAll('%', '_')
 
 const quickResultLimit = 30
+/** How long a private match's message metadata is reused before it is read again. */
+const PRIVATE_MATCH_STALE_MS = 60_000
+
+// Each destination's lower-cased match text, made once per result object rather than per keystroke.
+const matchTexts = new WeakMap<SearchResult, string>()
+const matchText = (result: SearchResult) => {
+  let text = matchTexts.get(result)
+  if (text === undefined) {
+    text = `${result.label} ${result.secondary}`.toLocaleLowerCase()
+    matchTexts.set(result, text)
+  }
+  return text
+}
 
 /** Filters the in-memory destinations first and caps only what is shown. */
 export function matchQuickResults(
@@ -77,8 +99,9 @@ export function matchQuickResults(
 ): readonly SearchResult[] {
   if (!query) return all.slice(0, limit)
   const matches: SearchResult[] = []
+  const match = fuzzyMatcher(query)
   for (const result of all) {
-    if (!fuzzySearchMatch(`${result.label} ${result.secondary}`, query)) continue
+    if (!match(matchText(result))) continue
     matches.push(result)
     if (matches.length === limit) break
   }
@@ -156,7 +179,7 @@ export function WorkspaceSearchDialog(props: {
     const workspaceId = props.workspaceId
     const privateContent = props.privateContent
     const scopeChannelId = props.scopeChannelId
-    const tasks = props.tasks
+    const client = props.client
     const term = debouncedQuery()
     if (!privateContent?.search || term.length < 2) {
       setLocalResults([])
@@ -171,7 +194,12 @@ export function WorkspaceSearchDialog(props: {
           matches.map(async (match): Promise<SearchResult | null> => {
             if (match.messageId) {
               try {
-                const { message } = await props.client.getMessage(workspaceId, match.messageId)
+                // Through the query cache: a message already read, or matched by an earlier
+                // query in this palette, is not fetched again.
+                const { message } = await queryClient.fetchQuery({
+                  ...messageQueryOptions.detail(client, workspaceId, match.messageId),
+                  staleTime: PRIVATE_MATCH_STALE_MS,
+                })
                 if (scopeChannelId && message.channelId !== scopeChannelId) return null
                 return {
                   channelId: message.channelId,
@@ -191,7 +219,9 @@ export function WorkspaceSearchDialog(props: {
               }
             }
             if (match.taskId) {
-              const task = tasks.find(({ id }) => id === match.taskId)
+              // Read when the matches land: a task-list refresh while the palette is open
+              // does not search the device again.
+              const task = untrack(() => props.tasks).find(({ id }) => id === match.taskId)
               return task
                 ? {
                     id: task.id,
@@ -293,12 +323,17 @@ export function WorkspaceSearchDialog(props: {
     // only the slower message and server search waits for typing to pause. Otherwise Enter pressed
     // right after typing would open whatever the previous query had highlighted.
     const live = query().trim()
-    const paletteMatches = quickResults().filter(
-      (result) =>
-        !props.scopeChannelId &&
-        ['action', 'settings'].includes(result.kind) &&
-        fuzzySearchMatch(`${result.label} ${result.secondary}`, live)
-    )
+    // The two palette entries sit at the end of the destinations; they are read from there
+    // directly rather than by filtering every destination again.
+    const match = fuzzyMatcher(live)
+    const paletteMatches = props.scopeChannelId
+      ? []
+      : quickResults()
+          .slice(-2)
+          .filter(
+            (result) =>
+              (result.kind === 'action' || result.kind === 'settings') && match(matchText(result))
+          )
     // Settings the query names, each opening its section and flashing its row.
     const settingMatches: readonly SearchResult[] = props.scopeChannelId
       ? []

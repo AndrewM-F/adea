@@ -42,7 +42,7 @@ assert.match(
   'ADEA_AUTH_WORKER_POSTGRES_PORT must name a loopback PostgreSQL port'
 )
 const databaseUrl = (role) =>
-  `postgresql://${role}:${role}@127.0.0.1:${postgresPort}/agent_hq?sslmode=disable`
+  `postgresql://${role}:${role}@127.0.0.1:${postgresPort}/adea?sslmode=disable`
 const artifact = selectArtifact({
   args: process.argv.slice(2),
   env: process.env,
@@ -321,7 +321,7 @@ async function acceptArtifact() {
   outbox = production ? undefined : await startOutbox()
   const outboxUrl = outbox ? `http://127.0.0.1:${outbox.address().port}` : undefined
 
-  const authDatabase = new URL(databaseUrl('agent_hq_local_app'))
+  const authDatabase = new URL(databaseUrl('adea_local_app'))
   authDatabase.searchParams.set('options', `-c search_path=${authSchema}`)
   authDatabase.searchParams.set('application_name', workerApplicationName)
   const authDatabaseUrl = authDatabase.toString()
@@ -349,7 +349,7 @@ async function acceptArtifact() {
     AUTH_SECRET: authSecret,
     AUTH_SECURE_COOKIES: 'true',
     AUTH_TRUSTED_ORIGINS: baseURL,
-    AUTH_POSTGRES_TEST_URL: databaseUrl('agent_hq_local_migration'),
+    AUTH_POSTGRES_TEST_URL: databaseUrl('adea_local_migration'),
     AUTH_TEST_SCHEMA: authSchema,
     AUTH_WORKER_APPLICATION_NAME: workerApplicationName,
     ...(production
@@ -370,7 +370,7 @@ async function acceptArtifact() {
     inspector,
     tls,
     vars,
-    hyperdrive: databaseUrl('agent_hq_local_app'),
+    hyperdrive: databaseUrl('adea_local_app'),
   })
   await waitFor(
     async () => (await localHttps(baseURL, tls.certificate)).status === 200,

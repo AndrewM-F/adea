@@ -539,6 +539,41 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
     expect(intentsAfter).toHaveLength(intentsBefore.length)
   })
 
+  T('a supersede flips every live turn in one statement', async () => {
+    const f = await groupWithAgent()
+    for (let revision = 1; revision <= 6; revision++)
+      await claimAddressedTurn(
+        connection.db,
+        f.workspace.id,
+        f.owner,
+        claimInput(f.channelId, f.triggerMessageId, f.agent.id, f.owner, {
+          dispatchRevision: revision,
+        }),
+        { now: NOW }
+      )
+    let statements = 0
+    const flipped = await connection.db.transaction((transaction) =>
+      supersedeAddressedTurns(
+        new Proxy(transaction, {
+          get(target, property, receiver) {
+            const value = Reflect.get(target, property, receiver)
+            if (['select', 'insert', 'update', 'delete', 'execute'].includes(String(property)))
+              statements += 1
+            return typeof value === 'function' ? value.bind(target) : value
+          },
+        }),
+        f.workspace.id,
+        f.channelId,
+        f.owner
+      )
+    )
+    expect(flipped).toBe(6)
+    // The channel lock and one update, however many turns were live.
+    expect(statements).toBe(2)
+    const replay = await loadAddressedTurns(connection.db, f.workspace.id, f.channelId)
+    expect(replay.map((turn) => turn.state)).toEqual(Array.from({ length: 6 }, () => 'superseded'))
+  })
+
   T('human input supersedes stale claims; reconnect replays live work in order', async () => {
     const f = await groupWithAgent()
     const live = await claimAddressedTurn(

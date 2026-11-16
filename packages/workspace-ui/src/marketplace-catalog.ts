@@ -55,7 +55,7 @@ export type RegistryCatalog = Readonly<{
   plugins: readonly RegistryPlugin[]
 }>
 
-export type RegistryPlugin = Readonly<{
+type RegistryPlugin = Readonly<{
   pluginId: string
   displayName: string
   description: string
@@ -76,7 +76,7 @@ export type RegistryPlugin = Readonly<{
   [key: string]: unknown
 }>
 
-export type RegistryRelease = Readonly<{
+type RegistryRelease = Readonly<{
   releaseId: string
   canonicalContentDigest: string
   contentResolution: 'complete' | 'metadata-only'
@@ -142,7 +142,7 @@ export async function canonicalDigest(value: unknown): Promise<string> {
   return `sha256:${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
 }
 
-export function parseJsonArtifact(text: string, name: string): unknown {
+function parseJsonArtifact(text: string, name: string): unknown {
   try {
     return JSON.parse(text)
   } catch {
@@ -260,7 +260,7 @@ export async function verifyRegistryArtifacts(
   }
 }
 
-export function parseCatalog(value: unknown): RegistryCatalog {
+function parseCatalog(value: unknown): RegistryCatalog {
   const candidate = requireObject(value, 'catalog.v1.json') as JsonObject & {
     catalogId: string
     generatedAt: string
@@ -765,7 +765,7 @@ export async function loadRegistryArtifacts(
 }
 
 /** Bounds the installation walk: 100 pages of 100 is far past any real workspace. */
-export const MARKETPLACE_INSTALLATION_PAGES_MAX = 100
+const MARKETPLACE_INSTALLATION_PAGES_MAX = 100
 
 /**
  * The Control Plane returns a workspace's installations at most 100 per read

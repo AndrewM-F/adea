@@ -1508,6 +1508,118 @@ describe('channel gateway', () => {
     )
   })
 
+  test('listeners share one multiplexed stream and a throwing listener does not block others', async () => {
+    const { sources, Source } = liveSources()
+    const bridge = evaluate(Source)
+    const first: unknown[] = []
+    const second: unknown[] = []
+    const [disposeFirst, disposeSecond, disposeOther] = await Promise.all([
+      bridge.listen('desktop_file_stream', (event) => {
+        first.push(event)
+        throw new Error('listener failure')
+      }),
+      bridge.listen('desktop_file_stream', (event) => void second.push(event)),
+      bridge.listen('git.statusInvalidated', () => {}),
+    ])
+    expect(sources).toHaveLength(1)
+    const third: unknown[] = []
+    const disposeThird = await bridge.listen('desktop_file_stream', (event) => third.push(event))
+    expect(sources).toHaveLength(1)
+    const reader = sources[0]!.reader!
+    gateway.publish('desktop_file_stream', { n: 1 })
+    for (const frame of await readFrames(reader, 1))
+      sources[0]!.onmessage?.({ data: JSON.stringify(frame) })
+    expect(first).toEqual([{ payload: { n: 1 } }])
+    expect(second).toEqual([{ payload: { n: 1 } }])
+    expect(third).toEqual([{ payload: { n: 1 } }])
+    disposeFirst()
+    disposeFirst()
+    disposeThird()
+    expect(sources[0]!.closed).toBe(false)
+    gateway.publish('desktop_file_stream', { n: 2 })
+    for (const frame of await readFrames(reader, 1))
+      sources[0]!.onmessage?.({ data: JSON.stringify(frame) })
+    expect(first).toHaveLength(1)
+    expect(second).toEqual([{ payload: { n: 1 } }, { payload: { n: 2 } }])
+    disposeSecond()
+    expect(sources[0]!.closed).toBe(false)
+    disposeOther()
+    expect(sources[0]!.closed).toBe(true)
+    const disposeAgain = await bridge.listen('desktop_file_stream', () => {})
+    expect(sources).toHaveLength(2)
+    disposeAgain()
+  })
+
+  test('a stream the browser gave up on is replaced for the next listener', async () => {
+    const sources: { readyState: number; onerror: (() => void) | null }[] = []
+    const Source = class {
+      readyState = 0
+      onopen: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onmessage: ((message: { data: string }) => void) | null = null
+      constructor() {
+        sources.push(this)
+        setTimeout(() => this.onopen?.(), 5)
+      }
+      close() {}
+    }
+    const bridge = evaluate(Source)
+    await bridge.listen('desktop-menu-open-settings', () => {})
+    sources[0]!.readyState = 2
+    sources[0]!.onerror?.()
+    await bridge.listen('desktop-menu-open-settings', () => {})
+    expect(sources).toHaveLength(2)
+  })
+
+  test('a refused stream rejects every listener waiting on it, and the next listen retries', async () => {
+    let refuse = true
+    let created = 0
+    const Source = class {
+      readyState = 0
+      onopen: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onmessage: ((message: { data: string }) => void) | null = null
+      constructor() {
+        created += 1
+        const refused = refuse
+        setTimeout(() => (refused ? this.onerror?.() : this.onopen?.()), 5)
+      }
+      close() {}
+    }
+    const bridge = evaluate(Source)
+    const results = await Promise.allSettled([
+      bridge.listen('git.statusInvalidated', () => {}),
+      bridge.listen('git.statusInvalidated', () => {}),
+    ])
+    expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected'])
+    expect(created).toBe(1)
+    refuse = false
+    expect(typeof (await bridge.listen('git.statusInvalidated', () => {}))).toBe('function')
+    expect(created).toBe(2)
+  })
+
+  test('a closed websocket stops receiving the events it subscribed to', async () => {
+    const sent: string[] = []
+    const socket = {
+      data: {
+        identity: { channelId: 'c', clientCredentialId: 'k' },
+        subscriptions: new Set<string>(),
+      },
+      send: (frame: string) => void sent.push(frame),
+      close: () => undefined,
+    } as unknown as Parameters<typeof gateway.websockets.close>[0]
+    gateway.websockets.message(
+      socket,
+      JSON.stringify({ method: 'dev.runtime.events.v1', payload: { subscribe: 'probe-event' } })
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    gateway.publish('probe-event', { n: 1 })
+    expect(sent).toEqual([JSON.stringify({ method: 'dev.runtime.events.v1', payload: { n: 1 } })])
+    gateway.websockets.close(socket)
+    gateway.publish('probe-event', { n: 2 })
+    expect(sent).toHaveLength(1)
+  })
+
   test('evaluated bridge script performs the handshake and signs real requests', async () => {
     const window: Record<string, unknown> = { __ADEA_LAUNCH_BOOTSTRAP__: bootstrap() }
     const eventSources: { url: string; closed: boolean }[] = []

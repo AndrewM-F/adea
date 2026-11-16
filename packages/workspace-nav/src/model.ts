@@ -105,46 +105,6 @@ export type NavTree = Readonly<{
   workspaces: readonly NavWorkspace[]
 }>
 
-/** A worktree record, including the primary checkout (`kind: 'checkout'`). */
-export type NavWorktreeInput = Readonly<{
-  id: string
-  projectId: string
-  kind: 'checkout' | 'worktree'
-  branchRef: string
-  title?: string
-  taskId?: string
-  status: LeafStatus
-  diff?: Readonly<{ added: number; removed: number }>
-  pullRequest?: Readonly<{ number: number }>
-  lastActivityAt: string
-}>
-
-/** A cloud task; it becomes its own leaf unless a worktree is linked to it. */
-export type NavTaskInput = Readonly<{
-  id: string
-  projectId: string
-  title: string
-  status: LeafStatus
-  pullRequest?: Readonly<{ number: number }>
-  lastActivityAt: string
-}>
-
-const statusRank: Readonly<Record<LeafStatus, number>> = {
-  needs_you: 0,
-  running: 1,
-  in_review: 2,
-  idle: 3,
-}
-
-/** The more urgent of two statuses: needs_you > running > in_review > idle. */
-export function strongerStatus(left: LeafStatus, right: LeafStatus): LeafStatus {
-  return statusRank[left] <= statusRank[right] ? left : right
-}
-
-function laterTimestamp(left: string, right: string): string {
-  return Date.parse(right) > Date.parse(left) ? right : left
-}
-
 function activityTime(leaf: NavLeaf): number {
   const time = Date.parse(leaf.lastActivityAt)
   return Number.isFinite(time) ? time : 0
@@ -163,59 +123,6 @@ export function sortProjectLeaves(leaves: readonly NavLeaf[]): NavLeaf[] {
     if (Boolean(left.pinned) !== Boolean(right.pinned)) return left.pinned ? -1 : 1
     return compareByRecentActivity(left, right)
   })
-}
-
-/**
- * Merge worktree records and tasks into leaves. A worktree that carries a
- * `taskId` and the task it names become one leaf: the title comes from the
- * task, the branch from the worktree, the status is the more urgent of the
- * two and the activity time the later. The checkout leaf is always first.
- */
-export function mergeLeaves(
-  worktrees: readonly NavWorktreeInput[],
-  tasks: readonly NavTaskInput[]
-): NavLeaf[] {
-  const tasksById = new Map(tasks.map((task) => [task.id, task]))
-  const mergedTaskIds = new Set<string>()
-  const leaves: NavLeaf[] = []
-
-  for (const worktree of worktrees) {
-    const task = worktree.taskId === undefined ? undefined : tasksById.get(worktree.taskId)
-    if (task) mergedTaskIds.add(task.id)
-    const pullRequest = worktree.pullRequest ?? task?.pullRequest
-    const title = task?.title ?? worktree.title
-    leaves.push({
-      id: worktree.id,
-      kind: worktree.kind,
-      projectId: worktree.projectId,
-      worktreeId: worktree.id,
-      ...(task ? { taskId: task.id } : {}),
-      ...(title === undefined ? {} : { title }),
-      branchRef: worktree.branchRef,
-      status: task ? strongerStatus(worktree.status, task.status) : worktree.status,
-      ...(worktree.diff ? { diff: worktree.diff } : {}),
-      ...(pullRequest ? { pullRequest } : {}),
-      lastActivityAt: task
-        ? laterTimestamp(worktree.lastActivityAt, task.lastActivityAt)
-        : worktree.lastActivityAt,
-    })
-  }
-
-  for (const task of tasks) {
-    if (mergedTaskIds.has(task.id)) continue
-    leaves.push({
-      id: task.id,
-      kind: 'task',
-      projectId: task.projectId,
-      taskId: task.id,
-      title: task.title,
-      status: task.status,
-      ...(task.pullRequest ? { pullRequest: task.pullRequest } : {}),
-      lastActivityAt: task.lastActivityAt,
-    })
-  }
-
-  return sortProjectLeaves(leaves)
 }
 
 export type ProjectSummary = Readonly<{

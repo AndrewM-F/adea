@@ -12,7 +12,8 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 import { ChatTranscript, type ChatTranscriptProps } from './chat-transcript'
 import { ChatUsage } from './chat-usage'
-import { latestUsageFigures } from './model/usage'
+import { latestUsageFigures, type ChatUsageFigures } from './model/usage'
+import { keepEqual } from '../source-control-app/model/keep-equal'
 
 export type LeadTurnEventTranscriptProps = Readonly<{
   /** The turn's events in `seq` order; every one shares a runtime session and generation. */
@@ -25,9 +26,10 @@ export type LeadTurnEventTranscriptProps = Readonly<{
 
 export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JSX.Element {
   const scope = () => props.events[0]
-  const usage = createMemo(() => {
+  // Kept while it reads the same, so the figures are not redrawn for every event of the turn.
+  const usage = createMemo<ChatUsageFigures | undefined>((previous) => {
     const first = scope()
-    return first && latestUsageFigures(props.events, first.generation)
+    return keepEqual(previous, first && latestUsageFigures(props.events, first.generation))
   })
   return (
     <Chat

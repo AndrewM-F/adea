@@ -1,5 +1,6 @@
 import 'server-only'
 
+import { isLoopback } from './config'
 import type { AuthDelivery, AuthDeliveryMessage } from './delivery'
 
 /**
@@ -58,19 +59,9 @@ const MAX_EMAIL_LENGTH = 320
 const MAX_TOKEN_LENGTH = 512
 const AUTH_PATH_PREFIX = '/api/auth/'
 
-function isLoopbackHost(hostname: string): boolean {
-  return (
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1' ||
-    hostname === '::1' ||
-    hostname === '[::1]' ||
-    hostname.endsWith('.localhost')
-  )
-}
-
 function parseBaseOrigin(baseUrl: string): string {
   const url = new URL(baseUrl)
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopbackHost(url.hostname))) {
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback(url.hostname))) {
     throw new Error('Server auth delivery base URL must be HTTPS outside loopback development')
   }
   return url.origin

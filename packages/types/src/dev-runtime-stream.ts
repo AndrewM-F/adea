@@ -39,7 +39,10 @@ export function decodeDevStreamGrant(value: unknown): DevStreamGrant {
   if (item.schemaVersion !== 1) fail('stream grant.schemaVersion', 'expected 1')
   if (!uuidPattern.test(stringValue(item.grantId, 'stream grant.grantId')))
     fail('stream grant.grantId', 'expected lowercase UUID')
-  if (typeof item.protocol !== 'string' || !(item.protocol in devStreamProtocolDefinitions))
+  if (
+    typeof item.protocol !== 'string' ||
+    !Object.hasOwn(devStreamProtocolDefinitions, item.protocol)
+  )
     fail('stream grant.protocol', 'unknown protocol')
   if (!uuidPattern.test(stringValue(item.channelId, 'stream grant.channelId')))
     fail('stream grant.channelId', 'expected lowercase UUID')
@@ -76,7 +79,10 @@ export function decodeDevStreamFrame(value: unknown): DevStreamFrame {
   if (typeof type !== 'string') fail('stream frame.type', 'expected string')
   if (type === 'opened') {
     exactKeys(item, ['type', 'protocol', 'generation', 'nextSequence'], [], 'stream frame')
-    if (typeof item.protocol !== 'string' || !(item.protocol in devStreamProtocolDefinitions))
+    if (
+      typeof item.protocol !== 'string' ||
+      !Object.hasOwn(devStreamProtocolDefinitions, item.protocol)
+    )
       fail('stream frame.protocol', 'unknown protocol')
     integerValue(item.generation, 'stream frame.generation', 0)
     uint64String(item.nextSequence, 'stream frame.nextSequence')

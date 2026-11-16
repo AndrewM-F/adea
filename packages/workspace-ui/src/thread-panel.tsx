@@ -12,6 +12,7 @@ import { MessageComposer, type ComposerSubmission } from './message-composer'
 import { MessageRow } from './message-row'
 import type { PrivateContentResolver, TranscriptionProvider } from './platform'
 import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
+import { useViewActive } from './view-active'
 
 export function ThreadPanel(props: {
   agents: readonly AgentSummary[]
@@ -31,6 +32,7 @@ export function ThreadPanel(props: {
   transcription?: TranscriptionProvider
   workspaceId: string
 }) {
+  const active = useViewActive()
   const replies = useMessageListQuery(
     props.client,
     () => props.workspaceId,
@@ -50,6 +52,7 @@ export function ThreadPanel(props: {
   })
 
   const markVisible = () => {
+    if (!active()) return
     const messages = settledData(replies)?.messages ?? []
     if (!messages.length) return
     const lastReadSequence = Math.max(...messages.map(({ sequence }) => sequence))

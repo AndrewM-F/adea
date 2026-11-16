@@ -51,7 +51,7 @@ export function processRows(records: readonly ProcessRecord[]): readonly Process
     })
 }
 
-export const USAGE_SOURCE_LABELS: Record<UsageSource, string> = {
+const USAGE_SOURCE_LABELS: Record<UsageSource, string> = {
   official_api: 'Official API',
   harness_protocol: 'Harness protocol',
   local_transcript_estimate: 'Local estimate (not billing truth)',

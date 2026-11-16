@@ -32,17 +32,17 @@ export type ProcessSamplerInput = Readonly<{
 
 export type ProcessSampler = (pids: readonly number[]) => Promise<readonly ResourceSample[]>
 
-function defaultRunPs(args: readonly string[]): Promise<PsRunResult> {
-  const proc = Bun.spawnSync(['ps', ...args], {
+/** Asynchronous: a resources snapshot no longer holds the main thread while ps answers. */
+async function defaultRunPs(args: readonly string[]): Promise<PsRunResult> {
+  const proc = Bun.spawn(['ps', ...args], {
+    stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'ignore',
     timeout: SAMPLE_COMMAND_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
   })
-  return Promise.resolve({
-    exitCode: proc.exitCode ?? 1,
-    stdout: proc.stdout.toString(),
-    stderr: '',
-  })
+  const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+  return { exitCode: proc.signalCode === null ? exitCode : 1, stdout, stderr: '' }
 }
 
 /**

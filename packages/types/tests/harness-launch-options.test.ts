@@ -19,6 +19,10 @@ describe('harness launch options', () => {
   test('a family without a reasoning control, or no family, offers none', () => {
     expect(harnessEffortLevels('opencode')).toEqual([])
     expect(harnessEffortLevels(undefined)).toEqual([])
+    // A name every object inherits is not a family.
+    expect(harnessEffortLevels('constructor')).toEqual([])
+    expect(isHarnessEffort('toString', 'low')).toBe(false)
+    expect(offeredEffortLevels('hasOwnProperty')).toEqual([])
   })
 
   test('accepts only a level the family takes', () => {

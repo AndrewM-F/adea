@@ -7,6 +7,7 @@
 //     bin/adea (bin/adea.cmd on Windows)   runs lib/adea.js on lib/bun
 //     lib/bun (bun.exe)                     the runtime the Pi host also runs on
 //     lib/adea.js                           the CLI
+//     lib/chunks/adea.*.js                  the CLI's per-command modules, loaded on use
 //     lib/pi-host/pi-host.js                the pinned pi-host bundle (absent while unpinned)
 //     lib/adea-desktop-target.json          release | local | hosted-dev, and the cloud origin
 //     manifest.json                         sha256 of every file above
@@ -90,7 +91,7 @@ export async function buildCliArtifact({
   arch = process.arch,
   stagePiHost = stagePiHostBundle,
 } = {}) {
-  // The release workflow plans the version (a dev release adds -dev.N to the package version),
+  // The release workflow plans the version (the Release Please package version),
   // exactly as shell/electrobun.config.ts builds the desktop app with it.
   const version =
     env.ADEA_APP_RELEASE_VERSION ||
@@ -120,9 +121,14 @@ export async function buildCliArtifact({
       join(shellRoot, 'src', 'cli', 'main.ts'),
       '--target=bun',
       '--minify',
+      // Each command's modules are their own chunks (lib/chunks), loaded when the command runs:
+      // `adea --help` and `adea status` start without the Pi device, the updater or the relay.
+      '--splitting',
+      '--entry-naming=adea.[ext]',
+      '--chunk-naming=chunks/adea.[name].[hash].[ext]',
       `--define=ADEA_CLI_BUILD_VERSION=${JSON.stringify(version)}`,
-      '--outfile',
-      join(lib, 'adea.js'),
+      '--outdir',
+      lib,
     ],
     { cwd: desktopRoot, stdio: 'inherit', env }
   )

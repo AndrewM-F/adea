@@ -50,7 +50,9 @@ export function harnessSyncSessions(
       for (const run of harness.history.list()) {
         if (run.scope.workspaceId !== input.workspaceId) continue
         const key = `harness:${run.runtimeSessionId}:${run.generation}`
-        groups.set(key, [...(groups.get(key) ?? []), run])
+        const group = groups.get(key)
+        if (group) group.push(run)
+        else groups.set(key, [run])
       }
       const sessions: PiSyncSession[] = []
       for (const [key, runs] of groups) {

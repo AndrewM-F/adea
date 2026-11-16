@@ -547,6 +547,27 @@
       "when": 1794468809911,
       "tag": "0077_project_custom_accent",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1794536967660,
+      "tag": "0078_redundant_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1794538712749,
+      "tag": "0079_live_thread_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1794539318760,
+      "tag": "0080_adea_e2ee_sync",
+      "breakpoints": true
     }
   ]
 }

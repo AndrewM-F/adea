@@ -76,13 +76,12 @@ const allocate = async () => {
   return port
 }
 const databasePort = await allocate()
-const url = (role) =>
-  `postgresql://${role}:${role}@127.0.0.1:${databasePort}/agent_hq?sslmode=disable`
+const url = (role) => `postgresql://${role}:${role}@127.0.0.1:${databasePort}/adea?sslmode=disable`
 const databaseEnvironment = {
   ...environment,
-  DATABASE_URL: url('agent_hq_local_app'),
-  DATABASE_URL_UNPOOLED: url('agent_hq_local_app'),
-  DATABASE_MIGRATION_URL: url('agent_hq_local_migration'),
+  DATABASE_URL: url('adea_local_app'),
+  DATABASE_URL_UNPOOLED: url('adea_local_app'),
+  DATABASE_MIGRATION_URL: url('adea_local_migration'),
   ADEA_POSTGRES_PORT: String(databasePort),
 }
 const composeDownTimeoutMs = 30_000
@@ -313,9 +312,9 @@ try {
     container,
     'psql',
     '-U',
-    'agent_hq_local_admin',
+    'adea_local_admin',
     '-d',
-    'agent_hq',
+    'adea',
     '-c',
     "ALTER SYSTEM SET log_statement = 'all'",
     '-c',
@@ -336,7 +335,7 @@ try {
     )
     const quoted = JSON.stringify
     const bindings = {
-      DATABASE_URL: url('agent_hq_local_app'),
+      DATABASE_URL: url('adea_local_app'),
       AUTH_TRUSTED_ORIGINS: baseURL,
       CONTROL_PLANE_ORIGIN: 'http://127.0.0.1:9',
       // The auth service is unavailable in this scenario: its base URL names an
@@ -344,7 +343,7 @@ try {
       // and the stream runs on the guest path.
       AUTH_BASE_URL: 'http://127.0.0.1:9',
       AUTH_SECRET: 'stream-disconnect-auth-secret-0123456789abcdef',
-      AUTH_DATABASE_URL: url('agent_hq_local_app'),
+      AUTH_DATABASE_URL: url('adea_local_app'),
     }
     const config = `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
@@ -354,7 +353,7 @@ const config :Workerd.Config = (
    .map(([name, value]) => `(name=${quoted(name)},text=${quoted(value)})`)
    .join(
      ','
-   )},(name="HYPERDRIVE",hyperdrive=(designator="postgres",database="agent_hq",user="agent_hq_local_app",password="agent_hq_local_app",scheme="postgresql"))],globalOutbound="loopback")),(name="postgres",external=(address="127.0.0.1:${databasePort}",tcp=())),(name="loopback",network=(allow=["127.0.0.1/32"]))],
+   )},(name="HYPERDRIVE",hyperdrive=(designator="postgres",database="adea",user="adea_local_app",password="adea_local_app",scheme="postgresql"))],globalOutbound="loopback")),(name="postgres",external=(address="127.0.0.1:${databasePort}",tcp=())),(name="loopback",network=(allow=["127.0.0.1/32"]))],
  sockets=[(name="https",address="127.0.0.1:${port}",https=(tlsOptions=(keypair=(privateKey=embed "loopback-key.pem",certificateChain=embed "loopback-cert.pem"))),service="main")]
 );`
     const configPath = resolve(evidence, `${scenario.label}.capnp`)

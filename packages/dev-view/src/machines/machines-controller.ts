@@ -14,8 +14,9 @@ import type {
   MachineGitStatus,
   MachineRoot,
 } from '@adea-ai/types/dev-runtime'
-import { createResource, createSignal, onCleanup } from 'solid-js'
+import { createSignal, onCleanup } from 'solid-js'
 
+import { createShownResource, sameKey } from '../shown-resource'
 import { executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
 import {
   createDevUtilityFenceSource,
@@ -85,39 +86,47 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
     return fence && devUtilityContextKey(fence.context) === key ? fence : undefined
   }
 
-  const [machines] = createResource(refetchKey, async ({ key }) => {
-    const fence = fenceFor(key)
-    if (!fence) return { contextKey: undefined, items: [] as readonly Machine[] }
-    try {
-      const page = await readDevUtilityCommand<{ items: readonly Machine[] }>(
-        fence,
-        'dev.machine.list',
-        {}
-      )
-      return { contextKey: key, items: page?.items ?? [] }
-    } catch (error) {
-      // A host without machine support says so once; the rest of the pane stays usable.
-      return {
-        contextKey: key,
-        items: [] as readonly Machine[],
-        failure: failureMessage(error, "Couldn't read the machines."),
+  const [machines] = createShownResource(
+    refetchKey,
+    async ({ key }) => {
+      const fence = fenceFor(key)
+      if (!fence) return { contextKey: undefined, items: [] as readonly Machine[] }
+      try {
+        const page = await readDevUtilityCommand<{ items: readonly Machine[] }>(
+          fence,
+          'dev.machine.list',
+          {}
+        )
+        return { contextKey: key, items: page?.items ?? [] }
+      } catch (error) {
+        // A host without machine support says so once; the rest of the pane stays usable.
+        return {
+          contextKey: key,
+          items: [] as readonly Machine[],
+          failure: failureMessage(error, "Couldn't read the machines."),
+        }
       }
-    }
-  })
-  const [roots] = createResource(refetchKey, async ({ key }) => {
-    const fence = fenceFor(key)
-    if (!fence) return { contextKey: undefined, items: [] as readonly MachineRoot[] }
-    try {
-      const page = await readDevUtilityCommand<{ items: readonly MachineRoot[] }>(
-        fence,
-        'dev.machine.roots',
-        {}
-      )
-      return { contextKey: key, items: page?.items ?? [] }
-    } catch {
-      return { contextKey: key, items: [] as readonly MachineRoot[] }
-    }
-  })
+    },
+    sameKey
+  )
+  const [roots] = createShownResource(
+    refetchKey,
+    async ({ key }) => {
+      const fence = fenceFor(key)
+      if (!fence) return { contextKey: undefined, items: [] as readonly MachineRoot[] }
+      try {
+        const page = await readDevUtilityCommand<{ items: readonly MachineRoot[] }>(
+          fence,
+          'dev.machine.roots',
+          {}
+        )
+        return { contextKey: key, items: page?.items ?? [] }
+      } catch {
+        return { contextKey: key, items: [] as readonly MachineRoot[] }
+      }
+    },
+    sameKey
+  )
 
   const currentMachines = (): readonly Machine[] =>
     machines()?.contextKey === contextKey() ? (machines()?.items ?? []) : []

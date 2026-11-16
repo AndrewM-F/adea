@@ -5,8 +5,9 @@ import {
   type RetainedChildTerminalState,
 } from './retained-child-observation'
 
-// Management authority runtime helpers stay on the dedicated /management
-// subpath so browser consumers of this shared barrel do not ship that contract.
+// Module-level constant tables in these modules are marked pure, so a browser
+// consumer of this barrel ships only the ones it reads (the management catalog
+// is about 10 KB minified). Server code imports that catalog from /management.
 export * from './agent-profile-execution'
 export * from './artifact-reference'
 export * from './desktop-permissions'
@@ -318,11 +319,28 @@ export type ContentRefSummary = Readonly<{
   schemaVersion: number
   sensitivity: 'sensitive' | 'restricted'
   storagePolicy: 'local_authority'
-  synchronizationPolicy: 'local_only' | 'e2e_optional' | 'agent_hq_e2ee_sync'
+  synchronizationPolicy: ContentSynchronizationPolicy
   taskId?: string
   updatedAt: string
   workspaceId: string
 }>
+
+export type ContentSynchronizationPolicy = 'local_only' | 'e2e_optional' | 'adea_e2ee_sync'
+
+/**
+ * Reads a stored or received content synchronization policy. The end-to-end synchronized policy
+ * was `agent_hq_e2ee_sync` before the product became Adea; desktops, older clients and portable
+ * exports still carry that spelling, so it reads as `adea_e2ee_sync` forever. Anything else
+ * unknown is null.
+ */
+export function normalizeContentSynchronizationPolicy(
+  value: unknown
+): ContentSynchronizationPolicy | null {
+  if (value === 'agent_hq_e2ee_sync') return 'adea_e2ee_sync'
+  return value === 'local_only' || value === 'e2e_optional' || value === 'adea_e2ee_sync'
+    ? value
+    : null
+}
 
 export {
   executionAttemptChanges,
@@ -639,7 +657,7 @@ export type WorkspaceMemorySnapshot = Readonly<{
 }>
 
 /** Workspace memory bounds; docs/specs/local-content.md is the contract. */
-export const workspaceMemoryLimits = Object.freeze({
+export const workspaceMemoryLimits = /* @__PURE__ */ Object.freeze({
   /** Characters per entry text (UTF-16 code units, as a textarea counts). */
   entryMaxChars: 2_000,
   /** Active plus pending entries one workspace may hold. */

@@ -10,7 +10,7 @@ import type { FileReadResult } from '@adea-ai/types/dev-runtime'
 type LineEnding = 'lf' | 'crlf'
 
 export type EditorDocument = Readonly<{
-  /** BOM-prefixed, line-ending-normalized text handed to CodeMirror. */
+  /** The text handed to CodeMirror: no BOM, every CRLF and LF break as LF. */
   text: string
   /** Per-break ledger: eols[i] is the ending that followed line i. */
   eols: readonly LineEnding[]
@@ -28,13 +28,14 @@ export function documentFromRead(read: FileReadResult): EditorDocument {
   let text = new TextDecoder('utf-8', { fatal: false }).decode(body)
   const eols: LineEnding[] = []
   let endsWithNewline = false
-  // Split on CRLF first, then bare LF, recording which ending each break used.
+  // Split on LF; a CR right before it makes that break a CRLF. A CR anywhere
+  // else (a final line ending in CR, a bare CR inside a line) is content.
   const segments = text.split('\n')
   endsWithNewline = segments.length > 1 && segments[segments.length - 1] === ''
   if (endsWithNewline) segments.pop()
   for (const [index, segment] of segments.entries()) {
     const isLast = index === segments.length - 1
-    if (segment.endsWith('\r')) {
+    if (segment.endsWith('\r') && (!isLast || endsWithNewline)) {
       eols.push('crlf')
       // The \r belongs to the break, not the line content.
       segments[index] = segment.slice(0, -1)

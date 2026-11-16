@@ -346,16 +346,22 @@ export async function reorderProjects(
     const slots = scope.hiddenProjectIds.length
       ? activeProjects.map((project) => project.sortOrder)
       : projectIds.map((_, index) => index)
-    for (const [index, projectId] of projectIds.entries()) {
+    // One statement places every project: a client reordering 40 projects used to wait on 40
+    // sequential updates inside this transaction.
+    if (projectIds.length > 0)
       await transaction
         .update(projects)
         .set({
-          sortOrder: slots[index]!,
+          sortOrder: sql`(case ${projects.id} ${sql.join(
+            projectIds.map(
+              (projectId, index) => sql`when ${projectId}::uuid then ${slots[index]!}::integer`
+            ),
+            sql` `
+          )} end)`,
           updatedAt: new Date(),
           version: sql`${projects.version} + 1`,
         })
-        .where(and(eq(projects.id, projectId), eq(projects.workspaceId, workspaceId)))
-    }
+        .where(and(eq(projects.workspaceId, workspaceId), inArray(projects.id, [...projectIds])))
     await appendWorkspaceEvent(transaction, {
       eventType: 'project.reordered',
       payload: { actorUserId: principal.userId, projectIds: [...projectIds] },

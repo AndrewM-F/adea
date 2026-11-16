@@ -10,9 +10,10 @@ import type { DevError, HarnessRun } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
 import './resources-pane.css'
 import { Square } from 'lucide-solid'
-import { For, Show, createEffect, createResource, createSignal, onCleanup } from 'solid-js'
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { cn } from '@adea-ai/ui/lib/utils'
 
+import { createShownResource } from '../shown-resource'
 import {
   createDevUtilityFenceSource,
   devUtilityContextKey,
@@ -23,6 +24,7 @@ import {
 } from '../utility-context'
 import { commandError, executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
 import { ACTIVITY_STATE_LABELS, activityRows, formatElapsed } from './activity-model'
+import { createActivityRowList } from './activity-rows'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 
@@ -42,7 +44,7 @@ export function ActivityPane(props: ActivityPaneProps) {
       : undefined
   }
 
-  const [runs, { refetch: refetchRuns }] = createResource(contextKey, async (key) => {
+  const [runs, { refetch: refetchRuns }] = createShownResource(contextKey, async (key) => {
     const fence = fences.capture('session')
     if (!key || !fence || devUtilityContextKey(fence.context) !== key)
       return { items: [] as readonly HarnessRun[] }
@@ -104,7 +106,7 @@ export function ActivityPane(props: ActivityPaneProps) {
     }
   }
 
-  const rows = () => {
+  const rows = createActivityRowList(() => {
     const current = context()
     return activityRows(
       (runs()?.contextKey === contextKey() ? runs()?.items : undefined)?.filter(
@@ -114,7 +116,7 @@ export function ActivityPane(props: ActivityPaneProps) {
       ) ?? [],
       Date.now()
     )
-  }
+  })
 
   return (
     <div class="dev-activity" role="region" aria-label="Activity">

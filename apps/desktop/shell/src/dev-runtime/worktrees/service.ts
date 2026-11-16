@@ -75,7 +75,7 @@ import { createTrashSweeper } from './trash'
 import {
   quarantineWorktree,
   worktreeTrashRoot,
-  deleteQuarantinedWorktree,
+  removeQuarantinedWorktree,
   restoreWorktreeFromTrash,
   isTrashEntryName,
 } from './trash'
@@ -1913,7 +1913,10 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
             journal,
             { jobId, worktreeId: recordAtPlan.id, step: 'delete_quarantine' },
             async () => {
-              deleteQuarantinedWorktree({ trashRoot: trash.trashRoot, entryName: trash.entryName })
+              await removeQuarantinedWorktree({
+                trashRoot: trash.trashRoot,
+                entryName: trash.entryName,
+              })
               return { deleted: trash.entryName }
             }
           )

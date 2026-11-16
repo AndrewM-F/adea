@@ -34,7 +34,21 @@ export type DevStreamVideoRelayChunk = Readonly<{
 }>
 
 const base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-const base64Values = new Map([...base64Alphabet].map((char, index) => [char, index]))
+/** Sextet per char code (255 = not in the alphabet), so decode is one array read per char. */
+const base64Codes = (() => {
+  const codes = new Uint8Array(128).fill(255)
+  for (let index = 0; index < base64Alphabet.length; index += 1)
+    codes[base64Alphabet.charCodeAt(index)] = index
+  return codes
+})()
+
+type NativeBase64 = {
+  fromBase64?: (text: string, options?: { lastChunkHandling?: 'strict' }) => Uint8Array
+}
+type NativeBase64Bytes = { toBase64?: () => string }
+const nativeFromBase64 = (Uint8Array as unknown as NativeBase64).fromBase64
+const nativeToBase64 =
+  typeof (Uint8Array.prototype as unknown as NativeBase64Bytes).toBase64 === 'function'
 
 function relayBase64ByteLength(value: unknown, maxBytes: number, path: string): number {
   const text = stringValue(value, path, 4, Math.ceil(maxBytes / 3) * 4)
@@ -46,9 +60,9 @@ function relayBase64ByteLength(value: unknown, maxBytes: number, path: string): 
   const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0
   const byteLength = (text.length / 4) * 3 - padding
   if (byteLength <= 0 || byteLength > maxBytes) fail(path, 'base64 payload exceeds the bound')
-  const finalValue = base64Values.get(text[text.length - padding - 1] ?? '')
+  const finalValue = base64Codes[text.charCodeAt(text.length - padding - 1) & 0x7f]!
   if (
-    finalValue === undefined ||
+    finalValue > 63 ||
     (padding === 2 && (finalValue & 0x0f) !== 0) ||
     (padding === 1 && (finalValue & 0x03) !== 0)
   )
@@ -56,19 +70,38 @@ function relayBase64ByteLength(value: unknown, maxBytes: number, path: string): 
   return byteLength
 }
 
-/** Strictly decodes standard base64 and refuses permissive Buffer/atob input. */
+/**
+ * Strictly decodes standard base64 and refuses permissive Buffer/atob input.
+ *
+ * Every terminal output frame and every browser video chunk crosses the relay
+ * through here, once per 64 KiB. The canonical-alphabet check runs first; the
+ * decode itself is the engine's native one where it exists, else a char-code
+ * table (the earlier per-char Map lookup cost about 10x more).
+ */
 export function decodeDevStreamRelayBase64(value: unknown, maxBytes: number): Uint8Array {
   const byteLength = relayBase64ByteLength(value, maxBytes, 'relay bytes')
   const text = value as string
+  if (nativeFromBase64) {
+    const decoded = nativeFromBase64(text, { lastChunkHandling: 'strict' })
+    if (decoded.byteLength !== byteLength) fail('relay bytes', 'expected canonical base64')
+    return decoded
+  }
+  return decodeRelayBase64Portable(text, byteLength)
+}
+
+/** The portable decode, for engines without `Uint8Array.fromBase64`. Input is pre-validated. */
+export function decodeRelayBase64Portable(text: string, byteLength: number): Uint8Array {
   const output = new Uint8Array(byteLength)
+  const codes = base64Codes
   let offset = 0
   for (let index = 0; index < text.length; index += 4) {
-    const a = base64Values.get(text[index] ?? '')
-    const b = base64Values.get(text[index + 1] ?? '')
-    const c = text[index + 2] === '=' ? 0 : base64Values.get(text[index + 2] ?? '')
-    const d = text[index + 3] === '=' ? 0 : base64Values.get(text[index + 3] ?? '')
-    if (a === undefined || b === undefined || c === undefined || d === undefined)
-      fail('relay bytes', 'expected canonical base64')
+    const a = codes[text.charCodeAt(index) & 0x7f]!
+    const b = codes[text.charCodeAt(index + 1) & 0x7f]!
+    const c3 = text.charCodeAt(index + 2)
+    const d3 = text.charCodeAt(index + 3)
+    const c = c3 === 61 ? 0 : codes[c3 & 0x7f]!
+    const d = d3 === 61 ? 0 : codes[d3 & 0x7f]!
+    if ((a | b | c | d) > 63) fail('relay bytes', 'expected canonical base64')
     const packed = (a << 18) | (b << 12) | (c << 6) | d
     if (offset < byteLength) output[offset++] = (packed >> 16) & 0xff
     if (offset < byteLength) output[offset++] = (packed >> 8) & 0xff
@@ -78,18 +111,23 @@ export function decodeDevStreamRelayBase64(value: unknown, maxBytes: number): Ui
 }
 
 function encodeRelayBase64(bytes: Uint8Array): string {
-  let text = ''
-  for (let index = 0; index < bytes.length; index += 3) {
-    const a = bytes[index] ?? 0
-    const b = bytes[index + 1] ?? 0
-    const c = bytes[index + 2] ?? 0
-    const triplet = (a << 16) | (b << 8) | c
-    text += base64Alphabet[(triplet >> 18) & 63]
-    text += base64Alphabet[(triplet >> 12) & 63]
-    text += index + 1 < bytes.length ? base64Alphabet[(triplet >> 6) & 63] : '='
-    text += index + 2 < bytes.length ? base64Alphabet[triplet & 63] : '='
+  if (nativeToBase64) return (bytes as unknown as Required<NativeBase64Bytes>).toBase64()
+  return encodeRelayBase64Portable(bytes)
+}
+
+/**
+ * The portable encode: btoa over 32 KiB binary-string slices. An 8 MiB video
+ * frame used to be built one character at a time (about 11M string appends).
+ */
+export function encodeRelayBase64Portable(bytes: Uint8Array): string {
+  // A multiple of 3 below 32 KiB, so every slice but the last encodes without padding.
+  const step = 32_766
+  const parts: string[] = []
+  for (let index = 0; index < bytes.length; index += step) {
+    const slice = bytes.subarray(index, Math.min(index + step, bytes.length))
+    parts.push(btoa(String.fromCharCode.apply(null, slice as unknown as number[])))
   }
-  return text
+  return parts.join('')
 }
 
 /** Validates the bounded browser frame without loading the full runtime registry. */
@@ -239,8 +277,11 @@ export function decodeDevStreamRelayVideoChunk(value: unknown): DevStreamVideoRe
   return value as DevStreamVideoRelayChunk
 }
 
-/** Enforces the serialized bound used by both authenticated relay legs. */
-export function assertDevStreamRelayEnvelope(value: unknown): void {
+/**
+ * Enforces the serialized bound used by both authenticated relay legs and returns the JSON text it
+ * measured, so a publisher sends those bytes instead of serializing the envelope again.
+ */
+export function assertDevStreamRelayEnvelope(value: unknown): string {
   let serialized: string | undefined
   try {
     serialized = JSON.stringify(value)
@@ -248,6 +289,27 @@ export function assertDevStreamRelayEnvelope(value: unknown): void {
     fail('relay envelope', 'could not be serialized')
   }
   if (typeof serialized !== 'string') fail('relay envelope', 'could not be serialized')
-  const length = new TextEncoder().encode(serialized).byteLength
-  if (length > DEV_STREAM_RELAY_ENVELOPE_BYTES_MAX) fail('relay envelope', 'exceeds 128 KiB')
+  if (utf8ByteLength(serialized) > DEV_STREAM_RELAY_ENVELOPE_BYTES_MAX)
+    fail('relay envelope', 'exceeds 128 KiB')
+  return serialized
+}
+
+/** UTF-8 length of a string without encoding it (a lone surrogate counts as U+FFFD, 3 bytes). */
+function utf8ByteLength(text: string): number {
+  // Relay envelopes are base64 and ids: almost always ASCII, where the length is the byte count.
+  if (!/[\u0080-\uffff]/.test(text)) return text.length
+  let bytes = text.length
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code < 0x80) continue
+    if (code < 0x800) bytes += 1
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 2
+        index += 1
+      } else bytes += 2
+    } else bytes += 2
+  }
+  return bytes
 }

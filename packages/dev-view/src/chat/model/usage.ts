@@ -33,6 +33,8 @@ export type ChatUsageFigures = Readonly<{
   cost?: Readonly<{ amount: string; currency: string }>
 }>
 
+type UsageObservation = ReturnType<typeof decodeRuntimeUsageObservedPayload>
+
 const sameModel = (
   reported: Readonly<{ providerId: string; modelId: string }>,
   wanted: ChatUsageModel
@@ -45,10 +47,7 @@ const sameModel = (
  * snapshot: two providers can serve the same id with different windows, so when no
  * provider is named and more than one provider reported that id, none is chosen.
  */
-function newestOf(
-  accepted: readonly ReturnType<typeof decodeRuntimeUsageObservedPayload>[],
-  wanted: ChatUsageModel
-) {
+function newestOf(accepted: readonly UsageObservation[], wanted: ChatUsageModel) {
   const matches = accepted.filter((entry) => sameModel(entry.model, wanted))
   if (
     wanted.providerId === undefined &&
@@ -58,21 +57,40 @@ function newestOf(
   return matches[0]
 }
 
+/**
+ * An event's decoded observation, or `null` when the gate refuses it. A function of the event
+ * alone (its generation is the one decoded against), so each retained event is decoded once,
+ * not once per streamed frame for the whole window.
+ */
+const decodedUsage = new WeakMap<RuntimeEvent, UsageObservation | null>()
+
+function usageOf(event: RuntimeEvent): UsageObservation | undefined {
+  let decoded = decodedUsage.get(event)
+  if (decoded === undefined) {
+    try {
+      decodeRuntimeEvent(event, { source: event.source })
+      decoded = decodeRuntimeUsageObservedPayload(event.payload, event.generation)
+    } catch {
+      // Not a usage observation the gate admits.
+      decoded = null
+    }
+    decodedUsage.set(event, decoded)
+  }
+  return decoded ?? undefined
+}
+
 export function latestUsageFigures(
   events: readonly RuntimeEvent[],
   generation: number,
   model?: ChatUsageModel
 ): ChatUsageFigures | undefined {
-  const accepted: ReturnType<typeof decodeRuntimeUsageObservedPayload>[] = []
+  const accepted: UsageObservation[] = []
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]!
     if (event.kind !== 'usage.observed' || event.generation !== generation) continue
-    try {
-      decodeRuntimeEvent(event, { source: event.source })
-      accepted.push(decodeRuntimeUsageObservedPayload(event.payload, generation))
-    } catch {
-      // Not a usage observation the gate admits: keep looking for an earlier one.
-    }
+    // A refused observation is skipped: an earlier one may still stand.
+    const usage = usageOf(event)
+    if (usage !== undefined) accepted.push(usage)
   }
   const usage =
     model === undefined

@@ -11,7 +11,7 @@ import {
 } from './group-participation-store'
 import { channels, messages, workspaceMemberships } from './schema'
 import { lockWorkspaceMembership } from './workspaces'
-import { getChannelForUser } from './conversations'
+import { getChannelForUser, readableChannelMessageIdsForUser } from './conversations'
 import { getGroupMessageForUser } from './group-channels'
 import {
   AddressedTurnError,
@@ -449,28 +449,30 @@ export async function listAddressedTurnsForUser(
   if (!Number.isInteger(limit) || limit < 1) throw new AddressedTurnError('turn_cursor_invalid')
   const fence = options.now === undefined ? {} : { now: options.now }
   const readable = new Map<string, boolean>()
-  const canRead = async (messageId: string) => {
-    const known = readable.get(messageId)
-    if (known !== undefined) return known
-    // Only a definitive "the reader may not see this message" omits the turn. Any other failure (a
-    // database error, a lost connection) propagates: swallowing it would drop the turn from the page
-    // while the cursor moves past it, and a paging client would never see it again.
-    const allowed = await getGroupMessageForUser(
+  // Settle every trigger of a window in one read snapshot. Each id passes the gates the single
+  // message read applies; a refusal that is not about one message (the reader lost the workspace or
+  // the group) hides every id, exactly as it failed every single read. Any other failure (a database
+  // error, a lost connection) propagates: swallowing it would drop turns from the page while the
+  // cursor moves past them, and a paging client would never see them again.
+  const settle = async (messageIds: readonly string[]) => {
+    const unknown = [...new Set(messageIds)].filter((id) => !readable.has(id))
+    if (unknown.length === 0) return
+    const allowed = await readableChannelMessageIdsForUser(
       database,
       workspaceId,
       channelId,
-      messageId,
       principal,
+      unknown,
       fence
-    ).then(
-      () => true,
-      (error: unknown) => {
-        if (isUnavailableError(error)) return false
-        throw error
-      }
-    )
-    readable.set(messageId, allowed)
-    return allowed
+    ).catch((error: unknown) => {
+      if (isUnavailableError(error)) return new Set<string>()
+      throw error
+    })
+    for (const id of unknown) readable.set(id, allowed.has(id))
+  }
+  const canRead = async (messageId: string) => {
+    await settle([messageId])
+    return readable.get(messageId) === true
   }
 
   let cursorId: string | null = null
@@ -500,10 +502,11 @@ export async function listAddressedTurnsForUser(
       exhausted = true
       break
     }
+    await settle(window.map((turn) => turn.triggerMessageId))
     for (const turn of window) {
       cursorId = turn.id
       scanned += 1
-      if (await canRead(turn.triggerMessageId)) visible.push(turn)
+      if (readable.get(turn.triggerMessageId) === true) visible.push(turn)
       if (visible.length > limit) break
     }
     if (visible.length > limit) break

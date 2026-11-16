@@ -265,9 +265,9 @@ export function progressOf(answers: readonly RelayLeadAnswer[], afterSequence: n
   return { events, nextSequence: sequence }
 }
 
+const CP_ID = /^([a-z]{3})_[0-9A-HJKMNP-TV-Z]{26}$/
 const cpId = (prefix: string, value: unknown): value is string =>
-  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
-  typeof value === 'string' && new RegExp(`^${prefix}_[0-9A-HJKMNP-TV-Z]{26}$`).test(value)
+  typeof value === 'string' && CP_ID.exec(value)?.[1] === prefix
 const TOKEN = /^[a-z0-9][a-z0-9_.:-]{0,63}$/
 const TERMINAL = new Set(['completed', 'failed', 'cancelled'])
 const CHILD_STATES = new Set([
@@ -400,17 +400,8 @@ export function childCancelOf(answers: readonly RelayLeadAnswer[], delegationId:
 }
 
 const TARGET_REASONS = new Set(['NOT_STARTED', 'NOT_CONFIGURED', 'UNAVAILABLE'])
-const NATIVE_STATES = new Set([
-  'starting',
-  'running',
-  'awaiting_input',
-  'cancelling',
-  'completed',
-  'failed',
-  'cancelled',
-  'timed_out',
-  'unknown',
-])
+/** A native target reports the same states as the lead turn itself. */
+const NATIVE_STATES = STATES
 
 /** One child's sampled native target, as the host reports it; it grants no control. */
 export function childTargetOf(answers: readonly RelayLeadAnswer[], delegationId: string) {

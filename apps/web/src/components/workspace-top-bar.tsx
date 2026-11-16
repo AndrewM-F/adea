@@ -1,12 +1,15 @@
 import { useRouter } from '@tanstack/solid-router'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
-import { WorkspaceSwitcher } from '@adea-ai/ui/components/composites/workspace-switcher'
+import {
+  WorkspaceSwitcher,
+  type WorkspaceSwitcherItem,
+} from '@adea-ai/ui/components/composites/workspace-switcher'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { ArrowLeft, ArrowRight, Bell } from 'lucide-solid'
 import type { JSX } from 'solid-js'
-import { createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import {
   WorkspaceBreadcrumbs,
   type WorkspaceBreadcrumb,
@@ -27,6 +30,32 @@ function revealFocusedViewAction(event: FocusEvent) {
  * the leading half, the active view's actions and title after the divider, and the
  * workspace-wide actions at the trailing edge. The shell owns the bar and the sidebar toggle.
  */
+/**
+ * The switcher's rows. Each mark is a function the switcher calls where it draws
+ * it, under that placement's owner. A built mark (JSX in the object) was made on
+ * every read of the list, including reads from event handlers with no owner,
+ * and those marks were never disposed: about four per workspace switch, each
+ * kept alive by the theme it follows.
+ */
+export function workspaceSwitcherItems(
+  workspaces: readonly WorkspaceSummary[]
+): WorkspaceSwitcherItem[] {
+  return workspaces.map((workspace) => ({
+    id: workspace.id,
+    name: workspace.name,
+    // The server pins the personal root first, so it never offers to move it.
+    fixed: workspace.isPersonal,
+    mark: () => (
+      <WorkspaceIdentityMark
+        accent={workspace.accent}
+        logo={workspace.logo}
+        name={workspace.name}
+        size="xs"
+      />
+    ),
+  }))
+}
+
 export function workspaceTopBarSlots(props: {
   /** The member's workspaces, in their own order, for the switcher beside the sidebar toggle. */
   workspaces: readonly WorkspaceSummary[]
@@ -73,6 +102,7 @@ export function workspaceTopBarSlots(props: {
   showSidebarDivider: boolean
 }) {
   const router = useRouter()
+  const switcherWorkspaces = createMemo(() => workspaceSwitcherItems(props.workspaces))
   const [position, setPosition] = createSignal(workspaceHistoryPosition(undefined, 'REPLACE', 0))
 
   onMount(() => {
@@ -156,20 +186,7 @@ export function workspaceTopBarSlots(props: {
     workspace: (
       <WorkspaceSwitcher
         value={props.activeWorkspaceId}
-        workspaces={props.workspaces.map((workspace) => ({
-          id: workspace.id,
-          name: workspace.name,
-          // The server pins the personal root first, so it never offers to move it.
-          fixed: workspace.isPersonal,
-          mark: (
-            <WorkspaceIdentityMark
-              accent={workspace.accent}
-              logo={workspace.logo}
-              name={workspace.name}
-              size="xs"
-            />
-          ),
-        }))}
+        workspaces={switcherWorkspaces()}
         onValueChange={(id) => {
           const workspace = props.workspaces.find((candidate) => candidate.id === id)
           if (workspace) props.onSwitchWorkspace(workspace)

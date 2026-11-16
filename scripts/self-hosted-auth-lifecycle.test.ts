@@ -9,8 +9,7 @@ import {
   selfHostedAuthLifecycleEnvironment,
 } from './self-hosted-auth-lifecycle'
 
-const loopbackUrl =
-  'postgresql://agent_hq_local_admin:local-admin@127.0.0.1:55432/agent_hq?sslmode=disable'
+const loopbackUrl = 'postgresql://adea_local_admin:local-admin@127.0.0.1:55432/adea?sslmode=disable'
 
 /** A run that reports what the real Bun runner reports for a passing suite. */
 function passingOutput(): string {
@@ -133,7 +132,7 @@ describe('the self-hosted auth lifecycle qualification', () => {
         () => ({
           status: 1,
           stdout:
-            'error: connect postgresql://agent_hq_local_admin:local-admin@127.0.0.1:55432/agent_hq failed',
+            'error: connect postgresql://adea_local_admin:local-admin@127.0.0.1:55432/adea failed',
           stderr: '',
         }),
         { databaseUrl: loopbackUrl }
@@ -141,7 +140,7 @@ describe('the self-hosted auth lifecycle qualification', () => {
     } catch (error) {
       message = (error as Error).message
     }
-    expect(message).toContain('agent_hq_local_admin')
+    expect(message).toContain('adea_local_admin')
     expect(message).not.toContain('local-admin')
   })
 
@@ -167,8 +166,8 @@ describe('the self-hosted auth lifecycle qualification', () => {
 
   test('only a loopback database may be used', () => {
     for (const url of [
-      'postgresql://agent_hq_local_admin:local-admin@db.example.com:5432/agent_hq?sslmode=require',
-      'postgresql://agent_hq_local_admin:local-admin@10.0.0.5:5432/agent_hq?sslmode=disable',
+      'postgresql://adea_local_admin:local-admin@db.example.com:5432/agent_hq?sslmode=require',
+      'postgresql://adea_local_admin:local-admin@10.0.0.5:5432/agent_hq?sslmode=disable',
     ]) {
       expect(() => assertLoopbackAuthDatabaseUrl(url)).toThrow('must use a loopback host')
       expect(() =>
@@ -184,7 +183,7 @@ describe('the self-hosted auth lifecycle qualification', () => {
     expect(() => assertLoopbackAuthDatabaseUrl('https://127.0.0.1/agent_hq')).toThrow(
       'must use the PostgreSQL protocol'
     )
-    expect(() => assertLoopbackAuthDatabaseUrl('postgresql://127.0.0.1:5432/agent_hq')).toThrow(
+    expect(() => assertLoopbackAuthDatabaseUrl('postgresql://127.0.0.1:5432/adea')).toThrow(
       'must include a role and a password'
     )
   })

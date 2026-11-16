@@ -5,7 +5,7 @@
 // Cortana computes it (compact JSON in the manifest's field order), so the record the host writes
 // is the record Cortana reads back.
 import { createHash, createPublicKey, verify } from 'node:crypto'
-import { closeSync, openSync, readSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 
 export const CORTANA_ADD_ON_ENTRY_ID = 'adea.addon.cortana'
 export const CORTANA_ADD_ON_CONTRACT_VERSION = 'cortana.addon.v1'
@@ -182,20 +182,39 @@ function signatureValid(signed: SignedCortanaManifest, key: CortanaReleaseKey, d
   }
 }
 
+// Digests by path, with the file identity they were taken at. The installed executable is
+// re-verified before every spawn and supervisor restart, on activation, update and uninstall; the
+// hash of a large binary on the event loop is redone only when the file may have changed. Any
+// write or attribute change moves ctime, which no process can set back.
+const fileDigests = new Map<string, Readonly<{ identity: string; digest: string }>>()
+
+function descriptorIdentity(file: number): string {
+  const stat = fstatSync(file, { bigint: true })
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+}
+
 export function sha256File(path: string): string | null {
   try {
     const file = openSync(path, 'r')
     try {
+      const identity = descriptorIdentity(file)
+      const known = fileDigests.get(path)
+      if (known?.identity === identity) return known.digest
       const hash = createHash('sha256')
       const buffer = Buffer.allocUnsafe(64 * 1024)
       let size: number
       while ((size = readSync(file, buffer, 0, buffer.length, null)) > 0)
         hash.update(buffer.subarray(0, size))
-      return hash.digest('hex')
+      const digest = hash.digest('hex')
+      // Only kept when the file did not change while it was read.
+      if (descriptorIdentity(file) === identity) fileDigests.set(path, { identity, digest })
+      else fileDigests.delete(path)
+      return digest
     } finally {
       closeSync(file)
     }
   } catch {
+    fileDigests.delete(path)
     return null
   }
 }

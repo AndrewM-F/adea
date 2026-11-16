@@ -1,8 +1,9 @@
 // The staged Core is trusted only when its record, the pinned version and every digest agree:
 // the binary and the files that ship beside it (the Windows console host runs with it).
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import * as fs from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -90,6 +91,30 @@ describe('verifyStagedCore', () => {
     const binary = stage('linux')
     writeFileSync(join(binary.directory, binary.name), 'swapped')
     expect(refusal(() => verifyStagedCore(binary.directory, 'linux')).message).toContain(
+      'binary does not match'
+    )
+  })
+
+  test('an unchanged stage is hashed once; a binary changed behind its old times is hashed again', () => {
+    const { directory, name } = stage('win32')
+    const binary = join(directory, name)
+    expect(verifyStagedCore(directory, 'win32')).toBe(binary)
+    const read = spyOn(fs, 'readFileSync')
+    let hashedReads = 0
+    try {
+      for (let index = 0; index < 3; index += 1)
+        expect(verifyStagedCore(directory, 'win32')).toBe(binary)
+      // Only the small record is read again; the binary and its companions are not re-hashed.
+      hashedReads = read.mock.calls.filter(([path]) => !String(path).endsWith('.json')).length
+    } finally {
+      read.mockRestore()
+    }
+    expect(hashedReads).toBe(0)
+    // Same length, modification time put back: the change still shows in ctime.
+    const { atime, mtime } = statSync(binary)
+    writeFileSync(binary, 'eroc')
+    utimesSync(binary, atime, mtime)
+    expect(refusal(() => verifyStagedCore(directory, 'win32')).message).toContain(
       'binary does not match'
     )
   })

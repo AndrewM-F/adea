@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -125,7 +125,7 @@ describe('primary device sender keyring', () => {
       const encryption = await relayEncryptionKeyPairFromPrivateKey(
         identity.relaySecrets.encryptionPrivateKey
       )
-      expect(keyring.revision).toBe(1)
+      expect(keyring.revision).toBe(3)
       expect(keyring.entries).toEqual([
         {
           senderKeyId: keyId,
@@ -220,6 +220,36 @@ describe('primary device keyring on disk', () => {
       expect(both.sent).toHaveLength(0)
       // No temporary file is ever left behind.
       expect(readdirSync(directory).filter((name) => name.endsWith('.tmp'))).toEqual([])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('an unchanged keyring file is verified once, and any change to it is verified again', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-keyring-proven-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      expect(await publish(statePath, { fetchImpl: cloud().fetchImpl })).toBe('published')
+      const verify = spyOn(globalThis.crypto.subtle, 'verify')
+      let repeated = 0
+      try {
+        for (let index = 0; index < 5; index += 1)
+          expect(await publish(statePath, { fetchImpl: cloud().fetchImpl })).toBe('published')
+        repeated = verify.mock.calls.length
+      } finally {
+        verify.mockRestore()
+      }
+      // The first read proves the file the first publish wrote; before, each of the five did.
+      expect(repeated).toBe(1)
+      // A tampered file with the same length is a different text, so it is checked and refused,
+      // and the last-good copy is used instead.
+      const good = readFileSync(statePath, 'utf8')
+      const tampered = good.replace('"revision":3', '"revision":4')
+      expect(tampered).not.toBe(good)
+      writeFileSync(statePath, tampered)
+      const after = cloud()
+      expect(await publish(statePath, { fetchImpl: after.fetchImpl })).toBe('published')
+      expect(`${String(after.sent[0]!.init.body)}\n`).toBe(good)
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -357,7 +387,7 @@ describe('primary device session approvals', () => {
         pinned: { primaryDeviceId: NODE_REF, keyId, publicKey: identity.signingPublicKey },
         workspaceId: CP_WORKSPACE,
       })
-      expect(keyring.revision).toBe(3)
+      expect(keyring.revision).toBe(5)
       // The colleague, a plain member, reads history but never commands a machine.
       expect(
         keyring.entries.map((entry) => [entry.kind, entry.principalId, entry.scope ?? 'commands'])
@@ -369,7 +399,7 @@ describe('primary device session approvals', () => {
       expect(keyring.entries[1]!.signingPublicKey).toBe(browser.publicKey)
       // The content key is wrapped only to the encryption key the browser itself vouched for.
       expect(keyring.entries[1]!.encryptionPublicKey).toBe(browserKeys.encryptionPublicKey)
-      expect(JSON.parse(readFileSync(statePath, 'utf8')).revision).toBe(3)
+      expect(JSON.parse(readFileSync(statePath, 'utf8')).revision).toBe(5)
       // Every answered request is removed, under the member who asked.
       expect(
         sent
@@ -441,7 +471,7 @@ describe('primary device session approvals', () => {
         })
       expect(await departures()).toEqual({ revoked: 1 })
       const revoked = JSON.parse(readFileSync(statePath, 'utf8'))
-      expect(revoked.revision).toBe(4)
+      expect(revoked.revision).toBe(6)
       expect(
         revoked.entries.map((entry: { principalId: string; revokedAt?: string }) => [
           entry.principalId,
@@ -472,7 +502,7 @@ describe('primary device session approvals', () => {
         })
       expect(await revokeBrowser()).toEqual({ revoked: 1 })
       const removed = JSON.parse(readFileSync(statePath, 'utf8'))
-      expect(removed.revision).toBe(5)
+      expect(removed.revision).toBe(7)
       expect(removed.entries[1].revokedAt).toBe('2026-10-30T22:06:00.000Z')
       expect(JSON.parse(readFileSync(contentKeyStatePath(statePath), 'utf8')).ckv).toBe(3)
       expect(await revokeBrowser()).toEqual({ revoked: 0 })
@@ -625,7 +655,7 @@ describe("approving another of the member's machines", () => {
       ])
       const keyring = JSON.parse(readFileSync(statePath, 'utf8'))
       const secondKeyId = await relaySigningKeyId('device', second.signingPublicKey)
-      expect(keyring.revision).toBe(2)
+      expect(keyring.revision).toBe(4)
       expect(keyring.entries[1]).toMatchObject({
         senderKeyId: secondKeyId,
         kind: 'device',

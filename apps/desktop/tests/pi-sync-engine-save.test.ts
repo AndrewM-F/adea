@@ -1,7 +1,8 @@
 // The sync engine saves its state once per step and between network writes at most once per
 // PI_SYNC_CHECKPOINT_MS, never once per item: with thousands of items a per-item save rewrote the
 // whole file thousands of times a round on the desktop's main thread.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -47,6 +48,51 @@ function client(putDelayMs = 0) {
   return { sync, puts: () => puts }
 }
 
+/** A client whose pull returns the writes it took, as the log does. */
+function echoClient() {
+  const entries: unknown[] = []
+  let seq = 0
+  return {
+    clock: () => undefined,
+    putObject: async (
+      _namespace: string,
+      itemId: string,
+      bytes: Uint8Array,
+      meta: { path: string; parents: string[]; mtimeMs?: number }
+    ) => {
+      const entryId = `entry-${(seq += 1)}`
+      const sha = new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
+      entries.push({
+        namespace: 'files',
+        kind: 'put',
+        itemId,
+        entryId,
+        objectId: `object-${entryId}`,
+        path: meta.path,
+        parents: meta.parents,
+        plaintextSha256: `sha256:${sha}`,
+        dataKey: 'key',
+        authorKeyId: 'key-1',
+        mtimeMs: meta.mtimeMs,
+        size: bytes.length,
+        hlc: String(seq).padStart(12, '0'),
+      })
+      return { entryId }
+    },
+    deleteItem: async () => ({ entryId: `entry-${(seq += 1)}` }),
+    pull: async (cursor: number) => ({
+      entries: entries.slice(cursor),
+      rejected: [],
+      cursor: entries.length,
+      waitingForKey: false,
+    }),
+    getObject: async () => new Uint8Array(),
+    release: async () => undefined,
+    rewrap: async () => undefined,
+    contentKeyVersion: async () => 1,
+  } as unknown as PiSyncClient
+}
+
 describe('sync state saves', () => {
   test('an idle round writes nothing, and a round that sent writes keeps every sent marker', async () => {
     const { root, statePath } = folderOf(300)
@@ -75,6 +121,32 @@ describe('sync state saves', () => {
     expect(after.mtimeNs).toBe(before.mtimeNs)
     expect(fake.puts()).toBe(300)
     engine.stop()
+  })
+
+  test('an idle round over synced files stats none of them one by one', async () => {
+    const { root, statePath } = folderOf(200)
+    const fake = echoClient()
+    const engine = createPiSyncEngine({
+      root,
+      statePath,
+      keyId: 'key-1',
+      client: () => fake,
+      watch: false,
+      reconcile: false,
+      log: () => undefined,
+    })
+    expect((await engine.syncOnce()).status).toBe('synced')
+    // The round after the first folds this device's own writes back in.
+    expect((await engine.syncOnce()).status).toBe('synced')
+    const lstat = spyOn(fs, 'lstatSync')
+    try {
+      expect((await engine.syncOnce()).status).toBe('synced')
+      // The folder walk is asynchronous; each item already at its winner is skipped unread.
+      expect(lstat.mock.calls.length).toBeLessThan(10)
+    } finally {
+      lstat.mockRestore()
+      engine.stop()
+    }
   })
 
   test('between slow network writes the state is checkpointed about once per interval', async () => {

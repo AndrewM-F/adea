@@ -220,19 +220,57 @@ export function enlistmentGrantFromRow(
   }
 }
 
-async function selectGrants(
+/** Rows grouped by channel id, keeping each channel's rows in query order. */
+function byChannel<Row extends { channelId: string }>(rows: readonly Row[]): Map<string, Row[]> {
+  const grouped = new Map<string, Row[]>()
+  for (const row of rows) {
+    const bucket = grouped.get(row.channelId)
+    if (bucket) bucket.push(row)
+    else grouped.set(row.channelId, [row])
+  }
+  return grouped
+}
+
+/**
+ * Canonical rosters for groups of one workspace: admissions joined to live grant windows under
+ * the full binding rule. Pass `forUpdate` inside a write fence so the admission and grant rows
+ * are locked with the decision — a concurrent revocation then orders before or after the fence,
+ * never inside it.
+ *
+ * The statements do not grow with the number of groups: admissions, audience grants and
+ * enlistment grants are each one read over every requested channel (issued in that order, which
+ * is also the lock order), then one read resolves the home workspace of the Agents those grants
+ * name. Grants are matched per channel, so a grant id reused by another group never binds here.
+ * Every requested id maps to a roster, empty when the group has no admission.
+ */
+export async function loadGroupRosters(
   database: GroupStoreDatabase,
   workspaceId: string,
-  channelId: string,
-  forUpdate: boolean
-) {
+  channelIds: readonly string[],
+  options: Readonly<{ forUpdate?: boolean }> = {}
+): Promise<Map<string, readonly GroupAdmission[]>> {
+  const ids = [...new Set(channelIds)]
+  const rosters = new Map<string, GroupAdmission[]>(ids.map((id) => [id, []]))
+  if (!ids.length) return rosters
+  const forUpdate = options.forUpdate ?? false
+  const admissionQuery = database
+    .select()
+    .from(groupAdmissions)
+    .where(
+      and(
+        eq(groupAdmissions.workspaceId, workspaceId),
+        inArray(groupAdmissions.channelId, ids),
+        notQuarantinedAdmission()
+      )
+    )
+    .orderBy(asc(groupAdmissions.createdAt), asc(groupAdmissions.id))
   const audienceQuery = database
     .select()
     .from(groupAudienceGrants)
     .where(
       and(
         eq(groupAudienceGrants.workspaceId, workspaceId),
-        eq(groupAudienceGrants.channelId, channelId)
+        inArray(groupAudienceGrants.channelId, ids)
       )
     )
   const enlistmentQuery = database
@@ -241,15 +279,16 @@ async function selectGrants(
     .where(
       and(
         eq(groupEnlistmentGrants.workspaceId, workspaceId),
-        eq(groupEnlistmentGrants.channelId, channelId)
+        inArray(groupEnlistmentGrants.channelId, ids)
       )
     )
-  const [audienceRows, enlistmentRows] = await Promise.all([
+  const [admissionRows, audienceRows, enlistmentRows] = await Promise.all([
+    forUpdate ? admissionQuery.for('update') : admissionQuery,
     forUpdate ? audienceQuery.for('update') : audienceQuery,
     forUpdate ? enlistmentQuery.for('update') : enlistmentQuery,
   ])
-  // Resolve only the Agents these grants name: the registry is global, and the roster of one
-  // group must not scale with every Agent that exists.
+  // Resolve only the Agents these grants name: the registry is global, and a roster must not
+  // scale with every Agent that exists.
   const enlistedAgentIds = [...new Set(enlistmentRows.map((row) => row.agentId))]
   const agentHomes = enlistedAgentIds.length
     ? await database
@@ -258,68 +297,71 @@ async function selectGrants(
         .where(inArray(agents.id, enlistedAgentIds))
     : []
   const homeWorkspaceByAgent = new Map(agentHomes.map((row) => [row.agentId, row.workspaceId]))
-  return {
-    audience: audienceRows.map((row) => audienceGrantFromRow(channelId, row)),
-    enlistment: enlistmentRows.map((row) =>
-      enlistmentGrantFromRow(
+  const audienceByChannel = byChannel(audienceRows)
+  const enlistmentByChannel = byChannel(enlistmentRows)
+  const grantsByChannel = new Map<
+    string,
+    Readonly<{
+      audience: readonly GroupAudienceGrant[]
+      enlistment: readonly GroupAgentEnlistmentGrant[]
+    }>
+  >()
+  const grantsFor = (channelId: string) => {
+    let grants = grantsByChannel.get(channelId)
+    if (!grants) {
+      grants = {
+        audience: (audienceByChannel.get(channelId) ?? []).map((row) =>
+          audienceGrantFromRow(channelId, row)
+        ),
+        enlistment: (enlistmentByChannel.get(channelId) ?? []).map((row) =>
+          enlistmentGrantFromRow(
+            channelId,
+            row,
+            // Fail-closed: an enlistment whose Agent row is gone proves no home
+            // workspace, and every consumer treats the grant as absent.
+            homeWorkspaceByAgent.get(row.agentId) ?? ''
+          )
+        ),
+      }
+      grantsByChannel.set(channelId, grants)
+    }
+    return grants
+  }
+  for (const row of admissionRows) {
+    const channelId = row.channelId
+    rosters.get(channelId)?.push(
+      admissionFromRow(
         channelId,
         row,
-        // Fail-closed: an enlistment whose Agent row is gone proves no home
-        // workspace, and every consumer treats the grant as absent.
-        homeWorkspaceByAgent.get(row.agentId) ?? ''
+        resolveAdmissionWindow(
+          {
+            authorization: {
+              groupId: row.authGroupId,
+              grantId: row.authGrantId,
+              revision: row.authRevision,
+            },
+            participant:
+              row.principalKind === 'user'
+                ? { kind: 'user', userId: row.userId! }
+                : { agentId: row.agentId!, kind: 'agent' },
+          },
+          grantsFor(channelId),
+          channelId
+        )
       )
-    ),
+    )
   }
+  return rosters
 }
 
-/**
- * Canonical roster: admissions joined to live grant windows under the full
- * binding rule. Pass `forUpdate` inside a write fence so the admission and
- * grant rows are locked with the decision — a concurrent revocation then
- * orders before or after the fence, never inside it.
- */
+/** One group's canonical roster; see `loadGroupRosters`. */
 export async function loadGroupRoster(
   database: GroupStoreDatabase,
   workspaceId: string,
   channelId: string,
   options: Readonly<{ forUpdate?: boolean }> = {}
 ): Promise<readonly GroupAdmission[]> {
-  const admissionQuery = database
-    .select()
-    .from(groupAdmissions)
-    .where(
-      and(
-        eq(groupAdmissions.workspaceId, workspaceId),
-        eq(groupAdmissions.channelId, channelId),
-        notQuarantinedAdmission()
-      )
-    )
-    .orderBy(asc(groupAdmissions.createdAt), asc(groupAdmissions.id))
-  const [admissionRows, grants] = await Promise.all([
-    options.forUpdate ? admissionQuery.for('update') : admissionQuery,
-    selectGrants(database, workspaceId, channelId, options.forUpdate ?? false),
-  ])
-  return admissionRows.map((row) =>
-    admissionFromRow(
-      channelId,
-      row,
-      resolveAdmissionWindow(
-        {
-          authorization: {
-            groupId: row.authGroupId,
-            grantId: row.authGrantId,
-            revision: row.authRevision,
-          },
-          participant:
-            row.principalKind === 'user'
-              ? { kind: 'user', userId: row.userId! }
-              : { agentId: row.agentId!, kind: 'agent' },
-        },
-        grants,
-        channelId
-      )
-    )
-  )
+  return (await loadGroupRosters(database, workspaceId, [channelId], options)).get(channelId) ?? []
 }
 
 /** Live sharing grants for one group; optionally locked for a write fence. */
@@ -855,24 +897,27 @@ export async function resolveGroupLeadAgentId(
   options: Readonly<{ forUpdate?: boolean }> = {}
 ): Promise<string | null> {
   const roster = await loadGroupRoster(database, workspaceId, channelId, options)
-  const eligible: string[] = []
-  for (const admission of roster) {
-    if (admission.participant.kind !== 'agent') continue
-    if (evaluateGroupGrantWindow(admission.grant, now) !== 'effective') continue
-    const [agent] = await database
-      .select({ id: agents.id })
-      .from(agents)
-      .where(
-        and(
-          eq(agents.id, admission.participant.agentId),
-          eq(agents.isWorkspaceLead, true),
-          eq(agents.lifecycleState, 'active'),
-          isNull(agents.projectId)
-        )
+  const candidates = roster.flatMap((admission) =>
+    admission.participant.kind === 'agent' &&
+    evaluateGroupGrantWindow(admission.grant, now) === 'effective'
+      ? [admission.participant.agentId]
+      : []
+  )
+  if (candidates.length === 0) return null
+  // One read for every effective agent, not one per agent.
+  const leads = await database
+    .select({ id: agents.id })
+    .from(agents)
+    .where(
+      and(
+        inArray(agents.id, candidates),
+        eq(agents.isWorkspaceLead, true),
+        eq(agents.lifecycleState, 'active'),
+        isNull(agents.projectId)
       )
-      .limit(1)
-    if (agent) eligible.push(agent.id)
-  }
+    )
+  const leadIds = new Set(leads.map((lead) => lead.id))
+  const eligible = candidates.filter((agentId) => leadIds.has(agentId))
   return eligible.length === 1 ? eligible[0]! : null
 }
 

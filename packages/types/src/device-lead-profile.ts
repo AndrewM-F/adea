@@ -6,7 +6,7 @@
  * per-Agent `profileRevision` Adea pins). It is therefore always available, and
  * no catalog round trip admits it. Any other pin keeps the hosted resolution.
  */
-export const DEVICE_LEAD_PROFILE_PIN = Object.freeze({
+export const DEVICE_LEAD_PROFILE_PIN = /* @__PURE__ */ Object.freeze({
   profileId: 'prf_01K8Z0CTYEAD0000000000000A',
   // Version 2 holds one full-context request of a 1M or 2M context model; version 1 did not.
   profileVersion: 'pfv_01K8Z0CTYEAD0000000000000B',
@@ -16,9 +16,8 @@ export const DEVICE_LEAD_PROFILE_PIN = Object.freeze({
  * Earlier versions of the built-in profile that saved agents may still name. The machine serves
  * the current profile for them, so they stay the device lead; new turns use the current pin.
  */
-export const DEVICE_LEAD_PREVIOUS_PROFILE_VERSIONS: readonly string[] = Object.freeze([
-  'pfv_01K8Z0CTYEAD0000000000000A',
-])
+export const DEVICE_LEAD_PREVIOUS_PROFILE_VERSIONS: readonly string[] =
+  /* @__PURE__ */ Object.freeze(['pfv_01K8Z0CTYEAD0000000000000A'])
 
 /**
  * True only for the built-in pin, current or an earlier version of it; never for a prefix, case
@@ -47,8 +46,15 @@ export const LEAD_PROFILE_NOT_ON_DEVICE = 'lead_profile_not_on_device'
  */
 export const LEAD_TURN_MACHINE_MISMATCH = 'lead_turn_machine_mismatch'
 
+/**
+ * The machine already holds another turn for this prompt message (its 409
+ * `RELAY_MESSAGE_INTENT_CONFLICT`): a message has one turn there, so this one was not admitted and
+ * nothing new ran.
+ */
+export const LEAD_TURN_MESSAGE_CONFLICT = 'lead_turn_message_conflict'
+
 /** The Pi host's own refusals for a profile it cannot serve, read as the same state. */
-export const DEVICE_LEAD_PROFILE_REFUSAL_CODES: readonly string[] = Object.freeze([
+export const DEVICE_LEAD_PROFILE_REFUSAL_CODES: readonly string[] = /* @__PURE__ */ Object.freeze([
   'PI_HOST_PROFILE_NOT_PUBLISHED',
   'PI_PRODUCTION_PROFILE_UNAVAILABLE',
 ])

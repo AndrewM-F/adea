@@ -4,16 +4,7 @@
   "private": true,
   "type": "module",
   "sideEffects": false,
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "solid": "./src/index.ts",
-      "development": "./src/index.ts",
-      "import": "./dist/index.js",
-      "default": "./dist/index.js"
-    },
     "./platform": {
       "types": "./dist/platform.d.ts",
       "solid": "./src/platform.ts",
@@ -41,26 +32,12 @@
       "import": "./dist/plugins.js",
       "default": "./dist/plugins.js"
     },
-    "./marketplace-catalog": {
-      "types": "./dist/marketplace-catalog.d.ts",
-      "solid": "./src/marketplace-catalog.ts",
-      "development": "./src/marketplace-catalog.ts",
-      "import": "./dist/marketplace-catalog.js",
-      "default": "./dist/marketplace-catalog.js"
-    },
     "./preferences": {
       "types": "./dist/preferences.d.ts",
       "solid": "./src/preferences.ts",
       "development": "./src/preferences.ts",
       "import": "./dist/preferences.js",
       "default": "./dist/preferences.js"
-    },
-    "./lead-turn-events": {
-      "types": "./dist/lead-turn-events.d.ts",
-      "solid": "./src/lead-turn-events.ts",
-      "development": "./src/lead-turn-events.ts",
-      "import": "./dist/lead-turn-events.js",
-      "default": "./dist/lead-turn-events.js"
     },
     "./global-workspace-rail": {
       "types": "./dist/global-workspace-rail.d.ts",
@@ -117,13 +94,6 @@
       "development": "./src/cortana-add-on.ts",
       "import": "./dist/cortana-add-on.js",
       "default": "./dist/cortana-add-on.js"
-    },
-    "./cortana-memory-proposals": {
-      "types": "./dist/cortana-memory-proposals.d.ts",
-      "solid": "./src/cortana-memory-proposals.tsx",
-      "development": "./src/cortana-memory-proposals.tsx",
-      "import": "./dist/cortana-memory-proposals.js",
-      "default": "./dist/cortana-memory-proposals.js"
     },
     "./lead-approval-decision": {
       "types": "./dist/lead-approval-decision.d.ts",
@@ -300,19 +270,19 @@
       "import": "./dist/workspace-view-toggle.js",
       "default": "./dist/workspace-view-toggle.js"
     },
-    "./virtual-unavailable": {
-      "types": "./dist/virtual-unavailable.d.ts",
-      "solid": "./src/virtual-unavailable.tsx",
-      "development": "./src/virtual-unavailable.tsx",
-      "import": "./dist/virtual-unavailable.js",
-      "default": "./dist/virtual-unavailable.js"
-    },
     "./virtual-room-controls": {
       "types": "./dist/virtual-room-controls.d.ts",
       "solid": "./src/virtual-room-controls.tsx",
       "development": "./src/virtual-room-controls.tsx",
       "import": "./dist/virtual-room-controls.js",
       "default": "./dist/virtual-room-controls.js"
+    },
+    "./view-active": {
+      "types": "./dist/view-active.d.ts",
+      "solid": "./src/view-active.ts",
+      "development": "./src/view-active.ts",
+      "import": "./dist/view-active.js",
+      "default": "./dist/view-active.js"
     },
     "./virtual-scene-map": {
       "types": "./dist/virtual-scene-map.d.ts",

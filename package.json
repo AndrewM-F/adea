@@ -10,6 +10,8 @@
   "scripts": {
     "build": "if [ -n \"$CI\" ]; then vp run orch:build; else node scripts/vp-local-run.mjs orch:build; fi",
     "build:web-deps": "vp run orch:deps-of-web:build",
+    "build:web-bundle-deps": "vp run orch:bundle-deps-of-web:build",
+    "build:desktop-client-deps": "vp run orch:desktop-client-deps:build",
     "build:cloudflare": "bun scripts/build-cloudflare.mjs",
     "dev": "bun run --cwd apps/web dev",
     "desktop:live": "bun apps/desktop/scripts/live.mjs",
@@ -25,6 +27,7 @@
     "test:integration": "bun scripts/integration-shard-entry.mjs",
     "typecheck": "vp run orch:typecheck",
     "db:health": "node scripts/database-health.mjs",
+    "db:rename-local": "bun scripts/rename-local-database.mjs",
     "db:verify": "bun run --cwd packages/db db:verify",
     "evidence:manifest": "node scripts/evidence-manifest.mjs",
     "release:prepare-version": "node scripts/prepare-local-release-version.mjs",

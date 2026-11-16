@@ -50,15 +50,26 @@ function sequence(event: RuntimeEvent): bigint {
   }
 }
 
+// Each event kind reads one fixed set of keys at one limit, so an event's text
+// is redacted once: the list is rebuilt from the whole window on every frame.
+const redacted = new WeakMap<RuntimeEvent, string | null>()
+
 function payloadText(event: RuntimeEvent, keys: readonly string[], limit: number) {
-  if (event.payload === null || typeof event.payload !== 'object') return undefined
-  const payload = event.payload as Record<string, unknown>
-  for (const key of keys) {
-    const value = payload[key]
-    if (typeof value === 'string' && value.trim().length > 0)
-      return redactSearchText(value.trim(), limit)
+  const known = redacted.get(event)
+  if (known !== undefined) return known ?? undefined
+  let text: string | undefined
+  if (event.payload !== null && typeof event.payload === 'object') {
+    const payload = event.payload as Record<string, unknown>
+    for (const key of keys) {
+      const value = payload[key]
+      if (typeof value === 'string' && value.trim().length > 0) {
+        text = redactSearchText(value.trim(), limit)
+        break
+      }
+    }
   }
-  return undefined
+  redacted.set(event, text ?? null)
+  return text
 }
 
 function resultFailed(event: RuntimeEvent): boolean {
@@ -119,7 +130,9 @@ export function buildHistoryTurns(
 ): readonly HistoryTurn[] {
   const ordered = events
     .filter((event) => event.classification !== 'credential')
-    .toSorted((left, right) => (sequence(left) < sequence(right) ? -1 : 1))
+    .map((event) => [sequence(event), event] as const)
+    .toSorted(([left], [right]) => (left < right ? -1 : 1))
+    .map(([, event]) => event)
   type Draft = {
     event: RuntimeEvent
     prompt: string

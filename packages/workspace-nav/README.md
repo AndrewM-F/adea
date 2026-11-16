@@ -8,11 +8,11 @@ on `@adea-ai/ui`, `@adea-ai/app-ui`, `@adea-ai/types`, `solid-js` and
 
 The package has no root entry point; import from these subpaths:
 
-- `./model` is pure data with no Solid: the `NavTree` types, `mergeLeaves`
-  (a worktree linked to a task is one leaf; status precedence needs you >
-  running > in review > idle; checkout first), `projectSummary`,
-  `workspaceChips` and `groupTree` for the Project, Status and Recent
-  groupings.
+- `./model` is pure data with no Solid: the `NavTree` types,
+  `sortProjectLeaves` (checkout first, then most recent), `projectSummary`,
+  `groupTree` for the Project, Status and Recent groupings, and
+  `stabilizeNavTree`, which keeps unchanged projects and leaves identical
+  across refreshes.
 - `./adapters` holds `createViewAdapter(options)`, the Dev sidebar's nouns,
   labels, icons and row menus as data. The checkout menu never offers archive
   or delete; "Switch branch…" stays behind `branchSwitching`.
@@ -21,18 +21,24 @@ The package has no root entry point; import from these subpaths:
   default-leaf target (absent when it would reopen what is shown).
   `@adea-ai/workspace-ui/workspace-breadcrumbs` renders it in the title slot.
 - `./workspace-nav` holds `WorkspaceNav`, which is presentational: all data and callbacks arrive through
-  props. It composes the published `Tree`, sidebar-nav, dropdown-menu,
-  `ActionButton`, `Input` and `Badge` primitives with the app's
-  `WorkspaceIdentityMark`. Row hooks live in
-  `@adea-ai/app-ui/workspace-nav.css`.
+  props. It composes the published `Tree`, dropdown-menu, `ActionButton` and
+  `Badge` primitives. Row hooks live in `@adea-ai/app-ui/workspace-nav.css`.
+- `./sidebar-width` (also used by the Agent sidebar), `./project-icon`,
+  `./project-identity-fields` (the project dialogs) and `./nav-row-menu` (a
+  row's options menu) are the smaller pieces other surfaces reuse.
+- `./row-actions` mounts a row's action buttons, tooltips and menus on first
+  use. Until a mouse moves over the row or focus enters it, each action is a
+  look-alike `Button` placeholder with the same name and popup state; pressing
+  one mounts the real control and hands the press over (a menu opens). The
+  project and leaf rows here and the Agent sidebar's conversation rows use it.
+  `TreeRow` and `SidebarNavRow` read their slot props twice, so rows pass slot
+  content as a value built once, never as inline JSX.
 
 Only Dev view mounts it, through `@adea-ai/dev-view`'s `DevWorkspaceSidebar`
 (projection: `sidebar/dev-nav-model.ts`). Agent and Virtual view list
 conversations with `@adea-ai/workspace-ui`'s `AgentSidebar` instead. The
-adapter's menus add `add-repository` for a project with no local binding. The Workspaces heading's
-group-by and "New workspace" actions are always visible. A host that controls
-`creatingWorkspace` keeps the draft row open after Enter and can report
-`workspaceDraftError` beside the kept name. The active workspace paints its
+adapter's menus add `add-repository` for a project with no local binding. The Projects heading's
+group-by and add-project actions are always visible. The active workspace paints its
 accent over its own subtree. Behaviour is covered by
 `tests/unit` (model, adapters and breadcrumbs) and `apps/web/e2e/workspace-nav.spec.ts`
 (fixture harness).

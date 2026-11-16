@@ -1,7 +1,6 @@
 import { Music, Music2 } from 'lucide-solid'
 import {
   createContext,
-  createMemo,
   createSignal,
   on,
   onCleanup,
@@ -35,7 +34,15 @@ export function SoundProvider(props: ParentProps) {
       if (mounted) setMusicMuted(soundController.musicMuted)
     })
 
-    const onGesture = () => {
+    // A browser's user activation is sticky: once one gesture has unlocked playback, later plays
+    // need none, so the listeners go after the first instead of running on every key and click.
+    const removeGestureListeners = () => {
+      window.removeEventListener('pointerdown', onGesture, { capture: true })
+      window.removeEventListener('keydown', onGesture, { capture: true })
+      window.removeEventListener('touchstart', onGesture, { capture: true })
+    }
+    function onGesture() {
+      removeGestureListeners()
       void soundController.unlock().then(() => {
         if (mounted) setReady(true)
       })
@@ -49,21 +56,25 @@ export function SoundProvider(props: ParentProps) {
     }
     onCleanup(() => {
       mounted = false
-      window.removeEventListener('pointerdown', onGesture, { capture: true })
-      window.removeEventListener('keydown', onGesture, { capture: true })
-      window.removeEventListener('touchstart', onGesture, { capture: true })
+      removeGestureListeners()
     })
   })
 
-  const value = createMemo<SoundContextValue>(() => ({
+  // A Solid provider reads its value once, so the context is one object whose fields read the
+  // signals: a consumer such as MusicToggle sees every later mute and unlock, not the first value.
+  const value: SoundContextValue = {
     controller: soundController,
-    ready: ready(),
-    musicMuted: musicMuted(),
+    get ready() {
+      return ready()
+    },
+    get musicMuted() {
+      return musicMuted()
+    },
     toggleMusicMute: () => setMusicMuted(soundController.toggleMusicMute()),
     playMusic: (id, options) => soundController.playMusic(id, options),
-  }))
+  }
 
-  return <SoundContext.Provider value={value()}>{props.children}</SoundContext.Provider>
+  return <SoundContext.Provider value={value}>{props.children}</SoundContext.Provider>
 }
 
 export function useSound(): SoundContextValue {

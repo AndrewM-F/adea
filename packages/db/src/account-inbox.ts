@@ -240,6 +240,7 @@ const inboxSelection = (groupHistory: ReadonlyMap<string, GroupHistoryAccess>) =
         select count(*)
         from ${messages} as message
         where message.channel_id = channel.id
+          and message.workspace_id = channel.workspace_id
           and message.thread_root_message_id is null
           and message.deleted_at is null
           and message.sequence > coalesce(read_state.last_read_sequence, 0)
@@ -270,6 +271,7 @@ const inboxSelection = (groupHistory: ReadonlyMap<string, GroupHistoryAccess>) =
           and thread_state.user_id = membership.user_id
           and thread_state.thread_root_message_id = message.thread_root_message_id
         where message.channel_id = channel.id
+          and message.workspace_id = channel.workspace_id
           and message.thread_root_message_id is not null
           and message.deleted_at is null
           and ${groupHistoryVisible('message', groupHistory)}
@@ -279,14 +281,24 @@ const inboxSelection = (groupHistory: ReadonlyMap<string, GroupHistoryAccess>) =
           thread_state.manually_unread
       ) as thread_entry
     ) as "threadUnreadCount",
-    coalesce(mention.count, 0) as "unreadMentions"
+    /* A select-list subquery, not a lateral join: it runs for the page's rows after the sort
+       and limit, not for every conversation the principal can see. */
+    (
+      select count(*)
+      from ${messageMentions} as mentioned
+      inner join ${messages} as message on message.id = mentioned.message_id
+      where channel.latest_message_sequence > coalesce(read_state.last_read_sequence, 0)
+        and mentioned.principal_kind = 'user'
+        and mentioned.user_id = membership.user_id
+        and message.channel_id = channel.id
+        and message.thread_root_message_id is null
+        and message.deleted_at is null
+        and message.sequence > coalesce(read_state.last_read_sequence, 0)
+        and ${groupHistoryVisible('message', groupHistory)}
+    ) as "unreadMentions"
   `
 
-const inboxAuthorization = (
-  userId: string,
-  inForceGroupIds: readonly string[],
-  groupHistory: ReadonlyMap<string, GroupHistoryAccess>
-) => sql`
+const inboxAuthorization = (userId: string, inForceGroupIds: readonly string[]) => sql`
     from ${workspaceMemberships} as membership
     inner join ${workspaces} as workspace
       on workspace.id = membership.workspace_id and workspace.deleted_at is null
@@ -323,19 +335,6 @@ const inboxAuthorization = (
       and top_message.sequence = channel.latest_message_sequence
       and top_message.thread_root_message_id is null
       and top_message.deleted_at is null
-    left join lateral (
-      select count(*) as count
-      from ${messageMentions} as mentioned
-      inner join ${messages} as message on message.id = mentioned.message_id
-      where channel.latest_message_sequence > coalesce(read_state.last_read_sequence, 0)
-        and mentioned.principal_kind = 'user'
-        and mentioned.user_id = membership.user_id
-        and message.channel_id = channel.id
-        and message.thread_root_message_id is null
-        and message.deleted_at is null
-        and message.sequence > coalesce(read_state.last_read_sequence, 0)
-        and ${groupHistoryVisible('message', groupHistory)}
-    ) as mention on true
     where membership.user_id = ${userId}
   `
 
@@ -427,7 +426,7 @@ async function accountConversationInboxInSnapshot(
     : sql``
   const rows = await database.execute<InboxRow>(sql`
     select ${inboxSelection(groupHistory)}
-    ${inboxAuthorization(principal.userId, inForce, groupHistory)}
+    ${inboxAuthorization(principal.userId, inForce)}
     and ${lifecycle}
     ${search}
     ${cursor}
@@ -489,7 +488,7 @@ async function findAccountConversationInSnapshot(
     options.includeArchived === false ? sql`channel.lifecycle_state = 'active'` : sql`true`
   const [row] = await database.execute<InboxRow>(sql`
     select ${inboxSelection(groupHistory)}
-    ${inboxAuthorization(principal.userId, inForce, groupHistory)}
+    ${inboxAuthorization(principal.userId, inForce)}
     and ${lifecycle}
     and channel.id = ${conversationId}::uuid
     limit 1

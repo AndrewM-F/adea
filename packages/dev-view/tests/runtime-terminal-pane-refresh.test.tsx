@@ -99,14 +99,16 @@ describe('RuntimeTerminalPane across a capability re-read', () => {
     )
     await settle()
     const lists = () => operations.filter((operation) => operation === 'dev.terminal.list').length
-    expect(lists()).toBe(1)
+    // The fake has no stream transport, so the closed stream may trigger a status recheck.
+    const initialLists = lists()
+    expect(initialLists).toBeGreaterThanOrEqual(1)
     setStatus('loading')
     expect(container.querySelector('[data-state="loading"]')?.textContent ?? '').not.toContain(
       'Connecting'
     )
     setStatus('ready')
     await settle()
-    expect(lists()).toBe(1)
+    expect(lists()).toBe(initialLists)
     dispose()
   })
 })

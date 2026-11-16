@@ -367,7 +367,7 @@ test('a reminder past its due time reads in the warning color', async () => {
     (span) =>
       span.className.includes('tabular-nums') &&
       span.className.includes('text-xs') &&
-      /\d/.test(span.textContent ?? '') &&
+      span.hasAttribute('title') &&
       span.closest('[data-home-widget="reminders"]')
   )
   expect(label?.className).toContain('text-warning')

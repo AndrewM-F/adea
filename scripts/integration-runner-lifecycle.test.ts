@@ -100,7 +100,7 @@ function exercise(options: {
       volume: mode === 'reusable' ? 'agent-hq_agent-hq-postgres-data' : 'adea-int-d-synthetictoken_agent-hq-postgres-data',
       network: mode === 'reusable' ? 'agent-hq_default' : 'adea-int-d-synthetictoken_default',
       port: mode === 'reusable' ? '55432' : '20001',
-      database: 'agent_hq',
+      database: 'adea',
     })
     const dependencies = {
       'node:path': stub({ isAbsolute, resolve }),
@@ -210,8 +210,8 @@ function exercise(options: {
         leaseDirectory(env) { return env.ADEA_INTEGRATION_LEASE_DIR },
         callerIdentity() {
           return {
-            mode: 'caller', label: 'caller:127.0.0.1:5432/agent_hq', project: null,
-            container: null, volume: null, port: '5432', database: 'agent_hq',
+            mode: 'caller', label: 'caller:127.0.0.1:5432/adea', project: null,
+            container: null, volume: null, port: '5432', database: 'adea',
           }
         },
         resourceIdentity({ mode, port }) {
@@ -1323,7 +1323,7 @@ for (const port of [undefined, '1', '49981', '65535']) {
     const expected = port ?? '20001'
     for (const environment of result.databaseEnvironments) {
       expect(
-        Object.values(environment).every((url) => url.includes(`@127.0.0.1:${expected}/agent_hq?`))
+        Object.values(environment).every((url) => url.includes(`@127.0.0.1:${expected}/adea?`))
       ).toBe(true)
     }
     // The instance this run created is the instance this run removes.
@@ -1544,7 +1544,7 @@ test('a resource that carries another project label is not removed', () => {
   expect(receipt?.removed).toEqual([])
   // The data that lives in the volume was not removed either, and the
   // receipt says so rather than claiming a removal that did not happen.
-  expect(receipt?.refused).toContain('agent_hq')
+  expect(receipt?.refused).toContain('adea')
 })
 
 test('a caller-supplied target is never removed, and the receipt says so', () => {

@@ -56,7 +56,8 @@ test('repeated projections of the same events give identical turns', () => {
 test('the assistant key is shared by rows projected from one event and differs per message', () => {
   const event = delta(1, 'hello')
   const [a] = projectTranscriptEvents([event])
-  const [b] = projectTranscriptEvents([event])
+  // A copy of the event, as a re-read window delivers it: a row of its own.
+  const [b] = projectTranscriptEvents([{ ...event }])
   expect(a).not.toBe(b)
   expect(assistantMessageKey(a!)).toBeDefined()
   expect(assistantMessageKey(a!)).toBe(assistantMessageKey(b!))

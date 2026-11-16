@@ -12,17 +12,9 @@ import {
   SideRailSection,
 } from '@adea-ai/ui/components/layout/side-rail'
 import { Maximize2, Minimize2, X } from 'lucide-solid'
-import {
-  For,
-  Show,
-  Suspense,
-  createEffect,
-  createMemo,
-  createResource,
-  lazy,
-  onCleanup,
-} from 'solid-js'
+import { For, Show, Suspense, createEffect, createMemo, lazy, onCleanup } from 'solid-js'
 
+import { createShownResource } from './shown-resource'
 import {
   createDevUtilityFenceSource,
   isDevUtilityContextChanged,
@@ -85,7 +77,7 @@ export function SharedDevUtilityHost(props: {
   const context: DevUtilityContextReader = props.owner.context
   const fences = createDevUtilityFenceSource(context)
   onCleanup(() => fences.dispose())
-  const [capabilities] = createResource(
+  const [capabilities] = createShownResource(
     () => scopeKey(context()),
     async (key): Promise<{ key: string; snapshot?: CapabilitySnapshot }> => {
       const fence = fences.capture('scope')

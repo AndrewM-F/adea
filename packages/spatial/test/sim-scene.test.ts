@@ -173,6 +173,22 @@ describe('scene channel with a fake engine', () => {
     expect(h.engine.received).toHaveLength(2)
   })
 
+  test('a rebuilt scene with the same fields in another key order sends nothing', () => {
+    const h = harness()
+    h.feed.update(scene(2))
+    const rebuilt = scene(2).map((item) =>
+      Object.fromEntries(Object.entries(item).toReversed())
+    ) as SimSceneEntity[]
+    h.feed.update(rebuilt)
+    expect(h.engine.received).toHaveLength(1)
+    // A moved point is still a change.
+    h.feed.update([...rebuilt.slice(0, 2), entity('agent:a-1', { at: { x: 10, y: 21 } })])
+    const diff = h.engine.received[1]!
+    expect(diff.type === 'host.scene.diff' && diff.payload.upserts.map(({ id }) => id)).toEqual([
+      'agent:a-1',
+    ])
+  })
+
   test('a large snapshot is split into parts within the message budget', () => {
     const h = harness()
     const big = scene(450)

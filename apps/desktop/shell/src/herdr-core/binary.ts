@@ -4,7 +4,7 @@
 // binary is trusted only when its digest equals the one recorded when it was
 // staged from the pinned, checksum-verified release archive.
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { machoCodeDigest } from '../../../scripts/macho-code-digest.mjs'
@@ -27,7 +27,35 @@ function binaryName(platform: NodeJS.Platform): string {
   return platform === 'win32' ? 'herdr-core.exe' : 'herdr-core'
 }
 
-const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
+// Digests by path and kind, with the file identity they were taken at. Each Core open (every
+// reconnect, every backoff attempt) and every CLI call verifies the staged binary and its
+// companions; hashing tens of megabytes on the event loop each time is redone only when the file
+// may have changed. Any write or attribute change moves ctime, which no process can set back.
+const digests = new Map<string, Readonly<{ identity: string; digest: string | undefined }>>()
+
+function fileIdentity(path: string): string {
+  const stat = statSync(path, { bigint: true })
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+}
+
+function rememberedDigest<Digest extends string | undefined>(
+  path: string,
+  kind: string,
+  compute: (bytes: Buffer) => Digest
+): Digest {
+  const key = `${kind}\0${path}`
+  const identity = fileIdentity(path)
+  const known = digests.get(key)
+  if (known?.identity === identity) return known.digest as Digest
+  const digest = compute(readFileSync(path))
+  // Only kept when the file did not change while it was read.
+  if (fileIdentity(path) === identity) digests.set(key, { identity, digest })
+  else digests.delete(key)
+  return digest
+}
+
+const sha256 = (path: string) =>
+  rememberedDigest(path, 'sha256', (bytes) => createHash('sha256').update(bytes).digest('hex'))
 
 /** Candidate directories, packaged first. `entryDir` is the main process's directory. */
 function candidates(entryDir: string): readonly string[] {
@@ -66,7 +94,7 @@ export function verifyStagedCore(
     // The packaged macOS app carries the binary signed again, so only its code is compared.
     const code =
       platform === 'darwin' && typeof record.machoCodeSha256 === 'string'
-        ? machoCodeDigest(readFileSync(binary))
+        ? rememberedDigest(binary, 'macho-code', (bytes) => machoCodeDigest(bytes))
         : undefined
     if (code === undefined || code !== record.machoCodeSha256)
       throw new CoreError('incompatible', 'the Herdr Core binary does not match its staged digest')

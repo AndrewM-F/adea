@@ -64,6 +64,20 @@ describe('chat soak verdict', () => {
     ])
   })
 
+  test('an event journal that grows and compacts between samples is flat', () => {
+    // Between compactions the journal grows to about twice its live records, then drops back.
+    // Sampled against that period, one quarter can catch mostly low points and another mostly
+    // high ones: their medians differ by most of the live size while the peaks do not.
+    const verdict = judgeChatSoak(
+      flat(40, (index) => {
+        const peak = index % 5 === 0
+        const lateHalf = index >= 20
+        return { diskBytes: peak !== lateHalf ? 800_000 : 420_000 }
+      })
+    )
+    expect(verdict.status).toBe('passed')
+  })
+
   test('a single sample past a ceiling fails even when the medians are flat', () => {
     const verdict = judgeChatSoak(
       flat(40, (index) =>

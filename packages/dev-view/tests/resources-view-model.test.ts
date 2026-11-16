@@ -539,3 +539,34 @@ describe('time and charts', () => {
     })
   })
 })
+
+describe('server grouping cost', () => {
+  test('each sample is attributed once, not once per process', () => {
+    // 40 processes with 30 samples each: grouping read each sample's owner once
+    // per process (40 x 1200 reads) on every refresh.
+    let ownerReads = 0
+    const processes = Array.from({ length: 40 }, (_, index) =>
+      process(`p-${index}`, { pid: 5000 + index })
+    )
+    const metrics = processes.flatMap((record) =>
+      Array.from({ length: 30 }, (_, sample) => {
+        const point = metric(record.id, sample * 2000, 100 * MiB + sample)
+        return Object.defineProperty({ ...point }, 'processRecordId', {
+          enumerable: true,
+          get: () => {
+            ownerReads += 1
+            return record.id
+          },
+        })
+      })
+    )
+    const groups = serverGroups({
+      snapshot: snapshot({ processes, metrics }),
+      worktrees: [],
+      alerts: FALLBACK_PREFERENCES.alerts,
+    })
+    expect(groups.flatMap((group) => group.rows)).toHaveLength(40)
+    expect(groups[0]!.rows.every((row) => row.history.length === 30)).toBe(true)
+    expect(ownerReads).toBeLessThanOrEqual(metrics.length * 3)
+  })
+})

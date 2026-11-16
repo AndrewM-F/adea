@@ -145,6 +145,9 @@ const SELECTED_AREA_CLASS = 'fill-accent stroke-ring drop-shadow-md'
 export function markSelectedArea(areas: SVGGElement, entityId: string | null) {
   for (const group of areas.querySelectorAll<SVGGElement>('[data-kind="conversation"]')) {
     const selected = group.dataset.sceneEntity === entityId
+    // Only the areas whose selection changed are written: this runs on every scene rebuild, and
+    // rewriting every area restyled a thousand-area map on each message event.
+    if (selected === (group.dataset.selected === 'true')) continue
     const rect = group.querySelector('[data-area]')
     if (selected) {
       group.setAttribute('aria-current', 'true')

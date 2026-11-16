@@ -224,26 +224,21 @@ export interface DesktopSessionBroker {
 }
 
 function parseDesktopSession(value: unknown): DesktopSession {
-  if (!value || typeof value !== 'object') throw new Error('Desktop session response is invalid')
-  const candidate = value as Partial<DesktopSession>
-  const expiresAt = candidate.expiresAt ? new Date(candidate.expiresAt) : undefined
-  if (
-    typeof candidate.credential !== 'string' ||
-    candidate.credential.length < 32 ||
-    candidate.credential.length > 512 ||
-    !BASE64_URL.test(candidate.credential) ||
-    typeof candidate.sessionId !== 'string' ||
-    !SESSION_ID.test(candidate.sessionId) ||
-    !expiresAt ||
-    Number.isNaN(expiresAt.valueOf())
-  ) {
-    throw new Error('Desktop session response is invalid')
+  const session = decodeDesktopSession(value)
+  if (!session) throw new Error('Desktop session response is invalid')
+  return session
+}
+
+/**
+ * Adea answered, but not about the session: a server failure, a timeout or rate limiting. Like a
+ * network failure it says nothing about whether the stored session is still good, so a restore
+ * keeps the session and reports offline rather than signing the device out.
+ */
+export class DesktopSessionUnavailableError extends Error {
+  constructor(readonly status: number) {
+    super('Desktop session service is unavailable')
+    this.name = 'DesktopSessionUnavailableError'
   }
-  return Object.freeze({
-    credential: candidate.credential,
-    expiresAt: expiresAt.toISOString(),
-    sessionId: candidate.sessionId,
-  })
 }
 
 export function createDesktopHttpSessionBroker({
@@ -262,6 +257,8 @@ export function createDesktopHttpSessionBroker({
       credentials: 'omit',
       redirect: 'error',
     })
+    if (response.status >= 500 || response.status === 408 || response.status === 429)
+      throw new DesktopSessionUnavailableError(response.status)
     if (!response.ok) throw new Error('Desktop session request failed')
     return response
   }
@@ -307,7 +304,7 @@ export type DesktopSessionState =
   | Readonly<{ status: 'unauthenticated' }>
 
 function isNetworkUnavailable(error: unknown) {
-  return error instanceof TypeError
+  return error instanceof TypeError || error instanceof DesktopSessionUnavailableError
 }
 
 export function createDesktopSessionManager({

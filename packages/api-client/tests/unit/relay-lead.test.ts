@@ -4,6 +4,7 @@ import type { RelayDeviceAnswer } from '../../src/relay-device-fetch'
 import {
   canonicalJson,
   createRelayLeadClient,
+  isRelayIntentExpired,
   RelayLeadError,
   relayRequestedTarget,
 } from '../../src/relay-lead'
@@ -158,4 +159,68 @@ test('a dispatch sends the hand-off target as requestedTarget when the turn has 
       observedGeneration: 3,
     })
   ).toBeUndefined()
+})
+
+test('an intent too old or too far ahead to admit is refused before anything is sent', async () => {
+  const nowMs = Date.parse('2027-01-15T08:00:00.000Z')
+  const at = (offsetMs: number) => new Date(nowMs + offsetMs).toISOString()
+  const intent = (expiresAt: string) =>
+    ({
+      schemaVersion: 'pi-lead-intent/v1',
+      intentId,
+      workspaceId,
+      expiresAt,
+      profileId: 'profile',
+      profileVersion: '1',
+    }) as never
+  const device = machine()
+  const queued: unknown[] = []
+  const lead = createRelayLeadClient({
+    call: device.call,
+    workspaceId,
+    now: () => nowMs,
+    queued: {
+      call: async (request: unknown) => {
+        queued.push(request)
+        return { state: 'queued', expiresAt: at(60_000) }
+      },
+      resume: async () => null,
+    } as never,
+  })
+  // Expired longer ago than the relay's clock skew allows.
+  for (const expiresAt of [at(-5 * 60_000), at(-60 * 60_000)]) {
+    await expect(lead.deliverIntent(intent(expiresAt))).rejects.toMatchObject({
+      code: 'RELAY_INTENT_EXPIRED',
+    })
+    await expect(lead.queuePrepare(intent(expiresAt), at(0))).rejects.toMatchObject({
+      code: 'RELAY_INTENT_EXPIRED',
+    })
+  }
+  // Further ahead than any sender gives an intent (30 min), beyond the skew.
+  await expect(lead.deliverIntent(intent(at(35 * 60_000 + 1)))).rejects.toMatchObject({
+    code: 'RELAY_INTENT_INVALID',
+  })
+  await expect(lead.deliverIntent(intent('not a time'))).rejects.toMatchObject({
+    code: 'RELAY_INTENT_INVALID',
+  })
+  expect(device.seen).toEqual([])
+  expect(queued).toEqual([])
+  // Inside the skew, and at the far bound, it is sent as before.
+  await lead.deliverIntent(intent(at(-5 * 60_000 + 1)))
+  await lead.deliverIntent(intent(at(35 * 60_000)))
+  expect(device.seen).toHaveLength(2)
+})
+
+test('a machine that refuses an intent as gone reads as expired', async () => {
+  const lead = createRelayLeadClient({
+    call: machine({ status: 410, body: { error: { code: 'RELAY_INTENT_EXPIRED' } } }).call,
+    workspaceId,
+    now: () => Date.parse('2027-01-15T08:00:00.000Z'),
+  })
+  const refusal = await lead
+    .deliverIntent({ intentId, workspaceId, expiresAt: '2027-01-15T08:05:00.000Z' } as never)
+    .catch((error: unknown) => error)
+  expect(isRelayIntentExpired(refusal)).toBe(true)
+  expect(isRelayIntentExpired(new RelayLeadError('RELAY_LEAD_REFUSED', 410))).toBe(true)
+  expect(isRelayIntentExpired(new RelayLeadError('RELAY_DEVICE_OFFLINE', 409))).toBe(false)
 })

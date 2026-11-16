@@ -639,7 +639,7 @@ async function listMessagesForUserInSnapshot(
     ].filter(Boolean).length > 1
   )
     throw new RangeError('message page reads one direction: afterSequence, beforeSequence or tail')
-  await requireMembership(database, workspaceId, principal)
+  // The channel access check resolves the caller's workspace membership itself.
   const channel = await requireChannelAccess(
     database,
     workspaceId,
@@ -706,28 +706,21 @@ async function listMessagesForUserInSnapshot(
       )
       .map((message) => message.id)
     if (ownIds.length) {
-      const [addressRequests] = await database.execute(sql`
-        select to_regclass('app.group_address_requests') is not null as available
-      `)
-      if (addressRequests?.available) {
-        const requests = await database
-          .select({ messageId: groupAddressRequests.messageId })
-          .from(groupAddressRequests)
-          .where(
-            and(
-              eq(groupAddressRequests.workspaceId, workspaceId),
-              eq(groupAddressRequests.channelId, channelId),
-              eq(groupAddressRequests.actorUserId, principal.userId),
-              inArray(groupAddressRequests.messageId, ownIds)
-            )
+      const requests = await database
+        .select({ messageId: groupAddressRequests.messageId })
+        .from(groupAddressRequests)
+        .where(
+          and(
+            eq(groupAddressRequests.workspaceId, workspaceId),
+            eq(groupAddressRequests.channelId, channelId),
+            eq(groupAddressRequests.actorUserId, principal.userId),
+            inArray(groupAddressRequests.messageId, ownIds)
           )
-        const requested = new Set(requests.map((entry) => entry.messageId))
-        visibleMessages = visibleMessages.map((message) =>
-          requested.has(message.id)
-            ? { ...message, hasGroupAddressRequest: true as const }
-            : message
         )
-      }
+      const requested = new Set(requests.map((entry) => entry.messageId))
+      visibleMessages = visibleMessages.map((message) =>
+        requested.has(message.id) ? { ...message, hasGroupAddressRequest: true as const } : message
+      )
     }
   }
   return Object.freeze({
@@ -1046,6 +1039,57 @@ async function getMessageForUserInSnapshot(
   )
   if (!visible.length) throw new Error('Message unavailable')
   return messageSummary(database, visible[0]!)
+}
+
+/**
+ * The set form of `getMessageForUser` for one channel: which of `ids` the reader may see now.
+ *
+ * Every id passes the same gates the single read applies (workspace membership, channel access,
+ * reply and thread ancestry, and for a group the join point and sharing grants), in one read
+ * snapshot instead of one per id. An id outside the workspace or the channel is simply absent.
+ * A refusal that is not about one message (workspace or channel unavailable) throws exactly as
+ * the single read does, so a caller that maps it to "not visible" sees every id hidden.
+ */
+export function readableChannelMessageIdsForUser(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  ids: readonly string[],
+  options: Readonly<{ now?: string }> = {}
+): Promise<ReadonlySet<string>> {
+  assertMessageProofBatch(ids)
+  return inReadSnapshot(database, async (snapshot) => {
+    if (!ids.length) return new Set<string>()
+    await requireMembership(snapshot, workspaceId, principal)
+    const channel = await requireChannelAccess(snapshot, workspaceId, channelId, principal)
+    const rows = await snapshot
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.workspaceId, workspaceId),
+          eq(messages.channelId, channelId),
+          inArray(messages.id, [...ids])
+        )
+      )
+      .limit(ids.length)
+    const ancestryVisibleRows = await filterVisibleMessageRows(snapshot, rows)
+    const visibleRows =
+      channel.kind === 'group'
+        ? await projectGroupHistoryVisibleRows(
+            snapshot,
+            workspaceId,
+            channelId,
+            principal,
+            ancestryVisibleRows,
+            options.now ?? new Date().toISOString(),
+            undefined,
+            channel.lifecycleState !== 'active'
+          )
+        : ancestryVisibleRows
+    return new Set(visibleRows.map((row) => row.id))
+  })
 }
 
 /** Check target and thread-parent history before a mutation can reveal version state. */

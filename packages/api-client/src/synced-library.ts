@@ -1,7 +1,8 @@
-import type {
-  SyncItemState,
-  SyncItemVersion,
-  SyncNamespace,
+import {
+  compareSyncHlc,
+  type SyncItemState,
+  type SyncItemVersion,
+  type SyncNamespace,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import {
@@ -89,8 +90,14 @@ export type SyncedSource = Readonly<{
   fold(entries: Iterable<OpenedSyncEntry>): Map<string, SyncItemState>
   getObject(ref: DeviceSyncObjectRef): Promise<Uint8Array>
   usage?(): Promise<Readonly<{ usedBytes: number; quotaBytes: number }>>
-  /** The entries this device kept from earlier reads, opened; a library starts from them. */
-  restore?(): Promise<DeviceSyncPull & Readonly<{ syncedAt?: string }>>
+  /**
+   * The entries this device kept from earlier reads, opened; a library starts from them. A source
+   * that keeps only what still folds (`compactSyncedEntries`) also answers when each author last
+   * wrote (wall-clock ms), since the entries it dropped no longer say.
+   */
+  restore?(): Promise<
+    DeviceSyncPull & Readonly<{ syncedAt?: string; lastWrite?: Readonly<Record<string, number>> }>
+  >
   /** Writes queued on this device and not appended yet. */
   pending?(): Promise<readonly PendingSyncWrite[]>
 }>
@@ -229,16 +236,60 @@ export function syncedItemsOf(states: Iterable<SyncItemState>): FoldedItem[] {
   )
 }
 
-/** The newest time each author key wrote to the log. */
-export function lastWriteByAuthor(entries: Iterable<OpenedSyncEntry>): Record<string, string> {
-  const latest = new Map<string, number>()
+/** Raises each author key's newest write time (wall-clock ms) to what `entries` show. */
+function noteLastWrites(latest: Map<string, number>, entries: Iterable<OpenedSyncEntry>) {
   for (const entry of entries) {
     const at = entry.hlc.wallMs
     if ((latest.get(entry.authorKeyId) ?? -1) < at) latest.set(entry.authorKeyId, at)
   }
+}
+
+function lastWriteTimes(latest: ReadonlyMap<string, number>): Record<string, string> {
   return Object.fromEntries(
     [...latest].map(([key, ms]) => [key, new Date(Number.isFinite(ms) ? ms : 0).toISOString()])
   )
+}
+
+/**
+ * The fewest of `entries` that fold, now and with any entries read after them, to the same items:
+ * each item's heads (writes no other write names as a parent) and, per head object, the newest
+ * `rewrap`. A write some other write names never becomes a head again, so dropping it changes no
+ * item's current version or conflicts; only `missingParents`, which no view reads, can differ. An
+ * item whose writes name more than one namespace is kept whole, since its fold reads the first.
+ * Order is kept: the result lists entries in the order given.
+ */
+export function compactSyncedEntries(entries: Iterable<OpenedSyncEntry>): OpenedSyncEntry[] {
+  const all = [...entries]
+  const byItem = new Map<string, OpenedSyncEntry[]>()
+  for (const entry of all) {
+    const list = byItem.get(entry.itemId)
+    if (list) list.push(entry)
+    else byItem.set(entry.itemId, [entry])
+  }
+  const kept = new Set<OpenedSyncEntry>()
+  for (const list of byItem.values()) {
+    const writes = list.filter((entry) => entry.kind !== 'rewrap')
+    if (new Set(writes.map((entry) => entry.namespace)).size > 1) {
+      for (const entry of list) kept.add(entry)
+      continue
+    }
+    const named = new Set(writes.flatMap((entry) => entry.parents))
+    const headObjects = new Set<string>()
+    for (const entry of writes) {
+      if (named.has(entry.entryId)) continue
+      kept.add(entry)
+      if (entry.kind === 'put') headObjects.add(entry.objectId)
+    }
+    // Only a head's object is ever opened, with its newest rewrap; the first seen wins a tie.
+    const newest = new Map<string, OpenedSyncEntry & { kind: 'rewrap' }>()
+    for (const entry of list) {
+      if (entry.kind !== 'rewrap' || !headObjects.has(entry.objectId)) continue
+      const known = newest.get(entry.objectId)
+      if (!known || compareSyncHlc(entry.hlc, known.hlc) > 0) newest.set(entry.objectId, entry)
+    }
+    for (const entry of newest.values()) kept.add(entry)
+  }
+  return all.filter((entry) => kept.has(entry))
 }
 
 /** Picks how a file opens from its type and name. Never trusts the type for anything riskier. */
@@ -268,6 +319,8 @@ export function createSyncedLibrary(
 ) {
   const now = options.now ?? (() => new Date())
   const opened = new Map<string, OpenedSyncEntry>()
+  // When each author last wrote, over every entry this library opened or was told of.
+  const lastWrites = new Map<string, number>()
   // The items the last refresh listed, with what opens each. The view holds ids, never keys, and
   // what an item is (its name and type) is read here, not taken from the caller.
   let listed = new Map<string, FoldedItem>()
@@ -282,8 +335,13 @@ export function createSyncedLibrary(
   let restored = false
   let lastKept: SyncedSnapshot | undefined
   let syncedAt: string | undefined
-  const take = (pull: DeviceSyncPull) => {
+  const take = (
+    pull: DeviceSyncPull & Readonly<{ lastWrite?: Readonly<Record<string, number>> }>
+  ) => {
     for (const entry of pull.entries) opened.set(entry.entryId, entry)
+    noteLastWrites(lastWrites, pull.entries)
+    for (const [key, at] of Object.entries(pull.lastWrite ?? {}))
+      if ((lastWrites.get(key) ?? -1) < at) lastWrites.set(key, at)
     cursor = pull.cursor
     rejected += pull.rejected.length
     waitingForKey = pull.waitingForKey
@@ -339,7 +397,7 @@ export function createSyncedLibrary(
         items: Object.freeze(folded.map(({ object: _object, ...item }) => Object.freeze(item))),
         waitingForKey,
         rejected,
-        lastWrite: Object.freeze(lastWriteByAuthor(opened.values())),
+        lastWrite: Object.freeze(lastWriteTimes(lastWrites)),
         authors: Object.freeze(authors),
         ...(selfKeyId === undefined ? {} : { selfKeyId }),
         ...(usage === undefined ? {} : { usage }),
@@ -433,7 +491,7 @@ export function createIndexedSyncedSource(
     async pull(afterSeq) {
       // Never read below what the index already holds: a reader that starts at 0 still gets the
       // rollback check against the kept head.
-      const floor = (await log.read().catch(() => undefined))?.cursor ?? 0
+      const floor = await log.cursor().catch(() => 0)
       if (afterSeq < floor) {
         const kept = await log.read()
         const older = await sync.openStored(kept.entries.filter((entry) => entry.seq > afterSeq))

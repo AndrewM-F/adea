@@ -2,8 +2,9 @@
 // release under a test key verifies, installs under addons/cortana, provisions the loopback lane,
 // runs `cortana serve --addon-root` under the M10 supervision engine, answers Agent HQ's proposal
 // calls as the approver, and uninstalls with an offered memory export and no residue.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import * as fs from 'node:fs'
 import {
   cpSync,
   existsSync,
@@ -13,6 +14,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,6 +22,7 @@ import { join } from 'node:path'
 
 import {
   cortanaManifestDigest,
+  sha256File,
   verifyCortanaArtifact,
   type CortanaAddOnManifest,
   type CortanaReleaseKey,
@@ -285,6 +288,34 @@ describe('verifying a signed Cortana release', () => {
       ok: false,
       code: 'incompatible',
     })
+  })
+})
+
+describe('the artifact digest', () => {
+  test('an unchanged file is hashed once; a change hidden behind its old times is hashed again', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'cortana-digest-'))
+    roots.push(directory)
+    const path = join(directory, 'cortana')
+    writeFileSync(path, Buffer.alloc(1024 * 1024, 1))
+    const first = sha256File(path)
+    expect(first).toBe(createHash('sha256').update(readFileSync(path)).digest('hex'))
+    const read = spyOn(fs, 'readSync')
+    let reads = 0
+    try {
+      for (let index = 0; index < 3; index += 1) expect(sha256File(path)).toBe(first)
+      reads = read.mock.calls.length
+    } finally {
+      read.mockRestore()
+    }
+    // Before: each check read the whole file again (16 reads of 64 KiB each time).
+    expect(reads).toBe(0)
+    const { atime, mtime } = statSync(path)
+    writeFileSync(path, Buffer.alloc(1024 * 1024, 2))
+    utimesSync(path, atime, mtime)
+    expect(sha256File(path)).toBe(createHash('sha256').update(readFileSync(path)).digest('hex'))
+    expect(sha256File(path)).not.toBe(first)
+    rmSync(path)
+    expect(sha256File(path)).toBeNull()
   })
 })
 

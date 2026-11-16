@@ -124,7 +124,7 @@ process.stdin.on('data', (chunk) => {
 `
     )
     const driver = createStdioAcpDriver({
-      environment: () => ({ HOME: home, PATH: `${home}/bin:${process.env['PATH'] ?? ''}` }),
+      environment: () => ({ HOME: home, PATH: `${home}/bin` }),
     })
     const installation = {
       id: 'pi-1',

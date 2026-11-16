@@ -334,7 +334,11 @@ export async function importPortableWorkspace(
           schemaVersion: ref.schemaVersion,
           sensitivity: ref.sensitivity,
           storagePolicy: ref.storagePolicy,
-          synchronizationPolicy: ref.synchronizationPolicy,
+          // The portable format spells the synchronized policy the pre-Adea way.
+          synchronizationPolicy:
+            ref.synchronizationPolicy === 'agent_hq_e2ee_sync'
+              ? ('adea_e2ee_sync' as const)
+              : ref.synchronizationPolicy,
           taskId: ref.taskId,
           updatedAt: new Date(ref.updatedAt),
           workspaceId,
@@ -447,19 +451,28 @@ export async function importPortableWorkspace(
         })
       )
     )
-    for (const message of content.messages) {
-      if (message.threadRootMessageId === null && message.replyToMessageId === null) continue
-      await transaction
-        .update(messages)
-        .set({
-          replyToMessageId: message.replyToMessageId,
-          threadRootMessageId: message.threadRootMessageId,
-          // An explicit value keeps the exported timestamp; the column's
-          // on-update default would otherwise move it.
-          updatedAt: new Date(message.updatedAt),
-        })
-        .where(and(eq(messages.workspaceId, workspaceId), eq(messages.id, message.messageId)))
-    }
+    // Reply and thread links land after every message exists, a batch per statement: one update
+    // per linked message cost a round trip each, thousands for a large conversation history.
+    const linked = content.messages.filter(
+      (message) => message.threadRootMessageId !== null || message.replyToMessageId !== null
+    )
+    await insertBatched(linked, (batch) =>
+      transaction.execute(sql`
+        update ${messages}
+        set reply_to_message_id = link.reply_to_message_id,
+          thread_root_message_id = link.thread_root_message_id,
+          -- An explicit value keeps the exported timestamp.
+          updated_at = link.updated_at
+        from (values ${sql.join(
+          batch.map(
+            (message) =>
+              sql`(${message.messageId}::uuid, ${message.replyToMessageId}::uuid, ${message.threadRootMessageId}::uuid, ${new Date(message.updatedAt).toISOString()}::timestamptz)`
+          ),
+          sql`, `
+        )}) as link(id, reply_to_message_id, thread_root_message_id, updated_at)
+        where ${messages.workspaceId} = ${workspaceId} and ${messages.id} = link.id
+      `)
+    )
 
     const mentionRows = content.messages.flatMap((message) =>
       message.mentions.map((mention) => ({

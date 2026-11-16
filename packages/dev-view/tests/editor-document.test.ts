@@ -87,6 +87,15 @@ describe('editor document', () => {
     expect(editingReadiness(readOf(encoder.encode('big file'), false)).editable).toBe(false)
   })
 
+  test('a carriage return that ends no line is content, kept byte for byte', () => {
+    for (const source of ['a\r', 'a\r\nb\r', '\r', 'one\rtwo\r\n', '\r\n\r']) {
+      const bytes = encoder.encode(source)
+      const document = documentFromRead(readOf(bytes))
+      expect(documentToBytes(document, document.text, 'preserve')).toEqual(bytes)
+    }
+    expect(documentFromRead(readOf(encoder.encode('a\r'))).text).toBe('a\r')
+  })
+
   test('documents expose the EOL ledger for the conflict path', () => {
     const document: EditorDocument = documentFromRead(readOf(encoder.encode('x\r\n')))
     expect(document.eols).toEqual(['crlf'])

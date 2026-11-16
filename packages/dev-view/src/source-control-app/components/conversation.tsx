@@ -39,6 +39,7 @@ import {
 import { errorText, type ScmClient } from '../client'
 import { threadExcerpt } from '../model/diff'
 import { displayLogin, relativeTime, shortSha } from '../model/format'
+import { keepEqual } from '../model/keep-equal'
 import type { PullRequestView } from '../model/types'
 import type { AppActions } from './actions'
 import { EventMark, Person, PersonAvatar, RollupChip } from './bits'
@@ -264,7 +265,11 @@ export function Conversation(props: {
   actions: AppActions
   onItem(item: GitHubTimelineItem): void
 }): JSX.Element {
-  const entries = createMemo(() => groupTimeline(props.items ?? []))
+  // Kept where unchanged: a re-read timeline is all-new objects, and every card
+  // (its markdown, and a thread reply being typed) was rebuilt with it.
+  const entries = createMemo<readonly Entry[] | undefined>((previous) =>
+    keepEqual(previous, groupTimeline(props.items ?? []))
+  )
   const [comment, setComment] = createSignal('')
   const [posting, setPosting] = createSignal(false)
   const post = async () => {
@@ -323,7 +328,7 @@ export function Conversation(props: {
         </p>
       </Show>
 
-      <For each={entries()}>
+      <For each={entries() ?? []}>
         {(entry) => (
           <Switch>
             <Match when={entry.kind === 'comment' && entry}>

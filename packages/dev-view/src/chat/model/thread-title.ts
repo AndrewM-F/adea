@@ -62,7 +62,16 @@ export function subscribeThreadTitleStyle(listener: () => void): () => void {
 
 /** The first message as written, cut at the limit. */
 export function typedThreadTitle(text: string): string {
-  return Array.from(text).slice(0, TYPED_TITLE_LIMIT).join('').trim()
+  // Only the first code points are read: a prompt can be tens of thousands of characters long,
+  // and every projection of the conversation names it again.
+  let title = ''
+  let count = 0
+  for (const character of text) {
+    if (count === TYPED_TITLE_LIMIT) break
+    title += character
+    count += 1
+  }
+  return title.trim()
 }
 
 const OPENERS =

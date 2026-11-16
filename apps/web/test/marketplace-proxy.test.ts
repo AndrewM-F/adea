@@ -9,7 +9,6 @@ import {
   MAX_REINSTALL_GENERATIONS,
   proxyMarketplaceInstall,
   proxyMarketplaceInstallationGet,
-  proxyMarketplaceInstallPlan,
   proxyMarketplaceUninstall,
   reinstallIdempotencyKey,
 } from '../src/server/marketplace-proxy'
@@ -112,17 +111,6 @@ describe('marketplace Control Plane proxy', () => {
     }
 
     await proxyMarketplaceCatalog({ userId: 'user-1', workspaceId: 'workspace-1' }, {}, mapped)
-    await proxyMarketplaceInstallPlan(
-      {
-        instanceId: 'instance-1',
-        pluginId: 'plugin:openai-official:gmail',
-        releaseId: `release:${'b'.repeat(64)}`,
-        requestedHarness: 'codex',
-        workspaceIdentity: { userId: 'user-1', workspaceId: 'workspace-1' },
-      },
-      {},
-      mapped
-    )
     await proxyMarketplaceInstall(
       {
         canonicalContentDigest: `sha256:${'a'.repeat(64)}`,
@@ -136,7 +124,7 @@ describe('marketplace Control Plane proxy', () => {
       mapped
     )
 
-    expect(requests).toHaveLength(3)
+    expect(requests).toHaveLength(2)
     for (const request of requests) {
       expect(request.contractVersion).toEqual({ major: 4, minor: 0 })
       expect(request.workspaceId).toBe(scope)
@@ -343,17 +331,6 @@ describe('per-workspace Control Plane scopes (ADR 0013)', () => {
 
     for (const workspaceId of ['workspace-home', 'workspace-work']) {
       await proxyMarketplaceCatalog({ userId: 'user-1', workspaceId }, {}, resolverFor(workspaceId))
-      await proxyMarketplaceInstallPlan(
-        {
-          instanceId: 'instance-1',
-          pluginId: 'plugin:openai-official:gmail',
-          releaseId: `release:${'b'.repeat(64)}`,
-          requestedHarness: 'codex',
-          workspaceIdentity: { userId: 'user-1', workspaceId },
-        },
-        {},
-        resolverFor(workspaceId)
-      )
       await proxyMarketplaceInstall(
         {
           canonicalContentDigest: `sha256:${'a'.repeat(64)}`,
@@ -368,9 +345,9 @@ describe('per-workspace Control Plane scopes (ADR 0013)', () => {
       )
     }
 
-    expect(sent).toHaveLength(6)
-    const expected = [homeScope, homeScope, homeScope, workScope, workScope, workScope]
-    const requiredScopes = ['marketplace:read', 'marketplace:install', 'marketplace:install']
+    expect(sent).toHaveLength(4)
+    const expected = [homeScope, homeScope, workScope, workScope]
+    const requiredScopes = ['marketplace:read', 'marketplace:install']
     for (const [index, hop] of sent.entries()) {
       const scope = expected[index]!
       // Envelope, nested identity and credential name the same workspace.
@@ -381,7 +358,7 @@ describe('per-workspace Control Plane scopes (ADR 0013)', () => {
       expect(identity).toEqual({ userId: 'user-1', workspaceId: scope })
       expect(hop.claims.workspaceIds).toEqual([scope])
       expect(hop.claims.projectIds).toEqual([])
-      expect(hop.claims.scopes).toEqual([requiredScopes[index % 3]])
+      expect(hop.claims.scopes).toEqual([requiredScopes[index % 2]])
       expect(hop.token).not.toBe('test-token')
       const [header, payload, signature] = hop.token.split('.')
       expect(
@@ -393,12 +370,10 @@ describe('per-workspace Control Plane scopes (ADR 0013)', () => {
         )
       ).toBeTrue()
     }
-    // Plan idempotency is namespaced per workspace scope.
-    expect(sent[1]?.body.idempotencyKey).not.toBe(sent[4]?.body.idempotencyKey)
     // The Control Plane keys install idempotency by (workspace, key); the same
     // client key therefore lands in two distinct namespaces.
-    expect(sent[2]?.body.idempotencyKey).toBe('marketplace-install-same-key')
-    expect(sent[2]?.body.workspaceId).not.toBe(sent[5]?.body.workspaceId)
+    expect(sent[1]?.body.idempotencyKey).toBe('marketplace-install-same-key')
+    expect(sent[1]?.body.workspaceId).not.toBe(sent[3]?.body.workspaceId)
   })
 
   test('fails closed when the workspace has no mapped scope', async () => {

@@ -386,11 +386,11 @@ const lease = claim.lease
 
 // The lane's own instance answers on the port its identity names.
 const localDatabaseEnvironment = {
-  DATABASE_URL: `postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:${identity.port}/agent_hq?sslmode=disable`,
-  DATABASE_URL_UNPOOLED: `postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:${identity.port}/agent_hq?sslmode=disable`,
-  DATABASE_MIGRATION_URL: `postgresql://agent_hq_local_migration:agent_hq_local_migration@127.0.0.1:${identity.port}/agent_hq?sslmode=disable`,
+  DATABASE_URL: `postgresql://adea_local_app:adea_local_app@127.0.0.1:${identity.port}/adea?sslmode=disable`,
+  DATABASE_URL_UNPOOLED: `postgresql://adea_local_app:adea_local_app@127.0.0.1:${identity.port}/adea?sslmode=disable`,
+  DATABASE_MIGRATION_URL: `postgresql://adea_local_migration:adea_local_migration@127.0.0.1:${identity.port}/adea?sslmode=disable`,
 }
-const localAuthDatabaseUrl = `postgresql://agent_hq_local_admin:agent_hq_local_admin@127.0.0.1:${identity.port}/agent_hq?sslmode=disable`
+const localAuthDatabaseUrl = `postgresql://adea_local_admin:adea_local_admin@127.0.0.1:${identity.port}/adea?sslmode=disable`
 
 function run(command, args, environment, cwd = root) {
   const result = spawnSync(command, args, {

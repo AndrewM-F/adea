@@ -1,13 +1,18 @@
 import { Bot, CircleUserRound } from 'lucide-solid'
-import { createEffect, createSignal, Show } from 'solid-js'
+import { children as resolveChildren, createEffect, createSignal, Show } from 'solid-js'
 import { ConversationAvatar as SharedConversationAvatar } from '@adea-ai/ui/components/conversation'
+import { staticIcon } from './static-icon'
+
+// A transcript draws one per message; each is built once and copied.
+const userGlyph = staticIcon(CircleUserRound)
+const agentGlyph = staticIcon(Bot)
 
 /**
  * An agent/user avatar image that falls back to the voice's glyph when the
  * reference is missing or fails to load — the content a conversation avatar
  * carries in Adea, where every speaker may have a remote avatar reference.
  */
-export function AvatarContent(props: { avatarRef?: string; kind: 'agent' | 'system' | 'user' }) {
+function AvatarContent(props: { avatarRef?: string; kind: 'agent' | 'system' | 'user' }) {
   const [imageFailed, setImageFailed] = createSignal(false)
 
   createEffect(() => {
@@ -18,9 +23,7 @@ export function AvatarContent(props: { avatarRef?: string; kind: 'agent' | 'syst
   return (
     <Show
       when={props.avatarRef && !imageFailed()}
-      fallback={
-        props.kind === 'user' ? <CircleUserRound aria-hidden="true" /> : <Bot aria-hidden="true" />
-      }
+      fallback={props.kind === 'user' ? userGlyph() : agentGlyph()}
     >
       <img
         src={props.avatarRef}
@@ -40,9 +43,11 @@ export function ConversationAvatar(props: {
   avatarRef?: string
   kind: 'agent' | 'system' | 'user'
 }) {
-  return (
-    <SharedConversationAvatar kind={props.kind}>
-      <AvatarContent avatarRef={props.avatarRef} kind={props.kind} />
-    </SharedConversationAvatar>
-  )
+  // The shared avatar reads its children twice (to choose its glyph fallback,
+  // then to render), and a JSX child is built on each read. Built once here, both
+  // reads get the same nodes instead of a second, detached image or glyph per row.
+  const content = resolveChildren(() => (
+    <AvatarContent avatarRef={props.avatarRef} kind={props.kind} />
+  ))
+  return <SharedConversationAvatar kind={props.kind}>{content()}</SharedConversationAvatar>
 }

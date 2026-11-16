@@ -9,6 +9,7 @@ import type { Scope } from '@adea-ai/types/dev-runtime'
 
 import { buildDevCommand } from '../browser/command'
 import type { DevRuntimeService } from '../platform'
+import { readLiveWorktrees } from '../worktree-list'
 
 export type WorktreeContext = Readonly<{
   worktreeId: string
@@ -27,10 +28,6 @@ type WorktreeListItem = {
   headRef?: string
   repoId?: string
 }
-
-/** Bounded paging: a scope never has more live worktrees than this walks. */
-const WORKTREE_PAGE_LIMIT = 500
-const WORKTREE_MAX_PAGES = 4
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -80,41 +77,24 @@ export async function resolveWorktreeContext(
   scope: Scope,
   preferredWorktreeId?: string
 ): Promise<WorktreeContext | undefined> {
+  // Shared with the sidebar and the other pane when they read at the same time.
+  const items = await readLiveWorktrees(runtime, scope)
+  if (!items) return undefined
   let chosen: WorktreeListItem | undefined
-  let cursor: string | undefined
-  const seen = new Set<string>()
-  for (let page = 0; page < WORKTREE_MAX_PAGES && !chosen; page += 1) {
-    const reply = await runtime.execute(
-      buildDevCommand({
-        operation: 'dev.worktree.list',
-        scope,
-        body: {
-          archived: false,
-          limit: WORKTREE_PAGE_LIMIT,
-          ...(cursor === undefined ? {} : { cursor }),
-        },
-      })
-    )
-    if (!reply.ok || !isRecord(reply.value) || !Array.isArray(reply.value.items)) return undefined
-    for (const raw of reply.value.items) {
-      const item = worktreeListItem(raw)
-      if (!item) continue
-      if (preferredWorktreeId !== undefined) {
-        if (item.id !== preferredWorktreeId) continue
-        // Found but not ready (preparing, archived): not-ready, never another worktree.
-        if (!usable(item)) return undefined
-        chosen = item
-        break
-      }
-      if (usable(item)) {
-        chosen = item
-        break
-      }
+  for (const raw of items) {
+    const item = worktreeListItem(raw)
+    if (!item) continue
+    if (preferredWorktreeId !== undefined) {
+      if (item.id !== preferredWorktreeId) continue
+      // Found but not ready (preparing, archived): not-ready, never another worktree.
+      if (!usable(item)) return undefined
+      chosen = item
+      break
     }
-    const next = reply.value.nextCursor
-    if (typeof next !== 'string' || seen.has(next)) break
-    seen.add(next)
-    cursor = next
+    if (usable(item)) {
+      chosen = item
+      break
+    }
   }
   if (!chosen) return undefined
   return {

@@ -27,15 +27,15 @@ const baseURL =
 // scripts/e2e-setup.mjs starts (same defaults as test-integration.mjs).
 const e2eDatabaseUrl =
   process.env.DATABASE_URL ??
-  'postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55432/agent_hq?sslmode=disable'
+  'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea?sslmode=disable'
 const e2eDatabaseEnvironment = process.env.DATABASE_URL
   ? {}
   : {
       DATABASE_URL: e2eDatabaseUrl,
       DATABASE_URL_UNPOOLED:
-        'postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55432/agent_hq?sslmode=disable',
+        'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea?sslmode=disable',
       DATABASE_MIGRATION_URL:
-        'postgresql://agent_hq_local_migration:agent_hq_local_migration@127.0.0.1:55432/agent_hq?sslmode=disable',
+        'postgresql://adea_local_migration:adea_local_migration@127.0.0.1:55432/adea?sslmode=disable',
     }
 // E2E_SERVER picks what the suite runs against. `dev` (the default, and every local run's
 // behavior so far) starts the app's Vite dev server. `build` serves the e2e build
@@ -70,7 +70,7 @@ const webServerEnvironment = {
   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: e2eDatabaseUrl,
   CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_AUTH_HYPERDRIVE:
     process.env.AUTH_DATABASE_URL ??
-    'postgresql://auth_fixture:auth_fixture@127.0.0.1:55432/agent_hq?sslmode=disable',
+    'postgresql://auth_fixture:auth_fixture@127.0.0.1:55432/adea?sslmode=disable',
 }
 const devServer = {
   command:

@@ -55,7 +55,7 @@ const BUDGETS = {
 
 const DATABASE_URL =
   process.env.DATABASE_URL ??
-  'postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55432/agent_hq?sslmode=disable'
+  'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea?sslmode=disable'
 
 async function availablePort() {
   while (true) {

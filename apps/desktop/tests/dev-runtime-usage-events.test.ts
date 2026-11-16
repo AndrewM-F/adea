@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { decodeRuntimeEvent } from '../../../packages/types/src/dev-runtime-wire'
 import { createSessionEventLog } from '../shell/src/dev-runtime/harness/events'
+import { readSessionEventRecords } from './support/session-event-journal'
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -143,7 +144,9 @@ describe('usage producer admission', () => {
       })!
       expect(resumed.seq).toBe('1')
       expect(log.read('legacy-session', { generation: 2 })).toEqual([resumed])
-      expect(JSON.parse(readFileSync(file, 'utf8')).records.slice(0, 4)).toEqual(records)
+      // The first append migrated the legacy file into the journal, records unchanged.
+      expect(readSessionEventRecords(dataDir).slice(0, 4)).toEqual(records)
+      expect(existsSync(file)).toBe(false)
       const restarted = createSessionEventLog({ dataDir, scope })
       expect(() => restarted.read('legacy-session', { generation: 1 })).toThrow('recovery')
       expect(restarted.read('legacy-session', { generation: 2 })).toEqual([resumed])

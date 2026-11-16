@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { decodeDevStreamGrant } from '../../../packages/types/src/dev-runtime'
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
@@ -18,6 +18,7 @@ import {
   createSessionEventLog,
   type SessionEventInput,
 } from '../shell/src/dev-runtime/harness/events'
+import { writeSessionEventRecords } from './support/session-event-journal'
 
 const directories: string[] = []
 afterEach(() => {
@@ -411,12 +412,7 @@ describe('structured activity admission', () => {
     const { log, create, dataDir } = setup()
     const reference = append(log, input(), proof)
     const legacy = { ...reference, payload: { text: 'legacy' }, scope }
-    const file = join(dataDir, 'dev-runtime', 'harness', 'session-events.json')
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(
-      file,
-      JSON.stringify({ schemaVersion: 1, savedAt: new Date().toISOString(), records: [legacy] })
-    )
+    writeSessionEventRecords(dataDir, [legacy])
     const retained = create().events()[0]
     expect(retained?.payload).toEqual({ text: 'legacy' })
     expect(decodeRuntimeEvent(retained, { source: 'native' }).payload).toEqual({ text: 'legacy' })

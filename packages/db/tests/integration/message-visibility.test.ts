@@ -205,7 +205,7 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       schemaVersion: 1,
       sensitivity: 'restricted',
       storagePolicy: 'local_authority',
-      synchronizationPolicy: 'agent_hq_e2ee_sync',
+      synchronizationPolicy: 'adea_e2ee_sync',
     })
     const publicChild = await post(f, { bodyContentRefId: contentRefId })
     // Model a legacy/corrupt cross-channel reference that the public write path rejects.
@@ -234,7 +234,7 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       schemaVersion: 1,
       sensitivity: 'restricted',
       storagePolicy: 'local_authority',
-      synchronizationPolicy: 'agent_hq_e2ee_sync',
+      synchronizationPolicy: 'adea_e2ee_sync',
     })
     await post(f, { bodyContentRefId: contentRefId })
     expect(
@@ -320,7 +320,7 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       schemaVersion: 1,
       sensitivity: 'restricted',
       storagePolicy: 'local_authority',
-      synchronizationPolicy: 'agent_hq_e2ee_sync',
+      synchronizationPolicy: 'adea_e2ee_sync',
     })
     const encryptedBareReply = await post(f, {
       bodyContentRefId: encryptedRefId,

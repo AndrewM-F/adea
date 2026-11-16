@@ -1,0 +1,88 @@
+import { afterEach, expect, test } from 'bun:test'
+
+import { visibleInterval } from '../src/visible-interval'
+
+type Listener = () => void
+const listeners = new Set<Listener>()
+let visibility: 'visible' | 'hidden' = 'visible'
+const original = (globalThis as { document?: unknown }).document
+
+function installDocument() {
+  ;(globalThis as { document?: unknown }).document = {
+    get visibilityState() {
+      return visibility
+    },
+    addEventListener: (_: string, listener: Listener) => listeners.add(listener),
+    removeEventListener: (_: string, listener: Listener) => listeners.delete(listener),
+  }
+}
+const setVisibility = (next: 'visible' | 'hidden') => {
+  visibility = next
+  for (const listener of listeners) listener()
+}
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+afterEach(() => {
+  ;(globalThis as { document?: unknown }).document = original
+  listeners.clear()
+  visibility = 'visible'
+})
+
+test('ticks while visible, skips while hidden, and catches up once when shown again', async () => {
+  installDocument()
+  let ticks = 0
+  const stop = visibleInterval(() => ticks++, 10)
+  await wait(35)
+  const visibleTicks = ticks
+  expect(visibleTicks).toBeGreaterThanOrEqual(2)
+
+  setVisibility('hidden')
+  await wait(40)
+  expect(ticks).toBe(visibleTicks)
+
+  setVisibility('visible')
+  expect(ticks).toBe(visibleTicks + 1)
+
+  stop()
+  const stopped = ticks
+  await wait(30)
+  setVisibility('hidden')
+  setVisibility('visible')
+  expect(ticks).toBe(stopped)
+  expect(listeners.size).toBe(0)
+})
+
+test('a slow read holds the next ticks instead of stacking a second one under it', async () => {
+  let started = 0
+  const pending: Array<() => void> = []
+  const stop = visibleInterval(() => {
+    started++
+    return new Promise<void>((resolve) => pending.push(resolve))
+  }, 5)
+  await wait(40)
+  expect(started).toBe(1)
+  pending[0]!()
+  await wait(20)
+  expect(started).toBeGreaterThanOrEqual(2)
+  stop()
+})
+
+test('a failing tick keeps the cadence', async () => {
+  let calls = 0
+  const stop = visibleInterval(() => {
+    calls++
+    if (calls % 2) throw new Error('read failed')
+    return Promise.reject(new Error('read failed'))
+  }, 5)
+  await wait(40)
+  expect(calls).toBeGreaterThanOrEqual(4)
+  stop()
+})
+
+test('works without a document (server render, Bun tests)', async () => {
+  let ticks = 0
+  const stop = visibleInterval(() => ticks++, 5)
+  await wait(25)
+  expect(ticks).toBeGreaterThanOrEqual(2)
+  stop()
+})

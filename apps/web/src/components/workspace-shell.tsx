@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onMount } from 'solid-js'
+import { createEffect, createSignal } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { HqSceneId } from '@adea-ai/app-core'
 import { workspaceStore } from '@adea-ai/state'
@@ -7,6 +7,7 @@ import { hqHomeManifest, hqWorkManifest, type SceneStartPosition } from '@adea-a
 // re-exports the dialogs and the conventional shell, which would otherwise be
 // preloaded with the virtual scene.
 import { VirtualRoomControls } from '@adea-ai/workspace-ui/virtual-room-controls'
+import { ViewActiveProvider } from '@adea-ai/workspace-ui/view-active'
 import {
   sceneMapProfiler,
   VirtualSceneMap,
@@ -48,6 +49,11 @@ export type WorkspaceShellProps = {
   services?: WorkspacePlatformServices
   /** The frame's workspace switching for the contextual sidebar's accordion. */
   workspaceHost?: WorkspaceNavHost
+  /**
+   * False while the host keeps this view behind another one. Its sidebar, scene and map stay
+   * mounted but do no work until it shows again.
+   */
+  showing?: boolean
 }
 
 export function WorkspaceShell(props: WorkspaceShellProps) {
@@ -59,12 +65,16 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
   const sceneId = () => props.initialScene
   const scene = () => sceneById[sceneId()]
 
-  onMount(() => {
-    workspaceStore.getState().setCameraViewMode(props.cameraViewMode ?? 'orthographic')
+  const showing = () => props.showing !== false
+
+  // Each time the view shows, as when it mounted for every visit.
+  createEffect(() => {
+    if (showing())
+      workspaceStore.getState().setCameraViewMode(props.cameraViewMode ?? 'orthographic')
   })
 
   createEffect(() => {
-    document.title = `ADEA | ${scene().label}`
+    if (showing()) document.title = `ADEA | ${scene().label}`
   })
 
   // The map's scene, fed to the hosted Agent Sim engine over the bridge's scene channel.
@@ -85,27 +95,31 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
 
   return (
     <main class="workspace-shell workspace-shell--contextual">
-      <VirtualRoomControls
-        client={apiClient()}
-        restoreFocusRef={props.restoreFocusRef}
-        openAgent={() => props.onWorkspaceViewChange?.('agent')}
-        workspaceHost={props.workspaceHost}
-      />
-      <div class="workspace-scene-viewport">
-        <HostedSimEntry
+      <ViewActiveProvider value={showing}>
+        <VirtualRoomControls
           client={apiClient()}
-          character={props.initialCharacter}
-          scene={sceneId()}
-          workspaceScene={wireScene}
+          restoreFocusRef={props.restoreFocusRef}
+          openAgent={() => props.onWorkspaceViewChange?.('agent')}
+          workspaceHost={props.workspaceHost}
         />
-        <VirtualSceneMap
-          client={apiClient()}
-          onOpenConversation={openConversation}
-          onOpenAgents={openAgents}
-          onScene={setWireScene}
-          profiler={sceneMapProfiler()}
-        />
-      </div>
+        {/* Kept while hidden too: the host skips rendering it (content-visibility), which also
+            throttles the sim frame's rendering, and the map holds still until it shows. */}
+        <div class="workspace-scene-viewport">
+          <HostedSimEntry
+            client={apiClient()}
+            character={props.initialCharacter}
+            scene={sceneId()}
+            workspaceScene={wireScene}
+          />
+          <VirtualSceneMap
+            client={apiClient()}
+            onOpenConversation={openConversation}
+            onOpenAgents={openAgents}
+            onScene={setWireScene}
+            profiler={sceneMapProfiler()}
+          />
+        </div>
+      </ViewActiveProvider>
     </main>
   )
 }

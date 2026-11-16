@@ -37,6 +37,7 @@ describe('shared Better Auth options', () => {
     expect(options.database).toBe(database)
     expect(options.session?.expiresIn).toBe(3600)
     expect(options.advanced?.useSecureCookies).toBe(true)
+    expect(options.advanced?.database?.validateSchema).toBe(false)
     expect(options.advanced?.defaultCookieAttributes).toEqual({
       httpOnly: true,
       sameSite: 'lax',

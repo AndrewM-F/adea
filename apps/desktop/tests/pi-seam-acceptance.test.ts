@@ -151,6 +151,18 @@ async function boot(options: { recorder?: boolean } = {}) {
     approvalVerifier,
     runtimeRoot: join(dataDir, 'dev-runtime', 'runtime'),
     core: core.host,
+    // Let Core use the recorder supplied in its private SHELL, rather than this Mac's login shell.
+    ...(recorder
+      ? {
+          shellDetection: {
+            accountShell: () => undefined,
+            env: {},
+            readEtcShells: () => undefined,
+            isExecutable: () => false,
+            realpath: (path: string) => path,
+          },
+        }
+      : {}),
     publish: (event, payload) => published.push({ event, payload }),
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),

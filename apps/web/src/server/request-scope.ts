@@ -11,6 +11,21 @@ type Scope = {
 
 const scope = new AsyncLocalStorage<Scope>()
 
+/**
+ * Thrown by request work that has already decided the answer, such as a principal lookup whose
+ * session store is down. `withRequestScope` answers with `response` instead of failing the request.
+ */
+export class RequestAnsweredError extends Error {
+  constructor(
+    readonly response: Response,
+    message: string,
+    options?: ErrorOptions
+  ) {
+    super(message, options)
+    this.name = 'RequestAnsweredError'
+  }
+}
+
 /** Thrown when work reaches for a request resource after its scope began closing. */
 export class RequestScopeClosedError extends Error {
   constructor() {
@@ -103,6 +118,10 @@ export async function withRequestScope<T>(work: () => Promise<T> | T): Promise<T
   const requestScope = openRequestScope()
   try {
     return await requestScope.run(work)
+  } catch (error) {
+    // Only Response-returning API work throws this, so the answer is the work's own type.
+    if (error instanceof RequestAnsweredError) return error.response as T
+    throw error
   } finally {
     await requestScope.end()
   }

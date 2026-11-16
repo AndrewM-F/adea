@@ -1,7 +1,7 @@
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createEffect, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
 import {
   DESCENDANT_CANCEL_UNAVAILABLE,
   leadChildCancelMessage,
@@ -11,6 +11,7 @@ import {
   type LeadChildJobsPort,
   type LeadChildJobsRead,
 } from './lead-child-jobs-state'
+import { useViewActive } from './view-active'
 
 /**
  * The latest child-jobs read per lead turn, shared by every mounted block for that turn: the
@@ -71,11 +72,31 @@ export function LeadChildJobs(props: {
     setNotice(null)
     void untrack(refresh)
   })
+  // The live re-read runs only while the jobs are on screen: a hidden view or
+  // window skips its ticks and reads once when it is shown again.
+  const active = useViewActive()
+  const shown = () => active() && document.visibilityState !== 'hidden'
+  const readIfShown = () => {
+    if (shown()) void refresh()
+  }
   createEffect(() => {
     if (!props.live) return
-    const timer = setInterval(() => void refresh(), 5_000)
-    onCleanup(() => clearInterval(timer))
+    const timer = setInterval(readIfShown, 5_000)
+    document.addEventListener('visibilitychange', readIfShown)
+    onCleanup(() => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', readIfShown)
+    })
   })
+  createEffect(
+    on(
+      active,
+      () => {
+        if (props.live) readIfShown()
+      },
+      { defer: true }
+    )
+  )
   onCleanup(() => {
     disposed = true
   })

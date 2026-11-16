@@ -15,7 +15,7 @@
 import type { BridgeResult } from '../../commands'
 import type { KeyringProblem } from '../vault'
 import type { WorkspaceCleanup } from '../../workspace-cleanup'
-import { ChannelRejection } from './authority'
+import { ChannelRejection } from './rejection'
 import type {
   DesktopIdentityAuthority,
   DesktopSessionCredential,

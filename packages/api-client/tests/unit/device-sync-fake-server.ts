@@ -39,6 +39,10 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
   const log: Stored[] = []
   const requests: { url: string; headers: Headers }[] = []
   let failNext: { status: number; code: string } | undefined
+  // A server that answers log pages its own way (withholding entries, ending early).
+  let servePage:
+    | ((page: { entries: Stored[]; headSeq: number }, afterSeq: number) => unknown)
+    | undefined
   const fetch = async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input), 'https://octy.ink')
     const headers = new Headers(init.headers)
@@ -136,10 +140,11 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
       }
       case 'log': {
         const { afterSeq, limit = 500 } = request
-        return json({
+        const page = {
           entries: log.filter((entry) => entry.seq > afterSeq).slice(0, limit),
           headSeq: log.length,
-        })
+        }
+        return json(servePage ? servePage(page, afterSeq) : page)
       }
       case 'usage':
         return json({
@@ -157,6 +162,10 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
     requests,
     fail(status: number, code: string) {
       failNext = { status, code }
+    },
+    /** Answers every log page through `serve` from now on. */
+    servePages(serve: typeof servePage) {
+      servePage = serve
     },
   }
 }

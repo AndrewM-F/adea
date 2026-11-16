@@ -254,13 +254,35 @@ export function fixtureRuns(bindings: readonly DevNavBinding[]): DevNavRun[] {
   return runs
 }
 
+/**
+ * The runs of each session, grouped once per run list. A leaf reads only its
+ * own sessions' runs: scanning every run for every leaf cost leaves × runs per
+ * rebuild (343 ms at 2,000 worktrees and 4,000 runs).
+ */
+const runsBySessionCache = new WeakMap<readonly DevNavRun[], ReadonlyMap<string, DevNavRun[]>>()
+
+function runsBySession(runs: readonly DevNavRun[]): ReadonlyMap<string, DevNavRun[]> {
+  const known = runsBySessionCache.get(runs)
+  if (known) return known
+  const grouped = new Map<string, DevNavRun[]>()
+  for (const run of runs) {
+    const list = grouped.get(run.runtimeSessionId)
+    if (list) list.push(run)
+    else grouped.set(run.runtimeSessionId, [run])
+  }
+  runsBySessionCache.set(runs, grouped)
+  return grouped
+}
+
 function leafStatus(
   runs: readonly DevNavRun[],
   sessions: readonly DevNavSession[],
   taskId: string | undefined,
   taskStates: DevNavInput['taskStates']
 ): LeafStatus {
-  const activity = leafActivity(runs, sessions)
+  const grouped = runsBySession(runs)
+  const own = sessions.flatMap((session) => grouped.get(session.id) ?? [])
+  const activity = leafActivity(own, sessions)
   if (activity !== 'idle') return activity
   if (taskId && taskStates?.get(taskId) === 'in_review') return 'in_review'
   return 'idle'
@@ -274,8 +296,14 @@ function bindingLeaves(
   targets: Map<string, DevNavLeafTarget>
 ): NavLeaf[] {
   const liveSessions = binding.sessions.filter((session) => session.state !== 'archived')
-  const sessionsOn = (worktreeId: string) =>
-    liveSessions.filter((session) => session.worktreeId === worktreeId)
+  const byWorktree = new Map<string, DevNavSession[]>()
+  for (const session of liveSessions) {
+    if (session.worktreeId === undefined) continue
+    const list = byWorktree.get(session.worktreeId)
+    if (list) list.push(session)
+    else byWorktree.set(session.worktreeId, [session])
+  }
+  const sessionsOn = (worktreeId: string) => byWorktree.get(worktreeId) ?? []
   const leaves: NavLeaf[] = []
   const covered = new Set<string>()
 
@@ -398,10 +426,14 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
   const entries = new Map<string, DevNavProjectEntry>()
   const recordsByProject = new Map<string, DevNavWorktreeRecord[]>()
   const fixtureRecords = input.bindings.flatMap((binding) => binding.worktrees ?? [])
+  const recorded = new Set<string>()
   for (const record of [...input.worktrees, ...fixtureRecords]) {
-    const list = recordsByProject.get(record.projectId) ?? []
-    if (!list.some((existing) => existing.id === record.id)) list.push(record)
-    recordsByProject.set(record.projectId, list)
+    const key = `${record.projectId}\u0000${record.id}`
+    if (recorded.has(key)) continue
+    recorded.add(key)
+    const list = recordsByProject.get(record.projectId)
+    if (list) list.push(record)
+    else recordsByProject.set(record.projectId, [record])
   }
   const bindingsById = new Map(input.bindings.map((binding) => [binding.id, binding]))
   const hiddenBindingIds: string[] = []

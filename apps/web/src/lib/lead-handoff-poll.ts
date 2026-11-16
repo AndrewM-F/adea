@@ -1,3 +1,4 @@
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { createEffect, onCleanup } from 'solid-js'
 
 /** Lead-turn status re-reads run this often while an unsettled turn is
@@ -21,50 +22,27 @@ export function createLeadStatusPoll(
   shouldPoll: () => boolean,
   options: Readonly<{ intervalMs?: number }> = {}
 ): void {
-  let timer: ReturnType<typeof setInterval> | undefined
   let disposed = false
 
   const refresh = () => {
-    if (disposed || !shouldPoll() || !visible() || !online()) return
+    if (disposed || !shouldPoll() || !online()) return
     try {
       read()
     } catch {
       // A failed poll keeps last state; the manual check stays available.
     }
   }
-  const stop = () => {
-    if (timer !== undefined) clearInterval(timer)
-    timer = undefined
-  }
-  const start = () => {
-    stop()
-    if (!shouldPoll() || !visible() || !online()) return
-    timer = setInterval(refresh, options.intervalMs ?? LEAD_STATUS_POLL_MS)
-  }
-  const onVisibility = () => {
-    if (visible()) {
-      refresh()
-      start()
-    } else stop()
-  }
-  const onOnline = () => {
-    refresh()
-    start()
-  }
+  const onOnline = () => refresh()
 
+  // The interval skips hidden ticks and reads once when the window shows again.
   createEffect(() => {
-    if (shouldPoll()) {
-      refresh()
-      start()
-    } else stop()
+    if (!shouldPoll()) return
+    if (visible()) refresh()
+    onCleanup(visibleInterval(refresh, options.intervalMs ?? LEAD_STATUS_POLL_MS))
   })
-  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
   if (typeof window !== 'undefined') window.addEventListener('online', onOnline)
   onCleanup(() => {
     disposed = true
-    stop()
-    if (typeof document !== 'undefined')
-      document.removeEventListener('visibilitychange', onVisibility)
     if (typeof window !== 'undefined') window.removeEventListener('online', onOnline)
   })
 }

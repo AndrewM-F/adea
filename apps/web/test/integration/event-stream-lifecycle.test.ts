@@ -213,7 +213,7 @@ const closes = () => ctl.clients.map((client) => client.closes)
 const opsOn = (name: string) => ctl.log.filter((entry) => entry.startsWith(`${name}#`)).length
 
 beforeEach(() => {
-  process.env.DATABASE_URL = 'postgresql://app:secret@127.0.0.1:1/agent_hq'
+  process.env.DATABASE_URL = 'postgresql://app:secret@127.0.0.1:1/adea'
   process.env.AUTH_SECRET = 'x'.repeat(48)
   ctl.clients.length = 0
   ctl.log.length = 0

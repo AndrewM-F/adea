@@ -8,7 +8,7 @@
 // bounded newest-frame window, pushes live events, and closes
 // `stale_generation` when the session moves on. Fake drivers only — no
 // harness process is ever spawned.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -42,6 +42,11 @@ import {
   MAX_TOTAL_EVENTS,
 } from '../shell/src/dev-runtime/harness/events'
 import { commandFor, okValue } from './fixtures/dev-runtime-commands'
+import {
+  readSessionEventRecords,
+  sessionEventsFile,
+  writeSessionEventRecords,
+} from './support/session-event-journal'
 
 const SCOPE_A: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -189,12 +194,9 @@ describe('session event log semantics', () => {
           payload,
         })
       )
-      const file = join(activeLogDir!, 'dev-runtime', 'harness', 'session-events.json')
-      const persisted = JSON.parse(readFileSync(file, 'utf8')) as {
-        records: Array<{ payload: { items: Array<Record<string, unknown>> } }>
-      }
-      persisted.records[0]!.payload.items[0]!.text = 'persisted private prompt'
-      writeFileSync(file, JSON.stringify(persisted))
+      const persisted = readSessionEventRecords(activeLogDir!)
+      persisted[0]!.payload.items[0]!.text = 'persisted private prompt'
+      writeSessionEventRecords(activeLogDir!, persisted)
 
       expect(() => store.events()).toThrow()
     } finally {
@@ -385,6 +387,66 @@ describe('session event log semantics', () => {
       expect(a.events()).toHaveLength(1)
       expect(b.events()).toHaveLength(0)
       expect(b.read(sessionId)).toEqual([])
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('reads reuse the parsed file until another writer changes it', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-events-shared-'))
+    const parse = spyOn(JSON, 'parse')
+    try {
+      const a = createSessionEventLog({ dataDir, scope: SCOPE_A })
+      const b = createSessionEventLog({ dataDir, scope: SCOPE_A })
+      const sessionId = '00000000-0000-4000-8000-0000000000b7'
+      a.append(eventInput({ runtimeSessionId: sessionId }))
+      a.append(eventInput({ runtimeSessionId: sessionId, kind: 'run.starting' }))
+      parse.mockClear()
+      for (let i = 0; i < 5; i++) {
+        expect(a.latestSequence(sessionId)).toBe('2')
+        expect(a.read(sessionId)).toHaveLength(2)
+      }
+      expect(parse).not.toHaveBeenCalled()
+      // The other log shares the file: its append is seen on the next read.
+      b.append(eventInput({ runtimeSessionId: sessionId, kind: 'run.ready' }))
+      expect(a.latestSequence(sessionId)).toBe('3')
+      expect(a.read(sessionId).map((event) => event.kind)).toEqual([
+        'run.created',
+        'run.starting',
+        'run.ready',
+      ])
+    } finally {
+      parse.mockRestore()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('what a log keeps after appends and eviction is what a fresh load reads', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-events-reload-'))
+    try {
+      const log = createSessionEventLog({ dataDir, scope: SCOPE_A, maxPerSession: 4, maxTotal: 6 })
+      const other = createSessionEventLog({ dataDir, scope: SCOPE_B })
+      other.append(eventInput({ runtimeSessionId: '00000000-0000-4000-8000-0000000000c1' }))
+      const sessions = [
+        '00000000-0000-4000-8000-0000000000b8',
+        '00000000-0000-4000-8000-0000000000b9',
+      ]
+      for (let i = 0; i < 12; i++) {
+        log.append(eventInput({ runtimeSessionId: sessions[i % 2]!, kind: 'run.ready' }))
+      }
+      const fresh = createSessionEventLog({
+        dataDir,
+        scope: SCOPE_A,
+        maxPerSession: 4,
+        maxTotal: 6,
+      })
+      expect(log.events()).toEqual(fresh.events())
+      expect(log.events()).toHaveLength(6)
+      for (const sessionId of sessions) {
+        expect(log.read(sessionId)).toEqual(fresh.read(sessionId))
+        expect(log.latestSequence(sessionId)).toBe('6')
+      }
+      expect(createSessionEventLog({ dataDir, scope: SCOPE_B }).events()).toHaveLength(1)
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }
@@ -869,11 +931,11 @@ describe('runtime-events-v1 stream handler', () => {
       events.append(
         eventInput({ runtimeSessionId: sessionId, kind: 'run.completed', sourceEventId: 'after' })
       )
-      const file = join(shell.dataDir, 'dev-runtime', 'harness', 'session-events.json')
-      const stored = JSON.parse(readFileSync(file, 'utf8'))
-      stored.records[1] = { ...stored.records[1], kind: 'usage.observed', payload: { tokens: 123 } }
-      const original = JSON.stringify(stored)
-      writeFileSync(file, original)
+      const stored = readSessionEventRecords(shell.dataDir)
+      stored[1] = { ...stored[1], kind: 'usage.observed', payload: { tokens: 123 } }
+      writeSessionEventRecords(shell.dataDir, stored)
+      const file = sessionEventsFile(shell.dataDir)
+      const original = readFileSync(file, 'utf8')
       for (const fromSequence of ['0', '2', '999']) {
         const session = scriptedSession(
           makeGrant({

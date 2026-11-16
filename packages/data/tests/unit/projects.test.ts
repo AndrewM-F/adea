@@ -9,7 +9,6 @@ import {
   projectQueryOptions,
   readStateQueryKeys,
 } from '../../src'
-import { projectRestoreMutationOptions } from '../../src/project-restore'
 
 const project = {
   createdAt: '2026-08-30T00:00:00.000Z',
@@ -65,7 +64,7 @@ describe('project query contracts', () => {
         return { project: restored }
       }) as unknown as AgentHqApiClient['restoreProject'],
     })
-    const options = projectRestoreMutationOptions.restore(api, queryClient, 'workspace-1')
+    const options = projectMutationOptions.restore(api, queryClient, 'workspace-1')
     const result = await options.mutationFn({
       input: { confirmed: true, expectedVersion: 7 },
       projectId: 'project-1',
@@ -143,7 +142,7 @@ test('project lifecycles refresh mounted conversation and read-state caches with
     expect(channels.getCurrentResult().data).toEqual([])
     expect(readState.getCurrentResult().data).toEqual([])
     active = true
-    await projectRestoreMutationOptions
+    await projectMutationOptions
       .restore(api, cache, 'workspace-1')
       .onSuccess(created, { projectId: project.id })
     expect(channels.getCurrentResult().data).toEqual(['primary-project-chat'])

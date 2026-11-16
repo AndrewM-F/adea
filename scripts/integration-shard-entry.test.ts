@@ -43,11 +43,10 @@ describe('integration shard environment', () => {
     const urls = {
       MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL:
         'postgresql://postgres:capture@127.0.0.1:5433/postgres',
-      DATABASE_URL: 'postgresql://agent_hq_local_app:agent_hq_local_app@postgres:5432/agent_hq',
-      DATABASE_URL_UNPOOLED:
-        'postgresql://agent_hq_local_app:agent_hq_local_app@postgres:5432/agent_hq',
+      DATABASE_URL: 'postgresql://adea_local_app:adea_local_app@postgres:5432/adea',
+      DATABASE_URL_UNPOOLED: 'postgresql://adea_local_app:adea_local_app@postgres:5432/adea',
       DATABASE_MIGRATION_URL:
-        'postgresql://agent_hq_local_migration:agent_hq_local_migration@postgres:5432/agent_hq',
+        'postgresql://adea_local_migration:adea_local_migration@postgres:5432/adea',
     }
     const shard = { INTEGRATION_SHARD_INDEX: '2', INTEGRATION_TOTAL_SHARDS: '2' }
     const env: Record<string, string> = {

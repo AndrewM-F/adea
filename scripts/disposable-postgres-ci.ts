@@ -30,10 +30,10 @@ import {
 } from './self-hosted-auth-lifecycle'
 
 /** The canonical migration role the repository's canonical boundary fixture uses. */
-export const CANONICAL_MIGRATION_ROLE = 'agent_hq_local_migration'
+export const CANONICAL_MIGRATION_ROLE = 'adea_local_migration'
 
 /** The canonical runtime role the repository's canonical boundary fixture uses. */
-export const CANONICAL_RUNTIME_ROLE = 'agent_hq_local_app'
+export const CANONICAL_RUNTIME_ROLE = 'adea_local_app'
 
 /** The database the proof owns. It is created for the run and dropped with it. */
 export const PROOF_DATABASE = 'adea_ci_proof'

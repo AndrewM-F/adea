@@ -2,15 +2,12 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   buildComposerDecisionRequest,
-  composerPreferenceKey,
-  loadComposerPreferences,
   resolveAndLaunchComposer,
   resolveDecisionLayer,
   resolvedLocationLabel,
   createControlPlaneDecisionLayerClient,
   DecisionLayerDeniedError,
   DecisionLayerUnavailableError,
-  saveComposerPreferences,
   type DecisionLayerResolution,
   type DecisionResolutionRequest,
 } from '../src/chat/composer'
@@ -247,48 +244,5 @@ describe('chat decision-layer consumer', () => {
         buildComposerDecisionRequest({ ...baseRequest, mode: 'auto' })
       )
     ).resolves.toMatchObject({ kind: 'failure', status: 'auth_required', action: 'sign_in' })
-  })
-
-  test('scopes preferences per user and project and stores no credential values', () => {
-    const values = new Map<string, string>()
-    const store = {
-      read: (key: string) => values.get(key),
-      write: (key: string, value: string) => values.set(key, value),
-    }
-    saveComposerPreferences(store, {
-      schemaVersion: 1,
-      accountId: 'account-1',
-      workspaceId: 'workspace-1',
-      projectId: 'project-1',
-      mode: 'customize',
-      agentProfileId: 'profile-1',
-      favorites: ['pi'],
-      recents: ['pi'],
-    })
-    expect(
-      values.has(
-        composerPreferenceKey({
-          accountId: 'account-1',
-          workspaceId: 'workspace-1',
-          projectId: 'project-2',
-        })
-      )
-    ).toBe(false)
-    expect(
-      values.get(
-        composerPreferenceKey({
-          accountId: 'account-1',
-          workspaceId: 'workspace-1',
-          projectId: 'project-1',
-        })
-      )
-    ).not.toContain('token')
-    expect(
-      loadComposerPreferences(store, {
-        accountId: 'account-1',
-        workspaceId: 'workspace-1',
-        projectId: 'project-1',
-      })
-    ).toMatchObject({ mode: 'customize', projectId: 'project-1' })
   })
 })

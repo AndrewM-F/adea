@@ -73,7 +73,6 @@ export const workspaceEvents = appSchema.table(
       table.workspaceId,
       table.workspaceSequence
     ),
-    index('workspace_events_replay_idx').on(table.workspaceId, table.workspaceSequence),
     index('workspace_events_type_idx').on(table.workspaceId, table.eventType),
     check('workspace_events_workspace_sequence_positive', sql`${table.workspaceSequence} > 0`),
     check('workspace_events_schema_version_positive', sql`${table.schemaVersion} > 0`),

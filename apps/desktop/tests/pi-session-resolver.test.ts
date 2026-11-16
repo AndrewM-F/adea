@@ -13,7 +13,7 @@ import {
 } from '../../../packages/types/src/dev-runtime'
 import type { ChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
 import { registerHarnessRuntime } from '../shell/src/dev-runtime/harness/register'
-import { createPiSessionResolver } from '../shell/src/dev-runtime/pi-sessions/resolver'
+import { createPiSessionResolver, trimToBytes } from '../shell/src/dev-runtime/pi-sessions/resolver'
 import { registerProjectSessionRuntime } from '../shell/src/dev-runtime/project-session/register'
 import type { PiDeviceLocalHost } from '../shell/src/pi-device/local-credentials'
 
@@ -317,6 +317,71 @@ describe('Pi sessions in the desktop Dev runtime', () => {
     const empty = decodeRuntimeEventHistoryPage(await history(child))
     expect(empty.historyStart).toBe('unavailable')
     expect(empty.items).toEqual([])
+  })
+
+  test('a long transcript is read from near its end, not from its first event', async () => {
+    const events: Record<string, number> = { [lead]: 20_000, [child]: 0 }
+    const { history, calls } = composed({ events })
+    const eventReads = () =>
+      calls.filter((call) => call.body.operation === 'pi-durable.lead.session-events')
+    const first = decodeRuntimeEventHistoryPage(await history(lead, { limit: 200 }))
+    expect(first.items.map((item) => item.seq)).toEqual(
+      Array.from({ length: 200 }, (_, index) => String(19_801 + index))
+    )
+    // The first read has to find the end; it learns the length.
+    expect(eventReads().length).toBe(80)
+    calls.length = 0
+    // The journal grows; the next newest page starts on the page grid near the known end.
+    events[lead] = 20_300
+    const second = decodeRuntimeEventHistoryPage(await history(lead, { limit: 200 }))
+    expect(second.items[0]!.seq).toBe('20101')
+    expect(second.items.at(-1)!.seq).toBe('20300')
+    expect(second.retainedThroughSequence).toBe('20300')
+    expect(eventReads().map((call) => call.body.parameters.afterSeq)).toEqual([
+      19_712, 19_968, 20_224, 20_300,
+    ])
+    calls.length = 0
+    // An older page reads only the pages its window needs.
+    const older = decodeRuntimeEventHistoryPage(
+      await history(lead, { limit: 200, beforeSequence: '5000' })
+    )
+    expect(older.items[0]!.seq).toBe('4800')
+    expect(older.items.at(-1)!.seq).toBe('4999')
+    expect(older.nextCursor).toBe('4800')
+    expect(eventReads().map((call) => call.body.parameters.afterSeq)).toEqual([4608, 4864])
+  })
+
+  test('a journal shorter than this machine last saw is read again from the start', async () => {
+    const events: Record<string, number> = { [lead]: 3_000, [child]: 0 }
+    const { history } = composed({ events })
+    await history(lead, { limit: 100 })
+    events[lead] = 40
+    const page = decodeRuntimeEventHistoryPage(await history(lead, { limit: 100 }))
+    expect(page.items.map((item) => item.seq)).toEqual(
+      Array.from({ length: 40 }, (_, index) => String(index + 1))
+    )
+    const beyond = decodeRuntimeEventHistoryPage(
+      await history(lead, { limit: 10, beforeSequence: '2000' })
+    )
+    expect(beyond.items.map((item) => item.seq)).toEqual(
+      Array.from({ length: 10 }, (_, index) => String(index + 31))
+    )
+  })
+
+  test('a page is trimmed to its byte budget from the oldest end, exactly as whole-array JSON', () => {
+    const window = Array.from({ length: 300 }, (_, index) => ({
+      seq: String(index + 1),
+      text: 'é'.repeat((index * 37) % 900),
+    }))
+    for (const budget of [2, 100, 5_000, 60_000, 400_000]) {
+      let expected = window
+      while (
+        expected.length > 1 &&
+        new TextEncoder().encode(JSON.stringify(expected)).byteLength > budget
+      )
+        expected = expected.slice(1)
+      expect(trimToBytes(window, budget)).toEqual(expected)
+    }
   })
 
   test("another workspace's Pi sessions are never returned", async () => {

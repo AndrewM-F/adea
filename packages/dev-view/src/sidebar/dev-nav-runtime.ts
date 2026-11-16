@@ -14,7 +14,6 @@ import {
   devOperationMetadataFor_dev_machine_roots,
   devOperationMetadataFor_dev_terminal_list,
   devOperationMetadataFor_dev_worktree_diffSummary,
-  devOperationMetadataFor_dev_worktree_list,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 
 import {
@@ -22,6 +21,7 @@ import {
   type BoundDevOperationMetadata,
 } from '../browser/command-core'
 import type { DevRuntimeService } from '../platform'
+import { readLiveWorktrees } from '../worktree-list'
 import {
   DIFF_SUMMARY_BATCH_LIMIT,
   type DevNavLocation,
@@ -120,9 +120,12 @@ export async function listDevWorktrees(
   runtime: Execute,
   scope: Scope
 ): Promise<DevNavWorktreeRecord[] | undefined> {
-  const items = await readPages(runtime, devOperationMetadataFor_dev_worktree_list, scope, {
-    archived: false,
-  })
+  let items: unknown[] | undefined
+  try {
+    items = await readLiveWorktrees(runtime, scope)
+  } catch {
+    return undefined
+  }
   if (!items) return undefined
   return items.flatMap((item) => worktreeRecord(item) ?? [])
 }
@@ -218,6 +221,9 @@ export async function listDevLocations(
 ): Promise<DevNavLocation[] | undefined> {
   const machines = await readPages(runtime, devOperationMetadataFor_dev_machine_list, scope, {})
   if (!machines) return undefined
+  // No machines, no folders on them: the roots and the scope's terminal list are not read (this
+  // runs on every sidebar refresh, and most devices have no SSH machine).
+  if (machines.length === 0) return []
   const [roots, terminals] = await Promise.all([
     readPages(runtime, devOperationMetadataFor_dev_machine_roots, scope, {}),
     readPages(runtime, devOperationMetadataFor_dev_terminal_list, scope, {}),

@@ -26,7 +26,7 @@ const WorkspaceMount = workspaceMount(Loading)
 // module map deduplicates the later imports. The build-time constant lets
 // the server and web builds drop these imports.
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
-if (__ADEA_DESKTOP_COMPONENTS__ && isDesktopRuntime()) {
+if (__ADEA_DESKTOP_COMPONENTS__ && !import.meta.env.SSR && isDesktopRuntime()) {
   void import('../workspace-mount')
   void import('../../components/workspace-navigation-entry')
   void import('../../components/desktop-workspace-entry')

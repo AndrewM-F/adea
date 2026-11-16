@@ -36,7 +36,9 @@ export const HARNESS_EFFORT_LABELS: Readonly<Record<HarnessEffort, string>> = {
 
 /** The effort levels a family offers; empty when it has no reasoning control. */
 export function harnessEffortLevels(family: string | undefined): readonly HarnessEffort[] {
-  return (family !== undefined && HARNESS_EFFORT_LEVELS[family]) || []
+  return family !== undefined && Object.hasOwn(HARNESS_EFFORT_LEVELS, family)
+    ? HARNESS_EFFORT_LEVELS[family]!
+    : []
 }
 
 /** True when `value` is a level this family's CLI takes. */

@@ -224,7 +224,7 @@ injected. A rejected proposal is deleted, not tombstoned.
 entry text, paths or key detail.
 
 **Not yet shipped.** Memory entries are `local_only` in this implementation:
-publishing them as `agent_hq_e2ee_sync` ciphertext replicas (ADR 0012) needs
+publishing them as `adea_e2ee_sync` ciphertext replicas (ADR 0012) needs
 the cloud content-ref schema to admit `memory_entry` and lands separately.
 `local_content_rotate_key` refuses until a recoverable migration exists; it does
 not remove the shared key or alter memory records.
@@ -302,9 +302,17 @@ The cloud holds `ContentRef` metadata only: identity, digest, policies and
 bounded revision metadata, never a body. The local store remains the plaintext
 authority and keeps its master key private. There is no cloud replica store:
 the legacy `content_replicas` table and its route were removed unused (#1868),
-so publishing `agent_hq_e2ee_sync` revisions to the cloud needs a new,
+so publishing `adea_e2ee_sync` revisions to the cloud needs a new,
 separately reviewed contract. Local-only content continues to report an
 explicit unavailable state when its authority is offline.
+
+The synchronized policy was spelled `agent_hq_e2ee_sync` before the product
+became Adea. Migration 0080 renamed the Postgres enum label in place, and every
+reader still accepts the old spelling (`normalizeContentSynchronizationPolicy`
+in `@adea-ai/types`): the content-ref API maps it on input, and the desktop's
+`local-content/index.json` maps it on read. Portable export documents
+(versions 1 and 2) keep the old spelling as their wire value so older readers
+accept new exports; the importer maps it back.
 
 ## Who may call it
 

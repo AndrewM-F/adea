@@ -123,6 +123,9 @@ type DurableStoreScope = Readonly<{
   runtimeNodeId: string
 }>
 
+/** How long an item-write connection stays open after the last write. */
+const ITEM_CONNECTION_IDLE_MS = 1_000
+
 type DurableSqliteMigrationStage = (typeof SQLITE_MIGRATION_STAGES)[number]
 
 type DurableSqliteOptions<T> = Readonly<{
@@ -144,6 +147,25 @@ type DurableSqliteOptions<T> = Readonly<{
   migrateLegacy?: (value: unknown) => ReadonlyArray<T> | undefined
   /** Validate decoded records inside the SQLite corruption-retention boundary. */
   validateRecords?: (records: ReadonlyArray<T>) => void
+  /**
+   * Older row schema versions `load` still reads (the envelope reports which one it found), so an
+   * authority can migrate them; every write stamps `schemaVersion`, which an older build refuses.
+   */
+  readableSchemaVersions?: readonly number[]
+}>
+
+/** One keyed item kept in its own row beside the authority row (see `commit`). */
+type DurableSqliteItem = Readonly<{ id: string; value: unknown }>
+
+/**
+ * One atomic write: the authority row (when given), item rows upserted and removed. With
+ * `replaceItems`, every stored item is removed first, so the items become exactly `upserts`.
+ */
+export type DurableSqliteCommit<T> = Readonly<{
+  records?: ReadonlyArray<T>
+  upserts?: ReadonlyArray<DurableSqliteItem>
+  removes?: ReadonlyArray<string>
+  replaceItems?: boolean
 }>
 
 type MigrationLedger = Readonly<{
@@ -330,7 +352,8 @@ function readMigrationLedger(
     !candidate ||
     typeof candidate !== 'object' ||
     candidate.formatVersion !== MIGRATION_LEDGER_VERSION ||
-    candidate.schemaVersion !== options.schemaVersion ||
+    (candidate.schemaVersion !== options.schemaVersion &&
+      !options.readableSchemaVersions?.includes(candidate.schemaVersion as number)) ||
     candidate.scopeKey !== expectedScopeKey ||
     typeof candidate.databaseId !== 'string' ||
     candidate.databaseId.length < 16 ||
@@ -682,6 +705,7 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
   }
 
   function load(): StoreEnvelope<T> {
+    releaseItemConnection()
     let db: Database | undefined
     let failure: unknown
     try {
@@ -710,7 +734,11 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
       if (records.length === 0)
         return { schemaVersion: options.schemaVersion, savedAt: '', records: [] }
       const row = records[0]!
-      if (row.scopeKey !== expectedScope.key || row.schemaVersion !== options.schemaVersion)
+      if (
+        row.scopeKey !== expectedScope.key ||
+        (row.schemaVersion !== options.schemaVersion &&
+          !options.readableSchemaVersions?.includes(row.schemaVersion))
+      )
         throw new DevAuthorityError(
           row.scopeKey === expectedScope.key ? 'unsupported_version' : 'corrupt_state',
           `${options.label} row is not bound to this scope or schema`
@@ -750,6 +778,7 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
   }
 
   function save(records: ReadonlyArray<T>): void {
+    releaseItemConnection()
     let db: Database | undefined
     let failure: unknown
     try {
@@ -766,7 +795,11 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
           'corrupt_state',
           `${options.label} migration ledger belongs to another database`
         )
-      const existing = rows(db)
+      // Only the rows' scope is checked here: the stored payload is about to be replaced, so it is
+      // not read (it is the whole authority, and reading it made every save cost two copies).
+      const existing = db
+        .query('SELECT scope_key AS scopeKey FROM durable_store_records')
+        .all() as Pick<SqliteRecord, 'scopeKey'>[]
       if (ledger && existing.length === 0 && ledger.origin !== 'native')
         throw new DevAuthorityError(
           'corrupt_state',
@@ -824,5 +857,174 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
     if (failure) sqliteFailure(options.file, options.label, 'corrupt_state')
   }
 
-  return Object.freeze({ load, save })
+  /**
+   * Opens the database for an item read or write without the full-file checks `load` runs once:
+   * the pragmas and the item table only. `load` has already proven the file, its schema and its
+   * scope, and copying the whole database on every write (the corruption-retention snapshot) is
+   * what made each write cost as much as the whole store.
+   */
+  // The connection writes reuse while they come in a burst (a run of session updates); closed
+  // once writes stop for ITEM_CONNECTION_IDLE_MS. Each commit is durable when it returns (WAL,
+  // synchronous FULL); closing only checkpoints.
+  let itemConnection: Database | undefined
+  let itemConnectionTimer: ReturnType<typeof setTimeout> | undefined
+  function releaseItemConnection(): void {
+    if (itemConnectionTimer) clearTimeout(itemConnectionTimer)
+    itemConnectionTimer = undefined
+    const db = itemConnection
+    itemConnection = undefined
+    try {
+      db?.close()
+    } catch {
+      // Already closed.
+    }
+  }
+  function keepItemConnection(db: Database): void {
+    itemConnection = db
+    if (itemConnectionTimer) clearTimeout(itemConnectionTimer)
+    itemConnectionTimer = setTimeout(releaseItemConnection, ITEM_CONNECTION_IDLE_MS)
+    ;(itemConnectionTimer as { unref?: () => void }).unref?.()
+  }
+
+  function openForItems(): Database {
+    ensureSqliteOwnerOnly(options.file)
+    if (itemConnection) return itemConnection
+    const db = new Database(options.file, { create: false, strict: true })
+    try {
+      db.exec('PRAGMA synchronous = FULL')
+      db.exec('PRAGMA foreign_keys = ON')
+      const journal = db.query('PRAGMA journal_mode').get() as { journal_mode?: unknown } | null
+      if (journal?.journal_mode !== 'wal')
+        throw new DevAuthorityError('corrupt_state', `${options.label} is not in WAL mode`)
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS durable_store_items (
+          id TEXT PRIMARY KEY,
+          seq INTEGER NOT NULL UNIQUE,
+          scope_key TEXT NOT NULL,
+          payload TEXT NOT NULL
+        )
+      `)
+      return db
+    } catch (error) {
+      db.close()
+      throw error
+    }
+  }
+
+  /** Every item row, in the order each was first written. */
+  function loadItems(): Array<Readonly<{ id: string; value: unknown }>> {
+    let db: Database | undefined
+    let failure: unknown
+    try {
+      releaseItemConnection()
+      db = openForItems()
+      const stored = db
+        .query('SELECT id, scope_key AS scopeKey, payload FROM durable_store_items ORDER BY seq')
+        .all() as Array<{ id: string; scopeKey: string; payload: string }>
+      return stored.map((row) => {
+        if (row.scopeKey !== expectedScope.key)
+          throw new DevAuthorityError('corrupt_state', `${options.label} item is not in this scope`)
+        try {
+          return { id: row.id, value: JSON.parse(row.payload) as unknown }
+        } catch {
+          throw new DevAuthorityError('corrupt_state', `${options.label} item is not valid JSON`)
+        }
+      })
+    } catch (error) {
+      failure = error
+    } finally {
+      db?.close()
+    }
+    sqliteFailure(
+      options.file,
+      options.label,
+      failure instanceof DevAuthorityError && failure.code === 'unsupported_version'
+        ? 'unsupported_version'
+        : 'corrupt_state'
+    )
+  }
+
+  /**
+   * Writes the authority row and item rows in one transaction, so a crash leaves either all of
+   * the change or none of it. Only what changed is written: an item write costs one row, not the
+   * whole store.
+   */
+  function commit(change: DurableSqliteCommit<T>): void {
+    let db: Database | undefined
+    let failure: unknown
+    try {
+      if (change.records) options.validateRecords?.(change.records)
+      db = openForItems()
+      const open = db
+      const scoped = open
+        .query('SELECT scope_key AS scopeKey FROM durable_store_records')
+        .all() as Pick<SqliteRecord, 'scopeKey'>[]
+      if (scoped.length > 1 || (scoped[0] && scoped[0].scopeKey !== expectedScope.key))
+        throw new DevAuthorityError(
+          'corrupt_state',
+          `${options.label} row is not bound to this scope`
+        )
+      const upsertItem = open.query(
+        `INSERT INTO durable_store_items (id, seq, scope_key, payload)
+         VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM durable_store_items), ?2, ?3)
+         ON CONFLICT(id) DO UPDATE SET payload = excluded.payload`
+      )
+      const removeItem = open.query('DELETE FROM durable_store_items WHERE id = ?')
+      open.transaction(() => {
+        if (change.records) {
+          open
+            .query(
+              `INSERT INTO durable_store_records
+               (id, scope_key, account_id, workspace_id, runtime_node_id, schema_version, saved_at, payload)
+             VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               scope_key = excluded.scope_key,
+               account_id = excluded.account_id,
+               workspace_id = excluded.workspace_id,
+               runtime_node_id = excluded.runtime_node_id,
+               schema_version = excluded.schema_version,
+               saved_at = excluded.saved_at,
+               payload = excluded.payload`
+            )
+            .run(
+              expectedScope.key,
+              expectedScope.accountId,
+              expectedScope.workspaceId,
+              expectedScope.runtimeNodeId,
+              options.schemaVersion,
+              new Date().toISOString(),
+              JSON.stringify(change.records)
+            )
+          open
+            .query(
+              "UPDATE durable_store_metadata SET migration_state = CASE WHEN migration_state = 'migrated' THEN 'migrated' ELSE 'native' END WHERE id = 1"
+            )
+            .run()
+        }
+        if (change.replaceItems) open.query('DELETE FROM durable_store_items').run()
+        for (const id of change.removes ?? []) removeItem.run(id)
+        for (const item of change.upserts ?? [])
+          upsertItem.run(item.id, expectedScope.key, JSON.stringify(item.value))
+      })()
+    } catch (error) {
+      failure = error
+    }
+    if (failure === undefined) {
+      if (db) keepItemConnection(db)
+      return
+    }
+    if (db === itemConnection) releaseItemConnection()
+    else db?.close()
+    if (failure instanceof RetainedStoreError)
+      throw new DevAuthorityError(failure.code, failure.message)
+    sqliteFailure(
+      options.file,
+      options.label,
+      failure instanceof DevAuthorityError && failure.code === 'unsupported_version'
+        ? 'unsupported_version'
+        : 'corrupt_state'
+    )
+  }
+
+  return Object.freeze({ load, save, loadItems, commit })
 }

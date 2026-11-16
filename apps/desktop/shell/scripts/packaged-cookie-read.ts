@@ -52,7 +52,7 @@ const available = sources.filter(
 )
 if (available.length > 0) {
   const source = available[0]!
-  const result = readCookieSource(source)
+  const result = await readCookieSource(source)
   report.read = result.ok
     ? {
         sourceId: source.id,
@@ -104,7 +104,7 @@ for (const root of laneRoots) {
 report.laneProfiles = laneReports
 
 // 4. The write path, against the same Keychain item, inside a temp profile.
-const secret = readKeychainSecretWithSecurity(CHROMIUM_LANE_KEYCHAIN_SERVICE)
+const secret = await readKeychainSecretWithSecurity(CHROMIUM_LANE_KEYCHAIN_SERVICE)
 if (secret === null) {
   report.writeTarget = { keychainItem: CHROMIUM_LANE_KEYCHAIN_SERVICE, available: false }
 } else {

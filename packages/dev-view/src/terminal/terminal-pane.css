@@ -10,7 +10,6 @@
  */
 :root {
   --dev-terminal-font: var(--font-terminal, var(--font-code, var(--font-mono)));
-  --dev-terminal-font-size: calc(0.75rem * var(--font-terminal-scale, var(--font-code-scale, 1)));
 }
 
 .dev-terminal-pane {
@@ -67,7 +66,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--dev-terminal-font);
-  font-size: var(--dev-terminal-font-size);
+  font-size: var(--text-xs);
   color: var(--muted-foreground);
 }
 
@@ -89,7 +88,7 @@
   flex: 1;
   padding: 0;
   font-family: var(--dev-terminal-font);
-  font-size: var(--dev-terminal-font-size);
+  font-size: var(--text-xs);
 }
 
 .dev-terminal-surface:focus-visible {
@@ -101,7 +100,7 @@
 .dev-terminal-surface__output {
   margin: 0;
   font-family: var(--dev-terminal-font);
-  font-size: var(--dev-terminal-font-size);
+  font-size: var(--text-xs);
 }
 
 /* Search bar: pane-local overlay anchored over the surface, stacked on the
@@ -238,7 +237,7 @@
   background: var(--background);
   color: var(--foreground);
   font-family: var(--dev-terminal-font);
-  font-size: var(--dev-terminal-font-size);
+  font-size: var(--text-xs);
   text-align: start;
   cursor: pointer;
 }
@@ -357,7 +356,7 @@
   padding: 0.5rem 0.75rem;
   border: 1px solid transparent;
   font-family: var(--dev-terminal-font);
-  font-size: var(--dev-terminal-font-size);
+  font-size: var(--text-xs);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -380,7 +379,7 @@
   padding: 0.5rem 0.75rem;
   background: var(--surface-hover, transparent);
   font-family: var(--dev-terminal-font);
-  font-size: var(--dev-terminal-font-size);
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 

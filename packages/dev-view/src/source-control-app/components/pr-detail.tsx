@@ -59,6 +59,10 @@ function tabCount(count: number): JSX.Element {
   ) : null
 }
 
+// A re-read of the same pull request (a revision bump, a mutation, a new head) keeps the detail
+// shown; opening another one loads it as a first read does.
+const samePullRequest = { identity: (source: { readonly id: string }) => source.id }
+
 export function PullRequestDetail(props: {
   pullRequestId: string
   repoId: string
@@ -77,7 +81,8 @@ export function PullRequestDetail(props: {
 
   const [summary, { mutate: setSummary }] = createReadResource(
     () => ({ id: props.pullRequestId, revision: props.revision + localRevision() }),
-    async (source) => client.summary(source.id, source.revision > 0)
+    async (source) => client.summary(source.id, source.revision > 0),
+    samePullRequest
   )
   // A fresh read folds back into the inbox so the row matches the detail.
   createEffect(
@@ -92,18 +97,31 @@ export function PullRequestDetail(props: {
 
   const [timeline, { mutate: setTimeline, refetch: refetchTimeline }] = createReadResource(
     () => ({ id: props.pullRequestId, revision: props.revision + localRevision() }),
-    async (source) => client.timeline(source.id)
+    async (source) => client.timeline(source.id),
+    samePullRequest
+  )
+  // Commits and files are re-read when the pull request or its head moves, not
+  // on every summary re-read: a fresh summary with the same head (after any
+  // mutation, or a re-linked session) is no change to their source.
+  // Before the head is known (no cached row, summary in flight) nothing is read:
+  // the read would be repeated as soon as the head arrives.
+  const atHead = createMemo(
+    () => {
+      const head = pr()?.headSha
+      return head === undefined ? undefined : { id: props.pullRequestId, head }
+    },
+    undefined,
+    { equals: (left, right) => left?.id === right?.id && left?.head === right?.head }
   )
   const [commits] = createReadResource(
-    () =>
-      props.tab === 'commits' || props.tab === 'checks'
-        ? { id: props.pullRequestId, head: pr()?.headSha }
-        : undefined,
-    async (source) => (await client.commits(source.id)).items
+    () => (props.tab === 'commits' || props.tab === 'checks' ? atHead() : undefined),
+    async (source) => (await client.commits(source.id)).items,
+    samePullRequest
   )
   const [files] = createReadResource(
-    () => (props.tab === 'files' ? { id: props.pullRequestId, head: pr()?.headSha } : undefined),
-    async (source) => client.files(source.id)
+    () => (props.tab === 'files' ? atHead() : undefined),
+    async (source) => client.files(source.id),
+    samePullRequest
   )
 
   const headCommit = createMemo(() => {

@@ -8,41 +8,16 @@ import type {
   ApiModelRole,
   ApiWorkspaceModelDefaults,
 } from '@adea-ai/api-client/model-connections'
+import {
+  MODEL_READINESS_REASON_CODES,
+  type ModelReadinessReasonCode,
+  type ModelReadinessRemedyAction,
+} from '@adea-ai/api-client/model-projections'
 
 /** Product projections only: these values authorize no inference or spending. */
-export const MODEL_READINESS_REASON_CODES = [
-  'READY',
-  'CONNECTION_MISSING',
-  'CONNECTION_REVOKED',
-  'CREDENTIAL_MISSING',
-  'CREDENTIAL_EXPIRED',
-  'CREDENTIAL_REVOKED',
-  'CREDENTIAL_REVISION_CHANGED',
-  'WORKSPACE_GRANT_EXPIRED',
-  'WORKSPACE_GRANT_REVOKED',
-  'QUOTA_EXHAUSTED',
-  'INCOMPATIBLE_HARNESS',
-  'INCOMPATIBLE_LOCATION',
-  'AUTH_MODE_UNSUPPORTED',
-  'PROVIDER_POLICY_DENIED',
-  'MODEL_UNAVAILABLE',
-  'SELECTION_CHANGED',
-  'READINESS_UNAVAILABLE',
-] as const
-
-export type ModelReadinessReasonCode = (typeof MODEL_READINESS_REASON_CODES)[number]
+export { MODEL_READINESS_REASON_CODES, type ModelReadinessReasonCode }
 export type ModelReadinessRemedy = Readonly<{
-  action:
-    | 'choose_model_connection'
-    | 'manage_credentials'
-    | 'review_workspace_access'
-    | 'review_provider_quota'
-    | 'choose_compatible_target'
-    | 'choose_supported_auth'
-    | 'review_provider_policy'
-    | 'choose_available_model'
-    | 'refresh_selection'
-    | 'retry_readiness'
+  action: ModelReadinessRemedyAction
   message: string
 }>
 export type ProjectedModelReadiness = Readonly<{

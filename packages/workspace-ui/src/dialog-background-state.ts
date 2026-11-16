@@ -40,7 +40,10 @@ export function captureDialogBackgroundState(
  * the ownership test.
  */
 export type DialogQueryRoot = {
-  querySelectorAll(selector: string): ArrayLike<{ getClientRects(): ArrayLike<unknown> }>
+  querySelectorAll(selector: string): ArrayLike<{
+    getClientRects(): ArrayLike<unknown>
+    checkVisibility?(): boolean
+  }>
 }
 
 /**
@@ -57,6 +60,8 @@ export function hasVisibleModal(
   for (let index = 0; index < dialogs.length; index += 1) {
     const dialog = dialogs[index]
     if (!dialog || dialog.getClientRects().length === 0) continue
+    // A dialog inside a view kept behind another one keeps its boxes but is not rendered.
+    if (dialog.checkVisibility?.() === false) continue
     if (dialog === (self as unknown)) continue
     if (self?.contains(dialog)) continue
     return true

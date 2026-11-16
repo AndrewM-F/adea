@@ -137,7 +137,9 @@ unit uses the same store.
 - A relay session can send commands only after the workspace's primary device approves its key.
   When this machine is the primary device, the request is written to `cli/relay-approvals.json`
   and announced on stderr with both codes. `adea sessions approve <code>` approves it only while it
-  is waiting; no answer within two minutes declines it, and the browser can ask again.
+  is waiting, by recording the decision for that request in `cli/relay-decisions.json` (each file
+  has one writer, so neither side can drop the other's change); no answer within two minutes
+  declines it, and the browser can ask again.
 - On the primary device, `adea sessions` also lists the approved keys, by the code the operator
   compared, which a running serve copies from the signed keyring into `cli/relay-sessions.json`.
   `adea sessions revoke <code>` records the code in `cli/relay-revocations.json` (written only by
@@ -214,8 +216,11 @@ CLI updates itself with `adea update` instead of the desktop's native updater.
 ## Serve lifecycle
 
 `adea serve` writes `cli/serve-status.json` (pid, status, workspace, host port) on every status
-change and refuses to start while another live serve owns the data directory. It reconciles every
-30 seconds, so sign-in, workspace changes and pairing retries take effect without a restart. The
+change. It holds `cli/serve.lock` (created exclusively, touched every 30 seconds) and refuses to
+start while another serve holds it; a lock whose pid is dead or that has not been touched for two
+minutes is taken over. It reconciles every 30 seconds, so sign-in, workspace changes and pairing
+retries take effect without a restart. A background step that fails is logged and retried; serve
+refreshes its session at start and hourly once the session is 12 hours old. The
 statuses are the Pi device's own (`idle`, `running`, `no_bundle`, `insecure_cloud`,
 `credential_store_unavailable`, `relay_primary_changed`, `pairing_*`) plus `starting` and
 `stopped`.
@@ -246,6 +251,7 @@ adea-<version>-<macos|linux|windows>-<arch>/
   bin/adea (bin/adea.cmd)        runs lib/adea.js on lib/bun; follows a symlink on PATH
   lib/bun (bun.exe)              the build host's pinned Bun, which the Pi host also runs on
   lib/adea.js                    the CLI, bundled for Bun
+  lib/chunks/adea.*.js           its per-command modules, loaded when a command runs
   lib/pi-host/pi-host.js         the digest-pinned pi-host bundle (stage-shell.mjs)
   lib/adea-desktop-target.json   the build target record
   manifest.json                  sha256 and size of every file

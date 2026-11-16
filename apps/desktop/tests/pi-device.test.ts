@@ -5,7 +5,15 @@ import { hostContentKeyWrapsPath, isNonPrimary } from '../shell/src/pi-device/ho
 import { piSyncWrapsPath } from '../shell/src/pi-device/sync/content-keys'
 import { describe, expect, test } from 'bun:test'
 import { createHash, createPublicKey, verify } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -22,6 +30,7 @@ import {
   type PiHostState,
   piHostLogPath,
   piHostLogWriter,
+  pumpPiHostLines,
   redactPiHostLogLine,
 } from '../shell/src/pi-device/host'
 import {
@@ -51,6 +60,9 @@ import {
   startPiDeviceRelay,
   type RelaySocket,
 } from '../shell/src/pi-device/relay-client'
+import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
+import { desktopHeaders } from '../shell/src/pi-device/relay-keyring'
+import type { startPiDeviceSync } from '../shell/src/pi-device/sync'
 import { stagePiHostBundle } from '../scripts/stage-shell.mjs'
 
 const WORKSPACE = '3f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a'
@@ -739,6 +751,87 @@ describe('Pi device host', () => {
   })
 })
 
+describe('Pi host bundle and stop', () => {
+  test('a verified bundle is re-hashed only when its file changes, however the change is hidden', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-host-bundle-'))
+    try {
+      const bundle = join(directory, 'pi-host.js')
+      writeFileSync(bundle, 'console.log("pi-host-a")')
+      const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+      expect(verifyPiHostBundle({ path: bundle, sha256 })).toBe(true)
+      expect(verifyPiHostBundle({ path: bundle, sha256 })).toBe(true)
+      // Same size, and the modification time put back: the change still shows in ctime.
+      const { mtime } = statSync(bundle)
+      writeFileSync(bundle, 'console.log("pi-host-b")')
+      utimesSync(bundle, mtime, mtime)
+      expect(verifyPiHostBundle({ path: bundle, sha256 })).toBe(false)
+      // A different pinned digest for the same file is checked, not taken from the memo.
+      writeFileSync(bundle, 'console.log("pi-host-a")')
+      expect(verifyPiHostBundle({ path: bundle, sha256 })).toBe(true)
+      expect(verifyPiHostBundle({ path: bundle, sha256: 'f'.repeat(64) })).toBe(false)
+      rmSync(bundle)
+      expect(verifyPiHostBundle({ path: bundle, sha256 })).toBe(false)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('a host that ignores SIGTERM is killed, so its store is not held for good', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-host-stop-'))
+    try {
+      const bundle = join(directory, 'pi-host.js')
+      writeFileSync(bundle, 'console.log("pi-host")')
+      const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+      const signals: string[] = []
+      const host = startPiHost({
+        bundle: { path: bundle, sha256 },
+        dataDir: join(directory, 'data'),
+        port: 3210,
+        pairing: deriveLocalPiDevicePairing(seed, identity),
+        identity,
+        spawn: () => {
+          let exit!: (code: number) => void
+          const exited = new Promise<number>((resolve) => (exit = resolve))
+          return {
+            exited,
+            kill: () => void signals.push('SIGTERM'),
+            forceKill: () => {
+              signals.push('SIGKILL')
+              exit(137)
+            },
+          }
+        },
+        fetchImpl: (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch,
+        shutdownTimeoutMs: 10,
+        errorLog: () => undefined,
+      })
+      expect(await host.stop()).toBe(true)
+      expect(signals).toEqual(['SIGTERM', 'SIGKILL'])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('Pi device host output lines', () => {
+  test('joins lines across reads, keeps split characters whole, and drops an overlong line', async () => {
+    const encoded = new TextEncoder().encode(
+      `first\nsecond half ✓\n${'x'.repeat(8193)}\nafter\n${'y'.repeat(8192)}\ntail`
+    )
+    // Cut every 7 bytes, so lines and the 3-byte check mark straddle reads.
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let at = 0; at < encoded.byteLength; at += 7)
+          controller.enqueue(encoded.subarray(at, at + 7))
+        controller.close()
+      },
+    })
+    const lines: string[] = []
+    await pumpPiHostLines(stream, (line) => lines.push(line))
+    expect(lines).toEqual(['first', 'second half ✓', 'after', 'y'.repeat(8192)])
+  })
+})
+
 describe('Pi device host log', () => {
   test('keeps the host stderr beside its store, redacted, and starts a new file past its size', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'pi-host-log-'))
@@ -948,6 +1041,7 @@ describe('Pi device manager', () => {
     const statuses: string[] = []
     const hostInputs: Array<Parameters<typeof startPiHost>[0]> = []
     const relayInputs: Array<Parameters<typeof startPiDeviceRelay>[0]> = []
+    const syncInputs: Array<Parameters<typeof startPiDeviceSync>[0]> = []
     const instance = createPiDeviceManager({
       // Fixed so the assertions do not depend on which loopback ports this machine has free.
       port: 3210,
@@ -990,6 +1084,7 @@ describe('Pi device manager', () => {
           return 'published'
         },
         sync: (input) => {
+          syncInputs.push(input)
           started.push(`sync:${input.root}:${input.dataDir === directory}`)
           return {
             stop: () => {
@@ -1002,7 +1097,17 @@ describe('Pi device manager', () => {
       onStatus: (status) => statuses.push(status),
       ...overrides,
     })
-    return { instance, state, started, stopped, statuses, hostInputs, relayInputs, directory }
+    return {
+      instance,
+      state,
+      started,
+      stopped,
+      statuses,
+      hostInputs,
+      relayInputs,
+      syncInputs,
+      directory,
+    }
   }
   let presentedRelay: typeof relayPrimary = relayPrimary
   const pairingFetch = (url: string) =>
@@ -1051,6 +1156,33 @@ describe('Pi device manager', () => {
     expect(instance.localHost()?.pairing.relay.principalId).toMatch(DEVICE_LOCAL_PRINCIPAL)
     expect(await instance.reconcile()).toBe('running')
     expect(started).toHaveLength(4)
+  })
+
+  test('a session refresh keeps the host and relay, and later rounds present the new credential', async () => {
+    const { instance, state, started, stopped, syncInputs } = manager({
+      credentialStore: (() => {
+        const store = createInMemoryVaultKeyStore()
+        store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+        return store
+      })(),
+      deviceSync: { root: '/sync' },
+    })
+    expect(await instance.reconcile()).toBe('running')
+    expect(syncInputs).toHaveLength(1)
+    expect(desktopHeaders(syncInputs[0]!).authorization).toBe('Desktop desktop-credential')
+    // The same session with a rotated credential, as every refresh leaves it.
+    state.session = { ...session, credential: 'rotated-credential' }
+    expect(await instance.reconcile()).toBe('running')
+    // Nothing restarted: a turn running on the host carries on.
+    expect(stopped).toEqual([])
+    expect(started.filter((entry) => entry.startsWith('host'))).toHaveLength(1)
+    // The sync (and keyring) rounds already running present the new credential.
+    expect(desktopHeaders(syncInputs[0]!).authorization).toBe('Desktop rotated-credential')
+    // A different session is a different scope, and that one does restart.
+    state.session = { ...session, sessionId: 'session-2' }
+    expect(await instance.reconcile()).toBe('running')
+    expect(stopped).toContain('host')
+    await instance.stop()
   })
 
   test('keeps the old host tracked and starts no replacement until its exit is confirmed', async () => {

@@ -7,6 +7,7 @@ import {
   lazy,
   on,
   onCleanup,
+  onMount,
   Show,
   Suspense,
   untrack,
@@ -36,6 +37,7 @@ import {
 } from './new-conversation-model'
 import { createPendingOpenings, openingRetryDraft } from './pending-openings'
 import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
+import { useViewActive, ViewActiveProvider } from './view-active'
 import { createWorkspaceReadRecovery } from './workspace-read-recovery'
 import type { SearchResult } from './workspace-utility-dialogs'
 import type { WorkspacePlatformServices } from './platform'
@@ -84,6 +86,7 @@ const WorkspaceSearchDialog = lazy(() =>
 type DialogId = 'conversation-search' | 'details' | 'search' | null
 
 export type { WorkspaceNavHost } from './agent-sidebar'
+export { ViewActiveProvider } from './view-active'
 
 export type WorkspaceDeepLink = Readonly<{
   channel?: string
@@ -122,12 +125,26 @@ export function ConventionalWorkspaceShell(props: {
   workspaceHost?: WorkspaceNavHost
 }) {
   const services = () => props.services
+  // False while the host keeps this view mounted behind another one.
+  const active = useViewActive()
   const controller = useWorkspaceController(services()?.client)
   const prefetchChannelMessages = usePrefetchChannelMessages(
     services()?.client ?? createApiClient(),
     () => controller.workspaceId
   )
   const [dialog, setDialog] = createSignal<DialogId>(null)
+  // The search palette's code is fetched once the view is idle, so the first
+  // Ctrl+K opens without waiting on its chunk. The other dialogs stay on demand.
+  onMount(() => {
+    const idle = globalThis.requestIdleCallback
+    if (idle) {
+      const handle = idle(() => void WorkspaceSearchDialog.preload(), { timeout: 5_000 })
+      onCleanup(() => globalThis.cancelIdleCallback?.(handle))
+    } else {
+      const handle = setTimeout(() => void WorkspaceSearchDialog.preload(), 2_000)
+      onCleanup(() => clearTimeout(handle))
+    }
+  })
   // New conversation shows an empty chat in place of the selected one until its first message is sent.
   const [newConversation, setNewConversation] = createSignal(false)
   // Opening messages live here, not in the conversation view, until the server acknowledges them.
@@ -137,7 +154,12 @@ export function ConventionalWorkspaceShell(props: {
   const [selectedArtifactId, setSelectedArtifactId] = createSignal<string | null>(null)
   const [sessionNoticeDismissed, setSessionNoticeDismissed] = createSignal(false)
   const chatSurface = useWorkspaceState((state) => state.activeSurface)
-  const activeSurface = () => (props.taskBoardOnly ? 'tasks' : chatSurface())
+  const chatShown = () => !props.taskBoardOnly
+  const chatMounted = createMemo((mounted: boolean) => mounted || chatShown(), false)
+  const boardMounted = createMemo((mounted: boolean) => mounted || !chatShown(), false)
+  // A kept side is inactive while the other shows: its read marks, polling and shortcuts stop.
+  const chatActive = () => active() && chatShown()
+  const boardActive = () => active() && !chatShown()
   const setSurface = (surface: 'agents' | 'conversation' | 'synced' | 'tasks') => {
     if (props.taskBoardOnly && surface === 'tasks') return
     if (surface === 'tasks' && props.onOpenTaskBoard) {
@@ -251,7 +273,7 @@ export function ConventionalWorkspaceShell(props: {
 
   createEffect(() => {
     // Settings is the host's shared dialog; the shell owns only search.
-    if (globalPanel() !== 'search') return
+    if (!active() || globalPanel() !== 'search') return
     setDialog('search')
     workspaceStore.getState().setGlobalPanel(null)
   })
@@ -273,6 +295,8 @@ export function ConventionalWorkspaceShell(props: {
     // Captures the shell's dialog and pane signals from the component scope.
     // oxlint-disable-next-line unicorn/consistent-function-scoping
     const onKeyDown = (event: KeyboardEvent) => {
+      // A hidden view's shortcuts (search, mark read, next channel) stay off.
+      if (!active()) return
       const editableTarget =
         event.target instanceof HTMLInputElement ||
         event.target instanceof HTMLTextAreaElement ||
@@ -339,6 +363,7 @@ export function ConventionalWorkspaceShell(props: {
   })
 
   createEffect(() => {
+    if (!active()) return
     document.title = controller.activeWorkspace
       ? `${controller.activeWorkspace.name} | ADEA`
       : 'ADEA'
@@ -369,6 +394,8 @@ export function ConventionalWorkspaceShell(props: {
     window.history.replaceState(null, '', url)
   }
   createEffect(() => {
+    // A hidden view leaves links to the one showing; it applies them when shown.
+    if (!active()) return
     const query = deepLinkQuery()
     // A link to another workspace the member belongs to (an accepted
     // invitation opens `/?workspace=<id>`) switches to it first; an unknown id
@@ -451,6 +478,419 @@ export function ConventionalWorkspaceShell(props: {
     controller.workspaceQueries.find(({ isLoadingError }) => isLoadingError)
   const recoveringWorkspaceRead = createWorkspaceReadRecovery(() => controller.workspaceQueries)
 
+  const taskBoard = () => (
+    <TaskBoardSurface
+      agents={controller.agents}
+      busy={controller.taskBusy}
+      onArchive={controller.taskActions.archive}
+      onAssign={controller.taskActions.assign}
+      onCancel={controller.taskActions.cancel}
+      onComplete={controller.taskActions.complete}
+      onCreate={controller.taskActions.create}
+      onDependencies={controller.taskActions.dependencies}
+      onMoveProject={controller.taskActions.moveProject}
+      onUpdate={controller.taskActions.update}
+      onOpenConversation={(task) =>
+        void controller.taskActions.openConversation(task).then(() => setSurface('conversation'))
+      }
+      onQueue={controller.taskActions.queue}
+      onReview={controller.taskActions.review}
+      onSelect={(taskId) => workspaceStore.getState().setSelectedTaskId(taskId)}
+      onStart={controller.taskActions.start}
+      privateContent={services()?.privateContent}
+      projects={controller.projects}
+      selectedTaskId={selectedTaskId()}
+      tasks={controller.tasks}
+    />
+  )
+  // The Agent conversations and the Kanban board share this shell. Each side is built the first
+  // time it shows and kept after, inactive and `data-kept-hidden` while the other side shows.
+  // Switching between Agent view and Kanban then shows nodes that kept their styles and layout,
+  // instead of rebuilding or restyling the sidebar's rows, the transcript or the board.
+  const WorkspaceMain = () => {
+    const sidebar = createMemo(() =>
+      chatMounted()
+        ? untrack(() => (
+            <ViewActiveProvider value={chatActive}>
+              <AgentSidebar
+                view="agent"
+                activeWorkspace={controller.activeWorkspace}
+                host={workspaceHost()}
+                agents={controller.agents}
+                restoreFocusRef={props.restoreFocusRef}
+                channelBusy={controller.channelBusy}
+                mobileOpen={mobileSidebarOpen()}
+                kept={!chatShown()}
+                navigation={controller.navigation()}
+                onArchiveChannel={controller.channelActions.archive}
+                newConversationActive={newConversation() && chatSurface() === 'conversation'}
+                onCreateConversation={openNewConversation}
+                onRenameChannel={controller.channelActions.rename}
+                onOpenAgents={() => {
+                  setSelectedArtifactId(null)
+                  setSurface('agents')
+                }}
+                onOpenSynced={() => {
+                  setSelectedArtifactId(null)
+                  setSurface('synced')
+                }}
+                onMarkAllRead={() => controller.readStateActions.markAllRead()}
+                onChannelIntent={prefetchChannelMessages}
+                onSelectChannel={(channelId) => selectChannel(channelId)}
+                onToggleMobile={(open) => workspaceStore.getState().setMobileSidebarOpen(open)}
+                selectedChannelId={
+                  newConversation() && chatSurface() === 'conversation' ? null : selectedChannelId()
+                }
+                readState={controller.readState}
+              />
+            </ViewActiveProvider>
+          ))
+        : undefined
+    )
+    const chatPane = createMemo(() =>
+      chatMounted()
+        ? untrack(() => (
+            <ViewActiveProvider value={chatActive}>
+              <Show
+                when={chatSurface() === 'conversation'}
+                fallback={
+                  <Show
+                    when={chatSurface() === 'agents'}
+                    fallback={
+                      <Show when={chatSurface() === 'synced'} fallback={taskBoard()}>
+                        <Suspense fallback={<WorkspaceSkeleton label="Opening Synced" />}>
+                          <SyncedSurface
+                            library={desktopSynced() ?? syncedLibrary(controller.workspaceId!)}
+                            machines={machineSelection(controller.workspaceId!)?.machines ?? []}
+                          />
+                        </Suspense>
+                      </Show>
+                    }
+                  >
+                    <Suspense fallback={null}>
+                      <WorkspaceLeadProvisioner
+                        client={controller.client}
+                        workspaceId={controller.workspaceId!}
+                        agents={controller.agents}
+                        onProvisioned={() => void controller.refreshAgents()}
+                      />
+                    </Suspense>
+                    <AgentRoster
+                      client={controller.client}
+                      workspaceId={controller.workspaceId!}
+                      agents={controller.agents}
+                      busy={controller.createAgentBusy || controller.agentBusy}
+                      onArchive={controller.agentActions.archive}
+                      onCreate={controller.createAgent}
+                      onMessage={async (agentId) => {
+                        await controller.openAgentConversation(agentId)
+                        setSurface('conversation')
+                      }}
+                      onNewConversation={async (agentId, topic) => {
+                        await controller.startAgentTopic(agentId, topic)
+                        setSurface('conversation')
+                      }}
+                      onUpdate={async (agent, input) => {
+                        // Presentation and placement share one Agent revision. Each saved edit
+                        // names the revision it opened, and the next edit chains the revision
+                        // the server returned; a superseded opening conflicts without writing.
+                        let revision = agent.revision ?? 0
+                        if (
+                          input.name.trim() !== agent.name ||
+                          input.roleSummary !== (agent.roleSummary ?? null) ||
+                          input.avatarRef !== (agent.avatarRef ?? null) ||
+                          input.characterRef !== (agent.characterRef ?? null)
+                        )
+                          revision =
+                            (
+                              await controller.agentActions.presentation(agent.id, {
+                                avatarRef: input.avatarRef,
+                                characterRef: input.characterRef,
+                                expectedRevision: revision,
+                                name: input.name,
+                                roleSummary: input.roleSummary,
+                              })
+                            ).revision ?? revision + 1
+                        if (input.projectId !== (agent.projectId ?? null))
+                          await controller.agentActions.assignProject(
+                            agent.id,
+                            input.projectId,
+                            revision
+                          )
+                        if (
+                          input.profileId.trim() !== agent.profile.id ||
+                          input.profileVersion.trim() !== agent.profile.version
+                        )
+                          await controller.agentActions.profile(agent.id, {
+                            expectedRevision: agent.profile.revision ?? 0,
+                            profileId: input.profileId,
+                            profileVersion: input.profileVersion,
+                          })
+                      }}
+                      projects={controller.projects}
+                    />
+                  </Show>
+                }
+              >
+                <Show
+                  when={!newConversation()}
+                  fallback={
+                    <Suspense fallback={<WorkspaceSkeleton label="Opening a new conversation" />}>
+                      <NewConversationSurface
+                        agents={controller.agents}
+                        artifacts={controller.artifacts}
+                        client={controller.client}
+                        draft={drafts()[NEW_CONVERSATION_DRAFT] ?? ''}
+                        onDraftChange={(value) =>
+                          workspaceStore.getState().setDraft(NEW_CONVERSATION_DRAFT, value)
+                        }
+                        onStart={startConversation}
+                        projects={controller.projects}
+                        transcription={services()?.transcription}
+                        workspaceId={controller.workspaceId!}
+                      />
+                    </Suspense>
+                  }
+                >
+                  <ConversationSurface
+                    agents={controller.agents}
+                    artifacts={controller.artifacts}
+                    channel={controller.selectedChannel}
+                    client={controller.client}
+                    currentUserId={sessionIdentity()}
+                    draft={selectedChannelId() ? (drafts()[selectedChannelId()!] ?? '') : ''}
+                    initialSubmission={openings.toSend(selectedChannelId() ?? undefined)}
+                    onInitialSubmissionTaken={(channelId) => openings.taken(channelId)}
+                    retainedSubmission={openings.retained(selectedChannelId() ?? undefined)}
+                    onSubmissionSettled={(channelId) => openings.settle(channelId)}
+                    onInitialSubmissionFailed={(channelId) => {
+                      const opening = openings.retained(channelId)
+                      const store = workspaceStore.getState()
+                      const draft = opening
+                        ? openingRetryDraft(store.drafts[channelId] ?? '', opening)
+                        : undefined
+                      if (draft !== undefined) store.setDraft(channelId, draft)
+                    }}
+                    onDraftChange={(value) =>
+                      selectedChannelId() &&
+                      workspaceStore.getState().setDraft(selectedChannelId()!, value)
+                    }
+                    onOpenDetails={() => setDialog('details')}
+                    onOpenSearch={() => setDialog('conversation-search')}
+                    onMarkRead={(lastReadSequence) =>
+                      controller.readStateActions.markChannel({
+                        action: 'read',
+                        channelId: controller.selectedChannel!.id,
+                        lastReadSequence,
+                      })
+                    }
+                    onMarkThreadRead={(rootId, lastReadSequence) =>
+                      controller.readStateActions.markThread({
+                        action: 'read',
+                        channelId: controller.selectedChannel!.id,
+                        lastReadSequence,
+                        threadRootMessageId: rootId,
+                      })
+                    }
+                    onMarkThreadUnread={(rootId) =>
+                      controller.readStateActions.markThread({
+                        action: 'unread',
+                        channelId: controller.selectedChannel!.id,
+                        threadRootMessageId: rootId,
+                      })
+                    }
+                    onMarkUnread={() =>
+                      controller.readStateActions.markChannel({
+                        action: 'unread',
+                        channelId: controller.selectedChannel!.id,
+                      })
+                    }
+                    onOpenTask={(taskId) => {
+                      workspaceStore.getState().setSelectedTaskId(taskId)
+                      setSurface('tasks')
+                    }}
+                    privateContent={services()?.privateContent}
+                    onThreadChange={(messageId) =>
+                      workspaceStore.getState().setThreadRootMessageId(messageId)
+                    }
+                    onThreadDraftChange={(value) =>
+                      threadRootMessageId() &&
+                      workspaceStore.getState().setDraft(`thread:${threadRootMessageId()}`, value)
+                    }
+                    tasks={controller.tasks}
+                    searchTargetMessageId={searchTargetMessageId()}
+                    threadDraft={
+                      threadRootMessageId()
+                        ? (drafts()[`thread:${threadRootMessageId()}`] ?? '')
+                        : ''
+                    }
+                    threadRootMessageId={threadRootMessageId()}
+                    transcription={services()?.transcription}
+                    workspaceId={controller.workspaceId!}
+                  />
+                </Show>
+              </Show>
+            </ViewActiveProvider>
+          ))
+        : undefined
+    )
+    const boardPane = createMemo(() =>
+      boardMounted()
+        ? untrack(() => <ViewActiveProvider value={boardActive}>{taskBoard()}</ViewActiveProvider>)
+        : undefined
+    )
+    return (
+      <main
+        class={cn('conventional-workspace', {
+          'conventional-workspace--board': props.taskBoardOnly,
+        })}
+      >
+        <Show when={chatMounted()}>{sidebar()}</Show>
+
+        <section id="workspace-main" class="conventional-main" tabIndex={-1}>
+          <Show when={sessionRotated() && !sessionNoticeDismissed()}>
+            <div class="conventional-session-notice shrink-0 px-4 pt-3">
+              <Alert variant="warning">
+                <AlertTitle>Your previous session wasn&apos;t recognized</AlertTitle>
+                <AlertDescription>
+                  You&apos;re in a new temporary workspace. Switch back from the workspace menu.
+                </AlertDescription>
+                <AlertAction>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setSessionNoticeDismissed(true)}
+                  >
+                    Dismiss
+                  </Button>
+                </AlertAction>
+              </Alert>
+            </div>
+          </Show>
+          <Show
+            when={!failedWorkspaceRead() && !recoveringWorkspaceRead()}
+            fallback={
+              <Show
+                when={!recoveringWorkspaceRead()}
+                fallback={<WorkspaceSkeleton label="Reconnecting" />}
+              >
+                {(() => {
+                  const queryError = failedWorkspaceRead()!
+                  return (
+                    <WorkspaceError
+                      error={queryError.error}
+                      retry={() => void queryError.refetch()}
+                    />
+                  )
+                })()}
+              </Show>
+            }
+          >
+            <Show
+              when={controller.artifacts.find(({ id }) => id === selectedArtifactId())}
+              fallback={
+                <>
+                  <Show when={chatMounted()}>
+                    <div
+                      class="conventional-main__pane"
+                      data-kept-hidden={chatShown() ? undefined : ''}
+                    >
+                      {chatPane()}
+                    </div>
+                  </Show>
+                  <Show when={boardMounted()}>
+                    <div
+                      class="conventional-main__pane"
+                      data-kept-hidden={chatShown() ? '' : undefined}
+                    >
+                      {boardPane()}
+                    </div>
+                  </Show>
+                </>
+              }
+            >
+              {(artifact) => (
+                <ArtifactDetail
+                  artifact={artifact()}
+                  dismiss={() => setSelectedArtifactId(null)}
+                  openTask={(taskId) => {
+                    workspaceStore.getState().setSelectedTaskId(taskId)
+                    setSurface('tasks')
+                    setSelectedArtifactId(null)
+                  }}
+                />
+              )}
+            </Show>
+          </Show>
+        </section>
+        <Suspense fallback={null}>
+          {/* Dialogs mount only while their id is active. Rendering every
+                  lazy dialog unconditionally asks the browser for each chunk on
+                  workspace mount (settings alone is ~108 KB raw), which is the
+                  load-time half of the dynamic-import boundary. The dialog
+                  primitives already mount only while open, so opening and
+                  closing behaves exactly as before. */}
+          <Show when={dialog() === 'search' || dialog() === 'conversation-search'}>
+            <WorkspaceSearchDialog
+              agents={controller.agents}
+              artifacts={controller.artifacts}
+              channels={controller.channels}
+              client={controller.client}
+              onChannelIntent={prefetchChannelMessages}
+              onClose={() => setDialog(null)}
+              online={online()}
+              onSelect={selectSearchResult}
+              open
+              privateContent={services()?.privateContent}
+              projects={controller.projects}
+              scopeChannelId={
+                dialog() === 'conversation-search' ? controller.selectedChannel?.id : undefined
+              }
+              tasks={controller.tasks}
+              workspaceId={controller.workspaceId!}
+            />
+          </Show>
+          <Show when={dialog() === 'details'}>
+            <ModalDialog
+              modal={false}
+              class="max-h-full overflow-y-auto"
+              open
+              onClose={() => setDialog(null)}
+              title="Conversation details"
+              description="This conversation's identity and scope."
+            >
+              <div class="grid gap-3">
+                <p class="border-border flex justify-between gap-4 border-b pb-3">
+                  <span class="text-muted-foreground">Kind</span>
+                  <strong>{controller.selectedChannel?.kind.replace('_', ' ')}</strong>
+                </p>
+                <p class="border-border flex justify-between gap-4 border-b pb-3">
+                  <span class="text-muted-foreground">Visibility</span>
+                  <strong>{controller.selectedChannel?.visibility}</strong>
+                </p>
+                <p class="border-border flex justify-between gap-4 border-b pb-3">
+                  <span class="text-muted-foreground">Participants</span>
+                  <strong>{controller.selectedChannel?.participants.length ?? 0}</strong>
+                </p>
+                <p class="border-border flex justify-between gap-4 border-b pb-3">
+                  <span class="text-muted-foreground">Task link</span>
+                  <strong>{controller.selectedChannel?.taskId ? 'Linked' : 'None'}</strong>
+                </p>
+              </div>
+            </ModalDialog>
+          </Show>
+        </Suspense>
+        <div class="visually-hidden" aria-live="polite">
+          {online() ? 'Workspace online' : 'Workspace offline. Drafts remain on this device.'}
+        </div>
+        <Show when={selectedAgentId()}>
+          <span class="visually-hidden">Selected Agent {selectedAgentId()}</span>
+        </Show>
+      </main>
+    )
+  }
+
   return (
     <Show
       when={!controller.bootstrap.isPending && controller.persistenceReady}
@@ -472,387 +912,7 @@ export function ConventionalWorkspaceShell(props: {
         }
       >
         <Show when={controller.activeWorkspace && controller.workspaceId}>
-          <main
-            class={cn('conventional-workspace', {
-              'conventional-workspace--board': props.taskBoardOnly,
-            })}
-          >
-            <Show when={!props.taskBoardOnly}>
-              <AgentSidebar
-                view="agent"
-                activeWorkspace={controller.activeWorkspace}
-                host={workspaceHost()}
-                agents={controller.agents}
-                restoreFocusRef={props.restoreFocusRef}
-                channelBusy={controller.channelBusy}
-                mobileOpen={mobileSidebarOpen()}
-                navigation={controller.navigation()}
-                onArchiveChannel={controller.channelActions.archive}
-                newConversationActive={newConversation() && activeSurface() === 'conversation'}
-                onCreateConversation={openNewConversation}
-                onRenameChannel={controller.channelActions.rename}
-                onOpenAgents={() => {
-                  setSelectedArtifactId(null)
-                  setSurface('agents')
-                }}
-                onOpenSynced={() => {
-                  setSelectedArtifactId(null)
-                  setSurface('synced')
-                }}
-                onMarkAllRead={() => controller.readStateActions.markAllRead()}
-                onChannelIntent={prefetchChannelMessages}
-                onSelectChannel={(channelId) => selectChannel(channelId)}
-                onToggleMobile={(open) => workspaceStore.getState().setMobileSidebarOpen(open)}
-                selectedChannelId={
-                  newConversation() && activeSurface() === 'conversation'
-                    ? null
-                    : selectedChannelId()
-                }
-                readState={controller.readState}
-              />
-            </Show>
-
-            <section id="workspace-main" class="conventional-main" tabIndex={-1}>
-              <Show when={sessionRotated() && !sessionNoticeDismissed()}>
-                <div class="conventional-session-notice shrink-0 px-4 pt-3">
-                  <Alert variant="warning">
-                    <AlertTitle>Your previous session wasn&apos;t recognized</AlertTitle>
-                    <AlertDescription>
-                      You&apos;re in a new temporary workspace. Switch back from the workspace menu.
-                    </AlertDescription>
-                    <AlertAction>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => setSessionNoticeDismissed(true)}
-                      >
-                        Dismiss
-                      </Button>
-                    </AlertAction>
-                  </Alert>
-                </div>
-              </Show>
-              <Show
-                when={!failedWorkspaceRead() && !recoveringWorkspaceRead()}
-                fallback={
-                  <Show
-                    when={!recoveringWorkspaceRead()}
-                    fallback={<WorkspaceSkeleton label="Reconnecting" />}
-                  >
-                    {(() => {
-                      const queryError = failedWorkspaceRead()!
-                      return (
-                        <WorkspaceError
-                          error={queryError.error}
-                          retry={() => void queryError.refetch()}
-                        />
-                      )
-                    })()}
-                  </Show>
-                }
-              >
-                <Show
-                  when={controller.artifacts.find(({ id }) => id === selectedArtifactId())}
-                  fallback={
-                    <Show
-                      when={activeSurface() === 'conversation'}
-                      fallback={
-                        <Show
-                          when={activeSurface() === 'agents'}
-                          fallback={
-                            <Show
-                              when={activeSurface() === 'synced'}
-                              fallback={
-                                <TaskBoardSurface
-                                  agents={controller.agents}
-                                  busy={controller.taskBusy}
-                                  onArchive={controller.taskActions.archive}
-                                  onAssign={controller.taskActions.assign}
-                                  onCancel={controller.taskActions.cancel}
-                                  onComplete={controller.taskActions.complete}
-                                  onCreate={controller.taskActions.create}
-                                  onDependencies={controller.taskActions.dependencies}
-                                  onMoveProject={controller.taskActions.moveProject}
-                                  onUpdate={controller.taskActions.update}
-                                  onOpenConversation={(task) =>
-                                    void controller.taskActions
-                                      .openConversation(task)
-                                      .then(() => setSurface('conversation'))
-                                  }
-                                  onQueue={controller.taskActions.queue}
-                                  onReview={controller.taskActions.review}
-                                  onSelect={(taskId) =>
-                                    workspaceStore.getState().setSelectedTaskId(taskId)
-                                  }
-                                  onStart={controller.taskActions.start}
-                                  privateContent={services()?.privateContent}
-                                  projects={controller.projects}
-                                  selectedTaskId={selectedTaskId()}
-                                  tasks={controller.tasks}
-                                />
-                              }
-                            >
-                              <Suspense fallback={<WorkspaceSkeleton label="Opening Synced" />}>
-                                <SyncedSurface
-                                  library={
-                                    desktopSynced() ?? syncedLibrary(controller.workspaceId!)
-                                  }
-                                  machines={
-                                    machineSelection(controller.workspaceId!)?.machines ?? []
-                                  }
-                                />
-                              </Suspense>
-                            </Show>
-                          }
-                        >
-                          <Suspense fallback={null}>
-                            <WorkspaceLeadProvisioner
-                              client={controller.client}
-                              workspaceId={controller.workspaceId!}
-                              agents={controller.agents}
-                              onProvisioned={() => void controller.refreshAgents()}
-                            />
-                          </Suspense>
-                          <AgentRoster
-                            client={controller.client}
-                            workspaceId={controller.workspaceId!}
-                            agents={controller.agents}
-                            busy={controller.createAgentBusy || controller.agentBusy}
-                            onArchive={controller.agentActions.archive}
-                            onCreate={controller.createAgent}
-                            onMessage={async (agentId) => {
-                              await controller.openAgentConversation(agentId)
-                              setSurface('conversation')
-                            }}
-                            onNewConversation={async (agentId, topic) => {
-                              await controller.startAgentTopic(agentId, topic)
-                              setSurface('conversation')
-                            }}
-                            onUpdate={async (agent, input) => {
-                              // Presentation and placement share one Agent revision. Each saved edit
-                              // names the revision it opened, and the next edit chains the revision
-                              // the server returned; a superseded opening conflicts without writing.
-                              let revision = agent.revision ?? 0
-                              if (
-                                input.name.trim() !== agent.name ||
-                                input.roleSummary !== (agent.roleSummary ?? null) ||
-                                input.avatarRef !== (agent.avatarRef ?? null) ||
-                                input.characterRef !== (agent.characterRef ?? null)
-                              )
-                                revision =
-                                  (
-                                    await controller.agentActions.presentation(agent.id, {
-                                      avatarRef: input.avatarRef,
-                                      characterRef: input.characterRef,
-                                      expectedRevision: revision,
-                                      name: input.name,
-                                      roleSummary: input.roleSummary,
-                                    })
-                                  ).revision ?? revision + 1
-                              if (input.projectId !== (agent.projectId ?? null))
-                                await controller.agentActions.assignProject(
-                                  agent.id,
-                                  input.projectId,
-                                  revision
-                                )
-                              if (
-                                input.profileId.trim() !== agent.profile.id ||
-                                input.profileVersion.trim() !== agent.profile.version
-                              )
-                                await controller.agentActions.profile(agent.id, {
-                                  expectedRevision: agent.profile.revision ?? 0,
-                                  profileId: input.profileId,
-                                  profileVersion: input.profileVersion,
-                                })
-                            }}
-                            projects={controller.projects}
-                          />
-                        </Show>
-                      }
-                    >
-                      <Show
-                        when={!newConversation()}
-                        fallback={
-                          <Suspense
-                            fallback={<WorkspaceSkeleton label="Opening a new conversation" />}
-                          >
-                            <NewConversationSurface
-                              agents={controller.agents}
-                              artifacts={controller.artifacts}
-                              client={controller.client}
-                              draft={drafts()[NEW_CONVERSATION_DRAFT] ?? ''}
-                              onDraftChange={(value) =>
-                                workspaceStore.getState().setDraft(NEW_CONVERSATION_DRAFT, value)
-                              }
-                              onStart={startConversation}
-                              projects={controller.projects}
-                              transcription={services()?.transcription}
-                              workspaceId={controller.workspaceId!}
-                            />
-                          </Suspense>
-                        }
-                      >
-                        <ConversationSurface
-                          agents={controller.agents}
-                          artifacts={controller.artifacts}
-                          channel={controller.selectedChannel}
-                          client={controller.client}
-                          currentUserId={sessionIdentity()}
-                          draft={selectedChannelId() ? (drafts()[selectedChannelId()!] ?? '') : ''}
-                          initialSubmission={openings.toSend(selectedChannelId() ?? undefined)}
-                          onInitialSubmissionTaken={(channelId) => openings.taken(channelId)}
-                          retainedSubmission={openings.retained(selectedChannelId() ?? undefined)}
-                          onSubmissionSettled={(channelId) => openings.settle(channelId)}
-                          onInitialSubmissionFailed={(channelId) => {
-                            const opening = openings.retained(channelId)
-                            const store = workspaceStore.getState()
-                            const draft = opening
-                              ? openingRetryDraft(store.drafts[channelId] ?? '', opening)
-                              : undefined
-                            if (draft !== undefined) store.setDraft(channelId, draft)
-                          }}
-                          onDraftChange={(value) =>
-                            selectedChannelId() &&
-                            workspaceStore.getState().setDraft(selectedChannelId()!, value)
-                          }
-                          onOpenDetails={() => setDialog('details')}
-                          onOpenSearch={() => setDialog('conversation-search')}
-                          onMarkRead={(lastReadSequence) =>
-                            controller.readStateActions.markChannel({
-                              action: 'read',
-                              channelId: controller.selectedChannel!.id,
-                              lastReadSequence,
-                            })
-                          }
-                          onMarkThreadRead={(rootId, lastReadSequence) =>
-                            controller.readStateActions.markThread({
-                              action: 'read',
-                              channelId: controller.selectedChannel!.id,
-                              lastReadSequence,
-                              threadRootMessageId: rootId,
-                            })
-                          }
-                          onMarkThreadUnread={(rootId) =>
-                            controller.readStateActions.markThread({
-                              action: 'unread',
-                              channelId: controller.selectedChannel!.id,
-                              threadRootMessageId: rootId,
-                            })
-                          }
-                          onMarkUnread={() =>
-                            controller.readStateActions.markChannel({
-                              action: 'unread',
-                              channelId: controller.selectedChannel!.id,
-                            })
-                          }
-                          onOpenTask={(taskId) => {
-                            workspaceStore.getState().setSelectedTaskId(taskId)
-                            setSurface('tasks')
-                          }}
-                          privateContent={services()?.privateContent}
-                          onThreadChange={(messageId) =>
-                            workspaceStore.getState().setThreadRootMessageId(messageId)
-                          }
-                          onThreadDraftChange={(value) =>
-                            threadRootMessageId() &&
-                            workspaceStore
-                              .getState()
-                              .setDraft(`thread:${threadRootMessageId()}`, value)
-                          }
-                          tasks={controller.tasks}
-                          searchTargetMessageId={searchTargetMessageId()}
-                          threadDraft={
-                            threadRootMessageId()
-                              ? (drafts()[`thread:${threadRootMessageId()}`] ?? '')
-                              : ''
-                          }
-                          threadRootMessageId={threadRootMessageId()}
-                          transcription={services()?.transcription}
-                          workspaceId={controller.workspaceId!}
-                        />
-                      </Show>
-                    </Show>
-                  }
-                >
-                  {(artifact) => (
-                    <ArtifactDetail
-                      artifact={artifact()}
-                      dismiss={() => setSelectedArtifactId(null)}
-                      openTask={(taskId) => {
-                        workspaceStore.getState().setSelectedTaskId(taskId)
-                        setSurface('tasks')
-                        setSelectedArtifactId(null)
-                      }}
-                    />
-                  )}
-                </Show>
-              </Show>
-            </section>
-            <Suspense fallback={null}>
-              {/* Dialogs mount only while their id is active. Rendering every
-                  lazy dialog unconditionally asks the browser for each chunk on
-                  workspace mount (settings alone is ~108 KB raw), which is the
-                  load-time half of the dynamic-import boundary. The dialog
-                  primitives already mount only while open, so opening and
-                  closing behaves exactly as before. */}
-              <Show when={dialog() === 'search' || dialog() === 'conversation-search'}>
-                <WorkspaceSearchDialog
-                  agents={controller.agents}
-                  artifacts={controller.artifacts}
-                  channels={controller.channels}
-                  client={controller.client}
-                  onChannelIntent={prefetchChannelMessages}
-                  onClose={() => setDialog(null)}
-                  online={online()}
-                  onSelect={selectSearchResult}
-                  open
-                  privateContent={services()?.privateContent}
-                  projects={controller.projects}
-                  scopeChannelId={
-                    dialog() === 'conversation-search' ? controller.selectedChannel?.id : undefined
-                  }
-                  tasks={controller.tasks}
-                  workspaceId={controller.workspaceId!}
-                />
-              </Show>
-              <Show when={dialog() === 'details'}>
-                <ModalDialog
-                  modal={false}
-                  class="max-h-full overflow-y-auto"
-                  open
-                  onClose={() => setDialog(null)}
-                  title="Conversation details"
-                  description="This conversation's identity and scope."
-                >
-                  <div class="grid gap-3">
-                    <p class="border-border flex justify-between gap-4 border-b pb-3">
-                      <span class="text-muted-foreground">Kind</span>
-                      <strong>{controller.selectedChannel?.kind.replace('_', ' ')}</strong>
-                    </p>
-                    <p class="border-border flex justify-between gap-4 border-b pb-3">
-                      <span class="text-muted-foreground">Visibility</span>
-                      <strong>{controller.selectedChannel?.visibility}</strong>
-                    </p>
-                    <p class="border-border flex justify-between gap-4 border-b pb-3">
-                      <span class="text-muted-foreground">Participants</span>
-                      <strong>{controller.selectedChannel?.participants.length ?? 0}</strong>
-                    </p>
-                    <p class="border-border flex justify-between gap-4 border-b pb-3">
-                      <span class="text-muted-foreground">Task link</span>
-                      <strong>{controller.selectedChannel?.taskId ? 'Linked' : 'None'}</strong>
-                    </p>
-                  </div>
-                </ModalDialog>
-              </Show>
-            </Suspense>
-            <div class="visually-hidden" aria-live="polite">
-              {online() ? 'Workspace online' : 'Workspace offline. Drafts remain on this device.'}
-            </div>
-            <Show when={selectedAgentId()}>
-              <span class="visually-hidden">Selected Agent {selectedAgentId()}</span>
-            </Show>
-          </main>
+          <WorkspaceMain />
         </Show>
       </Show>
     </Show>

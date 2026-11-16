@@ -588,12 +588,15 @@ suite('dev.machine.* operations', () => {
       error: { code: 'not_found' },
     })
     const found = (await call('dev.machine.harnesses', { machine: 'box' })) as any
-    expect(found.value.items).toEqual(
-      HARNESS_FAMILIES.map((family) => ({
-        family,
-        path: family === 'claude' ? join(bin, 'claude') : null,
-      }))
+    expect(found.value.items.map((item: { family: string }) => item.family)).toEqual(
+      HARNESS_FAMILIES
     )
+    expect(
+      found.value.items.find((item: { family: string }) => item.family === 'claude').path
+    ).toBe(join(bin, 'claude'))
+    // The test SSH server runs on this machine, whose other global harnesses may also be installed.
+    for (const item of found.value.items as Array<{ path: string | null }>)
+      expect(item.path === null || item.path.startsWith('/')).toBe(true)
     const harnessBody = (family: string, extra: Record<string, unknown> = {}) => ({
       rootId,
       family,

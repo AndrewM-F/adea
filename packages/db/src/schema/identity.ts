@@ -63,6 +63,5 @@ export const authIdentities = appSchema.table(
     check('auth_identities_provider_nonempty', sql`length(btrim(${table.provider})) > 0`),
     check('auth_identities_subject_nonempty', sql`length(btrim(${table.subject})) > 0`),
     index('auth_identities_user_idx').on(table.userId),
-    index('auth_identities_resolution_idx').on(table.provider, table.subject, table.revokedAt),
   ]
 )

@@ -1,9 +1,20 @@
-import { createEffect, For, on, onCleanup, onMount, Show, createSignal, type JSX } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  For,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  createSignal,
+  type JSX,
+} from 'solid-js'
 
 import type { ChatConversation, ChatConversationModel, TranscriptAccumulator } from './model'
 import {
   createTranscriptAccumulator,
   latestQueueVersion,
+  runStateCursor,
   transcriptWindow,
   bindCheckpointRestore,
   type AttachmentPort,
@@ -35,8 +46,9 @@ import {
   type HandoffActionState,
 } from './model/handoff'
 import { createHistoryControl, type HistoryControlState } from './model/history-control'
-import { latestUsageFigures, type ChatUsageModel } from './model/usage'
-import { latestCommandSuggestions } from './model/available-commands'
+import { latestUsageFigures, type ChatUsageFigures, type ChatUsageModel } from './model/usage'
+import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/available-commands'
+import { keepEqual } from '../source-control-app/model/keep-equal'
 import { Suggestion, Suggestions } from '@adea-ai/ui/components/composites/suggestion'
 import { statusLabel } from './presentation'
 import './chat.css'
@@ -201,6 +213,21 @@ export type ChatViewProps = Readonly<{
 
 type StreamState = 'idle' | 'connecting' | 'connected' | 'disconnected'
 
+/** A state that ends the live view, which `observe` acts on at once. */
+const endsLiveView = (state: TranscriptAccumulator): boolean =>
+  state.availability.status === 'stale_generation' ||
+  state.availability.status === 'resync_required' ||
+  state.streamClosed !== undefined
+
+const requestFrame = (callback: () => void): number =>
+  typeof requestAnimationFrame === 'function'
+    ? requestAnimationFrame(callback)
+    : (setTimeout(callback, 16) as unknown as number)
+const cancelFrame = (handle: number): void => {
+  if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(handle)
+  else clearTimeout(handle)
+}
+
 function initialTranscript(conversation: ChatConversation): TranscriptAccumulator {
   const accumulator =
     conversation.events.length === 0
@@ -224,6 +251,15 @@ function initialTranscript(conversation: ChatConversation): TranscriptAccumulato
 }
 
 export function ChatView(props: ChatViewProps): JSX.Element {
+  // The host hands over a new conversation object for the same session on every draft
+  // keystroke and refresh. Effects and derivations read these facts, not the object, so
+  // only a real change of session, generation, lifecycle or projection reaches them:
+  // reading the object restarted the transcript stream and asked for the run state on
+  // every keystroke.
+  const sessionId = createMemo(() => props.conversation.runtimeSessionId)
+  const generation = createMemo(() => props.conversation.generation)
+  const lifecycle = createMemo(() => props.conversation.status)
+  const projection = createMemo(() => props.conversation.projection)
   const [transcript, setTranscript] = createSignal<TranscriptAccumulator>(
     initialTranscript(props.conversation)
   )
@@ -243,13 +279,17 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // The session's lifecycle stays `active` while its run waits for the next message, so the
   // host's own run state decides whether the "working" line shows.
   const [runWaiting, setRunWaiting] = createSignal(false)
+  // Streamed tokens do not change the run's state; reading the window length
+  // here asked the host for its runs on every token (and never again once the
+  // window was full).
+  const runCursor = createMemo(() => runStateCursor(transcript().events))
   createEffect(() => {
     const model = props.model
-    const runtimeSessionId = props.conversation.runtimeSessionId
-    // A new event, status or generation can change the run's state, so each one asks again.
-    void transcript().events.length
-    void props.conversation.status
-    void props.conversation.generation
+    const runtimeSessionId = sessionId()
+    // A new turn-moving event, status or generation can change the run's state, so each one asks again.
+    void runCursor()
+    void lifecycle()
+    void generation()
     if (!model?.runState) return setRunWaiting(false)
     let current = true
     onCleanup(() => {
@@ -290,8 +330,8 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     if (!model) return
     detach()
     const currentAttachment = attachment
-    const runtimeSessionId = props.conversation.runtimeSessionId
-    const generation = props.conversation.generation
+    const runtimeSessionId = sessionId()
+    const openedGeneration = generation()
     setStreamState('connecting')
     setStreamError(undefined)
     const resumeFrom = cursorRejected
@@ -306,12 +346,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     // every later one: an ended or stale stream is never shown as live.
     const observe = (next: TranscriptAccumulator): boolean => {
       setTranscript(next)
-      if (
-        next.availability.status !== 'stale_generation' &&
-        next.availability.status !== 'resync_required' &&
-        next.streamClosed === undefined
-      )
-        return false
+      if (!endsLiveView(next)) return false
       cursorRejected = next.streamClosed?.cursorRejected === true || (!settled && cursorRejected)
       detach()
       setStreamState('disconnected')
@@ -329,28 +364,60 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       })
       if (
         currentAttachment !== attachment ||
-        props.conversation.runtimeSessionId !== runtimeSessionId ||
-        props.conversation.generation !== generation
+        sessionId() !== runtimeSessionId ||
+        generation() !== openedGeneration
       ) {
         handle.close()
         return
       }
       // Push, not poll: the transcript re-renders when a frame is accepted
       // rather than on a 10Hz timer that ran for the whole time the surface
-      // was open, whether or not anything was streaming.
-      const unsubscribe = handle.subscribe((next) => {
-        if (currentAttachment !== attachment) return
+      // was open, whether or not anything was streaming. Frames that land
+      // within one animation frame are drawn once, with the newest state:
+      // each draw re-projects the whole window, and a fast stream delivers
+      // several frames per paint. An ending state (closed, stale, resync) and
+      // a history page are drawn at once.
+      let pending: TranscriptAccumulator | undefined
+      let scheduled: number | undefined
+      const flush = () => {
+        if (scheduled !== undefined) cancelFrame(scheduled)
+        scheduled = undefined
+        const next = pending
+        pending = undefined
+        if (next === undefined || currentAttachment !== attachment) return
         historyControl.refresh()
         observe(next)
+      }
+      const unsubscribe = handle.subscribe((next) => {
+        if (currentAttachment !== attachment) return
+        pending = next
+        if (endsLiveView(next)) flush()
+        else scheduled ??= requestFrame(flush)
       })
       closeStream = () => {
+        if (scheduled !== undefined) cancelFrame(scheduled)
+        scheduled = undefined
+        pending = undefined
         unsubscribe()
         handle.close()
       }
       if (observe(handle.state())) return
       settled = true
       cursorRejected = false
-      historyControl.attach(handle)
+      const loadOlder = handle.loadOlder
+      historyControl.attach({
+        hasOlder: handle.hasOlder,
+        // MessageScroller restores its place when the load resolves, so the
+        // page it loaded must already be drawn.
+        ...(loadOlder
+          ? {
+              loadOlder: async (options?: { signal?: AbortSignal }) => {
+                await loadOlder(options)
+                flush()
+              },
+            }
+          : {}),
+      })
       setStreamState('connected')
     } catch (error) {
       if (currentAttachment !== attachment) return
@@ -362,14 +429,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   onMount(() => setMounted(true))
   createEffect(
     on(
-      () =>
-        [
-          mounted(),
-          props.conversation.runtimeSessionId,
-          props.conversation.generation,
-          props.model,
-          props.autoAttach,
-        ] as const,
+      () => [mounted(), sessionId(), generation(), props.model, props.autoAttach] as const,
       ([ready]) => {
         if (!ready) return
         detach()
@@ -415,9 +475,9 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // even with an identical id, wiping a busy transfer mid-flight.
   let lastHandoffSessionId = props.conversation.runtimeSessionId
   createEffect(() => {
-    const sessionId = props.conversation.runtimeSessionId
-    if (sessionId === lastHandoffSessionId) return
-    lastHandoffSessionId = sessionId
+    const current = sessionId()
+    if (current === lastHandoffSessionId) return
+    lastHandoffSessionId = current
     setHandoffAction(initialHandoffActionState)
     setHandoffEpoch((epoch) => epoch + 1)
   })
@@ -484,7 +544,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
     return void attach()
   }
 
-  const suppliedHandoffView = (): DirectSessionHandoffView | undefined => {
+  const deriveHandoffView = (): DirectSessionHandoffView | undefined => {
     if (props.handoffView) return props.handoffView
     const supply = props.handoff
     if (!supply) return undefined
@@ -515,6 +575,25 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       })
     )
   }
+
+  // Re-derived for every drawn frame and keystroke; the parts that read the same keep their
+  // objects, so the handoff section's child rows and the command chips (keyed by object) are
+  // not rebuilt, and the composer's context figures are not redrawn.
+  const suppliedHandoffView = createMemo<DirectSessionHandoffView | undefined>((previous) =>
+    keepEqual(previous, deriveHandoffView())
+  )
+  const suggestions = createMemo<readonly ChatCommandSuggestion[]>((previous) =>
+    keepEqual(previous, latestCommandSuggestions(transcript().events, generation()))
+  )
+  const usage = createMemo<ChatUsageFigures | undefined>((previous) =>
+    keepEqual(previous, latestUsageFigures(transcript().events, generation(), props.usageModel))
+  )
+  const queueVersion = createMemo(() =>
+    latestQueueVersion(transcript().events, {
+      runtimeSessionId: sessionId(),
+      generation: generation(),
+    })
+  )
 
   const changeDraft: ChatDraftChange | undefined =
     props.onDraftChange ??
@@ -579,7 +658,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
           </Show>
           <ChatTranscriptNotices
             transcript={transcript()}
-            projection={props.conversation.projection}
+            projection={projection()}
             historyFailed={history().failed}
             onJumpToTerminal={props.onJumpToTerminal}
           />
@@ -609,43 +688,27 @@ export function ChatView(props: ChatViewProps): JSX.Element {
         </>
       }
       composer={
-        <For each={[`${props.conversation.runtimeSessionId}:${props.conversation.generation}`]}>
+        <For each={[`${sessionId()}:${generation()}`]}>
           {() => {
+            const identity = { runtimeSessionId: sessionId(), generation: generation() }
             const queuePort = props.followUps ?? props.model?.followUps
             const followUps = queuePort
-              ? createFollowUpsBinding({
-                  port: queuePort,
-                  identity: {
-                    runtimeSessionId: props.conversation.runtimeSessionId,
-                    generation: props.conversation.generation,
-                  },
-                })
+              ? createFollowUpsBinding({ port: queuePort, identity })
               : undefined
             // A prompt-free `queue.updated` event in the displayed window says the host's queue
             // changed; the binding re-reads when its version is newer than the one shown.
             createEffect(() => {
-              const version = latestQueueVersion(transcript().events, {
-                runtimeSessionId: props.conversation.runtimeSessionId,
-                generation: props.conversation.generation,
-              })
+              const version = queueVersion()
               if (version !== undefined) followUps?.observeVersion(version)
             })
             const attachmentPort = props.attachments ?? props.model?.attachments
             const attachments = attachmentPort
-              ? createAttachmentsBinding({
-                  port: attachmentPort,
-                  identity: {
-                    runtimeSessionId: props.conversation.runtimeSessionId,
-                    generation: props.conversation.generation,
-                  },
-                })
+              ? createAttachmentsBinding({ port: attachmentPort, identity })
               : undefined
             currentAttachments = attachments
             onCleanup(() => {
               if (currentAttachments === attachments) currentAttachments = undefined
             })
-            const suggestions = () =>
-              latestCommandSuggestions(transcript().events, props.conversation.generation)
             const canSend = () => props.onSend !== undefined || props.model !== undefined
             return (
               <>
@@ -674,15 +737,11 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                   followUps={followUps}
                   attachments={attachments}
                   conversation={props.conversation}
-                  usage={latestUsageFigures(
-                    transcript().events,
-                    props.conversation.generation,
-                    props.usageModel
-                  )}
+                  usage={usage()}
                   authority={props.authority}
                   connected={connected()}
                   awaitingApproval={props.awaitingApproval}
-                  busy={props.conversation.status === 'active'}
+                  busy={lifecycle() === 'active'}
                   onSend={props.onSend || props.model ? send : undefined}
                   onSteer={props.onSteer}
                   onStop={props.onStop || props.model ? stop : undefined}
@@ -707,7 +766,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
         </For>
       }
     >
-      <For each={[`${props.conversation.runtimeSessionId}:${props.conversation.generation}`]}>
+      <For each={[`${sessionId()}:${generation()}`]}>
         {(scopeKey) => {
           const readingIdentity = {
             runtimeSessionId: props.conversation.runtimeSessionId,
@@ -733,9 +792,9 @@ export function ChatView(props: ChatViewProps): JSX.Element {
             <ChatTranscript
               events={transcript().events}
               resetKey={scopeKey}
-              projection={props.conversation.projection}
+              projection={projection()}
               transcript={transcript()}
-              running={props.conversation.status === 'active' && !runWaiting()}
+              running={lifecycle() === 'active' && !runWaiting()}
               awaitingApproval={props.awaitingApproval}
               onResolveApproval={props.onResolveApproval}
               onResolveQuestion={props.onResolveQuestion}

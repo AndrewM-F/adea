@@ -155,8 +155,8 @@ describe('the resource identity', () => {
   })
 
   test('a caller-owned target is named by its endpoint and never by a credential', () => {
-    const identity = callerIdentity('postgresql://adea_local_app:secret@127.0.0.1:55432/agent_hq')
-    expect(identity.label).toBe('caller:127.0.0.1:55432/agent_hq')
+    const identity = callerIdentity('postgresql://adea_local_app:secret@127.0.0.1:55432/adea')
+    expect(identity.label).toBe('caller:127.0.0.1:55432/adea')
     expect(JSON.stringify(identity)).not.toContain('secret')
     expect(identity.project).toBeNull()
   })
@@ -393,8 +393,8 @@ describe('the cleanup plan', () => {
       identity.container,
       identity.volume,
       identity.network,
-      'agent_hq',
-      'agent_hq data',
+      'adea',
+      'adea data',
     ])
     expect(plan.resources.every((resource) => resource.action === 'removed')).toBe(true)
     expect(plan.resources.map((resource) => resource.kind)).toEqual([
@@ -450,7 +450,7 @@ describe('the cleanup plan', () => {
 
   test('a caller-owned target is refused, and nothing is named for removal', () => {
     const directory = leaseDirectoryForTest()
-    const identity = callerIdentity('postgresql://adea_local_app:secret@127.0.0.1:55432/agent_hq')
+    const identity = callerIdentity('postgresql://adea_local_app:secret@127.0.0.1:55432/adea')
     const claim = claimResource({
       directory,
       runId: 'run-a',
@@ -533,8 +533,8 @@ describe('the cleanup receipt', () => {
       identity.container,
       identity.volume,
       identity.network,
-      'agent_hq',
-      'agent_hq data',
+      'adea',
+      'adea data',
     ])
     expect(receipt.retained).toEqual([])
     expect(receipt.errors).toEqual([])
@@ -564,12 +564,7 @@ describe('the cleanup receipt', () => {
     })
     expect(receipt.removed).toEqual([])
     expect(receipt.stopped).toEqual([identity.container])
-    expect(receipt.retained).toEqual([
-      identity.volume,
-      identity.network,
-      'agent_hq',
-      'agent_hq data',
-    ])
+    expect(receipt.retained).toEqual([identity.volume, identity.network, 'adea', 'adea data'])
     expect(summariseReceipt(receipt)).toContain('retained=')
   })
 
@@ -838,7 +833,7 @@ describe('the reclamation safety of one resource', () => {
   test('a run that owns no project owns no resource', () => {
     const decision = classifyDockerResource(
       { kind: 'volume', name: 'anything', label: 'anything' },
-      { identity: { project: null, label: 'caller:127.0.0.1:5432/agent_hq' } }
+      { identity: { project: null, label: 'caller:127.0.0.1:5432/adea' } }
     )
     expect(decision.disposition).toBe(RESOURCE_DISPOSITION.protected)
   })

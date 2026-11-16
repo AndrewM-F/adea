@@ -768,13 +768,18 @@ export async function activeRuntimeNodeSigningKey(
   workspaceId: string,
   runtimeNodeId: string
 ): Promise<Readonly<{ fingerprint: string; publicKey: string }>> {
-  const eligibility = await requireEligibleRuntimeNode(database, workspaceId, runtimeNodeId)
+  const node = await requireNode(database, workspaceId, runtimeNodeId)
+  if (node.pairingState !== 'paired') {
+    throw new RuntimeNodeError('revoked', 'Runtime node is not eligible for commands')
+  }
+  // One read gives the fingerprint and the key it names, so a rotation between two reads cannot
+  // pair one key version's fingerprint with another's public key.
   const [key] = await database
-    .select({ publicKey: runtimeNodeKeys.publicKey })
+    .select({ fingerprint: runtimeNodeKeys.fingerprint, publicKey: runtimeNodeKeys.publicKey })
     .from(runtimeNodeKeys)
     .where(
       and(
-        eq(runtimeNodeKeys.runtimeNodeId, eligibility.id),
+        eq(runtimeNodeKeys.runtimeNodeId, node.id),
         eq(runtimeNodeKeys.role, 'signing'),
         isNull(runtimeNodeKeys.retiredAt)
       )
@@ -782,7 +787,7 @@ export async function activeRuntimeNodeSigningKey(
     .orderBy(desc(runtimeNodeKeys.keyVersion))
     .limit(1)
   if (!key) throw new RuntimeNodeError('unauthorized', 'Runtime node has no verified signing key')
-  return { fingerprint: eligibility.signingKeyFingerprint, publicKey: key.publicKey }
+  return { fingerprint: key.fingerprint, publicKey: key.publicKey }
 }
 
 /** Retention: drop expired, unconsumed challenges. */

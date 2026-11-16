@@ -14,7 +14,6 @@ import {
   Show,
   createEffect,
   createMemo,
-  createResource,
   createSignal,
   on,
   onCleanup,
@@ -23,11 +22,13 @@ import {
 import { AtSign, Columns2, CopyPlus, Ellipsis, FolderPlus, X } from 'lucide-solid'
 
 import type { DevRuntimeService } from '../platform'
+import { createDebouncedRefresh, createLatest } from '../polling'
 import {
+  createQuickOpenIndex,
+  flattenPaths,
   ancestorsOf,
   createTargetFolder,
   entryNameProblem,
-  fuzzyQuickOpen,
   indexNodes,
   markerMap,
   mergeListing,
@@ -56,11 +57,11 @@ import {
   cacheStatus,
   emptyStatusCache,
   invalidateStatus,
-  pushInvalidationDecision,
   refenceStatusCache,
   type StatusCacheSnapshot,
 } from './status-cache'
-import { executeOperation, resolveWorktreeContext, type WorktreeContext } from './worktree-context'
+import { executeOperation, type WorktreeContext } from './worktree-context'
+import { createWorktreePaneContext } from './worktree-pane-context'
 import { FileTypeIcon } from '../file-icons/file-icon'
 import './files-pane.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -159,9 +160,6 @@ const LIST_PAGE = 500
 /** The inline new-entry row's id: no real path contains a NUL. */
 const PENDING_ROW_ID = '\u0000new'
 
-/** First re-check while the selected session's worktree is not ready yet; doubles up to the cap. */
-const NOT_READY_RETRY_MS = 1_500
-const NOT_READY_RETRY_MAX_MS = 15_000
 /** Coalesces a burst of `git.statusInvalidated` pushes into one status read. */
 const PUSH_INVALIDATION_DEBOUNCE_MS = 150
 
@@ -198,7 +196,6 @@ type PendingTreePlan = {
 
 export function FilesPane(props: FilesPaneProps): JSX.Element {
   const scope = () => props.runtime.preferenceScope?.()
-  const [worktree, setWorktree] = createSignal<WorktreeContext | undefined>()
   const [nodes, setNodes] = createSignal<readonly FileTreeNode[]>([])
   const nodeIndex = createMemo(() => indexNodes(nodes()))
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
@@ -245,62 +242,44 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   // A planned tree mutation awaiting its explicit confirmed commit.
   const [pendingTree, setPendingTree] = createSignal<PendingTreePlan | undefined>()
 
-  const [contextVersion, setContextVersion] = createSignal(0)
+  // Latest-wins guard: a marker read that a newer one superseded (a refresh, a
+  // burst of push invalidations) publishes nothing. Unmount retires it too.
+  const markerRead = createLatest()
+  // A burst of `git.statusInvalidated` pushes (a checkout touches many paths)
+  // is one marker read, held while the window is hidden.
+  const scheduleMarkerRefresh = createDebouncedRefresh(
+    () => refreshMarkers(),
+    PUSH_INVALIDATION_DEBOUNCE_MS
+  )
 
-  // Latest-wins tokens: a context load or a marker read that a newer one
-  // superseded (a session switch, a refresh, a burst of push invalidations)
-  // publishes nothing, so an older reply can never overwrite a newer one.
-  let loadToken = 0
-  let markerToken = 0
-  let loadedWorktreeId: string | undefined | null = null
-  let currentLoad: Promise<void> = Promise.resolve()
-  let retryTimer: ReturnType<typeof setTimeout> | undefined
-  let retryDelay = NOT_READY_RETRY_MS
-  let markerTimer: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => {
-    loadToken += 1
-    markerToken += 1
-    if (retryTimer !== undefined) clearTimeout(retryTimer)
-    if (markerTimer !== undefined) clearTimeout(markerTimer)
+  // The context follows the selected session's worktree; the pane stays
+  // mounted across a session switch and a change first clears what it holds.
+  const { worktree, refresh: reloadContext } = createWorktreePaneContext({
+    runtime: props.runtime,
+    worktreeId: () => props.worktreeId,
+    reset: resetForWorktree,
+    onMissing: () => setNodes([]),
+    onInvalidate: () => {
+      scheduleMarkerRefresh()
+      void relistLoaded()
+    },
+    onError: (reply, worktreeId) => {
+      setNodes([])
+      if (worktreeId !== undefined) setNotice(describeError(reply))
+    },
+    load: async (context, isLatest, previous) => {
+      // A re-resolved context whose generation moved is a re-fence: old
+      // markers die with their generation before the refresh re-proves.
+      setMarkerCache((current) => refenceStatusCache(current, context.generation))
+      // A refresh of the same worktree keeps the folders the person opened.
+      const keep: ReadonlySet<string> =
+        previous?.worktreeId === context.worktreeId ? expanded() : new Set<string>()
+      const [tree] = await Promise.all([listTree(context, keep), refreshMarkers(context)])
+      if (!isLatest()) return
+      setNodes(tree.nodes)
+      setExpanded(tree.expanded)
+    },
   })
-
-  // ── Push invalidation (M12) ─────────────────────────────────────────────────
-  //
-  // The marker cache consumes the shell watcher lane's pushes through the
-  // shared decision (status-cache.pushInvalidationDecision): a same-generation
-  // tree change kills the markers and repopulates through the
-  // capability-checked pull, a moved generation re-resolves the context
-  // (re-fence), and the watcher's own refreshed/stopped bookkeeping is
-  // ignored. Push never carries marker bytes; with no event surface (web
-  // non-desktop runtime) the pane keeps generation-fenced pull. A burst of
-  // invalidations (a checkout touches many paths) is coalesced into one read.
-  let disposePush: (() => void) | undefined
-  let pushWired = false
-  function scheduleMarkerRefresh(): void {
-    if (markerTimer !== undefined) clearTimeout(markerTimer)
-    markerTimer = setTimeout(() => {
-      markerTimer = undefined
-      void refreshMarkers()
-    }, PUSH_INVALIDATION_DEBOUNCE_MS)
-  }
-  function wirePushInvalidation(activeScope: Scope): void {
-    if (pushWired) return
-    pushWired = true
-    const events = props.runtime.events?.()
-    if (!events) return
-    disposePush = events.on('git.statusInvalidated', activeScope, (event) => {
-      const context = worktree()
-      if (!context) return
-      const decision = pushInvalidationDecision(context, event)
-      // The worktree changed on disk: re-list the folders on screen as well as the markers, so
-      // files an agent or a terminal makes, renames or deletes show up without a Refresh.
-      if (decision === 'invalidate') {
-        scheduleMarkerRefresh()
-        void relistLoaded()
-      } else if (decision === 'refence') void refresh()
-    })
-  }
-  onCleanup(() => disposePush?.())
   // Turning hidden and ignored files on or off in Settings re-lists the tree under the new choice.
   let listedHidden = filesPreferences().showHidden
   onCleanup(
@@ -316,10 +295,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   function resetForWorktree(): void {
     // A marker read still in flight for the previous worktree must publish
     // nothing: under a shared generation it would survive the next re-fence.
-    markerToken += 1
-    if (markerTimer !== undefined) clearTimeout(markerTimer)
-    markerTimer = undefined
-    setWorktree(undefined)
+    markerRead.invalidate()
     listed.clear()
     setNodes([])
     setExpanded(new Set<string>())
@@ -337,75 +313,6 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     setContentFailed(undefined)
     setContentQuery('')
     setActiveRowId(null)
-  }
-
-  // The context follows the selected session's worktree: the pane stays
-  // mounted across a session switch, so the id is part of the source and a
-  // change re-resolves (and first clears) everything the pane holds.
-  createResource(
-    () => ({
-      worktreeId: props.worktreeId,
-      version: contextVersion(),
-      ready: props.runtime.state().status === 'ready',
-    }),
-    ({ worktreeId }) => {
-      const token = ++loadToken
-      if (retryTimer !== undefined) clearTimeout(retryTimer)
-      retryTimer = undefined
-      if (worktreeId !== loadedWorktreeId) {
-        loadedWorktreeId = worktreeId
-        retryDelay = NOT_READY_RETRY_MS
-        resetForWorktree()
-      }
-      currentLoad = loadContext(token, worktreeId)
-      return currentLoad
-    }
-  )
-
-  async function loadContext(token: number, worktreeId: string | undefined): Promise<void> {
-    const activeScope = scope()
-    if (!activeScope || props.runtime.state().status !== 'ready') return
-    wirePushInvalidation(activeScope)
-    try {
-      const context = await resolveWorktreeContext(props.runtime, activeScope, worktreeId)
-      if (token !== loadToken) return
-      const previous = worktree()
-      setWorktree(context)
-      if (!context) {
-        setNodes([])
-        // The selected session's worktree is still being prepared (or is past
-        // what one read covers): check again rather than binding to another.
-        if (worktreeId !== undefined) scheduleNotReadyRetry()
-        return
-      }
-      retryDelay = NOT_READY_RETRY_MS
-      // A re-resolved context whose generation moved is a re-fence: old
-      // markers die with their generation before the refresh re-proves.
-      setMarkerCache((current) => refenceStatusCache(current, context.generation))
-      // A refresh of the same worktree keeps the folders the person opened.
-      const keep: ReadonlySet<string> =
-        previous?.worktreeId === context.worktreeId ? expanded() : new Set<string>()
-      const [tree] = await Promise.all([listTree(context, keep), refreshMarkers(context)])
-      if (token !== loadToken) return
-      setNodes(tree.nodes)
-      setExpanded(tree.expanded)
-      listed.clear()
-      for (const folder of ['', ...tree.expanded]) listed.add(folder)
-    } catch (reply) {
-      if (token !== loadToken) return
-      setWorktree(undefined)
-      setNodes([])
-      if (worktreeId !== undefined) setNotice(describeError(reply))
-    }
-  }
-
-  function scheduleNotReadyRetry(): void {
-    const delay = retryDelay
-    retryDelay = Math.min(retryDelay * 2, NOT_READY_RETRY_MAX_MS)
-    retryTimer = setTimeout(() => {
-      retryTimer = undefined
-      setContextVersion((version) => version + 1)
-    }, delay)
   }
 
   const exec = <T = unknown,>(
@@ -549,7 +456,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   async function refreshMarkers(context = worktree()): Promise<void> {
     const activeScope = scope()
     if (!context || !activeScope) return
-    const token = ++markerToken
+    const isLatest = markerRead.begin()
     try {
       const status = await executeOperation<{
         entries: readonly {
@@ -565,7 +472,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         { worktreeId: context.worktreeId, limit: GIT_STATUS_LIMIT },
         { kind: 'worktree', id: context.worktreeId, generation: context.generation }
       )
-      if (token !== markerToken || worktree()?.worktreeId !== context.worktreeId) return
+      if (!isLatest() || worktree()?.worktreeId !== context.worktreeId) return
       setMarkerCache(cacheStatus(markerMap(status.entries), context.generation))
       // `dev.git.status` has no cursor and the provider slices at `limit`, so
       // a worktree with more changed paths than that is silently partial: the
@@ -574,7 +481,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       // too rather than presenting a partial set as the whole one.
       setStatusTruncated(status.entries.length >= GIT_STATUS_LIMIT)
     } catch {
-      if (token !== markerToken || worktree()?.worktreeId !== context.worktreeId) return
+      if (!isLatest() || worktree()?.worktreeId !== context.worktreeId) return
       // Read-only pane, honest cache: a failed read publishes nothing — the
       // markers clear (a miss is a miss), never stale badges labeled fresh.
       setMarkerCache(invalidateStatus)
@@ -609,8 +516,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
    */
   async function refresh(): Promise<void> {
     setNotice(undefined)
-    setContextVersion((version) => version + 1)
-    await currentLoad
+    await reloadContext()
   }
 
   /** The Refresh button: re-list what is on screen, keeping folders open. */
@@ -1073,6 +979,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   const loadedPaths = createMemo((): readonly string[] =>
     quickOpenOpen() || filter().length > 0 ? flattenPaths(nodes()) : []
   )
+  // One index per loaded path set: lowercased once, and narrowed key by key.
+  const quickOpenIndex = createMemo(() => createQuickOpenIndex(loadedPaths()))
   const quickOpenParsed = createMemo(() => parseQuickOpenQuery(quickOpenQuery()))
   // Quick open searches the whole worktree through the host (`dev.files.find`, the same file set
   // ripgrep walks); a host without it falls back to the folders already loaded here.
@@ -1117,10 +1025,10 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     const ranked =
       !findUnavailable() && server !== undefined && server.text === text
         ? server.paths
-        : fuzzyQuickOpen(loadedPaths(), text)
+        : quickOpenIndex().search(text)
     return withRecentFirst(ranked, props.recentPaths ?? [], text)
   })
-  const filterResults = createMemo((): readonly string[] => fuzzyQuickOpen(loadedPaths(), filter()))
+  const filterResults = createMemo((): readonly string[] => quickOpenIndex().search(filter()))
 
   // A plain search box over a list of buttons: cmdk and the Kobalte dialog it
   // sits in cost more bytes than the whole picker, for a non-modal list under
@@ -1233,7 +1141,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   }
 
   // The filter is a QUICK-OPEN jump, not a tree filter: the `<Show>` below
-  // renders `fuzzyQuickOpen(loadedPaths(), filter())` whenever a query is typed,
+  // renders the quick-open ranking of `filter()` whenever a query is typed,
   // so the tree rows are not on screen at all in that state. This used to also
   // build a filtered tree and a Set of every path in it on each keystroke —
   // an O(n) clone plus an O(n) set over the whole workspace, for a result that
@@ -2064,20 +1972,6 @@ const stopRowClick = (event: MouseEvent) => event.stopPropagation()
 
 /** Matches the provider's page cap for `dev.git.status`. */
 export const GIT_STATUS_LIMIT = 500
-
-function flattenPaths(nodes: readonly FileTreeNode[]): readonly string[] {
-  const paths: string[] = []
-  for (const node of nodes) {
-    if (node.kind === 'file') paths.push(node.relativePath)
-    // Append in place rather than `paths.push(...recurse())`, which passes a
-    // child's whole result as one call argument. Measured on this runtime the
-    // spread form survives ~500k arguments and throws a RangeError by ~1M, so
-    // this removes a distant ceiling rather than a routine one.
-    const children = flattenPaths(node.children)
-    for (const child of children) paths.push(child)
-  }
-  return paths
-}
 
 function describeError(reply: unknown): string {
   const error = reply as { error?: { code?: string; message?: string } }

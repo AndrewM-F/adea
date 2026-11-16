@@ -3,8 +3,9 @@
  *
  * Session-persistent show-more state for the resources sheet's section lists
  * (owner follow-up: the ports/server sections collapse to the first 8 rows
- * with a Show more control). Module scope on purpose: it survives tab switches
- * and drill-in views inside one session and resets when the sheet remounts.
+ * with a Show more control). Module scope on purpose: it survives tab switches,
+ * drill-in views and closing and reopening the sheet, and resets when the app
+ * reloads.
  */
 import { createSignal } from 'solid-js'
 

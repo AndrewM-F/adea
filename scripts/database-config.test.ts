@@ -3,12 +3,11 @@ import { describe, expect, test } from 'bun:test'
 import { inspectDatabaseConfiguration } from './database-config.mjs'
 
 const localEnvironment = {
-  DATABASE_URL:
-    'postgresql://agent_hq_local_app:local-password@127.0.0.1:55432/agent_hq?sslmode=disable',
+  DATABASE_URL: 'postgresql://adea_local_app:local-password@127.0.0.1:55432/adea?sslmode=disable',
   DATABASE_URL_UNPOOLED:
-    'postgresql://agent_hq_local_app:local-password@127.0.0.1:55432/agent_hq?sslmode=disable',
+    'postgresql://adea_local_app:local-password@127.0.0.1:55432/adea?sslmode=disable',
   DATABASE_MIGRATION_URL:
-    'postgresql://agent_hq_local_migration:local-password@127.0.0.1:55432/agent_hq?sslmode=disable',
+    'postgresql://adea_local_migration:local-password@127.0.0.1:55432/adea?sslmode=disable',
 }
 
 describe('inspectDatabaseConfiguration', () => {
@@ -16,10 +15,10 @@ describe('inspectDatabaseConfiguration', () => {
     const result = inspectDatabaseConfiguration(localEnvironment)
 
     expect(result).toEqual({
-      database: 'agent_hq',
+      database: 'adea',
       hosted: false,
-      migrationRole: 'agent_hq_local_migration',
-      runtimeRole: 'agent_hq_local_app',
+      migrationRole: 'adea_local_migration',
+      runtimeRole: 'adea_local_app',
     })
     expect(JSON.stringify(result)).not.toContain('local-password')
   })
@@ -75,14 +74,14 @@ describe('inspectDatabaseConfiguration', () => {
       inspectDatabaseConfiguration({
         ...localEnvironment,
         DATABASE_MIGRATION_URL:
-          'postgresql://agent_hq_local_migration:local-password@127.0.0.1:55433/agent_hq?sslmode=disable',
+          'postgresql://adea_local_migration:local-password@127.0.0.1:55433/adea?sslmode=disable',
       })
     ).toThrow('must reach the same PostgreSQL instance')
     expect(() =>
       inspectDatabaseConfiguration({
         ...localEnvironment,
         DATABASE_URL_UNPOOLED:
-          'postgresql://agent_hq_local_app:local-password@localhost:55432/agent_hq?sslmode=disable',
+          'postgresql://adea_local_app:local-password@localhost:55432/adea?sslmode=disable',
       })
     ).toThrow('must reach the same PostgreSQL instance')
   })

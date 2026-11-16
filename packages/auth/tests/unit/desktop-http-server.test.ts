@@ -6,8 +6,16 @@ import {
   parseDesktopExchangeRequest,
   parseDesktopSessionRequest,
 } from '../../src/desktop-http-server'
+import { DesktopSessionRefusedError } from '../../src/desktop-server'
 
 const trustedOrigins = ['http://127.0.0.1:4789', 'http://127.0.0.1:1420']
+
+function refreshRequest(headers: Record<string, string>) {
+  return new Request('https://agent-hq.example/api/auth/desktop/refresh', {
+    headers,
+    method: 'POST',
+  })
+}
 const EXCHANGE_URL = 'https://agent-hq.example/api/auth/desktop/exchange'
 const MAX_EXCHANGE_BODY_BYTES = 4_096
 const CHUNK = 1_024
@@ -221,6 +229,26 @@ describe('desktop HTTP boundary', () => {
       credential: 'x'.repeat(43),
       sessionId: '018fc7c8-4a45-7e7c-9b92-3e5eafca4ed1',
     })
+  })
+
+  test('refuses a bad credential or an untrusted origin as a session refusal', () => {
+    const sessionId = '018fc7c8-4a45-7e7c-9b92-3e5eafca4ed1'
+    for (const headers of [
+      {
+        authorization: 'Desktop short',
+        origin: trustedOrigins[1]!,
+        'x-adea-desktop-session': sessionId,
+      },
+      {
+        authorization: `Desktop ${'x'.repeat(43)}`,
+        origin: 'https://evil.example',
+        'x-adea-desktop-session': sessionId,
+      },
+    ]) {
+      expect(() => parseDesktopSessionRequest(refreshRequest(headers), trustedOrigins)).toThrow(
+        DesktopSessionRefusedError
+      )
+    }
   })
 
   test('never reflects an untrusted origin in CORS headers', () => {

@@ -78,6 +78,18 @@ export type DesktopSessionPrincipal = Readonly<{
 
 export type DesktopSessionCredential = Readonly<Pick<DesktopSession, 'credential' | 'sessionId'>>
 
+/**
+ * The presented desktop session was refused: malformed, unknown, revoked or expired. Only this
+ * answer means the device should sign out; any other failure (a store outage, say) says nothing
+ * about the session, so a route maps it to a retryable status instead.
+ */
+export class DesktopSessionRefusedError extends Error {
+  constructor(message = 'Desktop session is unavailable') {
+    super(message)
+    this.name = 'DesktopSessionRefusedError'
+  }
+}
+
 function digest(value: string) {
   return createHash('sha256').update(value).digest('base64url')
 }
@@ -190,8 +202,12 @@ function toDesktopSession(record: DesktopSessionRecord, credential: string): Des
 }
 
 function assertDesktopSession(session: DesktopSessionCredential) {
-  assertBounded(session.credential, 'session credential', 32)
-  assertBounded(session.sessionId, 'session ID', 16)
+  try {
+    assertBounded(session.credential, 'session credential', 32)
+    assertBounded(session.sessionId, 'session ID', 16)
+  } catch (error) {
+    throw new DesktopSessionRefusedError((error as Error).message)
+  }
 }
 
 export function createDesktopSessionService({
@@ -239,7 +255,7 @@ export function createDesktopSessionService({
         credentialDigest: digest(session.credential),
         sessionId: session.sessionId,
       })
-      if (!revoked) throw new Error('Desktop session is unavailable')
+      if (!revoked) throw new DesktopSessionRefusedError()
     },
     async refresh(session: DesktopSessionCredential): Promise<DesktopSession> {
       assertDesktopSession(session)
@@ -252,7 +268,7 @@ export function createDesktopSessionService({
         now: refreshedAt,
         sessionId: session.sessionId,
       })
-      if (!record) throw new Error('Desktop session is unavailable')
+      if (!record) throw new DesktopSessionRefusedError()
       return toDesktopSession(record, credential)
     },
     async resolve(session: DesktopSessionCredential): Promise<DesktopSessionPrincipal | null> {
@@ -277,7 +293,7 @@ export function createDesktopSessionService({
         credentialDigest: digest(session.credential),
         sessionId: session.sessionId,
       })
-      if (!revoked) throw new Error('Desktop session is unavailable')
+      if (!revoked) throw new DesktopSessionRefusedError()
     },
   }
 }

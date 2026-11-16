@@ -21,6 +21,7 @@ import {
   Show,
   createEffect,
   createMemo,
+  children as resolveChildren,
   createSignal,
   createUniqueId,
   type JSX,
@@ -37,6 +38,7 @@ import {
   type NavTree,
 } from './model'
 import { NavLeafTree } from './nav-leaf-tree'
+import type { RowActions } from './row-actions'
 
 export { describeWorkspaceCreationContext } from './workspace-creation-context'
 export type { WorkspaceCreationContext } from './workspace-creation-context'
@@ -92,8 +94,12 @@ export type WorkspaceNavProps = {
    * element; undefined keeps the default.
    */
   leafLeading?: (leaf: NavLeaf, project: NavProject) => JSX.Element | undefined
-  /** Extra host actions on each project row (not machines), shown before the create button. */
-  projectActions?: (project: NavProject) => JSX.Element
+  /**
+   * Extra host actions on each project row (not machines), shown before the create button. They
+   * get the row's deferred actions: render a `RowActionPlaceholder` (or a `NavRowMenu` with
+   * `rowActions`) until `actions.mounted()`, so the row builds no control nobody has used.
+   */
+  projectActions?: (project: NavProject, actions: RowActions) => JSX.Element
 }
 
 /**
@@ -116,6 +122,11 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
   const groupLabel = () =>
     navGroupModes.find((entry) => entry.mode === props.groupBy)?.label ?? 'Project'
   const headingId = `workspace-nav-heading-${createUniqueId()}`
+  // Each slot is the host's JSX, built on every read: resolved once, the `when`
+  // that decides whether to draw it and the draw itself share one copy.
+  const quickActions = resolveChildren(() => props.quickActions)
+  const projectsLeading = resolveChildren(() => props.projectsLeading)
+  const footer = resolveChildren(() => props.footer)
 
   // The selected workspace themes its own subtree: project rows, selection and
   // focus rings follow its accent; a null accent inherits the app's.
@@ -134,8 +145,8 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
       data-workspace-id={workspace()?.id}
       class="flex min-w-0 flex-col gap-3"
     >
-      <Show when={props.quickActions}>
-        <div class="flex flex-col gap-0.5">{props.quickActions}</div>
+      <Show when={quickActions()}>
+        <div class="flex flex-col gap-0.5">{quickActions()}</div>
       </Show>
       <section
         aria-labelledby={headingId}
@@ -219,9 +230,9 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             </Show>
           </span>
         </div>
-        <Show when={props.projectsLeading}>
+        <Show when={projectsLeading()}>
           <div class="flex min-w-0 flex-col" data-slot="workspace-nav-projects-leading">
-            {props.projectsLeading}
+            {projectsLeading()}
           </div>
         </Show>
         <Show
@@ -257,7 +268,7 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
           />
         </Show>
       </section>
-      <Show when={props.footer}>{props.footer}</Show>
+      <Show when={footer()}>{footer()}</Show>
     </nav>
   )
 }

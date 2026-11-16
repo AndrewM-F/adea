@@ -32,14 +32,12 @@ import {
   createComputed,
   createEffect,
   createMemo,
-  createResource,
   createSignal,
   Match,
   on,
   onCleanup,
   Show,
   Switch,
-  type Resource,
 } from 'solid-js'
 import { createStore, reconcile, unwrap } from 'solid-js/store'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
@@ -54,7 +52,9 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 
+import { createReadResource } from '../source-control-app/resource'
 import type { DevRuntimeService } from '../platform'
+import { createLatest, createPoll } from '../polling'
 import { buildDevCommand } from '../browser/command'
 import { SegmentBar, Sparkline, Swatch } from './resources-charts'
 import { CleanupReview } from './resources-cleanup'
@@ -122,17 +122,6 @@ type Page<T> = { items?: readonly T[] }
 
 const MAX_CPU_POINTS = 30
 
-/**
- * A resource's last value without suspending. Reading a resource (or its
- * `latest` before the first answer) throws to the nearest Suspense, which is
- * the sheet's: the whole panel was swapped for its pending shape and back, so
- * the sheet looked like it closed while loading and reopened. The pane shows
- * its own loading rows instead.
- */
-function settled<T>(resource: Resource<T>): T | undefined {
-  return resource.state === 'ready' || resource.state === 'refreshing' ? resource.latest : undefined
-}
-
 export function ResourcesPane(props: ResourcesPaneProps) {
   const runtime = () => props.runtime
   const scope = () => runtime().preferenceScope?.()
@@ -159,15 +148,24 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   const [stopIntent, setStopIntent] = createSignal<StopIntent>()
 
   // ── Data ──────────────────────────────────────────────────────────────
-  const [snapshot, { refetch: refetchSnapshot }] = createResource(serviceReady, async (ready) => {
-    if (!ready) return undefined
-    return execute<ResourceSnapshot>('dev.resources.snapshot', {})
-  })
-  const [usage, { refetch: refetchUsage }] = createResource(serviceReady, async (ready) => {
+  // Reads never suspend and never throw. A suspending read (a first load, or
+  // `.latest` before the first answer) throws to the nearest Suspense, which
+  // is the sheet's: the whole panel was swapped for its pending shape and back,
+  // so the sheet looked like it closed while loading and reopened. The pane
+  // shows its own loading rows and `snapshot.error` instead, and a re-read
+  // keeps the shown value.
+  const [snapshot, { refetch: refetchSnapshot }] = createReadResource(
+    serviceReady,
+    async (ready) => {
+      if (!ready) return undefined
+      return execute<ResourceSnapshot>('dev.resources.snapshot', {})
+    }
+  )
+  const [usage, { refetch: refetchUsage }] = createReadResource(serviceReady, async (ready) => {
     if (!ready) return { items: [] as readonly UsageRecord[] }
     return execute<Page<UsageRecord>>('dev.resources.usage', {})
   })
-  const [storedPreferences, { mutate: setStoredPreferences }] = createResource(
+  const [storedPreferences, { mutate: setStoredPreferences }] = createReadResource(
     serviceReady,
     async (ready) => {
       if (!ready) return undefined
@@ -179,19 +177,22 @@ export function ResourcesPane(props: ResourcesPaneProps) {
       }
     }
   )
-  const [worktrees, { refetch: refetchWorktrees }] = createResource(serviceReady, async (ready) => {
-    if (!ready) return [] as readonly Worktree[]
-    try {
-      const page = await execute<Page<Worktree>>('dev.worktree.list', { limit: 500 })
-      const items = Array.isArray(page?.items) ? page.items : []
-      for (const item of items) rememberedWorktreeTitles.set(item.id, worktreeTitle(item))
-      return items
-    } catch {
-      return [] as readonly Worktree[]
+  const [worktrees, { refetch: refetchWorktrees }] = createReadResource(
+    serviceReady,
+    async (ready) => {
+      if (!ready) return [] as readonly Worktree[]
+      try {
+        const page = await execute<Page<Worktree>>('dev.worktree.list', { limit: 500 })
+        const items = Array.isArray(page?.items) ? page.items : []
+        for (const item of items) rememberedWorktreeTitles.set(item.id, worktreeTitle(item))
+        return items
+      } catch {
+        return [] as readonly Worktree[]
+      }
     }
-  })
+  )
   const [storageWanted, setStorageWanted] = createSignal(false)
-  const [storage, { refetch: refetchStorage }] = createResource(
+  const [storage, { refetch: refetchStorage }] = createReadResource(
     () => (serviceReady() && storageWanted() ? true : undefined),
     async () => {
       try {
@@ -214,18 +215,19 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   const [janitorReport, setJanitorReport] = createSignal<JanitorScanReport>()
   const [janitorFailure, setJanitorFailure] = createSignal<unknown>()
   const [janitorSearching, setJanitorSearching] = createSignal<'repositories' | 'stopping'>()
-  let janitorScanSeq = 0
+  const janitorScan = createLatest()
+  let janitorScanned = false
   async function scanJanitor(): Promise<void> {
-    janitorScanSeq += 1
-    const seq = janitorScanSeq
+    janitorScanned = true
+    const latestScan = janitorScan.begin()
     setJanitorFailure(undefined)
     setJanitorSearching(undefined)
     try {
       const junk = await execute<JanitorScanReport>('dev.resources.janitorScan', { phase: 'junk' })
-      if (seq !== janitorScanSeq) return
+      if (!latestScan()) return
       setJanitorReport(junk)
     } catch (failure) {
-      if (seq === janitorScanSeq) setJanitorFailure(failure)
+      if (latestScan()) setJanitorFailure(failure)
       return
     }
     setJanitorSearching('repositories')
@@ -233,16 +235,16 @@ export function ResourcesPane(props: ResourcesPaneProps) {
       const full = await execute<JanitorScanReport>('dev.resources.janitorScan', {
         phase: 'repositories',
       })
-      if (seq === janitorScanSeq) setJanitorReport(full)
+      if (latestScan()) setJanitorReport(full)
     } catch {
       // The junk list stays; the note below says the search did not finish.
-      if (seq === janitorScanSeq) {
-        setJanitorReport((current) =>
-          current ? { ...current, discovery: { repositoriesChecked: 0, truncated: true } } : current
+      if (latestScan()) {
+        setJanitorReport((report) =>
+          report ? { ...report, discovery: { repositoriesChecked: 0, truncated: true } } : report
         )
       }
     } finally {
-      if (seq === janitorScanSeq) setJanitorSearching(undefined)
+      if (latestScan()) setJanitorSearching(undefined)
     }
   }
   async function stopJanitorSearch(): Promise<void> {
@@ -259,7 +261,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     on(
       () => serviceReady() && janitorWanted(),
       (wanted) => {
-        if (wanted && janitorScanSeq === 0) void scanJanitor()
+        if (wanted && !janitorScanned) void scanJanitor()
       }
     )
   )
@@ -288,7 +290,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   }
 
   const preferences = (): ResourcePreferencesInput => {
-    const stored = settled(storedPreferences)
+    const stored = storedPreferences()
     return stored ? preferencesInput(stored) : FALLBACK_PREFERENCES
   }
 
@@ -298,20 +300,22 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     if (tab() === 'janitor') setJanitorWanted(true)
   })
 
-  // Visible sampling: poll while the sheet is open and the page is visible.
-  createEffect(() => {
-    if (!serviceReady()) return
-    const seconds = Math.max(2, preferences().sampling.visibleSeconds)
-    const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  // Visible sampling: poll while the sheet is open and the page is visible. The
+  // next sample waits for this one to settle, so a slow read never stacks up.
+  createPoll(
+    async () => {
       if (snapshot.loading || stopIntent()) return
-      void refetchSnapshot()
-      const records = settled(storage)
-      if (storageWanted() && records?.some((record) => record.state !== 'measured'))
-        void refetchStorage()
-    }, seconds * 1000)
-    onCleanup(() => clearInterval(timer))
-  })
+      const records = storage()
+      await Promise.all([
+        refetchSnapshot(),
+        storageWanted() && records?.some((record) => record.state !== 'measured')
+          ? refetchStorage()
+          : undefined,
+      ])
+    },
+    () => (serviceReady() ? Math.max(2, preferences().sampling.visibleSeconds) * 1000 : false),
+    { immediate: false }
+  )
 
   const refresh = () => {
     void refetchSnapshot()
@@ -321,11 +325,11 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   }
 
   // ── Derived ───────────────────────────────────────────────────────────
-  const current = () => settled(snapshot)
+  const current = () => snapshot()
   const groups = createMemo(() =>
     serverGroups({
       snapshot: current(),
-      worktrees: settled(worktrees) ?? [],
+      worktrees: worktrees() ?? [],
       alerts: preferences().alerts,
       ...(props.runtimeSessionId ? { currentSessionId: props.runtimeSessionId } : {}),
       rememberedWorktreeTitles,
@@ -346,16 +350,14 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     rows().find((candidate) => candidate.id === row.id) ?? unwrap(row)
   const machine = () => current()?.machine
   const memory = createMemo(() => memoryBreakdown(groups(), machine()))
-  const storageList = createMemo(() =>
-    storageRows(settled(worktrees) ?? [], settled(storage) ?? [])
-  )
+  const storageList = createMemo(() => storageRows(worktrees() ?? [], storage() ?? []))
   const totals = createMemo(() => storageTotals(storageList(), current()?.retainedData ?? []))
   const candidates = createMemo(() =>
     preferences().cleanup.mode === 'off'
       ? []
       : cleanupCandidates({
           groups: groups(),
-          worktrees: settled(worktrees) ?? [],
+          worktrees: worktrees() ?? [],
           storage: storageList(),
           preferences: preferences(),
         })
@@ -446,7 +448,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     saveTimer = setTimeout(() => void saveSettings(next), 400)
   }
   async function saveSettings(next: ResourcePreferencesInput): Promise<boolean> {
-    const stored = settled(storedPreferences)
+    const stored = storedPreferences()
     if (!stored) return false
     setSavingSettings(true)
     try {
@@ -589,7 +591,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                 <Match when={view().kind === 'settings'}>
                   <ResourceSettings
                     preferences={settingsValue()}
-                    editable={settled(storedPreferences) !== undefined}
+                    editable={storedPreferences() !== undefined}
                     saving={savingSettings()}
                     {...(settingsError() ? { error: settingsError() } : {})}
                     onChange={changeSettings}
@@ -804,7 +806,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                         rows={storageList()}
                         totals={totals()}
                         retained={current()?.retainedData ?? []}
-                        available={settled(storage) !== undefined || storage.loading}
+                        available={storage() !== undefined || storage.loading}
                         {...(machine()?.diskFreeBytes !== undefined
                           ? { diskFreeBytes: Number(machine()?.diskFreeBytes) }
                           : {})}
@@ -841,7 +843,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                               }}
                               onDone={(message) => setNotice(message)}
                               searchFolders={preferences().janitorSearchFolders ?? []}
-                              canEditFolders={settled(storedPreferences) !== undefined}
+                              canEditFolders={storedPreferences() !== undefined}
                               onChangeFolders={(folders) => void changeSearchFolders(folders)}
                               {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
                             />
@@ -850,7 +852,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                       </Show>
                     </TabsContent>
                     <TabsContent value="usage">
-                      <UsageTab cards={usageCards(settled(usage)?.items ?? [], Date.now())} />
+                      <UsageTab cards={usageCards(usage()?.items ?? [], Date.now())} />
                     </TabsContent>
                   </Tabs>
                 </Match>

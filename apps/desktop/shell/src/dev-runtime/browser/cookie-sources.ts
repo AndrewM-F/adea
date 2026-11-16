@@ -79,11 +79,17 @@ export type CookieSourceDeps = Readonly<{
    * Reads a browser's Keychain item. The host owns this (it is the only place
    * the passphrase exists); tests script it. Returning null is a refusal.
    */
-  keychainSecret?: (service: string) => string | null
+  keychainSecret?: KeychainSecretReader
   /** Bounds from the spec's cookie-import row; defaults are the production caps. */
   maxCookies?: number
   maxSerializedBytes?: number
 }>
+
+/**
+ * Reads a browser's Keychain item; null is a refusal. The production reader is asynchronous:
+ * the first read raises a macOS prompt that waits on the person.
+ */
+export type KeychainSecretReader = (service: string) => string | null | Promise<string | null>
 
 /** The shared spec bounds remain exported from this module for existing callers. */
 export { COOKIE_IMPORT_MAX_COOKIES }
@@ -216,17 +222,28 @@ export function detectCookieSources(homeDir: string): readonly DetectedCookieSou
   return sources
 }
 
-/** The Keychain read this host performs: fixed argv, no shell, stdio captured. */
-export function readKeychainSecretWithSecurity(service: string): string | null {
+/** How long a Keychain prompt may wait on the person before the read counts as refused. */
+const KEYCHAIN_READ_TIMEOUT_MS = 120_000
+
+/**
+ * The Keychain read this host performs: fixed argv, no shell, stdio captured. It runs off the
+ * event loop: the first read of a browser's item shows a macOS prompt, and a synchronous read held
+ * the whole shell until the person answered it.
+ */
+export async function readKeychainSecretWithSecurity(
+  service: string,
+  command: readonly string[] = ['/usr/bin/security', 'find-generic-password', '-w', '-s', service]
+): Promise<string | null> {
   try {
-    const proc = Bun.spawnSync({
-      cmd: ['/usr/bin/security', 'find-generic-password', '-w', '-s', service],
+    const proc = Bun.spawn([...command], {
       stdout: 'pipe',
       stderr: 'ignore',
       stdin: 'ignore',
+      timeout: KEYCHAIN_READ_TIMEOUT_MS,
     })
-    if (proc.exitCode !== 0) return null
-    const secret = new TextDecoder().decode(proc.stdout).trim()
+    const [text, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+    if (exitCode !== 0 || proc.signalCode) return null
+    const secret = text.trim()
     return secret.length > 0 ? secret : null
   } catch {
     return null
@@ -365,12 +382,12 @@ function oversize(
   return null
 }
 
-/** Reads one detected source. Synchronous by design: the shell's file and
- *  Keychain paths already are, and the import service awaits the wrapper. */
-export function readCookieSource(
+/** Reads one detected source. The store read is synchronous SQLite; the Keychain read waits on
+ *  the person, so the whole read is a promise. */
+export async function readCookieSource(
   source: DetectedCookieSource,
   deps: CookieSourceDeps = {}
-): CookieReadResult {
+): Promise<CookieReadResult> {
   const maxCookies = deps.maxCookies ?? COOKIE_IMPORT_MAX_COOKIES
   const maxBytes = deps.maxSerializedBytes ?? COOKIE_IMPORT_MAX_SERIALIZED_BYTES
 
@@ -442,15 +459,15 @@ function readFirefoxSource(
   }
 }
 
-function readChromiumSource(
+async function readChromiumSource(
   source: DetectedCookieSource,
   service: string,
   deps: CookieSourceDeps,
   maxCookies: number,
   maxBytes: number
-): CookieReadResult {
+): Promise<CookieReadResult> {
   const keychain = deps.keychainSecret ?? readKeychainSecretWithSecurity
-  const secret = keychain(service)
+  const secret = await keychain(service)
   if (secret === null) {
     return {
       ok: false,

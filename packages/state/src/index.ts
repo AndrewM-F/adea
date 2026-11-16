@@ -107,16 +107,16 @@ function initialState(): WorkspaceState {
     drafts: {},
     conversationAudienceEpochs: {},
     invalidateConversationAudience: (workspaceId) => {
-      set({
-        conversationAudienceEpochs: {
-          ...state.conversationAudienceEpochs,
-          [workspaceId]: (state.conversationAudienceEpochs[workspaceId] ?? 0) + 1,
-        },
-      })
+      const conversationAudienceEpochs = {
+        ...state.conversationAudienceEpochs,
+        [workspaceId]: (state.conversationAudienceEpochs[workspaceId] ?? 0) + 1,
+      }
       // During bootstrap the active workspace is resolved by the provider while
-      // the explicit workspace selection is still null.
+      // the explicit workspace selection is still null. One write, so a reader
+      // never sees the new epoch beside the replaced audience's selection.
       if (state.selectedWorkspaceId === workspaceId || state.selectedWorkspaceId === null)
-        set({ selectedChannelId: null, threadRootMessageId: null })
+        set({ conversationAudienceEpochs, selectedChannelId: null, threadRootMessageId: null })
+      else set({ conversationAudienceEpochs })
     },
     mobileSidebarOpen: wideViewportAtLoad,
     globalPanel: null,
@@ -168,8 +168,10 @@ function initialState(): WorkspaceState {
     setSelectedDevPaneId: (selectedDevPaneId) => set({ selectedDevPaneId }),
     setThreadRootMessageId: (threadRootMessageId) => set({ threadRootMessageId }),
     setActiveSurface: (activeSurface) => set({ activeSurface }),
-    setDraft: (channelId, value) =>
-      setStore('drafts', (drafts) => ({ ...drafts, [channelId]: value })),
+    // Merged, not a copied map: a keystroke writes one property instead of
+    // copying, unwrapping and merging every draft.
+    // An emptied draft keeps its key, so the persisted record learns it was cleared.
+    setDraft: (channelId, value) => setStore('drafts', { [channelId]: value }),
     setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
     setGlobalPanel: (globalPanel) => set({ globalPanel }),
     toggleProjectCollapsed: (projectId) =>

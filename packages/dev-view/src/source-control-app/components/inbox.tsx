@@ -44,7 +44,9 @@ import {
   needsViewer,
   rowActionLabel,
   type InboxFilter,
+  type InboxGroup,
 } from '../model/inbox'
+import { keepEqual } from '../model/keep-equal'
 import { checksFacet, reviewFacet } from '../model/status'
 import type { TreeProject } from '../model/tree'
 import type { PullRequestView, RowAction } from '../model/types'
@@ -235,7 +237,8 @@ export function ProjectInbox(props: {
         source.state as 'merged' | 'closed'
       )
       return page.items.map((pr: GitHubPullRequestSummary) => props.state.link(pr))
-    }
+    },
+    { identity: (source) => `${source.repoId}\n${source.state}` }
   )
 
   const listed = createMemo(() =>
@@ -245,7 +248,14 @@ export function ProjectInbox(props: {
     )
   )
   const options = createMemo(() => filterOptions(open()))
-  const groups = createMemo(() => groupInbox(listed(), (pr) => props.state.viewerFor(pr.id)))
+  // Kept where unchanged: rebuilt groups and rows redrew every row on each
+  // sync of any repository and each filter keystroke.
+  const groups = createMemo<readonly InboxGroup[] | undefined>((previous) =>
+    keepEqual(
+      previous,
+      groupInbox(listed(), (pr) => props.state.viewerFor(pr.id))
+    )
+  )
 
   return (
     <>
@@ -422,7 +432,7 @@ export function ProjectInbox(props: {
                   </div>
                 }
               >
-                <For each={groups()}>
+                <For each={groups() ?? []}>
                   {(group) => (
                     <section aria-labelledby={`dev-scm-group-${group.id}`}>
                       <div class="dev-scm-group__head">
@@ -473,14 +483,16 @@ export function ShortcutInbox(props: {
           : needsViewer(pr, props.state.viewerFor(pr.id))
       )
   )
-  const byProject = createMemo(() => {
-    const groups = new Map<string, { project: TreeProject; prs: PullRequestView[] }>()
+  type ProjectGroup = { key: string; project: TreeProject; prs: PullRequestView[] }
+  const byProject = createMemo<readonly ProjectGroup[] | undefined>((previous) => {
+    const groups = new Map<string, ProjectGroup>()
     for (const { pr, project } of rows()) {
-      const group = groups.get(project.key) ?? { project, prs: [] }
+      const group = groups.get(project.key) ?? { key: project.key, project, prs: [] }
       group.prs.push(pr)
       groups.set(project.key, group)
     }
-    return [...groups.values()]
+    // Kept where unchanged, so a sync that moved nothing redraws no row.
+    return keepEqual(previous, [...groups.values()])
   })
   return (
     <>
@@ -513,7 +525,7 @@ export function ShortcutInbox(props: {
             }
           >
             <div class="dev-scm-inbox">
-              <For each={byProject()}>
+              <For each={byProject() ?? []}>
                 {(group) => (
                   <section aria-label={`${group.project.owner}/${group.project.name}`}>
                     <Text as="h2" variant="overline" class="mt-2 mb-1">

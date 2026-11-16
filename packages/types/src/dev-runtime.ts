@@ -2324,8 +2324,8 @@ function decodeCleanupBlocker(value: unknown, path: string): CleanupBlocker {
   return value as CleanupBlocker
 }
 
-function decodeMutationPlan(value: unknown): MutationPlan {
-  const item = record(value, 'mutationPlan')
+function decodeMutationPlan(value: unknown, path = 'mutationPlan'): MutationPlan {
+  const item = record(value, path)
   exactKeys(
     item,
     [
@@ -2341,56 +2341,51 @@ function decodeMutationPlan(value: unknown): MutationPlan {
       'expiresAt',
     ],
     ['consequences'],
-    'mutationPlan'
+    path
   )
-  if (!uuidPattern.test(stringValue(item.id, 'mutationPlan.id')))
-    fail('mutationPlan.id', 'expected lowercase UUID')
+  if (!uuidPattern.test(stringValue(item.id, `${path}.id`)))
+    fail(`${path}.id`, 'expected lowercase UUID')
   const operation = item.operation
-  if (typeof operation !== 'string' || !(operation in devOperationDefinitions))
-    fail('mutationPlan.operation', 'unknown operation')
-  decodeScope(item.scope, 'mutationPlan.scope')
-  resourceBinding(item.resource, 'mutationPlan.resource')
-  const factVersions = record(item.factVersions, 'mutationPlan.factVersions')
+  if (typeof operation !== 'string' || !Object.hasOwn(devOperationDefinitions, operation))
+    fail(`${path}.operation`, 'unknown operation')
+  decodeScope(item.scope, `${path}.scope`)
+  resourceBinding(item.resource, `${path}.resource`)
+  const factVersions = record(item.factVersions, `${path}.factVersions`)
   for (const [key, entry] of Object.entries(factVersions)) {
-    stringValue(key, 'mutationPlan.factVersions key', 1, 256)
-    stringValue(entry, `mutationPlan.factVersions.${key}`, 1, 4096)
+    stringValue(key, `${path}.factVersions key`, 1, 256)
+    stringValue(entry, `${path}.factVersions.${key}`, 1, 4096)
   }
-  if (!Array.isArray(item.steps)) fail('mutationPlan.steps', 'expected array')
-  if (item.steps.length > 10_000) fail('mutationPlan.steps', 'steps exceed 10,000')
+  if (!Array.isArray(item.steps)) fail(`${path}.steps`, 'expected array')
+  if (item.steps.length > 10_000) fail(`${path}.steps`, 'steps exceed 10,000')
   item.steps.forEach((step, index) => {
-    const stepItem = record(step, `mutationPlan.steps[${index}]`)
-    exactKeys(stepItem, ['id', 'kind', 'targetId', 'dependsOn'], [], `mutationPlan.steps[${index}]`)
-    stringValue(stepItem.id, `mutationPlan.steps[${index}].id`, 1, 256)
-    stringValue(stepItem.kind, `mutationPlan.steps[${index}].kind`, 1, 128)
-    stringValue(stepItem.targetId, `mutationPlan.steps[${index}].targetId`, 0, 4096)
-    validateType('string[]', stepItem.dependsOn, `mutationPlan.steps[${index}].dependsOn`)
+    const stepItem = record(step, `${path}.steps[${index}]`)
+    exactKeys(stepItem, ['id', 'kind', 'targetId', 'dependsOn'], [], `${path}.steps[${index}]`)
+    stringValue(stepItem.id, `${path}.steps[${index}].id`, 1, 256)
+    stringValue(stepItem.kind, `${path}.steps[${index}].kind`, 1, 128)
+    stringValue(stepItem.targetId, `${path}.steps[${index}].targetId`, 0, 4096)
+    validateType('string[]', stepItem.dependsOn, `${path}.steps[${index}].dependsOn`)
   })
-  if (!Array.isArray(item.blockers)) fail('mutationPlan.blockers', 'expected array')
+  if (!Array.isArray(item.blockers)) fail(`${path}.blockers`, 'expected array')
   item.blockers.forEach((blocker, index) =>
-    decodeCleanupBlocker(blocker, `mutationPlan.blockers[${index}]`)
+    decodeCleanupBlocker(blocker, `${path}.blockers[${index}]`)
   )
   if (item.consequences !== undefined) {
-    if (!Array.isArray(item.consequences)) fail('mutationPlan.consequences', 'expected array')
+    if (!Array.isArray(item.consequences)) fail(`${path}.consequences`, 'expected array')
     if (item.consequences.length > 10_000)
-      fail('mutationPlan.consequences', 'consequences exceed 10,000')
+      fail(`${path}.consequences`, 'consequences exceed 10,000')
     item.consequences.forEach((entry, index) => {
-      const consequence = record(entry, `mutationPlan.consequences[${index}]`)
-      exactKeys(
-        consequence,
-        ['kind', 'blocking', 'detail'],
-        [],
-        `mutationPlan.consequences[${index}]`
-      )
-      stringValue(consequence.kind, `mutationPlan.consequences[${index}].kind`, 1, 128)
+      const consequence = record(entry, `${path}.consequences[${index}]`)
+      exactKeys(consequence, ['kind', 'blocking', 'detail'], [], `${path}.consequences[${index}]`)
+      stringValue(consequence.kind, `${path}.consequences[${index}].kind`, 1, 128)
       if (typeof consequence.blocking !== 'boolean')
-        fail(`mutationPlan.consequences[${index}].blocking`, 'expected boolean')
-      stringValue(consequence.detail, `mutationPlan.consequences[${index}].detail`, 1, 512)
+        fail(`${path}.consequences[${index}].blocking`, 'expected boolean')
+      stringValue(consequence.detail, `${path}.consequences[${index}].detail`, 1, 512)
     })
   }
-  validateType('string[]', item.requiredApprovalIds, 'mutationPlan.requiredApprovalIds')
-  if (!sha256Pattern.test(stringValue(item.digest, 'mutationPlan.digest')))
-    fail('mutationPlan.digest', 'expected sha256')
-  timestamp(item.expiresAt, 'mutationPlan.expiresAt')
+  validateType('string[]', item.requiredApprovalIds, `${path}.requiredApprovalIds`)
+  if (!sha256Pattern.test(stringValue(item.digest, `${path}.digest`)))
+    fail(`${path}.digest`, 'expected sha256')
+  timestamp(item.expiresAt, `${path}.expiresAt`)
   return value as MutationPlan
 }
 
@@ -3510,7 +3505,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
       fail(`${path}.executesNothing`, 'evaluation must never execute')
     return value
   }
-  if (name === 'MutationPlan') return decodeMutationPlan(value)
+  if (name === 'MutationPlan') return decodeMutationPlan(value, path)
   if (name === 'CleanupBlocker') return decodeCleanupBlocker(value, path)
   if (name === "DeviceSession['kind']")
     return literal(value, ['responsive', 'ios_simulator', 'android_emulator', 'physical'], path)
@@ -5562,7 +5557,7 @@ export function decodeDevCommand(value: unknown): DevCommand {
   )
   if (item.schemaVersion !== 1) fail('command.schemaVersion', 'expected 1')
   const operation = item.operation
-  if (typeof operation !== 'string' || !(operation in devOperationDefinitions))
+  if (typeof operation !== 'string' || !Object.hasOwn(devOperationDefinitions, operation))
     fail('command.operation', 'unknown operation')
   const typedOperation = operation as DevOperation
   if (!uuidPattern.test(stringValue(item.requestId, 'command.requestId')))
@@ -5615,7 +5610,7 @@ export function decodeDevReply(
   const item = record(value, 'reply')
   if (item.schemaVersion !== 1) fail('reply.schemaVersion', 'expected 1')
   const operation = item.operation
-  if (typeof operation !== 'string' || !(operation in devOperationDefinitions))
+  if (typeof operation !== 'string' || !Object.hasOwn(devOperationDefinitions, operation))
     fail('reply.operation', 'unknown operation')
   if (!uuidPattern.test(stringValue(item.requestId, 'reply.requestId')))
     fail('reply.requestId', 'expected lowercase UUID')
@@ -5944,13 +5939,17 @@ const devCapabilityUniverse = Object.freeze([
  *  body fields (`Uint8Array<=N` in the registry DSL) encode as the tagged
  *  lowercase-hex form `u8:<hex>` so a command that carries bytes proofs
  *  byte-identically on both sides of the channel. */
+const hexByte: readonly string[] = Array.from({ length: 256 }, (_, byte) =>
+  byte.toString(16).padStart(2, '0')
+)
+
 export function canonicalDevCommandJson(value: unknown): string {
   if (value === null) return 'null'
   if (typeof value === 'boolean' || typeof value === 'number') return JSON.stringify(value)
   if (typeof value === 'string') return JSON.stringify(value)
   if (value instanceof Uint8Array) {
-    let hex = ''
-    for (const byte of value) hex += byte.toString(16).padStart(2, '0')
+    // One table lookup per byte and one join: a 256 KiB body encodes in a few ms, not ~80.
+    const hex = Array.from(value, (byte) => hexByte[byte]!).join('')
     return JSON.stringify(`u8:${hex}`)
   }
   if (Array.isArray(value)) return `[${value.map(canonicalDevCommandJson).join(',')}]`

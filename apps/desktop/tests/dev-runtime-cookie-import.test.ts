@@ -88,7 +88,7 @@ function sourceStore(
 
 function readSource(sourcePath: string) {
   return async (): Promise<readonly ImportedCookie[]> => {
-    const result = readCookieSource(
+    const result = await readCookieSource(
       {
         id: 'chrome:Test',
         kind: 'chrome',
@@ -404,7 +404,7 @@ describe('cookie import through the service (#610)', () => {
           sourceProfileId: 'chrome:Test',
           domains: ['example.com'],
           readSource: async () => {
-            const result = readCookieSource(
+            const result = await readCookieSource(
               {
                 id: 'chrome:Test',
                 kind: 'chrome',

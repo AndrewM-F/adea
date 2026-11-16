@@ -5,7 +5,8 @@
 //
 // The rule: once the event log holds its full retention bound (samples marked `atBound`), and
 // past a further warm-up quarter of those samples, every resource must stay flat. The last quarter's median may exceed the second quarter's median by at most the slack
-// allowed for that resource, and no single sample may pass its hard ceiling. A run with too few
+// allowed for that resource (for disk, the quarters' peaks: the event journal is a sawtooth between
+// compactions), and no single sample may pass its hard ceiling. A run with too few
 // samples to have a steady state is `inconclusive`, never a pass.
 
 export const SOAK_LIMITS = Object.freeze({
@@ -13,7 +14,10 @@ export const SOAK_LIMITS = Object.freeze({
   heapGrowthBytes: 16 * 1024 * 1024,
   /** Resident set: 48 MiB of growth (allocator and JIT noise ride on top of the heap). */
   rssGrowthBytes: 48 * 1024 * 1024,
-  /** The event log on disk: 10% over the steady state, as the log rewrites at its bound. */
+  /**
+   * The event log on disk: 10% over the steady state. The journal grows to about twice its live
+   * records between compactions, so disk is judged by each quarter's peak, not its median.
+   */
   diskGrowthRatio: 0.1,
   /** Open descriptors: none may leak; 4 allows a transient worker or timer. */
   descriptorGrowth: 4,
@@ -56,8 +60,8 @@ export function judgeChatSoak(allSamples, limits = {}) {
   const problems = []
   const heapGrowth = growth('heapBytes')
   const rssGrowth = growth('rssBytes')
-  const diskEarly = median(early.map((sample) => sample.diskBytes))
-  const diskGrowth = growth('diskBytes')
+  const diskEarly = Math.max(...early.map((sample) => sample.diskBytes))
+  const diskGrowth = Math.max(...late.map((sample) => sample.diskBytes)) - diskEarly
   if (heapGrowth > bound.heapGrowthBytes)
     problems.push(`heap grew ${(heapGrowth / 1048576).toFixed(1)} MiB across the steady state`)
   if (rssGrowth > bound.rssGrowthBytes)

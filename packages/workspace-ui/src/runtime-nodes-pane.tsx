@@ -88,9 +88,17 @@ function RuntimeNodesContent(props: {
   const [selectedId, setSelectedId] = createSignal<string>()
   const [now, setNow] = createSignal(Date.now())
   // Age the displayed observations without issuing background discovery calls.
+  // The clock stops while the window is hidden and catches up on return.
+  const tick = () => {
+    if (document.visibilityState !== 'hidden') setNow(Date.now())
+  }
   onMount(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1_000)
-    onCleanup(() => clearInterval(timer))
+    const timer = setInterval(tick, 1_000)
+    document.addEventListener('visibilitychange', tick)
+    onCleanup(() => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    })
   })
   const inventory = () => (nodes.isFetching ? undefined : settledData(nodes))
   const selectedNode = () => inventory()?.nodes.find((node) => node.id === selectedId())

@@ -68,7 +68,16 @@ export function createTerminalFontBinding(
   }
 }
 
-/** Observe only the surface's bounded ancestor chain, never application content. */
+/**
+ * Observe only the surface's bounded ancestor chain, never application content.
+ *
+ * `apply` runs only when the resolved roles or the code font changed. The
+ * chain's `class` and `style` change for many reasons that are not a theme
+ * change (a split drag restyles its panes every frame, focus and hover move
+ * classes), and every new theme object made xterm rebuild its colours and
+ * redraw the whole viewport (WebGL drops its glyph atlas) and the pane re-run
+ * an open search.
+ */
 export function observeTerminalTheme(
   surface: HTMLElement,
   apply: (theme: ITheme, styles: CSSStyleDeclaration) => void
@@ -76,10 +85,15 @@ export function observeTerminalTheme(
   const view = surface.ownerDocument.defaultView
   if (!view) return () => undefined
   let frame: number | undefined
+  let applied: string | undefined
   const update = () => {
     frame = undefined
     const styles = view.getComputedStyle(surface)
-    apply(terminalThemeFromStyles(styles), styles)
+    const theme = terminalThemeFromStyles(styles)
+    const key = `${JSON.stringify(theme)}\u0000${styles.fontFamily}\u0000${styles.fontSize}`
+    if (key === applied) return
+    applied = key
+    apply(theme, styles)
   }
   const observer = new view.MutationObserver(() => {
     if (frame === undefined) frame = view.requestAnimationFrame(update)

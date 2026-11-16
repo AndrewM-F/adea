@@ -41,7 +41,7 @@ if (optedIn) {
     // Always runs, always asserts: whatever the machine has, detection must
     // report a typed row per profile with a real availability value. A browser
     // that cannot be read must be SAYED, not omitted.
-    test('detects every installed profile with a typed availability', () => {
+    test('detects every installed profile with a typed availability', async () => {
       const all = detectCookieSources(process.env.HOME ?? '')
       expect(all.length).toBeGreaterThan(0)
       for (const source of all) {
@@ -62,9 +62,9 @@ if (optedIn) {
     // to verify, and the lane must SAY so rather than report green.
     test.skipIf(readableSource() === undefined)(
       'decrypts an installed store with the real Keychain item',
-      () => {
+      async () => {
         const source = readableSource()!
-        const result = readCookieSource(source)
+        const result = await readCookieSource(source)
         if (!result.ok && result.code === 'keychain_denied') {
           // A denied Keychain cannot exercise the decrypt path on this machine.
           // Rather than pass having verified nothing, assert the refusal

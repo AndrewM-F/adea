@@ -4,6 +4,7 @@ import type { PgColumn } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { filterVisibleMessageRows } from './message-visibility'
+import { isReadSnapshot } from './transactions'
 import {
   channelParticipants,
   channels,
@@ -27,7 +28,7 @@ type Database = AgentHqDatabase | AgentHqTransaction
  * - In a `members` project a listed `viewer` reads only; an `editor` may also
  *   change its content. `workspace` projects keep the workspace role's rules.
  *
- * The scope is resolved with at most two indexed reads and is applied by every
+ * The scope is resolved with one indexed read and is applied by every
  * query-layer list/get function, so hidden projects, their channels, tasks,
  * messages, read state and search hits never leave the database for a
  * principal who cannot see them.
@@ -43,72 +44,80 @@ export type ProjectAccessScope = Readonly<{
   userId: string
 }>
 
-/**
- * The scopes of several members of one workspace, in two indexed reads whatever their
- * number. A user with no membership in the workspace has no entry, which is no access.
- */
-async function resolveProjectAccessScopes(
-  database: Database,
-  workspaceId: string,
-  userIds: readonly string[]
-): Promise<ReadonlyMap<string, ProjectAccessScope>> {
-  const ids = [...new Set(userIds)]
-  const scopes = new Map<string, ProjectAccessScope>()
-  if (!ids.length) return scopes
-  const memberships = await database
-    .select({ role: workspaceMemberships.role, userId: workspaceMemberships.userId })
-    .from(workspaceMemberships)
-    .where(
-      and(
-        eq(workspaceMemberships.workspaceId, workspaceId),
-        inArray(workspaceMemberships.userId, ids)
-      )
-    )
-  if (!memberships.length) return scopes
-  // Each members-only project appears once per listed member among `ids`, or once with no
-  // member when none of them is listed. A project is hidden to a user unless listed.
-  const rows = await database
-    .select({
-      id: projects.id,
-      memberRole: projectMembers.role,
-      memberUserId: projectMembers.userId,
-    })
-    .from(projects)
-    .leftJoin(
-      projectMembers,
-      and(eq(projectMembers.projectId, projects.id), inArray(projectMembers.userId, ids))
-    )
-    .where(and(eq(projects.workspaceId, workspaceId), eq(projects.visibility, 'members')))
-  const membersOnlyProjectIds = new Set(rows.map((row) => row.id))
-  for (const membership of memberships) {
-    const privileged = membership.role === 'owner' || membership.role === 'admin'
-    const memberRoles = new Map<string, ProjectMemberRole>()
-    for (const row of rows)
-      if (row.memberUserId === membership.userId && row.memberRole)
-        memberRoles.set(row.id, row.memberRole)
-    scopes.set(
-      membership.userId,
-      Object.freeze({
-        hiddenProjectIds: Object.freeze(
-          privileged ? [] : [...membersOnlyProjectIds].filter((id) => !memberRoles.has(id))
-        ),
-        memberRoles,
-        membersOnlyProjectIds,
-        privileged,
-        role: membership.role,
-        userId: membership.userId,
-      })
-    )
-  }
-  return scopes
-}
+/** Scopes already resolved inside one snapshot transaction, by workspace and user. */
+const snapshotScopes = new WeakMap<object, Map<string, Promise<ProjectAccessScope | null>>>()
 
-export async function resolveProjectAccessScope(
+export function resolveProjectAccessScope(
   database: Database,
   workspaceId: string,
   userId: string
 ): Promise<ProjectAccessScope | null> {
-  return (await resolveProjectAccessScopes(database, workspaceId, [userId])).get(userId) ?? null
+  // Inside one snapshot the membership and project rows cannot change, so a read that resolves
+  // the scope again (a nested helper, a second check) reuses the first answer. Outside a snapshot
+  // every call reads afresh.
+  if (!isReadSnapshot(database)) return readProjectAccessScope(database, workspaceId, userId)
+  let scopes = snapshotScopes.get(database)
+  if (!scopes) snapshotScopes.set(database, (scopes = new Map()))
+  const key = `${workspaceId}:${userId}`
+  let scope = scopes.get(key)
+  if (!scope) scopes.set(key, (scope = readProjectAccessScope(database, workspaceId, userId)))
+  return scope
+}
+
+/**
+ * One member's scope in one statement: the membership, each `members` project of the
+ * workspace, and that member's role on it. It used to be two reads, the membership and then the
+ * projects.
+ */
+async function readProjectAccessScope(
+  database: Database,
+  workspaceId: string,
+  userId: string
+): Promise<ProjectAccessScope | null> {
+  const rows = await database
+    .select({
+      memberRole: projectMembers.role,
+      projectId: projects.id,
+      role: workspaceMemberships.role,
+    })
+    .from(workspaceMemberships)
+    .leftJoin(
+      projects,
+      and(
+        eq(projects.workspaceId, workspaceMemberships.workspaceId),
+        eq(projects.visibility, 'members')
+      )
+    )
+    .leftJoin(
+      projectMembers,
+      and(eq(projectMembers.projectId, projects.id), eq(projectMembers.userId, userId))
+    )
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, userId)
+      )
+    )
+  const membership = rows[0]
+  if (!membership) return null
+  const privileged = membership.role === 'owner' || membership.role === 'admin'
+  const membersOnlyProjectIds = new Set<string>()
+  const memberRoles = new Map<string, ProjectMemberRole>()
+  for (const row of rows) {
+    if (!row.projectId) continue
+    membersOnlyProjectIds.add(row.projectId)
+    if (row.memberRole) memberRoles.set(row.projectId, row.memberRole)
+  }
+  return Object.freeze({
+    hiddenProjectIds: Object.freeze(
+      privileged ? [] : [...membersOnlyProjectIds].filter((id) => !memberRoles.has(id))
+    ),
+    memberRoles,
+    membersOnlyProjectIds,
+    privileged,
+    role: membership.role,
+    userId,
+  })
 }
 
 /** Resolve the scope or fail with the module's indistinguishable error. */
@@ -307,4 +316,124 @@ export async function isContentRefVisible(
 
   const visibleMessages = await filterVisibleMessageRows(database, [message])
   return visibleMessages.length === 1
+}
+
+/**
+ * The set form of `isContentRefVisible`: which of `contentRefIds` the user can see.
+ *
+ * Each ref passes the same checks in the same order, against reads made once for the set: the
+ * user's project scope, the ref, its task's project, its message, that message's live channel and
+ * project, a participants-only channel's roster, and the message's reply and thread ancestry. The
+ * same rows are share-locked. The ancestry gate runs per channel, as each single check ran it on
+ * one message, so a reference is judged only against its own message's channel.
+ */
+export async function filterVisibleContentRefIds(
+  database: Database,
+  workspaceId: string,
+  userId: string,
+  contentRefIds: readonly string[]
+): Promise<ReadonlySet<string>> {
+  const visible = new Set<string>()
+  const ids = [...new Set(contentRefIds)]
+  if (!ids.length) return visible
+  const scope = await resolveProjectAccessScope(database, workspaceId, userId)
+  if (!scope) return visible
+  const refs = await database
+    .select({ id: contentRefs.id, messageId: contentRefs.messageId, taskId: contentRefs.taskId })
+    .from(contentRefs)
+    .where(and(eq(contentRefs.workspaceId, workspaceId), inArray(contentRefs.id, ids)))
+    .for('share')
+  const taskIds = [...new Set(refs.flatMap((ref) => (ref.taskId ? [ref.taskId] : [])))]
+  const taskProjects = new Map(
+    (taskIds.length
+      ? await database
+          .select({ id: tasks.id, projectId: tasks.projectId })
+          .from(tasks)
+          .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.id, taskIds)))
+          .for('share')
+      : []
+    ).map((task) => [task.id, task.projectId])
+  )
+  const messageRefs = refs.filter((ref) => {
+    if (ref.taskId && !taskProjects.has(ref.taskId)) return false
+    if (!canReadProject(scope, ref.taskId ? taskProjects.get(ref.taskId) : null)) return false
+    if (!ref.messageId) {
+      visible.add(ref.id)
+      return false
+    }
+    return true
+  })
+  const messageIds = [...new Set(messageRefs.map((ref) => ref.messageId!))]
+  if (!messageIds.length) return visible
+  const messageRows = await database
+    .select({
+      channelId: messages.channelId,
+      executionRef: messages.executionRef,
+      id: messages.id,
+      replyToMessageId: messages.replyToMessageId,
+      senderKind: messages.senderKind,
+      senderSystemId: messages.senderSystemId,
+      threadRootMessageId: messages.threadRootMessageId,
+    })
+    .from(messages)
+    .where(and(eq(messages.workspaceId, workspaceId), inArray(messages.id, messageIds)))
+    .for('share')
+  const channelIds = [...new Set(messageRows.map((message) => message.channelId))]
+  const liveChannels = new Map(
+    (channelIds.length
+      ? await database
+          .select({
+            id: channels.id,
+            projectId: channels.projectId,
+            visibility: channels.visibility,
+          })
+          .from(channels)
+          .where(
+            and(
+              eq(channels.workspaceId, workspaceId),
+              inArray(channels.id, channelIds),
+              eq(channels.lifecycleState, 'active')
+            )
+          )
+          .for('share')
+      : []
+    ).map((channel) => [channel.id, channel])
+  )
+  const readableChannels = [...liveChannels.values()].filter((channel) =>
+    canReadProject(scope, channel.projectId)
+  )
+  const participantChannelIds = readableChannels
+    .filter((channel) => channel.visibility === 'participants')
+    .map((channel) => channel.id)
+  const participating = new Set(
+    (participantChannelIds.length
+      ? await database
+          .select({ channelId: channelParticipants.channelId })
+          .from(channelParticipants)
+          .where(
+            and(
+              eq(channelParticipants.workspaceId, workspaceId),
+              inArray(channelParticipants.channelId, participantChannelIds),
+              eq(channelParticipants.principalKind, 'user'),
+              eq(channelParticipants.userId, userId)
+            )
+          )
+          .for('share')
+      : []
+    ).map((row) => row.channelId)
+  )
+  const openChannels = new Set(
+    readableChannels
+      .filter((channel) => channel.visibility !== 'participants' || participating.has(channel.id))
+      .map((channel) => channel.id)
+  )
+  const byChannel = new Map<string, (typeof messageRows)[number][]>()
+  for (const message of messageRows)
+    if (openChannels.has(message.channelId))
+      byChannel.set(message.channelId, [...(byChannel.get(message.channelId) ?? []), message])
+  const visibleMessages = new Set<string>()
+  for (const rows of byChannel.values())
+    for (const row of await filterVisibleMessageRows(database, rows)) visibleMessages.add(row.id)
+  for (const ref of messageRefs) if (visibleMessages.has(ref.messageId!)) visible.add(ref.id)
+  return visible
 }

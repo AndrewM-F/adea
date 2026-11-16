@@ -43,6 +43,22 @@ import { ThreadCard } from './conversation'
 type Thread = Extract<GitHubTimelineItem, { kind: 'thread' }>
 type Composer = Readonly<{ path: string; anchor: DiffAnchor }>
 
+const NONE: readonly never[] = []
+const sameItems = <T,>(a: readonly T[], b: readonly T[]) =>
+  a.length === b.length && a.every((item, index) => item === b[index])
+
+function groupBy<T>(items: readonly T[], keyOf: (item: T) => string | undefined) {
+  const map = new Map<string, T[]>()
+  for (const item of items) {
+    const key = keyOf(item)
+    if (key === undefined) continue
+    const group = map.get(key)
+    if (group) group.push(item)
+    else map.set(key, [item])
+  }
+  return map
+}
+
 let commentSequence = 0
 const newCommentId = () => `c${Date.now().toString(36)}${(commentSequence += 1).toString(36)}`
 
@@ -100,7 +116,6 @@ function InlineAnnotations(props: {
   client: ScmClient
   now: number
   actions: AppActions
-  span: number
   onThread(thread: Thread): void
   onAdd(body: string): void
   onRemove(id: string): void
@@ -206,39 +221,40 @@ function FileDiff(props: {
   const rows = createMemo(() => (props.file.patch ? parsePatch(props.file.patch) : []))
   const split = createMemo(() => (props.layout === 'split' ? splitRows(rows()) : []))
   const commentable = () => props.pr.state === 'open'
-  const annotationsFor = (anchor: DiffAnchor | undefined) => {
-    if (!anchor) return undefined
-    const key = anchorKey(anchor)
-    const threads = props.threads.filter(
-      (thread) =>
-        !thread.outdated &&
-        thread.line !== undefined &&
-        anchorKey({ side: thread.side, line: thread.line }) === key
+  // Threads and pending comments are indexed by anchor once per change, and a
+  // row's annotations are built once and read their own entry. Built per row
+  // from the whole lists, every row of every file rebuilt its annotations on
+  // each draft keystroke or thread update, which also dropped a comment or
+  // reply being typed.
+  const threads = createMemo(() => props.threads, NONE, { equals: sameItems })
+  const pending = createMemo(() => props.pending, NONE, { equals: sameItems })
+  const threadsAt = createMemo(() =>
+    groupBy(threads(), (thread) =>
+      thread.outdated || thread.line === undefined
+        ? undefined
+        : anchorKey({ side: thread.side, line: thread.line })
     )
-    const pending = props.pending.filter((comment) => anchorKey(comment) === key)
-    const composing =
-      props.composer !== undefined &&
-      props.composer.path === props.file.path &&
-      anchorKey(props.composer.anchor) === key
-    return { anchor, threads, pending, composing }
-  }
+  )
+  const pendingAt = createMemo(() => groupBy(pending(), anchorKey))
+  const composingAt = createMemo(() =>
+    props.composer?.path === props.file.path ? anchorKey(props.composer.anchor) : undefined
+  )
   const annotate = (anchor: DiffAnchor | undefined) => {
-    const found = annotationsFor(anchor)
-    if (!found) return null
+    if (!anchor) return null
+    const key = anchorKey(anchor)
     return (
       <InlineAnnotations
         pr={props.pr}
         path={props.file.path}
-        anchor={found.anchor}
-        threads={found.threads}
-        pending={found.pending}
-        composing={found.composing}
+        anchor={anchor}
+        threads={threadsAt().get(key) ?? NONE}
+        pending={pendingAt().get(key) ?? NONE}
+        composing={composingAt() === key}
         client={props.client}
         now={props.now}
         actions={props.actions}
-        span={props.layout === 'split' ? 6 : 4}
         onThread={props.onThread}
-        onAdd={(body) => props.onAdd(found.anchor, body)}
+        onAdd={(body) => props.onAdd(anchor, body)}
         onRemove={props.onRemove}
         onCancel={props.onCancel}
       />
@@ -441,7 +457,8 @@ export function FilesChanged(props: {
     return { additions, deletions }
   })
   const viewedCount = () => (props.files ?? []).filter((file) => viewed().has(file.path)).length
-  const threadsFor = (path: string) => props.threads.filter((thread) => thread.path === path)
+  const threadsByPath = createMemo(() => groupBy(props.threads, (thread) => thread.path))
+  const threadsFor = (path: string) => threadsByPath().get(path) ?? NONE
   const own = () => viewerIsAuthor(props.pr, props.viewer)
   const copy = createMemo(() => reviewCopy(props.pr, props.viewer))
   /** The verdict to send: your own pull request only takes comments, and a

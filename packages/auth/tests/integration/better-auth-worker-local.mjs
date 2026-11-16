@@ -553,7 +553,7 @@ let workerCa
 async function prepare() {
   try {
     await controlPool.query(`CREATE SCHEMA "${schema}"`)
-    await controlPool.query(`GRANT USAGE, CREATE ON SCHEMA "${schema}" TO agent_hq_local_app`)
+    await controlPool.query(`GRANT USAGE, CREATE ON SCHEMA "${schema}" TO adea_local_app`)
     await migrateAuthSchema()
     await exerciseRecordingDelivery()
     // The in-process delivery pool's backend can still be listed for a moment after its close() resolves.
@@ -776,7 +776,7 @@ async function main() {
   localDatabaseUrl = assertLoopbackUrl(databaseUrl, 'AUTH_POSTGRES_TEST_URL')
   assert.equal(localDatabaseUrl.protocol, 'postgresql:')
   workerDatabase = assertLoopbackUrl(workerDatabaseUrl, 'AUTH_DATABASE_URL')
-  assert.equal(workerDatabase.username, 'agent_hq_local_app')
+  assert.equal(workerDatabase.username, 'adea_local_app')
   assert.match(schema, /^auth_worker_[a-f0-9]{32}$/)
   assert.match(workerApplicationName, /^adea_auth_worker_[a-f0-9]{12}$/)
   assert.equal(trustedOrigins, baseUrl)

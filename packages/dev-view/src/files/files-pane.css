@@ -35,13 +35,6 @@
   border-block-end: 1px solid var(--border);
 }
 
-.dev-files__actions {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.25rem 0.5rem;
-}
-
 /* The right-click region around the tree: it takes the tree's place in the pane's column. */
 [data-files-tree-menu] {
   display: flex;

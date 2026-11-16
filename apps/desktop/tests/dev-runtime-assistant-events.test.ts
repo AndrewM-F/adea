@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -13,6 +13,7 @@ import {
   createSessionEventLog,
   type SessionEventInput,
 } from '../shell/src/dev-runtime/harness/events'
+import { readSessionEventRecords, writeSessionEventRecords } from './support/session-event-journal'
 
 const scope: Scope = { accountId: 'account-1', workspaceId: 'workspace-1', runtimeNodeId: 'node-1' }
 function input(overrides: Partial<SessionEventInput> = {}): SessionEventInput {
@@ -213,10 +214,9 @@ describe('assistant append idempotency edges', () => {
   test('a retry at uint64 exhaustion remains idempotent while new appends fail closed', () =>
     withLog((log, dataDir) => {
       log.append(input())
-      const path = join(dataDir, 'dev-runtime', 'harness', 'session-events.json')
-      const saved = JSON.parse(readFileSync(path, 'utf8'))
-      saved.records[0].seq = '18446744073709551615'
-      writeFileSync(path, JSON.stringify(saved))
+      const saved = readSessionEventRecords(dataDir)
+      saved[0]!.seq = '18446744073709551615'
+      writeSessionEventRecords(dataDir, saved)
       const reopened = createSessionEventLog({ dataDir, scope })
       expect(reopened.append(input())).toBeUndefined()
       expect(() => reopened.append(final)).toThrow()
@@ -258,11 +258,10 @@ describe('opaque retained assistant payloads do not establish lifecycle fences',
       test(`malformed ${legacy.kind} ${index} cannot block a valid ${confidence} lifecycle after reopen`, () =>
         withLog((log, dataDir) => {
           const original = log.append(input())!
-          const path = join(dataDir, 'dev-runtime', 'harness', 'session-events.json')
-          const saved = JSON.parse(readFileSync(path, 'utf8'))
-          saved.records[0].kind = legacy.kind
-          saved.records[0].payload = legacy.payload
-          writeFileSync(path, JSON.stringify(saved))
+          const saved = readSessionEventRecords(dataDir)
+          saved[0]!.kind = legacy.kind
+          saved[0]!.payload = legacy.payload
+          writeSessionEventRecords(dataDir, saved)
           const reopened = createSessionEventLog({ dataDir, scope })
           const retained = reopened.events()[0]!
           expect(() => decodeRuntimeEvent(retained, { source: 'acp' })).toThrow()

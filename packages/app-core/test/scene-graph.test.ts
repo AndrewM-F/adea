@@ -401,4 +401,37 @@ describe('scene entity registry', () => {
       ['dispose_failed', 'task:task-1'],
     ])
   })
+
+  test('the same entity data built in another key order is not an update', () => {
+    const { registry, log } = recordingRegistry()
+    const graph = buildSceneGraph(snapshot())
+    registry.apply(graph)
+    log.length = 0
+    const reordered = {
+      ...graph,
+      entities: graph.entities.map((entity) => ({
+        ...entity,
+        presentation: Object.fromEntries(
+          Object.entries(entity.presentation).toReversed()
+        ) as typeof entity.presentation,
+      })),
+    }
+    registry.apply(reordered)
+    expect(log).toEqual([])
+  })
+
+  test('keeps only the most recent binding errors', () => {
+    const registry = createSceneEntityRegistry<string>({
+      create: () => {
+        throw new Error('broken')
+      },
+      update: () => {},
+      dispose: () => {},
+    })
+    for (let round = 0; round < 40; round += 1) {
+      registry.apply(buildSceneGraph(snapshot()))
+      registry.clear()
+    }
+    expect(registry.diagnostics.length).toBeLessThanOrEqual(200)
+  })
 })

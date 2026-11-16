@@ -1,12 +1,24 @@
 import type { AgentSummary, ConversationParticipantRef } from '@adea-ai/types'
 
 export function fuzzySearchMatch(candidate: string, query: string) {
-  const target = candidate.toLocaleLowerCase()
+  return fuzzyMatcher(query)(candidate.toLocaleLowerCase())
+}
+
+/**
+ * A subsequence matcher for one query, over text that is already lower-cased. Lower-casing the
+ * query once per keystroke and each candidate once per list (not once per keystroke) is what keeps
+ * filtering thousands of destinations cheap.
+ */
+export function fuzzyMatcher(query: string): (lowerCandidate: string) => boolean {
   const needle = query.trim().toLocaleLowerCase()
-  if (!needle) return true
-  let cursor = 0
-  for (const character of target) if (character === needle[cursor]) cursor += 1
-  return cursor === needle.length
+  if (!needle) return () => true
+  return (target) => {
+    if (target.length < needle.length) return false
+    let cursor = 0
+    for (let index = 0; index < target.length; index += 1)
+      if (target[index] === needle[cursor] && ++cursor === needle.length) return true
+    return false
+  }
 }
 
 export function parseAgentMentions(

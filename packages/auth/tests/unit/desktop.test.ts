@@ -23,6 +23,31 @@ function callbackUrl(attempt: Awaited<ReturnType<typeof createDesktopAuthorizati
   return url.toString()
 }
 
+/** Restores a stored session through the HTTP broker while Adea answers with `status`. */
+async function restoreWith(status: number) {
+  let stored: DesktopSession | null = {
+    credential: 'opaque-user-session-credential-0000001',
+    expiresAt: '2030-01-01T00:00:00.000Z',
+    sessionId,
+  }
+  const vault: DesktopSessionVault = {
+    clear: async () => {
+      stored = null
+    },
+    load: async () => stored,
+    save: async (session) => {
+      stored = session
+    },
+  }
+  const broker = createDesktopHttpSessionBroker({
+    cloudOrigin,
+    fetch: (async () =>
+      Response.json({ error: 'unavailable' }, { status })) as unknown as typeof fetch,
+  })
+  const state = await createDesktopSessionManager({ broker, vault }).restore()
+  return { kept: stored !== null, state }
+}
+
 describe('desktop authorization boundary', () => {
   test('completes a cold-start callback from a protected persisted attempt', async () => {
     let stored: Awaited<ReturnType<typeof createDesktopAuthorizationAttempt>> | null = null
@@ -224,6 +249,19 @@ describe('desktop session lifecycle', () => {
     const manager = createDesktopSessionManager({ broker, vault })
     expect(await manager.restore()).toEqual({ reason: 'network_unavailable', status: 'offline' })
     expect(stored?.sessionId).toBe(sessionId)
+  })
+
+  test('keeps the session through a server failure and clears it when Adea refuses it', async () => {
+    for (const status of [500, 502, 503, 504, 408, 429])
+      expect(await restoreWith(status)).toEqual({
+        kept: true,
+        state: { reason: 'network_unavailable', status: 'offline' },
+      })
+    for (const status of [400, 401, 403])
+      expect(await restoreWith(status)).toEqual({
+        kept: false,
+        state: { status: 'unauthenticated' },
+      })
   })
 
   test('clears a malformed protected session when vault loading fails', async () => {

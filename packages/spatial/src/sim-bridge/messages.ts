@@ -4,6 +4,7 @@ import { SIM_SURFACES, type SimSurface } from './launch'
 import { parseSimCharacterValue } from './character'
 import { SIM_UNAVAILABLE_REASONS, type SimUnavailableReason } from './availability'
 import { parseFrameScenePayload, type SimFrameSceneMessage } from './scene'
+import { SIM_BRIDGE_CHANNEL, SIM_BRIDGE_VERSION, type SimMessageEventLike } from './protocol'
 
 /**
  * Versioned message schema between the Adea host window and the hosted Agent Sim frame.
@@ -15,8 +16,7 @@ import { parseFrameScenePayload, type SimFrameSceneMessage } from './scene'
  * else is dropped and never acted on.
  */
 
-export const SIM_BRIDGE_CHANNEL = 'adea.agent-sim.bridge'
-export const SIM_BRIDGE_VERSION = 1
+export { SIM_BRIDGE_CHANNEL, SIM_BRIDGE_VERSION, type SimMessageEventLike }
 export const MAX_SIM_MESSAGE_BYTES = 2048
 
 const BRIDGE_ID = /^[A-Za-z0-9_-]{16,64}$/
@@ -98,8 +98,6 @@ export type SimBridgeFailure =
 export type SimBridgeResult<T> =
   | Readonly<{ ok: true; message: T }>
   | Readonly<{ ok: false; reason: SimBridgeFailure }>
-
-export type SimMessageEventLike = Readonly<{ origin: unknown; source: unknown; data: unknown }>
 
 const ENVELOPE_KEYS = ['channel', 'version', 'bridgeId', 'type', 'payload'] as const
 

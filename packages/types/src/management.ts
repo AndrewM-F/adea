@@ -161,24 +161,24 @@ export type ManagementOperationId = (typeof managementOperationIds)[number]
 const supported = 'supported' as const
 const deviceRequired = 'device_required' as const
 
-const cloudLanes = Object.freeze({
+const cloudLanes = /* @__PURE__ */ Object.freeze({
   web: supported,
   desktop: supported,
 })
 
-const deviceLanes = Object.freeze({
+const deviceLanes = /* @__PURE__ */ Object.freeze({
   web: deviceRequired,
   desktop: supported,
 })
 
-const desktopLanes = Object.freeze({
+const desktopLanes = /* @__PURE__ */ Object.freeze({
   web: deviceRequired,
   desktop: supported,
 })
 
 export const managementOperations: Readonly<
   Record<ManagementOperationId, ManagementOperationSpec>
-> = Object.freeze({
+> = /* @__PURE__ */ Object.freeze({
   'config.workspace.update': {
     api: { api: 'updateWorkspace', kind: 'web' },
     audit: 'authorization_decision',

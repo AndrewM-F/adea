@@ -63,7 +63,8 @@ export type InboxGroup = Readonly<{
   id: InboxGroupId
   label: string
   hint: string
-  items: readonly Readonly<{ pr: PullRequestView; action: RowAction }>[]
+  /** Each row carries its pull request's id, so a re-grouping can keep it. */
+  items: readonly Readonly<{ id: string; pr: PullRequestView; action: RowAction }>[]
 }>
 
 const GROUPS: readonly Readonly<{ id: InboxGroupId; label: string; hint: string }>[] = [
@@ -86,7 +87,7 @@ export function groupInbox(
    *  providers (each has its own signed-in login). */
   viewer: string | undefined | ((pr: PullRequestView) => string | undefined)
 ): readonly InboxGroup[] {
-  const buckets = new Map<InboxGroupId, { pr: PullRequestView; action: RowAction }[]>()
+  const buckets = new Map<InboxGroupId, { id: string; pr: PullRequestView; action: RowAction }[]>()
   for (const pr of prs) {
     if (pr.state !== 'open') continue
     const { group, action } = classifyPullRequest(
@@ -94,7 +95,7 @@ export function groupInbox(
       typeof viewer === 'function' ? viewer(pr) : viewer
     )
     const bucket = buckets.get(group) ?? []
-    bucket.push({ pr, action })
+    bucket.push({ id: pr.id, pr, action })
     buckets.set(group, bucket)
   }
   return GROUPS.flatMap((group) => {

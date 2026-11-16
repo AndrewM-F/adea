@@ -30,6 +30,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { randomBytes } from 'node:crypto'
+import { rm } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { nowIso } from '../authority'
@@ -165,13 +166,13 @@ export function restoreWorktreeFromTrash(trashPath: string, worktreePath: string
   }
 }
 
-/** Delete one quarantined entry after proving, immediately before the delete,
- *  that the entry still matches the identity recorded at quarantine time. */
-export function deleteQuarantinedWorktree(input: {
+/** Proves, immediately before a delete, that the quarantined entry still matches the identity
+ *  recorded at quarantine time. Returns its path, or undefined when it is already gone. */
+function provenQuarantinedEntry(input: {
   trashRoot: string
   entryName: string
   record?: TrashRecord
-}): { deleted: boolean } {
+}): string | undefined {
   if (!isTrashEntryName(input.entryName)) {
     throw new WorktreeError('dangerous_path', 'refusing to delete a non-trash entry name')
   }
@@ -183,12 +184,8 @@ export function deleteQuarantinedWorktree(input: {
   const presented = lstatSync(trashPath, { throwIfNoEntry: false })
   if (!presented) {
     // Already gone: deleting is idempotent.
-    try {
-      unlinkSync(trashRecordPath(input.trashRoot, input.entryName))
-    } catch {
-      // Record already gone too.
-    }
-    return { deleted: false }
+    forgetTrashRecord(input.trashRoot, input.entryName, true)
+    return undefined
   }
   if (presented.isSymbolicLink() || !presented.isDirectory()) {
     throw new WorktreeError('dangerous_path', 'quarantined entry is not the proven directory')
@@ -200,12 +197,45 @@ export function deleteQuarantinedWorktree(input: {
       'quarantined entry changed identity before deletion'
     )
   }
-  rmSync(trashPath, { recursive: true, force: false })
+  return trashPath
+}
+
+function forgetTrashRecord(trashRoot: string, entryName: string, quiet: boolean): void {
   try {
-    unlinkSync(trashRecordPath(input.trashRoot, input.entryName))
+    unlinkSync(trashRecordPath(trashRoot, entryName))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (!quiet && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
+}
+
+/** Delete one quarantined entry after proving, immediately before the delete,
+ *  that the entry still matches the identity recorded at quarantine time. */
+export function deleteQuarantinedWorktree(input: {
+  trashRoot: string
+  entryName: string
+  record?: TrashRecord
+}): { deleted: boolean } {
+  const trashPath = provenQuarantinedEntry(input)
+  if (!trashPath) return { deleted: false }
+  rmSync(trashPath, { recursive: true, force: false })
+  forgetTrashRecord(input.trashRoot, input.entryName, false)
+  return { deleted: true }
+}
+
+/**
+ * `deleteQuarantinedWorktree` with the tree removal off the event loop: a worktree with its
+ * dependencies is tens of thousands of files, and a synchronous removal held the whole shell
+ * for seconds.
+ */
+export async function removeQuarantinedWorktree(input: {
+  trashRoot: string
+  entryName: string
+  record?: TrashRecord
+}): Promise<{ deleted: boolean }> {
+  const trashPath = provenQuarantinedEntry(input)
+  if (!trashPath) return { deleted: false }
+  await rm(trashPath, { recursive: true, force: false })
+  forgetTrashRecord(input.trashRoot, input.entryName, false)
   return { deleted: true }
 }
 

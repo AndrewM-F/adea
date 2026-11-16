@@ -1,5 +1,5 @@
 import { AlertTriangle, Inbox, RefreshCw } from 'lucide-solid'
-import { For, Show, type JSX } from 'solid-js'
+import { children as resolveChildren, For, Show, type JSX } from 'solid-js'
 import { ApiClientError } from '@adea-ai/api-client'
 import {
   Empty,
@@ -29,6 +29,8 @@ export function WorkspaceSkeleton(props: { label?: string }) {
 }
 
 export function WorkspaceEmpty(props: { action?: JSX.Element; detail: string; title: string }) {
+  // The action is built once, so deciding to draw it does not build a second copy.
+  const action = resolveChildren(() => props.action)
   return (
     <Empty role="region" aria-labelledby="workspace-empty-title">
       <EmptyHeader>
@@ -38,7 +40,7 @@ export function WorkspaceEmpty(props: { action?: JSX.Element; detail: string; ti
         <EmptyTitle>{props.title}</EmptyTitle>
         <EmptyDescription>{props.detail}</EmptyDescription>
       </EmptyHeader>
-      <Show when={props.action}>{props.action}</Show>
+      <Show when={action()}>{action()}</Show>
     </Empty>
   )
 }

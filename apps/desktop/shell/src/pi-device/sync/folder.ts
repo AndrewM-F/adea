@@ -1,21 +1,17 @@
-// The synced folder on disk: listing its files, and writing or removing one without a reader ever
-// seeing half a file. Links are never followed in either direction, so neither a local link nor a
+// The synced folder on disk: listing its files, and writing or removing them in flushed batches
+// without a reader ever seeing half a file. Links are never followed in either direction, so neither a local link nor a
 // remote path can make the engine read or write anything outside the folder.
 import { createHash, randomBytes } from 'node:crypto'
+import { lstatSync, mkdirSync, readFileSync, rmSync, statSync, type BigIntStats } from 'node:fs'
 import {
-  closeSync,
-  fsyncSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  utimesSync,
-  writeSync,
-  type BigIntStats,
-} from 'node:fs'
-import { lstat, readdir } from 'node:fs/promises'
+  lstat,
+  open,
+  readdir,
+  readFile as readFileAsync,
+  rename,
+  rm,
+  utimes,
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { isIgnoredName, resolveInRoot, syncPathSegments, SYNC_TEMP_PREFIX } from './paths'
@@ -44,7 +40,11 @@ const SCAN_BATCH = 64
  * The walk uses the asynchronous filesystem calls, a batch of stats at a time, so a large folder
  * never blocks the desktop's main thread for the length of the walk.
  */
-export async function scanFolder(root: string): Promise<Map<string, LocalFile>> {
+export async function scanFolder(
+  root: string,
+  /** Collects the absolute paths of the engine's own temporary files the walk passes. */
+  temporaries?: string[]
+): Promise<Map<string, LocalFile>> {
   const files = new Map<string, LocalFile>()
   const directories: Array<readonly [string, string]> = [[root, '']]
   while (directories.length > 0) {
@@ -54,6 +54,8 @@ export async function scanFolder(root: string): Promise<Map<string, LocalFile>> 
     const entries = await readdir(directory, { withFileTypes: true })
     const candidates: Array<readonly [string, string]> = []
     for (const entry of entries) {
+      if (temporaries && entry.isFile() && entry.name.startsWith(SYNC_TEMP_PREFIX))
+        temporaries.push(join(directory, entry.name))
       if (isIgnoredName(entry.name) || entry.isSymbolicLink()) continue
       const absolute = join(directory, entry.name)
       const path = prefix ? `${prefix}/${entry.name}` : entry.name
@@ -84,47 +86,322 @@ export function statFile(root: string, path: string): LocalFile | undefined {
   }
 }
 
-export function readFile(root: string, path: string): Uint8Array {
-  return new Uint8Array(readFileSync(resolveInRoot(root, path)))
-}
-
 export function sha256Hex(bytes: Uint8Array): string {
   return `sha256:${createHash('sha256').update(bytes).digest('hex')}`
 }
 
+/** Up to this size a file is read and hashed in one go; a larger one never holds the loop. */
+export const LARGE_FILE_BYTES = 4 * 1024 * 1024
+
 /**
- * Writes `bytes` at `path` through a temporary file in the same directory and a rename, then sets
- * the writer's modification time. Returns what is on disk afterwards.
+ * A file's bytes and their hash, for the files a step sends. A file over 4 MiB is read off the main
+ * thread and hashed 4 MiB at a time, a turn between slices: a 64 MiB file read and hashed at once
+ * held the shell for 100-160 ms, and a file may be up to 256 MiB. A smaller one is read at once,
+ * which costs less than handing it to another thread.
  */
-export function writeFileAtomic(
+export function readAndHash(
   root: string,
   path: string,
-  bytes: Uint8Array,
-  mtimeMs?: number
-): LocalFile {
-  const target = resolveInRoot(root, path)
-  mkdirSync(dirname(target), { recursive: true })
-  // The parents now exist; check again so a link raced in between is still refused.
-  resolveInRoot(root, path)
-  const temporary = join(dirname(target), `${SYNC_TEMP_PREFIX}${randomBytes(8).toString('hex')}`)
-  const fd = openSync(temporary, 'wx', 0o644)
-  try {
-    writeSync(fd, bytes)
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
-  try {
-    if (mtimeMs !== undefined) utimesSync(temporary, new Date(), new Date(mtimeMs))
-    renameSync(temporary, target)
-  } catch (error) {
-    rmSync(temporary, { force: true })
-    throw error
-  }
-  const stat = lstatSync(target, { bigint: true })
-  return localFile(path, stat)
+  /** The size the scan saw; it only picks the way the file is read. */
+  size: number
+): Promise<{ bytes: Uint8Array; sha256: string }> {
+  return readAndHashAt(resolveInRoot(root, path), size)
 }
 
-export function removeFile(root: string, path: string): void {
-  rmSync(resolveInRoot(root, path), { force: true })
+async function readAndHashAt(
+  absolute: string,
+  size: number
+): Promise<{ bytes: Uint8Array; sha256: string }> {
+  if (size <= LARGE_FILE_BYTES) {
+    const bytes = new Uint8Array(readFileSync(absolute))
+    return { bytes, sha256: sha256Hex(bytes) }
+  }
+  const read = await readFileAsync(absolute)
+  // A view, not a copy: copying 64 MiB alone held the loop for 10-40 ms.
+  const bytes = new Uint8Array(read.buffer, read.byteOffset, read.byteLength)
+  const hash = createHash('sha256')
+  for (let offset = 0; offset < bytes.byteLength; offset += LARGE_FILE_BYTES) {
+    if (offset > 0) await new Promise<void>((resolve) => setImmediate(resolve))
+    hash.update(bytes.subarray(offset, offset + LARGE_FILE_BYTES))
+  }
+  return { bytes, sha256: `sha256:${hash.digest('hex')}` }
+}
+
+/**
+ * A file's hash, when only the hash is needed (is this the version the log names?). A file over
+ * 4 MiB is read 4 MiB at a time off the main thread into one reused buffer and hashed as it comes,
+ * so neither the reads nor the hashing hold the loop and it never sits in memory whole: a 256 MiB
+ * file read and hashed at once held the shell for about half a second. A smaller one is read at once.
+ */
+export async function hashFileAt(absolute: string): Promise<string> {
+  if (statSync(absolute).size <= LARGE_FILE_BYTES) return sha256Hex(readFileSync(absolute))
+  const handle = await open(absolute, 'r')
+  try {
+    const hash = createHash('sha256')
+    const buffer = Buffer.allocUnsafe(LARGE_FILE_BYTES)
+    for (let slice = 0; ; slice += 1) {
+      // A turn between slices, whether or not the read itself gave one.
+      if (slice > 0) await new Promise<void>((resolve) => setImmediate(resolve))
+      const { bytesRead } = await handle.read(buffer, 0, buffer.byteLength, null)
+      if (bytesRead === 0) break
+      hash.update(buffer.subarray(0, bytesRead))
+    }
+    return `sha256:${hash.digest('hex')}`
+  } finally {
+    await handle.close()
+  }
+}
+
+/** The hash of the file at `path` inside the folder, as `hashFileAt` reads it. */
+export function hashFile(root: string, path: string): Promise<string> {
+  return hashFileAt(resolveInRoot(root, path))
+}
+
+/** How many files or directories are flushed, or renamed, at once when a batch is flushed. */
+export const FLUSH_CONCURRENCY = 32
+
+type PendingWrite = {
+  temporary: string
+  target: string
+  /** What `write` returned: the temporary file's stat identity, until the rename. */
+  provisional: LocalFile
+}
+
+/** What a flushed batch put on disk. */
+export type FlushedWrites = ReadonlyMap<
+  string,
+  Readonly<{ file: LocalFile; provisionalMetadata: string }>
+>
+
+export type FolderWrites = ReturnType<typeof createFolderWrites>
+
+/**
+ * The file writes and removals of one sync step, made durable together.
+ *
+ * Writing a file used to mean a temporary file, an fsync and a rename, one file at a time on the
+ * main thread: about 24 s of fsync for a 10,000-file download. Now `write` puts the bytes in a
+ * temporary file beside the target with no flush, and `flush` makes the whole batch durable at
+ * once: it fsyncs every temporary file (asynchronously, FLUSH_CONCURRENCY at a time), renames each
+ * into place, fsyncs every directory the renames changed, then removes what the step removed and
+ * fsyncs those directories. A file is renamed into place only once its bytes are on disk, so a crash
+ * or power loss at any point leaves each path with its old file or its complete new one, plus
+ * ignored temporary files; never a renamed file whose bytes were lost.
+ *
+ * Until `flush` resolves, nothing that names a written file may be saved: the step reads its own
+ * pending writes through `stat` and `read`, and records `write`'s provisional stat, which `flush`
+ * answers with the final one (a rename changes the inode's ctime).
+ */
+export function createFolderWrites(root: string) {
+  const pending = new Map<string, PendingWrite>()
+  const removals = new Set<string>()
+  // Files already in place that the step adopts as written: flushed with the batch, not renamed.
+  const kept = new Set<string>()
+
+  function discardPending(path: string) {
+    const entry = pending.get(path)
+    if (!entry) return
+    pending.delete(path)
+    rmSync(entry.temporary, { force: true })
+  }
+
+  /** The file at `path` as this batch will leave it. */
+  function stat(path: string): LocalFile | undefined {
+    const entry = pending.get(path)
+    if (entry) return entry.provisional
+    if (removals.has(path)) return undefined
+    return statFile(root, path)
+  }
+
+  return {
+    /**
+     * Writes `bytes` for `path` into a temporary file, unflushed; it takes the path at `flush`.
+     * The file is made and written with the asynchronous calls, off the main thread.
+     */
+    async write(path: string, bytes: Uint8Array, mtimeMs?: number): Promise<LocalFile> {
+      const target = resolveInRoot(root, path)
+      mkdirSync(dirname(target), { recursive: true })
+      // The parents now exist; check again so a link raced in between is still refused.
+      resolveInRoot(root, path)
+      const temporary = join(
+        dirname(target),
+        `${SYNC_TEMP_PREFIX}${randomBytes(8).toString('hex')}`
+      )
+      let provisional: LocalFile
+      try {
+        const handle = await open(temporary, 'wx', 0o644)
+        try {
+          let written = 0
+          while (written < bytes.byteLength)
+            written += (await handle.write(bytes, written, bytes.byteLength - written)).bytesWritten
+        } finally {
+          await handle.close()
+        }
+        if (mtimeMs !== undefined) await utimes(temporary, new Date(), new Date(mtimeMs))
+        provisional = localFile(path, await lstat(temporary, { bigint: true }))
+      } catch (error) {
+        await rm(temporary, { force: true })
+        throw error
+      }
+      discardPending(path)
+      kept.delete(path)
+      removals.delete(path)
+      pending.set(path, { temporary, target, provisional })
+      return provisional
+    },
+
+    /**
+     * Adopts the file at `path` as this step's own: it is flushed with the batch, since its bytes
+     * may be those of an earlier step that failed between its renames and its directory flush.
+     */
+    keep(path: string): LocalFile {
+      const file = stat(path)
+      if (!file) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+      if (!pending.has(path)) kept.add(path)
+      return file
+    },
+
+    /** Removes the file at `path` when the batch is flushed, after every rename. */
+    remove(path: string): void {
+      resolveInRoot(root, path)
+      discardPending(path)
+      kept.delete(path)
+      removals.add(path)
+    },
+
+    stat,
+
+    /** The hash of the bytes at `path` as this batch will leave them; never holds the loop. */
+    hash(path: string): Promise<string> {
+      const entry = pending.get(path)
+      if (entry) return hashFileAt(entry.temporary)
+      if (removals.has(path))
+        return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+      return hashFile(root, path)
+    },
+
+    /** The bytes at `path` as this batch will leave them, and their hash; never holds the loop. */
+    readAndHash(path: string): Promise<{ bytes: Uint8Array; sha256: string }> {
+      const entry = pending.get(path)
+      if (entry) return readAndHashAt(entry.temporary, statSync(entry.temporary).size)
+      if (removals.has(path))
+        return Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+      const absolute = resolveInRoot(root, path)
+      return readAndHashAt(absolute, statSync(absolute).size)
+    },
+
+    /** Writes and removals not flushed yet. */
+    get size(): number {
+      return pending.size + removals.size + kept.size
+    },
+
+    /**
+     * Makes every write and removal durable, in that order, and answers each written path's final
+     * stat. Throws on the first failure, leaving the rest unflushed: `discard` them, and save
+     * nothing this batch's writes were recorded in.
+     */
+    async flush(): Promise<FlushedWrites> {
+      const writes = [...pending.entries()]
+      const flushed = new Map<string, { file: LocalFile; provisionalMetadata: string }>()
+      const directories = new Set<string>()
+      const addDirectories = (target: string) => {
+        for (let directory = dirname(target); ; directory = dirname(directory)) {
+          directories.add(directory)
+          if (directory === root || directory.length <= root.length) break
+        }
+      }
+      const adopted = [...kept].map((path) => resolveInRoot(root, path))
+      await eachBounded([...writes.map(([, entry]) => entry.temporary), ...adopted], syncFile)
+      kept.clear()
+      for (const target of adopted) addDirectories(target)
+      await eachBounded(writes, async ([path, entry]) => {
+        // Checked again at the rename, so a link raced in since the write is still refused.
+        resolveInRoot(root, path)
+        await rename(entry.temporary, entry.target)
+        pending.delete(path)
+        const file = localFile(path, await lstat(entry.target, { bigint: true }))
+        flushed.set(path, { file, provisionalMetadata: entry.provisional.metadata })
+        addDirectories(entry.target)
+      })
+      await eachBounded([...directories], syncDirectory)
+      if (removals.size > 0) {
+        const changed = new Set<string>()
+        for (const path of removals) {
+          const target = resolveInRoot(root, path)
+          rmSync(target, { force: true })
+          removals.delete(path)
+          changed.add(dirname(target))
+        }
+        await eachBounded([...changed], syncDirectory)
+      }
+      return flushed
+    },
+
+    /** Drops what was not flushed: the temporary files go, and nothing is removed. */
+    discard(): void {
+      for (const path of pending.keys()) discardPending(path)
+      removals.clear()
+      kept.clear()
+    },
+  }
+}
+
+/**
+ * Runs `run` over `items`, at most FLUSH_CONCURRENCY at a time. After a failure no new item starts;
+ * the ones running finish, and then the first failure is thrown, so nothing is still in flight when
+ * the caller discards what is left.
+ */
+async function eachBounded<T>(items: readonly T[], run: (item: T) => Promise<void>) {
+  let next = 0
+  let failure: { error: unknown } | undefined
+  const worker = async () => {
+    while (!failure && next < items.length) {
+      const item = items[next++]!
+      try {
+        await run(item)
+      } catch (error) {
+        failure ??= { error }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(FLUSH_CONCURRENCY, items.length) }, worker))
+  if (failure) throw failure.error
+}
+
+async function syncFile(path: string): Promise<void> {
+  const handle = await open(path, 'r+')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+/** How old an engine temporary file must be before a scan removes it as a crash's leftover. */
+export const STALE_TEMPORARY_MS = 60_000
+
+/** Removes the engine temporary files among `paths` (absolute) that are older than a minute. */
+export async function removeStaleTemporaries(paths: readonly string[]): Promise<void> {
+  const now = Date.now()
+  for (const path of paths) {
+    try {
+      const stat = await lstat(path)
+      if (stat.isFile() && now - stat.mtimeMs >= STALE_TEMPORARY_MS) await rm(path, { force: true })
+    } catch {
+      // Gone already.
+    }
+  }
+}
+
+/** Flushes a directory's entries where the platform allows it; best effort, as for the state file. */
+async function syncDirectory(directory: string): Promise<void> {
+  if (process.platform === 'win32') return
+  let handle
+  try {
+    handle = await open(directory, 'r')
+    await handle.sync()
+  } catch {
+    // Some filesystems refuse fsync on a directory; the files themselves are flushed.
+  } finally {
+    await handle?.close()
+  }
 }

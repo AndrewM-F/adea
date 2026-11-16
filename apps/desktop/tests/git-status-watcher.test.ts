@@ -32,7 +32,6 @@ import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authori
 import { registerGitRuntime } from '../shell/src/dev-runtime/git/register'
 import {
   STATUS_WATCHER_LIMITS,
-  createRefreshGate,
   createWorktreeStatusWatcher,
   worktreeStatusFingerprint,
   type OpenWatcher,
@@ -106,27 +105,15 @@ function watcherRoot(): string {
   return root
 }
 
-/** Drains pending microtasks until the predicate holds (or gives up). */
-async function flushUntil(predicate: () => boolean): Promise<void> {
-  for (let round = 0; round < 50 && !predicate(); round += 1) {
-    await Promise.resolve()
-  }
-}
-
 describe('burst coalescing', () => {
-  test('a thousand-event burst schedules one window, invalidates once, refreshes once', async () => {
+  test('a thousand-event burst schedules one window and invalidates once, running nothing', () => {
     const clock = manualClock()
     const handle = scriptedWatcher()
     const events: StatusWatchEvent[] = []
-    let reads = 0
-    const watcher = createWorktreeStatusWatcher<string>({
+    const watcher = createWorktreeStatusWatcher({
       worktreeId: 'wt-1',
       generation: 3,
       canonicalRoot: watcherRoot(),
-      readStatus: async () => {
-        reads += 1
-        return `status-${reads}`
-      },
       onChange: (event) => events.push(event),
       openWatcher: handle.open,
       now: clock.now,
@@ -138,89 +125,49 @@ describe('burst coalescing', () => {
     // pending window the entire time.
     for (let index = 0; index < 1000; index += 1) handle.fire()
     expect(clock.pendingTimers).toBe(1)
-    // The window has not elapsed: nothing invalidated, nothing read.
-    expect(watcher.cached()).toBeUndefined()
-    expect(reads).toBe(0)
-    // One tick under the window: still pending, nothing read.
+    // One tick under the window: still pending, nothing announced.
     clock.advance(STATUS_WATCHER_LIMITS.coalesceMs - 1)
     expect(clock.pendingTimers).toBe(1)
-    expect(reads).toBe(0)
-    // The window elapses: exactly one invalidation, exactly one read.
+    expect(events).toEqual([])
+    // The window elapses: exactly one invalidation, and nothing left scheduled.
     clock.advance(1)
-    await flushUntil(() => reads > 0)
-    await flushUntil(() => watcher.cached() !== undefined)
-    expect(reads).toBe(1)
-    expect(watcher.cached()).toBe('status-1')
     expect(clock.pendingTimers).toBe(0)
+    expect(events).toEqual([
+      { worktreeId: 'wt-1', generation: 3, revision: 1, reason: 'tree_changed' },
+    ])
     // Events landing after the tick start a NEW window.
     handle.fire()
     expect(clock.pendingTimers).toBe(1)
-    // The invalidation was announced once, with the fenced generation.
-    const treeChanged = events.filter((event) => event.reason === 'tree_changed')
-    expect(treeChanged.length).toBe(1)
-    expect(treeChanged[0]).toMatchObject({ worktreeId: 'wt-1', generation: 3, revision: 2 })
     clock.advance(STATUS_WATCHER_LIMITS.coalesceMs)
-    await flushUntil(() => reads > 1)
-    expect(reads).toBe(2)
-    expect(events.filter((event) => event.reason === 'refreshed').length).toBe(1)
+    expect(events.map((event) => event.reason)).toEqual(['tree_changed', 'tree_changed'])
     watcher.stop()
   })
 })
 
 describe('generation fencing', () => {
-  test('an in-flight refresh from a fenced generation never publishes', async () => {
+  test('a refence announces the new generation once, and later events carry it', () => {
     const clock = manualClock()
     const handle = scriptedWatcher()
-    const resolvers: Array<(value: string | undefined) => void> = []
-    const watcher = createWorktreeStatusWatcher<string>({
+    const events: StatusWatchEvent[] = []
+    const watcher = createWorktreeStatusWatcher({
       worktreeId: 'wt-1',
       generation: 7,
       canonicalRoot: watcherRoot(),
-      readStatus: () =>
-        new Promise<string | undefined>((resolve) => {
-          resolvers.push(resolve)
-        }),
+      onChange: (event) => events.push(event),
       openWatcher: handle.open,
       now: clock.now,
       schedule: clock.schedule,
     })
     watcher.start()
-    const pending = watcher.refresh()
-    await flushUntil(() => resolvers.length === 1)
-    // The read is stuck in flight; the worktree is re-fenced underneath it.
     watcher.refence(8)
-    expect(watcher.snapshot()).toMatchObject({ generation: 8, stale: true })
-    resolvers[0]!('status-from-generation-7')
-    // The result describes the dead generation: discarded, never published.
-    expect(await pending).toBeUndefined()
-    expect(watcher.cached()).toBeUndefined()
-    // A post-fence refresh publishes normally under the new generation.
-    const fresh = watcher.refresh()
-    await flushUntil(() => resolvers.length === 2)
-    resolvers[1]!('status-from-generation-8')
-    expect(await fresh).toBe('status-from-generation-8')
-    expect(watcher.snapshot().cachedGeneration).toBe(8)
-    watcher.stop()
-  })
-
-  test('a completed cache entry dies with its generation', async () => {
-    const clock = manualClock()
-    const handle = scriptedWatcher()
-    const watcher = createWorktreeStatusWatcher<string>({
-      worktreeId: 'wt-1',
-      generation: 1,
-      canonicalRoot: watcherRoot(),
-      readStatus: async () => 'status-v1',
-      openWatcher: handle.open,
-      now: clock.now,
-      schedule: clock.schedule,
-    })
-    watcher.start()
-    await watcher.refresh()
-    expect(watcher.snapshot().cachedGeneration).toBe(1)
-    watcher.refence(2)
-    expect(watcher.cached()).toBeUndefined()
-    expect(watcher.snapshot().stale).toBe(true)
+    watcher.refence(8)
+    handle.fire()
+    clock.advance(STATUS_WATCHER_LIMITS.coalesceMs)
+    expect(events.map((event) => [event.reason, event.generation])).toEqual([
+      ['refenced', 8],
+      ['tree_changed', 8],
+    ])
+    expect(watcher.snapshot()).toMatchObject({ generation: 8, mode: 'watching', revision: 2 })
     watcher.stop()
   })
 })
@@ -231,11 +178,10 @@ describe('degraded fingerprint lane', () => {
     const root = watcherRoot()
     try {
       const events: StatusWatchEvent[] = []
-      const watcher = createWorktreeStatusWatcher<string>({
+      const watcher = createWorktreeStatusWatcher({
         worktreeId: 'wt-1',
         generation: 1,
         canonicalRoot: root,
-        readStatus: async () => 'status',
         onChange: (event) => events.push(event),
         openWatcher: () => undefined,
         now: clock.now,
@@ -245,15 +191,15 @@ describe('degraded fingerprint lane', () => {
       expect(watcher.snapshot().mode).toBe('degraded')
       expect(events.map((event) => event.reason)).toContain('degraded')
       // Baseline fingerprint taken; a real tree change is invisible until
-      // the 60-second floor elapses — no matter how often it is read.
+      // the 60-second floor elapses — no matter how often it is checked.
       writeFileSync(join(root, 'changed.txt'), 'one')
       utimesSync(join(root, '.git', 'index'), new Date(clock.now()), new Date(clock.now()))
       clock.advance(30_000)
-      expect(watcher.cached()).toBeUndefined()
+      watcher.check()
+      expect(events.filter((event) => event.reason === 'tree_changed').length).toBe(0)
       clock.advance(31_000)
-      watcher.cached()
+      watcher.check()
       // The floor elapsed AND the fingerprint moved: invalidated.
-      expect(watcher.snapshot().stale).toBe(true)
       expect(events.filter((event) => event.reason === 'tree_changed').length).toBe(1)
       watcher.stop()
     } finally {
@@ -261,12 +207,12 @@ describe('degraded fingerprint lane', () => {
     }
   })
 
-  test('an unchanged tree never invalidates, however often it is read', () => {
+  test('an unchanged tree never invalidates, however often it is checked', () => {
     const clock = manualClock()
     const root = watcherRoot()
     try {
       const events: StatusWatchEvent[] = []
-      const watcher = createWorktreeStatusWatcher<string>({
+      const watcher = createWorktreeStatusWatcher({
         worktreeId: 'wt-1',
         generation: 1,
         canonicalRoot: root,
@@ -278,7 +224,7 @@ describe('degraded fingerprint lane', () => {
       watcher.start()
       for (let day = 0; day < 5; day += 1) {
         clock.advance(STATUS_WATCHER_LIMITS.fingerprintMinIntervalMs + 1)
-        watcher.cached()
+        watcher.check()
       }
       expect(events.filter((event) => event.reason === 'tree_changed').length).toBe(0)
       watcher.stop()
@@ -291,7 +237,7 @@ describe('degraded fingerprint lane', () => {
     const clock = manualClock()
     const handle = scriptedWatcher()
     const events: StatusWatchEvent[] = []
-    const watcher = createWorktreeStatusWatcher<string>({
+    const watcher = createWorktreeStatusWatcher({
       worktreeId: 'wt-1',
       generation: 1,
       canonicalRoot: watcherRoot(),
@@ -301,10 +247,12 @@ describe('degraded fingerprint lane', () => {
       schedule: clock.schedule,
     })
     watcher.start()
+    handle.fire()
     handle.fail()
     expect(watcher.snapshot().mode).toBe('degraded')
     expect(events.filter((event) => event.reason === 'degraded').length).toBe(1)
-    // Events after the death are not watching events; nothing re-fires.
+    // The pending window died with the watcher; events after the death are not watching events.
+    expect(clock.pendingTimers).toBe(0)
     handle.fire()
     expect(clock.pendingTimers).toBe(0)
     handle.fail()
@@ -313,125 +261,32 @@ describe('degraded fingerprint lane', () => {
   })
 })
 
-describe('refresh dedup and the bounded gate', () => {
-  test('concurrent refreshes dedupe onto one read; the gate caps concurrency', async () => {
-    const clock = manualClock()
-    const handle = scriptedWatcher()
-    const gate = createRefreshGate(1)
-    const resolvers: Array<(value: string | undefined) => void> = []
-    const watcher = createWorktreeStatusWatcher<string>({
-      worktreeId: 'wt-1',
-      generation: 1,
-      canonicalRoot: watcherRoot(),
-      readStatus: () =>
-        new Promise<string | undefined>((resolve) => {
-          resolvers.push(resolve)
-        }),
-      openWatcher: handle.open,
-      gate,
-      now: clock.now,
-      schedule: clock.schedule,
-    })
-    watcher.start()
-    const first = watcher.refresh()
-    await flushUntil(() => resolvers.length === 1)
-    const second = watcher.refresh()
-    expect(second).toBe(first)
-    resolvers[0]!('status-once')
-    expect(await first).toBe('status-once')
-    expect(await second).toBe('status-once')
-    expect(resolvers.length).toBe(1)
-    expect(watcher.cached()).toBe('status-once')
-    // A finished refresh clears the dedupe slot; the next call reads again.
-    const third = watcher.refresh()
-    await flushUntil(() => resolvers.length === 2)
-    resolvers[1]!('status-once-again')
-    expect(await third).toBe('status-once-again')
-    watcher.stop()
-  })
-
-  test('a shared gate with one slot serializes two watchers', async () => {
-    const gate = createRefreshGate(1)
-    let releaseA: ((value: string | undefined) => void) | undefined
-    let readB: (() => void) | undefined
-    const clock = manualClock()
-    const watcherA = createWorktreeStatusWatcher<string>({
-      worktreeId: 'wt-a',
-      generation: 1,
-      canonicalRoot: watcherRoot(),
-      readStatus: () =>
-        new Promise<string | undefined>((resolve) => {
-          releaseA = resolve
-        }),
-      openWatcher: () => undefined,
-      gate,
-      now: clock.now,
-      schedule: clock.schedule,
-    })
-    const watcherB = createWorktreeStatusWatcher<string>({
-      worktreeId: 'wt-b',
-      generation: 1,
-      canonicalRoot: watcherRoot(),
-      readStatus: () =>
-        new Promise<string | undefined>((resolve) => {
-          readB = () => resolve('b')
-        }),
-      openWatcher: () => undefined,
-      gate,
-      now: clock.now,
-      schedule: clock.schedule,
-    })
-    const a = watcherA.refresh()
-    await flushUntil(() => releaseA !== undefined)
-    const b = watcherB.refresh()
-    await flushUntil(() => gate.waiting === 1)
-    // B waits for the single slot while A holds it.
-    expect(gate.active).toBe(1)
-    expect(gate.waiting).toBe(1)
-    releaseA?.('a')
-    expect(await a).toBe('a')
-    await flushUntil(() => readB !== undefined)
-    readB?.()
-    expect(await b).toBe('b')
-    expect(gate.active).toBe(0)
-    watcherA.stop()
-    watcherB.stop()
-  })
-})
-
 describe('manual invalidation, stop, and restart', () => {
-  test('invalidate clears the cache; stop is loud once and restart rewatches', async () => {
+  test('invalidate announces at once; stop is silent and restart rewatches', () => {
     const clock = manualClock()
     const handle = scriptedWatcher()
     const events: StatusWatchEvent[] = []
-    const watcher = createWorktreeStatusWatcher<string>({
+    const watcher = createWorktreeStatusWatcher({
       worktreeId: 'wt-1',
       generation: 1,
       canonicalRoot: watcherRoot(),
-      readStatus: async () => 'status',
       onChange: (event) => events.push(event),
       openWatcher: handle.open,
       now: clock.now,
       schedule: clock.schedule,
     })
     watcher.start()
-    await watcher.refresh()
-    expect(watcher.cached()).toBe('status')
     watcher.invalidate()
-    expect(watcher.cached()).toBeUndefined()
-    // Stopping with a dirty (invalidated) cache is silent; a held cache
-    // announces `stopped` exactly once.
-    await watcher.refresh()
+    expect(events.map((event) => event.reason)).toEqual(['tree_changed'])
     watcher.stop()
     expect(watcher.snapshot().mode).toBe('stopped')
-    expect(events.filter((event) => event.reason === 'stopped').length).toBe(1)
     expect(handle.closed()).toBe(true)
-    // Idempotent stop; restart rewatches cleanly.
+    // A stopped watcher announces nothing; stop is idempotent; restart rewatches cleanly.
+    watcher.invalidate()
     watcher.stop()
+    expect(events.length).toBe(1)
     watcher.start()
     expect(watcher.snapshot().mode).toBe('watching')
-    await watcher.refresh()
-    expect(watcher.cached()).toBe('status')
     watcher.stop()
   })
 
@@ -439,7 +294,7 @@ describe('manual invalidation, stop, and restart', () => {
     const clock = manualClock()
     const handle = scriptedWatcher()
     const events: StatusWatchEvent[] = []
-    const watcher = createWorktreeStatusWatcher<string>({
+    const watcher = createWorktreeStatusWatcher({
       worktreeId: 'wt-1',
       generation: 1,
       canonicalRoot: watcherRoot(),
@@ -917,15 +772,8 @@ describe('production construction (git registrar lane)', () => {
         requireNativeWatching()
         return fixture.events.some((event) => event.reason === 'tree_changed')
       }, remaining())
-      await waitUntil(() => {
-        requireNativeWatching()
-        return fixture.events.some((event) => event.reason === 'refreshed')
-      }, remaining())
-      expect(fixture.registered.statusWatchers.snapshot(WATCHTREE_ID)).toMatchObject({
-        generation: 1,
-        stale: false,
-        cachedGeneration: 1,
-      })
+      // The lane only invalidates: no status read of its own follows the event.
+      expect(fixture.events.every((event) => event.reason === 'tree_changed')).toBe(true)
       for (const event of fixture.events) expect(event.generation).toBe(1)
     } finally {
       fixture.registered.statusWatchers.stopAll()
@@ -933,20 +781,18 @@ describe('production construction (git registrar lane)', () => {
     }
   }, 20_000)
 
-  test('a generation move refences the lane: the old cache dies, events carry the new generation', async () => {
+  test('a generation move refences the lane: events carry the new generation', async () => {
     const clock = manualClock()
     const handle = recordingWatcher()
     const fixture = watcherFixture({ openWatcher: handle.open, schedule: clock.schedule })
     try {
       expect((await fixture.dispatch(1)).ok).toBe(true)
       expect(handle.opened()).toBe(1)
-      // A tree event fills the cache under generation 1 (a real status read
-      // through the registered provider).
       handle.fire()
       clock.advance(STATUS_WATCHER_LIMITS.coalesceMs)
-      await waitUntil(
-        () => fixture.registered.statusWatchers.snapshot(WATCHTREE_ID)?.stale === false
-      )
+      expect(fixture.events.map((event) => [event.reason, event.generation])).toEqual([
+        ['tree_changed', 1],
+      ])
       // The live record moves: the next dispatch re-proves and refences.
       fixture.setRecord({
         canonicalRoot: fixture.repoPath,
@@ -957,7 +803,7 @@ describe('production construction (git registrar lane)', () => {
       expect((await fixture.dispatch(2)).ok).toBe(true)
       expect(fixture.registered.statusWatchers.snapshot(WATCHTREE_ID)).toMatchObject({
         generation: 2,
-        stale: true,
+        mode: 'watching',
       })
       expect(
         fixture.events.some((event) => event.reason === 'refenced' && event.generation === 2)
@@ -982,7 +828,7 @@ describe('production construction (git registrar lane)', () => {
       expect((await fixture.dispatch(1)).ok).toBe(true)
       expect(fixture.registered.statusWatchers.snapshot(WATCHTREE_ID)).toBeDefined()
       // The record disappears: even the refused command reconciles first —
-      // the watcher is stopped and its cache discarded with it.
+      // the watcher is stopped and discarded.
       fixture.setRecord(undefined)
       expect((await fixture.dispatch(1)).ok).toBe(false)
       expect(fixture.registered.statusWatchers.snapshot(WATCHTREE_ID)).toBeUndefined()

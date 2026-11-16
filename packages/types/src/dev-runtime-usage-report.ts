@@ -91,21 +91,6 @@ export type UsageAppState = Readonly<{
   sources: readonly string[]
 }>
 
-const counts = (item: Record<string, unknown>, path: string) => {
-  for (const key of [
-    'inputTokens',
-    'outputTokens',
-    'cacheCreationTokens',
-    'cacheReadTokens',
-    'totalTokens',
-    'costMicros',
-  ]) {
-    const value = item[key]
-    if (typeof value !== 'string' || !uint64Pattern.test(value) || value.length > 24)
-      fail(`${path}.${key}`, 'expected a decimal count')
-  }
-}
-
 const COUNT_KEYS = [
   'inputTokens',
   'outputTokens',
@@ -118,6 +103,10 @@ const COUNT_KEYS = [
 const decimal = (value: unknown, path: string) => {
   if (typeof value !== 'string' || !uint64Pattern.test(value) || value.length > 24)
     fail(path, 'expected a decimal count')
+}
+
+const counts = (item: Record<string, unknown>, path: string) => {
+  for (const key of COUNT_KEYS) decimal(item[key], `${path}.${key}`)
 }
 
 function list<T>(

@@ -13,56 +13,14 @@ import {
   resolveCloudOrigin,
   resolveShellCloudOrigin,
 } from '../../../scripts/cloud-config.mjs'
-import {
-  type CloudWorkspaceEntry,
-  createCloudIdentityVerifier,
-} from '../dev-runtime/channel/identity'
+// Each command loads only the modules it uses (`await import` in its case below): `adea --help`
+// and `adea status` start without the Pi device, the updater or the relay, which `serve` needs.
+import type { CloudWorkspaceEntry } from '../dev-runtime/channel/identity'
 import type { VaultKeyStore } from '../dev-runtime/vault'
-import { resolvePiHostBundle } from '../pi-device'
-import {
-  CliSecretStoreError,
-  openCliSecretStore,
-  parseSecretStoreKind,
-  type CliSecretStoreKind,
-} from './secret-store'
-import { runProviderCommand } from './provider'
-import { openRunDeviceSession, parseRunModel, runLeadTurnOnce, RunError } from './run'
-import { startServe, type ServeHandle } from './serve'
-import {
-  installService,
-  selfCommand,
-  servicePlan,
-  uninstallService,
-  type ServiceRunner,
-} from './service'
-import {
-  beginCliSignIn,
-  CLI_SHELL_ORIGIN,
-  createCliSessionBroker,
-  liveCliSession,
-  signOutCli,
-} from './sign-in'
-import {
-  cliPlatform,
-  defaultUpdateChannel,
-  locateCliInstall,
-  parseCliUpdateChannel,
-  updateCli,
-  type CliUpdateRun,
-} from './update'
-import {
-  cliDataDir,
-  decideRelaySession,
-  cliSyncFolderConflict,
-  isCliSyncFolder,
-  processAlive,
-  readApprovedRelaySessions,
-  readCliConfig,
-  readRelayApprovals,
-  readServeStatus,
-  requestRelayRevocation,
-  writeCliConfig,
-} from './state'
+import type { CliSecretStoreKind } from './secret-store'
+import type { ServeHandle, startServe } from './serve'
+import type { ServiceRunner } from './service'
+import type { CliUpdateRun } from './update'
 
 // A release bundle (scripts/cli.mjs) defines the planned release version, which carries the
 // -dev.N suffix of a dev release; a checkout run reports the package version.
@@ -82,6 +40,8 @@ export const HEADLESS_UNAVAILABLE_FEATURES = [
 /** How long `adea sessions revoke` waits for serve to sign the revoking keyring revision. */
 const REVOKE_WAIT_MS = 30_000
 const REVOKE_POLL_MS = 500
+/** How often a running serve marks its lock as held (well inside SERVE_LOCK_STALE_MS). */
+const SERVE_LOCK_TOUCH_MS = 30_000
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -153,6 +113,37 @@ type Parsed = { positionals: string[]; flags: Map<string, string | true> }
 
 const VALUE_FLAGS = new Set(['secret-store', 'port', 'name', 'channel', 'model'])
 
+/**
+ * The options and the most words each command takes after its name. Anything else is a usage
+ * error, so a mistyped `--prot 4000` or a stray word is refused rather than silently ignored.
+ * `--secret-store` is accepted everywhere.
+ */
+const COMMAND_SHAPES: Readonly<
+  Record<string, Readonly<{ flags?: readonly string[]; words: number }>>
+> = {
+  login: { words: 0 },
+  logout: { words: 0 },
+  workspace: { words: 2 },
+  sync: { words: 2 },
+  serve: { flags: ['port', 'name'], words: 0 },
+  status: { flags: ['json'], words: 0 },
+  sessions: { words: 2 },
+  provider: { words: 2 },
+  run: { flags: ['model'], words: Number.POSITIVE_INFINITY },
+  service: { flags: ['port', 'name'], words: 1 },
+  update: { flags: ['check', 'channel'], words: 0 },
+}
+
+function checkCommandShape(command: string, words: readonly string[], parsed: Parsed): void {
+  const shape = COMMAND_SHAPES[command]
+  if (!shape) return
+  for (const flag of parsed.flags.keys())
+    if (flag !== 'secret-store' && !shape.flags?.includes(flag))
+      throw new UsageError(`adea ${command} has no --${flag} option`)
+  if (words.length > shape.words)
+    throw new UsageError(`adea ${command}: unexpected "${words[shape.words]}"`)
+}
+
 export function parseArguments(argv: readonly string[]): Parsed {
   const positionals: string[] = []
   const flags = new Map<string, string | true>()
@@ -162,14 +153,18 @@ export function parseArguments(argv: readonly string[]): Parsed {
     else if (argument === '-h') flags.set('help', true)
     else if (argument.startsWith('--')) {
       const [name, inline] = argument.slice(2).split(/=(.*)/s, 2) as [string, string | undefined]
+      if (name === '') throw new UsageError('-- is not an option')
       if (VALUE_FLAGS.has(name)) {
         const value = inline ?? argv[index + 1]
         if (value === undefined || (inline === undefined && value.startsWith('--')))
           throw new UsageError(`--${name} needs a value`)
         if (inline === undefined) index += 1
         flags.set(name, value)
-      } else flags.set(name, true)
-    } else positionals.push(argument)
+      } else if (inline !== undefined) throw new UsageError(`--${name} takes no value`)
+      else flags.set(name, true)
+    } else if (argument.length > 1 && argument.startsWith('-'))
+      throw new UsageError(`unknown option ${argument}`)
+    else positionals.push(argument)
   }
   return { positionals, flags }
 }
@@ -217,7 +212,10 @@ export function resolveCliCloudOrigin(
 
 export function waitForSignal(
   handle: ServeHandle,
-  onSignal: (signal: 'SIGINT' | 'SIGTERM', listener: () => void) => void = (signal, listener) => {
+  onSignal: (signal: 'SIGINT' | 'SIGTERM' | 'SIGHUP', listener: () => void) => void = (
+    signal,
+    listener
+  ) => {
     process.once(signal, listener)
   }
 ): Promise<void> {
@@ -235,10 +233,13 @@ export function waitForSignal(
     }
     onSignal('SIGINT', stop)
     onSignal('SIGTERM', stop)
+    // Closing the terminal a foreground serve runs in: stop cleanly, so its status and lock say so.
+    if (process.platform !== 'win32') onSignal('SIGHUP', stop)
   })
 }
 
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
+  let secretStoreError: (abstract new (...args: never[]) => Error) | undefined
   let parsed: Parsed
   try {
     parsed = parseArguments(argv)
@@ -258,9 +259,21 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     return command === undefined && !flags.has('help') ? 2 : 0
   }
 
+  try {
+    checkCommandShape(command, rest, parsed)
+  } catch (error) {
+    io.err((error as Error).message)
+    io.err(USAGE)
+    return 2
+  }
+
+  const { cliDataDir, readCliConfig, writeCliConfig } = await import('./state')
   const dataDir = cliDataDir(io.environment)
   const config = readCliConfig(dataDir)
   try {
+    const { CliSecretStoreError, openCliSecretStore, parseSecretStoreKind } =
+      await import('./secret-store')
+    secretStoreError = CliSecretStoreError
     const flagStore = flags.get('secret-store')
     const chosen =
       parseSecretStoreKind(typeof flagStore === 'string' ? flagStore : undefined) ??
@@ -280,6 +293,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
 
     switch (command) {
       case 'login': {
+        const { beginCliSignIn, createCliSessionBroker } = await import('./sign-in')
         const store = openStore()
         const { cloudOrigin } = origin()
         const signIn = await beginCliSignIn({
@@ -309,6 +323,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return 0
       }
       case 'logout': {
+        const { createCliSessionBroker, signOutCli } = await import('./sign-in')
         const { cloudOrigin } = origin()
         const result = await signOutCli({
           cloudOrigin,
@@ -324,6 +339,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           throw new UsageError('adea workspace list|use [<id>]')
         if (action === 'use' && id !== undefined && !UUID.test(id))
           throw new UsageError('adea workspace use <id> needs a workspace id')
+        const [{ CLI_SHELL_ORIGIN, liveCliSession }, { createCloudIdentityVerifier }] =
+          await Promise.all([import('./sign-in'), import('../dev-runtime/channel/identity')])
         const store = openStore()
         const session = liveCliSession(store)
         if (!session) {
@@ -392,6 +409,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           return 0
         }
         if (action !== 'use' || !folder) throw new UsageError('adea sync use <dir>|off')
+        const { cliSyncFolderConflict, isCliSyncFolder } = await import('./state')
         const root = resolvePath(folder)
         if (!isCliSyncFolder(root)) throw new UsageError('adea sync use needs a folder, not /')
         // The data directory holds keys and sessions; syncing it, or a folder inside it, would
@@ -422,17 +440,18 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return 0
       }
       case 'serve': {
+        const [{ acquireServeLock }, { resolvePiHostBundle }] = await Promise.all([
+          import('./state'),
+          import('../pi-device'),
+        ])
         const store = openStore()
         const { cloudOrigin, release } = origin()
         const port = portOption(flags)
-        const running = readServeStatus(dataDir)
-        if (
-          running &&
-          running.status !== 'stopped' &&
-          processAlive(running.pid) &&
-          running.pid !== process.pid
-        ) {
-          io.err(`adea serve is already running (pid ${running.pid})`)
+        // One serve per data directory: a second one (the service and a manual run) would pair and
+        // relay the same machine twice.
+        const lock = acquireServeLock(dataDir)
+        if ('heldBy' in lock) {
+          io.err(`adea serve is already running (pid ${lock.heldBy})`)
           return 1
         }
         const packagedBundle = join(io.entryDir, 'pi-host', 'pi-host.js')
@@ -441,7 +460,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           io.entryDir,
           (io.platform ?? process.platform) === 'win32' ? 'bun.exe' : 'bun'
         )
-        const handle = (io.serve ?? startServe)({
+        const handle = (io.serve ?? (await import('./serve')).startServe)({
           dataDir,
           cloudOrigin,
           store,
@@ -458,10 +477,18 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           log: (line) => io.err(`adea: ${line}`),
           fetchImpl: io.fetchImpl,
         })
-        await (io.waitForStop ?? waitForSignal)(handle)
+        const touch = setInterval(() => lock.touch(), SERVE_LOCK_TOUCH_MS)
+        try {
+          await (io.waitForStop ?? waitForSignal)(handle)
+        } finally {
+          clearInterval(touch)
+          lock.release()
+        }
         return 0
       }
       case 'status': {
+        const [{ processAlive, readRelayApprovals, readServeStatus }, { liveCliSession }] =
+          await Promise.all([import('./state'), import('./sign-in')])
         const current = readCliConfig(dataDir)
         let signedIn: string
         try {
@@ -506,6 +533,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       case 'run': {
         const prompt = rest.join(' ').trim()
         if (!prompt) throw new UsageError('adea run "<prompt>" [--model msel_<id>:<revision>]')
+        const { openRunDeviceSession, parseRunModel, runLeadTurnOnce, RunError } =
+          await import('./run')
         const modelFlag = flags.get('model')
         let model: ReturnType<typeof parseRunModel> | undefined
         try {
@@ -513,6 +542,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         } catch {
           throw new UsageError('--model takes a model selection: msel_<32 hex>:<revision>')
         }
+        const { processAlive, readServeStatus } = await import('./state')
         const serve = readServeStatus(dataDir)
         if (!serve || serve.status === 'stopped' || !processAlive(serve.pid)) {
           io.err('adea serve is not running: start it, then run the check again')
@@ -557,6 +587,14 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       }
       case 'sessions': {
         const [action, code] = rest
+        const {
+          decideRelaySession,
+          processAlive,
+          readApprovedRelaySessions,
+          readRelayApprovals,
+          readServeStatus,
+          requestRelayRevocation,
+        } = await import('./state')
         if (action === undefined) {
           const { pending } = readRelayApprovals(dataDir)
           if (pending.length === 0) io.out('No session is waiting for approval.')
@@ -613,6 +651,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return 0
       }
       case 'provider': {
+        const { runProviderCommand } = await import('./provider')
         const store = openStore()
         const { cloudOrigin } = origin()
         return await runProviderCommand({
@@ -633,6 +672,8 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           throw new UsageError('adea service install|uninstall')
         const port = portOption(flags)
         const name = flags.get('name')
+        const { installService, selfCommand, servicePlan, uninstallService } =
+          await import('./service')
         const plan = servicePlan({
           platform: io.platform ?? process.platform,
           command: [
@@ -662,6 +703,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       }
       case 'update': {
         if (rest.length > 0) throw new UsageError('adea update [--check] [--channel <channel>]')
+        const [
+          { cliPlatform, defaultUpdateChannel, locateCliInstall, parseCliUpdateChannel, updateCli },
+          { servicePlan },
+        ] = await Promise.all([import('./update'), import('./service')])
         const flagChannel = flags.get('channel')
         let chosenChannel
         try {
@@ -735,7 +780,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       io.err(USAGE)
       return 2
     }
-    if (error instanceof CliSecretStoreError) {
+    if (secretStoreError && error instanceof secretStoreError) {
       io.err(error.message)
       return 1
     }
@@ -748,9 +793,25 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
 export async function readSecretFromTerminal(question: string): Promise<string | null> {
   const stdin = process.stdin
   if (!stdin.isTTY) {
-    const text = await new Response(Bun.stdin.stream()).text()
-    const line = text.split(/\r?\n/, 1)[0] ?? ''
-    return line === '' ? null : line
+    // Only the first line: a pipe that stays open after it (a script feeding more) never hangs.
+    const reader = Bun.stdin.stream().getReader()
+    const decoder = new TextDecoder()
+    let text = ''
+    try {
+      for (;;) {
+        const newline = text.search(/\r?\n/)
+        if (newline !== -1) {
+          text = text.slice(0, newline)
+          break
+        }
+        const chunk = await reader.read()
+        if (chunk.done) break
+        text += decoder.decode(chunk.value, { stream: true })
+      }
+    } finally {
+      void reader.cancel().catch(() => undefined)
+    }
+    return text === '' ? null : text
   }
   process.stderr.write(question)
   return await new Promise<string | null>((resolve) => {
@@ -758,7 +819,16 @@ export async function readSecretFromTerminal(question: string): Promise<string |
     stdin.setRawMode(true)
     stdin.resume()
     stdin.setEncoding('utf8')
+    // A signal while the key is typed must not leave the terminal without echo.
+    const signals = ['SIGTERM', 'SIGHUP'] as const
+    const interrupted = (signal: (typeof signals)[number]) => {
+      stdin.setRawMode(false)
+      process.stderr.write('\n')
+      process.exit(signal === 'SIGTERM' ? 143 : 129)
+    }
+    for (const signal of signals) process.once(signal, interrupted)
     const finish = (result: string | null) => {
+      for (const signal of signals) process.off(signal, interrupted)
       stdin.off('data', onData)
       stdin.setRawMode(false)
       stdin.pause()
@@ -778,6 +848,11 @@ export async function readSecretFromTerminal(question: string): Promise<string |
 }
 
 if (import.meta.main) {
+  // A last resort for a long-running serve: Bun ends the process on an unhandled rejection, which
+  // would take the Pi host and the relay down with one failed background step.
+  process.on('unhandledRejection', (error) => {
+    console.error(`adea: unexpected error: ${(error as Error)?.message ?? String(error)}`)
+  })
   const code = await runCli(process.argv.slice(2), {
     out: (line) => console.log(line),
     err: (line) => console.error(line),

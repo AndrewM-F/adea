@@ -12,6 +12,7 @@ import { devProjectDisplayName, type DevRuntimeService } from '../../platform'
 import { buildDevCommand } from '../../browser/command'
 import {
   ChatRuntimeError,
+  createBody,
   executeChatCommand,
   launchBody,
   makeChatUserInput,
@@ -68,12 +69,21 @@ function scopeMatches(left: Scope, right: Scope): boolean {
   )
 }
 
+// Parsed once per event: every projection compares each retained event a few
+// times, and parsing the decimal string was most of a draft keystroke's cost.
+const parsedSequences = new WeakMap<RuntimeEvent, bigint>()
+
 function eventSequence(event: RuntimeEvent): bigint {
-  try {
-    return BigInt(event.seq)
-  } catch {
-    return -1n
+  let parsed = parsedSequences.get(event)
+  if (parsed === undefined) {
+    try {
+      parsed = BigInt(event.seq)
+    } catch {
+      parsed = -1n
+    }
+    parsedSequences.set(event, parsed)
   }
+  return parsed
 }
 
 function compareEvents(left: RuntimeEvent, right: RuntimeEvent): number {
@@ -188,7 +198,14 @@ export function projectChatConversations(
     const project = projectsById.get(session.projectId)
     if (!project) continue
     const events = [...(input.events?.get(session.id) ?? [])]
-    const retentionEvents = events.toSorted(compareEvents)
+    // The window's ends by a linear scan; sorting a copy to read two elements
+    // cost a BigInt parse per comparison on every projection.
+    let oldest: RuntimeEvent | undefined
+    let newest: RuntimeEvent | undefined
+    for (const event of events) {
+      if (oldest === undefined || compareEvents(event, oldest) < 0) oldest = event
+      if (newest === undefined || compareEvents(event, newest) > 0) newest = event
+    }
     const draft = normalizeChatDraft(input.drafts?.get(session.id) ?? '')
     conversations.push({
       runtimeSessionId: session.id,
@@ -211,8 +228,8 @@ export function projectChatConversations(
       events,
       retention: {
         maxEvents: 1_000,
-        ...(retentionEvents[0] ? { oldestSequence: retentionEvents[0].seq } : {}),
-        ...(retentionEvents.at(-1) ? { newestSequence: retentionEvents.at(-1)!.seq } : {}),
+        ...(oldest ? { oldestSequence: oldest.seq } : {}),
+        ...(newest ? { newestSequence: newest.seq } : {}),
         // A projected event array has no proof that earlier retained windows
         // were loaded. Only the runtime-events-v1 stream can supply that fact.
         complete: false,
@@ -325,19 +342,28 @@ export function createChatConversationModel(
   const createRequests = new Map<string, CreateRequest>()
   const now = options.now ?? (() => new Date())
   const randomId = options.randomId ?? (() => crypto.randomUUID())
-  let selectedRuntimeSessionId: string | undefined
   let pasteBlockSequence = 0
 
-  const registry = (): ChatConversationProjection => {
+  const projectSessions = (only: readonly RuntimeSession[]): ChatConversationProjection => {
     const projectNames = options.projectNames?.()
     return projectChatConversations({
       scope,
       projects,
       ...(projectNames ? { projectNames } : {}),
-      sessions: [...sessions.values()],
+      sessions: only,
       events,
       drafts,
     })
+  }
+  const registry = (): ChatConversationProjection => projectSessions([...sessions.values()])
+  /**
+   * One session's conversation. Projecting every session to read one made a
+   * draft keystroke and each `remember` cost the whole registry (a session
+   * list remembered N sessions in O(N^2)).
+   */
+  const conversationOf = (runtimeSessionId: string): ChatConversation | undefined => {
+    const session = sessions.get(runtimeSessionId)
+    return session ? projectSessions([session]).conversations[0] : undefined
   }
   const loadHierarchy = async (): Promise<void> => {
     const projectPage = await executeChatCommand<DevRuntimePage<Project>>(
@@ -353,9 +379,7 @@ export function createChatConversationModel(
     projects.splice(0, projects.length, ...projectPage.items)
   }
   const requireConversation = (runtimeSessionId: string): ChatConversation => {
-    const conversation = registry().conversations.find(
-      (item) => item.runtimeSessionId === runtimeSessionId
-    )
+    const conversation = conversationOf(runtimeSessionId)
     if (!conversation)
       throw new ChatRuntimeError({
         code: 'not_found',
@@ -382,7 +406,6 @@ export function createChatConversationModel(
       })
     sessions.set(session.id, session)
     events.set(session.id, mergeSessionEvents(session.id, events.get(session.id) ?? [], newEvents))
-    selectedRuntimeSessionId = selectedRuntimeSessionId ?? session.id
     return requireConversation(session.id)
   }
   const refresh = async (runtimeSessionId: string): Promise<ChatConversation> => {
@@ -470,19 +493,7 @@ export function createChatConversationModel(
       const createCommand = buildDevCommand({
         operation: 'dev.session.create',
         scope,
-        body: {
-          projectId: input.projectId,
-          repoId: input.repoId,
-          worktreeId: input.worktreeId,
-          ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
-          ...(input.agentProfileId !== undefined ? { agentProfileId: input.agentProfileId } : {}),
-          ...(input.agentProfileVersion !== undefined
-            ? { agentProfileVersion: input.agentProfileVersion }
-            : {}),
-          ...(input.harnessInstallationId !== undefined
-            ? { harnessInstallationId: input.harnessInstallationId }
-            : {}),
-        },
+        body: createBody(input),
         idempotencyKey,
       })
       const created = await executeChatCommand<RuntimeSession>(service, createCommand)
@@ -758,11 +769,8 @@ export function createChatConversationModel(
     draft: string | ChatDraftValue,
     expectedRevision?: number
   ): ChatConversation | undefined => {
-    const current = registry().conversations.find(
-      (conversation) =>
-        conversation.runtimeSessionId === runtimeSessionId && conversation.generation === generation
-    )
-    if (!current) return undefined
+    const current = conversationOf(runtimeSessionId)
+    if (current?.generation !== generation) return undefined
     const revision = draftRevision(runtimeSessionId)
     if (expectedRevision !== undefined && expectedRevision !== revision) return undefined
     return setDraft(runtimeSessionId, draft)
@@ -827,7 +835,6 @@ export function createChatConversationModel(
           events.delete(id)
           drafts.delete(id)
           draftRevisions.delete(id)
-          if (selectedRuntimeSessionId === id) selectedRuntimeSessionId = undefined
         }
       }
       const pageIds = new Set(sessionPage.items.map((item) => item.id))
@@ -845,11 +852,7 @@ export function createChatConversationModel(
     draftRevision,
     createPasteBlockId,
     setDraftIfCurrent,
-    switchTo(runtimeSessionId) {
-      const conversation = requireConversation(runtimeSessionId)
-      selectedRuntimeSessionId = runtimeSessionId
-      return conversation
-    },
+    switchTo: requireConversation,
     resume: (runtimeSessionId, harnessRunId) =>
       mutateSession(runtimeSessionId, 'dev.session.resumeHarness', harnessRunId),
     cancel: (runtimeSessionId, harnessRunId) =>

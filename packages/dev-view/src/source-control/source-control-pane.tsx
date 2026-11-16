@@ -23,7 +23,7 @@ import {
   Show,
   createEffect,
   createMemo,
-  createResource,
+  createSelector,
   createSignal,
   on,
   onCleanup,
@@ -34,8 +34,10 @@ import { isMacPlatform } from '../keyboard'
 import { createStore, reconcile } from 'solid-js/store'
 
 import type { DevRuntimeService } from '../platform'
+import { createDebouncedRefresh, createLatest } from '../polling'
 import {
   branchLabel,
+  keepStatusEntries,
   changeEntries,
   changeLabel,
   commitHint,
@@ -71,15 +73,11 @@ import {
   cacheStatus,
   emptyStatusCache,
   invalidateStatus,
-  pushInvalidationDecision,
   refenceStatusCache,
   type StatusCacheSnapshot,
 } from '../files/status-cache'
-import {
-  executeOperation,
-  resolveWorktreeContext,
-  type WorktreeContext,
-} from '../files/worktree-context'
+import { executeOperation, type WorktreeContext } from '../files/worktree-context'
+import { createWorktreePaneContext } from '../files/worktree-pane-context'
 import '../files/files-pane.css'
 import { FileTypeIcon } from '../file-icons/file-icon'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -117,9 +115,6 @@ export type SourceControlPaneProps = Readonly<{
   worktreeId?: string
 }>
 
-/** First re-check while the selected session's worktree is not ready yet; doubles up to the cap. */
-const NOT_READY_RETRY_MS = 1_500
-const NOT_READY_RETRY_MAX_MS = 15_000
 /** Coalesces a burst of `git.statusInvalidated` pushes into one status read. */
 const PUSH_INVALIDATION_DEBOUNCE_MS = 150
 
@@ -132,7 +127,6 @@ function hunkButtonKey(position: DiffPosition): string {
 
 export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   const scope = () => props.runtime.preferenceScope?.()
-  const [worktree, setWorktree] = createSignal<WorktreeContext | undefined>()
   // The status cache follows the watcher lane's honesty contract (#399
   // residue): invalidation and failed refreshes turn it UNDEFINED — never a
   // stale listing labeled fresh — and only a successful dispatch through the
@@ -162,6 +156,14 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   // buttons themselves (no focus-managed layout element); j/k/n/p move real
   // DOM focus between the buttons and the visual highlight follows.
   const [diffFocus, setDiffFocus] = createSignal<DiffPosition | undefined>()
+  // A j/k move updates the two hunks it leaves and enters, not every hunk.
+  const isFocusedHunk = createSelector(
+    () => {
+      const focus = diffFocus()
+      return focus ? `${focus.group}:${focus.hunk}` : undefined
+    },
+    (key: string, focused) => key === focused
+  )
   const hunkButtons = new Map<string, HTMLButtonElement>()
   onCleanup(() => hunkButtons.clear())
   function moveKeyboardFocus(move: DiffMove): void {
@@ -175,65 +177,38 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   }
   const [diffTarget, setDiffTarget] = createSignal<string | undefined>()
   const [diffMode, setDiffMode] = createSignal<'worktree' | 'staged'>('worktree')
-  const [contextVersion, bumpContextVersion] = createSignal(0)
-  let diffRenderToken = 0
+  const diffRender = createLatest()
   const diffRenderer: DiffRenderModel = createDiffRenderModel()
   onCleanup(() => diffRenderer.dispose())
 
-  // ── Push invalidation (M12) ─────────────────────────────────────────────────
-  //
-  // When the shell's watcher lane publishes `git.statusInvalidated` over the
-  // authenticated event stream, this pane consumes the push through the same
-  // honesty contract as the watcher itself: a same-generation tree change
-  // kills the cache and repopulates through the capability-checked pull, a
-  // moved generation re-resolves the context (re-fence), and the watcher's
-  // own refreshed/stopped bookkeeping is ignored. Push never carries status
-  // bytes, and when the event surface is absent (web non-desktop runtime)
-  // the pane simply keeps generation-fenced pull.
-  let disposePush: (() => void) | undefined
-  let pushWired = false
-  let statusTimer: ReturnType<typeof setTimeout> | undefined
-  /** Coalesces a burst of invalidations (a checkout touches many paths) into one read. */
-  function scheduleStatusRefresh(): void {
-    if (statusTimer !== undefined) clearTimeout(statusTimer)
-    statusTimer = setTimeout(() => {
-      statusTimer = undefined
-      void refreshStatus()
-    }, PUSH_INVALIDATION_DEBOUNCE_MS)
-  }
-  function wirePushInvalidation(activeScope: Scope): void {
-    if (pushWired) return
-    pushWired = true
-    const events = props.runtime.events?.()
-    if (!events) return
-    disposePush = events.on('git.statusInvalidated', activeScope, (event) => {
-      const context = worktree()
-      if (!context) return
-      const decision = pushInvalidationDecision(context, event)
-      if (decision === 'invalidate') scheduleStatusRefresh()
-      else if (decision === 'refence') void refresh()
-    })
-  }
-  onCleanup(() => disposePush?.())
+  // Latest-wins guards: a status or history read that a newer one superseded
+  // (a refresh, a burst of push invalidations) publishes nothing, so an older
+  // reply never overwrites a newer one or lands on the worktree the person
+  // switched away from. Unmount retires them all.
+  const statusRead = createLatest()
+  const historyRead = createLatest()
+  // A burst of `git.statusInvalidated` pushes (a checkout touches many paths)
+  // is one status read, held while the window is hidden.
+  const scheduleStatusRefresh = createDebouncedRefresh(
+    () => refreshStatus(),
+    PUSH_INVALIDATION_DEBOUNCE_MS
+  )
 
-  // Latest-wins tokens: a context load, status read or history read that a
-  // newer one superseded (a session switch, a refresh, a burst of push
-  // invalidations) publishes nothing, so an older reply never overwrites a
-  // newer one or lands on the worktree the person switched away from.
-  let loadToken = 0
-  let statusToken = 0
-  let historyToken = 0
-  let loadedWorktreeId: string | undefined | null = null
-  let currentLoad: Promise<void> = Promise.resolve()
-  let retryTimer: ReturnType<typeof setTimeout> | undefined
-  let retryDelay = NOT_READY_RETRY_MS
-  onCleanup(() => {
-    loadToken += 1
-    statusToken += 1
-    historyToken += 1
-    diffRenderToken += 1
-    if (retryTimer !== undefined) clearTimeout(retryTimer)
-    if (statusTimer !== undefined) clearTimeout(statusTimer)
+  // The context follows the selected session's worktree; the pane stays
+  // mounted across a session switch and a change first clears what it holds.
+  // Status and history are independent reads and run together.
+  const { worktree, refresh } = createWorktreePaneContext({
+    runtime: props.runtime,
+    worktreeId: () => props.worktreeId,
+    reset: resetForWorktree,
+    onInvalidate: scheduleStatusRefresh,
+    onError: (reply) => setNotice(describeError(reply)),
+    load: async (context) => {
+      // A re-resolved context whose generation moved is a re-fence: the old
+      // cache dies with its generation before the refresh re-proves state.
+      setStatusCache((current) => refenceStatusCache(current, context.generation))
+      await Promise.all([refreshStatus(), loadHistory()])
+    },
   })
 
   /** Drops everything that belonged to the previous worktree. */
@@ -241,92 +216,22 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     // A status or history read still in flight for the previous worktree must
     // publish nothing: it would land in the cleared pane and, under a shared
     // generation, survive the next worktree's re-fence.
-    statusToken += 1
-    historyToken += 1
-    if (statusTimer !== undefined) clearTimeout(statusTimer)
-    statusTimer = undefined
-    setWorktree(undefined)
+    statusRead.invalidate()
+    historyRead.invalidate()
     setStatusCache(emptyStatusCache<GitStatusReply>(0))
     setHistory([])
     setMessage('')
     setNotice(undefined)
     setDiscardTarget(undefined)
     setBusy(undefined)
-    diffRenderToken += 1
+    diffRender.invalidate()
+
     setDiffHunks([])
     setDiffRendered(undefined)
     setDiffFocus(undefined)
     setDiffTarget(undefined)
     setDiffMode('worktree')
     hunkButtons.clear()
-  }
-
-  // The context follows the selected session's worktree: the pane stays
-  // mounted across a session switch, so the id is part of the source and a
-  // change re-resolves (and first clears) everything the pane holds. Status
-  // and history are independent reads and run together.
-  createResource(
-    () => ({
-      worktreeId: props.worktreeId,
-      version: contextVersion(),
-      ready: props.runtime.state().status === 'ready',
-    }),
-    ({ worktreeId }) => {
-      const token = ++loadToken
-      if (retryTimer !== undefined) clearTimeout(retryTimer)
-      retryTimer = undefined
-      if (worktreeId !== loadedWorktreeId) {
-        loadedWorktreeId = worktreeId
-        retryDelay = NOT_READY_RETRY_MS
-        resetForWorktree()
-      }
-      currentLoad = loadContext(token, worktreeId)
-      return currentLoad
-    }
-  )
-
-  async function loadContext(token: number, worktreeId: string | undefined): Promise<void> {
-    const activeScope = scope()
-    if (!activeScope || props.runtime.state().status !== 'ready') return
-    wirePushInvalidation(activeScope)
-    let context: WorktreeContext | undefined
-    try {
-      context = await resolveWorktreeContext(props.runtime, activeScope, worktreeId)
-    } catch (reply) {
-      if (token !== loadToken) return
-      setWorktree(undefined)
-      setNotice(describeError(reply))
-      return
-    }
-    if (token !== loadToken) return
-    setWorktree(context)
-    if (!context) {
-      // The selected session's worktree is still being prepared: check again
-      // rather than binding the pane to another worktree.
-      if (worktreeId !== undefined) scheduleNotReadyRetry()
-      return
-    }
-    retryDelay = NOT_READY_RETRY_MS
-    // A re-resolved context whose generation moved is a re-fence: the old
-    // cache dies with its generation before the refresh re-proves state.
-    const fenced = context
-    setStatusCache((current) => refenceStatusCache(current, fenced.generation))
-    await Promise.all([refreshStatus(), loadHistory()])
-  }
-
-  function scheduleNotReadyRetry(): void {
-    const delay = retryDelay
-    retryDelay = Math.min(retryDelay * 2, NOT_READY_RETRY_MAX_MS)
-    retryTimer = setTimeout(() => {
-      retryTimer = undefined
-      bumpContextVersion((version) => version + 1)
-    }, delay)
-  }
-
-  /** Re-resolves the context, then re-reads status and history once. */
-  async function refresh(): Promise<void> {
-    bumpContextVersion((version) => version + 1)
-    await currentLoad
   }
 
   /** Runs one named action at a time; the pane shows it as busy until it settles. */
@@ -349,16 +254,18 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const context = worktree()
     const activeScope = scope()
     if (!context || !activeScope) return
-    const token = ++statusToken
+    const isLatest = statusRead.begin()
     try {
       const reply = await exec<GitStatusReply>(context, activeScope, 'dev.git.status', {
         worktreeId: context.worktreeId,
         limit: 500,
       })
-      if (token !== statusToken || !sameWorktree(context)) return
-      setStatusCache(cacheStatus(reply, context.generation))
+      if (!isLatest() || !sameWorktree(context)) return
+      setStatusCache((current) =>
+        cacheStatus(keepStatusEntries(current.value, reply), context.generation)
+      )
     } catch (reply) {
-      if (token !== statusToken || !sameWorktree(context)) return
+      if (!isLatest() || !sameWorktree(context)) return
       // A failed read publishes nothing: the cache goes undefined (honest
       // miss), never stale-fresh.
       setStatusCache(invalidateStatus)
@@ -477,15 +384,15 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
     const context = worktree()
     const activeScope = scope()
     if (!context || !activeScope) return
-    const token = ++historyToken
+    const isLatest = historyRead.begin()
     try {
       const page = await exec<{
         items: readonly { sha: string; subject: string; authorName: string }[]
       }>(context, activeScope, 'dev.git.history', { worktreeId: context.worktreeId, limit: 20 })
-      if (token !== historyToken || !sameWorktree(context)) return
+      if (!isLatest() || !sameWorktree(context)) return
       setHistory(page.items)
     } catch (reply) {
-      if (token !== historyToken || !sameWorktree(context)) return
+      if (!isLatest() || !sameWorktree(context)) return
       setNotice(describeError(reply))
     }
   }
@@ -512,11 +419,11 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
       if (worktree() !== context) return
       setDiffHunks(page.items)
       setDiffRendered(undefined)
-      const token = ++diffRenderToken
+      const isLatest = diffRender.begin()
       // The heavy grouping/rendering of the page is the worker's job; the
       // pane only states the typed outcome (worker vs main-thread fallback).
       void diffRenderer.render(page.items).then((outcome) => {
-        if (token !== diffRenderToken) return
+        if (!isLatest()) return
         setDiffRendered(outcome)
         setDiffFocus(firstDiffPosition(outcome.files))
       })
@@ -561,7 +468,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
   }
 
   function closeDiff(): void {
-    diffRenderToken += 1
+    diffRender.invalidate()
     setDiffTarget(undefined)
     setDiffHunks([])
     setDiffRendered(undefined)
@@ -859,9 +766,9 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                             return (
                               <div
                                 class={cn('dev-sc__diff-hunk', {
-                                  'dev-sc__diff-hunk--focused':
-                                    diffFocus()?.group === groupIndex() &&
-                                    diffFocus()?.hunk === hunkIndex(),
+                                  'dev-sc__diff-hunk--focused': isFocusedHunk(
+                                    `${groupIndex()}:${hunkIndex()}`
+                                  ),
                                 })}
                               >
                                 <div class="dev-sc__diff-hunk-bar">
@@ -879,10 +786,7 @@ export function SourceControlPane(props: SourceControlPaneProps): JSX.Element {
                                       )
                                     }}
                                     onFocusIn={() => {
-                                      if (
-                                        diffFocus()?.group !== groupIndex() ||
-                                        diffFocus()?.hunk !== hunkIndex()
-                                      ) {
+                                      if (!isFocusedHunk(`${groupIndex()}:${hunkIndex()}`)) {
                                         setDiffFocus({ group: groupIndex(), hunk: hunkIndex() })
                                       }
                                     }}
@@ -1126,10 +1030,11 @@ function createRemote(input: {
       ? `${context.worktreeId}\u0000${context.repoId}`
       : undefined
   })
-  let remoteToken = 0
+  // One remote read per worktree and repository; a switch retires the last.
+  const remoteRead = createLatest()
   createEffect(
     on(remoteKey, (key) => {
-      const token = ++remoteToken
+      const isLatest = remoteRead.begin()
       setRemoteNotice(undefined)
       setRepository(undefined)
       setPullRequest(undefined)
@@ -1142,22 +1047,19 @@ function createRemote(input: {
         try {
           await executeOperation(props.runtime, activeScope, 'dev.github.account', {})
         } catch (reply) {
-          if (token === remoteToken) setRemoteNotice(describeError(reply))
+          if (isLatest()) setRemoteNotice(describeError(reply))
           return
         }
-        if (token !== remoteToken) return
+        if (!isLatest()) return
         await loadRepository()
-        if (token !== remoteToken) return
+        if (!isLatest()) return
         await loadPullRequest()
       })()
     })
   )
-  onCleanup(() => {
-    remoteToken += 1
-  })
 
   async function loadRepository(): Promise<void> {
-    const token = remoteToken
+    const isLatest = remoteRead.join()
     const activeScope = props.scope
     const repoId = props.worktree?.repoId
     if (!activeScope || !repoId) return
@@ -1169,18 +1071,18 @@ function createRemote(input: {
         { repoId },
         { kind: 'repository', id: repoId, generation: 0 }
       )
-      if (token !== remoteToken) return
+      if (!isLatest()) return
       setRepository(repo)
       setRemoteNotice(undefined)
     } catch (reply) {
-      if (token !== remoteToken) return
+      if (!isLatest()) return
       setRepository(undefined)
       setRemoteNotice(describeError(reply))
     }
   }
 
   async function loadPullRequest(): Promise<void> {
-    const token = remoteToken
+    const isLatest = remoteRead.join()
     const activeScope = props.scope
     const repoId = props.worktree?.repoId
     if (!activeScope || !repoId) return
@@ -1192,11 +1094,11 @@ function createRemote(input: {
         { repoId, state: 'open', limit: 50 },
         { kind: 'repository', id: repoId, generation: 0 }
       )
-      if (token !== remoteToken) return
+      if (!isLatest()) return
       const headRef = props.status?.headRef
       setPullRequest(page.items.find((pr) => headRef !== undefined && pr.headRef === headRef))
     } catch (reply) {
-      if (token !== remoteToken) return
+      if (!isLatest()) return
       setPullRequest(undefined)
       setRemoteNotice(describeError(reply))
     }

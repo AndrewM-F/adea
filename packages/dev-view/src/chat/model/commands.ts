@@ -105,6 +105,9 @@ export function createBody(input: ConversationCreateInput): Record<string, unkno
     ...(input.agentProfileVersion !== undefined
       ? { agentProfileVersion: input.agentProfileVersion }
       : {}),
+    ...(input.harnessInstallationId !== undefined
+      ? { harnessInstallationId: input.harnessInstallationId }
+      : {}),
   }
 }
 

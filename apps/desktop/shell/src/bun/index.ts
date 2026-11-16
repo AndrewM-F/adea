@@ -36,6 +36,7 @@ import {
 } from '../auth-callback'
 import { ADEA_REPOSITORY, createCommandSurface, type BridgeResult } from '../commands'
 import { createDesktopUpdater, createUpdater } from '@adea-ai/app-framework/desktop-updater'
+import { migrateRetiredUpdateChannel } from '../update-channel-migration'
 import { readPackagedVersion } from '@adea-ai/app-framework/app-bundle'
 import desktopPackage from '../../../package.json'
 import releaseConfig from '../../../release-config.json' with { type: 'json' }
@@ -506,6 +507,8 @@ function installedChangelog(entryDirectory: string): string {
   }
 }
 
+// A choice of the retired dev channel moves to Daily before the updater reads it.
+migrateRetiredUpdateChannel(join(DATA_DIR, 'desktop-state'))
 // An updater that cannot start must not stop the shell: it reports updates as
 // unavailable for this run instead.
 const updates = await createDesktopUpdater({
@@ -785,7 +788,7 @@ const runtimeRegistrar = createRuntimeRegistrar({ authority, gateway: gatewayVie
 const fileStreamRelay = createFileStreamRelay({
   authority,
   providerFor: (protocol) => hostStreamProviders.get(protocol),
-  publish: (event, payload) => gateway.publish(event, payload),
+  publish: (event, payload, json) => gateway.publish(event, payload, json),
   listening: (channelIdentity) =>
     gateway.isListening(FILE_STREAM_RELAY_EVENT, channelIdentity.channelId),
 })

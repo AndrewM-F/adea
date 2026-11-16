@@ -109,6 +109,20 @@ export function MessageComposer(props: {
       if (caret === 'end') textarea.setSelectionRange(textarea.value.length, textarea.value.length)
     })
 
+  // The shared field spreads its props onto the textarea, so a new `value` on
+  // every keystroke re-applies all of its attributes. Typing already put the
+  // text in the field: the field's value prop changes only when the draft turns
+  // empty or non-empty (what its send control reads), and any other draft the
+  // field does not already hold (a send cleared it, a mention was inserted, the
+  // conversation changed) is written to the field directly.
+  const fieldValue = createMemo(() => props.draft, undefined, {
+    equals: (previous, next) => !previous?.trim() === !next.trim(),
+  })
+  createEffect(() => {
+    const draft = props.draft
+    if (textarea && textarea.value !== draft) textarea.value = draft
+  })
+
   const mentionSuggestions = createMemo(() => {
     const match = props.draft.match(/(?:^|\s)@([^\n]*)$/)
     if (!match) return []
@@ -265,7 +279,7 @@ export function MessageComposer(props: {
         }}
         inputId={`composer-${props.channelId}`}
         inputDescription={`${composerSendHint(sendKey(), platformModifierKey())} · ${platformModifierKey()}+Shift+M focus`}
-        value={props.draft}
+        value={fieldValue()}
         onValueChange={props.onDraftChange}
         onSubmit={submit}
         placeholder={

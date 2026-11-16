@@ -27,6 +27,7 @@ import { harnessSyncSessions, type HarnessSessionAccess } from './harness-sessio
 import { createPiSyncRewrapper, piSyncHeadsPath } from './rewrap'
 import { piHostSyncSessions } from './sessions'
 import { openPiSyncOutbox, piSyncOutboxPath, type PiSyncOutbox } from './outbox'
+import { createPiSyncLibrarySource, piSyncLibraryStatePath } from './library-state'
 import { piSyncStatePath } from './state'
 import type { PiDeviceSyncHandle } from './surface'
 
@@ -52,6 +53,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
   let engine: ReturnType<typeof createPiSyncEngine> | undefined
   let outbox: PiSyncOutbox | undefined
   let library: SyncedLibrary | undefined
+  let librarySource: ReturnType<typeof createPiSyncLibrarySource> | undefined
   let stopped = false
   const headers = () => desktopHeaders(input)
   void (async () => {
@@ -77,7 +79,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
     outbox = openPiSyncOutbox(
       piSyncOutboxPath(input.dataDir, input.pairing.controlPlaneWorkspaceId)
     )
-    const syncClient = (hlc?: SyncHlc, queue?: PiSyncOutbox) =>
+    const syncClient = (hlc?: SyncHlc, queue?: PiSyncOutbox, readKeyring = keyring) =>
       createDeviceSync({
         ...(queue ? { outbox: queue } : {}),
         fetch: cloudFetch(input.fetchImpl),
@@ -86,15 +88,26 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
         workspaceId: input.workspaceId,
         controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
         signingKey: () => signingKey,
-        keyring,
+        keyring: readKeyring,
         contentKeys,
         ...(keptContentKeys ? { keptContentKeys } : {}),
         ...(hlc ? { hlc } : {}),
       })
     if (stopped) return
     // Synced items open from the same log with this device's own key, whether or not a folder
-    // round is running; the renderer is only ever handed ids and what it may draw.
-    library = createSyncedLibrary(syncClient(), {
+    // round is running; the renderer is only ever handed ids and what it may draw. What the library
+    // opened is kept, so a launch opens only what was appended since.
+    librarySource = createPiSyncLibrarySource({
+      statePath: piSyncLibraryStatePath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
+      binding: {
+        controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
+        selfKeyId: signingKey.keyId,
+      },
+      keyring,
+      client: (readKeyring) => syncClient(undefined, undefined, readKeyring),
+      log,
+    })
+    library = createSyncedLibrary(librarySource, {
       authors: async () => authorsFromKeyring(await keyring()),
       selfKeyId: async () => signingKey.keyId,
     })
@@ -146,6 +159,8 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
     stop() {
       stopped = true
       engine?.stop()
+      // What the library read since its last save is kept now rather than read again next launch.
+      void librarySource?.flush().catch((error: unknown) => log(codeOf(error)))
       // The queue stays open: a round still running may yet record a delivery in it.
     },
     status: () => engine?.status() ?? { state: stopped ? 'stopped' : 'starting', conflicts: 0 },

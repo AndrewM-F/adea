@@ -122,19 +122,6 @@ export function addRetiredNames(
       })
 }
 
-/** Union of two registries. The higher watermark wins and absorbs the other's
- *  names, so peers at different compaction points do not re-expand each other's
- *  spent tiers. */
-export function mergeRetiredNameRegistries(
-  base: RetiredNameRegistry,
-  incoming: RetiredNameRegistry
-): RetiredNameRegistry {
-  return compactRetiredNames({
-    exhaustedTiers: Math.max(base.exhaustedTiers, incoming.exhaustedTiers),
-    names: [...base.names, ...incoming.names],
-  })
-}
-
 /** Selection core shared by every create path. Both dedupe on the on-disk
  *  directory basename, lowercase to match branch convention, and degrade to
  *  suffixed tiers rather than recycling retired names. Callers assemble

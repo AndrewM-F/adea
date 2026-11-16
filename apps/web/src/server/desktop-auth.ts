@@ -15,6 +15,7 @@ import {
   createDesktopAuthorizationCodeBroker,
   createDesktopSessionService,
   desktopCorsHeaders,
+  DesktopSessionRefusedError,
   parseDesktopExchangeRequest,
   parseDesktopSessionRequest,
   type DesktopAuthorizationCodeStore,
@@ -117,6 +118,11 @@ export async function desktopExchangeResponse(request: Request) {
   }
 }
 
+/**
+ * Answers 401 only when the session itself is refused (malformed, unknown, revoked, expired or from
+ * an untrusted origin): the desktop treats that as signed out. Any other failure, such as a
+ * database outage, answers 503, which the desktop keeps its session through and retries.
+ */
 export async function desktopSessionResponse(
   request: Request,
   action: 'logout' | 'refresh' | 'revoke'
@@ -135,10 +141,15 @@ export async function desktopSessionResponse(
       headers: desktopCorsHeaders(origin, trustedOrigins),
       status: 204,
     })
-  } catch {
+  } catch (error) {
+    const refused = error instanceof DesktopSessionRefusedError
     return Response.json(
-      { error: 'Desktop session is unavailable' },
-      { headers: desktopCorsHeaders(origin, trustedOrigins), status: 401 }
+      {
+        error: refused
+          ? 'Desktop session is unavailable'
+          : 'Desktop session service is unavailable',
+      },
+      { headers: desktopCorsHeaders(origin, trustedOrigins), status: refused ? 401 : 503 }
     )
   }
 }

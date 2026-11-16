@@ -12,8 +12,10 @@ import {
   DEVICE_LEAD_PROFILE_REFUSAL_CODES,
   isDeviceLeadProfilePin,
   LEAD_PROFILE_NOT_ON_DEVICE,
+  LEAD_TURN_MESSAGE_CONFLICT,
 } from '@adea-ai/types'
 import {
+  isRelayIntentExpired,
   RelayLeadError,
   relayRequestedTarget,
   type createRelayLeadClient,
@@ -21,6 +23,7 @@ import {
   type RelayLeadIntent,
   type RelayQueuedPrepare,
 } from './relay-lead.js'
+import { isRecord } from './record.js'
 
 type LeadClient = ReturnType<typeof createRelayLeadClient>
 /** Adea delivers every child of a turn from one page; a larger turn is refused there. */
@@ -57,15 +60,22 @@ function onDevice(intent: Pick<RelayLeadIntent, 'profileId' | 'profileVersion'>)
   if (!isDeviceLeadProfilePin(intent)) throw new RelayLeadError(LEAD_PROFILE_NOT_ON_DEVICE, 0)
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
 /**
  * How old a queued prepare's answer may be, counted from when the machine gave it, to be relayed as
  * it is: Adea attests a lead answer only while it is two minutes old, and this leaves room for the
  * relay itself. An older answer is asked for again, live.
  */
 export const RELAY_QUEUED_ANSWER_FRESH_MS = 90_000
+
+/**
+ * The machine refused the intent because another turn already holds its prompt message (409
+ * `RELAY_MESSAGE_INTENT_CONFLICT`): read as the one-turn-per-message state, never a generic failure.
+ */
+function messageConflict(error: unknown): RelayLeadError | undefined {
+  if (!(error instanceof RelayLeadError) || error.code !== 'RELAY_MESSAGE_INTENT_CONFLICT')
+    return undefined
+  return new RelayLeadError(LEAD_TURN_MESSAGE_CONFLICT, 409, error.answer)
+}
 
 const offline = (error: unknown) => isRecord(error) && error.code === 'RELAY_DEVICE_OFFLINE'
 
@@ -143,8 +153,17 @@ export function createRelayLeadTurn(options: {
     try {
       await options.lead.deliverIntent(handover.intent)
     } catch (error) {
-      if (!offline(error)) throw error
-      return settle(intentId, await options.lead.queuePrepare(handover.intent, handover.admittedAt))
+      // Too old to send, by this session's clock or the machine's: the turn can no longer prepare.
+      if (isRelayIntentExpired(error)) return waiting(intentId, { state: 'expired' })
+      if (!offline(error)) throw messageConflict(error) ?? error
+      let queued: RelayQueuedPrepare
+      try {
+        queued = await options.lead.queuePrepare(handover.intent, handover.admittedAt)
+      } catch (queueError) {
+        if (isRelayIntentExpired(queueError)) return waiting(intentId, { state: 'expired' })
+        throw messageConflict(queueError) ?? queueError
+      }
+      return settle(intentId, queued)
     }
     return recordProfileRefusal(intentId, 'prepare', [
       () => options.lead.prepare(intentId, handover.admittedAt),
@@ -179,9 +198,12 @@ export function createRelayLeadTurn(options: {
     try {
       queued = await options.lead.collectPrepare(intentId)
     } catch (error) {
-      if (error instanceof RelayLeadError && error.code === 'RELAY_COMMAND_EXPIRED')
+      if (
+        (error instanceof RelayLeadError && error.code === 'RELAY_COMMAND_EXPIRED') ||
+        isRelayIntentExpired(error)
+      )
         return waiting(intentId, { state: 'expired' })
-      throw error
+      throw messageConflict(error) ?? error
     }
     return queued ? settle(intentId, queued) : null
   }
@@ -210,10 +232,7 @@ export function createRelayLeadTurn(options: {
         !prepared.preparationRef
       )
         throw new RelayLeadError('RELAY_LEAD_NOT_PREPARED', 0)
-      const { intent, admittedAt } = await options.request<{
-        intent: RelayLeadIntent
-        admittedAt: string
-      }>(`${turn(intentId)}/relay-intent`, { method: 'GET' })
+      const { intent, admittedAt } = await relayIntent(intentId)
       onDevice(intent)
       const preparationRef = prepared.preparationRef
       return recordProfileRefusal(intentId, 'dispatch', [

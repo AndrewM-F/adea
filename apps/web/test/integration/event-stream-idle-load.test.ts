@@ -15,7 +15,9 @@
 //   - a backlog larger than one page drains without waiting a poll interval per page;
 //   - a revoked session or membership ends the stream at the reauthorization deadline,
 //     before any event appended after it is delivered;
-//   - a reconnect with the last cursor resumes exactly after it.
+//   - a reconnect with the last cursor resumes exactly after it;
+//   - a client that stops reading holds a bounded queue, not the whole log, and a client that
+//     stays stalled is asked to reconnect from the last cursor it received.
 //
 // No database is needed. Lane: apps/web/test/integration (react-server condition):
 //   bun test --conditions=react-server apps/web/test/integration/event-stream-idle-load.test.ts
@@ -31,7 +33,7 @@ const PAGE = 200
 
 type Event = { workspaceSequence: number }
 const ctl = {
-  log: { poll: 0, list: 0, window: 0, principal: 0, authorize: 0, mark: 0 },
+  log: { poll: 0, list: 0, window: 0, principal: 0, authorize: 0, mark: 0, classified: 0 },
   // The durable log as the fakes see it: everything above `head` does not exist yet.
   head: 0,
   principalGone: false,
@@ -67,7 +69,10 @@ mock.module('@adea-ai/db', () => ({
     _workspaceId: string,
     _userId: string,
     page: readonly Event[]
-  ) => page.map((event) => ({ kind: 'withheld', workspaceSequence: event.workspaceSequence })),
+  ) => (
+    (ctl.log.classified += page.length),
+    page.map((event) => ({ kind: 'withheld', workspaceSequence: event.workspaceSequence }))
+  ),
   markEventDispatchesNotified: async () => {
     ctl.log.mark += 1
   },
@@ -160,6 +165,38 @@ async function connect(workspaceId: string, cursor?: string): Promise<Stream> {
   return stream
 }
 
+/** Opens a stream whose client reads nothing until `resume` is called. */
+async function connectStalled(workspaceId: string) {
+  const abort = new AbortController()
+  const response = await route.Route.options.server.handlers.GET({
+    request: new Request(`https://adea.test/api/v1/workspaces/${workspaceId}/events`, {
+      signal: abort.signal,
+    }),
+    params: { workspaceId },
+  })
+  const reader = response.body!.getReader()
+  const decoder = new TextDecoder()
+  let received = ''
+  let ended = false
+  const resume = () =>
+    void (async () => {
+      try {
+        for (;;) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          received += decoder.decode(chunk.value)
+        }
+      } catch {
+        // Cancelled by the test.
+      }
+      ended = true
+    })()
+  const stream = { abort, text: () => received, ended: () => ended }
+  open.push(stream)
+  await flush()
+  return { ...stream, resume }
+}
+
 const count = (text: string, needle: string) => text.split(needle).length - 1
 /** Sequences of delivered events; a fresh subscriber's position frame delivers none. */
 const sequences = (text: string) =>
@@ -170,9 +207,17 @@ const sequences = (text: string) =>
     .map((match) => Number(match[1]))
 
 beforeEach(() => {
-  process.env.DATABASE_URL = 'postgresql://app:secret@127.0.0.1:1/agent_hq'
+  process.env.DATABASE_URL = 'postgresql://app:secret@127.0.0.1:1/adea'
   process.env.AUTH_SECRET = 'x'.repeat(48)
-  Object.assign(ctl.log, { poll: 0, list: 0, window: 0, principal: 0, authorize: 0, mark: 0 })
+  Object.assign(ctl.log, {
+    poll: 0,
+    list: 0,
+    window: 0,
+    principal: 0,
+    authorize: 0,
+    mark: 0,
+    classified: 0,
+  })
   ctl.head = 0
   ctl.principalGone = false
   ctl.membershipGone = false
@@ -313,5 +358,48 @@ describe('reconnect continuity', () => {
     const second = await connect(workspaceId, lastCursor)
     await advance(2_000)
     expect(sequences(second.text())).toEqual([8, 9, 10, 11, 12])
+  })
+})
+
+describe('backpressure', () => {
+  const BACKLOG = 20_000
+
+  test('a client that stops reading holds a bounded queue and is asked to reconnect', async () => {
+    const stream = await connectStalled(workspace())
+    ctl.head = BACKLOG
+    await advance(30_000)
+    // Without backpressure every page was read, classified and queued: all 20,000 events,
+    // a few megabytes held for one tab that is not reading. Now reading stops at the bound.
+    expect(ctl.log.classified).toBeLessThan(BACKLOG / 5)
+    const heldAtBound = ctl.log.classified
+    console.log(`stalled client: ${heldAtBound} of ${BACKLOG} events read and queued`)
+    await advance(20_000)
+    expect(ctl.log.classified).toBe(heldAtBound)
+
+    // Still stalled at a minute: the stream ends and frees its slot and database client.
+    await advance(15_000)
+    stream.resume()
+    for (let turn = 0; turn < 200 && !stream.ended(); turn += 1) await flush()
+    expect(stream.ended()).toBe(true)
+    // What was queued still arrives, in order and without a gap, then the draining frame, so
+    // the client reconnects from the last cursor it received.
+    const delivered = sequences(stream.text())
+    expect(delivered).toEqual(Array.from({ length: delivered.length }, (_, index) => index + 1))
+    expect(stream.text().trimEnd().endsWith('data: {"reason":"draining"}')).toBe(true)
+    const lastCursor = [...stream.text().matchAll(/^id: (.+)$/gm)].at(-1)![1]!
+    expect(lastCursor.endsWith(`.${delivered.at(-1)}`)).toBe(true)
+  })
+
+  test('a slow client that resumes reading receives the whole backlog on the same stream', async () => {
+    const stream = await connectStalled(workspace())
+    ctl.head = BACKLOG
+    await advance(30_000)
+    stream.resume()
+    await advance(10_000)
+    expect(sequences(stream.text())).toEqual(
+      Array.from({ length: BACKLOG }, (_, index) => index + 1)
+    )
+    expect(stream.ended()).toBe(false)
+    expect(ctl.log.classified).toBe(BACKLOG)
   })
 })

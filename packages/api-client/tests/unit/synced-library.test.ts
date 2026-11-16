@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { foldSyncItems, type SyncHlc } from '@adea-ai/runtime-gateway-protocol/device-sync'
 import type { DeviceSyncPull, OpenedSyncEntry } from '../../src/device-sync'
 import {
+  compactSyncedEntries,
   createSyncedLibrary,
   previewKind,
   type SyncedItem,
@@ -312,5 +313,143 @@ describe('opening an item', () => {
   test('a failed download is a failure, not an empty file', async () => {
     const { library, listed } = await listedFile('a.txt', 'text/plain', () => undefined)
     await expect(library.open(listed)).rejects.toThrow('missing object')
+  })
+})
+
+/** What a view reads of a fold: each item's current version and its conflicts, and nothing else. */
+const listed = (entries: Iterable<OpenedSyncEntry>) =>
+  [...foldSyncItems(entries).values()]
+    .map((state) => ({
+      itemId: state.itemId,
+      namespace: state.namespace,
+      current: state.current,
+      conflicts: state.conflicts,
+    }))
+    .toSorted((left, right) => left.itemId.localeCompare(right.itemId))
+
+function rewrap(of: OpenedSyncEntry & { kind: 'put' }, wallMs: number, ckv: number) {
+  counter += 1
+  return {
+    entryVersion: 1,
+    entryId: `sen_${counter}`,
+    kind: 'rewrap',
+    namespace: of.namespace,
+    itemId: of.itemId,
+    hlc: hlc(wallMs, 'dpk_a'),
+    objectId: of.objectId,
+    dataKey: { ...seal, ckv },
+    parents: [],
+    authorKeyId: 'dpk_a',
+  } as unknown as OpenedSyncEntry
+}
+
+/** A seeded log of edits, concurrent edits, deletes, rewraps and the odd mixed namespace. */
+function randomLog(seed: number, length: number): OpenedSyncEntry[] {
+  let state = seed
+  const random = () => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648
+    return state / 2_147_483_648
+  }
+  const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!
+  const log: OpenedSyncEntry[] = []
+  for (let index = 0; index < length; index += 1) {
+    const itemId = `i${Math.floor(random() * 12)}`
+    const ofItem = log.filter((entry) => entry.itemId === itemId && entry.kind !== 'rewrap')
+    // Parents: none, the latest write, or an older one (a concurrent edit on a stale base).
+    const parents =
+      ofItem.length === 0 || random() < 0.1
+        ? []
+        : [pick(ofItem).entryId, ...(random() < 0.2 ? [pick(ofItem).entryId] : [])]
+    const wallMs = 1_000 + Math.floor(random() * 500) * 10
+    const roll = random()
+    const puts = ofItem.filter((entry) => entry.kind === 'put')
+    if (roll < 0.15 && puts.length > 0)
+      log.push(
+        rewrap(
+          pick(puts) as OpenedSyncEntry & { kind: 'put' },
+          wallMs,
+          1 + Math.floor(random() * 3)
+        )
+      )
+    else if (roll < 0.3 && ofItem.length > 0) log.push(remove(itemId, parents, wallMs))
+    else
+      log.push(
+        put({
+          itemId,
+          path: `${itemId}-${index}.txt`,
+          wallMs,
+          parents,
+          author: random() < 0.3 ? 'dpk_b' : 'dpk_a',
+          namespace: random() < 0.03 ? 'sessions' : 'files',
+        })
+      )
+  }
+  return log
+}
+
+describe('compacting what a library holds', () => {
+  test('keeps what folds to the same items, now and with every later entry', () => {
+    let dropped = 0
+    for (let seed = 1; seed <= 200; seed += 1) {
+      const log = randomLog(seed, 80)
+      for (const split of [10, 40, 79]) {
+        const held = compactSyncedEntries(log.slice(0, split))
+        dropped += split - held.length
+        expect(listed([...held, ...log.slice(split)])).toEqual(listed(log))
+        // Compacting again, after more entries, still folds the same.
+        const again = compactSyncedEntries([...held, ...log.slice(split)])
+        expect(listed(again)).toEqual(listed(log))
+      }
+    }
+    // It does drop something: superseded versions and old rewraps.
+    expect(dropped).toBeGreaterThan(1_000)
+  })
+
+  test('keeps only heads and the newest rewrap of a head object, in log order', () => {
+    const first = put({ itemId: 'x', path: 'x.txt', wallMs: 1 })
+    const second = put({ itemId: 'x', path: 'x.txt', wallMs: 2, parents: [first.entryId] })
+    const oldRewrap = rewrap(first as OpenedSyncEntry & { kind: 'put' }, 3, 2)
+    const older = rewrap(second as OpenedSyncEntry & { kind: 'put' }, 4, 2)
+    const newer = rewrap(second as OpenedSyncEntry & { kind: 'put' }, 5, 3)
+    const gone = put({ itemId: 'y', path: 'y.txt', wallMs: 1 })
+    const deleted = remove('y', [gone.entryId], 2)
+    expect(
+      compactSyncedEntries([first, second, oldRewrap, older, newer, gone, deleted]).map(
+        (entry) => entry.entryId
+      )
+    ).toEqual([second.entryId, newer.entryId, deleted.entryId])
+  })
+})
+
+describe('a library restored from a kept state', () => {
+  test('reports when each author last wrote from what the state says, not only what it kept', async () => {
+    const kept = put({ itemId: 'i1', path: 'a.txt', wallMs: Date.parse('2026-11-01T01:00:00Z') })
+    const tail = put({
+      itemId: 'i2',
+      path: 'b.txt',
+      wallMs: Date.parse('2026-11-01T02:00:00Z'),
+      author: 'dpk_mini',
+    })
+    const { value, asked } = source([{ entries: [tail], cursor: 9 }])
+    const restored: SyncedSource = {
+      ...value,
+      restore: async () => ({
+        entries: [kept],
+        rejected: [],
+        cursor: 7,
+        waitingForKey: false,
+        sealed: [],
+        // A dropped entry by dpk_b, and a later one by dpk_a than the one kept.
+        lastWrite: { dpk_a: Date.parse('2026-11-01T03:00:00Z'), dpk_b: 5 },
+      }),
+    }
+    const snapshot = await createSyncedLibrary(restored).refresh()
+    expect(asked).toEqual([7])
+    expect(snapshot.items.map((entry) => entry.name).toSorted()).toEqual(['a.txt', 'b.txt'])
+    expect(snapshot.lastWrite).toEqual({
+      dpk_a: '2026-11-01T03:00:00.000Z',
+      dpk_b: '1970-01-01T00:00:00.005Z',
+      dpk_mini: '2026-11-01T02:00:00.000Z',
+    })
   })
 })

@@ -7,7 +7,6 @@ import { PI_DEVICE_RELAY_CONNECT_PATH } from '@adea-ai/types/pi-device-relay'
 import { WORKSPACE_LANE } from '../lib/workspace-lane'
 import { captureWaitUntil } from '../server/background-task'
 import { applicationDatabase } from '../server/database'
-import { handlePiDeviceRelayConnect } from '../server/pi-device-relay-connect'
 import { readRemoteEntryAccess, readWorkspaceEntryAccess } from '../server/workspace-entry-access'
 import {
   captureWorkerBindings,
@@ -54,13 +53,17 @@ export default createServerEntry({
     await hydrateSecretStoreBindings(env)
     // A machine's Pi relay socket: verified here, then handed to the workspace's relay object. It
     // is a WebSocket upgrade, so it bypasses the document policy and response finalization.
-    if (new URL(request.url).pathname === PI_DEVICE_RELAY_CONNECT_PATH)
+    // The connect path's verifier pulls in the Control Plane contract schemas, which every other
+    // request would otherwise evaluate at isolate startup; it loads on the first relay connect.
+    if (new URL(request.url).pathname === PI_DEVICE_RELAY_CONNECT_PATH) {
+      const { handlePiDeviceRelayConnect } = await import('../server/pi-device-relay-connect')
       return withRequestScope(() =>
         handlePiDeviceRelayConnect(request, {
           namespace: workerBindings()?.PI_DEVICE_RELAY,
           readTrust: (keyId) => readRuntimeNodeServiceTrust(applicationDatabase(), keyId),
         })
       )
+    }
     try {
       const remote = remoteDocumentPolicy(request)
       if (remote) return remote

@@ -101,3 +101,44 @@ export function withOlderPage(history: TranscriptHistory, page: TranscriptPage):
     olderBefore: page.nextBeforeSequence,
   }
 }
+
+/**
+ * What a conversation's loaded history keeps once another conversation is shown: the rows that
+ * were mounted (a restored reading position needs the layout it was read in) and the newest
+ * `tail` messages (the refetch on return merges into them). Older pages the reader scrolled
+ * through are dropped, and the cursor moves to the oldest kept message so they load again.
+ */
+export function retainedHistory(
+  history: TranscriptHistory,
+  oldestShownSequence: number | undefined,
+  tail: number
+): TranscriptHistory {
+  const { messages } = history
+  const tailStart = messages[Math.max(0, messages.length - tail)]?.sequence
+  if (tailStart === undefined) return history
+  const from = Math.min(oldestShownSequence ?? tailStart, tailStart)
+  const index = messages.findIndex((message) => message.sequence >= from)
+  if (index <= 0) return history
+  const kept = messages.slice(index)
+  return { messages: kept, olderBefore: kept[0]!.sequence }
+}
+
+/**
+ * Drops the least recently stored entries (a Map's insertion order) until at most `entries` remain
+ * and they hold at most `messages` messages between them. The entry under `keep`, the one just
+ * stored, always stays.
+ */
+export function boundTranscriptCache<K>(
+  cache: Map<K, { readonly messages: readonly unknown[] }>,
+  keep: K,
+  limits: Readonly<{ entries: number; messages: number }>
+): void {
+  let total = 0
+  for (const entry of cache.values()) total += entry.messages.length
+  for (const [key, entry] of cache) {
+    if (cache.size <= limits.entries && total <= limits.messages) return
+    if (key === keep) continue
+    cache.delete(key)
+    total -= entry.messages.length
+  }
+}

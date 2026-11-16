@@ -162,6 +162,13 @@ export const STREAM_IDLE_POLL_MAX_MS = 5_000
 export const STREAM_IDLE_POLLS_PER_STEP = 5
 /** How often the stream revalidates that the subscriber is still a member. */
 export const STREAM_REAUTHORIZE_MS = 30_000
+/**
+ * Bytes a stream queues for a client that is not reading before it stops reading the log. One
+ * page past the bound is the most it holds, so a stalled client costs a bounded amount of memory.
+ */
+export const STREAM_BUFFER_BYTES = 256 * 1024
+/** How long a stream waits for a client that is not reading before asking it to reconnect. */
+export const STREAM_STALL_MS = 60_000
 /** Concurrent streams one workspace may hold, per server instance. */
 export const STREAM_CONNECTION_LIMIT = 8
 

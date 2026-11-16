@@ -27,13 +27,17 @@ function windows() {
   process.env.SystemRoot = 'C:\\Windows'
 }
 function response(stdout: string, exitCode = 0) {
-  return { stdout: Buffer.from(stdout), stderr: Buffer.alloc(0), exitCode } as ReturnType<
-    typeof Bun.spawnSync
-  >
+  return {
+    stdout: new Response(stdout).body!,
+    exited: Promise.resolve(exitCode),
+    signalCode: null,
+    kill: () => undefined,
+  } as unknown as Bun.Subprocess
 }
+const isQuery = (argv: unknown) => Array.isArray(argv) && String(argv[0]).endsWith('powershell.exe')
 function query(stdout = JSON.stringify(row), exitCode = 0) {
   windows()
-  const mock = spyOn(Bun, 'spawnSync').mockImplementation(() => response(stdout, exitCode))
+  const mock = spyOn(Bun, 'spawn').mockImplementation(() => response(stdout, exitCode))
   mocks.push(mock)
   return mock
 }
@@ -69,7 +73,13 @@ function lifecycle(mode: 'term' | 'kill-only' = 'term') {
   let broken = false
   let nextPid = 1233
   const signals: Array<{ pid: number; signal: string | number | undefined }> = []
-  const spawn = spyOn(Bun, 'spawn').mockImplementation(() => {
+  const launches: unknown[] = []
+  const spawn = spyOn(Bun, 'spawn').mockImplementation(((argv: unknown) => {
+    if (isQuery(argv)) {
+      if (broken) throw new Error('CIM unavailable')
+      return response(JSON.stringify(current))
+    }
+    launches.push(argv)
     current = { ...row, processId: ++nextPid }
     return {
       pid: nextPid,
@@ -77,22 +87,18 @@ function lifecycle(mode: 'term' | 'kill-only' = 'term') {
         current = null
       },
     } as Bun.Subprocess
-  })
-  const probe = spyOn(Bun, 'spawnSync').mockImplementation(() => {
-    if (broken) throw new Error('CIM unavailable')
-    return response(JSON.stringify(current))
-  })
+  }) as unknown as typeof Bun.spawn)
   const kill = spyOn(process, 'kill').mockImplementation((pid, signal) => {
     signals.push({ pid, signal })
     if (mode === 'term' || signal === 'SIGKILL') current = null
     return true
   })
-  mocks.push(spawn, probe, kill)
+  mocks.push(spawn, kill)
   const adapter = createProcessAdapter({ cortana: { argv: [row.executablePath, 'serve'] } })
   const supervisor = createSupervisor({ manifest, adapter, stopGraceMs: 0, killGraceMs: 0 })
   return {
     supervisor,
-    spawn,
+    launches,
     signals,
     rekey() {
       current = { ...row, startTicks: '639293625123456790' }
@@ -136,9 +142,11 @@ describe('Windows process identity', () => {
       expect(parseWindowsProcessIdentity(JSON.stringify(value), 1234)).toBeNull()
     expect(parseWindowsProcessIdentity('warning\n{}', 1234)).toBeNull()
   })
-  test('uses bounded no-profile PowerShell with only a validated numeric PID in the script', () => {
+  test('uses bounded no-profile PowerShell with only a validated numeric PID in the script', async () => {
     const mock = query()
-    expect(observeWindowsProcessIdentity(1234)?.pidStartIdentity).toBe(`win32:${row.startTicks}`)
+    expect((await observeWindowsProcessIdentity(1234))?.pidStartIdentity).toBe(
+      `win32:${row.startTicks}`
+    )
     const [argv, options] = mock.mock.calls[0] as unknown as [string[], Record<string, unknown>]
     expect(argv.slice(0, 5)).toEqual([
       'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
@@ -150,14 +158,14 @@ describe('Windows process identity', () => {
     expect(argv[5]).toContain("-Filter 'ProcessId = 1234'")
     expect(argv[5]).toContain('OutputEncoding')
     expect(argv[5]).not.toContain(row.executablePath)
-    expect(options).toMatchObject({ timeout: 2000, maxBuffer: 65536, windowsHide: true })
+    expect(options).toMatchObject({ timeout: 2000, windowsHide: true })
     for (const pid of [0, -1, 1.5, NaN, Infinity, 0x100000000])
-      expect(() => observeWindowsProcessIdentity(pid)).toThrow('invalid Windows process ID')
+      await expect(observeWindowsProcessIdentity(pid)).rejects.toThrow('invalid Windows process ID')
     expect(mock).toHaveBeenCalledTimes(1)
   })
-  test('only successful explicit absence counts as gone', () => {
+  test('only successful explicit absence counts as gone', async () => {
     const mock = query('null')
-    expect(observeWindowsProcessIdentity(1234)).toBeNull()
+    expect(await observeWindowsProcessIdentity(1234)).toBeNull()
     for (const [stdout, exitCode] of [
       ['', 0],
       ['null', 1],
@@ -165,14 +173,19 @@ describe('Windows process identity', () => {
       ['{}', 0],
     ] as const) {
       mock.mockImplementation(() => response(stdout, exitCode))
-      expect(() => observeWindowsProcessIdentity(1234)).toThrow(
+      await expect(observeWindowsProcessIdentity(1234)).rejects.toThrow(
         'Windows process identity is unavailable'
       )
     }
     mock.mockImplementation(() => {
       throw new Error('timeout or missing executable')
     })
-    expect(() => observeWindowsProcessIdentity(1234)).toThrow(
+    await expect(observeWindowsProcessIdentity(1234)).rejects.toThrow(
+      'Windows process identity is unavailable'
+    )
+    // An answer larger than the bound is no answer.
+    mock.mockImplementation(() => response('x'.repeat(65 * 1024)))
+    await expect(observeWindowsProcessIdentity(1234)).rejects.toThrow(
       'Windows process identity is unavailable'
     )
   })
@@ -182,7 +195,7 @@ describe('Windows process identity', () => {
       (await fixture.supervisor.start({ componentId: 'cortana', idempotencyKey: 'start' })).ok
     ).toBe(true)
     expect((await fixture.supervisor.restart('cortana')).ok).toBe(true)
-    expect(fixture.spawn).toHaveBeenCalledTimes(2)
+    expect(fixture.launches).toHaveLength(2)
     expect(fixture.signals).toEqual([{ pid: 1234, signal: 'SIGTERM' }])
     const confirmation = fixture.supervisor.requestStop('cortana')
     if (!confirmation.ok) throw new Error('confirmation unavailable')
@@ -203,7 +216,7 @@ describe('Windows process identity', () => {
       { pid: 1234, signal: 'SIGTERM' },
       { pid: 1234, signal: 'SIGKILL' },
     ])
-    expect(fixture.spawn).toHaveBeenCalledTimes(2)
+    expect(fixture.launches).toHaveLength(2)
   })
   test('refuses to signal or restart a reused PID or replaced executable', async () => {
     for (const mutation of ['rekey', 'swap'] as const) {
@@ -215,22 +228,22 @@ describe('Windows process identity', () => {
         code: 'ownership_unproven',
       })
       expect(fixture.signals).toHaveLength(0)
-      expect(fixture.spawn).toHaveBeenCalledTimes(1)
+      expect(fixture.launches).toHaveLength(1)
       for (const mock of mocks.splice(0)) mock.mockRestore()
     }
   })
   test('spawn observation failure tears down only the newly spawned child', async () => {
-    query('{}')
+    windows()
     const killed: number[] = []
-    const spawn = spyOn(Bun, 'spawn').mockImplementation(
-      () =>
-        ({
-          pid: 1234,
-          kill: (signal: number) => {
-            killed.push(signal)
-          },
-        }) as Bun.Subprocess
-    )
+    const spawn = spyOn(Bun, 'spawn').mockImplementation(((argv: unknown) =>
+      isQuery(argv)
+        ? response('{}')
+        : ({
+            pid: 1234,
+            kill: (signal: number) => {
+              killed.push(signal)
+            },
+          } as unknown as Bun.Subprocess)) as unknown as typeof Bun.spawn)
     mocks.push(spawn)
     const adapter = createProcessAdapter({ cortana: { argv: [row.executablePath] } })
     await expect(adapter.spawn(manifest.components[0]!, 1)).rejects.toThrow(
@@ -238,10 +251,10 @@ describe('Windows process identity', () => {
     )
     expect(killed).toEqual([9])
   })
-  test('invalid SystemRoot cannot redirect the observer through PATH', () => {
+  test('invalid SystemRoot cannot redirect the observer through PATH', async () => {
     const probe = query()
     process.env.SystemRoot = 'relative-directory'
-    expect(() => observeWindowsProcessIdentity(1234)).toThrow('absolute SystemRoot')
+    await expect(observeWindowsProcessIdentity(1234)).rejects.toThrow('absolute SystemRoot')
     expect(probe).not.toHaveBeenCalled()
   })
   test('query failure cannot retire the launch or spawn a replacement', async () => {
@@ -251,7 +264,7 @@ describe('Windows process identity', () => {
     await expect(fixture.supervisor.restart('cortana')).rejects.toThrow(
       'Windows process identity is unavailable'
     )
-    expect(fixture.spawn).toHaveBeenCalledTimes(1)
+    expect(fixture.launches).toHaveLength(1)
     expect(fixture.signals).toHaveLength(0)
     expect(fixture.supervisor.snapshot().components[0]?.launch?.identity.pid).toBe(1234)
   })

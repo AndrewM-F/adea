@@ -44,7 +44,14 @@ const RELAY_FRAME_BYTES_MAX = DEV_STREAM_RELAY_ENVELOPE_BYTES_MAX
 
 // Grace beyond the 60 s attach expiry: an in-flight transfer legitimately
 // outlives its grant's attach window; abandonment (client gone, frames
-// unanswered) is what the sweep actually reclaims.
+// unanswered) is what the sweep actually reclaims. An accepted client frame
+// proves its page is alive, so it renews the grace of every stream bound to
+// that channel: a stream is reclaimed once its page has been silent this long,
+// not this long after it attached. A terminal is open for hours, and the fixed
+// bound tore its streams down six minutes in (the next ack or keystroke was
+// refused and the terminal had to reattach, or ended). A terminal's input
+// stream is often silent for long stretches; its output stream acks the host's
+// heartbeat, which keeps both alive while the page is.
 const STREAM_GRACE_MS = 5 * 60_000
 
 /** The JSON-safe frame shape crossing the relay legs (`bytes` is base64). */
@@ -131,11 +138,25 @@ function toRelayFrame(frame: DevStreamFrame): RelayFrame {
 
 /** Splits only complete browser frames; input/write authority stays separate. */
 export function toRelayFrames(streamId: string, frame: DevStreamFrame): RelayFrame[] {
-  const valid = decodeDevStreamFrame(frame)
+  return serializedRelayFrames(streamId, frame).map((entry) => entry.frame)
+}
+
+/**
+ * Each relay frame with the envelope JSON its size check measured. A video frame is checked once,
+ * by the chunk encoder; every other frame by the stream-frame decoder.
+ */
+function serializedRelayFrames(
+  streamId: string,
+  frame: DevStreamFrame
+): { frame: RelayFrame; envelope: { streamId: string; frame: RelayFrame }; json: string }[] {
   const frames: RelayFrame[] =
-    valid.type === 'video' ? [...encodeDevStreamVideoRelayChunks(valid)] : [toRelayFrame(valid)]
-  for (const relayFrame of frames) assertDevStreamRelayEnvelope({ streamId, frame: relayFrame })
-  return frames
+    frame.type === 'video'
+      ? [...encodeDevStreamVideoRelayChunks(frame)]
+      : [toRelayFrame(decodeDevStreamFrame(frame))]
+  return frames.map((relayFrame) => {
+    const envelope = { streamId, frame: relayFrame }
+    return { frame: relayFrame, envelope, json: assertDevStreamRelayEnvelope(envelope) }
+  })
 }
 
 /** Decodes one client→server relay frame; refuses unknown kinds and oversize
@@ -219,8 +240,9 @@ export function createFileStreamRelay(input: {
   authority: Pick<ChannelAuthority, 'attachStream'>
   /** The registered stream provider for a protocol, when composed. */
   providerFor: (protocol: string) => StreamProvider | undefined
-  /** The gateway's signed event fan-out (SSE bridge subscribers). */
-  publish: (event: string, payload: unknown) => void
+  /** The gateway's signed event fan-out (SSE bridge subscribers). `json` is the payload already
+   *  serialized, when the caller has it. */
+  publish: (event: string, payload: unknown, json?: string) => void
   /**
    * Whether the page that bound a stream still listens for relay frames. A stream outlives its
    * window while it does: a terminal stays attached for hours, and an idle one sends no frame the
@@ -233,8 +255,8 @@ export function createFileStreamRelay(input: {
   const sessions = new Map<string, RelaySession>()
 
   function publishFrame(streamId: string, frame: DevStreamFrame): void {
-    for (const relayFrame of toRelayFrames(streamId, frame))
-      input.publish(FILE_STREAM_RELAY_EVENT, { streamId, frame: relayFrame })
+    for (const { envelope, json } of serializedRelayFrames(streamId, frame))
+      input.publish(FILE_STREAM_RELAY_EVENT, envelope, json)
   }
 
   function teardown(session: RelaySession, announceAbandon: boolean): void {
@@ -279,6 +301,19 @@ export function createFileStreamRelay(input: {
       })
     } catch {
       /* subscriber vanished mid-write */
+    }
+  }
+
+  /** A client frame on one stream shows its page is alive: renew all of that page's streams. */
+  function renewChannel(identity: ChannelIdentity): void {
+    const renewed = now() + STREAM_GRACE_MS
+    for (const session of sessions.values()) {
+      if (
+        session.identity.channelId === identity.channelId &&
+        session.identity.clientCredentialId === identity.clientCredentialId &&
+        session.expiresAt < renewed
+      )
+        session.expiresAt = renewed
     }
   }
 
@@ -390,6 +425,7 @@ export function createFileStreamRelay(input: {
         )
         return refusal('invalid_state', 'provider frame handling failed')
       }
+      renewChannel(session.identity)
       return { status: 'accepted' }
     },
 

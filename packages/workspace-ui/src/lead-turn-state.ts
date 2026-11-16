@@ -9,12 +9,17 @@ import type {
   ApiModelFundingView,
   ApiModelFundingBinding,
 } from '@adea-ai/api-client/model-connections'
-import { LEAD_PROFILE_NOT_ON_DEVICE, LEAD_TURN_MACHINE_MISMATCH } from '@adea-ai/types'
+import {
+  LEAD_PROFILE_NOT_ON_DEVICE,
+  LEAD_TURN_MACHINE_MISMATCH,
+  LEAD_TURN_MESSAGE_CONFLICT,
+} from '@adea-ai/types'
 import { projectModelFunding, type ProjectedModelFunding } from './lead-model-state'
 import {
   LEAD_TURN_EXPIRED_COPY,
   LEAD_TURN_NEW_ADMISSION_COPY,
   leadTurnMachineMismatchCopy,
+  leadTurnMessageConflictCopy,
   leadTurnQueuedCopy,
   leadTurnQueueExpiredCopy,
 } from './lead-turn-presentation'
@@ -76,11 +81,13 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export type LeadTurnRefusalState =
   | typeof LEAD_PROFILE_NOT_ON_DEVICE
   | typeof LEAD_TURN_MACHINE_MISMATCH
+  | typeof LEAD_TURN_MESSAGE_CONFLICT
 
 /**
  * The state a refused step reads as: the machine can't run the lead's pinned profile (see
  * relay-lead-turn's pin check), or Adea refused a step from a machine other than the one the turn
- * is bound to (409 `LEAD_TURN_MACHINE_MISMATCH`). Null for any other failure.
+ * is bound to (409 `LEAD_TURN_MACHINE_MISMATCH`), or the machine already holds another turn for the
+ * same message (its 409 `RELAY_MESSAGE_INTENT_CONFLICT`). Null for any other failure.
  */
 export function leadTurnRefusalState(error: unknown): LeadTurnRefusalState | null {
   if (!isRecord(error)) return null
@@ -90,6 +97,11 @@ export function leadTurnRefusalState(error: unknown): LeadTurnRefusalState | nul
     (error.code === 'LEAD_TURN_MACHINE_MISMATCH' && error.status === 409)
   )
     return LEAD_TURN_MACHINE_MISMATCH
+  if (
+    error.code === LEAD_TURN_MESSAGE_CONFLICT ||
+    (error.code === 'RELAY_MESSAGE_INTENT_CONFLICT' && error.status === 409)
+  )
+    return LEAD_TURN_MESSAGE_CONFLICT
   return null
 }
 const cancellable = new Set(['starting', 'running', 'awaiting_input', 'cancelling'])
@@ -239,7 +251,9 @@ export function createLeadTurnViewController(options: {
           ? `${LEAD_PROFILE_NOT_ON_DEVICE_DETAIL} Your saved message and draft are preserved.`
           : refusal === LEAD_TURN_MACHINE_MISMATCH
             ? leadTurnMachineMismatchCopy(boundMachine(options.scope().workspaceId))
-            : 'Status unavailable. Draft kept.',
+            : refusal === LEAD_TURN_MESSAGE_CONFLICT
+              ? leadTurnMessageConflictCopy(chosenMachineName(options.scope().workspaceId))
+              : 'Status unavailable. Draft kept.',
     })
   }
 

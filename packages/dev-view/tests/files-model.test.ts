@@ -8,12 +8,12 @@ import { describe, expect, test } from 'bun:test'
 import type { FileEntry } from '@adea-ai/types/dev-runtime'
 
 import {
-  filterTree,
-  fuzzyQuickOpen,
+  createQuickOpenIndex,
+  findNode,
+  flattenPaths,
   markerBadge,
   markerMap,
   mergeListing,
-  rankQuickOpen,
   visibleRows,
 } from '../src/files/files-model'
 
@@ -99,35 +99,6 @@ describe('files tree model', () => {
     expect(expanded[1]?.depth).toBe(1)
   })
 
-  test('filter keeps self matches and ancestors of matches', () => {
-    let nodes = mergeListing([], [entry('src', 'directory'), entry('docs', 'directory')])
-    nodes = mergeListing(nodes, [
-      entry('src/keep.ts', 'file'),
-      entry('src/drop.ts', 'file'),
-      entry('docs/other.md', 'file'),
-    ])
-    const filtered = filterTree(nodes, 'keep')
-    expect(filtered.length).toBe(1)
-    expect(filtered[0]?.relativePath).toBe('src')
-    expect(filtered[0]?.children.map((child) => child.name)).toEqual(['keep.ts'])
-  })
-
-  test('quick open ranks exact name, then prefix, then path substring', () => {
-    const paths = [
-      'src/lib/parse.ts',
-      'parse.ts',
-      'a/parsley.ts',
-      'unrelated/x/parse/deep.ts',
-      'nothing.md',
-    ]
-    expect(rankQuickOpen(paths, 'parse')).toEqual([
-      'parse.ts',
-      'src/lib/parse.ts',
-      'unrelated/x/parse/deep.ts',
-    ])
-    expect(rankQuickOpen(paths, '')).toEqual([])
-  })
-
   test('markers map by path and badge prefers untracked then staged', () => {
     const markers = markerMap([
       { path: { relativePath: 'a.ts' }, staged: 'M', unstaged: '.', untracked: false },
@@ -150,19 +121,134 @@ describe('files tree model', () => {
       'unrelated.md',
     ]
     // "vm" is a subsequence of "view-model" (boundary runs) and "viewmodel".
-    const ranked = fuzzyQuickOpen(paths, 'vm')
+    const ranked = createQuickOpenIndex(paths).search('vm')
     expect(ranked.length).toBe(2)
     expect(ranked).toContain('src/lib/view-model.ts')
     expect(ranked).toContain('docs/viewmodel-notes.md')
     // A match whose characters all sit inside the filename outranks a match
     // inside a directory part.
     const scoped = ['readme/notes.md', 'src/readme.md']
-    expect(fuzzyQuickOpen(scoped, 'readme')[0]).toBe('src/readme.md')
+    expect(createQuickOpenIndex(scoped).search('readme')[0]).toBe('src/readme.md')
     // Non-matching needles return nothing; empty queries never rank.
-    expect(fuzzyQuickOpen(paths, 'zzz')).toEqual([])
-    expect(fuzzyQuickOpen(paths, '')).toEqual([])
+    expect(createQuickOpenIndex(paths).search('zzz')).toEqual([])
+    expect(createQuickOpenIndex(paths).search('')).toEqual([])
     // Bounded results.
     const many = Array.from({ length: 50 }, (_, index) => `src/file-${index}.ts`)
-    expect(fuzzyQuickOpen(many, 'file').length).toBe(20)
+    expect(createQuickOpenIndex(many).search('file').length).toBe(20)
+  })
+})
+
+describe('row and quick-open stability', () => {
+  test('expanding a folder keeps the row objects of every row it did not touch', () => {
+    const tree = mergeListing(
+      [],
+      [
+        entry('a', 'directory'),
+        entry('b', 'directory'),
+        entry('c.ts', 'file'),
+        entry('d.ts', 'file'),
+      ]
+    )
+    const before = visibleRows(tree, new Set())
+    const expandedTree = mergeListing(tree, [entry('b/inner.ts', 'file')])
+    const after = visibleRows(expandedTree, new Set(['b']))
+    const byPath = new Map(after.map((row) => [row.node.relativePath, row]))
+    // Untouched siblings keep their row objects, so the keyed list keeps their DOM.
+    for (const path of ['a', 'c.ts', 'd.ts']) {
+      expect(byPath.get(path)).toBe(before.find((row) => row.node.relativePath === path))
+    }
+    // The folder that changed gets a new row; its child appears one level down.
+    expect(byPath.get('b')).not.toBe(before.find((row) => row.node.relativePath === 'b'))
+    expect(byPath.get('b/inner.ts')?.depth).toBe(1)
+    // Collapsing again changes no node, so every row is the same object.
+    const collapsed = visibleRows(expandedTree, new Set())
+    expect(collapsed.map((row) => row.node.relativePath)).toEqual(['a', 'b', 'c.ts', 'd.ts'])
+    expect(collapsed[0]).toBe(after[0])
+  })
+
+  test('the quick-open index ranks exactly like a fresh ranking, key by key', () => {
+    const paths: string[] = []
+    for (let dir = 0; dir < 30; dir += 1)
+      for (let file = 0; file < 40; file += 1) paths.push(`src/mod-${dir}/File_${file}.ts`)
+    paths.push('README.md', 'src/main.ts', 'src/mod-3/file.ts')
+    const index = createQuickOpenIndex(paths)
+    for (const query of [
+      'm',
+      'mo',
+      'mod',
+      'mod3',
+      'mod3f',
+      'mod3fi',
+      'mod3file',
+      'x',
+      'r',
+      'rea',
+    ]) {
+      expect(index.search(query)).toEqual(reference(paths, query))
+    }
+    // A query that does not extend the last one is ranked from scratch.
+    expect(index.search('file')).toEqual(reference(paths, 'file'))
+    expect(index.search('')).toEqual([])
+  })
+})
+
+/** The ranking as the original implementation computed it: score all, sort all. */
+function reference(paths: readonly string[], query: string, limit = 20): string[] {
+  const needle = query.toLowerCase()
+  if (needle.length === 0) return []
+  const scored: { path: string; score: number }[] = []
+  for (const path of paths) {
+    const candidate = path.toLowerCase()
+    const filenameStart = candidate.lastIndexOf('/') + 1
+    let score = 0
+    let at = 0
+    let previous = -2
+    for (let index = 0; index < candidate.length && at < needle.length; index += 1) {
+      if (candidate[index] !== needle[at]) continue
+      if (index === previous + 1) score += 8
+      if (index === 0 || '/-_. '.includes(candidate[index - 1]!)) score += 10
+      if (index >= filenameStart) score += 6
+      score += 1
+      previous = index
+      at += 1
+    }
+    if (at === needle.length) scored.push({ path, score })
+  }
+  return scored
+    .toSorted((left, right) =>
+      left.score !== right.score
+        ? right.score - left.score
+        : left.path.length - right.path.length || left.path.localeCompare(right.path)
+    )
+    .slice(0, limit)
+    .map((item) => item.path)
+}
+
+describe('findNode and flattenPaths', () => {
+  const tree = mergeListing(
+    [],
+    [
+      entry('src', 'directory'),
+      entry('src/a.ts', 'file'),
+      entry('src/lib', 'directory'),
+      entry('src/lib/b.ts', 'file'),
+      entry('src-old', 'directory'),
+      entry('src-old/c.ts', 'file'),
+      entry('README.md', 'file'),
+    ]
+  )
+
+  test('walks the path one level at a time', () => {
+    expect(findNode(tree, 'src/lib/b.ts')?.name).toBe('b.ts')
+    expect(findNode(tree, 'src-old/c.ts')?.name).toBe('c.ts')
+    expect(findNode(tree, 'src/lib')?.kind).toBe('directory')
+    expect(findNode(tree, 'README.md')?.kind).toBe('file')
+    expect(findNode(tree, 'src/missing.ts')).toBeUndefined()
+    expect(findNode(tree, 'missing/b.ts')).toBeUndefined()
+    expect(findNode(tree, '')).toBeUndefined()
+  })
+
+  test('lists every loaded file depth first', () => {
+    expect(flattenPaths(tree)).toEqual(['src/lib/b.ts', 'src/a.ts', 'src-old/c.ts', 'README.md'])
   })
 })

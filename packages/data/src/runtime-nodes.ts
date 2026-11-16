@@ -1,16 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { useQuery } from '@tanstack/solid-query'
+import { useQuery } from './use-query'
 
-const clientIds = new WeakMap<AgentHqApiClient, number>()
-let nextClientId = 0
-function clientId(client: AgentHqApiClient): number {
-  let id = clientIds.get(client)
-  if (id === undefined) {
-    id = ++nextClientId
-    clientIds.set(client, id)
-  }
-  return id
-}
+import { clientIdentity } from './client-identity'
 
 export const runtimeNodeQueryKeys = {
   all: (workspaceId: string) => ['workspaces', workspaceId, 'runtime-nodes'] as const,
@@ -23,7 +14,11 @@ export const runtimeNodeQueryOptions = {
   nodes: (client: AgentHqApiClient, workspaceId?: string, enabled = true) => ({
     ...readOptions,
     enabled: Boolean(workspaceId) && enabled,
-    queryKey: [...runtimeNodeQueryKeys.all(workspaceId ?? ''), clientId(client), 'list'] as const,
+    queryKey: [
+      ...runtimeNodeQueryKeys.all(workspaceId ?? ''),
+      clientIdentity(client),
+      'list',
+    ] as const,
     queryFn: ({ signal }: { signal: AbortSignal }) => client.listRuntimeNodes(workspaceId!, signal),
   }),
   connections: (
@@ -37,7 +32,7 @@ export const runtimeNodeQueryOptions = {
     enabled: Boolean(workspaceId && nodeId) && enabled,
     queryKey: [
       ...runtimeNodeQueryKeys.all(workspaceId ?? ''),
-      clientId(client),
+      clientIdentity(client),
       'connections',
       nodeId ?? '',
       cursor ?? '',

@@ -1158,87 +1158,19 @@ export function projectTranscriptEvents(
     // Credential-classified payloads are never renderer content, even if a
     // malformed upstream producer gives one a normally renderable event kind.
     if (event.classification === 'credential') continue
-    const role = roleFor(event.kind)
     if (missingPrefix) {
-      // A retained suffix can lose the prefix that identified it as a secret.
-      // Withhold the entire leading delta streak until a canonical boundary;
-      // do not pass raw text, labels or event references to a renderer fallback.
-      rows.push({
-        id: event.eventId,
-        role,
-        kind: event.kind,
-        label: event.kind,
-        bodyTruncated: true,
-        withheldRun: { harnessRunId: event.harnessRunId, generation: event.generation },
-      })
+      rows.push(withheldRow(event))
       continue
     }
-    if (role === 'reasoning' || role === 'method') {
-      const summary = visibleSummary(event)
-      rows.push(
-        summary
-          ? {
-              id: event.eventId,
-              role,
-              kind: event.kind,
-              label: event.kind,
-              summary,
-              event,
-            }
-          : // Not a snapshot the wire gate admits: an unknown line, no payload content.
-            { id: event.eventId, role: 'other', kind: event.kind, label: event.kind }
-      )
-      continue
+    // A row is a function of its event alone, and the accumulator keeps the
+    // same event objects across frames: project (and redact) each one once,
+    // not once per streamed frame for the whole window.
+    let row = projectedRows.get(event)
+    if (row === undefined) {
+      row = projectEventRow(event)
+      projectedRows.set(event, row)
     }
-    if (role === 'other') {
-      const result = resultFromEvent(event)
-      if (result !== undefined) {
-        rows.push({
-          id: event.eventId,
-          role: 'result',
-          kind: event.kind,
-          label: event.kind,
-          result,
-          event,
-        })
-        continue
-      }
-      rows.push({
-        id: event.eventId,
-        role,
-        kind: event.kind,
-        label: event.kind,
-      })
-      continue
-    }
-    const text = textFromPayload(event)
-    const output = outputFromPayload(event)
-    const body = bodyFromPayload(event)
-    const label = labelFromPayload(event)
-    const state = stateFor(event.kind)
-    const interaction = interactionFromEvent(event)
-    const call = callFromEvent(event)
-    const references =
-      body !== undefined && event.kind === 'turn.assistant_message'
-        ? responseReferences(event, body.body)
-        : undefined
-    rows.push({
-      id: event.eventId,
-      role,
-      kind: event.kind,
-      label,
-      ...(text !== undefined ? { text } : {}),
-      ...requestContextFromPayload(event),
-      ...(output !== undefined ? { output } : {}),
-      ...(body !== undefined
-        ? { body: body.body, ...(body.truncated ? { bodyTruncated: true } : {}) }
-        : {}),
-      ...(state !== undefined ? { state } : {}),
-      ...(references !== undefined ? { references } : {}),
-      ...(interaction !== undefined ? { interaction } : {}),
-      ...(call !== undefined ? { call } : {}),
-      event,
-    })
+    rows.push(row)
   }
   if (session?.projection === 'terminal_fallback' && rows.every((row) => row.role !== 'status')) {
     return [
@@ -1253,6 +1185,69 @@ export function projectTranscriptEvents(
     ]
   }
   return rows
+}
+
+const projectedRows = new WeakMap<RuntimeEvent, ChatTranscriptItem>()
+
+/**
+ * A retained suffix can lose the prefix that identified it as a secret. The
+ * entire leading delta streak is withheld until a canonical boundary; no raw
+ * text, label or event reference reaches a renderer fallback.
+ */
+function withheldRow(event: RuntimeEvent): ChatTranscriptItem {
+  return {
+    id: event.eventId,
+    role: roleFor(event.kind),
+    kind: event.kind,
+    label: event.kind,
+    bodyTruncated: true,
+    withheldRun: { harnessRunId: event.harnessRunId, generation: event.generation },
+  }
+}
+
+function projectEventRow(event: RuntimeEvent): ChatTranscriptItem {
+  const role = roleFor(event.kind)
+  if (role === 'reasoning' || role === 'method') {
+    const summary = visibleSummary(event)
+    return summary
+      ? { id: event.eventId, role, kind: event.kind, label: event.kind, summary, event }
+      : // Not a snapshot the wire gate admits: an unknown line, no payload content.
+        { id: event.eventId, role: 'other', kind: event.kind, label: event.kind }
+  }
+  if (role === 'other') {
+    const result = resultFromEvent(event)
+    return result !== undefined
+      ? { id: event.eventId, role: 'result', kind: event.kind, label: event.kind, result, event }
+      : { id: event.eventId, role, kind: event.kind, label: event.kind }
+  }
+  const text = textFromPayload(event)
+  const output = outputFromPayload(event)
+  const body = bodyFromPayload(event)
+  const label = labelFromPayload(event)
+  const state = stateFor(event.kind)
+  const interaction = interactionFromEvent(event)
+  const call = callFromEvent(event)
+  const references =
+    body !== undefined && event.kind === 'turn.assistant_message'
+      ? responseReferences(event, body.body)
+      : undefined
+  return {
+    id: event.eventId,
+    role,
+    kind: event.kind,
+    label,
+    ...(text !== undefined ? { text } : {}),
+    ...requestContextFromPayload(event),
+    ...(output !== undefined ? { output } : {}),
+    ...(body !== undefined
+      ? { body: body.body, ...(body.truncated ? { bodyTruncated: true } : {}) }
+      : {}),
+    ...(state !== undefined ? { state } : {}),
+    ...(references !== undefined ? { references } : {}),
+    ...(interaction !== undefined ? { interaction } : {}),
+    ...(call !== undefined ? { call } : {}),
+    event,
+  }
 }
 
 export function statusLabel(status: RuntimeSession['lifecycle'] | 'stale_generation'): string {

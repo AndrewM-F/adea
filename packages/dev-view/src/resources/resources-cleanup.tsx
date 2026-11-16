@@ -39,6 +39,9 @@ type WorktreeCheck =
 
 const WORKTREE_STEPS = ['quarantine_worktree', 'unregister_worktree'] as const
 
+/** How many worktree plans the review asks for at once. */
+const CHECKS_IN_FLIGHT = 20
+
 async function planWorktree(run: CleanupRunner, worktree: Worktree): Promise<MutationPlan> {
   return run<MutationPlan>(
     'dev.worktree.cleanupPlan',
@@ -66,10 +69,15 @@ export function CleanupReview(props: {
   const [running, setRunning] = createSignal(false)
   const [failures, setFailures] = createSignal<readonly string[]>([])
 
+  // Every archived worktree is planned, at most CHECKS_IN_FLIGHT at a time, so
+  // none is left "checking" for good. A newer candidate list retires the
+  // answers still on their way for the old one.
+  let checkRound = 0
   createEffect(
     on(
       () => props.candidates.map((candidate) => candidate.id).join('|'),
       () => {
+        const round = ++checkRound
         setSelected(new Set(props.candidates.filter((c) => c.preselected).map((c) => c.id)))
         const worktrees = props.candidates.filter(
           (candidate): candidate is Extract<CleanupCandidate, { kind: 'worktree' }> =>
@@ -78,34 +86,35 @@ export function CleanupReview(props: {
         setChecks(
           new Map(worktrees.map((candidate) => [candidate.id, { state: 'checking' } as const]))
         )
-        for (const candidate of worktrees.slice(0, 20)) {
-          void planWorktree(props.run, candidate.worktree).then(
-            (plan) => {
-              const check: WorktreeCheck =
+        const unselect = (id: string) =>
+          setSelected((current) => {
+            const next = new Set(current)
+            next.delete(id)
+            return next
+          })
+        let nextIndex = 0
+        const checkNext = async (): Promise<void> => {
+          for (;;) {
+            if (round !== checkRound) return
+            const candidate = worktrees[nextIndex++]
+            if (!candidate) return
+            let check: WorktreeCheck
+            try {
+              const plan = await planWorktree(props.run, candidate.worktree)
+              check =
                 plan.blockers.length === 0
                   ? { state: 'ready' }
                   : { state: 'blocked', reasons: plan.blockers.map((blocker) => blocker.message) }
-              setChecks((current) => new Map(current).set(candidate.id, check))
-              if (check.state !== 'ready') {
-                setSelected((current) => {
-                  const next = new Set(current)
-                  next.delete(candidate.id)
-                  return next
-                })
-              }
-            },
-            (error) => {
-              setChecks((current) =>
-                new Map(current).set(candidate.id, { state: 'failed', error: commandError(error) })
-              )
-              setSelected((current) => {
-                const next = new Set(current)
-                next.delete(candidate.id)
-                return next
-              })
+            } catch (error) {
+              check = { state: 'failed', error: commandError(error) }
             }
-          )
+            if (round !== checkRound) return
+            setChecks((current) => new Map(current).set(candidate.id, check))
+            if (check.state !== 'ready') unselect(candidate.id)
+          }
         }
+        for (let lane = 0; lane < Math.min(CHECKS_IN_FLIGHT, worktrees.length); lane += 1)
+          void checkNext()
       }
     )
   )

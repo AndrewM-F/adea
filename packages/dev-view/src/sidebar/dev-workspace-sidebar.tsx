@@ -42,6 +42,7 @@ import {
 import { DEFAULT_PROJECT_ICON_KEY } from '@adea-ai/workspace-nav/project-identity-fields'
 import { stabilizeNavTree, type NavLeaf, type NavProject } from '@adea-ai/workspace-nav/model'
 import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
+import { RowActionPlaceholder, type RowActions } from '@adea-ai/workspace-nav/row-actions'
 import { WorkspaceNav } from '@adea-ai/workspace-nav/workspace-nav'
 import {
   For,
@@ -61,6 +62,7 @@ import {
 
 import type { GitButlerClient } from '../gitbutler/client'
 import type { DevProjectNames, DevRuntimeService } from '../platform'
+import { createLatest, createPageVisible, createPoll } from '../polling'
 import { effectiveShortcuts, shortcutRows } from '../shortcuts'
 import type { DevCleanupPlan } from './dev-nav-actions'
 import {
@@ -346,6 +348,26 @@ function message(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
 }
 
+/** Rows read from the runtime are plain JSON data: equal text means nothing to redraw. */
+function samePlainRows<T>(left: readonly T[], right: readonly T[]): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function sameDiffCounts(
+  left: ReadonlyMap<string, { added: number; removed: number }>,
+  right: ReadonlyMap<string, { added: number; removed: number }>
+): boolean {
+  if (left === right) return true
+  if (left.size !== right.size) return false
+  for (const [id, counts] of left) {
+    const other = right.get(id)
+    if (!other || other.added !== counts.added || other.removed !== counts.removed) return false
+  }
+  return true
+}
+
 export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // The footer arrives as an unmemoized JSX getter; resolve it once so the
   // inline panel and the mobile sheet move one instance (the archive shelf
@@ -354,15 +376,22 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // One stored width with the Chat and Virtual navigation. The variable must
   // reach the workspace frame (the Dev top bar's section alignment reads it
   // there); hosts without a frame fall back to the dev workspace root.
-  const [worktrees, setWorktrees] = createSignal<readonly DevNavWorktreeRecord[]>([])
-  const [runs, setRuns] = createSignal<readonly DevNavRun[]>([])
-  const [locations, setLocations] = createSignal<readonly DevNavLocation[]>([])
+  // A poll that observed nothing new keeps the arrays it had, so the nav source
+  // is not rebuilt every 30 s for the same rows.
+  const [worktrees, setWorktrees] = createSignal<readonly DevNavWorktreeRecord[]>([], {
+    equals: samePlainRows,
+  })
+  const [runs, setRuns] = createSignal<readonly DevNavRun[]>([], { equals: samePlainRows })
+  const [locations, setLocations] = createSignal<readonly DevNavLocation[]>([], {
+    equals: samePlainRows,
+  })
+  // A re-read with the same counts keeps the map, so the nav source is not rebuilt for it.
+
   const [diffs, setDiffs] = createSignal<ReadonlyMap<string, { added: number; removed: number }>>(
-    new Map()
+    new Map(),
+    { equals: sameDiffCounts }
   )
-  const [visible, setVisible] = createSignal(
-    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
-  )
+  const visible = createPageVisible()
   const [actionError, setActionError] = createSignal<string>()
   const [dialog, setDialog] = createSignal<DialogState>()
   const [pendingLeafId, setPendingLeafId] = createSignal<string>()
@@ -517,13 +546,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   onCleanup(() => props.onSelectedLeafChange?.(undefined))
 
   // ─── Runtime reads ────────────────────────────────────────────────────────
-  let gitButlerGeneration = 0
+  const gitButlerRead = createLatest()
   const readGitButler = async (): Promise<GitButlerState | undefined> => {
     if (!production() || !props.scope) return undefined
-    const generation = ++gitButlerGeneration
+    const current = gitButlerRead.begin()
     try {
       const next = await (await loadGitButler()).status()
-      if (generation === gitButlerGeneration) setGitButler(next)
+      if (current()) setGitButler(next)
       return next
     } catch {
       // A runtime without GitButler support keeps worktree mode.
@@ -531,18 +560,18 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     }
   }
 
-  let refreshGeneration = 0
+  const refreshRead = createLatest()
   const refresh = async () => {
     const scope = props.scope
     if (!production() || !scope) return
     void readGitButler()
-    const generation = ++refreshGeneration
+    const current = refreshRead.begin()
     const [nextWorktrees, nextRuns, nextLocations] = await Promise.all([
       listDevWorktrees(props.runtime, scope),
       listDevHarnessRuns(props.runtime, scope),
       listDevLocations(props.runtime, scope),
     ])
-    if (generation !== refreshGeneration) return
+    if (!current()) return
     if (nextWorktrees) setWorktrees(nextWorktrees)
     if (nextRuns) setRuns(nextRuns)
     if (nextLocations) setLocations(nextLocations)
@@ -580,39 +609,24 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     })
   )
 
-  onMount(() => {
-    if (typeof document === 'undefined') return
-    // Captures the visibility signal and the refresh from the component scope.
-    // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const onVisibility = () => {
-      const next = document.visibilityState !== 'hidden'
-      setVisible(next)
-      if (next) void refresh()
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-    onCleanup(() => document.removeEventListener('visibilitychange', onVisibility))
-  })
-
-  createEffect(() => {
-    if (!visible() || !production()) return
-    const timer = setInterval(() => void refresh(), DEV_NAV_POLL_MS)
-    onCleanup(() => clearInterval(timer))
-  })
+  // The read-key effect above does the first read; the poll pauses while the
+  // window is hidden and catches up once when it comes back.
+  createPoll(refresh, () => (production() ? DEV_NAV_POLL_MS : false), { immediate: false })
 
   // One batched diff read for the worktree rows on screen. The key changes
   // only when the visible set does, so typing, hovering or selecting never
   // re-reads it.
   const diffKey = createMemo(() => visibleDiffWorktreeIds(source(), collapsed()).join(','))
-  let diffGeneration = 0
+  const diffRead = createLatest()
   createEffect(() => {
     const key = diffKey()
     void diffTick()
     const scope = props.scope
     if (!production() || !scope || !visible()) return
     const ids = key ? key.split(',') : []
-    const generation = ++diffGeneration
+    const current = diffRead.begin()
     void readDevDiffSummaries(props.runtime, scope, ids).then((next) => {
-      if (generation !== diffGeneration || !next) return
+      if (!current() || !next) return
       setDiffs(next)
     })
   })
@@ -759,25 +773,23 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     leafNoun,
   }
 
-  let copyGeneration = 0
+  // A later copy or failure supersedes an earlier copy's outcome.
+  const copyOutcome = createLatest()
   const fail = (text: string) => {
-    copyGeneration++
+    copyOutcome.invalidate()
     setActionError(text)
     props.announce(text)
   }
 
-  onCleanup(() => {
-    copyGeneration++
-  })
   const copyText = (text: string, label: string) => {
-    const generation = ++copyGeneration
+    const current = copyOutcome.begin()
     setActionError(undefined)
     void writeClipboardText(text).then(
       () => {
-        if (generation === copyGeneration) props.announce(`${label} copied.`)
+        if (current()) props.announce(`${label} copied.`)
       },
       () => {
-        if (generation === copyGeneration) fail(`${label} could not be copied.`)
+        if (current()) fail(`${label} could not be copied.`)
       }
     )
   }
@@ -1167,27 +1179,47 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     </NewWorktreePopover>
   )
 
-  /** Worktrees ON: each repository project's "New worktree" button. */
-  const projectNewWorktree = (project: NavProject) => (
+  /**
+   * Worktrees ON: each repository project's "New worktree" button. Until the row is used it is a
+   * look-alike placeholder (see workspace-nav's row-actions); its press opens the popover.
+   */
+  const projectNewWorktree = (project: NavProject, actions: RowActions) => (
     <Show when={newWorktreeFor(project)}>
-      <NewWorktreePopover
-        {...worktreePopoverProps('project', project.id)}
-        placement="right-start"
-        onOpenChange={(open) =>
-          open ? openWorktreePopover('project', project) : setWorktreePopover(undefined)
+      <Show
+        when={actions.mounted()}
+        fallback={
+          <RowActionPlaceholder
+            actions={actions}
+            action="new-worktree"
+            dialog
+            tooltip
+            aria-label={`New worktree in ${project.name}`}
+            onActivate={() => openWorktreePopover('project', project)}
+          >
+            <GitBranchPlus aria-hidden="true" />
+          </RowActionPlaceholder>
         }
       >
-        <PopoverTrigger
-          as={ActionButton}
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          tooltip="New worktree"
-          aria-label={`New worktree in ${project.name}`}
+        <NewWorktreePopover
+          {...worktreePopoverProps('project', project.id)}
+          placement="right-start"
+          onOpenChange={(open) =>
+            open ? openWorktreePopover('project', project) : setWorktreePopover(undefined)
+          }
         >
-          <GitBranchPlus aria-hidden="true" />
-        </PopoverTrigger>
-      </NewWorktreePopover>
+          <PopoverTrigger
+            as={ActionButton}
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            tooltip="New worktree"
+            aria-label={`New worktree in ${project.name}`}
+            data-row-action="new-worktree"
+          >
+            <GitBranchPlus aria-hidden="true" />
+          </PopoverTrigger>
+        </NewWorktreePopover>
+      </Show>
     </Show>
   )
 
@@ -1436,7 +1468,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 }
                 projectActions={
                   production() && !worktreesOff()
-                    ? (project) => projectNewWorktree(project)
+                    ? (project, actions) => projectNewWorktree(project, actions)
                     : undefined
                 }
                 collapsedProjectIds={collapsed()}

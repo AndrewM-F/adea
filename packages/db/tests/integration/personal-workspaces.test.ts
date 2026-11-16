@@ -41,6 +41,25 @@ import { mintControlPlaneIdentifier } from '../../src/control-plane-identifiers'
 
 const connectionUrl = process.env.DATABASE_URL
 
+// Count the statements a writer builds on its database, through its transactions.
+function countingStatements<T extends object>(target: T, tally: { statements: number }): T {
+  return new Proxy(target, {
+    get(object, property, receiver) {
+      const value = Reflect.get(object, property, receiver)
+      if (property === 'transaction')
+        return (operation: (inner: T) => unknown, ...rest: unknown[]) =>
+          (value as (...args: unknown[]) => unknown).call(
+            object,
+            (inner: T) => operation(countingStatements(inner, tally)),
+            ...rest
+          )
+      if (['select', 'insert', 'update', 'delete', 'execute'].includes(String(property)))
+        tally.statements += 1
+      return typeof value === 'function' ? value.bind(object) : value
+    },
+  })
+}
+
 describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () => {
   let connection: DatabaseConnection
   const fixtureUsers: string[] = []
@@ -187,11 +206,14 @@ describe.skipIf(!process.env.DATABASE_URL)('persistent personal workspace', () =
     expect(second.sortOrder).toBe(2)
     await assertBare(first.id)
     await assertBare(second.id)
-    const ordered = await reorderWorkspaces(connection.db, principal, [
+    const tally = { statements: 0 }
+    const ordered = await reorderWorkspaces(countingStatements(connection.db, tally), principal, [
       second.id,
       first.id,
       home!.id,
     ])
+    // The actor lock, the list read, one update for every place, and the list read back.
+    expect(tally.statements).toBe(4)
     expect(ordered.map(({ id, sortOrder }) => [id, sortOrder])).toEqual([
       [home!.id, 0],
       [second.id, 1],

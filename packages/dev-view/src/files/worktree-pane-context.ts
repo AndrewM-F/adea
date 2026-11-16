@@ -1,0 +1,154 @@
+/*
+ * The worktree context a Files or Source Control pane works in, and how it
+ * follows the selected session's worktree. Both panes stay mounted across a
+ * session switch and had their own copy of this: resolve the context (latest
+ * wins), clear everything on a worktree change, back off while the selected
+ * worktree is still being prepared, and consume the watcher lane's
+ * `git.statusInvalidated` pushes through the shared decision.
+ */
+import { createResource, createSignal, onCleanup, type Accessor } from 'solid-js'
+
+import type { DevRuntimeService } from '../platform'
+import { createLatest } from '../polling'
+import { pushInvalidationDecision } from './status-cache'
+import { resolveWorktreeContext, type WorktreeContext } from './worktree-context'
+
+/** First re-check while the selected worktree is not ready yet; doubles up to the cap. */
+const NOT_READY_RETRY_MS = 1_500
+const NOT_READY_RETRY_MAX_MS = 15_000
+
+export type WorktreePaneContextOptions = Readonly<{
+  runtime: DevRuntimeService
+  /** The selected session's worktree; undefined takes the first ready one. */
+  worktreeId: () => string | undefined
+  /** Drops everything the pane held for the previous worktree. */
+  reset: () => void
+  /**
+   * Reads what the pane shows for a resolved context. `previous` is the context
+   * shown before this load; `isLatest` turns false once a newer load started.
+   */
+  load: (
+    context: WorktreeContext,
+    isLatest: () => boolean,
+    previous: WorktreeContext | undefined
+  ) => Promise<void>
+  /** No ready context resolved (the pane shows its not-ready state). */
+  onMissing?: () => void
+  /** Resolving the context or loading it failed; the context is already cleared. */
+  onError: (reply: unknown, worktreeId: string | undefined) => void
+  /** A same-generation push invalidation for the shown worktree. */
+  onInvalidate: () => void
+}>
+
+export type WorktreePaneContext = Readonly<{
+  worktree: Accessor<WorktreeContext | undefined>
+  /** Re-resolves the context and re-runs the load; resolves when it settles. */
+  refresh: () => Promise<void>
+}>
+
+export function createWorktreePaneContext(
+  options: WorktreePaneContextOptions
+): WorktreePaneContext {
+  const { runtime } = options
+  const [worktree, setWorktree] = createSignal<WorktreeContext | undefined>()
+  const [version, setVersion] = createSignal(0)
+  const contextLoad = createLatest()
+  let loadedWorktreeId: string | undefined | null = null
+  let currentLoad: Promise<void> = Promise.resolve()
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let retryDelay = NOT_READY_RETRY_MS
+  onCleanup(() => {
+    if (retryTimer !== undefined) clearTimeout(retryTimer)
+  })
+
+  // Push invalidation (M12): a same-generation tree change is the pane's to
+  // re-read, a moved generation re-resolves the context (re-fence), and the
+  // watcher's own refreshed/stopped bookkeeping is ignored. Push never carries
+  // status bytes; with no event surface (web, non-desktop) the pane keeps
+  // generation-fenced pull. The subscription follows the scope it was made for.
+  let pushScopeKey: string | undefined
+  let disposePush: (() => void) | undefined
+  onCleanup(() => disposePush?.())
+  function wirePush(
+    scope: NonNullable<ReturnType<NonNullable<DevRuntimeService['preferenceScope']>>>
+  ) {
+    const key = `${scope.accountId}\u0000${scope.workspaceId}\u0000${scope.runtimeNodeId}`
+    if (key === pushScopeKey) return
+    pushScopeKey = key
+    disposePush?.()
+    disposePush = runtime.events?.()?.on('git.statusInvalidated', scope, (event) => {
+      const context = worktree()
+      if (!context) return
+      const decision = pushInvalidationDecision(context, event)
+      if (decision === 'invalidate') options.onInvalidate()
+      else if (decision === 'refence') void refresh()
+    })
+  }
+
+  function scheduleNotReadyRetry(): void {
+    const delay = retryDelay
+    retryDelay = Math.min(retryDelay * 2, NOT_READY_RETRY_MAX_MS)
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      setVersion((current) => current + 1)
+    }, delay)
+  }
+
+  async function loadContext(
+    isLatest: () => boolean,
+    worktreeId: string | undefined
+  ): Promise<void> {
+    const scope = runtime.preferenceScope?.()
+    if (!scope || runtime.state().status !== 'ready') return
+    wirePush(scope)
+    try {
+      const context = await resolveWorktreeContext(runtime, scope, worktreeId)
+      if (!isLatest()) return
+      const previous = worktree()
+      setWorktree(context)
+      if (!context) {
+        options.onMissing?.()
+        // The selected worktree is still being prepared (or is past what one
+        // read covers): check again rather than binding to another worktree.
+        if (worktreeId !== undefined) scheduleNotReadyRetry()
+        return
+      }
+      retryDelay = NOT_READY_RETRY_MS
+      await options.load(context, isLatest, previous)
+    } catch (reply) {
+      if (!isLatest()) return
+      setWorktree(undefined)
+      options.onError(reply, worktreeId)
+    }
+  }
+
+  // The source holds the worktree id, so a session switch re-resolves (and
+  // first clears) everything the pane holds.
+  createResource(
+    () => ({
+      worktreeId: options.worktreeId(),
+      version: version(),
+      ready: runtime.state().status === 'ready',
+    }),
+    ({ worktreeId }) => {
+      const isLatest = contextLoad.begin()
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
+      retryTimer = undefined
+      if (worktreeId !== loadedWorktreeId) {
+        loadedWorktreeId = worktreeId
+        retryDelay = NOT_READY_RETRY_MS
+        setWorktree(undefined)
+        options.reset()
+      }
+      currentLoad = loadContext(isLatest, worktreeId)
+      return currentLoad
+    }
+  )
+
+  async function refresh(): Promise<void> {
+    setVersion((current) => current + 1)
+    await currentLoad
+  }
+
+  return { worktree, refresh }
+}

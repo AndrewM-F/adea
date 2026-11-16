@@ -2,6 +2,8 @@
 // machines a command, and publishes the newest revision through Adea, which only stores and
 // forwards it. The first revision lists this device alone; approving a browser or phone session, or
 // another of the member's machines, adds its key in a later revision. The keyring holds public keys only, so its file is not secret.
+// Its revisions start at CLOUD_KEYRING_FIRST_REVISION, above the loopback session's own keyring
+// signed by the same key (keyring-origin.ts), so the two never share a revision.
 import { readFileSync } from 'node:fs'
 
 import {
@@ -28,6 +30,11 @@ import { cloudFetch } from '../cloud-fetch'
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
 import { writeFileDurably } from '../durable-file'
 import type { PiDeviceIdentity } from './identity'
+import {
+  assertCloudKeyringBody,
+  CLOUD_KEYRING_FIRST_REVISION,
+  keyringOrigin,
+} from './keyring-origin'
 import type { PiDevicePairing } from './pairing'
 import { contentKeyStatePath, publishContentKeyWraps } from './relay-content-keys'
 
@@ -96,7 +103,7 @@ export async function requestRelayDeviceApproval(
 ): Promise<RelayDeviceApprovalRequest | 'primary' | 'refused'> {
   const { pairing, identity } = input
   if (pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId) return 'primary'
-  const signing = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+  const signing = await deviceSigningKey(identity)
   const encryption = await relayEncryptionKeyPairFromPrivateKey(
     identity.relaySecrets.encryptionPrivateKey
   )
@@ -152,7 +159,7 @@ export async function relayDeviceEnrolled(
   } catch {
     return 'unavailable'
   }
-  const own = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+  const own = await deviceSigningKey(identity)
   return keyring.entries.some(
     (entry) =>
       entry.kind === 'device' && entry.signingPublicKey === own.publicKey && !entry.revokedAt
@@ -277,7 +284,7 @@ export async function answerRelaySessionApprovals(
     if (accept) {
       const issuedAt = (input.now?.() ?? new Date()).toISOString()
       const { signature: _signature, ...body } = keyring
-      keyring = await signAuthorizedSenderKeyring(
+      keyring = await signCloudKeyring(
         {
           ...body,
           revision: keyring.revision + 1,
@@ -366,7 +373,7 @@ async function revokeSenderKeys(
   })
   if (revoked === 0) return { revoked }
   const { signature: _signature, ...body } = current.keyring
-  const keyring = await signAuthorizedSenderKeyring(
+  const keyring = await signCloudKeyring(
     { ...body, revision: current.keyring.revision + 1, issuedAt: revokedAt, entries },
     current.primary
   )
@@ -456,11 +463,26 @@ export async function approvedOwnSessionPrimary(
   return null
 }
 
+// The device signing key, derived once per identity (its secrets object is frozen and kept for the
+// life of the identity).
+const deviceSigningKeys = new WeakMap<object, Promise<RelaySigningKeyPair>>()
+
+function deviceSigningKey(identity: PiDeviceIdentity): Promise<RelaySigningKeyPair> {
+  let key = deviceSigningKeys.get(identity.relaySecrets)
+  if (!key) {
+    key = relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+    // A failed derivation is not kept, so the next call tries again.
+    key.catch(() => deviceSigningKeys.delete(identity.relaySecrets))
+    deviceSigningKeys.set(identity.relaySecrets, key)
+  }
+  return key
+}
+
 /** This primary device's signing key and its stored keyring, made on first use. */
 export async function primaryKeyring(input: KeyringInput) {
   const { pairing, identity } = input
   if (pairing.runtimeNodeRefId !== pairing.relay.primaryDeviceId) return 'not_primary' as const
-  const primary = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+  const primary = await deviceSigningKey(identity)
   if (primary.publicKey !== pairing.relay.primarySigningPublicKey) return 'refused' as const
   const pinned = {
     primaryDeviceId: pairing.relay.primaryDeviceId,
@@ -471,9 +493,37 @@ export async function primaryKeyring(input: KeyringInput) {
   // A keyring file that no longer verifies is never replaced by a first revision: that would
   // drop every approval and revocation it recorded.
   if (stored === 'invalid') return 'refused' as const
-  const keyring = stored ?? (await firstKeyring(input, primary))
-  if (!stored) writeKeyring(input.statePath, keyring)
+  if (stored && stored.revision >= CLOUD_KEYRING_FIRST_REVISION) return { primary, keyring: stored }
+  const keyring = stored
+    ? await carriedForward(stored, primary, input.now)
+    : await firstKeyring(input, primary)
+  writeKeyring(input.statePath, keyring)
   return { primary, keyring }
+}
+
+/** Signs a revision of the published keyring, never one the loopback session's keyring uses. */
+function signCloudKeyring(
+  body: Parameters<typeof signAuthorizedSenderKeyring>[0],
+  primary: RelaySigningKeyPair
+): Promise<AuthorizedSenderKeyring> {
+  assertCloudKeyringBody(body)
+  return signAuthorizedSenderKeyring(body, primary)
+}
+
+/**
+ * A keyring a release before keyring-origin.ts stored below CLOUD_KEYRING_FIRST_REVISION, signed
+ * again at that revision with the same entries. Its issue time is kept, so a second call signs the
+ * same bytes and two concurrent callers never publish different keyrings at one revision.
+ */
+function carriedForward(
+  stored: AuthorizedSenderKeyring,
+  primary: RelaySigningKeyPair,
+  now: (() => Date) | undefined
+): Promise<AuthorizedSenderKeyring> {
+  const { signature: _signature, ...body } = stored
+  const issuedAt =
+    keyringOrigin(stored) === 'cloud' ? stored.issuedAt : (now?.() ?? new Date()).toISOString()
+  return signCloudKeyring({ ...body, revision: CLOUD_KEYRING_FIRST_REVISION, issuedAt }, primary)
 }
 
 /** The signed-in desktop's headers for Adea's workspace routes. */
@@ -515,11 +565,11 @@ async function firstKeyring(
   const encryption = await relayEncryptionKeyPairFromPrivateKey(
     input.identity.relaySecrets.encryptionPrivateKey
   )
-  return signAuthorizedSenderKeyring(
+  return signCloudKeyring(
     {
       keyringVersion: 1,
       workspaceId: input.pairing.controlPlaneWorkspaceId,
-      revision: 1,
+      revision: CLOUD_KEYRING_FIRST_REVISION,
       issuedAt,
       primaryDeviceId: input.pairing.relay.primaryDeviceId,
       primarySigningKeyId: primary.keyId,
@@ -570,12 +620,46 @@ async function readKeyringFile(
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : 'invalid'
   }
+  // Verification is a pure function of the text, the pinned key and the workspace, so the same
+  // file text proven against the same key is not verified again (each call used to check the
+  // signature and hash every entry's key). Any change to the file is a different text.
+  const proven = verifiedKeyringFiles.get(path)
+  if (
+    proven?.text === text &&
+    proven.workspaceId === workspaceId &&
+    proven.pinned.primaryDeviceId === pinned.primaryDeviceId &&
+    proven.pinned.keyId === pinned.keyId &&
+    proven.pinned.publicKey === pinned.publicKey
+  )
+    return structuredClone(proven.keyring)
   try {
-    return await verifyAuthorizedSenderKeyring({ keyring: JSON.parse(text), pinned, workspaceId })
+    const keyring = await verifyAuthorizedSenderKeyring({
+      keyring: JSON.parse(text),
+      pinned,
+      workspaceId,
+    })
+    verifiedKeyringFiles.set(path, {
+      text,
+      workspaceId,
+      pinned: { ...pinned },
+      keyring: structuredClone(keyring),
+    })
+    return keyring
   } catch {
     return 'invalid'
   }
 }
+
+/** The last file text each keyring path verified with, by path (one per workspace on a device). */
+const verifiedKeyringFiles = new Map<
+  string,
+  Readonly<{
+    text: string
+    workspaceId: string
+    pinned: Parameters<typeof verifyAuthorizedSenderKeyring>[0]['pinned']
+    keyring: AuthorizedSenderKeyring
+  }>
+>()
 
 /** The last-good copy of the keyring file. */
 export function keyringBackupPath(path: string): string {

@@ -9,6 +9,7 @@ export {
   createProjectChannel,
   getChannelForUser,
   groupParticipantsInForce,
+  groupParticipantsInForceForChannels,
   listChannelIdsForUser,
   listChannelsForUser,
   listChannelsForUserPage,
@@ -30,6 +31,7 @@ export {
   listMessagesForUser,
   listMessagesForUserForPortableExport,
   messageSummary,
+  readableChannelMessageIdsForUser,
   readMessagesForUserIds,
   readMessagesForUserIdsForPortableExport,
 } from './conversations/messages'

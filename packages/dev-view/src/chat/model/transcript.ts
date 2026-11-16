@@ -184,12 +184,6 @@ export function createTranscriptAccumulator(input: {
   }
 }
 
-/**
- * Add a canonical event to a transcript. Events are deduped by the same key
- * as the host event log. A conflicting duplicate is surfaced and never
- * projected, and a sequence gap stops advancement until a fresh window is
- * attached.
- */
 /** The window missed events: what was expected, and the sequence that arrived instead. */
 function gapped(
   state: TranscriptAccumulator,
@@ -207,6 +201,12 @@ function gapped(
   }
 }
 
+/**
+ * Add a canonical event to a transcript. Events are deduped by the same key
+ * as the host event log. A conflicting duplicate is surfaced and never
+ * projected, and a sequence gap stops advancement until a fresh window is
+ * attached.
+ */
 export function acceptRuntimeEvent(
   state: TranscriptAccumulator,
   event: RuntimeEvent
@@ -291,7 +291,6 @@ export function acceptRuntimeEvent(
   }
 }
 
-/** Apply an authenticated runtime event stream frame to the projection. */
 /**
  * The source an event is decoded under. The host serves its whole session log over one
  * authenticated stream and records each event's source: an event it relays from an ACP harness
@@ -306,10 +305,36 @@ export function relayedEventSource(
   return source === 'host' && claimed === 'acp' ? 'acp' : source
 }
 
+/** Whether the window holds this event (by the host log's dedupe key). */
+export function transcriptHolds(state: TranscriptAccumulator, event: RuntimeEvent): boolean {
+  return indexOf(state.events).keys.has(eventKey(event))
+}
+
+/** The event a data frame carries, decoded under the stream's source; undefined when it is not one. */
+export function decodeStreamEvent(
+  bytes: Uint8Array,
+  source: RuntimeEvent['source']
+): RuntimeEvent | undefined {
+  try {
+    const decoded = decodeCbor(bytes)
+    return decodeRuntimeBrowserEnvelope(decoded.value, {
+      source: relayedEventSource(decoded.value, source),
+    })
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Apply an authenticated runtime event stream frame to the projection.
+ * `decoded` is the data frame's event when the caller already decoded it
+ * (the live stream does, to ack it), so the bytes are not decoded twice.
+ */
 export function acceptRuntimeStreamFrame(
   state: TranscriptAccumulator,
   frame: DevStreamFrame,
-  source: RuntimeEvent['source']
+  source: RuntimeEvent['source'],
+  decoded?: RuntimeEvent
 ): TranscriptAccumulator {
   if (frame.type === 'opened') {
     if (frame.generation !== state.generation)
@@ -341,16 +366,9 @@ export function acceptRuntimeStreamFrame(
     }
   }
   if (frame.type === 'data') {
-    try {
-      const decoded = decodeCbor(frame.bytes)
-      const event = decodeRuntimeBrowserEnvelope(decoded.value, {
-        source: relayedEventSource(decoded.value, source),
-      })
-      if (event.seq !== frame.sequence) return gapped(state, frame.sequence)
-      return acceptRuntimeEvent(state, event)
-    } catch {
-      return gapped(state, frame.sequence)
-    }
+    const event = decoded ?? decodeStreamEvent(frame.bytes, source)
+    if (event === undefined || event.seq !== frame.sequence) return gapped(state, frame.sequence)
+    return acceptRuntimeEvent(state, event)
   }
   if (frame.type === 'resync') {
     return {
@@ -381,6 +399,23 @@ export function acceptRuntimeStreamFrame(
       : closed
   }
   return state
+}
+
+/** Kinds that stream in bursts inside a turn and never end one on their own. */
+const STREAMED_KINDS = new Set<string>(['turn.assistant_delta', 'tool.progress'])
+
+/**
+ * The newest event that can move a run's state (a turn ending, a tool
+ * finishing, a lifecycle change), by sequence. The run state is asked again
+ * when this changes: once per such event, not once per streamed token, and
+ * still after the window is full and its length stops changing.
+ */
+export function runStateCursor(events: readonly RuntimeEvent[]): string | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
+    if (!STREAMED_KINDS.has(event.kind)) return `${event.generation}:${event.seq}`
+  }
+  return undefined
 }
 
 export function transcriptWindow(

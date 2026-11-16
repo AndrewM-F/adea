@@ -384,8 +384,10 @@ export function buildSceneGraph(snapshot: SceneWorkspaceSnapshot): SceneGraph {
   // assigned to it. Work that already ended leaves the agent idle, except a failure.
   const agentActivity = new Map<SceneEntityId, ScenePresentationStatus[]>()
   const noteActivity = (agent: SceneEntityId, status: ScenePresentationStatus) => {
-    if (isActiveStatus(status) || status === 'error')
-      agentActivity.set(agent, [...(agentActivity.get(agent) ?? []), status])
+    if (!isActiveStatus(status) && status !== 'error') return
+    const statuses = agentActivity.get(agent)
+    if (statuses) statuses.push(status)
+    else agentActivity.set(agent, [status])
   }
   for (const draft of drafts.values()) {
     if (draft.detail.kind === 'turn')

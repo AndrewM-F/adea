@@ -15,8 +15,10 @@ import {
 import {
   DeviceSyncError,
   generateSyncDataKey,
+  newSyncEntryId,
   newSyncItemId,
   sealSyncDataKey,
+  sealSyncEntry,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 import { createDeviceSync, DeviceSyncRequestError } from '../../src/device-sync'
 
@@ -151,25 +153,55 @@ describe('GAP: a device that missed rotations (today, #1932 head)', () => {
     expect(JSON.stringify(rewrap)).not.toContain(canaryPath)
   })
 
-  test("any unrevoked author can rewrap another device's object and make it unreadable", async () => {
+  test("only the primary's rewrap counts: another author's is refused and the object still opens (G4 closed)", async () => {
     const w = await rotatedWorld()
     const primary = w.client(w.primary, () => w.upTo(2))
     const laptop = w.client(w.laptop, () => w.upTo(2))
     const itemId = newSyncItemId()
     const put = await primary.putObject('files', itemId, canaryBody, { path: canaryPath })
     // The laptop (not the primary) seals a different data key for the primary's object.
-    const bogus = generateSyncDataKey()
-    const sealed = await sealSyncDataKey(
+    const bogus = await sealSyncDataKey(
       w.ck.get(2)!,
       { workspaceId, objectId: put.objectId },
-      bogus
+      generateSyncDataKey()
     )
-    await laptop.rewrap('files', itemId, { objectId: put.objectId, dataKey: sealed })
-    const state = primary.fold((await primary.pull(0)).entries).get(itemId)!.current!
-    expect(state.dataKey).not.toEqual(
-      primary.fold([(await primary.pull(0)).entries[0]!]).get(itemId)!.current!.dataKey
-    )
-    expect(await code(primary.getObject(state))).toBe('SYNC_DECRYPTION_FAILED')
+    // Its own client refuses to send one at all.
+    const before = w.server.log.length
+    expect(
+      await code(laptop.rewrap('files', itemId, { objectId: put.objectId, dataKey: bogus }))
+    ).toBe('SYNC_AUTHOR_NOT_PRIMARY')
+    expect(w.server.log).toHaveLength(before)
+    // One appended anyway (an older client, or a forged one) is refused by every reader.
+    const sealed = await sealSyncEntry({
+      contentKey: w.ck.get(2)!,
+      workspaceId,
+      author: w.laptop,
+      entry: {
+        entryVersion: 1,
+        entryId: newSyncEntryId(),
+        kind: 'rewrap',
+        namespace: 'files',
+        itemId,
+        hlc: { wallMs: Date.parse('2027-01-01T00:00:00.000Z'), counter: 0, node: w.laptop.keyId },
+        objectId: put.objectId,
+        dataKey: bogus,
+      },
+    })
+    w.server.log.push({ ...sealed, seq: w.server.log.length + 1, createdAt: issuedAt })
+    const pulled = await primary.pull(0)
+    expect(pulled.rejected).toEqual([
+      { seq: 2, entryId: sealed.entryId, code: 'SYNC_AUTHOR_NOT_PRIMARY' },
+    ])
+    const state = primary.fold(pulled.entries).get(itemId)!.current!
+    expect(await primary.getObject(state)).toEqual(canaryBody)
+    // The primary's own rewrap still applies.
+    const own = await primary.rewrap('files', itemId, {
+      objectId: put.objectId,
+      dataKey: state.dataKey,
+    })
+    const after = primary.fold((await primary.pull(0)).entries).get(itemId)!.current!
+    expect(after.dataKey).toEqual(own.dataKey)
+    expect(await primary.getObject(after)).toEqual(canaryBody)
   })
 })
 

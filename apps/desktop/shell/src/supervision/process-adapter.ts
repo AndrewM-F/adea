@@ -26,6 +26,7 @@
 import { closeSync, mkdirSync, openSync, renameSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import { captureOutput } from './capture'
 import { observeWindowsProcessIdentity } from './windows-process-identity'
 import type { ComponentSpec } from './component-manifest'
 import type { ProcessIdentity } from './records'
@@ -94,6 +95,8 @@ export function buildComponentEnv(
   return env
 }
 
+/** Generous for one `ps` row; a stuck query stops being waited for. */
+const PS_QUERY_BOUNDS = { timeoutMs: 5_000, maxBytes: 64 * 1024 } as const
 const PS_IDENTITY_ATTEMPTS = 20
 const PS_IDENTITY_RETRY_MS = 50
 
@@ -118,16 +121,18 @@ function lastDataRow(stdout: string, valid: (tokens: string[]) => boolean): stri
 
 /** Observe process identity. Windows query failures throw rather than claim
  *  absence; POSIX retains its existing unparseable-observation null contract. */
-function observeIdentity(pid: number): CurrentProcessIdentity | null {
+async function observeIdentity(pid: number): Promise<CurrentProcessIdentity | null> {
   if (process.platform === 'win32') return observeWindowsProcessIdentity(pid)
-  const started = Bun.spawnSync(['ps', '-o', 'lstart=', '-p', String(pid)])
-  const startLine = lastDataRow(started.stdout.toString(), (tokens) => {
+  // Both queries at once, neither holding the main thread.
+  const ps = async (columns: string) =>
+    (await captureOutput(['ps', '-o', columns, '-p', String(pid)], PS_QUERY_BOUNDS)).stdout
+  const [started, rest] = await Promise.all([ps('lstart='), ps('ppid=,pgid=,comm=')])
+  const startLine = lastDataRow(started, (tokens) => {
     const joined = tokens.join(' ')
     return LSTART_PATTERN.test(joined)
   })
   if (!startLine) return null
-  const rest = Bun.spawnSync(['ps', '-o', 'ppid=,pgid=,comm=', '-p', String(pid)])
-  const restLine = lastDataRow(rest.stdout.toString(), (tokens) => {
+  const restLine = lastDataRow(rest, (tokens) => {
     return tokens.length >= 3 && /^\d+$/.test(tokens[0] ?? '') && /^\d+$/.test(tokens[1] ?? '')
   })
   if (!restLine) return null
@@ -180,7 +185,7 @@ export function createProcessAdapter(
       let identity: CurrentProcessIdentity | null = null
       try {
         for (let attempt = 0; attempt < PS_IDENTITY_ATTEMPTS; attempt += 1) {
-          identity = observeIdentity(child.pid)
+          identity = await observeIdentity(child.pid)
           if (identity) break
           await new Promise<void>((resolve) => setTimeout(resolve, PS_IDENTITY_RETRY_MS))
         }
@@ -207,7 +212,7 @@ export function createProcessAdapter(
     },
 
     async probe(_spec: ComponentSpec, identity: ProcessIdentity) {
-      return observeIdentity(identity.pid) ? 'responsive' : 'unresponsive'
+      return (await observeIdentity(identity.pid)) ? 'responsive' : 'unresponsive'
     },
 
     async signalIdentity(identity: ProcessIdentity, signalName) {

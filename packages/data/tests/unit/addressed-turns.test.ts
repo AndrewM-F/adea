@@ -102,6 +102,37 @@ describe('advanceAddressedTurn', () => {
 })
 
 describe('foldAddressedTurns', () => {
+  test('places out-of-order turns in server order and keeps one row per causal id', () => {
+    const ordered = Array.from({ length: 40 }, (_, index) =>
+      turn({ createdAt: new Date(Date.UTC(2026, 9, 14, 11, 0, index)).toISOString() })
+    )
+    // A fixed shuffle: every turn lands somewhere in the middle at least once.
+    const shuffled = ordered.map((_, index) => ordered[(index * 17) % ordered.length]!)
+    const folded = foldAddressedTurns(ordered.slice(0, 5), shuffled)
+    expect(folded.map(({ id }) => id)).toEqual(ordered.map(({ id }) => id))
+    // Positions stayed right after the inserts: a second fold advances in place.
+    const advanced = foldAddressedTurns(
+      folded,
+      ordered.map((entry) => at(entry, 'responded', 1))
+    )
+    expect(advanced.map(({ id, state }) => [id, state])).toEqual(
+      ordered.map(({ id }) => [id, 'responded'])
+    )
+  })
+
+  // A replay capped at 25 pages folds up to 5,000 turns on every 3-second poll. Each append used to
+  // walk the whole position index, about 120 ms for 5,000 turns and seconds for more.
+  test('folds a long in-order replay in linear time', () => {
+    const replay = Array.from({ length: 20_000 }, (_, index) => ({
+      ...turn(),
+      causalId: `turn:bulk-${index}`,
+      createdAt: new Date(Date.UTC(2026, 9, 15) + index).toISOString(),
+    }))
+    const started = performance.now()
+    expect(foldAddressedTurns([], replay)).toHaveLength(20_000)
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
   test('a duplicate request, a retried response and a replay of the same turn are one row', () => {
     const created = turn({ state: 'claimed', dispatched: false })
     const duplicate = { ...created }

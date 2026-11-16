@@ -69,7 +69,7 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   | Call                                   | Scopes                     | `projectIds` |
   | -------------------------------------- | -------------------------- | ------------ |
   | Marketplace catalog, installation get  | `marketplace:read`         | `[]`         |
-  | Marketplace install, install-plan      | `marketplace:install`      | `[]`         |
+  | Marketplace install                    | `marketplace:install`      | `[]`         |
   | Marketplace installation uninstall     | `marketplace:uninstall`    | `[]`         |
   | Project-state initialization           | `project-state:initialize` | `[<prj_>]`   |
   | Workspace skills and profiles: list    | `catalog:read`             | `[]`         |
@@ -141,8 +141,7 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
 - **Marketplace.** The proxy sets both the envelope `workspaceId` and the
   nested `workspaceIdentity.workspaceId` to the active workspace's mapped
   `wsp_`. Each workspace therefore has its own installations and idempotency
-  namespace. The Control Plane keys installs by (workspace, key), and the
-  install-plan key hashes the scoped payload.
+  namespace. The Control Plane keys installs by (workspace, key).
 - **No fallback.** There is no static-token path. A deployment without
   `CONTROL_PLANE_SIGNING_KEY` has no Control Plane credential: marketplace
   and Skills requests fail closed with

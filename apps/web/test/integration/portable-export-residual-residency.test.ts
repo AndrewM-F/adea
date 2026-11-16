@@ -288,6 +288,10 @@ function expectNoStoreWrites(before: StoreSnapshot, after: StoreSnapshot) {
 }
 
 /** Fails when any value appears, in plaintext or sealed as a message body the way the fixture seals it. */
+/** A portable document spells the synchronized policy the pre-Adea way; stores say adea_e2ee_sync. */
+const storedPolicy = (policy: string) =>
+  policy === 'agent_hq_e2ee_sync' ? 'adea_e2ee_sync' : policy
+
 function assertAbsent(text: string, values: readonly string[]) {
   for (const value of values) {
     expect(text).not.toContain(value)
@@ -670,7 +674,7 @@ describe('residual portable export and residency acceptance', () => {
     // it holds but cannot serve right now, a body it does not hold at all, and a body it removed.
     const makeRef = async (
       contentType: 'message_body' | 'task_objective',
-      synchronizationPolicy: 'agent_hq_e2ee_sync' | 'local_only',
+      synchronizationPolicy: 'adea_e2ee_sync' | 'local_only',
       availability: 'available' | 'missing' | 'offline' = 'offline'
     ) => {
       const id = randomUUID()
@@ -688,7 +692,7 @@ describe('residual portable export and residency acceptance', () => {
       return id
     }
     localContentRefId = await makeRef('message_body', 'local_only')
-    syncContentRefId = await makeRef('message_body', 'agent_hq_e2ee_sync')
+    syncContentRefId = await makeRef('message_body', 'adea_e2ee_sync')
     objectiveContentRefId = await makeRef('task_objective', 'local_only')
     deletedContentRefId = await makeRef('message_body', 'local_only')
     availableContentRefId = await makeRef('message_body', 'local_only', 'available')
@@ -1257,7 +1261,7 @@ describe('residual portable export and residency acceptance', () => {
       expect(exported!.keyVersion).toBe(row.keyVersion)
       expect(exported!.schemaVersion).toBe(row.schemaVersion)
       expect(exported!.storagePolicy).toBe(row.storagePolicy)
-      expect(exported!.synchronizationPolicy).toBe(row.synchronizationPolicy)
+      expect(storedPolicy(exported!.synchronizationPolicy)).toBe(row.synchronizationPolicy)
       expect(exported!.revision).toBe(row.revision)
       expect(exported!.bodyState).toBe(
         row.availability === 'deleted' ? 'deleted' : 'local_authority'
@@ -1354,7 +1358,9 @@ describe('residual portable export and residency acceptance', () => {
     // The synchronization policy is never upgraded, whatever the source's state was.
     expect(byId.get(availableContentRefId)?.synchronizationPolicy).toBe('local_only')
     expect(byId.get(unknownContentRefId)?.synchronizationPolicy).toBe('local_only')
-    expect(byId.get(syncContentRefId)?.synchronizationPolicy).toBe('agent_hq_e2ee_sync')
+    expect(byId.get(syncContentRefId)?.synchronizationPolicy).toBe('adea_e2ee_sync')
+    // The document keeps the format's pre-Adea spelling, so older readers accept it.
+    expect(bundled.get(syncContentRefId)?.synchronizationPolicy).toBe('agent_hq_e2ee_sync')
 
     // A reference the reader may not know about is absent from that reader's document entirely:
     // the document never names a record the reader may not read.
@@ -1679,7 +1685,7 @@ describe('residual portable export and residency acceptance', () => {
       const exported = bundled.get(row.id)
       expect(exported).toBeDefined()
       expect(row.storagePolicy).toBe('local_authority')
-      expect(row.synchronizationPolicy).toBe(exported!.synchronizationPolicy)
+      expect(row.synchronizationPolicy).toBe(storedPolicy(exported!.synchronizationPolicy))
       expect(row.availability).toBe(exported!.bodyState === 'deleted' ? 'deleted' : 'missing')
     }
     // The bundle states where each body stood in the source when it was taken, and the import

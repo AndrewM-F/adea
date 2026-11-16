@@ -10,7 +10,7 @@ describe('database configuration', () => {
   })
 
   test('rejects a URL without role, password, host or database', () => {
-    expect(() => readDatabaseUrl({ DATABASE_URL: 'postgresql://localhost/agent_hq' })).toThrow(
+    expect(() => readDatabaseUrl({ DATABASE_URL: 'postgresql://localhost/adea' })).toThrow(
       'must include role, password, host, and database'
     )
     expect(() =>
@@ -21,7 +21,7 @@ describe('database configuration', () => {
   test('rejects client-prefixed database credentials', () => {
     expect(() =>
       readDatabaseUrl({
-        DATABASE_URL: 'postgresql://app:secret@localhost:5432/agent_hq',
+        DATABASE_URL: 'postgresql://app:secret@localhost:5432/adea',
         NEXT_PUBLIC_DATABASE_URL: 'postgresql://leaked:secret@localhost/db',
       })
     ).toThrow('client-exposed')
@@ -52,11 +52,11 @@ describe('database configuration', () => {
   })
 
   test('allows loopback connections without TLS', () => {
-    const url = 'postgresql://app:secret@127.0.0.1:55432/agent_hq?sslmode=disable'
+    const url = 'postgresql://app:secret@127.0.0.1:55432/adea?sslmode=disable'
     expect(readDatabaseUrl({ DATABASE_URL: url })).toBe(url)
-    expect(
-      readDatabaseUrl({ DATABASE_URL: 'postgresql://app:secret@localhost:5432/agent_hq' })
-    ).toBe('postgresql://app:secret@localhost:5432/agent_hq')
+    expect(readDatabaseUrl({ DATABASE_URL: 'postgresql://app:secret@localhost:5432/adea' })).toBe(
+      'postgresql://app:secret@localhost:5432/adea'
+    )
   })
 })
 
@@ -81,7 +81,7 @@ describe('connection target qualification', () => {
       preparedStatements: true,
     })
     expect(
-      readDatabaseTarget('postgresql://app:secret@127.0.0.1:5432/agent_hq?sslmode=disable')
+      readDatabaseTarget('postgresql://app:secret@127.0.0.1:5432/adea?sslmode=disable')
     ).toMatchObject({ hosted: false })
   })
 
@@ -122,7 +122,7 @@ describe('connection target qualification', () => {
   test('rejects the same ambiguity on a loopback host', () => {
     expect(() =>
       readDatabaseTarget(
-        'postgresql://app:secret@localhost:5432/agent_hq?sslmode=disable&sslmode=require'
+        'postgresql://app:secret@localhost:5432/adea?sslmode=disable&sslmode=require'
       )
     ).toThrow('must not repeat the sslmode parameter')
   })

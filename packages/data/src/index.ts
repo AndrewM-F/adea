@@ -1,25 +1,47 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AccountDirectoryApiClient } from '@adea-ai/api-client/account-directory'
 import type { AccountDirectoryPageInput } from '@adea-ai/types/account-directory'
-import type { TaskSummary } from '@adea-ai/types'
+import type { AgentSummary, ChannelSummary, TaskSummary } from '@adea-ai/types'
 import { workspaceStore } from '@adea-ai/state'
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/solid-query'
-import { projectQueryKeys } from './project-query-keys'
+import {
+  type QueryClient,
+  type QueryFunctionContext,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/solid-query'
+import { useQuery } from './use-query'
+import {
+  accountQueryKeys,
+  agentQueryKeys,
+  artifactQueryKeys,
+  channelQueryKeys,
+  messageQueryKeys,
+  projectQueryKeys,
+  readStateQueryKeys,
+  taskQueryKeys,
+  workspaceQueryKeys,
+  workspaceSearchQueryKeys,
+  type MessagePageOptions,
+} from './query-keys'
+import { type MaybeAccessor, resolveAccessor } from './accessor'
+import {
+  querySnapshot,
+  sameData,
+  sameRecords,
+  shareRecords,
+  shareSnapshotList,
+} from './query-snapshot'
 
-export { projectQueryKeys } from './project-query-keys'
+export * from './query-keys'
 
 export { AgentHqQueryProvider, releaseWorkspaceCache } from './provider'
+export { useQuery } from './use-query'
 export { workspaceEventStreamStatus, type WorkspaceEventStreamStatus } from './event-stream-status'
 export * from './dev-runtime'
 export { settledConversationPage } from './conversation-audience'
 export * from './sharing'
 
-/** A value that may be supplied as a Solid accessor so queries stay reactive. */
-export type MaybeAccessor<T> = T | (() => T)
-
-function resolveAccessor<T>(value: MaybeAccessor<T>): T {
-  return typeof value === 'function' ? (value as () => T)() : value
-}
+export type { MaybeAccessor } from './accessor'
 
 /**
  * Reads settled query data.
@@ -37,52 +59,6 @@ export function settledData<TData>(result: {
   readonly data: TData | undefined
 }): TData | undefined {
   return result.isSuccess ? result.data : undefined
-}
-
-export const workspaceQueryKeys = {
-  all: ['workspaces'] as const,
-  archived: ['workspaces', 'archived'] as const,
-  bootstrap: ['workspaces', 'bootstrap'] as const,
-  detail: (workspaceId: string) => ['workspaces', 'detail', workspaceId] as const,
-  list: ['workspaces', 'list'] as const,
-}
-
-export const agentQueryKeys = {
-  all: (workspaceId: string) => ['workspaces', workspaceId, 'agents'] as const,
-  detail: (workspaceId: string, agentId: string) =>
-    ['workspaces', workspaceId, 'agents', 'detail', agentId] as const,
-  list: (workspaceId: string) => ['workspaces', workspaceId, 'agents', 'list'] as const,
-}
-
-export const taskQueryKeys = {
-  all: (workspaceId: string) => ['workspaces', workspaceId, 'tasks'] as const,
-  detail: (workspaceId: string, taskId: string) =>
-    ['workspaces', workspaceId, 'tasks', 'detail', taskId] as const,
-  list: (workspaceId: string) => ['workspaces', workspaceId, 'tasks', 'list'] as const,
-}
-
-export const artifactQueryKeys = {
-  all: (workspaceId: string) => ['workspaces', workspaceId, 'artifacts'] as const,
-  detail: (workspaceId: string, artifactId: string) =>
-    ['workspaces', workspaceId, 'artifacts', 'detail', artifactId] as const,
-  list: (workspaceId: string) => ['workspaces', workspaceId, 'artifacts', 'list'] as const,
-}
-
-/**
- * User-scoped account queries. They sit outside the per-workspace
- * `['workspaces', workspaceId]` prefix, so a workspace switch (which releases
- * that prefix) keeps them, and they describe every workspace at once. The
- * directory and inbox carry their page input in the key: cached pages are
- * scoped to the signed-in account's authorization context — the server answers
- * from the caller's own memberships alone, and no workspace id participates.
- */
-export const accountQueryKeys = {
-  all: ['account'] as const,
-  summary: ['account', 'summary'] as const,
-  directoryAll: ['account', 'directory'] as const,
-  directory: (input: AccountDirectoryPageInput = {}) => ['account', 'directory', input] as const,
-  inboxAll: ['account', 'inbox'] as const,
-  inbox: (input: AccountDirectoryPageInput = {}) => ['account', 'inbox', input] as const,
 }
 
 /** How often the account summary polls for workspaces without an open stream. */
@@ -107,19 +83,39 @@ export const accountQueryOptions = {
   }),
 }
 
-export const readStateQueryKeys = {
-  detail: (workspaceId: string) => ['workspaces', workspaceId, 'read-state'] as const,
-}
+type ReadStateResponse = Awaited<ReturnType<AgentHqApiClient['getReadState']>>
 
-export const workspaceSearchQueryKeys = {
-  search: (workspaceId: string, query: string) =>
-    ['workspaces', workspaceId, 'search', { query }] as const,
+/**
+ * The read state as one snapshot (see query-snapshot), with every unchanged channel entry kept
+ * from `previous`; `previous` itself when nothing changed. It is refetched on every message event,
+ * and Solid's store used to walk and proxy all of its entries each time.
+ */
+function sharedReadState(
+  previous: ReadStateResponse | undefined,
+  next: ReadStateResponse
+): ReadStateResponse {
+  const readState = shareRecords(
+    previous?.readState,
+    next.readState.map(querySnapshot),
+    (state) => state.channelId
+  )
+  if (
+    previous &&
+    sameRecords(previous.readState, readState) &&
+    sameData({ ...previous, readState: [] }, { ...next, readState: [] })
+  )
+    return previous
+  return querySnapshot({ ...next, readState })
 }
 
 export const readStateQueryOptions = {
   detail: (client: AgentHqApiClient, workspaceId?: string) => ({
     queryKey: readStateQueryKeys.detail(workspaceId ?? ''),
-    queryFn: () => client.getReadState(workspaceId!),
+    queryFn: async (context?: QueryFunctionContext) =>
+      sharedReadState(
+        context?.client.getQueryData<ReadStateResponse>(context.queryKey),
+        await client.getReadState(workspaceId!)
+      ),
     enabled: Boolean(workspaceId),
   }),
 }
@@ -154,7 +150,10 @@ function readStateMutationSuccess(queryClient: QueryClient, workspaceId: string)
     context?: ConversationMutationContext
   ) => {
     if (!currentConversationMutation(workspaceId, context)) return
-    queryClient.setQueryData(readStateQueryKeys.detail(workspaceId), result)
+    queryClient.setQueryData<ReadStateResponse>(
+      readStateQueryKeys.detail(workspaceId),
+      (previous) => sharedReadState(previous, result)
+    )
     // The account summary and inbox project this workspace's unread state.
     void invalidateAccountInbox(queryClient)
     void queryClient.invalidateQueries({ queryKey: accountQueryKeys.summary })
@@ -217,24 +216,6 @@ export const artifactQueryOptions = {
   }),
 }
 
-export const channelQueryKeys = {
-  all: (workspaceId: string) => ['workspaces', workspaceId, 'channels'] as const,
-  detail: (workspaceId: string, channelId: string) =>
-    ['workspaces', workspaceId, 'channels', 'detail', channelId] as const,
-  list: (workspaceId: string) => ['workspaces', workspaceId, 'channels', 'list'] as const,
-}
-/** One message page: forward after a sequence, or backward from the tail or before a sequence. */
-export type MessagePageOptions = NonNullable<Parameters<AgentHqApiClient['listMessages']>[2]>
-export const messageQueryKeys = {
-  all: (workspaceId: string, channelId: string) =>
-    ['workspaces', workspaceId, 'channels', channelId, 'messages'] as const,
-  detail: (workspaceId: string, messageId: string) =>
-    ['workspaces', workspaceId, 'messages', 'detail', messageId] as const,
-  list: (workspaceId: string, channelId: string) =>
-    ['workspaces', workspaceId, 'channels', channelId, 'messages', 'list'] as const,
-  page: (workspaceId: string, channelId: string, options: MessagePageOptions) =>
-    ['workspaces', workspaceId, 'channels', channelId, 'messages', 'list', options] as const,
-}
 export const channelQueryOptions = {
   detail: (client: AgentHqApiClient, workspaceId?: string, channelId?: string) => ({
     queryKey: channelQueryKeys.detail(workspaceId ?? '', channelId ?? ''),
@@ -243,20 +224,37 @@ export const channelQueryOptions = {
   }),
   list: (client: AgentHqApiClient, workspaceId?: string) => ({
     queryKey: channelQueryKeys.list(workspaceId ?? ''),
-    queryFn: async () => {
+    queryFn: async (context?: QueryFunctionContext): Promise<ChannelList> => {
       const conversationAudienceEpoch =
         workspaceStore.getState().conversationAudienceEpochs[workspaceId!] ?? 0
-      const channels = await client.listChannels(workspaceId!)
-      return Object.assign([...channels], {
+      const listed = await client.listChannels(workspaceId!)
+      const previous = context?.client.getQueryData<ChannelList>(context.queryKey)
+      const channels = shareRecords(previous, listed.map(querySnapshot))
+      // Nothing changed: the previous list is the result, so readers see no update at all.
+      if (
+        previous &&
+        previous.conversationAudienceEpoch === conversationAudienceEpoch &&
+        previous.conversationWorkspaceId === workspaceId &&
+        sameRecords(previous, channels)
+      )
+        return previous
+      return Object.assign(channels, {
         conversationAudienceEpoch,
         conversationWorkspaceId: workspaceId,
       })
     },
-    // Array structural sharing discards custom properties, including the
-    // authority generation needed while Solid retains the previous resource.
+    // query-core's array sharing would drop the audience fields on the array; the query function
+    // shares unchanged channels itself (see query-snapshot).
     structuralSharing: false,
     enabled: Boolean(workspaceId),
   }),
+}
+/** The channel list with the audience generation it was read under. */
+export type ChannelList = ChannelSummary[] &
+  Readonly<{ conversationAudienceEpoch: number; conversationWorkspaceId: string | undefined }>
+/** One message page with the audience generation it was read under. */
+export type MessagePage = Awaited<ReturnType<AgentHqApiClient['listMessages']>> & {
+  conversationAudienceEpoch?: number
 }
 export const messageQueryOptions = {
   detail: (client: AgentHqApiClient, workspaceId?: string, messageId?: string) => ({
@@ -274,13 +272,21 @@ export const messageQueryOptions = {
       Object.keys(options).length === 0
         ? messageQueryKeys.list(workspaceId ?? '', channelId ?? '')
         : messageQueryKeys.page(workspaceId ?? '', channelId ?? '', options),
-    queryFn: async (): Promise<
-      Awaited<ReturnType<AgentHqApiClient['listMessages']>> & { conversationAudienceEpoch?: number }
-    > => {
+    queryFn: async (context?: QueryFunctionContext): Promise<MessagePage> => {
       const conversationAudienceEpoch =
         workspaceStore.getState().conversationAudienceEpochs[workspaceId!] ?? 0
       const page = await client.listMessages(workspaceId!, channelId!, options)
-      return { ...page, conversationAudienceEpoch }
+      const previous = context?.client.getQueryData<MessagePage>(context.queryKey)
+      const messages = shareRecords(previous?.messages, page.messages)
+      const next = { ...page, messages, conversationAudienceEpoch }
+      // Nothing changed: keep the previous page, so readers see no update at all.
+      if (
+        previous &&
+        sameRecords(previous.messages, messages) &&
+        sameData({ ...previous, messages: [] }, { ...next, messages: [] })
+      )
+        return previous
+      return querySnapshot(next)
     },
     enabled: Boolean(workspaceId && channelId),
   }),
@@ -428,7 +434,13 @@ export const taskQueryOptions = {
   }),
   list: (client: AgentHqApiClient, workspaceId?: string) => ({
     queryKey: taskQueryKeys.list(workspaceId ?? ''),
-    queryFn: () => client.listTasks(workspaceId!),
+    // Snapshot records, shared across refetches (see query-snapshot): a busy workspace lists
+    // thousands of Tasks, and Solid's store walked and proxied every field of each.
+    queryFn: async (context?: QueryFunctionContext) =>
+      shareSnapshotList(
+        context?.client.getQueryData<readonly TaskSummary[]>(context.queryKey),
+        await client.listTasks(workspaceId!)
+      ),
     enabled: Boolean(workspaceId),
   }),
 }
@@ -719,7 +731,13 @@ export const agentQueryOptions = {
   }),
   list: (client: AgentHqApiClient, workspaceId?: string) => ({
     queryKey: agentQueryKeys.list(workspaceId ?? ''),
-    queryFn: () => client.listAgents(workspaceId!),
+    // Snapshot records, shared across refetches (see query-snapshot): the sidebars, the map and
+    // every conversation label read agents, and each read went through a store proxy.
+    queryFn: async (context?: QueryFunctionContext) =>
+      shareSnapshotList(
+        context?.client.getQueryData<readonly AgentSummary[]>(context.queryKey),
+        await client.listAgents(workspaceId!)
+      ),
     enabled: Boolean(workspaceId),
   }),
 }
@@ -811,17 +829,24 @@ export const projectQueryOptions = {
   }),
 }
 
+/**
+ * A project write that moves the project in or out of the workspace: its list, its chats and
+ * their unread state. Local project writes have no hosted event stream to refresh their chats.
+ */
+function invalidateProjectScope(queryClient: QueryClient, workspaceId: string) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) }),
+    queryClient.invalidateQueries({ queryKey: channelQueryKeys.all(workspaceId) }),
+    queryClient.invalidateQueries({ queryKey: readStateQueryKeys.detail(workspaceId) }),
+  ])
+}
+
 export const projectMutationOptions = {
   archive: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (projectId: string) => client.archiveProject(workspaceId, projectId),
     onSuccess: async (_result: unknown, projectId: string) => {
       queryClient.removeQueries({ queryKey: projectQueryKeys.detail(workspaceId, projectId) })
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) }),
-        // Local project writes have no hosted event stream to refresh their chats.
-        queryClient.invalidateQueries({ queryKey: channelQueryKeys.all(workspaceId) }),
-        queryClient.invalidateQueries({ queryKey: readStateQueryKeys.detail(workspaceId) }),
-      ])
+      await invalidateProjectScope(queryClient, workspaceId)
     },
   }),
   restore: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
@@ -836,12 +861,7 @@ export const projectMutationOptions = {
       variables: Readonly<{ projectId: string }>
     ) => {
       queryClient.setQueryData(projectQueryKeys.detail(workspaceId, variables.projectId), result)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) }),
-        // Local project writes have no hosted event stream to refresh their chats.
-        queryClient.invalidateQueries({ queryKey: channelQueryKeys.all(workspaceId) }),
-        queryClient.invalidateQueries({ queryKey: readStateQueryKeys.detail(workspaceId) }),
-      ])
+      await invalidateProjectScope(queryClient, workspaceId)
     },
   }),
   create: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
@@ -849,24 +869,14 @@ export const projectMutationOptions = {
       client.createProject(workspaceId, input),
     onSuccess: async (result: Awaited<ReturnType<AgentHqApiClient['createProject']>>) => {
       queryClient.setQueryData(projectQueryKeys.detail(workspaceId, result.project.id), result)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) }),
-        // Local project writes have no hosted event stream to refresh their chats.
-        queryClient.invalidateQueries({ queryKey: channelQueryKeys.all(workspaceId) }),
-        queryClient.invalidateQueries({ queryKey: readStateQueryKeys.detail(workspaceId) }),
-      ])
+      await invalidateProjectScope(queryClient, workspaceId)
     },
   }),
   delete: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (projectId: string) => client.deleteProject(workspaceId, projectId),
     onSuccess: async (_result: unknown, projectId: string) => {
       queryClient.removeQueries({ queryKey: projectQueryKeys.detail(workspaceId, projectId) })
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) }),
-        // Local project writes have no hosted event stream to refresh their chats.
-        queryClient.invalidateQueries({ queryKey: channelQueryKeys.all(workspaceId) }),
-        queryClient.invalidateQueries({ queryKey: readStateQueryKeys.detail(workspaceId) }),
-      ])
+      await invalidateProjectScope(queryClient, workspaceId)
     },
   }),
   reorder: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({

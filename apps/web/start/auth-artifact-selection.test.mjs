@@ -99,7 +99,7 @@ describe('selectArtifact', () => {
 
 const WORKER_INPUT = {
   baseURL: 'https://127.0.0.1:9443',
-  databaseUrl: 'postgresql://app@127.0.0.1:55433/agent_hq',
+  databaseUrl: 'postgresql://app@127.0.0.1:55433/adea',
   secret: 'test-only-secret',
   outboxUrl: 'http://127.0.0.1:9900',
 }

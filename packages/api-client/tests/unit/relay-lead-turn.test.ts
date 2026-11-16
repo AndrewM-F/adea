@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test'
-import { DEVICE_LEAD_PROFILE_PIN, LEAD_PROFILE_NOT_ON_DEVICE } from '@adea-ai/types'
+import {
+  DEVICE_LEAD_PROFILE_PIN,
+  LEAD_PROFILE_NOT_ON_DEVICE,
+  LEAD_TURN_MESSAGE_CONFLICT,
+} from '@adea-ai/types'
 import type { ApiLeadTurnStatus } from '../../src/lead-turns'
 import { RelayLeadError } from '../../src/relay-lead'
 import { createRelayLeadTurn } from '../../src/relay-lead-turn'
@@ -415,4 +419,91 @@ test('a queued turn whose machine never came back reads as expired, with nothing
     state: 'expired',
   })
   expect(server.recorded).toEqual([])
+})
+
+test('an intent refused as expired, here or by the machine, reads as expired with nothing recorded', async () => {
+  for (const refusal of [
+    new RelayLeadError('RELAY_INTENT_EXPIRED', 0),
+    new RelayLeadError('RELAY_INTENT_EXPIRED', 410, answer('relay.lead-intent')),
+  ]) {
+    const server = adea()
+    const preparedIds: string[] = []
+    const lead = {
+      collectPrepare: async () => null,
+      deliverIntent: async () => {
+        throw refusal
+      },
+      prepare: async (id: string) => {
+        preparedIds.push(id)
+        return { data: {}, answer: answer('pi-durable.lead.prepare') }
+      },
+    }
+    const turn = createRelayLeadTurn({ request: server.request, workspaceId, lead: lead as never })
+    expect((await turn.prepare(intentId)).machineQueue).toEqual({ state: 'expired' })
+    expect(preparedIds).toEqual([])
+    expect(server.recorded).toEqual([])
+  }
+  // Offline, and too old to queue: expired too, never a generic failure.
+  const server = adea()
+  const lead = {
+    collectPrepare: async () => null,
+    deliverIntent: async () => {
+      throw Object.assign(new Error('RELAY_DEVICE_OFFLINE'), { code: 'RELAY_DEVICE_OFFLINE' })
+    },
+    queuePrepare: async () => {
+      throw new RelayLeadError('RELAY_INTENT_EXPIRED', 0)
+    },
+  }
+  const turn = createRelayLeadTurn({ request: server.request, workspaceId, lead: lead as never })
+  expect((await turn.prepare(intentId)).machineQueue).toEqual({ state: 'expired' })
+  expect(server.recorded).toEqual([])
+})
+
+test('a machine that already holds a turn for the message reads as that state, with nothing prepared', async () => {
+  const conflict = new RelayLeadError(
+    'RELAY_MESSAGE_INTENT_CONFLICT',
+    409,
+    answer('relay.lead-intent')
+  )
+  for (const lead of [
+    {
+      collectPrepare: async () => null,
+      deliverIntent: async () => {
+        throw conflict
+      },
+    },
+    {
+      collectPrepare: async () => null,
+      deliverIntent: async () => {
+        throw Object.assign(new Error('RELAY_DEVICE_OFFLINE'), { code: 'RELAY_DEVICE_OFFLINE' })
+      },
+      queuePrepare: async () => {
+        throw conflict
+      },
+    },
+    {
+      collectPrepare: async () => {
+        throw conflict
+      },
+    },
+  ]) {
+    const server = adea()
+    const preparedIds: string[] = []
+    const turn = createRelayLeadTurn({
+      request: server.request,
+      workspaceId,
+      lead: {
+        ...lead,
+        prepare: async (id: string) => {
+          preparedIds.push(id)
+          return { data: {}, answer: answer('pi-durable.lead.prepare') }
+        },
+      } as never,
+    })
+    const refusal = await turn.prepare(intentId).catch((error: unknown) => error)
+    expect(refusal).toBeInstanceOf(RelayLeadError)
+    expect(refusal).toMatchObject({ code: LEAD_TURN_MESSAGE_CONFLICT, status: 409 })
+    expect(preparedIds).toEqual([])
+    expect(server.recorded).toEqual([])
+  }
 })

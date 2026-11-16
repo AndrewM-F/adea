@@ -32,9 +32,11 @@ function run(command, args, options = {}) {
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
 
-// Workspace packages ship `dist` (their exports point at it) and the web build
-// stages the public assets, so dependencies are prepared before bundling.
-run('bun', ['run', 'build:web-deps'], { cwd: repositoryRoot })
+// The web bundle reads the `dist` of the workspace packages that ship no Solid
+// source, and the shell bundled after this client (and its typecheck) reads its
+// own dependencies' `dist`; those are built first. The Solid packages' library
+// builds serve tests only, so this lane leaves them out (scripts/orch-graph.mjs).
+run('bun', ['run', 'build:desktop-client-deps'], { cwd: repositoryRoot })
 run('bun', ['run', 'desktop:build'], {
   cwd: webRoot,
   env: { ...process.env, ADEA_DESKTOP_CLOUD_ORIGIN: target.cloudOrigin },

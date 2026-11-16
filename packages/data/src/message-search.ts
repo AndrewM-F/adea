@@ -1,5 +1,6 @@
 import type { OpenedMessage } from '@adea-ai/types'
 import type { QueryClient } from '@tanstack/solid-query'
+import { messageKeyChannel } from './query-keys'
 
 export type OpenedMessageMatch = Readonly<{ message: OpenedMessage; snippet: string }>
 
@@ -15,7 +16,7 @@ function* cachedMessages(queryClient: QueryClient, workspaceId: string) {
   })) {
     if (!data || typeof data !== 'object') continue
     // Message pages: ['workspaces', id, 'channels', channelId, 'messages', 'list', ...].
-    if (key[2] === 'channels' && key[4] === 'messages' && key[5] === 'list')
+    if (messageKeyChannel(key) !== undefined && key[5] === 'list')
       yield* (data as { messages?: readonly OpenedMessage[] }).messages ?? []
     // One message: ['workspaces', id, 'messages', 'detail', messageId].
     else if (key[2] === 'messages' && key[3] === 'detail') {

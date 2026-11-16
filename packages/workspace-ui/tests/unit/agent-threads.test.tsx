@@ -729,3 +729,61 @@ test('over a narrow conversation Threads takes focus and Escape closes it; docke
     window.matchMedia = realMatchMedia
   }
 })
+
+test('a hidden view does not poll its threads, and reads them at once when shown', async () => {
+  const { createSignal } = await import('solid-js')
+  const { ViewActiveProvider } = await import('../../src/view-active')
+  // The polls running now, by period.
+  const polls = new Map<unknown, number>()
+  const realSetInterval = globalThis.setInterval
+  const realClearInterval = globalThis.clearInterval
+  globalThis.setInterval = ((handler: () => void, ms?: number) => {
+    const id = realSetInterval(handler, 1_000_000)
+    polls.set(id, ms ?? 0)
+    return id
+  }) as typeof setInterval
+  globalThis.clearInterval = ((id: ReturnType<typeof setInterval>) => {
+    polls.delete(id)
+    realClearInterval(id)
+  }) as typeof clearInterval
+  const running = () => [...polls.values()]
+  let reads = 0
+  const client = {
+    getChannelLeadTurns: async () => {
+      reads += 1
+      return { leadTurns: [] }
+    },
+  }
+  const [active, setActive] = createSignal(true)
+  const root = document.createElement('div')
+  document.body.append(root)
+  try {
+    dispose = render(
+      () => (
+        <ViewActiveProvider value={active}>
+          <AgentThreads
+            client={client as never}
+            workspaceId="w"
+            channelId="c"
+            onClose={() => undefined}
+          />
+        </ViewActiveProvider>
+      ),
+      root
+    )
+    await settle()
+    expect(reads).toBe(1)
+    expect(running()).toEqual([15_000])
+    setActive(false)
+    await settle()
+    expect(reads).toBe(1)
+    expect(running()).toEqual([])
+    setActive(true)
+    await settle()
+    expect(reads).toBe(2)
+    expect(running()).toEqual([15_000])
+  } finally {
+    globalThis.setInterval = realSetInterval
+    globalThis.clearInterval = realClearInterval
+  }
+})

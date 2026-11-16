@@ -40,6 +40,11 @@ export function leadTurnMachineMismatchCopy(machine: string): string {
   return `This turn runs on ${machine}. It can only continue there, so nothing was sent to another machine. Start a new message to use the machine you picked.`
 }
 
+/** A turn the machine refused because another turn already holds the same message there. */
+export function leadTurnMessageConflictCopy(machine: string): string {
+  return `${machine} already has a turn for this message, so nothing new ran. Start a new message to ask again.`
+}
+
 /** A turn whose prepare waits for its offline machine: queued there only, until `until`. */
 export function leadTurnQueuedCopy(machine: string, until: string): string {
   return `${machine} is offline. This turn is queued for it and prepares when it reconnects, until ${until}. Nothing runs on another machine.`

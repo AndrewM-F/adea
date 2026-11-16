@@ -6,6 +6,7 @@ import { createDesktopAuthorizationAttempt } from '../../src/desktop'
 import {
   createDesktopAuthorizationCodeBroker,
   createDesktopSessionService,
+  DesktopSessionRefusedError,
   type DesktopAuthorizationCodeRecord,
   type DesktopAuthorizationCodeStore,
   type DesktopSessionRecord,
@@ -320,5 +321,37 @@ describe('desktop application sessions', () => {
         userId: 'user-1',
       })
     ).rejects.toThrow('email is invalid')
+  })
+
+  // A route signs the device out only for a refusal; a store outage must surface as its own error
+  // so the route can answer a retryable status instead of 401.
+  test('tells a refused session apart from a store failure', async () => {
+    const now = Date.parse('2026-08-24T12:00:00.000Z')
+    const service = createDesktopSessionService({ now: () => now, store: memorySessionStore() })
+    const session = await service.issue({
+      email: null,
+      providerExpiresAt: now + 3_600_000,
+      providerSessionId: 'provider-session-1',
+      userId: 'user-1',
+    })
+    await service.revoke(session)
+    for (const action of ['refresh', 'revoke', 'logout'] as const) {
+      await expect(service[action](session)).rejects.toBeInstanceOf(DesktopSessionRefusedError)
+    }
+    await expect(
+      service.refresh({ credential: 'short', sessionId: session.sessionId })
+    ).rejects.toBeInstanceOf(DesktopSessionRefusedError)
+
+    const outage = new Error('connection refused')
+    const failing = createDesktopSessionService({
+      now: () => now,
+      store: {
+        ...memorySessionStore(),
+        revoke: () => Promise.reject(outage),
+        rotate: () => Promise.reject(outage),
+      },
+    })
+    await expect(failing.refresh(session)).rejects.toBe(outage)
+    await expect(failing.revoke(session)).rejects.toBe(outage)
   })
 })

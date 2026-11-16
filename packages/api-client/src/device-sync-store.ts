@@ -78,6 +78,8 @@ export type DeviceSyncLogSnapshot = Readonly<{
 
 export interface DeviceSyncLogStore {
   read(): Promise<DeviceSyncLogSnapshot>
+  /** The stored cursor alone: the rollback floor a pull checks, without reading every entry. */
+  cursor(): Promise<number>
   /** Adds the entries a pull read and moves the cursor; a cursor below the stored one is refused. */
   append(update: DeviceSyncLogSnapshot): Promise<void>
 }
@@ -112,12 +114,12 @@ export function mergeSyncLog(
   update: DeviceSyncLogSnapshot
 ): DeviceSyncLogSnapshot {
   if (update.cursor < stored.cursor) throw new DeviceSyncIndexError('SYNC_INDEX_ROLLED_BACK')
-  const seen = new Set(stored.entries.map((entry) => entry.seq))
+  // Stored entries all sit at or below the stored cursor, so only the update can repeat a seq.
+  // The first copy of each is kept, as the IndexedDB index keys entries by seq.
   const added = update.entries
-    .filter(
-      (entry) => entry.seq > stored.cursor && entry.seq <= update.cursor && !seen.has(entry.seq)
-    )
+    .filter((entry) => entry.seq > stored.cursor && entry.seq <= update.cursor)
     .toSorted((left, right) => left.seq - right.seq)
+    .filter((entry, index, sorted) => index === 0 || sorted[index - 1]!.seq !== entry.seq)
   return {
     cursor: update.cursor,
     entries: [...stored.entries, ...added],
@@ -135,6 +137,7 @@ export function createMemorySyncIndex(): DeviceSyncIndex {
   return {
     log: {
       read: async () => structuredClone(log),
+      cursor: async () => log.cursor,
       async append(update) {
         log = mergeSyncLog(log, structuredClone(update))
       },
@@ -247,6 +250,10 @@ export function createIndexedDbSyncIndex(
 
   return {
     log: {
+      async cursor() {
+        const db = await database()
+        return (await meta(db.transaction(META_STORE, 'readonly'))).cursor
+      },
       async read() {
         const db = await database()
         const transaction = db.transaction([LOG_STORE, META_STORE], 'readonly')

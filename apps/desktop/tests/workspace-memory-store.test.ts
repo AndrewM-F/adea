@@ -3,8 +3,9 @@
 // workspace-bound associated data, revision checks, the proposal lifecycle,
 // the injection switch, bounds, and the authorized-workspace gate on the
 // `memory_*` command family.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
+import * as fs from 'node:fs'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -53,6 +54,28 @@ function codeOf(run: () => unknown): string | undefined {
 }
 
 describe('memory store', () => {
+  test('a saved entry and a settings change are flushed to disk with their directory', () => {
+    withStore(({ dir, store }) => {
+      const fsync = spyOn(fs, 'fsyncSync')
+      let afterCreate = 0
+      let total = 0
+      try {
+        store.create(WORKSPACE_A, { text: 'uses bun' })
+        afterCreate = fsync.mock.calls.length
+        store.setInjectionEnabled(WORKSPACE_A, false)
+        total = fsync.mock.calls.length
+      } finally {
+        fsync.mockRestore()
+      }
+      // The record file and its directory, then the settings file and its directory.
+      expect(afterCreate).toBeGreaterThanOrEqual(process.platform === 'win32' ? 1 : 2)
+      expect(total).toBeGreaterThanOrEqual(afterCreate * 2)
+      expect(
+        readdirSync(dir, { recursive: true }).some((name) => String(name).endsWith('.tmp'))
+      ).toBe(false)
+    })
+  })
+
   test('round-trips entries newest first and keeps text encrypted at rest', () => {
     withStore(({ dir, store }) => {
       const first = store.create(WORKSPACE_A, { text: '  uses bun, never npm  ' })

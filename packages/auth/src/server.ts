@@ -187,6 +187,7 @@ export {
 export {
   createDesktopAuthorizationCodeBroker,
   createDesktopSessionService,
+  DesktopSessionRefusedError,
   type DesktopAuthorizationCodeIssue,
   type DesktopAuthorizationCodeRecord,
   type DesktopAuthorizationCodeStore,

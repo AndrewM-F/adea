@@ -6,6 +6,7 @@ import {
   PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS,
   PORTABLE_WORKSPACE_EXPORT_FORMAT,
   portableJsonUtf8ByteLength,
+  PORTABLE_WORKSPACE_EXPORT_MAX_ISSUES,
   PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS,
   portableRestorableContent,
   type PortableWorkspaceExport,
@@ -335,6 +336,17 @@ describe('portable workspace export contract', () => {
     )
   })
 
+  test('a channel participant listed twice is a duplicate whatever its key order', () => {
+    const reordered = clone(fixture())
+    const group = reordered.content.channels[1] as { participants: unknown[] }
+    group.participants = [...group.participants, { userId: ownerId, kind: 'user' }]
+    expect(issuesOf(reordered)).toContainEqual({
+      code: 'duplicate',
+      message: 'is repeated',
+      path: 'content.channels[1].participants',
+    })
+  })
+
   test('a body is deleted in its availability exactly when its state is deleted', () => {
     const offlineButDeleted = clone(fixture())
     ;(offlineButDeleted.content.contentRefs[0] as { bodyState: string }).bodyState = 'deleted'
@@ -653,6 +665,23 @@ describe('portable workspace export contract', () => {
       })
     )
     expect(issuesOf(oversized).some((issue) => issue.code === 'limit')).toBe(true)
+  })
+
+  test('stops at a bounded number of issues, so a malformed bundle cannot fill memory with them', () => {
+    // One record with thousands of unknown keys: before the bound, each key was its own issue, and
+    // an 8 MiB bundle of short keys reported about 937,000 of them (+110 MB heap, 1.4 s).
+    const noisy = clone(fixture()) as unknown as { content: { users: Record<string, unknown>[] } }
+    for (let index = 0; index < 5_000; index += 1) noisy.content.users[0]![`k${index}`] = 0
+    const issues = issuesOf(noisy)
+    expect(issues).toHaveLength(PORTABLE_WORKSPACE_EXPORT_MAX_ISSUES)
+    expect(issues[0]).toMatchObject({
+      code: 'unknown_field',
+      path: 'document.content.users[0].k0',
+    })
+    // A bundle with a handful of issues still reports every one of them.
+    const few = clone(fixture()) as unknown as { content: { users: Record<string, unknown>[] } }
+    few.content.users[0]!.extra = true
+    expect(issuesOf(few).map((issue) => issue.path)).toEqual(['document.content.users[0].extra'])
   })
 })
 

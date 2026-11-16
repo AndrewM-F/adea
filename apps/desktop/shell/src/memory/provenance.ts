@@ -30,20 +30,11 @@ const memoryProvenanceKinds = ['user', 'agent'] as const
 /** How an entry entered the store. Immutable for the entry's lifetime. */
 export type MemoryProvenance = (typeof memoryProvenanceKinds)[number]
 
-export type MemoryProvenanceRefusal =
+type MemoryProvenanceRefusal =
   | 'memory_audience_mismatch'
   | 'memory_provenance_mismatch'
   | 'memory_stale_revision'
   | 'memory_invalid_state'
-
-type MemoryProvenanceError = Error & { readonly reason: MemoryProvenanceRefusal }
-
-function refusal(reason: MemoryProvenanceRefusal): MemoryProvenanceError {
-  const error = new Error(reason) as MemoryProvenanceError
-  Object.defineProperty(error, 'reason', { enumerable: true, value: reason })
-  error.name = 'MemoryProvenanceError'
-  return error
-}
 
 /**
  * The provenance/audience projection of one entry: everything a promotion
@@ -147,15 +138,7 @@ export function memoryOriginsEqual(left: WorkspaceMemoryOrigin, right: Workspace
   )
 }
 
-/** An entry is in the audience of exactly the workspace it names. */
-export function isMemoryAudience(
-  entry: Pick<WorkspaceMemoryEntry, 'workspaceId'>,
-  authorizedWorkspaceId: string
-): boolean {
-  return entry.workspaceId === authorizedWorkspaceId
-}
-
-export type MemoryPromotionPlan = Readonly<{
+type MemoryPromotionPlan = Readonly<{
   entryId: string
   /** The workspace whose memory gains the entry; never re-derived from input. */
   audienceWorkspaceId: string
@@ -221,21 +204,4 @@ export function decideMemoryPromotion(input: {
       nextRevision: entry.revision + 1,
     }),
   }
-}
-
-/**
- * The throwing form used by callers that guard an existing mutation. The
- * store maps `memory_audience_mismatch` to `memory_not_found` so existence
- * never leaks across workspaces.
- */
-export function requireMemoryPromotion(input: {
-  entry: MemoryProvenanceRecord
-  authorizedWorkspaceId: string
-  expectedRevision: number
-  nextProvenance?: MemoryProvenance
-  nextOrigin?: WorkspaceMemoryOrigin
-}): MemoryPromotionPlan {
-  const decision = decideMemoryPromotion(input)
-  if (!decision.allowed) throw refusal(decision.reason)
-  return decision.plan
 }

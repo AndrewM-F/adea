@@ -494,6 +494,41 @@ describe('dev runtime composition', () => {
     }
   })
 
+  test('a disposed host lets go of the Core host and the identity it subscribed to', async () => {
+    const subscribed = { terminals: 0, events: 0 }
+    const core = {
+      state: () => ({ status: 'ready', version: '1', coreId: 'core' }),
+      ready: Promise.resolve(),
+      connection: () => ({ request: async () => ({}) }),
+      terminals: () => new Map(),
+      onEvent: () => {
+        subscribed.events += 1
+        return () => void (subscribed.events -= 1)
+      },
+      onTerminals: () => {
+        subscribed.terminals += 1
+        return () => void (subscribed.terminals -= 1)
+      },
+      onState: () => () => undefined,
+      close: () => undefined,
+    } as unknown as CoreHost
+    const shell = await boot({
+      core,
+      verifier: fakeCloudVerifier({ workspaces: [SCOPE_A.workspaceId, SCOPE_B.workspaceId] }),
+    })
+    try {
+      // boot() recomposes on every rebind without disposing, like the shell did before:
+      // each composition stays subscribed to the one Core host.
+      await shell.bind(SCOPE_B)
+      await shell.bind(SCOPE_A)
+      expect(subscribed).toEqual({ terminals: 3, events: 3 })
+      shell.currentHost().dispose()
+      expect(subscribed).toEqual({ terminals: 2, events: 2 })
+    } finally {
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('#424: without a bound engine, resource listings stay truthful-empty and stop fails closed', async () => {
     const shell = await boot()
     try {

@@ -73,6 +73,5 @@ export const desktopSessions = appSchema.table(
       sql`length(${table.providerSessionId}) > 0`
     ),
     index('desktop_sessions_user_idx').on(table.userId),
-    index('desktop_sessions_active_idx').on(table.sessionId, table.revokedAt, table.expiresAt),
   ]
 )

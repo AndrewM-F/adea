@@ -556,6 +556,23 @@ describe('adea update policy', () => {
     expect(() => parseCliUpdateChannel('dev')).toThrow('--channel')
   })
 
+  test('a stored dev channel choice reads as daily, and an unknown one as no choice', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-cli-channel-'))
+    try {
+      mkdirSync(join(dataDir, 'cli'), { recursive: true })
+      const stored = (updateChannel: string) =>
+        writeFileSync(join(dataDir, 'cli', 'config.json'), JSON.stringify({ updateChannel }))
+      stored('dev')
+      expect(readCliConfig(dataDir).updateChannel).toBe('daily')
+      stored('stable')
+      expect(readCliConfig(dataDir).updateChannel).toBe('stable')
+      stored('beta')
+      expect(readCliConfig(dataDir).updateChannel).toBeUndefined()
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('has a release only for the published platforms', () => {
     expect(cliPlatform('linux', 'x64')).toBe('linux-x64')
     expect(cliPlatform('darwin', 'arm64')).toBe('macos-arm64')

@@ -30,6 +30,7 @@ import {
   decryptChromiumValue,
   deriveChromiumKey,
   readKeychainSecretWithSecurity,
+  type KeychainSecretReader,
 } from './cookie-sources'
 
 /** Chromium's epoch: microseconds since 1601-01-01. */
@@ -160,7 +161,7 @@ export type ChromiumLaneCookieStoreOptions = Readonly<{
    * because guessing it would mean reading a value with the wrong key.
    */
   keychainService: string
-  keychainSecret?: (service: string) => string | null
+  keychainSecret?: KeychainSecretReader
   now?: () => number
 }>
 
@@ -176,9 +177,9 @@ export function createChromiumLaneCookieStore(
   const now = options.now ?? (() => Date.now())
   let cachedKey: Buffer | null = null
 
-  function key(): Buffer {
+  async function key(): Promise<Buffer> {
     if (cachedKey) return cachedKey
-    const secret = keychain(options.keychainService)
+    const secret = await keychain(options.keychainService)
     if (secret === null)
       throw new LaneCookieStoreError(
         'keychain_denied',
@@ -241,11 +242,13 @@ export function createChromiumLaneCookieStore(
           )
           .all() as Array<Record<string, unknown>>
         const cookies: ImportedCookie[] = []
+        let profileKey: Buffer | undefined
         for (const row of rows) {
           const encrypted = row.encrypted_value as Uint8Array | null
           let value: string
           if (encrypted && encrypted.byteLength > 0) {
-            const decrypted = decryptWithKey(encrypted)
+            profileKey ??= await key()
+            const decrypted = decryptChromiumValue(encrypted, profileKey)
             if (decrypted === null)
               // The snapshot is the rollback truth: a row that cannot be read
               // is a row that could not be restored, so the transaction fails
@@ -316,7 +319,7 @@ export function createChromiumLaneCookieStore(
       if (cookies.length === 0) return
       // Resolve the key BEFORE opening the store: a denied Keychain means no
       // write at all, never a plaintext fallback.
-      const profileKey = key()
+      const profileKey = await key()
       const database = openForWrite()
       try {
         assertChromiumShape(database)
@@ -382,10 +385,6 @@ export function createChromiumLaneCookieStore(
         database.close()
       }
     },
-  }
-
-  function decryptWithKey(encrypted: Uint8Array): string | null {
-    return decryptChromiumValue(encrypted, key())
   }
 }
 

@@ -111,6 +111,19 @@ test('only a visible dialog owns the background', () => {
   expect(hasVisibleModal(root([visible]))).toBe(true)
 })
 
+test('a dialog inside a kept, hidden view does not own the background', () => {
+  const selector = '[role="dialog"], [role="alertdialog"]'
+  // content-visibility: hidden keeps the dialog's boxes, so only checkVisibility tells.
+  const kept = { getClientRects: () => [{}], checkVisibility: () => false }
+  const shown = { getClientRects: () => [{}], checkVisibility: () => true }
+  const root = (dialogs: unknown[]) => ({
+    querySelectorAll: (query: string) => (query === selector ? dialogs : []),
+  })
+
+  expect(hasVisibleModal(root([kept]) as never)).toBe(false)
+  expect(hasVisibleModal(root([kept, shown]) as never)).toBe(true)
+})
+
 test('the closing dialog and dialogs nested inside it are not other modals', () => {
   const selector = '[role="dialog"], [role="alertdialog"]'
   // The sheet content that is asking, and an archive confirmation rendered

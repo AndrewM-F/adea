@@ -43,7 +43,6 @@ export const channelReadStates = appSchema.table(
     ),
     check('channel_read_states_sequence_nonnegative', sql`${table.lastReadSequence} >= 0`),
     check('channel_read_states_version_positive', sql`${table.version} > 0`),
-    index('channel_read_states_workspace_user_idx').on(table.workspaceId, table.userId),
   ]
 )
 

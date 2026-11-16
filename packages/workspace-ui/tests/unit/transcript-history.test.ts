@@ -4,9 +4,11 @@ import { createMemo, createRoot, createSignal } from 'solid-js'
 import { keyedRows } from '../../src/keyed-rows'
 
 import {
+  boundTranscriptCache,
   createTranscriptDayKey,
   createTranscriptDayProjection,
   mergeMessages,
+  retainedHistory,
   sameShownMessage,
   withOlderPage,
   withTailPage,
@@ -228,5 +230,47 @@ test('day dividers and message timestamps update while keyed rows stay mounted',
     } finally {
       dispose()
     }
+  })
+})
+
+const entry = (count: number) => ({ messages: Array.from({ length: count }) })
+
+describe('cached transcripts', () => {
+  test('keep the mounted rows and the newest page, and load the rest again', () => {
+    const history = { messages: range(1, 500), olderBefore: 1 }
+    // Following the newest message: only the newest page stays.
+    let kept = retainedHistory(history, 477, 100)
+    expect(sequences(kept.messages)).toEqual(range(401, 500).map(({ sequence }) => sequence))
+    expect(kept.olderBefore).toBe(401)
+    // Parked higher up: every mounted row stays, so the saved offset lands where it was read.
+    kept = retainedHistory(history, 250, 100)
+    expect(kept.messages[0]!.sequence).toBe(250)
+    expect(kept.olderBefore).toBe(250)
+    // The dropped pages come back through the usual older-page path.
+    const again = withOlderPage(kept, { messages: range(150, 249), nextBeforeSequence: 150 })
+    expect(sequences(again.messages)).toEqual(range(150, 500).map(({ sequence }) => sequence))
+    // Short histories, and a whole conversation, are kept as they are.
+    const short = { messages: range(1, 40) }
+    expect(retainedHistory(short, 17, 100)).toBe(short)
+    expect(retainedHistory({ messages: [] }, undefined, 100).messages).toEqual([])
+  })
+
+  test('are bounded by total messages as well as by conversations', () => {
+    const cache = new Map([
+      ['a', entry(100)],
+      ['b', entry(100)],
+      ['c', entry(100)],
+    ])
+    boundTranscriptCache(cache, 'c', { entries: 12, messages: 1000 })
+    expect([...cache.keys()]).toEqual(['a', 'b', 'c'])
+    boundTranscriptCache(cache, 'c', { entries: 2, messages: 1000 })
+    expect([...cache.keys()]).toEqual(['b', 'c'])
+    cache.set('d', entry(850))
+    boundTranscriptCache(cache, 'd', { entries: 12, messages: 1000 })
+    expect([...cache.keys()]).toEqual(['c', 'd'])
+    // The entry just stored stays even when it alone is over the limit.
+    cache.set('e', entry(1200))
+    boundTranscriptCache(cache, 'e', { entries: 12, messages: 1000 })
+    expect([...cache.keys()]).toEqual(['e'])
   })
 })

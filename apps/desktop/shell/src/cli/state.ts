@@ -5,12 +5,18 @@
 // Every file is owner-only JSON, written atomically.
 import { randomBytes } from 'node:crypto'
 import {
+  closeSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
@@ -83,6 +89,8 @@ export function readCliConfig(dataDir: string): CliConfig {
     config.workspaceId = value.workspaceId
   if (value?.updateChannel === 'stable' || value?.updateChannel === 'daily')
     config.updateChannel = value.updateChannel
+  // The dev channel is retired; a machine that chose it follows daily, the nearest channel that moves.
+  else if (value?.updateChannel === 'dev') config.updateChannel = 'daily'
   if (typeof value?.syncFolder === 'string' && isCliSyncFolder(value.syncFolder))
     config.syncFolder = value.syncFolder
   return config
@@ -195,6 +203,94 @@ export function processAlive(pid: number): boolean {
   }
 }
 
+/** How long a serve lock may go untouched before another serve may take it (serve touches it every 30 s). */
+export const SERVE_LOCK_STALE_MS = 2 * 60_000
+
+export type ServeLock = Readonly<{
+  /** Marks the lock as still held; serve calls it on each round. */
+  touch(): void
+  release(): void
+}>
+
+function serveLockPath(dataDir: string): string {
+  return join(dataDir, 'cli', 'serve.lock')
+}
+
+function lockHolder(path: string, now: number): number | undefined {
+  try {
+    const pid = Number(readFileSync(path, 'utf8').trim())
+    // A lock nobody touched for a while is a crashed serve whose pid may since belong to another
+    // process; a live pid alone is not proof.
+    if (now - statSync(path).mtimeMs > SERVE_LOCK_STALE_MS) return undefined
+    return Number.isInteger(pid) && pid > 0 && pid !== process.pid && processAlive(pid)
+      ? pid
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Takes this data directory's serve lock, or names the live serve that holds it. Created with
+ * O_EXCL, so of two serves starting together only one gets it; a stale lock (a dead pid, or one
+ * not touched for SERVE_LOCK_STALE_MS) is replaced, and the replacement is read back so two
+ * serves replacing one stale lock cannot both win.
+ */
+export function acquireServeLock(
+  dataDir: string,
+  now: () => number = Date.now
+): ServeLock | Readonly<{ heldBy: number }> {
+  const path = serveLockPath(dataDir)
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const mine = `${process.pid}\n`
+  try {
+    const fd = openSync(path, 'wx', 0o600)
+    try {
+      writeSync(fd, mine)
+    } finally {
+      closeSync(fd)
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    const holder = lockHolder(path, now())
+    if (holder !== undefined) return { heldBy: holder }
+    const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
+    writeFileSync(temporary, mine, { mode: 0o600, flag: 'wx' })
+    renameSync(temporary, path)
+    let owner: string | undefined
+    try {
+      owner = readFileSync(path, 'utf8')
+    } catch {
+      owner = undefined
+    }
+    if (owner !== mine) {
+      const other = Number(owner?.trim())
+      return { heldBy: Number.isInteger(other) ? other : 0 }
+    }
+  }
+  let released = false
+  return {
+    touch() {
+      if (released) return
+      try {
+        const at = new Date(now())
+        utimesSync(path, at, at)
+      } catch {
+        /* removed under us: the next serve may start, as after a crash */
+      }
+    },
+    release() {
+      if (released) return
+      released = true
+      try {
+        if (readFileSync(path, 'utf8') === mine) rmSync(path, { force: true })
+      } catch {
+        /* already gone */
+      }
+    },
+  }
+}
+
 /** One relay session waiting for this machine's operator. */
 type PendingRelaySession = Readonly<{
   label: string
@@ -208,8 +304,33 @@ type ApprovalsFile = {
   decisions: Record<string, 'approve' | 'deny'>
 }
 
+// Each file has one writer, so neither side's read-modify-write can drop the other's change: serve
+// writes the waiting requests (relay-approvals.json), the operator's `adea sessions approve|deny`
+// writes the decisions (relay-decisions.json). A decision names the request it answers by its
+// requestedAt, so it never decides a later request from the same session.
 function relayApprovalsPath(dataDir: string): string {
   return join(dataDir, 'cli', 'relay-approvals.json')
+}
+
+function relayDecisionsPath(dataDir: string): string {
+  return join(dataDir, 'cli', 'relay-decisions.json')
+}
+
+type RecordedDecision = Readonly<{ decision: 'approve' | 'deny'; requestedAt: string }>
+
+function readRecordedDecisions(dataDir: string): Record<string, RecordedDecision> {
+  const value = readJson(relayDecisionsPath(dataDir)) as { decisions?: unknown } | undefined
+  const recorded: Record<string, RecordedDecision> = {}
+  if (value?.decisions && typeof value.decisions === 'object')
+    for (const [code, entry] of Object.entries(value.decisions as Record<string, unknown>)) {
+      const candidate = entry as Partial<RecordedDecision> | null
+      if (
+        (candidate?.decision === 'approve' || candidate?.decision === 'deny') &&
+        typeof candidate.requestedAt === 'string'
+      )
+        recorded[code] = { decision: candidate.decision, requestedAt: candidate.requestedAt }
+    }
+  return recorded
 }
 
 export function readRelayApprovals(dataDir: string): ApprovalsFile {
@@ -224,18 +345,18 @@ export function readRelayApprovals(dataDir: string): ApprovalsFile {
       )
     : []
   const decisions: Record<string, 'approve' | 'deny'> = {}
-  if (value?.decisions && typeof value.decisions === 'object')
-    for (const [code, decision] of Object.entries(value.decisions))
-      if (
-        (decision === 'approve' || decision === 'deny') &&
-        pending.some((p) => p.sessionFingerprint === code)
-      )
-        decisions[code] = decision
+  const recorded = readRecordedDecisions(dataDir)
+  for (const entry of pending) {
+    const decided = recorded[entry.sessionFingerprint]
+    if (decided?.requestedAt === entry.requestedAt)
+      decisions[entry.sessionFingerprint] = decided.decision
+  }
   return { pending, decisions }
 }
 
+/** Serve's write: the waiting requests. The decisions are the operator's file and stay as they are. */
 export function writeRelayApprovals(dataDir: string, file: ApprovalsFile): void {
-  writeJson(relayApprovalsPath(dataDir), file)
+  writeJson(relayApprovalsPath(dataDir), { pending: file.pending })
 }
 
 /**
@@ -247,10 +368,18 @@ export function decideRelaySession(
   sessionFingerprint: string,
   decision: 'approve' | 'deny'
 ): boolean {
-  const file = readRelayApprovals(dataDir)
-  if (!file.pending.some((entry) => entry.sessionFingerprint === sessionFingerprint)) return false
-  file.decisions[sessionFingerprint] = decision
-  writeRelayApprovals(dataDir, file)
+  const { pending } = readRelayApprovals(dataDir)
+  const request = pending.find((entry) => entry.sessionFingerprint === sessionFingerprint)
+  if (!request) return false
+  // Decisions for requests no longer waiting are dropped as the file is written.
+  const waiting = new Map(pending.map((entry) => [entry.sessionFingerprint, entry.requestedAt]))
+  const decisions = Object.fromEntries(
+    Object.entries(readRecordedDecisions(dataDir)).filter(
+      ([code, entry]) => waiting.get(code) === entry.requestedAt
+    )
+  )
+  decisions[sessionFingerprint] = { decision, requestedAt: request.requestedAt }
+  writeJson(relayDecisionsPath(dataDir), { decisions })
   return true
 }
 

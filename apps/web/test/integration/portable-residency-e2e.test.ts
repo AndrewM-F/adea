@@ -199,7 +199,7 @@ describe('end-to-end authorized export and import residency', () => {
 
   async function createRef(
     contentType: 'message_body' | 'task_objective',
-    synchronizationPolicy: 'agent_hq_e2ee_sync' | 'local_only' = 'local_only'
+    synchronizationPolicy: 'adea_e2ee_sync' | 'local_only' = 'local_only'
   ): Promise<string> {
     const id = randomUUID()
     await createContentRef(connection.db, workspaceId, owner.principal, {
@@ -296,7 +296,7 @@ describe('end-to-end authorized export and import residency', () => {
       (await getChannelForUser(connection.db, workspaceId, groupId, owner.principal)).version
     )
     // A message whose body lives in the local authority and is held here by reference only.
-    groupBodyRef = await createRef('message_body', 'agent_hq_e2ee_sync')
+    groupBodyRef = await createRef('message_body', 'adea_e2ee_sync')
     await createMessage(connection.db, workspaceId, groupId, owner.principal, {
       bodyContentRefId: groupBodyRef,
       idempotencyKey: `residency-group-body-${run}`,

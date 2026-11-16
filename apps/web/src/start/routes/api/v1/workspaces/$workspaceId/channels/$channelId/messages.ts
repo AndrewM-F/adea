@@ -1,10 +1,6 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import type { ApiMessagePage } from '@adea-ai/api-client'
-import {
-  getChannelForUser,
-  listGroupChannelMessagesForUser,
-  listMessagesForUser,
-} from '@adea-ai/db'
+import { listMessagesForUser } from '@adea-ai/db'
 import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { postChannelMessage } from '../../../../../../../../server/channel-message-post'
 
@@ -56,27 +52,9 @@ async function get(request: Request, { params }: Context) {
   )
     return workspaceInvalidRequestResponse(request)
   try {
-    const channel = await getChannelForUser(
-      applicationDatabase(),
-      workspaceId,
-      channelId,
-      resolution.principal
-    )
-    if (channel.kind === 'group') {
-      // Join-point-filtered group history: earlier entries stay held without
-      // an explicit audience-aware sharing grant. No caller instant is
-      // passed: the shared read evaluates on trusted time it reads itself.
-      const payload: ApiMessagePage = await listGroupChannelMessagesForUser(
-        applicationDatabase(),
-        workspaceId,
-        channelId,
-        resolution.principal,
-        { afterSequence, beforeSequence, limit, tail, threadRootMessageId }
-      )
-      return workspaceJsonResponse(payload, resolution, request, {
-        headers: { 'cache-control': 'private, no-store' },
-      })
-    }
+    // One read authorizes the channel and pages it, group or not: a group's join-point history
+    // filter lives in the same reader. The channel used to be loaded first, with its participant
+    // roster, in a snapshot of its own, only to pick between two calls that read the same way.
     const payload: ApiMessagePage = await listMessagesForUser(
       applicationDatabase(),
       workspaceId,

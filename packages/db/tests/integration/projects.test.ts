@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
-import { and, eq } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { createTemporaryUserSession } from '../../src/identity'
@@ -23,9 +23,30 @@ import {
   workspaces,
 } from '../../src/schema'
 import { setProjectVisibility } from '../../src/project-sharing'
+import { archiveProjectChannels, restoreProjectChannels } from '../../src/project-state-policy'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 
 const connectionUrl = process.env.DATABASE_URL
+
+// Count the statements a writer builds on its transaction.
+function counted<T extends object>(target: T, tally: { statements: number }): T {
+  return new Proxy(target, {
+    get(object, property, receiver) {
+      const value = Reflect.get(object, property, receiver)
+      // A nested transaction (a savepoint) counts toward the same tally.
+      if (property === 'transaction')
+        return (operation: (inner: T) => unknown, ...rest: unknown[]) =>
+          (value as (...args: unknown[]) => unknown).call(
+            object,
+            (inner: T) => operation(counted(inner, tally)),
+            ...rest
+          )
+      if (['select', 'insert', 'update', 'delete', 'execute'].includes(String(property)))
+        tally.statements += 1
+      return typeof value === 'function' ? value.bind(object) : value
+    },
+  })
+}
 
 describe.skipIf(!connectionUrl)('project persistence and isolation', () => {
   let connection: DatabaseConnection
@@ -432,5 +453,130 @@ describe.skipIf(!connectionUrl)('project persistence and isolation', () => {
         .where(eq(temporaryUserSessions.userId, principal.userId))
       await connection.db.delete(users).where(eq(users.id, principal.userId))
     }
+  })
+
+  test('the channel cascade costs the same few statements however many channels move', async () => {
+    const owner = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `project-cascade-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: 'project-cascade',
+      name: 'Cascade HQ',
+      owner: owner.principal,
+    })
+    const project = await createProject(connection.db, workspace.id, owner.principal, {
+      iconKey: 'garden',
+      name: 'Cascade',
+    })
+    await connection.db.insert(channels).values(
+      Array.from({ length: 24 }, (_, index) => ({
+        idempotencyKey: `cascade-${index}`,
+        kind: 'project' as const,
+        projectId: project.id,
+        title: `Channel ${index}`,
+        workspaceId: workspace.id,
+      }))
+    )
+    // The project's own primary channel moves with the 24 added here.
+    const ids = (
+      await connection.db
+        .select({ id: channels.id })
+        .from(channels)
+        .where(eq(channels.projectId, project.id))
+        .orderBy(asc(channels.id))
+    ).map(({ id }) => id)
+    expect(ids).toHaveLength(25)
+
+    const archive = { statements: 0 }
+    expect(
+      await connection.db.transaction((tx) =>
+        archiveProjectChannels(counted(tx, archive), workspace.id, project.id, owner.principal)
+      )
+    ).toBe(25)
+    // One locking read, one update, and three statements for all the events.
+    expect(archive.statements).toBe(5)
+
+    const after = await connection.db
+      .select({
+        id: channels.id,
+        source: channels.archiveSource,
+        state: channels.lifecycleState,
+        version: channels.version,
+      })
+      .from(channels)
+      .where(eq(channels.projectId, project.id))
+      .orderBy(asc(channels.id))
+    expect(after.map(({ id }) => id)).toEqual(ids)
+    expect(
+      after.every(
+        (row) => row.state === 'archived' && row.source === 'project_cascade' && row.version === 2
+      )
+    ).toBe(true)
+    const events = await connection.db
+      .select({ payload: workspaceEvents.payload, sequence: workspaceEvents.workspaceSequence })
+      .from(workspaceEvents)
+      .where(
+        and(
+          eq(workspaceEvents.workspaceId, workspace.id),
+          eq(workspaceEvents.eventType, 'channel.archived')
+        )
+      )
+      .orderBy(asc(workspaceEvents.workspaceSequence))
+    expect(events.map(({ payload }) => payload.channelId)).toEqual(ids)
+    const first = events[0]!.sequence
+    expect(events.map(({ sequence }) => sequence)).toEqual(ids.map((_, index) => first + index))
+
+    const restore = { statements: 0 }
+    expect(
+      await connection.db.transaction((tx) =>
+        restoreProjectChannels(counted(tx, restore), workspace.id, project.id, owner.principal)
+      )
+    ).toBe(25)
+    expect(restore.statements).toBe(5)
+    const restored = await connection.db
+      .select({
+        source: channels.archiveSource,
+        state: channels.lifecycleState,
+        version: channels.version,
+      })
+      .from(channels)
+      .where(eq(channels.projectId, project.id))
+    expect(
+      restored.every(
+        (row) => row.state === 'active' && row.source === 'individual' && row.version === 3
+      )
+    ).toBe(true)
+  })
+
+  test('a reorder places every project in one statement', async () => {
+    const owner = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `project-reorder-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: 'project-reorder',
+      name: 'Reorder HQ',
+      owner: owner.principal,
+    })
+    const created = []
+    for (let index = 0; index < 12; index++)
+      created.push(
+        await createProject(connection.db, workspace.id, owner.principal, {
+          iconKey: 'garden',
+          name: `Project ${index}`,
+        })
+      )
+    const order = created.map(({ id }) => id).toReversed()
+    const tally = { statements: 0 }
+    const reordered = await connection.db.transaction((tx) =>
+      reorderProjects(counted(tx, tally), workspace.id, owner.principal, order)
+    )
+    expect(reordered.map(({ id }) => id)).toEqual(order)
+    expect(reordered.map(({ sortOrder }) => sortOrder)).toEqual(order.map((_, index) => index))
+    expect(reordered.every(({ version }) => version === 2)).toBe(true)
+    // Membership and project scope (2), the locking read, one update, the event (3) and the
+    // read back: no more than 8 statements for 12 projects.
+    expect(tally.statements).toBeLessThanOrEqual(8)
   })
 })

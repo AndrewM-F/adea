@@ -210,16 +210,12 @@ export function resolveHarnessRunBinding(
 }
 
 /**
- * Binds an observed turn to the observed workspace lead. Both facts must be
- * supplied and agree: the turn's owning agent must equal the designated
- * active workspace lead. Anything else — a turn from another agent, a
- * non-lead or inactive designation — is not chief-of-staff coordination,
- * and the caller must not present it as such.
- */
-/**
  * Requested reference check: the turn names this session as its handoff
- * target and belongs to the workspace lead. A claim is routing, never
- * authority: passing it means the request is tracked, not granted.
+ * target and belongs to the workspace lead. Both facts must be supplied and
+ * agree: the turn's owning agent must be the designated, active workspace
+ * lead. Anything else (a turn from another agent, a non-lead or inactive
+ * designation) is not chief-of-staff coordination. A claim is routing,
+ * never authority: passing it means the request is tracked, not granted.
  */
 export function resolveLeadClaim(
   leadTurn: HandoffLeadTurn | undefined,
@@ -421,14 +417,10 @@ export const CHILD_ROW_CANCEL = 'Cancel a job from its row. Other jobs keep runn
 
 const CONTROL_PLANE_CANCEL_CONTRACT = 'Job cancellation isn’t available yet.'
 
-function disabled(reason: string, remediation?: string): HandoffControlState {
+function blocked(reason: string, remediation?: string): HandoffControlState {
   return remediation === undefined
     ? { available: false, reason }
     : { available: false, reason, remediation }
-}
-
-function blocked(reason: string, remediation?: string): HandoffControlState {
-  return disabled(reason, remediation)
 }
 
 function transportGuard(
@@ -808,14 +800,6 @@ export type DirectSessionHandoffSupply = Readonly<{
 }>
 
 /**
- * Production supplier: builds the handoff input from one canonical
- * `ChatConversation` plus surface facts. The run candidate is resolved by
- * the register binding (`activeHarnessRunId`) and never guessed; the draft
- * flag reads the live conversation draft; coordination comes only from the
- * supplied lead-turn facts, never inferred. An explicit mode overrides
- * derivation.
- */
-/**
  * Approval state read from the retained transcript window alone. Approval
  * events carry no qualified identity in this contract, so a resolution
  * cannot be matched to its request and an open count would be a guess. The
@@ -831,6 +815,14 @@ export function approvalStateFromEvents(
   return events.some((event) => event.kind === 'approval.requested') ? 'unknown' : 'none'
 }
 
+/**
+ * Production supplier: builds the handoff input from one canonical
+ * `ChatConversation` plus surface facts. The run candidate is resolved by
+ * the register binding (`activeHarnessRunId`) and never guessed; the draft
+ * flag reads the live conversation draft; coordination comes only from the
+ * supplied lead-turn facts, never inferred. An explicit mode overrides
+ * derivation.
+ */
 export function deriveHandoffInputFromConversation(
   input: Readonly<{
     conversation: ChatConversation
@@ -895,16 +887,12 @@ export function deriveHandoffInputFromConversation(
           generationCurrent,
           coordination: boundTurn === undefined ? undefined : leadTurnCoordination(boundTurn),
         }))
+  const activeHarnessRun = input.harnessRuns?.find(
+    (run) => run.id === input.conversation.activeHarnessRunId
+  )
   const base: DirectSessionHandoffInput = {
     session,
-    ...(input.harnessRuns?.find((run) => run.id === input.conversation.activeHarnessRunId) ===
-    undefined
-      ? {}
-      : {
-          activeHarnessRun: input.harnessRuns?.find(
-            (run) => run.id === input.conversation.activeHarnessRunId
-          ),
-        }),
+    ...(activeHarnessRun === undefined ? {} : { activeHarnessRun }),
     ...(boundTurn === undefined ? {} : { leadTurn: boundTurn }),
     ...(claimedTurn === undefined ? {} : { claimedTurn }),
     ...(input.leadAgent === undefined ? {} : { leadAgent: input.leadAgent }),

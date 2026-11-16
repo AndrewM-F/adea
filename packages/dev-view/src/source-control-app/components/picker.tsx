@@ -28,7 +28,9 @@ export function Picker(props: {
   const [query, setQuery] = createSignal('')
   const [options, { refetch }] = createReadResource(
     () => (open() ? { query: query() } : undefined),
-    (source) => props.load(source.query)
+    (source) => props.load(source.query),
+    // The list keeps the previous page while the next query loads (see below).
+    { identity: 'any' }
   )
   return (
     <Popover

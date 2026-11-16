@@ -29,11 +29,11 @@ import {
   parseVersionOutput,
   resolveExecutable,
 } from '../shell/src/dev-runtime/discovery/probe'
-import { createLocalExecutableDiscoverySource } from '../shell/src/dev-runtime/discovery/source'
 import {
-  createRuntimeConnectionInventory,
-  harnessInstallationOf,
-} from '../shell/src/dev-runtime/discovery/inventory'
+  createLocalExecutableDiscoverySource,
+  defaultPathProbe,
+} from '../shell/src/dev-runtime/discovery/source'
+import { createRuntimeConnectionInventory } from '../shell/src/dev-runtime/discovery/inventory'
 import { harnessFamilySpec, harnessFamilySpecs } from '../shell/src/dev-runtime/discovery/families'
 import type {
   HarnessDiscoverySource,
@@ -113,8 +113,18 @@ const NATIVE_FAMILIES = new Set(['claude-code', 'codex', 'opencode', 'pi'])
 const nativeSpecs = harnessFamilySpecs.filter((spec) => NATIVE_FAMILIES.has(spec.family))
 
 function localSource(options: Parameters<typeof createLocalExecutableDiscoverySource>[0] = {}) {
+  const native = defaultPathProbe()
+  const home = options.env?.HOME
   return createLocalExecutableDiscoverySource({
     specs: nativeSpecs,
+    probe: home
+      ? {
+          isRegularFile: (path) => path.startsWith(`${home}/`) && native.isRegularFile(path),
+          realPath: (path) => (path.startsWith(`${home}/`) ? native.realPath(path) : null),
+          listDirectory: (path) =>
+            path.startsWith(`${home}/`) ? (native.listDirectory?.(path) ?? []) : [],
+        }
+      : undefined,
     ...options,
   })
 }
@@ -326,46 +336,6 @@ describe('local harness discovery', () => {
       const second = await inventory.discover(scope)
       expect(second.connections[0]!.id).toBe(entry.id)
       expect(second.connections[0]!.generation).toBe(2)
-    } finally {
-      rmSync(home, { recursive: true, force: true })
-      rmSync(dataDir, { recursive: true, force: true })
-    }
-  })
-
-  test('reports the HarnessInstallation DTO key shape exactly', async () => {
-    const home = tempDirectory()
-    const dataDir = tempDirectory()
-    try {
-      fakeDevice(home, ['claude'])
-      const { clock } = fixedClock()
-      const inventory = createRuntimeConnectionInventory({
-        dataDir,
-        sources: [
-          localSource({
-            env: { HOME: home, PATH: `${home}/bin` },
-            versionProbe: fakeVersionProbe({ [identityOf(join(home, 'bin', 'claude'))]: '2.0.1' }),
-          }),
-        ],
-        clock,
-      })
-      const snapshot = await inventory.discover(scope)
-      const installation = harnessInstallationOf(snapshot.connections[0]!)
-      expect(Object.keys(installation).toSorted()).toEqual(
-        [
-          'id',
-          'scope',
-          'executableIdentity',
-          'executableLabel',
-          'protocol',
-          'version',
-          'auth',
-          'health',
-          'capabilities',
-          'models',
-          'observedAt',
-          'generation',
-        ].toSorted()
-      )
     } finally {
       rmSync(home, { recursive: true, force: true })
       rmSync(dataDir, { recursive: true, force: true })

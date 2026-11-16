@@ -30,35 +30,48 @@ export function keyedRows<T, K>(
   key: (item: T) => K,
   equals: false | ((previous: T, next: T) => boolean) = false
 ): Accessor<readonly KeyedRow<T, K>[]> {
-  type Entry = { row: KeyedRow<T, K>; set(item: T): void }
-  let entries = new Map<K, Entry>()
+  let entries = new Map<K, Entry<T, K>>()
   return createMemo<readonly KeyedRow<T, K>[]>(() => {
     const items = list()
-    const next = new Map<K, Entry>()
+    const next = new Map<K, Entry<T, K>>()
     const rows = items.map((item) => {
       const itemKey = key(item)
       let entry = next.get(itemKey) ?? entries.get(itemKey)
-      if (!entry) {
-        // The tuple wrapper keeps the item out of createSignal's
-        // `Exclude<T, Function>` overload, which unconstrained generics cannot
-        // satisfy, while giving the custom equality a stable shape to compare.
-        const [holder, setHolder] = createSignal<readonly [T]>([item], {
-          equals:
-            equals === false
-              ? false
-              : (previousHolder, nextHolder) => equals(previousHolder[0], nextHolder[0]),
-        })
-        entry = {
-          row: { key: itemKey, item: () => holder()[0] },
-          set: (nextItem) => setHolder([nextItem]),
-        }
-      } else if (!next.has(itemKey)) {
-        entry.set(item)
-      }
+      if (!entry) entry = createEntry(itemKey, item, equals)
+      else if (!next.has(itemKey)) entry.set(item)
       next.set(itemKey, entry)
       return entry.row
     })
     entries = next
     return rows
   })
+}
+
+type Entry<T, K> = { row: KeyedRow<T, K>; set(item: T): void }
+
+/**
+ * One row's entry, made outside the memo on purpose: closures created inside it
+ * would keep the whole scope they were made in, including that update's map of
+ * entries. Every row then held the map of the update that added it, that map
+ * held older rows, and so on back to the first update: no removed row and none
+ * of the items it last showed could be collected while the list lived.
+ */
+function createEntry<T, K>(
+  itemKey: K,
+  item: T,
+  equals: false | ((previous: T, next: T) => boolean)
+): Entry<T, K> {
+  // The tuple wrapper keeps the item out of createSignal's
+  // `Exclude<T, Function>` overload, which unconstrained generics cannot
+  // satisfy, while giving the custom equality a stable shape to compare.
+  const [holder, setHolder] = createSignal<readonly [T]>([item], {
+    equals:
+      equals === false
+        ? false
+        : (previousHolder, nextHolder) => equals(previousHolder[0], nextHolder[0]),
+  })
+  return {
+    row: { key: itemKey, item: () => holder()[0] },
+    set: (nextItem) => setHolder([nextItem]),
+  }
 }

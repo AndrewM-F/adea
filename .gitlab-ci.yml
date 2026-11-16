@@ -160,16 +160,16 @@ bundled-pins:
       name: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
       alias: postgres
       variables:
-        POSTGRES_DB: agent_hq
-        POSTGRES_USER: agent_hq_local_admin
-        POSTGRES_PASSWORD: agent_hq_local_admin
+        POSTGRES_DB: adea
+        POSTGRES_USER: adea_local_admin
+        POSTGRES_PASSWORD: adea_local_admin
   variables:
-    DATABASE_URL: postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:5432/agent_hq?sslmode=disable
-    DATABASE_URL_UNPOOLED: postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:5432/agent_hq?sslmode=disable
-    DATABASE_MIGRATION_URL: postgresql://agent_hq_local_migration:agent_hq_local_migration@127.0.0.1:5432/agent_hq?sslmode=disable
+    DATABASE_URL: postgresql://adea_local_app:adea_local_app@127.0.0.1:5432/adea?sslmode=disable
+    DATABASE_URL_UNPOOLED: postgresql://adea_local_app:adea_local_app@127.0.0.1:5432/adea?sslmode=disable
+    DATABASE_MIGRATION_URL: postgresql://adea_local_migration:adea_local_migration@127.0.0.1:5432/adea?sslmode=disable
   script:
     - bun scripts/ci-postgres-service.mjs forward 5432 postgres > "$TMPDIR/postgres-forward.log" 2>&1 &
-    - bun scripts/ci-postgres-service.mjs init "postgresql://agent_hq_local_admin:agent_hq_local_admin@127.0.0.1:5432/agent_hq?sslmode=disable"
+    - bun scripts/ci-postgres-service.mjs init "postgresql://adea_local_admin:adea_local_admin@127.0.0.1:5432/adea?sslmode=disable"
 
 # Integration, in two shards on the test runner, each against its own PostgreSQL service.
 # scripts/integration-shard-entry.mjs maps the shard inputs onto the integration inventory. A second
@@ -208,7 +208,7 @@ integration:
         POSTGRES_PASSWORD: capture
   variables:
     ADEA_INTEGRATION_SERVICE_DATABASE: '1'
-    ADEA_INTEGRATION_SERVICE_ADMIN_URL: postgresql://agent_hq_local_admin:agent_hq_local_admin@127.0.0.1:5432/agent_hq?sslmode=disable
+    ADEA_INTEGRATION_SERVICE_ADMIN_URL: postgresql://adea_local_admin:adea_local_admin@127.0.0.1:5432/adea?sslmode=disable
     MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL: postgresql://postgres:capture@127.0.0.1:5433/postgres?sslmode=disable
     INTEGRATION_SHARD_INDEX: $CI_NODE_INDEX
     INTEGRATION_TOTAL_SHARDS: '2'

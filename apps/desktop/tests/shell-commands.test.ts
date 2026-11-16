@@ -42,7 +42,7 @@ describe('desktop shell command surface', () => {
         value: { phase: 'unavailable', current_version: '2026.10.29' },
       })
       expect(await bare('desktop_update_channel')).toEqual({ ok: true, value: 'stable' })
-      expect(await bare('desktop_update_channel_save', { channel: 'dev' })).toEqual({
+      expect(await bare('desktop_update_channel_save', { channel: 'pre-release' })).toEqual({
         ok: false,
         error: 'Signed updates are not available for this Adea build',
       })

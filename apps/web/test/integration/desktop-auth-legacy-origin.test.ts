@@ -38,6 +38,8 @@ const codes = new Map<string, CodeRecord>()
 const sessions = new Map<string, SessionRecord>()
 const calls = { consume: 0, create: 0, getSession: 0, save: 0 }
 let signedIn = false
+// Set to make the session store fail the way an unreachable database does.
+let storeOutage: Error | null = null
 
 mock.module('server-only', () => ({}))
 // The routes are driven as plain handlers; the router itself is not under test.
@@ -110,6 +112,7 @@ mock.module('@adea-ai/db', () => ({
       sessionId: string
     }
   ) => {
+    if (storeOutage) throw storeOutage
     const record = sessions.get(input.sessionId)
     if (!record || record.credentialDigest !== input.credentialDigest || record.revokedAt) {
       return null
@@ -126,6 +129,7 @@ mock.module('@adea-ai/db', () => ({
     _db: unknown,
     input: { credentialDigest: string; sessionId: string }
   ) => {
+    if (storeOutage) throw storeOutage
     const record = sessions.get(input.sessionId)
     if (!record || record.credentialDigest !== input.credentialDigest || record.revokedAt) {
       return false
@@ -167,6 +171,7 @@ beforeEach(() => {
   codes.clear()
   sessions.clear()
   signedIn = false
+  storeOutage = null
   Object.assign(calls, { consume: 0, create: 0, getSession: 0, save: 0 })
   process.env.AUTH_BASE_URL = CANONICAL_ORIGIN
 })
@@ -375,6 +380,33 @@ describe('desktop session lane for an old build on the legacy origin', () => {
       await handler('exchange', 'POST')
     )({ request: exchangeRequest(code, { origin: SHELL_ORIGIN }) })
     expect(exchange.status).toBe(200)
+  })
+
+  // The desktop signs out on a 401 and keeps its session through a 5xx. A database outage used to
+  // answer 401 like a refused credential, so every desktop that refreshed during it signed out.
+  test('answers 503, not 401, when the session store is down', async () => {
+    const code = await signInOnCanonicalOrigin()
+    const exchange = await (
+      await handler('exchange', 'POST')
+    )({ request: exchangeRequest(code, { origin: SHELL_ORIGIN }) })
+    const session = (await exchange.json()) as { credential: string; sessionId: string }
+
+    storeOutage = new Error('connect ECONNREFUSED 127.0.0.1:5432')
+    for (const route of ['refresh', 'logout', 'revoke']) {
+      const response = await (
+        await handler(route, 'POST')
+      )({ request: post(route, { headers: sessionHeaders(session) }) })
+      expect(response.status).toBe(503)
+      expect(response.headers.get('access-control-allow-origin')).toBe(SHELL_ORIGIN)
+      expect(JSON.stringify(await response.json())).not.toContain('ECONNREFUSED')
+    }
+
+    // The session survived the outage: once the store is back it refreshes normally.
+    storeOutage = null
+    const refresh = await (
+      await handler('refresh', 'POST')
+    )({ request: post('refresh', { headers: sessionHeaders(session) }) })
+    expect(refresh.status).toBe(200)
   })
 
   test('answers a preflight only for the shell origin', async () => {

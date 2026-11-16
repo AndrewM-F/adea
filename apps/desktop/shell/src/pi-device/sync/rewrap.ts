@@ -19,8 +19,8 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import type { createDeviceSync, OpenedSyncEntry } from '@adea-ai/api-client/device-sync'
-import { writeFileDurably } from '../../durable-file'
 import { codeOf } from './engine'
+import { createPiSyncStateWriter } from './state'
 
 /** Rewrap entries written per round at most; the rest follow in the next rounds. */
 export const PI_SYNC_REWRAP_BATCH = 64
@@ -71,10 +71,6 @@ function readView(path: string): HeadsView {
   return value
 }
 
-function writeView(path: string, view: HeadsView) {
-  writeFileDurably(path, `${JSON.stringify(view)}\n`)
-}
-
 /** Folds entries, in log order, onto the view's heads. */
 function fold(view: HeadsView, entries: readonly OpenedSyncEntry[]) {
   for (const entry of entries) {
@@ -119,8 +115,48 @@ export function createPiSyncRewrapper(
   // The furthest log seq the folder engine has read, so the view only reads the log when behind.
   let seen: number | undefined
   const current = () => (view ??= readView(options.statePath))
+  // The view holds every live item in the log, a few MB for 10,000 items, and was written whole
+  // with a synchronous fsync after every pull and every rewrap. Now a change only marks it, and
+  // each rewrap call writes it once at its end, off the main thread. A change not yet written when
+  // the process dies costs nothing: the view on disk holds its heads and the cursor they reach, and
+  // reads the log forward from there, this device's own rewrap entries included.
+  const writer = createPiSyncStateWriter(options.statePath)
+  let dirty = false
   const save = () => {
-    if (view) writeView(options.statePath, view)
+    dirty = true
+  }
+  async function flush() {
+    if (!view || !dirty) return
+    dirty = false
+    writer.write(`${JSON.stringify(view)}\n`)
+    try {
+      await writer.idle()
+    } catch (error) {
+      dirty = true
+      throw error
+    }
+  }
+
+  async function rewrapBatch(state: HeadsView, sync: PiSyncRewrapClient): Promise<boolean> {
+    const newest = await sync.contentKeyVersion()
+    if (newest === undefined) return false
+    let written = 0
+    for (const [itemId, item] of Object.entries(state.items))
+      for (const head of item.heads) {
+        if (head.kind !== 'put' || head.dataKey.ckv >= newest) continue
+        if (written >= PI_SYNC_REWRAP_BATCH) return true
+        try {
+          const rewrapped = await sync.rewrap(item.namespace, itemId, head)
+          head.dataKey = rewrapped.dataKey
+          head.rewrapHlc = rewrapped.hlc
+          written += 1
+          save()
+        } catch (error) {
+          log(codeOf(error))
+          return written > 0
+        }
+      }
+    return written > 0
   }
 
   return {
@@ -139,34 +175,21 @@ export function createPiSyncRewrapper(
      * content key version than the newest one, up to a batch. True when it wrote anything.
      */
     async rewrap(sync: PiSyncRewrapClient): Promise<boolean> {
-      const state = current()
-      if (seen === undefined || state.cursor < seen) {
-        const pulled = await sync.pull(state.cursor)
-        fold(state, pulled.entries)
-        state.cursor = pulled.cursor
-        save()
-        // The primary derives every version it made; one it lacks means its key state is behind.
-        if (pulled.waitingForKey) return false
-      }
-      const newest = await sync.contentKeyVersion()
-      if (newest === undefined) return false
-      let written = 0
-      for (const [itemId, item] of Object.entries(state.items))
-        for (const head of item.heads) {
-          if (head.kind !== 'put' || head.dataKey.ckv >= newest) continue
-          if (written >= PI_SYNC_REWRAP_BATCH) return true
-          try {
-            const rewrapped = await sync.rewrap(item.namespace, itemId, head)
-            head.dataKey = rewrapped.dataKey
-            head.rewrapHlc = rewrapped.hlc
-            written += 1
-            save()
-          } catch (error) {
-            log(codeOf(error))
-            return written > 0
-          }
+      try {
+        const state = current()
+        if (seen === undefined || state.cursor < seen) {
+          const pulled = await sync.pull(state.cursor)
+          fold(state, pulled.entries)
+          state.cursor = pulled.cursor
+          save()
+          // The primary derives every version it made; one it lacks means its key state is behind.
+          if (pulled.waitingForKey) return false
         }
-      return written > 0
+        return await rewrapBatch(state, sync)
+      } finally {
+        // A failed write fails the round, as a synchronous one did; the next call writes it again.
+        await flush()
+      }
     },
   }
 }

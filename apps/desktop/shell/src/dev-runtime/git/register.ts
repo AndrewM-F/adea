@@ -14,7 +14,7 @@
 // namespaced refs under `refs/adea/checkpoints/<worktreeId>/` built through a
 // temporary index — they never dirty the branch or the real index — and
 // restore is an explicit plan/commit pair, never automatic.
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -32,17 +32,12 @@ import type {
   MutationPlan,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
-import {
-  devOperationDecoders,
-  devOperationDefinitions,
-} from '../../../../../../packages/types/src/dev-runtime'
-import { INTERNAL_DISPATCH_MARKER, type ChannelAuthority } from '../channel/authority'
+import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
+import type { ChannelAuthority } from '../channel/authority'
 import { gitChildEnv, GIT_CHILD_TIMEOUT_MS, runGit, runGitChecked } from '../worktrees/git-run'
 import type { FileIdentityValue } from '../worktrees/identity'
 import {
-  createRefreshGate,
   createWorktreeStatusWatcher,
-  STATUS_WATCHER_LIMITS,
   type OpenWatcher,
   type Scheduler,
   type StatusWatchEvent,
@@ -101,8 +96,6 @@ export type GitRegistrarInput = {
     openWatcher?: OpenWatcher
     /** Overrides the production setTimeout scheduler (tests script one). */
     schedule?: Scheduler
-    /** Overrides the host-shared refresh gate (tests script one). */
-    gate?: ReturnType<typeof createRefreshGate>
   }
   /** Watcher lifecycle events fan out here (the composition wires the shell
    *  event bus, so invalidations ride the gateway's authenticated SSE
@@ -624,54 +617,14 @@ export function registerGitRuntime(input: GitRegistrarInput): {
   // — creation on first ready sighting, `refence` when the live generation
   // moved, stop-and-discard when the record disappears or stops being ready.
   // A watcher's lifetime is therefore exactly the worktree's live/generation
-  // state, with no polling and no second lifecycle authority.
+  // state, with no polling and no second lifecycle authority. The watchers
+  // only invalidate: `dev.git.status` itself stays the one status read.
   type WatcherEntry = {
-    watcher: WorktreeStatusWatcher<GitStatus>
+    watcher: WorktreeStatusWatcher
     generation: number
     canonicalRoot: string
   }
   const watchers = new Map<string, WatcherEntry>()
-  const watcherGate =
-    input.watcher?.gate ?? createRefreshGate(STATUS_WATCHER_LIMITS.maxRefreshConcurrency)
-
-  /**
-   * The injected `readStatus` seam: dispatches `dev.git.status` through the
-   * authority's `dispatchLocal` — the in-process lane that runs the SAME
-   * terminal steps the socket path runs (structural validation, freshness
-   * window, scope admission, capability derivation, registered-provider
-   * invocation) with the trusted internal-caller marker standing in for the
-   * socket transport proof. Never a private shortcut into the porcelain
-   * helpers: resource binding, the generation fence, and ready-lifecycle
-   * re-proofs all run exactly as for an external caller, because the
-   * REGISTERED provider is reached through the authority's own dispatch. A
-   * typed refusal (for example `stale_generation` after a race) or any
-   * transport-level fault resolves undefined — the cache stays honestly
-   * empty. */
-  async function readStatusThroughProvider(
-    worktreeId: string,
-    generation: number
-  ): Promise<GitStatus | undefined> {
-    const at = now()
-    const command: DevCommand = {
-      schemaVersion: 1,
-      operation: 'dev.git.status',
-      requestId: randomUUID(),
-      nonce: randomBytes(16).toString('base64url'),
-      issuedAt: new Date(at).toISOString(),
-      expiresAt: new Date(at + 30_000).toISOString(),
-      scope: { ...input.scope },
-      capabilities: [...devOperationDefinitions['dev.git.status'].capabilities],
-      resource: { kind: 'worktree', id: worktreeId, generation },
-      body: { worktreeId, limit: STATUS_PAGE_MAX },
-    }
-    try {
-      const reply = await input.authority.dispatchLocal(INTERNAL_DISPATCH_MARKER, command)
-      if (!reply.ok) return undefined
-      return (reply.value ?? undefined) as GitStatus | undefined
-    } catch {
-      return undefined
-    }
-  }
 
   /** Reconcile the watcher map against the live worktree record. Runs on
    *  every git dispatch (inside `requireWorktreeContext`) BEFORE the command's
@@ -702,22 +655,14 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       watchers.delete(worktreeId)
       existing.watcher.stop()
     }
-    const watcher: WorktreeStatusWatcher<GitStatus> = createWorktreeStatusWatcher<GitStatus>({
+    const watcher = createWorktreeStatusWatcher({
       worktreeId,
       generation: record.generation,
       canonicalRoot: record.canonicalRoot,
-      // Reads pin the watcher's LIVE generation (the entry, not a captured
-      // record): after a refence, dispatches carry the new generation.
-      readStatus: () =>
-        readStatusThroughProvider(
-          worktreeId,
-          watchers.get(worktreeId)?.generation ?? record.generation
-        ),
       isIgnoredDirectory: (directory) => gitDirectoryIgnored(record.canonicalRoot, directory),
       ...(input.onWatcherEvent ? { onChange: input.onWatcherEvent } : {}),
       ...(input.watcher?.openWatcher ? { openWatcher: input.watcher.openWatcher } : {}),
       ...(input.watcher?.schedule ? { schedule: input.watcher.schedule } : {}),
-      gate: watcherGate,
       now,
     })
     watcher.start()
@@ -950,6 +895,8 @@ export function registerGitRuntime(input: GitRegistrarInput): {
       const body = devOperationDecoders['dev.git.status'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
       const limit = Math.min(Number(body.limit ?? STATUS_PAGE_MAX), STATUS_PAGE_MAX)
+      // A degraded watcher (no native events) checks its fingerprint on reads, at most once a minute.
+      watchers.get(worktreeId)?.watcher.check()
       return statusFromPorcelain(worktreeId, canonicalRoot, rootIdentity, limit, body.cursor)
     },
 

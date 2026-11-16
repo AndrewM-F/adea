@@ -54,6 +54,13 @@ export type TerminalTransportOptions = {
   onSequenceGap?: (expectedSeq: string, receivedSeq: string) => void
   /** `resync_required` arrived with the newest checkpoint anchor. */
   onResyncRequired?: (checkpointSequence: string) => void
+  /**
+   * The stream was reattached by `resyncFrom` and its first output is about
+   * to be delivered. Core starts that stream with a full repaint of the
+   * current screen, so the caller clears what it shows (reset the terminal)
+   * instead of drawing the repaint over the old screen.
+   */
+  onRepaint?: () => void
   onInputOverflow?: (maxBytes: number) => void
   now?: () => number
   /** Test overrides; production uses the normative spec values. */
@@ -124,6 +131,8 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
   let suspended = false
   let terminalEnded = false
   let nextOutputSeq = 0n
+  /** A resync reattached the stream; its first output is Core's repaint. */
+  let repaintPending = false
   let lastVerifiedGeneration: number | undefined
   let reconnectAttempt = 0
   let lastHeartbeatAt = 0
@@ -536,6 +545,10 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
         }
         nextOutputSeq = seq + 1n
         unackedBytes += frame.bytes.byteLength
+        if (repaintPending) {
+          repaintPending = false
+          options.onRepaint?.()
+        }
         options.onOutput(frame.sequence, frame.bytes)
         if (!isCurrent(connection)) return
         scheduleAck(connection, frame.sequence, frame.bytes.byteLength)
@@ -555,6 +568,12 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
         return
       case 'heartbeat':
         lastHeartbeatAt = now()
+        // A read grant cannot send its own heartbeat; acknowledging the host's
+        // (no credit) is how a quiet terminal tells the shell relay its page
+        // is still here, so the relay does not reclaim the streams as abandoned.
+        if (options.heartbeatMode === 'server_only') {
+          scheduleAck(connection, nextOutputSeq === 0n ? '0' : (nextOutputSeq - 1n).toString(), 0)
+        }
         return
       default:
         return
@@ -711,6 +730,7 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
 
     resyncFrom(checkpointSequence: string): void {
       nextOutputSeq = BigInt(checkpointSequence)
+      repaintPending = true
       reconnectAttempt = 0
       clearTimers()
       const active = activeConnection

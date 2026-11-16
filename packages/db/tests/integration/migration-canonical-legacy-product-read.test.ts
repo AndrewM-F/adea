@@ -177,6 +177,22 @@ async function removeAddressedTurnGrantBinding(db: AgentHqDatabase): Promise<voi
   )
 }
 
+// Current product reads query the addressed-request table introduced by 0067. Install its actual
+// migration in pre-0058 fixtures; remove the empty table before replaying the production chain.
+async function installGroupAddressRequests(db: AgentHqDatabase): Promise<void> {
+  const statements = readFileSync(`${DRIZZLE_DIR}/0067_tearful_vector.sql`, 'utf8').split(
+    '--> statement-breakpoint'
+  )
+  for (const statement of statements) await db.execute(sql.raw(statement))
+}
+
+async function removeGroupAddressRequests(db: AgentHqDatabase): Promise<void> {
+  const rows = await rowsOf(db, sql`select count(*)::int as count from app.group_address_requests`)
+  if (Number(rows[0]?.count) !== 0)
+    throw new Error('fixture has addressed requests; refusing to remove the table')
+  await db.execute(sql`drop table app.group_address_requests`)
+}
+
 // The product reads select the sealed message body 0068 adds and the body status 0070 adds, so the
 // same holds for their columns. 0070 also moves child status lines out of lead_child_publications,
 // which holds no rows here, so only its column and constraint statements run.
@@ -425,6 +441,7 @@ describe.skipIf(!provisioned)(
       }
       await installLegacyAudienceQuarantine(upgrade.migration.db)
       await installAddressedTurnGrantBinding(upgrade.migration.db)
+      await installGroupAddressRequests(upgrade.migration.db)
       await installSealedMessageBody(upgrade.migration.db)
       // Clean members write into the active group before the quarantine, as the legacy product allowed.
       for (const [sender, text] of [
@@ -600,6 +617,7 @@ describe.skipIf(!provisioned)(
         // It is empty, then removed so the unchanged production migration creates and populates it.
         await installLegacyAudienceQuarantine(fixture.migration.db)
         await installAddressedTurnGrantBinding(fixture.migration.db)
+        await installGroupAddressRequests(fixture.migration.db)
         await installSealedMessageBody(fixture.migration.db)
         const group = await buildFreshGroup(fixture)
         const { channelId, workspaceId, owner, member } = group
@@ -639,6 +657,7 @@ describe.skipIf(!provisioned)(
         await denied()
         await rowsOf(fixture.migration.db, sql`drop table app.legacy_audience_quarantine`)
         await removeAddressedTurnGrantBinding(fixture.migration.db)
+        await removeGroupAddressRequests(fixture.migration.db)
         await removeSealedMessageBody(fixture.migration.db)
         await migrateResealingLegacyBodies(fixture.migration.db)
         const withdrawals = await rowsOf(

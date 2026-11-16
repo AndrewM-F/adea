@@ -17,8 +17,8 @@ import { MAX_SIM_SESSION_SECONDS, buildSimSessionSetCookie } from './cookie'
  *
  * Nothing here picks an entitlement source, a sim origin or a storage engine: the caller supplies
  * each as a port or a config value, and an absent value fails closed as `not_configured`. The
- * module does no I/O, owns no endpoint and is not imported by the app. A real deployment adds the
- * HTTP routes, the durable stores and the entitlement lookup around it.
+ * module does no I/O and owns no endpoint: the web server's `sim-launch-service.ts` and
+ * `sim-host-service.ts` add the HTTP routes, the durable stores and the entitlement lookup.
  *
  * Two entry points mirror the two steps of the launch contract in `launch.ts`:
  *

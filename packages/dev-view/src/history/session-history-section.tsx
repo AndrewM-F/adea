@@ -36,6 +36,7 @@ import {
   settleEventReveal,
 } from './event-reveal'
 import { HistoryPane, type HistoryPaneStatus, type HistoryScope } from './history-pane'
+import { observePerFrame, sameSnapshot } from './stream-frames'
 import { isResumable } from './run-history-model'
 import { newestRun, newestRunActive, transcriptIsStale } from './turns-model'
 import {
@@ -122,7 +123,7 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
   const context = () => props.context()
   const fences = createDevUtilityFenceSource(context)
   onCleanup(() => fences.dispose())
-  const [feed, setFeed] = createSignal<HistoryFeed | undefined>()
+  const [feed, setFeed] = createSignal<HistoryFeed | undefined>(undefined, { equals: sameSnapshot })
   const [attempt, setAttempt] = createSignal(0)
   const key = () => sessionKey(context())
 
@@ -380,7 +381,7 @@ export function SessionHistorySection(props: SessionHistorySectionProps) {
             stream = undefined
             publish('stale')
           }
-          unsubscribe = stream.subscribe(observe)
+          unsubscribe = observePerFrame(stream, observe)
           observe()
         } catch (error) {
           if (closed || isDevUtilityContextChanged(error)) return

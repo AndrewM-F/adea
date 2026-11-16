@@ -34,20 +34,42 @@ export function encodeResize(cols: number, rows: number): Uint8Array {
   return out
 }
 
-/** Incremental decoder: tolerates frames split or joined across reads. */
+/**
+ * Incremental decoder: tolerates frames split or joined across reads. Reads are kept as they
+ * arrive until the frame they belong to is complete, so a large frame split over many reads is
+ * copied once, not once per read.
+ */
 export function createFrameDecoder(): (chunk: Uint8Array) => Frame[] {
-  let pending = new Uint8Array(0)
+  let held: Uint8Array[] = []
+  let heldBytes = 0
+  // Bytes the first held frame needs before decoding can make progress.
+  let needed = FRAME_HEADER_BYTES
   return (chunk) => {
-    const merged = new Uint8Array(pending.byteLength + chunk.byteLength)
-    merged.set(pending)
-    merged.set(chunk, pending.byteLength)
+    if (chunk.byteLength === 0) return []
+    held.push(chunk)
+    heldBytes += chunk.byteLength
+    if (heldBytes < needed) return []
+    let merged: Uint8Array
+    if (held.length === 1) merged = held[0]!
+    else {
+      merged = new Uint8Array(heldBytes)
+      let at = 0
+      for (const part of held) {
+        merged.set(part, at)
+        at += part.byteLength
+      }
+    }
     const frames: Frame[] = []
     let offset = 0
+    needed = FRAME_HEADER_BYTES
     while (merged.byteLength - offset >= FRAME_HEADER_BYTES) {
       const view = new DataView(merged.buffer, merged.byteOffset + offset)
       const length = view.getUint32(5, true)
       if (length > FRAME_PAYLOAD_MAX) throw new RangeError('herdr-core frame exceeds 16 MiB')
-      if (merged.byteLength - offset < FRAME_HEADER_BYTES + length) break
+      if (merged.byteLength - offset < FRAME_HEADER_BYTES + length) {
+        needed = FRAME_HEADER_BYTES + length
+        break
+      }
       frames.push({
         channel: view.getUint32(0, true),
         kind: merged[offset + 4] as FrameKind,
@@ -55,7 +77,9 @@ export function createFrameDecoder(): (chunk: Uint8Array) => Frame[] {
       })
       offset += FRAME_HEADER_BYTES + length
     }
-    pending = merged.slice(offset)
+    const rest = merged.subarray(offset)
+    held = rest.byteLength > 0 ? [rest.slice()] : []
+    heldBytes = rest.byteLength
     return frames
   }
 }

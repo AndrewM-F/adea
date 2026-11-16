@@ -132,7 +132,6 @@ export const runtimeNodeKeys = appSchema.table(
       table.keyVersion
     ),
     uniqueIndex('runtime_node_keys_fingerprint_uidx').on(table.runtimeNodeId, table.fingerprint),
-    index('runtime_node_keys_node_idx').on(table.runtimeNodeId, table.role),
     check('runtime_node_keys_key_version_positive', sql`${table.keyVersion} > 0`),
     // A signing key is Ed25519 and a command-encryption key is X25519: the two
     // classes cannot be swapped for one another at the storage layer.

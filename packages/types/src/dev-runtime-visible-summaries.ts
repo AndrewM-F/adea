@@ -1,5 +1,6 @@
 // Public summaries only (#1388). Never derives content, duration or status
 // from private reasoning, elapsed host time, tools or completed runs.
+import { assertWellFormedUnicode } from './dev-runtime-unicode'
 import {
   exactKeys,
   fail,
@@ -65,14 +66,7 @@ function identifier(value: unknown, path: string): void {
 
 function visibleText(value: unknown, path: string, max: number): string {
   const text = stringValue(value, path, 0, max)
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index)
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = text.charCodeAt(index + 1)
-      if (!(next >= 0xdc00 && next <= 0xdfff)) fail(path, 'unpaired surrogate')
-      index += 1
-    } else if (code >= 0xdc00 && code <= 0xdfff) fail(path, 'unpaired surrogate')
-  }
+  assertWellFormedUnicode(text, path)
   return text
 }
 

@@ -421,7 +421,8 @@ describe.skipIf(!connectionUrl)('current conversation event audiences', () => {
         f.events
       )
       expect(small!.every(({ kind }) => kind === 'withheld')).toBe(true)
-      // Six indexed data reads plus begin, isolation setup and commit.
+      // Five indexed data reads (the project access scope is one) plus begin, isolation setup,
+      // the JIT setting (sent with the first read) and commit.
       expect(queries).toBe(9)
       queries = 0
       const page = Array.from({ length: 24 }, () => f.events).flat()

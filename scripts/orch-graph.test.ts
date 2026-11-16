@@ -96,7 +96,7 @@ describe('orch task graph mirrors the package manifests', () => {
     for (const script of ['build', 'typecheck', 'lint', 'test']) {
       const expected = scripted(script).map((workspace) => task(workspace, script))
       const actual = Object.keys(tasks).filter((name) =>
-        new RegExp(`^orch:(?!deps-of-)[^:]+:${script}$`).test(name)
+        new RegExp(`^orch:(?!(?:bundle-)?deps-of-|desktop-client-deps:)[^:]+:${script}$`).test(name)
       )
       expect(actual.toSorted(), script).toEqual(expected.toSorted())
       expect(tasks[`orch:${script}`], script).toMatchObject({ command: 'node -e 0', cache: false })
@@ -232,6 +232,51 @@ describe('orch task graph mirrors the package manifests', () => {
     }
     // The set `turbo run build --filter=@adea-ai/web^...` selected, which the lanes still build first.
     expect(tasks['orch:deps-of-web:build']!.dependsOn).not.toContain('orch:web:build')
+  })
+
+  test('the web bundle waits only for the builds Vite reads, never a Solid source package', () => {
+    const web = byName.get('@adea-ai/web')!
+    const solidSource = (name: string) =>
+      JSON.stringify(byName.get(name)!.manifest.exports ?? {}).includes('"solid"')
+    const expected = [...transitive(web.name)]
+      .filter((name) => byName.get(name)!.scripts.build && !solidSource(name))
+      .map((name) => task(byName.get(name)!, 'build'))
+      .toSorted()
+    const bundle = tasks['orch:bundle-deps-of-web:build']!
+    expect(bundle.cache).toBe(false)
+    expect(bundle.dependsOn!.toSorted()).toEqual(expected)
+    // The Solid packages compile from source in the bundle; their library builds would be wasted work.
+    for (const name of [
+      'dev-view',
+      'workspace-ui',
+      'data',
+      'ui',
+      'audio',
+      'workspace-nav',
+      'state',
+    ])
+      expect(bundle.dependsOn).not.toContain(`orch:${name}:build`)
+    // Each bundled build still orders after the builds its own declarations need.
+    for (const name of bundle.dependsOn!)
+      for (const dep of tasks[name]!.dependsOn!.filter((entry) => entry !== 'orch:toolchain'))
+        expect(bundle.dependsOn, `${name} needs ${dep}`).toContain(dep)
+  })
+
+  test('the desktop client lane builds the web bundle inputs plus the shell dependencies', () => {
+    const desktop = tasks['orch:desktop-client-deps:build']!.dependsOn!
+    const union = new Set([
+      ...tasks['orch:bundle-deps-of-web:build']!.dependsOn!,
+      ...tasks['orch:deps-of-desktop:build']!.dependsOn!,
+    ])
+    expect(desktop.toSorted()).toEqual([...union].toSorted())
+    expect(desktop).not.toContain('orch:workspace-ui:build')
+  })
+
+  test('a solid condition is found at any depth of the exports map', async () => {
+    const { exportsSolidSource } = await import('./orch-graph.mjs')
+    expect(exportsSolidSource({ exports: { '.': { solid: './src/index.ts' } } })).toBe(true)
+    expect(exportsSolidSource({ exports: { './a': { types: 'x', import: 'y' } } })).toBe(false)
+    expect(exportsSolidSource({})).toBe(false)
   })
 
   test('the Bun-loaded files every test depends on are inputs of every cached task', () => {

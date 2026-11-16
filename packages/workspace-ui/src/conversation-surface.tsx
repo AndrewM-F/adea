@@ -24,6 +24,7 @@ import {
   createSignal,
   For,
   lazy,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -32,7 +33,7 @@ import {
 } from 'solid-js'
 
 import type { ConversationReadingPosition } from '@adea-ai/ui/components/conversation'
-import { MessageScroller } from '@adea-ai/ui/components/composites/message-scroller'
+import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
 import {
   ConversationPane,
   MessageDayDivider,
@@ -52,13 +53,17 @@ import {
 } from './message-composer'
 import { MessageRow } from './message-row'
 import {
+  boundTranscriptCache,
   createTranscriptDayKey,
   createTranscriptDayProjection,
+  retainedHistory,
   sameShownMessage,
+  type TranscriptHistory,
   withOlderPage,
   withTailPage,
 } from './transcript-history'
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
+import { createTranscriptWindow } from './transcript-window'
 import { ThreadPanel } from './thread-panel'
 import { MachineStatusNotice } from './machine-picker'
 import { machineSelection } from './machine-selection'
@@ -93,6 +98,7 @@ import type { PrivateContentResolver, TranscriptionProvider } from './platform'
 import { AgentStatusBadge } from './agent-status'
 import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
+import { useViewActive } from './view-active'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 /**
@@ -103,7 +109,10 @@ import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
  * sizes: the offset is only the reader's place in the layout it was read from,
  * so the rebuilt rows reserve the sizes they had rather than an estimate.
  * Bounded: the least recently touched channel drops out once the map outgrows
- * the working set a user realistically flips between.
+ * the working set a user realistically flips between, or once the channels
+ * together hold more messages than a newest page each. An entry keeps only its
+ * mounted rows and newest page; older pages the reader scrolled through load
+ * again if they scroll back to them.
  */
 const transcriptCache = new Map<
   string,
@@ -114,22 +123,38 @@ const transcriptCache = new Map<
     olderBefore?: number
     readingPosition: ConversationReadingPosition
     rowSizes: RowSizes
+    /** How many of the newest rows were mounted, so a restored position has the layout it was read in. */
+    shownRows: number
   }
 >()
 const TRANSCRIPT_CACHE_LIMIT = 12
+/** The newest page, as the tail query reads it. */
+const TRANSCRIPT_PAGE_MESSAGES = 100
+/** Messages all cached channels hold between them: a newest page each. */
+const TRANSCRIPT_CACHE_MESSAGES = TRANSCRIPT_CACHE_LIMIT * TRANSCRIPT_PAGE_MESSAGES
+/** Rows mounted when a conversation opens at its newest message: more than a tall window shows. */
+const TRANSCRIPT_INITIAL_ROWS = 24
+/** Loaded rows mounted per step as the reader scrolls up. */
+const TRANSCRIPT_REVEAL_ROWS = 20
 
 function rememberTranscript(
   workspaceId: string,
   audienceEpoch: number,
   channelId: string,
-  messages: readonly OpenedMessage[],
-  olderBefore: number | undefined,
+  history: TranscriptHistory,
+  oldestShownSequence: number | undefined,
   readingPosition: ConversationReadingPosition,
-  rowSizes: RowSizes
+  rowSizes: RowSizes,
+  shownRows: number
 ) {
   if ((workspaceStore.getState().conversationAudienceEpochs[workspaceId] ?? 0) !== audienceEpoch)
     return
   const key = `${workspaceId}:${channelId}`
+  const { messages, olderBefore } = retainedHistory(
+    history,
+    oldestShownSequence,
+    TRANSCRIPT_PAGE_MESSAGES
+  )
   transcriptCache.delete(key)
   transcriptCache.set(key, {
     workspaceId,
@@ -138,10 +163,12 @@ function rememberTranscript(
     olderBefore,
     readingPosition,
     rowSizes,
+    shownRows,
   })
-  while (transcriptCache.size > TRANSCRIPT_CACHE_LIMIT) {
-    transcriptCache.delete(transcriptCache.keys().next().value!)
-  }
+  boundTranscriptCache(transcriptCache, key, {
+    entries: TRANSCRIPT_CACHE_LIMIT,
+    messages: TRANSCRIPT_CACHE_MESSAGES,
+  })
 }
 
 function cachedTranscript(workspaceId: string, audienceEpoch: number, channelId: string) {
@@ -249,6 +276,7 @@ export function ConversationSurface(props: {
   transcription?: TranscriptionProvider
   workspaceId: string
 }) {
+  const active = useViewActive()
   const audienceEpoch = useWorkspaceState(
     (state) => state.conversationAudienceEpochs[props.workspaceId] ?? 0
   )
@@ -270,10 +298,18 @@ export function ConversationSurface(props: {
     setGroupAddressWarning(false)
     setOptimisticMessage(null)
   }
+  // The id, not the channel object: the channel list refetches after every message,
+  // and a refetched copy of the same conversation must not drop the model choice
+  // or the group addressing warning.
+  const shownChannelId = createMemo(() => props.channel?.id)
+  // For the open conversation's view below. Keyed on the id for the same reason: the transcript's
+  // scroll-follow reset re-ran (forcing a layout and re-pinning a reader who had scrolled up) for
+  // every refetched copy of the open channel, which is every message.
+  const openChannelId = () => shownChannelId()!
   createEffect(() => {
     adoptModelRequestClient(props.client)
     void props.workspaceId
-    void props.channel?.id
+    void shownChannelId()
     void audienceEpoch()
     setRequestedChoices({})
     setGroupAddressWarning(false)
@@ -310,7 +346,7 @@ export function ConversationSurface(props: {
     props.client,
     () => props.workspaceId,
     () => props.channel?.id,
-    { limit: 100, tail: true }
+    { limit: TRANSCRIPT_PAGE_MESSAGES, tail: true }
   )
   const fetchMessagePage = useFetchMessagePage(
     props.client,
@@ -356,10 +392,11 @@ export function ConversationSurface(props: {
           loadedWorkspaceId,
           loadedAudienceEpoch,
           loadedChannelId,
-          messages(),
-          untrack(olderBefore),
+          { messages: messages(), olderBefore: untrack(olderBefore) },
+          untrack(transcriptWindow.shown)[0]?.message.sequence,
           liveReadingPosition,
-          rowSizes.snapshot()
+          rowSizes.snapshot(),
+          untrack(transcriptWindow.shown).length
         )
       loadedChannelId = channel?.id
       loadedWorkspaceId = props.workspaceId
@@ -370,6 +407,12 @@ export function ConversationSurface(props: {
       const cached = channel ? cachedTranscript(props.workspaceId, epoch, channel.id) : undefined
       // Before the rows are rebuilt, so each reads its remembered size.
       rowSizes.adopt(cached?.rowSizes)
+      // A reader following the newest message needs only the rows in view; a
+      // reader parked higher up gets back the rows they had, so the saved offset
+      // lands in the layout it was read from.
+      transcriptWindow.restart(
+        cached && !cached.readingPosition.following ? cached.shownRows : TRANSCRIPT_INITIAL_ROWS
+      )
       setMessages(cached?.messages ?? [])
       setOlderBefore(cached?.olderBefore)
       setLoadingOlder(false)
@@ -408,7 +451,10 @@ export function ConversationSurface(props: {
     const current = () => generation === historyGeneration
     setLoadingOlder(true)
     try {
-      const page = await fetchMessagePage({ beforeSequence: before, limit: 100 })
+      const page = await fetchMessagePage({
+        beforeSequence: before,
+        limit: TRANSCRIPT_PAGE_MESSAGES,
+      })
       // A tail that restarted the window meanwhile moved the cursor on.
       if (!current() || olderBefore() !== before || page.conversationAudienceEpoch !== epoch) return
       const next = withOlderPage(
@@ -421,6 +467,8 @@ export function ConversationSurface(props: {
       batch(() => {
         setMessages(next.messages)
         setOlderBefore(next.olderBefore)
+        // The page lands above the window, unmounted; one chunk of it is shown.
+        transcriptWindow.reveal()
       })
     } finally {
       if (current()) setLoadingOlder(false)
@@ -432,6 +480,7 @@ export function ConversationSurface(props: {
     if (!target) return
     void messages()
     void props.threadRootMessageId
+    untrack(() => transcriptWindow.revealTo(target))
     requestAnimationFrame(() =>
       transcript()
         ?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(target)}"]`)
@@ -450,6 +499,8 @@ export function ConversationSurface(props: {
   // and the focus/visibility listeners call the same closure for the life of
   // the component instead of being detached and re-registered per message.
   const markVisible = () => {
+    // Messages that arrive while the view is hidden stay unread until it shows.
+    if (!active()) return
     const channel = props.channel
     if (!channel || messageQuery.isPending) return
     const roots = rootMessages()
@@ -490,6 +541,17 @@ export function ConversationSurface(props: {
   )
   const conversationPeople = createMemo(() =>
     props.channel ? peopleForConversation(props.channel, props.agents, directAgent()) : []
+  )
+  // The channel list refreshes after every message; the header keeps its avatars
+  // unless a person in it actually changed.
+  const conversationPeopleRows = keyedRows(
+    conversationPeople,
+    (person) => person.id,
+    (previous, next) =>
+      previous.active === next.active &&
+      previous.label === next.label &&
+      previous.kind === next.kind &&
+      previous.avatarRef === next.avatarRef
   )
   // The thread column: the focused thread when its root is inside the loaded
   // page, the placeholder panel when a deep link names a root this window
@@ -682,10 +744,43 @@ export function ConversationSurface(props: {
     (timestamp) => dayFormatter.format(new Date(timestamp))
   )
   const messagesWithDividers = createMemo(() => projectMessageDays(rootMessages()))
+  // Only the newest loaded rows are mounted; older loaded rows are revealed as
+  // the reader scrolls up, before older history is fetched.
+  const transcriptWindow = createTranscriptWindow(
+    messagesWithDividers,
+    (entry) => entry.message.id,
+    {
+      initial: TRANSCRIPT_INITIAL_ROWS,
+      chunk: TRANSCRIPT_REVEAL_ROWS,
+    }
+  )
+  // A reader following the newest message sees only the bottom rows, so the
+  // window slides as messages arrive instead of mounting every one of them.
+  // The trim waits for the scroller to report the reader still following,
+  // which it does once it has pinned the new rows: dropping rows above a view
+  // that is at the end keeps it there, while dropping them in the same frame
+  // the new rows land reads as the reader scrolling up. Only an arrival arms
+  // it, so rows revealed above (scrolling up, a search hit) stay mounted. A
+  // hidden view has no layout to keep, so it slides at once.
+  let followPending = false
+  const followNewest = () => {
+    followPending = false
+    transcriptWindow.follow(TRANSCRIPT_INITIAL_ROWS)
+  }
+  createEffect(
+    on(
+      () => transcriptWindow.shown().at(-1)?.message.id,
+      () => {
+        followPending = true
+        if (!active() && liveReadingPosition.following) untrack(followNewest)
+      },
+      { defer: true }
+    )
+  )
   // Keyed by message id so a refetched page updates rows in place instead of
   // remounting the whole transcript on every new object identity.
   const transcriptRows = keyedRows(
-    messagesWithDividers,
+    transcriptWindow.shown,
     (entry) => entry.message.id,
     (previous, next) =>
       previous.showDayDivider === next.showDayDivider &&
@@ -731,7 +826,7 @@ export function ConversationSurface(props: {
                     <LeadTurnControls
                       client={client}
                       workspaceId={props.workspaceId}
-                      channelId={channel().id}
+                      channelId={openChannelId()}
                       audienceEpoch={audienceEpoch()}
                       receipt={leadReceipt()}
                       onTimelineChange={() => void messageQuery.refetch()}
@@ -739,7 +834,7 @@ export function ConversationSurface(props: {
                   )}
                 </Show>
               </Show>
-              <Show when={isActiveGroup() ? channel().id : undefined} keyed>
+              <Show when={isActiveGroup() ? openChannelId() : undefined} keyed>
                 {(_channelId) => (
                   <>
                     <GroupAddressingController
@@ -761,12 +856,12 @@ export function ConversationSurface(props: {
               <MessageComposer
                 agents={isActiveGroup() ? [] : props.agents}
                 artifacts={props.artifacts}
-                channelId={channel().id}
+                channelId={openChannelId()}
                 draft={props.draft}
                 onDraftChange={props.onDraftChange}
                 onSubmit={submit}
                 retained={props.retainedSubmission}
-                onRetainedSettled={() => props.onSubmissionSettled?.(channel().id)}
+                onRetainedSettled={() => props.onSubmissionSettled?.(openChannelId())}
                 submissionContext={
                   isActiveGroup()
                     ? recipientsSubmissionContext(addressing()?.recipients() ?? [])
@@ -883,21 +978,25 @@ export function ConversationSurface(props: {
                     aria-label="People in this conversation"
                   >
                     <ul class="flex justify-center gap-2.5 pt-0.5 pb-1">
-                      <For each={conversationPeople()}>
-                        {(person) => (
+                      <For each={conversationPeopleRows()}>
+                        {({ item: person }) => (
                           <li
                             class="relative grid size-9 shrink-0 place-items-center"
-                            aria-label={person.label}
-                            title={person.label}
+                            aria-label={person().label}
+                            title={person().label}
                           >
                             <span
                               class={cn('block rounded-full', {
-                                'ring-primary ring-offset-card ring-2 ring-offset-2': person.active,
+                                'ring-primary ring-offset-card ring-2 ring-offset-2':
+                                  person().active,
                               })}
                             >
-                              <ConversationAvatar kind={person.kind} avatarRef={person.avatarRef} />
+                              <ConversationAvatar
+                                kind={person().kind}
+                                avatarRef={person().avatarRef}
+                              />
                             </span>
-                            <Show when={person.active}>
+                            <Show when={person().active}>
                               <span class="border-card bg-primary absolute right-0.5 bottom-0 size-2.5 rounded-full border-2" />
                             </Show>
                           </li>
@@ -917,12 +1016,12 @@ export function ConversationSurface(props: {
             data-conventional-transcript=""
             gutter
             ref={setTranscript}
-            resetKey={channel().id}
-            hasOlder={olderBefore() !== undefined}
+            resetKey={openChannelId()}
+            hasOlder={transcriptWindow.hidden() > 0 || olderBefore() !== undefined}
             loadingOlder={loadingOlder()}
-            onLoadOlder={loadOlder}
+            onLoadOlder={() => (transcriptWindow.reveal() ? undefined : loadOlder())}
             initialReadingPosition={
-              cachedTranscript(props.workspaceId, audienceEpoch(), channel().id)?.readingPosition
+              cachedTranscript(props.workspaceId, audienceEpoch(), openChannelId())?.readingPosition
             }
             onReadingPositionChange={(position) => {
               // The engine's identity reset re-pins the outgoing transcript to
@@ -934,6 +1033,13 @@ export function ConversationSurface(props: {
               // the reader actually was.
               if (props.channel?.id !== loadedChannelId) return
               liveReadingPosition = position
+              if (followPending && position.following) {
+                // After the frame: the scroller is mid-pin while it reports.
+                followPending = false
+                requestAnimationFrame(() => {
+                  if (liveReadingPosition.following) followNewest()
+                })
+              }
             }}
             role="log"
             aria-label={`${directAgent()?.name ?? channel().title} message history`}

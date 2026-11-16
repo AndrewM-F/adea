@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { libpqEnvironment, queryPrivileges } from './database-health.mjs'
+import { legacyNameHint, libpqEnvironment, queryPrivileges } from './database-health.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const loopback = 'postgresql://agent_hq_local_app:app-pw@127.0.0.1:55432/agent_hq?sslmode=disable'
+const loopback = 'postgresql://adea_local_app:app-pw@127.0.0.1:55432/adea?sslmode=disable'
 
 // psql is libpq: inherited PG* variables route its connection. PGHOSTADDR
 // overrides the destination whatever PGHOST says, so a loopback DATABASE_URL
@@ -50,8 +50,8 @@ describe('the environment psql runs with', () => {
     }
     expect(env.PGHOST).toBe('127.0.0.1')
     expect(env.PGPORT).toBe('55432')
-    expect(env.PGUSER).toBe('agent_hq_local_app')
-    expect(env.PGDATABASE).toBe('agent_hq')
+    expect(env.PGUSER).toBe('adea_local_app')
+    expect(env.PGDATABASE).toBe('adea')
     expect(env.PGPASSWORD).toBe('app-pw')
     expect(env.PGSSLMODE).toBe('disable')
     // Non-libpq variables pass through untouched.
@@ -78,10 +78,10 @@ describe('the environment psql runs with', () => {
     const calls: { command: string; env: Record<string, string | undefined> }[] = []
     const spawn = ((command: string, _args: string[], options: { env: Record<string, string> }) => {
       calls.push({ command, env: options.env })
-      return { status: 0, stdout: 'agent_hq_local_app|f|f|f|f|f|f|f\n', stderr: '' }
+      return { status: 0, stdout: 'adea_local_app|f|f|f|f|f|f|f\n', stderr: '' }
     }) as unknown as typeof import('node:child_process').spawnSync
     const result = queryPrivileges(loopback, { spawn, inherited: inheritedRouting })
-    expect(result.role).toBe('agent_hq_local_app')
+    expect(result.role).toBe('adea_local_app')
     expect(calls).toHaveLength(1)
     expect(calls[0]!.command).toBe('psql')
     const { env } = calls[0]!
@@ -106,8 +106,8 @@ describe('the environment psql runs with', () => {
           `env | grep '^PG' | sort >> '${record}'`,
           `echo "---" >> '${record}'`,
           'case "$PGUSER" in',
-          '  *_migration) echo "agent_hq_local_migration|t|t|f|f|f|f|f" ;;',
-          '  *) echo "agent_hq_local_app|f|f|f|f|f|f|f" ;;',
+          '  *_migration) echo "adea_local_migration|t|t|f|f|f|f|f" ;;',
+          '  *) echo "adea_local_app|f|f|f|f|f|f|f" ;;',
           'esac',
           '',
         ].join('\n')
@@ -120,7 +120,7 @@ describe('the environment psql runs with', () => {
           PATH: `${directory}:${process.env.PATH}`,
           DATABASE_URL: loopback,
           DATABASE_MIGRATION_URL:
-            'postgresql://agent_hq_local_migration:migration-pw@127.0.0.1:55432/agent_hq?sslmode=disable',
+            'postgresql://adea_local_migration:migration-pw@127.0.0.1:55432/adea?sslmode=disable',
         },
       })
       expect(result.stderr).toBe('')
@@ -225,7 +225,7 @@ async function runHealthEntry(runtime: string, migration: string) {
       PATH: `${directory}:/usr/bin:/bin`,
       DATABASE_URL: loopback,
       DATABASE_MIGRATION_URL:
-        'postgresql://agent_hq_local_migration:fixture@127.0.0.1:55432/agent_hq?sslmode=disable',
+        'postgresql://adea_local_migration:fixture@127.0.0.1:55432/adea?sslmode=disable',
     }
     process.exitCode = 0
     // A fresh module instance runs the unchanged CLI guard and main in the
@@ -247,22 +247,22 @@ async function runHealthEntry(runtime: string, migration: string) {
 }
 
 describe('database health command privilege boundary', () => {
-  const runtime = 'agent_hq_local_app|f|f|f|f|f|f|f'
-  const migration = 'agent_hq_local_migration|t|t|f|f|f|f|f'
+  const runtime = 'adea_local_app|f|f|f|f|f|f|f'
+  const migration = 'adea_local_migration|t|t|f|f|f|f|f'
 
   test('accepts exactly the runtime and migration roles with their required privileges', async () => {
     const result = await runHealthEntry(runtime, migration)
     expect(result.status).toBe(0)
     expect(result.errors).toBe('')
     expect(result.output).toContain(
-      'Database health check passed (database=agent_hq, runtimeRole=agent_hq_local_app, migrationRole=agent_hq_local_migration)'
+      'Database health check passed (database=adea, runtimeRole=adea_local_app, migrationRole=adea_local_migration)'
     )
   })
 
   test.each([
-    'agent_hq_local_app|t|f|f|f|f|f|f',
-    'agent_hq_local_app|f|t|f|f|f|f|f',
-    'agent_hq_local_app|f|f|t|f|f|f|f',
+    'adea_local_app|t|f|f|f|f|f|f',
+    'adea_local_app|f|t|f|f|f|f|f',
+    'adea_local_app|f|f|t|f|f|f|f',
   ])('rejects runtime DDL or elevated privilege: %s', async (row) => {
     const result = await runHealthEntry(row, migration)
     expect(result.status).toBe(1)
@@ -271,9 +271,9 @@ describe('database health command privilege boundary', () => {
   })
 
   test.each([
-    'agent_hq_local_migration|f|t|f|f|f|f|f',
-    'agent_hq_local_migration|t|f|f|f|f|f|f',
-    'agent_hq_local_migration|t|t|f|f|f|f|t',
+    'adea_local_migration|f|t|f|f|f|f|f',
+    'adea_local_migration|t|f|f|f|f|f|f',
+    'adea_local_migration|t|t|f|f|f|f|t',
   ])('rejects a migration role outside its required boundary: %s', async (row) => {
     const result = await runHealthEntry(runtime, row)
     expect(result.status).toBe(1)
@@ -290,5 +290,18 @@ describe('database health command privilege boundary', () => {
     const result = await runHealthEntry(runtimeRow, migrationRow)
     expect(result.status).toBe(1)
     expect(result.errors).toBe('Connected database roles do not match the configured roles')
+  })
+})
+
+describe('the hint for a database set up before the rename', () => {
+  test('names the one-time rename only for the local adea database', () => {
+    expect(
+      legacyNameHint({ DATABASE_URL: 'postgresql://adea_local_app:x@127.0.0.1:55432/adea' })
+    ).toContain('bun run db:rename-local')
+    expect(legacyNameHint({ DATABASE_URL: 'postgresql://app:x@db.example.com:5432/adea' })).toBe(
+      null
+    )
+    expect(legacyNameHint({ DATABASE_URL: 'postgresql://app:x@127.0.0.1:55432/other' })).toBe(null)
+    expect(legacyNameHint({})).toBe(null)
   })
 })
