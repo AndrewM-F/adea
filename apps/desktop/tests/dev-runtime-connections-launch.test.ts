@@ -303,12 +303,14 @@ describe('workspace harness accounts at launch', () => {
 
       // The connections view still lists the managed Pi family as connectable.
       const view = okValue(await shell.execute(commandFor('dev.connections.get', {})))
-      expect(view.availableHarnesses).toContainEqual({
-        harnessId: 'pi',
-        displayName: 'Pi',
-        accountHosts: ['api.anthropic.com', 'api.openai.com'],
-        auth: 'ready',
-      })
+      expect(view.availableHarnesses).toContainEqual(
+        expect.objectContaining({
+          harnessId: 'pi',
+          displayName: 'Pi',
+          accountHosts: ['api.anthropic.com', 'api.openai.com'],
+          auth: 'ready',
+        })
+      )
 
       const refused = await launch(shell, session)
       expect(errorOf(refused).code).toBe('capability_unavailable')

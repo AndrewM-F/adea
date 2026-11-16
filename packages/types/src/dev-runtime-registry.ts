@@ -1100,6 +1100,20 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.harness.updateCheck': {
+    body: '{}',
+    capabilities: ['dev.harness.manage'],
+    reply: 'WorkspaceConnections',
+    resource: null,
+    stream: null,
+  },
+  'dev.harness.update': {
+    body: '{ harnessId: string(1..64) }',
+    capabilities: ['dev.harness.manage'],
+    reply: 'WorkspaceConnections',
+    resource: null,
+    stream: null,
+  },
   'dev.harness.accountProfiles.delete': {
     body: '{ profileId: string; expectedVersion: integer(1..2147483647) }',
     capabilities: ['dev.harness.manage'],

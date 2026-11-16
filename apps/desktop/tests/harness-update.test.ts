@@ -1,0 +1,150 @@
+// How Settings › Harnesses updates an install: the command is read from where the install lives,
+// runs as a fixed argv, and the newest version comes from the package's `latest` tag.
+import { describe, expect, test } from 'bun:test'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  createLatestVersionCache,
+  isNewerVersion,
+  npmPackageOfPath,
+  resolveHarnessUpdate,
+  runHarnessUpdate,
+} from '../shell/src/dev-runtime/harness/update'
+
+const none = () => false
+
+describe('the update command for an install', () => {
+  test('a bun global updates through bun, with the package its path names', () => {
+    const update = resolveHarnessUpdate({
+      executable: '/Users/a/.bun/install/global/node_modules/@openai/codex/bin/codex.js',
+      exists: (path) => path === '/Users/a/.bun/bin/bun',
+    })
+    expect(update?.plan).toEqual({ manager: 'bun', command: 'bun add -g @openai/codex@latest' })
+    expect(update?.argv).toEqual(['/Users/a/.bun/bin/bun', 'add', '-g', '@openai/codex@latest'])
+    expect(update?.npmPackage).toBe('@openai/codex')
+  })
+
+  test('an npm global updates with the npm beside the Node that owns it', () => {
+    const prefix = '/Users/a/.local/share/mise/installs/node/24.22.2'
+    const update = resolveHarnessUpdate({
+      executable: `${prefix}/lib/node_modules/pi-acp/dist/index.js`,
+      exists: (path) => path === `${prefix}/bin/npm`,
+    })
+    expect(update?.plan).toEqual({ manager: 'npm', command: 'npm install -g pi-acp@latest' })
+    expect(update?.argv[0]).toBe(`${prefix}/bin/npm`)
+    expect(update?.pathDirs).toContain(`${prefix}/bin`)
+  })
+
+  test('a pnpm global updates through pnpm', () => {
+    const update = resolveHarnessUpdate({
+      executable:
+        '/Users/a/Library/pnpm/global/5/.pnpm/opencode-ai@1.2.3/node_modules/opencode-ai/bin/opencode',
+      exists: none,
+    })
+    expect(update?.plan).toEqual({ manager: 'pnpm', command: 'pnpm add -g opencode-ai@latest' })
+  })
+
+  test('a Homebrew formula or cask upgrades through brew, even when it wraps an npm package', () => {
+    const formula = resolveHarnessUpdate({
+      executable:
+        '/opt/homebrew/Cellar/gemini-cli/0.9.0/libexec/lib/node_modules/@google/gemini-cli/dist/index.js',
+      spec: { npmPackage: '@google/gemini-cli' },
+      exists: (path) => path === '/opt/homebrew/bin/brew',
+    })
+    expect(formula?.plan).toEqual({ manager: 'brew', command: 'brew upgrade gemini-cli' })
+    expect(formula?.argv).toEqual(['/opt/homebrew/bin/brew', 'upgrade', 'gemini-cli'])
+    const cask = resolveHarnessUpdate({
+      executable: '/opt/homebrew/Caskroom/devin/1.4.0/devin',
+      exists: none,
+    })
+    expect(cask?.argv).toEqual(['brew', 'upgrade', '--cask', 'devin'])
+    expect(cask?.npmPackage).toBeUndefined()
+  })
+
+  test("a vendor's own binary runs its own update command, and nothing else has one", () => {
+    const own = resolveHarnessUpdate({
+      executable: '/Users/a/.local/share/claude/versions/2.1.0',
+      spec: { npmPackage: '@anthropic-ai/claude-code', selfUpdateArgv: ['update'] },
+      exists: none,
+    })
+    expect(own?.plan).toEqual({ manager: 'self', command: '2.1.0 update' })
+    expect(own?.argv).toEqual(['/Users/a/.local/share/claude/versions/2.1.0', 'update'])
+    expect(own?.npmPackage).toBe('@anthropic-ai/claude-code')
+    expect(
+      resolveHarnessUpdate({ executable: '/usr/local/bin/devin', exists: none })
+    ).toBeUndefined()
+  })
+
+  test('a path names its package only when it sits in node_modules', () => {
+    expect(npmPackageOfPath('/x/node_modules/@scope/name/bin/a.js')).toBe('@scope/name')
+    expect(npmPackageOfPath('/x/node_modules/name/a.js')).toBe('name')
+    expect(npmPackageOfPath('/x/node_modules/$(rm -rf)/a.js')).toBeUndefined()
+    expect(npmPackageOfPath('/usr/local/bin/claude')).toBeUndefined()
+  })
+
+  test('newer compares versions, not strings', () => {
+    expect(isNewerVersion('0.10.0', '0.9.3')).toBe(true)
+    expect(isNewerVersion('1.2.3', '1.2.3')).toBe(false)
+    expect(isNewerVersion('1.2.2', '1.2.3')).toBe(false)
+  })
+})
+
+describe('running an update', () => {
+  function fakeProgram(body: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'adea-update-'))
+    const path = join(dir, 'tool')
+    writeFileSync(path, `#!/bin/sh\necho "$@" > "${dir}/argv"\n${body}\n`)
+    chmodSync(path, 0o755)
+    return { dir, path, argv: () => readFileSync(join(dir, 'argv'), 'utf8').trim() }
+  }
+
+  test('runs the fixed argv; a failing or missing command rejects with a typed error', async () => {
+    const ok = fakeProgram('exit 0')
+    const bad = fakeProgram('exit 3')
+    try {
+      const plan = { manager: 'bun', command: 'bun add -g x@latest' } as const
+      await runHarnessUpdate({ plan, argv: [ok.path, 'add', '-g', 'x@latest'], pathDirs: [] })
+      expect(ok.argv()).toBe('add -g x@latest')
+      await expect(
+        runHarnessUpdate({ plan, argv: [bad.path], pathDirs: [] })
+      ).rejects.toMatchObject({ code: 'unavailable' })
+      await expect(
+        runHarnessUpdate({ plan, argv: [join(ok.dir, 'missing')], pathDirs: [] })
+      ).rejects.toMatchObject({ code: 'spawn_failed' })
+    } finally {
+      rmSync(ok.dir, { recursive: true, force: true })
+      rmSync(bad.dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the newest published version', () => {
+  test('is read once per package while fresh, and stays unknown when the registry fails', async () => {
+    const calls: string[] = []
+    let clock = 0
+    const cache = createLatestVersionCache({
+      now: () => clock,
+      ttlMs: 1000,
+      fetch: async (url) => {
+        calls.push(url)
+        if (url.includes('broken')) return new Response('nope', { status: 500 })
+        return Response.json({ version: '2.0.0' })
+      },
+    })
+    expect(cache.read('@openai/codex')).toBeUndefined()
+    await cache.refresh(['@openai/codex', '@openai/codex', 'broken', 'not a package'])
+    expect(calls).toEqual([
+      'https://registry.npmjs.org/@openai%2Fcodex/latest',
+      'https://registry.npmjs.org/broken/latest',
+    ])
+    expect(cache.read('@openai/codex')).toBe('2.0.0')
+    expect(cache.read('broken')).toBeUndefined()
+    await cache.refresh(['@openai/codex'])
+    expect(calls).toHaveLength(2)
+    clock = 2000
+    await cache.refresh(['@openai/codex'])
+    expect(calls).toHaveLength(3)
+  })
+})

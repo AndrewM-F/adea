@@ -1,4 +1,4 @@
-import { BotMessageSquare, CircleUserRound } from 'lucide-solid'
+import { Bot, CircleUserRound } from 'lucide-solid'
 import { createEffect, createSignal, Show } from 'solid-js'
 import { ConversationAvatar as SharedConversationAvatar } from '@adea-ai/ui/components/conversation'
 
@@ -19,11 +19,7 @@ export function AvatarContent(props: { avatarRef?: string; kind: 'agent' | 'syst
     <Show
       when={props.avatarRef && !imageFailed()}
       fallback={
-        props.kind === 'user' ? (
-          <CircleUserRound aria-hidden="true" />
-        ) : (
-          <BotMessageSquare aria-hidden="true" />
-        )
+        props.kind === 'user' ? <CircleUserRound aria-hidden="true" /> : <Bot aria-hidden="true" />
       }
     >
       <img

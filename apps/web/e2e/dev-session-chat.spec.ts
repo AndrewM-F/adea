@@ -9,6 +9,17 @@ import {
   expectComposerPill,
 } from './helpers/composer-pills'
 
+/** Picks a harness the way a person does: open the selector, its tab, then its default row. */
+async function chooseHarness(page: import('@playwright/test').Page, name: string) {
+  await page
+    .getByRole('group', { name: 'Model', exact: true })
+    .getByRole('button', { name: /^Model:/ })
+    .click()
+  await page.getByRole('tab', { name, exact: true }).click()
+  await page.getByRole('option', { name: /Harness default/ }).click()
+  await expect(page.getByRole('tab', { name, exact: true })).toHaveCount(0)
+}
+
 async function mount(page: import('@playwright/test').Page) {
   const path = '/__dev-session-chat'
   await page.route('**' + path, (route) =>
@@ -77,7 +88,7 @@ test('the naming style chosen in Settings renames an open conversation from its 
 
 test('Customize starts from the harness and model picked last, and nothing is kept once it is turned off', async ({
   page,
-}) => {
+}, testInfo) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   const remembered = () => page.evaluate(() => localStorage.getItem('adea:launch-selection:v1'))
@@ -100,6 +111,11 @@ test('Customize starts from the harness and model picked last, and nothing is ke
   expect(await remembered()).toBeNull()
   const model = await readMachine()
   await model.getByRole('button', { name: /^Model:/ }).click()
+  // Each harness is a tab, and the list under it holds only that harness's models.
+  await expect(page.getByRole('tab', { name: 'Claude Code', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: /Sonnet/ })).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Claude Code', exact: true }).click()
+  await page.screenshot({ path: testInfo.outputPath('harness-model-selector.png') })
   await page
     .getByRole('listbox')
     .getByRole('option', { name: /Sonnet/ })
@@ -174,10 +190,10 @@ test('Customize offers a reasoning level only to a harness that takes one, sends
   await expect.poll(remembered).toContain('"claude-code":"xhigh"')
 
   // opencode takes no level here, so the control is not offered at all.
-  await chooseComposerPill(page, 'Harness', 'opencode')
+  await chooseHarness(page, 'OpenCode')
   await expect(reasoning).toHaveCount(0)
   // Back on Claude Code the level chosen for it is still there.
-  await chooseComposerPill(page, 'Harness', 'claude-code')
+  await chooseHarness(page, 'Claude Code')
   await expectComposerPill(page, 'Reasoning', 'Extra high')
 
   // The launch sends the level with the harness and the model's own request.
@@ -215,7 +231,7 @@ test('Customize offers a Codex model only the reasoning levels it advertises, an
   await page.getByRole('button', { name: 'Resolve & launch' }).click()
   await expect.poll(async () => (await launched()).length).toBeGreaterThan(0)
   await chooseComposerPill(page, 'Mode', 'Customize')
-  await chooseComposerPill(page, 'Harness', 'codex')
+  await chooseHarness(page, 'Codex')
 
   const model = page.getByRole('group', { name: 'Model', exact: true })
   const pick = async (name: RegExp) => {

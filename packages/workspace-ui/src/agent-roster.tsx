@@ -1,12 +1,12 @@
-import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
 import { controlPlaneQueryOptions } from '@adea-ai/data/control-plane'
 import { useQuery } from '@tanstack/solid-query'
-import { MessageCircle, Pencil, Plus, X } from 'lucide-solid'
-import { createMemo, createSignal, For, Show, type Accessor } from 'solid-js'
+import { Bot, MessageCircle, Pencil, Plus, Upload } from 'lucide-solid'
+import { createMemo, createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
 
+import { agentAvatarSrc, setAgentAvatar, uploadedAgentAvatar } from './agent-avatars'
 import { AgentStatusBadge } from './agent-status'
 import { agentProfileActionNotice } from './agent-profile-notice'
 import {
@@ -18,6 +18,7 @@ import {
 } from './agent-profile-options'
 import { agentProfileIds, agentProfileLabel, agentProfileStateNotice } from './agent-profile-state'
 import { keyedRows } from './keyed-rows'
+import { profilePhotoFromFile } from './local-profile'
 import { createClientRequestId } from './request-id'
 import { WorkspaceEmpty } from './workspace-states'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -32,7 +33,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@adea-ai/ui/components/ui/alert-dialog'
-import { Avatar, AvatarFallback, AvatarImage } from '@adea-ai/ui/components/ui/avatar'
+import { Avatar, AvatarImage } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
@@ -56,7 +57,7 @@ import {
   SelectValue,
 } from '@adea-ai/ui/components/ui/select'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
-import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
+import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 /** `requestId` stays the same across retries of one deliberate action, so a lost response cannot fork the topic. */
 export type NewConversationRequest = Readonly<{ requestId: string; title: string }>
@@ -93,21 +94,21 @@ type Props = Readonly<{
   projects: readonly ProjectSummary[]
 }>
 
-function AgentAvatar(props: { agent: AgentSummary }) {
+function AgentAvatar(props: {
+  agent: Pick<AgentSummary, 'id' | 'avatarRef' | 'isWorkspaceLead'>
+  /** A picked image not saved yet; an empty string previews the default. */
+  preview?: string
+}) {
+  const src = () => (props.preview === undefined ? agentAvatarSrc(props.agent) : props.preview)
   return (
-    <Show
-      when={props.agent.isWorkspaceLead === true}
-      fallback={
-        <Avatar size="lg" aria-hidden="true">
-          <AvatarFallback name={props.agent.name} />
-        </Avatar>
-      }
-    >
-      <Avatar size="lg" aria-hidden="true">
-        <AvatarImage src={OCTY_FACE_SRC} alt="" />
-        <AvatarFallback name={props.agent.name} />
-      </Avatar>
-    </Show>
+    <Avatar size="lg" aria-hidden="true">
+      <Show when={src()} keyed>
+        {(image) => <AvatarImage src={image} alt="" />}
+      </Show>
+      <span class="flex size-full items-center justify-center bg-muted text-muted-foreground [&_svg]:size-5">
+        <Bot />
+      </span>
+    </Avatar>
   )
 }
 
@@ -407,163 +408,182 @@ function AgentCustomizationForm(props: {
   onCancel: () => void
   onSubmit: (agent: AgentSummary, input: AgentCustomizationInput) => Promise<void>
   projects: readonly ProjectSummary[]
+  readImage?: (file: Blob) => Promise<string>
 }) {
   // The chosen Project lives in a signal so a refreshed project list, which rebuilds
   // the native options, keeps the user's choice instead of resetting the select.
   const [projectId, setProjectId] = createSignal(props.agent.projectId ?? '')
+  // The picked image is kept on this device when the form is saved; `null` leaves it as it is.
+  const [image, setImage] = createSignal<string | null>(null)
+  const [imageFailed, setImageFailed] = createSignal(false)
+  const [fileInput, setFileInput] = createSignal<HTMLInputElement>()
+  let imageRequest = 0
+  onCleanup(() => imageRequest++)
+  const uploaded = () => image() ?? uploadedAgentAvatar(props.agent.id)
+  const chooseImage = async (file: File | undefined) => {
+    if (!file) return
+    const request = ++imageRequest
+    setImageFailed(false)
+    try {
+      const next = await (props.readImage ?? profilePhotoFromFile)(file)
+      if (request === imageRequest) setImage(next)
+    } catch {
+      if (request === imageRequest) setImageFailed(true)
+    }
+  }
   return (
-    <form
-      class="conventional-agent-form conventional-agent-customization"
-      onSubmit={(event) => {
-        event.preventDefault()
-        const form = new FormData(event.currentTarget)
-        const chosen = chosenAgentProfileOption(props.profiles, form.get('profile'))
-        // A choice the catalog no longer offers is never swapped for another profile: the
-        // select says so and nothing is saved until a current profile is chosen.
-        if (!chosen) return
-        // Keeping the built-in profile keeps the Agent's own pin, whatever version it names.
-        const keep =
-          chosen.value === selectedAgentProfileOption(props.profiles, props.agent.profile).value
-        void props.onSubmit(props.agent, {
-          avatarRef: String(form.get('avatarRef') ?? '').trim() || null,
-          characterRef: String(form.get('characterRef') ?? '').trim() || null,
-          name: String(form.get('name') ?? ''),
-          profileId: keep ? props.agent.profile.id : chosen.profileId,
-          profileVersion: keep ? props.agent.profile.version : chosen.profileVersion,
-          roleSummary: String(form.get('roleSummary') ?? '').trim() || null,
-          projectId: String(form.get('projectId') ?? '').trim() || null,
-        })
-      }}
+    <ModalDialog
+      open
+      onClose={() => props.onCancel()}
+      title={`Customize ${props.agent.name}`}
+      class="max-w-xl"
     >
-      <Card>
-        <CardHeader>
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <Heading as="h2" size="card">
-                Customize {props.agent.name}
-              </Heading>
-              <Text as="p" variant="caption" tone="muted">
-                Stable identity · {props.agent.id}
-              </Text>
-            </div>
-            <ActionButton
-              type="button"
-              aria-label="Close Agent customization"
-              tooltip="Close Agent customization"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => props.onCancel()}
-            >
-              <X aria-hidden="true" />
-            </ActionButton>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div class="flex flex-col gap-4">
-            <div>
-              <AgentStatusBadge agent={props.agent} />
-            </div>
-            <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <FormField label="Name">
-                <Input name="name" required maxLength={120} value={props.agent.name} />
-              </FormField>
-              <FormField label="Project">
-                <NativeSelect
-                  class="w-full"
-                  name="projectId"
-                  value={projectId()}
-                  onChange={(event) => setProjectId(event.currentTarget.value)}
-                  options={[
-                    { value: '', label: 'Unassigned' },
-                    ...props.projects.map((project) => ({
-                      value: project.id,
-                      label: project.name,
-                    })),
-                  ]}
-                />
-              </FormField>
-              <FormField class="col-span-full" label="Role or persona">
-                <Textarea
-                  name="roleSummary"
-                  rows={3}
-                  maxLength={500}
-                  value={props.agent.roleSummary ?? ''}
-                />
-              </FormField>
-              <FormField label="Avatar reference">
-                <Input
-                  name="avatarRef"
-                  maxLength={500}
-                  value={props.agent.avatarRef ?? ''}
-                  placeholder="Optional stable asset reference"
-                />
-              </FormField>
-              <FormField label="Character reference">
-                <Input
-                  name="characterRef"
-                  maxLength={500}
-                  value={props.agent.characterRef ?? ''}
-                  placeholder="Optional character reference"
-                />
-              </FormField>
-              <AgentProfileSelect
-                options={props.profiles}
-                selected={selectedAgentProfileOption(props.profiles, props.agent.profile)}
-              />
-            </div>
-            <Show when={props.error}>
-              {(error) => (
-                <Alert variant="destructive">
-                  <AlertDescription>{error()}</AlertDescription>
-                </Alert>
-              )}
-            </Show>
-            <div class="flex flex-wrap items-center gap-3">
-              <Button type="submit" disabled={props.busy}>
-                {props.busy ? 'Saving…' : 'Save changes'}
-              </Button>
-              <AlertDialog>
-                <AlertDialogTrigger
+      <form
+        class="conventional-agent-customization flex min-w-0 flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = new FormData(event.currentTarget)
+          const chosen = chosenAgentProfileOption(props.profiles, form.get('profile'))
+          // A choice the catalog no longer offers is never swapped for another profile: the
+          // select says so and nothing is saved until a current profile is chosen.
+          if (!chosen) return
+          // Keeping the built-in profile keeps the Agent's own pin, whatever version it names.
+          const keep =
+            chosen.value === selectedAgentProfileOption(props.profiles, props.agent.profile).value
+          const picked = image()
+          if (picked !== null) setAgentAvatar(props.agent.id, picked)
+          void props.onSubmit(props.agent, {
+            avatarRef: props.agent.avatarRef ?? null,
+            characterRef: String(form.get('characterRef') ?? '').trim() || null,
+            name: String(form.get('name') ?? ''),
+            profileId: keep ? props.agent.profile.id : chosen.profileId,
+            profileVersion: keep ? props.agent.profile.version : chosen.profileVersion,
+            roleSummary: String(form.get('roleSummary') ?? '').trim() || null,
+            projectId: String(form.get('projectId') ?? '').trim() || null,
+          })
+        }}
+      >
+        <div class="flex flex-wrap items-center gap-3" data-slot="agent-image-setting">
+          <AgentAvatar
+            agent={props.agent}
+            preview={
+              image() === null
+                ? undefined
+                : image() || agentAvatarSrc({ ...props.agent, id: '' }) || ''
+            }
+          />
+          <Input
+            ref={setFileInput}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            class="sr-only"
+            tabIndex={-1}
+            aria-label="Agent image file"
+            onChange={(event) => {
+              const input = event.currentTarget
+              void chooseImage(input.files?.[0]).finally(() => (input.value = ''))
+            }}
+          />
+          <Button type="button" variant="outline" onClick={() => fileInput()?.click()}>
+            <Upload aria-hidden="true" />
+            {uploaded() ? 'Change image' : 'Upload image'}
+          </Button>
+          <Show when={uploaded()}>
+            <Button type="button" variant="ghost" onClick={() => setImage('')}>
+              Remove
+            </Button>
+          </Show>
+          <Show when={imageFailed()}>
+            <span role="alert" class="text-xs text-destructive">
+              Couldn’t use that image
+            </span>
+          </Show>
+          <span class="ml-auto">
+            <AgentStatusBadge agent={props.agent} />
+          </span>
+        </div>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <FormField label="Name">
+            <Input name="name" required maxLength={120} value={props.agent.name} />
+          </FormField>
+          <FormField label="Project">
+            <NativeSelect
+              class="w-full"
+              name="projectId"
+              value={projectId()}
+              onChange={(event) => setProjectId(event.currentTarget.value)}
+              options={[
+                { value: '', label: 'Unassigned' },
+                ...props.projects.map((project) => ({
+                  value: project.id,
+                  label: project.name,
+                })),
+              ]}
+            />
+          </FormField>
+          <FormField class="col-span-full" label="Role or persona">
+            <Textarea
+              name="roleSummary"
+              rows={3}
+              maxLength={500}
+              value={props.agent.roleSummary ?? ''}
+            />
+          </FormField>
+          <FormField label="Character reference">
+            <Input
+              name="characterRef"
+              maxLength={500}
+              value={props.agent.characterRef ?? ''}
+              placeholder="Optional"
+            />
+          </FormField>
+          <AgentProfileSelect
+            options={props.profiles}
+            selected={selectedAgentProfileOption(props.profiles, props.agent.profile)}
+          />
+        </div>
+        <Show when={props.error}>
+          {(error) => (
+            <Alert variant="destructive">
+              <AlertDescription>{error()}</AlertDescription>
+            </Alert>
+          )}
+        </Show>
+        <div class="flex flex-wrap items-center gap-3">
+          <Button type="submit" disabled={props.busy}>
+            {props.busy ? 'Saving…' : 'Save changes'}
+          </Button>
+          <AlertDialog>
+            <AlertDialogTrigger as={Button} type="button" variant="outline" disabled={props.busy}>
+              Archive Agent
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{`Archive ${props.agent.name}`}</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Archive this Agent? Durable conversations and history remain linked to its stable
+                  identity.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel as={Button} type="button" variant="outline">
+                  Cancel
+                </AlertDialogCancel>
+                <AlertDialogAction
                   as={Button}
                   type="button"
-                  variant="outline"
+                  variant="destructive"
                   disabled={props.busy}
+                  onClick={() => void props.onArchive(props.agent)}
                 >
-                  Archive Agent
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>{`Archive ${props.agent.name}`}</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      Archive this Agent? Durable conversations and history remain linked to its
-                      stable identity.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel as={Button} type="button" variant="outline">
-                      Cancel
-                    </AlertDialogCancel>
-                    <AlertDialogAction
-                      as={Button}
-                      type="button"
-                      variant="destructive"
-                      disabled={props.busy}
-                      onClick={() => void props.onArchive(props.agent)}
-                    >
-                      Confirm archive
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            </div>
-            <Text as="p" variant="caption" tone="muted">
-              Permanent deletion is unavailable because it would break durable identity and
-              conversation references.
-            </Text>
-          </div>
-        </CardContent>
-      </Card>
-    </form>
+                  Confirm archive
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+      </form>
+    </ModalDialog>
   )
 }
 

@@ -4,7 +4,11 @@
 // serves (bindings, reusable account profiles, vault credential references —
 // ids and labels only). Nothing here invents a binding: an absent binding is
 // the device default, and the copy says so.
-import type { CredentialRef, HarnessAccountFamily } from '@adea-ai/types/dev-runtime'
+import type {
+  CredentialRef,
+  HarnessAccountFamily,
+  HarnessUpdatePlan,
+} from '@adea-ai/types/dev-runtime'
 
 import type { WorkspaceConnectionsSnapshot } from './platform'
 
@@ -26,13 +30,42 @@ export type GitHostingRow = Readonly<{
 }>
 
 export type HarnessAccountRow = Readonly<{
-  harnessId: HarnessAccountFamily
+  /** Any installed family. Only an `accountFamily` row can be bound to an account. */
+  harnessId: string
+  /** Set when this harness takes a workspace account; a harness that signs in by itself has none. */
+  accountFamily?: HarnessAccountFamily
   displayName: string
   value: string
   options: readonly ConnectionOption[]
   /** Vault references an "Add account…" profile may name for this harness. */
   accountCredentials: readonly ConnectionOption[]
+  /** The installed version, when the harness reported one. */
+  version?: string
+  /** The newest published version, once it has been checked. */
+  latestVersion?: string
+  /** How this install is updated; absent when no command is known for it. */
+  update?: HarnessUpdatePlan
+  /** `true` when a newer version is published, `false` when current, undefined when unknown. */
+  outdated?: boolean
 }>
+
+function versionParts(version: string): number[] {
+  return (version.match(/\d+(?:\.\d+)*/)?.[0] ?? '')
+    .split('.')
+    .map((part) => Number.parseInt(part, 10))
+    .map((part) => (Number.isFinite(part) ? part : 0))
+}
+
+/** True when `latest` is a newer dotted version than `installed`. */
+export function isNewerHarnessVersion(latest: string, installed: string): boolean {
+  const left = versionParts(latest)
+  const right = versionParts(installed)
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0)
+    if (difference !== 0) return difference > 0
+  }
+  return false
+}
 
 function usable(ref: CredentialRef): boolean {
   return ref.state === 'ready' && ref.kind !== 'ssh_key'
@@ -104,8 +137,18 @@ export function harnessAccountRows(snapshot: WorkspaceConnectionsSnapshot): Harn
       bound?.profileId,
       () => 'Unavailable account'
     )
+    // The host names account hosts only for a family that takes a workspace account.
+    const accountFamily =
+      harness.accountHosts.length > 0 ? (harness.harnessId as HarnessAccountFamily) : undefined
     return {
       harnessId: harness.harnessId,
+      ...(accountFamily ? { accountFamily } : {}),
+      ...(harness.version ? { version: harness.version } : {}),
+      ...(harness.latestVersion ? { latestVersion: harness.latestVersion } : {}),
+      ...(harness.update ? { update: harness.update } : {}),
+      ...(harness.version && harness.latestVersion
+        ? { outdated: isNewerHarnessVersion(harness.latestVersion, harness.version) }
+        : {}),
       displayName: harness.displayName,
       value: bound?.profileId ?? DEVICE_DEFAULT_VALUE,
       options,

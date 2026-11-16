@@ -11,6 +11,7 @@ import {
   createMemo,
   createRenderEffect,
   createSignal,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -72,7 +73,7 @@ import {
 import { terminalConnectionErrorMessage } from './connection-errors'
 import type { LaunchableHarness } from './harness-launch'
 import { toolbarPreferences } from './toolbar-preferences'
-import { cliAgentNamed, detectCliAgent } from './agents'
+import { cliAgentNamed, detectCliAgent, type CliAgent } from './agents'
 import { rememberCommand } from './completions'
 import {
   blockMarkdown,
@@ -190,6 +191,8 @@ export type TerminalPaneProps = {
 
 /** One encoder for every input path: typing runs per keystroke. */
 const ENCODER = new TextEncoder()
+/** What a person types to leave an agent. */
+const AGENT_EXIT_LINES: ReadonlySet<string> = new Set(['exit', 'quit', '/exit', '/quit', ':q'])
 
 const view = () => toolbarPreferences().view
 const appearance = () => toolbarPreferences().appearance
@@ -284,6 +287,49 @@ export function TerminalPane(props: TerminalPaneProps) {
     const block = currentBlock()
     return block?.state === 'running' && block.command ? detectCliAgent(block.command) : undefined
   })
+  /**
+   * The agent this pane was last asked to start (the launch menu, the command input, or a command
+   * typed at the terminal). The shell's own report is the authority when it has one; this names
+   * the agent in the moment before that report arrives, and for a shell that reports nothing, so
+   * the toolbar shows the agent's logo either way.
+   */
+  const [hintedAgent, setHintedAgent] = createSignal<CliAgent>()
+  createEffect(
+    on(
+      () => (gridBlocks() ? currentBlock()?.state : undefined),
+      (state, previous) => {
+        // Back at the prompt: whatever ran has exited.
+        if (state === 'prompt' && previous === 'running') setHintedAgent(undefined)
+      }
+    )
+  )
+  const toolbarAgent = createMemo(
+    () =>
+      runningAgent() ??
+      (!gridBlocks() || currentBlock()?.state === 'running' ? hintedAgent() : undefined)
+  )
+  // Keys typed straight into the terminal, kept only to read the command line at Enter.
+  let typedLine = ''
+  let lastInterruptAt = 0
+  function noteTypedInput(data: string): void {
+    for (const char of data) {
+      if (char === '\r') {
+        const line = typedLine.trim()
+        typedLine = ''
+        if (hintedAgent() === undefined) setHintedAgent(detectCliAgent(line))
+        else if (AGENT_EXIT_LINES.has(line)) setHintedAgent(undefined)
+      } else if (char === '\x7f') typedLine = typedLine.slice(0, -1)
+      else if (char === '\x04') setHintedAgent(undefined)
+      else if (char === '\x03') {
+        // Agents quit on a second Ctrl+C; a shell just clears its line.
+        const now = Date.now()
+        if (now - lastInterruptAt < 2000) setHintedAgent(undefined)
+        lastInterruptAt = now
+        typedLine = ''
+      } else if (char >= ' ' && typedLine.length < 512) typedLine += char
+      else if (char === '\x1b') typedLine = ''
+    }
+  }
   const searchDecorations = () => {
     const theme = terminal.options.theme
     if (!theme?.cursor || !theme.selectionBackground) return undefined
@@ -515,6 +561,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       return
     }
     if (transport.write(ENCODER.encode(payload))) {
+      setHintedAgent(detectCliAgent(draft))
       setInputDraft('')
       setInputHistoryIndex(null)
     }
@@ -565,6 +612,7 @@ export function TerminalPane(props: TerminalPaneProps) {
   /** Starts an agent in this terminal: its command typed at the prompt, as the person would. */
   function launchHarness(harness: LaunchableHarness): void {
     if (transport.write(ENCODER.encode(`${harness.command}\r`))) {
+      setHintedAgent({ id: harness.id, name: harness.name })
       setInputDraft('')
       setInputHistoryIndex(null)
       terminal.focus()
@@ -962,6 +1010,7 @@ export function TerminalPane(props: TerminalPaneProps) {
     // whole. Without this subscription the surface was a local echo: xterm
     // rendered every key and the PTY never received a byte (#595).
     const typedInput = terminal.onData((data) => {
+      noteTypedInput(data)
       transport.write(ENCODER.encode(data))
     })
     onCleanup(() => typedInput.dispose())
@@ -1209,9 +1258,9 @@ export function TerminalPane(props: TerminalPaneProps) {
           and the terminal icon (its launch menu) otherwise. Shell view is a plain terminal. */}
       <Show when={view() === 'adea'}>
         <AgentToolbar
-          {...(runningAgent() ? { agent: runningAgent()! } : {})}
+          {...(toolbarAgent() ? { agent: toolbarAgent()! } : {})}
           shell={blockTracker.shell()?.shell ?? shellLabel()}
-          {...(runningAgent() && props.agentStatus ? { status: props.agentStatus } : {})}
+          {...(toolbarAgent() && props.agentStatus ? { status: props.agentStatus } : {})}
           {...(currentBlock()?.state === 'running' && currentBlock()?.startedAt !== undefined
             ? { startedAt: currentBlock()!.startedAt! }
             : {})}

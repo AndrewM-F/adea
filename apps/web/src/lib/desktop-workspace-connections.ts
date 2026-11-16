@@ -131,5 +131,14 @@ export function createDesktopWorkspaceConnectionsService(
         await execute('dev.harness.signIn', { harnessId: input.harnessId })
       )
     },
+    async checkHarnessUpdates() {
+      return strict(decodeWorkspaceConnections, await execute('dev.harness.updateCheck', {}))
+    },
+    async updateHarness(input) {
+      return strict(
+        decodeWorkspaceConnections,
+        await execute('dev.harness.update', { harnessId: input.harnessId })
+      )
+    },
   })
 }

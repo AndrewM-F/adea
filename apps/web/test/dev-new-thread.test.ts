@@ -25,11 +25,19 @@ describe('New Thread model options', () => {
       installation('opencode', [{ id: 'opencode-go/mimo', displayName: 'MiMo' }]),
     ])
     expect(options.map((option) => [option.provider, option.label])).toEqual([
-      ['Claude Code', 'Claude Code: workspace default'],
+      ['Claude Code', 'Workspace default'],
       ['Claude Code', 'Sonnet'],
-      ['OpenCode', 'OpenCode: workspace default'],
+      ['OpenCode', 'Workspace default'],
       ['OpenCode', 'MiMo'],
     ])
+  })
+
+  test('lists the harnesses in the order arranged in Settings, whatever order they were found in', () => {
+    const options = newThreadModelOptions(
+      [installation('claude-code'), installation('cursor'), installation('opencode')],
+      ['opencode', 'cursor', 'claude-code']
+    )
+    expect(options.map((option) => option.provider)).toEqual(['OpenCode', 'Cursor', 'Claude Code'])
   })
 
   test('offers effort only where the harness takes it', () => {

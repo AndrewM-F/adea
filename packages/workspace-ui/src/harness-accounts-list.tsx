@@ -1,11 +1,13 @@
 // The harnesses installed on this machine, in the order the person set: the top one starts new
 // sessions. Drag a row, or focus its handle and use the arrow keys, to reorder; "Make default"
-// lifts a row to the top. Each row names the account that harness uses in this workspace.
+// lifts a row to the top. Each row shows the installed version, offers the update when a newer
+// one is published, and (for a harness that takes one) names the account it uses in this workspace.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { GripVertical, Plus } from 'lucide-solid'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
+import { GripVertical, Plus, RefreshCw } from 'lucide-solid'
 import { createSignal, For, Show, type JSX } from 'solid-js'
 
 import type { HarnessAccountRow } from './connections-model'
@@ -17,6 +19,10 @@ export function HarnessAccountsList(props: {
   busy: boolean
   onBind(row: HarnessAccountRow, value: string): void
   onAddAccount(row: HarnessAccountRow): void
+  /** The harness whose update is running, if any. */
+  updating?: string
+  /** Runs the row's update command. Absent on a host that cannot update. */
+  onUpdate?: (row: HarnessAccountRow) => void
   /** The inline form for the harness whose account is being added, if any. */
   addForm?: (row: HarnessAccountRow) => JSX.Element
   /** Overrides the device's shared order (tests). */
@@ -112,11 +118,69 @@ export function HarnessAccountsList(props: {
                 </span>
                 <div class="flex min-w-0 flex-1 items-center gap-2">
                   <span class="truncate text-sm font-medium">{row.displayName}</span>
+                  <Show when={row.version}>
+                    {(version) => (
+                      <span
+                        class="shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
+                        data-harness-version={row.harnessId}
+                        title={
+                          row.outdated === false ? `${version()} is the newest version` : undefined
+                        }
+                      >
+                        {version()}
+                      </span>
+                    )}
+                  </Show>
                   <Show when={index() === 0}>
                     <Badge variant="secondary">Default</Badge>
                   </Show>
                 </div>
                 <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  <Show when={props.onUpdate && row.update && row.outdated !== false}>
+                    <Show
+                      when={row.outdated}
+                      fallback={
+                        // The newest version is unknown (no registry lists it): the harness's own
+                        // updater decides whether there is anything to do.
+                        <ActionButton
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          tooltip={`Update · ${row.update!.command}`}
+                          aria-label={`Update ${row.displayName}`}
+                          data-harness-update={row.harnessId}
+                          disabled={props.busy}
+                          onClick={() => props.onUpdate?.(row)}
+                        >
+                          <Show
+                            when={props.updating === row.harnessId}
+                            fallback={<RefreshCw aria-hidden="true" />}
+                          >
+                            <Spinner aria-hidden="true" />
+                          </Show>
+                        </ActionButton>
+                      }
+                    >
+                      <ActionButton
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        tooltip={`${row.version} → ${row.latestVersion} · ${row.update!.command}`}
+                        aria-label={`Update ${row.displayName} to ${row.latestVersion}`}
+                        data-harness-update={row.harnessId}
+                        disabled={props.busy}
+                        onClick={() => props.onUpdate?.(row)}
+                      >
+                        <Show
+                          when={props.updating === row.harnessId}
+                          fallback={<RefreshCw aria-hidden="true" />}
+                        >
+                          <Spinner aria-hidden="true" />
+                        </Show>
+                        Update
+                      </ActionButton>
+                    </Show>
+                  </Show>
                   <Show when={index() > 0}>
                     <Button
                       type="button"
@@ -131,24 +195,27 @@ export function HarnessAccountsList(props: {
                       Make default
                     </Button>
                   </Show>
-                  <NativeSelect
-                    aria-label={`Account for ${row.displayName}`}
-                    value={row.value}
-                    disabled={props.busy}
-                    options={row.options}
-                    onChange={(event) => props.onBind(row, event.currentTarget.value)}
-                  />
-                  <ActionButton
-                    type="button"
-                    size="icon-sm"
-                    variant="outline"
-                    tooltip="Add an account"
-                    aria-label={`Add an account for ${row.displayName}`}
-                    disabled={props.busy}
-                    onClick={() => props.onAddAccount(row)}
-                  >
-                    <Plus aria-hidden="true" />
-                  </ActionButton>
+                  {/* A harness that signs in by itself takes no account from Adea. */}
+                  <Show when={row.accountFamily}>
+                    <NativeSelect
+                      aria-label={`Account for ${row.displayName}`}
+                      value={row.value}
+                      disabled={props.busy}
+                      options={row.options}
+                      onChange={(event) => props.onBind(row, event.currentTarget.value)}
+                    />
+                    <ActionButton
+                      type="button"
+                      size="icon-sm"
+                      variant="outline"
+                      tooltip="Add an account"
+                      aria-label={`Add an account for ${row.displayName}`}
+                      disabled={props.busy}
+                      onClick={() => props.onAddAccount(row)}
+                    >
+                      <Plus aria-hidden="true" />
+                    </ActionButton>
+                  </Show>
                 </div>
               </div>
               {props.addForm?.(row)}

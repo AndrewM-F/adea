@@ -8,10 +8,12 @@ import {
   deviceLaunchChoice,
   deviceLaunchInput,
   deviceLaunchModelOptions,
+  forgetLaunchFacts,
   launchCustomization,
   launchSelectionWithEffort,
   preferredInstallation,
   readLaunchFacts,
+  rememberedLaunchFacts,
   rememberedLaunchSelection,
   runtimeDefinitionIdFor,
   type LaunchFacts,
@@ -105,6 +107,18 @@ test('facts keep launchable families, pin the device profile for an integer vers
     pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000B',
   })
   expect(result.defaultModelId).toBe('gpt-x')
+})
+
+test('a read is remembered for its workspace, so the next session opens without reading again', async () => {
+  forgetLaunchFacts()
+  expect(rememberedLaunchFacts(scope, scope.workspaceId)).toBeUndefined()
+  const loadedFacts = await read([agent('3')], [entry('a', 'pi')])
+  expect(rememberedLaunchFacts(scope, scope.workspaceId)).toBe(loadedFacts)
+  expect(rememberedLaunchFacts({ ...scope, runtimeNodeId: 'other' }, scope.workspaceId)).toBe(
+    undefined
+  )
+  forgetLaunchFacts()
+  expect(rememberedLaunchFacts(scope, scope.workspaceId)).toBeUndefined()
 })
 
 test("without a readable workspace or a usable agent, this machine's own profile launches", async () => {

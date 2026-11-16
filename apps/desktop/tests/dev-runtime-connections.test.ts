@@ -27,6 +27,7 @@ import {
   type HarnessAuthState,
   type Scope,
 } from '../../../packages/types/src/dev-runtime'
+import { decodeWorkspaceConnections } from '../../../packages/types/src/dev-runtime-registry-dto'
 import {
   createOwnerApprovalVerifier,
   type OwnerApproval,
@@ -211,6 +212,100 @@ function device() {
     dispose: () => rmSync(dataDir, { recursive: true, force: true }),
   }
 }
+
+describe('every discovered harness is listed', () => {
+  test('a harness that takes no account is listed with its version and update command', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-connections-all-'))
+    try {
+      const verifier = createOwnerApprovalVerifier({ dataDir })
+      const vault = createCredentialVault({
+        dataDir,
+        approvalVerifier: verifier,
+        credentialStore: createInMemoryVaultKeyStore(),
+      })
+      const { authority, handlers } = fakeAuthority()
+      const installed = [
+        {
+          harnessId: 'codex',
+          displayName: 'Codex',
+          auth: 'ready' as const,
+          version: '0.40.0',
+          executable: '/Users/a/.bun/install/global/node_modules/@openai/codex/bin/codex.js',
+        },
+        { harnessId: 'cursor', displayName: 'Cursor', auth: 'ready' as const, version: '1.2.0' },
+      ]
+      const latest = new Map<string, string>()
+      const ran: string[] = []
+      registerConnectionsRuntime({
+        authority,
+        dataDir,
+        scope: SCOPE_A,
+        vault,
+        discoveredHarnesses: () => installed,
+        updater: {
+          resolve: (entry) =>
+            entry.executable
+              ? {
+                  plan: { manager: 'bun', command: 'bun add -g @openai/codex@latest' },
+                  argv: ['bun', 'add', '-g', '@openai/codex@latest'],
+                  pathDirs: [],
+                  npmPackage: '@openai/codex',
+                }
+              : undefined,
+          latest: (name) => latest.get(name),
+          refreshLatest: async (names) => {
+            for (const name of names) latest.set(name, '0.41.0')
+          },
+          run: async (update) => {
+            ran.push(update.plan.command)
+            installed[0]!.version = '0.41.0'
+          },
+        },
+      })
+      const run = async (operation: DevOperation, body: Record<string, unknown> = {}) =>
+        (await handlers.get(operation)!(commandFor(operation, SCOPE_A, body))) as {
+          availableHarnesses: unknown[]
+        }
+
+      const initial = await run('dev.connections.get')
+      expect(initial.availableHarnesses).toEqual([
+        {
+          harnessId: 'codex',
+          displayName: 'Codex',
+          accountHosts: ['api.openai.com'],
+          auth: 'ready',
+          version: '0.40.0',
+          update: { manager: 'bun', command: 'bun add -g @openai/codex@latest' },
+        },
+        // Cursor signs in by itself: listed, with no account hosts and no update command known.
+        {
+          harnessId: 'cursor',
+          displayName: 'Cursor',
+          accountHosts: [],
+          auth: 'ready',
+          version: '1.2.0',
+        },
+      ])
+      decodeWorkspaceConnections(initial)
+
+      const checked = await run('dev.harness.updateCheck')
+      expect(checked.availableHarnesses[0]).toMatchObject({ latestVersion: '0.41.0' })
+      decodeWorkspaceConnections(checked)
+
+      const updated = await run('dev.harness.update', { harnessId: 'codex' })
+      expect(ran).toEqual(['bun add -g @openai/codex@latest'])
+      expect(updated.availableHarnesses[0]).toMatchObject({ version: '0.41.0' })
+      await expect(run('dev.harness.update', { harnessId: 'cursor' })).rejects.toMatchObject({
+        code: 'capability_unavailable',
+      })
+      await expect(run('dev.harness.update', { harnessId: 'goose' })).rejects.toMatchObject({
+        code: 'not_found',
+      })
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('workspace connection bindings', () => {
   test('git hosting CRUD is versioned and validated against the active vault scope', async () => {
@@ -662,6 +757,8 @@ describe('workspace connection deny-by-default', () => {
         },
         'dev.harness.accountProfiles.delete': { profileId: randomUUID(), expectedVersion: 1 },
         'dev.harness.signIn': { harnessId: 'codex' },
+        'dev.harness.updateCheck': {},
+        'dev.harness.update': { harnessId: 'codex' },
       }
       expect([...handlers.keys()].toSorted()).toEqual(Object.keys(bodies).toSorted())
       for (const [operation, body] of Object.entries(bodies) as [DevOperation, object][]) {
