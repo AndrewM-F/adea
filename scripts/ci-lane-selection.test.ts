@@ -14,6 +14,14 @@ const chatSpec = 'apps/web/e2e/chat-view-visual.spec.ts'
 const chatBaseline = `${chatSpec}-snapshots/chat-home-linux.png`
 const realGitTimeout = 60_000
 
+// These tests start the selector as it runs for a merge request. The unit job of a fleet
+// qualification run has SHADOW_EXPECTED_SHA set, which makes the selector choose every lane, so the
+// inherited environment must not carry it (adea pipeline 3073478303 failed four of them this way).
+function inheritedEnv() {
+  const { SHADOW_EXPECTED_SHA: _qualification, ...inherited } = process.env
+  return inherited
+}
+
 test('a change outside every lane input leaves both lanes not applicable', () => {
   const paths = ['docs/guides/setup.md', 'README.md', '.github/workflows/release.yml']
   expect(selectLane('visual', paths)).toEqual({ applicable: false, workspace: false, chat: false })
@@ -113,6 +121,45 @@ test('rejects an unknown lane and falls back to everything when detection cannot
   expect(fullSelection('host')).toEqual({ applicable: true })
 })
 
+function runSelectorWithEnv(lane: string, env: Record<string, string>) {
+  const result = childProcess.spawnSync(process.execPath, [selector, lane], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '', ...env },
+  })
+  return { selection: JSON.parse(result.stdout.trim()), log: result.stderr }
+}
+
+test('a qualification run selects every lane in full, whatever the source or the diff', () => {
+  const run = runSelectorWithEnv
+  // A merge request event whose change detection would otherwise run (and here cannot resolve a
+  // diff) is the hardest case: with the variable set, detection is not even attempted.
+  const mergeRequest = { CI_PIPELINE_SOURCE: 'merge_request_event' }
+  for (const lane of ['tests', 'e2e', 'visual', 'host', 'database']) {
+    for (const source of [
+      mergeRequest,
+      { CI_PIPELINE_SOURCE: 'pipeline' },
+      { CI_PIPELINE_SOURCE: 'api' },
+    ]) {
+      const qualified = run(lane, { ...source, SHADOW_EXPECTED_SHA: 'a'.repeat(40) })
+      expect(qualified.selection).toEqual(fullSelection(lane))
+      expect(qualified.log).toContain(
+        `Qualification run: change selection is off; running the full ${lane} lane.`
+      )
+      expect(qualified.log).not.toContain('Change detection failed')
+    }
+  }
+  // Without the variable nothing changes: triggered and API pipelines already ran everything, and
+  // a merge request still goes through change detection.
+  for (const lane of ['tests', 'e2e']) {
+    const triggered = run(lane, { CI_PIPELINE_SOURCE: 'pipeline' })
+    expect(triggered.selection).toEqual(fullSelection(lane))
+    expect(triggered.log).not.toContain('Qualification run')
+    const detected = run(lane, mergeRequest)
+    expect(detected.log).not.toContain('Qualification run')
+    expect(detected.log).toContain('Change detection failed')
+  }
+})
+
 function withRepository(run: (directory: string, git: (...args: string[]) => string) => void) {
   const directory = mkdtempSync(join(tmpdir(), 'adea-lane-selection-'))
   const git = (...args: string[]) =>
@@ -155,7 +202,7 @@ function runSelector(
       cwd: directory,
       encoding: 'utf8',
       env: {
-        ...process.env,
+        ...inheritedEnv(),
         GITHUB_SHA: mergeSha,
         GITHUB_EVENT_NAME: eventName,
         GITHUB_EVENT_PATH: eventPath,
@@ -515,7 +562,7 @@ test(
       const docs = commit(directory, git, 'docs/note.md')
       const code = commit(directory, git, 'packages/ui/src/styles/theme.css')
       const run = (head: string, diffBase: string) => {
-        const { GITHUB_EVENT_NAME: _a, GITHUB_OUTPUT: _b, ...inherited } = process.env
+        const { GITHUB_EVENT_NAME: _a, GITHUB_OUTPUT: _b, ...inherited } = inheritedEnv()
         return execFileSync('node', [selector, 'tests'], {
           cwd: directory,
           encoding: 'utf8',

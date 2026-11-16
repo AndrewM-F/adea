@@ -648,8 +648,14 @@ describe('test suite boundaries', () => {
       when: 'never',
     })
     expect(base.rules![1]).toEqual(['.adea-rules', 'skip-main-push'])
-    // Only a change that can reach a proof runs it; the list must keep covering every input.
-    const changes = (base.rules![2] as { changes: string[] }).changes
+    // A fleet qualification run reports on every suite: the proofs run whatever changed, and a
+    // failed unit job does not skip them (only the build artifacts are needed).
+    expect(base.rules![2]).toEqual({
+      if: '$SHADOW_EXPECTED_SHA',
+      needs: [{ job: 'build', optional: true }],
+    })
+    // Otherwise only a change that can reach a proof runs it; the list must keep covering every input.
+    const changes = (base.rules![3] as { changes: string[] }).changes
     for (const path of [
       '.gitlab-ci.yml',
       'bun.lock',
@@ -682,7 +688,7 @@ describe('test suite boundaries', () => {
     for (const file of ['apps/desktop/src/bun/index.ts', 'docs/guide.md', 'apps/mobile/app.json']) {
       expect(matches(file)).toBe(false)
     }
-    expect(base.rules).toHaveLength(3)
+    expect(base.rules).toHaveLength(4)
     expect(pipeline['.adea-db-proof-selection']!.script!.join('\n')).toContain(
       'node scripts/ci-lane-selection.mjs database'
     )
