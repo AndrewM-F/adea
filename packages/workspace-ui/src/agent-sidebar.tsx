@@ -20,16 +20,7 @@ import {
   SidebarNavRow,
   SidebarNavSection,
 } from '@adea-ai/ui/components/layout/sidebar-nav'
-import {
-  Bot,
-  EllipsisVertical,
-  FolderSync,
-  Link2,
-  MessageCircle,
-  Plus,
-  Users,
-  X,
-} from 'lucide-solid'
+import { Bot, Ellipsis, FolderSync, Link2, MessageCircle, Plus, Users, X } from 'lucide-solid'
 import {
   createMemo,
   createRenderEffect,
@@ -65,7 +56,7 @@ import {
   type WorkspaceNavigation,
 } from './workspace-model'
 
-const optionsIcon = staticIcon(EllipsisVertical)
+const optionsIcon = staticIcon(Ellipsis)
 const deleteIcon = staticIcon(X)
 const groupIcon = staticIcon(Users)
 
@@ -121,7 +112,7 @@ function ConversationRowControls(props: {
           aria-label={props.optionsLabel}
           data-row-action="options"
         >
-          <EllipsisVertical aria-hidden="true" />
+          <Ellipsis aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent
           hideArrow

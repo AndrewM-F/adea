@@ -47,9 +47,7 @@ describe('Archive shelf', () => {
     )
     ;(container.querySelector('button') as HTMLElement).click()
     await settle()
-    const trigger = [...container.querySelectorAll('button')].find(
-      (button) => button.textContent === 'Delete…'
-    )
+    const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Delete…"]')
     trigger?.click()
     for (let tick = 0; tick < 3; tick += 1) await settle()
     expect(pending()).toBe('session-1')

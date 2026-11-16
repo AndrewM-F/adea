@@ -23,7 +23,7 @@ import {
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
-import { Archive } from 'lucide-solid'
+import { Archive, ArchiveRestore, Trash2 } from 'lucide-solid'
 import { For, Show, createEffect, createSignal, on } from 'solid-js'
 
 import { archiveTimeLabel, type ArchiveShelfState } from './archive-shelf-model'
@@ -155,19 +155,21 @@ export function ArchiveShelf(props: {
                     // ListRowControl reads its trailing prop twice (Show condition
                     // and insert); construct the fragment once so both reads share
                     // a single AlertDialog instance.
+                    // The two actions stack beside the title and time, as icons.
                     const trailing = (
-                      <>
+                      <span class="flex flex-col gap-0.5" data-slot="archive-row-actions">
                         <ActionButton
                           type="button"
-                          variant="outline"
-                          size="xs"
-                          tooltip="Restore this archived session"
+                          variant="ghost"
+                          size="icon-2xs"
+                          tooltip="Restore"
+                          aria-label="Restore"
                           onClick={(event) => {
                             restoring = { id: item.id, button: event.currentTarget }
                             props.onRestore(item.id)
                           }}
                         >
-                          Restore
+                          <ArchiveRestore aria-hidden="true" />
                         </ActionButton>
                         <AlertDialog
                           open={pending() === item.id}
@@ -180,11 +182,12 @@ export function ArchiveShelf(props: {
                           <AlertDialogTrigger
                             as={ActionButton}
                             type="button"
-                            variant="destructive"
-                            size="xs"
-                            tooltip="Delete this archived session"
+                            variant="ghost"
+                            size="icon-2xs"
+                            tooltip="Delete…"
+                            aria-label="Delete…"
                           >
-                            Delete…
+                            <Trash2 aria-hidden="true" />
                           </AlertDialogTrigger>
                           <AlertDialogContent>
                             <AlertDialogHeader>
@@ -215,13 +218,14 @@ export function ArchiveShelf(props: {
                             </AlertDialogFooter>
                           </AlertDialogContent>
                         </AlertDialog>
-                      </>
+                      </span>
                     )
                     return (
                       <li class="flex flex-col gap-1">
                         <ListRowControl
                           description={archiveTimeLabel(item.archivedAt)}
                           trailing={trailing}
+                          stackTrailing={false}
                         >
                           {item.title}
                         </ListRowControl>

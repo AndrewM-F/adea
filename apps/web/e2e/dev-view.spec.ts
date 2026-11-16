@@ -1067,7 +1067,9 @@ test('the archive shelf restores losslessly and deletes only behind an explicit 
     .getByRole('button', { name: 'Delete', exact: true })
     .click()
   await expect(again.getByRole('button', { name: 'Delete…' })).toBeFocused()
-  await expect(page.getByRole('note')).toContainText('dev.session.delete host contract')
+  await expect(
+    page.getByRole('status').filter({ hasText: 'dev.session.delete host contract' }).first()
+  ).toBeVisible()
 })
 
 test('the Dev shell stays keyboard-operable at 200% zoom with reduced motion', async ({ page }) => {
