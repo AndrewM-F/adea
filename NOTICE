@@ -316,3 +316,18 @@ The icons themselves come from the Catppuccin VS Code icon theme
 @iconify-json/catppuccin:
 Copyright (c) 2021 Catppuccin
 Licensed under the MIT License; the MIT permission notice given above applies.
+
+The harness marks in `packages/dev-view/src/harness-mark-more.ts` (Cursor, Kiro,
+Devin, Hermes, Kilo, Gemini CLI, Qwen Code, Goose, Copilot CLI, Amp and Kimi)
+are path data from Lobe Icons (https://github.com/lobehub/lobe-icons),
+distributed as @lobehub/icons-static-svg:
+Copyright (c) 2023 LobeHub
+Licensed under the MIT License; the MIT permission notice given above applies.
+Each mark is the property of its owner and is shown only to name that harness.
+
+The chat view's model selector (harness tabs above a search box and a list of
+the selected harness's models) follows bb's `ModelReasoningPicker.tsx`
+(https://github.com/get-bb/bb) at revision
+`7d57800665179cc13d3dabe3f7147e6cfea68140`:
+Copyright (c) 2026 Michael Yong
+Licensed under the MIT License; the MIT permission notice given above applies.

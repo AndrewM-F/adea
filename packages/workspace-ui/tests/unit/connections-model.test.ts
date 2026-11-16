@@ -113,6 +113,39 @@ describe('workspace connections view model', () => {
     ])
   })
 
+  test('every found harness is a row with its version, and only an older install is outdated', () => {
+    const rows = harnessAccountRows(
+      snapshot({
+        availableHarnesses: [
+          {
+            harnessId: 'pi',
+            displayName: 'Pi',
+            accountHosts: ['api.anthropic.com'],
+            version: '1.5.0',
+            latestVersion: '1.5.0',
+          },
+          {
+            harnessId: 'cursor',
+            displayName: 'Cursor',
+            accountHosts: [],
+            version: '2026.10.1',
+            latestVersion: '2026.11.2',
+            update: { manager: 'self', command: 'cursor-agent update' },
+          },
+          { harnessId: 'devin', displayName: 'Devin', accountHosts: [] },
+        ],
+      })
+    )
+    expect(rows.map((row) => [row.harnessId, row.version, row.outdated])).toEqual([
+      ['pi', '1.5.0', false],
+      ['cursor', '2026.10.1', true],
+      ['devin', undefined, undefined],
+    ])
+    // Only a family that takes a workspace account offers one.
+    expect(rows.map((row) => row.accountFamily)).toEqual(['pi', undefined, undefined])
+    expect(rows[1]!.update?.command).toBe('cursor-agent update')
+  })
+
   test('notices are typed and unavailable codes are recognized', () => {
     expect(connectionsNotice('Saving', { code: 'stale_version' })).toContain('changed elsewhere')
     expect(isConnectionsUnavailable({ code: 'capability_unavailable' })).toBe(true)

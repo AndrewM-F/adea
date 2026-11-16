@@ -21,7 +21,8 @@ import type { ChatConversation, ChatConversationModel } from '@adea-ai/dev-view/
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { HARNESS_EFFORT_LABELS, offeredEffortLevels } from '@adea-ai/types'
-import { harnessDisplayName } from '@adea-ai/workspace-ui/harness-mark'
+import { HarnessMark, harnessDisplayName } from '@adea-ai/workspace-ui/harness-mark'
+import { harnessOrder, sortByHarnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import {
   launchSelectionMemory,
   rememberLaunchEffort,
@@ -33,6 +34,7 @@ import {
   deviceLaunchChoice,
   deviceLaunchInput,
   readLaunchFacts,
+  rememberedLaunchFacts,
   type LaunchFacts,
   type LaunchInstallation,
   type LaunchSelection,
@@ -67,11 +69,18 @@ const effortOptions = (levels: readonly string[]) =>
     label: (HARNESS_EFFORT_LABELS as Readonly<Record<string, string>>)[level] ?? level,
   }))
 
-/** The launchable harness models as the shared ModelSelector's options. */
-export function newThreadModelOptions(installations: readonly LaunchInstallation[]): ModelOption[] {
+/**
+ * The launchable harness models as the shared ModelSelector's options: one tab per harness, in the
+ * order the person arranged them in Settings › Providers (`order`), each tab listing that harness's
+ * own default and then its models.
+ */
+export function newThreadModelOptions(
+  installations: readonly LaunchInstallation[],
+  order: readonly string[] = harnessOrder.order()
+): ModelOption[] {
   const options: ModelOption[] = []
   const seen = new Set<string>()
-  for (const installation of installations) {
+  for (const installation of sortByHarnessOrder(installations, (entry) => entry.family, order)) {
     const provider = harnessDisplayName(installation.family)
     const defaultId = optionId(installation.family, undefined)
     if (!seen.has(defaultId)) {
@@ -80,7 +89,8 @@ export function newThreadModelOptions(installations: readonly LaunchInstallation
       options.push({
         id: defaultId,
         // No model named: the workspace's default model applies at launch (`deviceLaunchInput`).
-        label: `${provider}: workspace default`,
+        // The tab and the trigger's mark already name the harness.
+        label: 'Workspace default',
         provider,
         ...(levels.length > 0 ? { efforts: effortOptions(levels) } : {}),
       })
@@ -120,18 +130,26 @@ export function DevSessionLaunch(
   const [prompt, setPrompt] = createSignal('')
   // The workspace's own model rule applies at launch (the model's `initialModel`); the page only
   // needs this machine's harnesses and which profile the session runs as.
-  const [facts, { refetch: rereadFacts }] = createResource(
-    () => props.conversation.runtimeSessionId,
-    (): Promise<LaunchFacts> =>
-      readLaunchFacts({
-        client: props.client,
-        runtime: props.runtime,
-        scope: props.conversation.scope,
-        workspaceId: props.workspaceId,
-        readDefaultModel: async () => ({ kind: 'harness_default' }),
-      })
-  )
-  const installations = () => (facts.state === 'ready' ? facts().installations : [])
+  // The last read for this workspace is shown at once and re-read behind it: the machine's
+  // harnesses are not read again, on screen, for every session that opens.
+  const remembered = rememberedLaunchFacts(props.conversation.scope, props.workspaceId)
+  const readFacts = (): Promise<LaunchFacts> =>
+    readLaunchFacts({
+      client: props.client,
+      runtime: props.runtime,
+      scope: props.conversation.scope,
+      workspaceId: props.workspaceId,
+      readDefaultModel: async () => ({ kind: 'harness_default' }),
+    })
+  const sessionId = () => props.conversation.runtimeSessionId
+  const [facts, factsActions] = remembered
+    ? createResource(sessionId, readFacts, { initialValue: remembered })
+    : createResource(sessionId, readFacts)
+  const rereadFacts = () => factsActions.refetch()
+  /** The facts on hand: the fresh read, or the remembered one while a re-read is in flight. */
+  const known = (): LaunchFacts | undefined =>
+    facts.state === 'ready' || facts.state === 'refreshing' ? facts.latest : undefined
+  const installations = () => known()?.installations ?? []
   const choice = () => deviceLaunchChoice(installations(), selection())
   const effortLevels = () => {
     const chosen = choice()
@@ -146,7 +164,7 @@ export function DevSessionLaunch(
   }
 
   const launch = async () => {
-    const current = facts.state === 'ready' ? facts() : undefined
+    const current = known()
     const chosen = choice()
     if (!current) throw new Error('This machine’s harnesses are still being read.')
     if (!chosen) throw new Error('No harness ready. Check Settings › Agents.')
@@ -164,7 +182,7 @@ export function DevSessionLaunch(
   onMount(() => input()?.focus())
 
   const blockedReason = () =>
-    facts.loading
+    !known() && facts.loading
       ? 'Reading this machine’s harnesses…'
       : facts.state === 'errored'
         ? 'This machine’s harnesses could not be read.'
@@ -193,10 +211,22 @@ export function DevSessionLaunch(
           inputLabel="First message"
           placeholder="Ask anything. The agent starts in this session’s worktree."
           submitLabel="Start agent"
-          disabled={blockedReason() !== undefined && !facts.loading}
+          disabled={blockedReason() !== undefined && (known() !== undefined || !facts.loading)}
           leading={
             <ModelSelector
               label="Harness, model and effort"
+              layout="tabs"
+              providerIcon={(provider) => (
+                <HarnessMark
+                  harnessId={
+                    installations().find(
+                      (installation) => harnessDisplayName(installation.family) === provider
+                    )?.family ?? provider
+                  }
+                  name={provider}
+                  class="size-4"
+                />
+              )}
               models={newThreadModelOptions(installations())}
               value={(() => {
                 const chosen = choice()
@@ -218,7 +248,7 @@ export function DevSessionLaunch(
             />
           }
           status={
-            <Show when={facts.state === 'errored' || (!facts.loading && !choice())}>
+            <Show when={facts.state === 'errored' || ((known() || !facts.loading) && !choice())}>
               <p>
                 <Button type="button" variant="link" size="sm" onClick={() => void rereadFacts()}>
                   {facts.state === 'errored' ? 'Try again' : 'Check again'}

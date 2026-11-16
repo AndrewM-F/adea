@@ -138,9 +138,8 @@ describe('Dev Runtime operation registry', () => {
     // project), both ported from T3 Code.
     // The project picker's GitLab source adds dev.gitlab.repositories.
     // Terminal path completion adds dev.terminal.pathComplete.
-    // Plugins › Skills adds dev.skills.installed.
-    // The sidebar's session menu adds dev.session.rename.
-    expect(devOperations).toHaveLength(276)
+    // Plugins, session rename, and harness updates add four operations.
+    expect(devOperations).toHaveLength(278)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

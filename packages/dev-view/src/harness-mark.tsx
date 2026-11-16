@@ -1,9 +1,9 @@
-import type { JSX } from 'solid-js'
+import { createSignal, For, Show, type JSX } from 'solid-js'
 
 /**
  * The marks that identify each harness in a list. They are drawn with `currentColor`, so a mark
  * follows the surrounding text colour in light and dark. Each is the harness vendor's own mark,
- * shown only to name that harness. An id with no mark falls back to its initial.
+ * shown only to name that harness. These four are in the bundle; the rest load on first use.
  */
 const marks: Readonly<Record<string, { viewBox: string; d: string; evenodd?: boolean }>> = {
   'claude-code': {
@@ -26,6 +26,28 @@ const marks: Readonly<Record<string, { viewBox: string; d: string; evenodd?: boo
   },
 }
 
+/**
+ * The marks of every other harness (Cursor, Kiro, Devin, Hermes, Kilo, Gemini CLI, Qwen Code,
+ * Goose, Copilot CLI, Amp, Kimi) are fetched once, the first time one of them is drawn. Until they
+ * arrive, and for a harness with no mark at all, the initial stands in.
+ */
+const [moreMarks, setMoreMarks] = createSignal<Readonly<Record<string, readonly string[]>>>()
+let moreMarksRequested = false
+function moreMark(harnessId: string): readonly string[] | undefined {
+  const loaded = moreMarks()
+  if (loaded) return loaded[harnessId]
+  if (!moreMarksRequested) {
+    moreMarksRequested = true
+    void import('./harness-mark-more').then(
+      (module) => setMoreMarks(module.moreHarnessMarks),
+      () => {
+        moreMarksRequested = false
+      }
+    )
+  }
+  return undefined
+}
+
 /** The harness's mark, sized by the caller's `class` (default 1rem). */
 export function HarnessMark(props: {
   harnessId: string
@@ -33,28 +55,55 @@ export function HarnessMark(props: {
   class?: string
 }): JSX.Element {
   const mark = () => marks[props.harnessId]
+  const more = () => (mark() ? undefined : moreMark(props.harnessId))
   return (
-    <>
-      {mark() ? (
+    <Show
+      when={mark()}
+      fallback={
+        <Show
+          when={more()}
+          fallback={
+            <span aria-hidden="true" class="text-xs font-semibold uppercase">
+              {(props.name ?? props.harnessId).charAt(0)}
+            </span>
+          }
+        >
+          {(paths) => (
+            <svg
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              fill-rule="evenodd"
+              class={props.class ?? 'size-4'}
+              aria-hidden="true"
+              data-harness-mark={props.harnessId}
+            >
+              <For each={paths()}>{(d) => <path d={d} />}</For>
+            </svg>
+          )}
+        </Show>
+      }
+    >
+      {(known) => (
         <svg
-          viewBox={mark()!.viewBox}
+          viewBox={known().viewBox}
           fill="currentColor"
           class={props.class ?? 'size-4'}
           aria-hidden="true"
           data-harness-mark={props.harnessId}
         >
-          <path d={mark()!.d} fill-rule={mark()!.evenodd ? 'evenodd' : undefined} />
+          <path d={known().d} fill-rule={known().evenodd ? 'evenodd' : undefined} />
         </svg>
-      ) : (
-        <span aria-hidden="true" class="text-xs font-semibold uppercase">
-          {(props.name ?? props.harnessId).charAt(0)}
-        </span>
       )}
-    </>
+    </Show>
   )
 }
 
 const displayNames: Readonly<Record<string, string>> = {
+  aider: 'Aider',
+  amp: 'Amp',
+  crush: 'Crush',
+  droid: 'Droid',
+  kimi: 'Kimi CLI',
   'claude-code': 'Claude Code',
   codex: 'Codex',
   opencode: 'OpenCode',

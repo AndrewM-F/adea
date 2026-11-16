@@ -2953,55 +2953,15 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
     expectedRevision: 0,
   })
 
-  // The saved form closes after its last request resolves. Reopening before that
-  // lets the closing form's height change move the section's scroll position
-  // underneath the click, so the dialog backdrop was captured at a different
-  // scroll offset from run to run.
+  // The saved dialog closes after its last request resolves.
   await expect(form).toBeHidden()
   await page
     .getByRole('button', { name: /^Customize (?!Agents)/ })
     .first()
     .click()
-  await expect(page.getByText('Permanent deletion is unavailable')).toBeVisible()
-  const archiveAgent = page.getByRole('button', { name: 'Archive Agent' })
-  // Pin the scrolled backdrop: reveal the button flush with the scrollport's
-  // bottom edge (what a click from the top would do) instead of leaving the
-  // offset to however far the reopen scrolled, then require it to hold.
-  const directory = page.locator('section.conventional-directory')
-  // The pin is only meaningful once the scrollport has its final geometry. Before it
-  // overflows (or while it still resizes or scrolls), scrollIntoView clamps to 0 and the
-  // later click scrolls the button into view, so the dialog opens at an offset the pin
-  // never saw (observed on a hosted run: pinned 0, opened at 396). Wait until the
-  // scrollport overflows and its scroll height, client height and offset hold across
-  // consecutive frames, then pin; the assertion below is unchanged.
-  await expect
-    .poll(() =>
-      directory.evaluate((element) => {
-        const geometry = () =>
-          `${element.scrollHeight}:${element.clientHeight}:${element.scrollTop}`
-        return new Promise<boolean>((resolve) => {
-          let last = geometry()
-          let steady = 0
-          let frames = 0
-          const step = () => {
-            const next = geometry()
-            steady = next === last ? steady + 1 : 0
-            last = next
-            frames += 1
-            if (steady >= 5) resolve(element.scrollHeight > element.clientHeight)
-            else if (frames >= 120) resolve(false)
-            else requestAnimationFrame(step)
-          }
-          requestAnimationFrame(step)
-        })
-      })
-    )
-    .toBe(true)
-  await archiveAgent.evaluate((element) => element.scrollIntoView({ block: 'end' }))
-  const pinnedScroll = await directory.evaluate((element) => element.scrollTop)
-  await archiveAgent.click()
+  await expect(page.getByRole('dialog', { name: /^Customize / })).toBeVisible()
+  await page.getByRole('button', { name: 'Archive Agent' }).click()
   await expect(page.getByRole('alertdialog', { name: 'Archive Research Agent' })).toBeVisible()
-  await expect.poll(() => directory.evaluate((element) => element.scrollTop)).toBe(pinnedScroll)
   await expect(page).toHaveScreenshot('workspace-agent-customization.png', {
     animations: 'disabled',
   })

@@ -29,9 +29,22 @@ export type ComposerPinOption = Readonly<{ id: string; label: string }>
 export type ComposerModelOption = ComposerPinOption &
   Readonly<{ provider?: string; description?: string; disabledReason?: string }>
 
+/** One harness with the models it offers, for the tabbed harness and model selector. */
+export type ComposerHarnessModels = Readonly<{
+  id: string
+  label: string
+  models: readonly ComposerModelOption[]
+}>
+
 export type ComposerCustomization = Readonly<{
   harnessOptions: readonly ComposerPinOption[]
   modelOptions: readonly ComposerModelOption[]
+  /**
+   * Every harness on offer with its own models, in the host's order. When given, the composer
+   * shows one selector (a tab per harness above a search box and that harness's models) in place
+   * of the separate harness and model pins.
+   */
+  harnessModels?: readonly ComposerHarnessModels[]
   /**
    * Registered execution locations the user may pin (#37/#186). Omitted when
    * the host knows no registered runtimes, in which case the composer simply

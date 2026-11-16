@@ -3,7 +3,8 @@ import { AtomicChatComposer } from '@adea-ai/ui/components/conversation/atomic'
 import { ModelSelector } from '@adea-ai/ui/components/composites/model-selector'
 import { PromptInputButton } from '@adea-ai/ui/components/composites/prompt-input'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { Bot, Brain, Cpu, ListPlus, MapPin, Rocket, Square, Target } from 'lucide-solid'
+import { Bot, Brain, Cpu, ListPlus, MapPin, Rocket, Sparkles, Square, Target } from 'lucide-solid'
+import { HarnessMark } from '../harness-mark'
 import { ComposerPill } from './composer-pill'
 
 import type { ChatConversation } from './model'
@@ -27,6 +28,10 @@ import {
   submitChatDraftSnapshot,
 } from './draft'
 import {
+  composerHarnessModelChoice,
+  composerHarnessModelId,
+  composerHarnessModelSelectorOptions,
+  composerHarnessOfProvider,
   composerModelChoice,
   composerModelSelectorOptions,
   composerModelSelectorValue,
@@ -441,28 +446,75 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 role="group"
                 aria-label="Customize launch pins"
               >
-                <ComposerPill
-                  label="Harness"
-                  icon={<Cpu aria-hidden="true" />}
-                  value={customization().harnessId ?? ''}
-                  options={pinOptions(customization().harnessOptions, 'Control Plane default')}
-                  onChange={(value) => customization().onHarnessChange?.(value)}
-                />
-                <ModelSelector
-                  label="Model"
-                  models={composerModelSelectorOptions(customization().modelOptions)}
-                  value={composerModelSelectorValue(customization().modelId)}
-                  // Always searchable: the list is the host's, and its length is not ours to assume.
-                  searchThreshold={0}
-                  onChange={
-                    customization().onModelChange
-                      ? (id) => {
-                          const choice = composerModelChoice(customization().modelOptions, id)
-                          if (choice !== undefined) customization().onModelChange?.(choice)
+                <Show
+                  when={(customization().harnessModels ?? []).length > 0}
+                  fallback={
+                    <>
+                      <ComposerPill
+                        label="Harness"
+                        icon={<Cpu aria-hidden="true" />}
+                        value={customization().harnessId ?? ''}
+                        options={pinOptions(
+                          customization().harnessOptions,
+                          'Control Plane default'
+                        )}
+                        onChange={(value) => customization().onHarnessChange?.(value)}
+                      />
+                      <ModelSelector
+                        label="Model"
+                        models={composerModelSelectorOptions(customization().modelOptions)}
+                        value={composerModelSelectorValue(customization().modelId)}
+                        // Always searchable: the list is the host's, and its length is not ours to assume.
+                        searchThreshold={0}
+                        onChange={
+                          customization().onModelChange
+                            ? (id) => {
+                                const choice = composerModelChoice(customization().modelOptions, id)
+                                if (choice !== undefined) customization().onModelChange?.(choice)
+                              }
+                            : undefined
                         }
-                      : undefined
+                      />
+                    </>
                   }
-                />
+                >
+                  {/* One selector for both pins: a tab per harness, then a search box and that
+                      harness's models. Reasoning stays its own control beside it. */}
+                  <ModelSelector
+                    label="Model"
+                    layout="tabs"
+                    providerIcon={(provider) => {
+                      const harnessId = composerHarnessOfProvider(
+                        customization().harnessModels ?? [],
+                        provider
+                      )
+                      return harnessId ? (
+                        <HarnessMark harnessId={harnessId} name={provider} class="size-4" />
+                      ) : (
+                        <Sparkles class="size-4" aria-hidden="true" />
+                      )
+                    }}
+                    models={composerHarnessModelSelectorOptions(
+                      customization().harnessModels ?? []
+                    )}
+                    value={composerHarnessModelId(
+                      customization().harnessId,
+                      customization().modelId
+                    )}
+                    onChange={(id) => {
+                      const choice = composerHarnessModelChoice(
+                        customization().harnessModels ?? [],
+                        id
+                      )
+                      if (choice === undefined) return
+                      const sameHarness = choice.harnessId === (customization().harnessId ?? '')
+                      // A model belongs to one harness: a new harness first, then its model.
+                      if (!sameHarness) customization().onHarnessChange?.(choice.harnessId)
+                      if (sameHarness || choice.modelId !== '')
+                        customization().onModelChange?.(choice.modelId)
+                    }}
+                  />
+                </Show>
                 <Show when={(customization().effortOptions ?? []).length > 0}>
                   <ComposerPill
                     label="Reasoning"

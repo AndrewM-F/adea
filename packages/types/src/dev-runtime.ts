@@ -1270,11 +1270,26 @@ export type HarnessAccountBinding = Readonly<{
 /** One harness family this runtime node can launch, with the provider hosts
  *  an account profile for it may name. Host-projected, never stored. */
 export type ConnectableHarness = Readonly<{
-  harnessId: HarnessAccountFamily
+  /** Any discovered family; only the `harnessAccountFamilies` take a workspace account. */
+  harnessId: string
   displayName: string
+  /** Empty for a harness that signs in by itself and takes no account from Adea. */
   accountHosts: readonly string[]
   /** The harness's own sign-in on this machine, from discovery. */
   auth: HarnessAuthState
+  /** The installed version discovery read from the harness's own `--version`. */
+  version?: string
+  /** The newest published version, once `dev.harness.updateCheck` has read it. */
+  latestVersion?: string
+  /** How this install is updated; absent when Adea knows no command for it. */
+  update?: HarnessUpdatePlan
+}>
+
+/** The one command that updates a harness install, named by how it was installed. */
+export type HarnessUpdatePlan = Readonly<{
+  manager: 'bun' | 'npm' | 'pnpm' | 'brew' | 'self'
+  /** The command as a person would type it, for the button's tooltip. Never executed as text. */
+  command: string
 }>
 
 export type WorkspaceConnections = Readonly<{
@@ -5083,6 +5098,10 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.harness.accountProfiles.create': (value) => decodeHarnessAccountProfile(value),
   // Runs the harness's own CLI sign-in on this machine; replies with the re-read connections.
   'dev.harness.signIn': (value) => decodeWorkspaceConnections(value),
+  // Reads each harness's latest published version, then replies with the re-read connections.
+  'dev.harness.updateCheck': (value) => decodeWorkspaceConnections(value),
+  // Runs the harness's own update command on this machine; replies with the re-read connections.
+  'dev.harness.update': (value) => decodeWorkspaceConnections(value),
   'dev.harness.accountProfiles.delete': (value) => decodeHarnessAccountProfile(value),
   // Repository registry (#398 follow-up): adopt/authorize/refresh reply with
   // the re-read Repo record, inspect with fresh read-only facts, and list

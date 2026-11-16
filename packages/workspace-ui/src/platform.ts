@@ -430,6 +430,16 @@ export type WorkspaceConnectionsService = Readonly<{
    * the re-read connections once the CLI exits.
    */
   signIn(input: Readonly<{ harnessId: 'claude-code' | 'codex' }>): Promise<WorkspaceConnections>
+  /**
+   * Reads each installed harness's newest published version and resolves with the re-read
+   * connections. Absent on a host that cannot check.
+   */
+  checkHarnessUpdates?(): Promise<WorkspaceConnections>
+  /**
+   * Runs the harness's own update command on this machine (`bun add -g …`, `brew upgrade …`) and
+   * resolves with the re-read connections once it exits.
+   */
+  updateHarness?(input: Readonly<{ harnessId: string }>): Promise<WorkspaceConnections>
 }>
 
 export type WorkspacePlatformServices = Readonly<{

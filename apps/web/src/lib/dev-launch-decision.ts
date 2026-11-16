@@ -18,6 +18,7 @@ import type {
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { harnessFamilyOrder, harnessOrder } from '@adea-ai/workspace-ui/harness-order'
+import { harnessDisplayName } from '@adea-ai/dev-view/harness-mark'
 import type { CostLatencyPreference } from '@adea-ai/workspace-ui/lead-model-ranking'
 import type { RuntimeConnectionInventorySnapshot, Scope } from '@adea-ai/types/dev-runtime'
 import { DEVICE_LEAD_PROFILE_PIN, HARNESS_EFFORT_LABELS, offeredEffortLevels } from '@adea-ai/types'
@@ -136,8 +137,33 @@ export function preferredInstallation(
   return undefined
 }
 
+/**
+ * The facts last read for a workspace on a machine, kept while the app runs. Opening a session
+ * shows them at once and re-reads behind them, so nobody waits on the machine's harnesses to be
+ * read again for every session. Only a successful read is kept.
+ */
+const rememberedFacts = new Map<string, LaunchFacts>()
+const factsKey = (scope: Scope, workspaceId: string) =>
+  `${scope.accountId}\u0000${scope.workspaceId}\u0000${scope.runtimeNodeId}\u0000${workspaceId}`
+
+/** What the last successful `readLaunchFacts` for this workspace and machine returned, if any. */
+export function rememberedLaunchFacts(scope: Scope, workspaceId: string): LaunchFacts | undefined {
+  return rememberedFacts.get(factsKey(scope, workspaceId))
+}
+
+/** Drops every remembered read (tests, sign-out). */
+export function forgetLaunchFacts(): void {
+  rememberedFacts.clear()
+}
+
 /** Fails closed: any unreadable fact means no launch decision is offered. */
 export async function readLaunchFacts(input: FactsInput): Promise<LaunchFacts> {
+  const facts = await loadLaunchFacts(input)
+  rememberedFacts.set(factsKey(input.scope, input.workspaceId), facts)
+  return facts
+}
+
+async function loadLaunchFacts(input: FactsInput): Promise<LaunchFacts> {
   const [installations, workspace, direct] = await Promise.all([
     readInstallations(input.runtime, input.scope),
     // No account or no network is not a reason to refuse a launch: this machine's own lead
@@ -285,8 +311,17 @@ export function launchCustomization(
     models.find((model) => model.id === selection.modelId)
   )
   return {
-    harnessOptions: families.map((id) => ({ id, label: id })),
+    harnessOptions: families.map((id) => ({ id, label: harnessDisplayName(id) })),
     modelOptions: models.map((model) => ({ id: model.id, label: model.displayName })),
+    // One tab per harness, in the order arranged in Settings › Providers, each with its models.
+    harnessModels: families.map((id) => ({
+      id,
+      label: harnessDisplayName(id),
+      models: facts.installations
+        .filter((installation) => installation.family === id)
+        .flatMap((installation) => installation.models)
+        .map((model) => ({ id: model.id, label: model.displayName })),
+    })),
     effortOptions: levels.map((level) => ({ id: level, label: HARNESS_EFFORT_LABELS[level] })),
     ...(selection.harnessId ? { harnessId: selection.harnessId } : {}),
     ...(selection.modelId ? { modelId: selection.modelId } : {}),

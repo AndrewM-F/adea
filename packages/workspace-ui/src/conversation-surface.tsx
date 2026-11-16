@@ -91,6 +91,7 @@ import { recipientsSubmissionContext } from './recipients-submission-context'
 import type { GroupAddressing } from './group-addressing'
 import type { PrivateContentResolver, TranscriptionProvider } from './platform'
 import { AgentStatusBadge } from './agent-status'
+import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
@@ -191,7 +192,7 @@ function peopleForConversation(
       id: agent.id,
       kind: 'agent',
       label: agent.name,
-      ...(agent.avatarRef ? { avatarRef: agent.avatarRef } : {}),
+      ...(agentAvatarSrc(agent) ? { avatarRef: agentAvatarSrc(agent) } : {}),
     })
   }
   return people

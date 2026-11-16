@@ -47,6 +47,7 @@ import { type ContextualSidebarRenderContext } from '@adea-ai/ui/components/layo
 import { useWorkspaceState, wideViewportAtLoad } from '@adea-ai/state'
 import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
 
+import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import { keyedRows } from './keyed-rows'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { SidebarToggleButton } from './sidebar-toggle-button'
@@ -319,7 +320,10 @@ function ConversationsSection(props: {
       channel,
       () =>
         channel().kind === 'direct_agent' ? (
-          <Bot aria-hidden="true" />
+          <AgentAvatarMark
+            src={agentAvatarSrc(agentById().get(channel().agentId ?? ''))}
+            class="size-4 shrink-0"
+          />
         ) : (
           <Users aria-hidden="true" />
         ),

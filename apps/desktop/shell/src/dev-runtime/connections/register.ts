@@ -42,6 +42,7 @@ import {
   MAX_ACCOUNT_PROFILES,
   createHarnessAccountProfileStore,
   createWorkspaceConnectionsStore,
+  isHarnessAccountFamily,
   profileOwnerOf,
   sameScope,
   scopeDigest,
@@ -49,6 +50,7 @@ import {
   type StoredWorkspaceConnections,
 } from './store'
 import type { GitHostingResolution } from './transport-env'
+import type { ResolvedHarnessUpdate } from '../harness/update'
 
 /** Provider API hosts an account profile may name, and the one environment
  *  variable each delivers its key through (the harness sanitized-env
@@ -89,9 +91,25 @@ export type HarnessAccountResolution =
     }>
 
 export type DiscoveredHarness = Readonly<{
-  harnessId: HarnessAccountFamily
+  /** Any discovered family; only the account families take a workspace account. */
+  harnessId: string
   displayName: string
   auth: HarnessAuthState
+  version?: string
+  /** The real path of a user-managed install. Never leaves the shell. */
+  executable?: string
+}>
+
+/** What Settings › Harnesses needs to offer an update; the dev runtime wires the real one. */
+export type HarnessUpdater = Readonly<{
+  /** How this install is updated, or undefined when Adea knows no command for it. */
+  resolve(harness: DiscoveredHarness): ResolvedHarnessUpdate | undefined
+  /** The newest known version of a package; never touches the network. */
+  latest(npmPackage: string): string | undefined
+  /** Reads the newest version of each package that is not freshly known. Never rejects. */
+  refreshLatest(npmPackages: readonly string[]): Promise<void>
+  /** Runs the update, then re-reads this machine's harnesses. */
+  run(update: ResolvedHarnessUpdate): Promise<void>
 }>
 
 export type ConnectionsRuntime = Readonly<{
@@ -142,6 +160,8 @@ export function registerConnectionsRuntime(input: {
   discoveredHarnesses?: () => readonly DiscoveredHarness[]
   /** Runs a harness's own CLI sign-in (harness runtime `signIn`); absent where none can run. */
   signIn?: (harnessId: 'claude-code' | 'codex') => Promise<void>
+  /** Version checks and updates for the discovered harnesses; absent where none can run. */
+  updater?: HarnessUpdater
   audit?: AuthorityAudit
   publish?: (event: string, payload: unknown) => void
   now?: () => number
@@ -202,11 +222,19 @@ export function registerConnectionsRuntime(input: {
     for (const entry of input.discoveredHarnesses?.() ?? []) {
       if (seen.has(entry.harnessId)) continue
       seen.add(entry.harnessId)
+      const update = input.updater?.resolve(entry)
+      const latest = update?.npmPackage ? input.updater?.latest(update.npmPackage) : undefined
       harnesses.push({
         harnessId: entry.harnessId,
         displayName: entry.displayName.slice(0, 128) || entry.harnessId,
-        accountHosts: [...HARNESS_ACCOUNT_HOSTS[entry.harnessId]],
+        // Only the account families take a key from Adea; the rest sign in by themselves.
+        accountHosts: isHarnessAccountFamily(entry.harnessId)
+          ? [...HARNESS_ACCOUNT_HOSTS[entry.harnessId]]
+          : [],
         auth: entry.auth,
+        ...(entry.version ? { version: entry.version.slice(0, 64) } : {}),
+        ...(latest ? { latestVersion: latest } : {}),
+        ...(update ? { update: update.plan } : {}),
       })
     }
     return harnesses.toSorted((left, right) => left.harnessId.localeCompare(right.harnessId))
@@ -416,6 +444,41 @@ export function registerConnectionsRuntime(input: {
         record('harness.signIn', harnessId, 'granted', {})
       } catch (error) {
         record('harness.signIn', harnessId, 'failed', {})
+        throw error
+      }
+      return view(documents.read())
+    },
+
+    'dev.harness.updateCheck': async (command) => {
+      requireScope(command)
+      devOperationDecoders['dev.harness.updateCheck'].request(command.body)
+      const updater = input.updater
+      if (updater) {
+        const packages = (input.discoveredHarnesses?.() ?? []).flatMap((entry) => {
+          const npmPackage = updater.resolve(entry)?.npmPackage
+          return npmPackage ? [npmPackage] : []
+        })
+        await updater.refreshLatest(packages)
+      }
+      return view(documents.read())
+    },
+
+    'dev.harness.update': async (command) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.harness.update'].request(command.body)
+      const harnessId = body.harnessId as string
+      const entry = (input.discoveredHarnesses?.() ?? []).find(
+        (candidate) => candidate.harnessId === harnessId
+      )
+      if (!entry) throw devError('not_found', `${harnessId} is not installed on this machine`)
+      const update = input.updater?.resolve(entry)
+      if (!input.updater || !update)
+        throw devError('capability_unavailable', `no update command is known for ${harnessId}`)
+      try {
+        await input.updater.run(update)
+        record('harness.update', harnessId, 'granted', { manager: update.plan.manager })
+      } catch (error) {
+        record('harness.update', harnessId, 'failed', { manager: update.plan.manager })
         throw error
       }
       return view(documents.read())

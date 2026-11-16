@@ -131,6 +131,12 @@ export type HarnessRuntimeInput = {
    */
   discoverySources?: readonly HarnessDiscoverySource[]
   /**
+   * Keeps the stored observation fresh without anyone asking: one scan when the runtime starts,
+   * and one in the background whenever a read finds the observation stale. A read still never
+   * waits for a probe. The shipped shell sets it; tests leave it off so no scan runs unasked.
+   */
+  keepInventoryFresh?: boolean
+  /**
    * #400 residue: guarded PTY prompt delivery (the terminal runtime's input
    * authority). Absent on hosts without a terminal runtime — delivery then
    * records a typed non-delivery instead of pretending the prompt shipped.
@@ -298,7 +304,13 @@ export type HarnessRuntimeRegistration = Readonly<{
     harnessId: string
     displayName: string
     auth: HarnessAuthState
+    /** The installed version discovery read. */
+    version?: string
+    /** The real path of a user-managed install; absent for the Pi Adea manages itself. */
+    executable?: string
   }[]
+  /** Probes this machine's harnesses again and stores what it finds. */
+  rescan(): Promise<void>
   /**
    * Runs a harness's own CLI sign-in on this machine (`claude auth login`, `codex login`); the CLI
    * opens the browser and keeps the tokens itself, so Adea never sees them. Resolves after the CLI
@@ -525,20 +537,33 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     harnessId: string
     displayName: string
     auth: HarnessAuthState
+    version?: string
+    executable?: string
   }[] {
-    const families = new Map<string, { displayName: string; auth: HarnessAuthState }>()
+    const families = new Map<
+      string,
+      { displayName: string; auth: HarnessAuthState; version?: string; executable?: string }
+    >()
     const managedStatus = managedPi.status()
     if (managedStatus.state === 'ready' && managedStatus.installationId)
       families.set('pi', {
         displayName: harnessFamilySpec('pi')?.displayName ?? 'Pi',
         auth: 'ready',
+        ...(managedStatus.resolvedVersion ? { version: managedStatus.resolvedVersion } : {}),
       })
     try {
       for (const entry of inventory.read(input.scope).connections) {
         const known = families.get(entry.family)
         // One signed-in installation is enough for the family to read as signed in.
         if (!known || (known.auth !== 'ready' && entry.auth === 'ready'))
-          families.set(entry.family, { displayName: entry.displayName, auth: entry.auth })
+          families.set(entry.family, {
+            displayName: entry.displayName,
+            auth: entry.auth,
+            ...(entry.version !== undefined ? { version: entry.version } : {}),
+            ...(entry.provenance === 'user_managed'
+              ? { executable: entry.executableIdentity }
+              : {}),
+          })
       }
     } catch {
       // An unreadable inventory projects no discovered families (fail closed).
@@ -1781,6 +1806,18 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     return rescan
   }
 
+  /** One scan nobody waits for; a failed one leaves the stored observation as it was. */
+  function refreshInBackground(): void {
+    if (input.keepInventoryFresh !== true || (input.discoverySources?.length ?? 0) === 0) return
+    if (rescan) return
+    void runRescan()
+      .then((snapshot) =>
+        publish('inventory.refreshed', { connections: snapshot.connections.length })
+      )
+      .catch(() => undefined)
+  }
+  refreshInBackground()
+
   /** The launch-eligible installation of `family` in this scope: the ready
    * managed Pi for `pi`, else a discovered installation. Eligibility is the
    * launch gate itself: an installation the user disabled never qualifies, and
@@ -1853,7 +1890,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     'dev.harness.inventory': (command) => {
       requireScope(command)
       devOperationDecoders['dev.harness.inventory'].request(command.body)
-      return inventorySnapshot(inventory.read(input.scope))
+      const snapshot = inventory.read(input.scope)
+      // Opening a session reads this; a stale observation is renewed behind the reply, so the
+      // next read is fresh and nobody waits on a probe to see their harnesses.
+      if (snapshot.connections.some((entry) => entry.freshness === 'stale')) refreshInBackground()
+      return inventorySnapshot(snapshot)
     },
     'dev.harness.inventoryRefresh': async (command) => {
       requireScope(command)
@@ -2507,6 +2548,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     ingestSessionPublish,
     discoveredFamilies,
     signIn,
+    rescan: async () => {
+      if ((input.discoverySources?.length ?? 0) === 0) return
+      const snapshot = await runRescan()
+      publish('inventory.refreshed', { connections: snapshot.connections.length })
+    },
   }
 }
 

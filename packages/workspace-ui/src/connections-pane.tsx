@@ -65,7 +65,22 @@ export function ConnectionsPane(props: {
       })
     }
   }
-  onMount(() => void load())
+  // The newest versions come from the network, so they arrive after the list is already shown.
+  const checkUpdates = async (): Promise<void> => {
+    const service = props.service
+    if (!service?.checkHarnessUpdates || !showHarnesses()) return
+    try {
+      const connections = await service.checkHarnessUpdates()
+      setState((current) =>
+        current.kind === 'ready'
+          ? { kind: 'ready', snapshot: { ...current.snapshot, connections } }
+          : current
+      )
+    } catch {
+      // Offline or refused: the installed versions stay, with no update offered.
+    }
+  }
+  onMount(() => void load().then(checkUpdates))
 
   const version = () => {
     const current = state()
@@ -102,12 +117,26 @@ export function ConnectionsPane(props: {
         : `${host} now uses the selected credential in this workspace.`
     )
 
-  const bindAccount = (row: HarnessAccountRow, value: string) =>
+  const [updating, setUpdating] = createSignal<string>()
+  const updateHarness = (row: HarnessAccountRow) => {
+    const update = props.service?.updateHarness
+    if (!update || updating()) return
+    setUpdating(row.harnessId)
+    void mutate(
+      `Updating ${row.displayName}`,
+      () => update({ harnessId: row.harnessId }),
+      `${row.displayName} updated.`
+    ).finally(() => setUpdating(undefined))
+  }
+
+  const bindAccount = (row: HarnessAccountRow, value: string) => {
+    const family = row.accountFamily
+    if (!family) return
     void mutate(
       'Changing the harness account',
       () =>
         props.service!.setHarnessAccount({
-          harnessId: row.harnessId,
+          harnessId: family,
           profileId: value === DEVICE_DEFAULT_VALUE ? null : value,
           expectedVersion: version(),
         }),
@@ -115,6 +144,7 @@ export function ConnectionsPane(props: {
         ? `${row.displayName} now uses the device default.`
         : `${row.displayName} now uses the selected account in this workspace.`
     )
+  }
 
   const openAdd = (row: HarnessAccountRow) => {
     setAddingFor(row.harnessId)
@@ -136,16 +166,18 @@ export function ConnectionsPane(props: {
       })
       return
     }
+    const family = row.accountFamily
+    if (!family) return
     void mutate(
       'Adding the account',
       async () => {
         const profile = await props.service!.createAccountProfile({
-          harnessId: row.harnessId,
+          harnessId: family,
           label,
           credentialRefId,
         })
         await props.service!.setHarnessAccount({
-          harnessId: row.harnessId,
+          harnessId: family,
           profileId: profile.id,
           expectedVersion: version(),
         })
@@ -202,7 +234,7 @@ export function ConnectionsPane(props: {
           <Show when={showHarnesses()}>
             <SettingsSection
               title="Harnesses"
-              help="Found on this machine. The top one starts new sessions: drag to reorder, or use Make default. Each row picks the account it uses here."
+              help="Found on this machine. The top one starts new sessions."
             >
               <Show
                 when={harnessAccountRows(ready().snapshot).length > 0}
@@ -213,6 +245,8 @@ export function ConnectionsPane(props: {
                   busy={busy()}
                   onBind={bindAccount}
                   onAddAccount={openAdd}
+                  updating={updating()}
+                  onUpdate={props.service?.updateHarness ? updateHarness : undefined}
                   addForm={(row) => (
                     <Show when={addingFor() === row.harnessId}>
                       <div class="flex flex-col gap-2 border-t border-border bg-muted/30 p-3 sm:pl-20">

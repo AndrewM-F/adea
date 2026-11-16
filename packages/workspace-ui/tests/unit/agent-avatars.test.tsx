@@ -1,0 +1,88 @@
+// Agent images: an upload is kept on this device, and without one the lead shows Octy and every
+// other Agent the bot icon. The DOM is registered before the components load because Solid's
+// browser build decides what it is when it is imported.
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { render } = await import('solid-js/web')
+const { OCTY_FACE_SRC } = await import('@adea-ai/app-ui/lib/octy')
+const {
+  AGENT_AVATARS_STORAGE_KEY,
+  AgentAvatarMark,
+  agentAvatarSrc,
+  normalizeAgentAvatars,
+  readAgentAvatars,
+  setAgentAvatar,
+  uploadedAgentAvatar,
+} = await import('../../src/agent-avatars')
+
+const PHOTO = 'data:image/webp;base64,UklGRg=='
+const disposers: Array<() => void> = []
+
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose()
+  document.body.innerHTML = ''
+  setAgentAvatar('agent-1', '')
+  setAgentAvatar('lead', '')
+})
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+describe('agent avatars', () => {
+  test('the lead defaults to Octy and any other Agent to the bot icon', () => {
+    expect(agentAvatarSrc({ id: 'lead', isWorkspaceLead: true })).toBe(OCTY_FACE_SRC)
+    expect(agentAvatarSrc({ id: 'agent-1' })).toBeUndefined()
+    expect(agentAvatarSrc(undefined)).toBeUndefined()
+  })
+
+  test('an upload wins over the stored reference and the default, and removing it restores them', () => {
+    setAgentAvatar('lead', PHOTO)
+    setAgentAvatar('agent-1', PHOTO)
+    expect(agentAvatarSrc({ id: 'lead', isWorkspaceLead: true })).toBe(PHOTO)
+    expect(agentAvatarSrc({ id: 'agent-1', avatarRef: 'https://example.test/a.png' })).toBe(PHOTO)
+    expect(readAgentAvatars()).toEqual({ lead: PHOTO, 'agent-1': PHOTO })
+    setAgentAvatar('lead', '')
+    setAgentAvatar('agent-1', '')
+    expect(uploadedAgentAvatar('agent-1')).toBe('')
+    expect(agentAvatarSrc({ id: 'lead', isWorkspaceLead: true })).toBe(OCTY_FACE_SRC)
+    expect(agentAvatarSrc({ id: 'agent-1', avatarRef: 'https://example.test/a.png' })).toBe(
+      'https://example.test/a.png'
+    )
+    expect(localStorage.getItem(AGENT_AVATARS_STORAGE_KEY)).toBeNull()
+  })
+
+  test('a stored record keeps only well-formed images', () => {
+    expect(
+      normalizeAgentAvatars({
+        good: PHOTO,
+        remote: 'https://example.test/a.png',
+        'bad id!': PHOTO,
+        script: 'data:text/html;base64,AAAA',
+      })
+    ).toEqual({ good: PHOTO })
+    expect(normalizeAgentAvatars([PHOTO])).toEqual({})
+    expect(normalizeAgentAvatars('nope')).toEqual({})
+  })
+
+  test('the mark draws the image, or the bot icon without one', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    disposers.push(
+      render(
+        () => (
+          <>
+            <AgentAvatarMark src={PHOTO} class="size-4" />
+            <AgentAvatarMark class="size-4" />
+          </>
+        ),
+        host
+      )
+    )
+    expect(host.querySelectorAll('img[data-agent-avatar]').length).toBe(1)
+    expect(host.querySelectorAll('svg').length).toBe(1)
+  })
+})

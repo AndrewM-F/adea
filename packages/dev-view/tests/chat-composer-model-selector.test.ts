@@ -13,6 +13,10 @@ afterAll(async () => {
 const { findModel, modelSearchValue, needsSearch } =
   await import('@adea-ai/ui/components/composites/model-selector')
 const {
+  composerHarnessModelChoice,
+  composerHarnessModelId,
+  composerHarnessModelSelectorOptions,
+  composerHarnessOfProvider,
   composerModelChoice,
   composerModelSelectorOptions,
   composerModelSelectorValue,
@@ -84,5 +88,46 @@ describe('composer model selector adapter', () => {
     expect(needsSearch(models.length, 0)).toBe(true)
     expect(modelSearchValue(models[1]!)).toContain('Provider A')
     expect(modelSearchValue(models[0]!)).toContain('Control Plane default')
+  })
+})
+
+describe('composer harness and model selector', () => {
+  const harnesses = [
+    { id: 'claude-code', label: 'Claude Code', models: [{ id: 'sonnet', label: 'Sonnet' }] },
+    { id: 'opencode', label: 'OpenCode', models: [{ id: 'mimo', label: 'MiMo' }] },
+    // A harness listed twice keeps its first entry.
+    { id: 'opencode', label: 'OpenCode', models: [{ id: 'other', label: 'Other' }] },
+  ]
+
+  test('one tab per harness in the host order, each with its own default and models', () => {
+    const models = composerHarnessModelSelectorOptions(harnesses)
+    expect(models.map((model) => [model.provider, model.label])).toEqual([
+      [models[0]!.provider, 'Control Plane default'],
+      ['Claude Code', 'Harness default'],
+      ['Claude Code', 'Sonnet'],
+      ['OpenCode', 'Harness default'],
+      ['OpenCode', 'MiMo'],
+    ])
+    expect(new Set(models.map((model) => model.id)).size).toBe(models.length)
+  })
+
+  test('a choice names its harness and model, and an unknown id chooses nothing', () => {
+    expect(
+      composerHarnessModelChoice(harnesses, composerHarnessModelId('opencode', 'mimo'))
+    ).toEqual({ harnessId: 'opencode', modelId: 'mimo' })
+    expect(
+      composerHarnessModelChoice(harnesses, composerHarnessModelId('claude-code', undefined))
+    ).toEqual({ harnessId: 'claude-code', modelId: '' })
+    expect(
+      composerHarnessModelChoice(harnesses, composerHarnessModelId(undefined, undefined))
+    ).toEqual({ harnessId: '', modelId: '' })
+    expect(
+      composerHarnessModelChoice(harnesses, composerHarnessModelId('pi', 'mimo'))
+    ).toBeUndefined()
+  })
+
+  test('a tab finds its harness for the mark', () => {
+    expect(composerHarnessOfProvider(harnesses, 'OpenCode')).toBe('opencode')
+    expect(composerHarnessOfProvider(harnesses, 'Nothing')).toBeUndefined()
   })
 })

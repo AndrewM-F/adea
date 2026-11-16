@@ -119,6 +119,13 @@ export type HarnessFamilySpec = Readonly<{
   minimumVersion?: string
   /** How this family's models are read; unset reports none. */
   modelSource?: HarnessModelSource
+  /**
+   * The npm package that ships this harness. An npm, bun or pnpm install names its own package by
+   * its path; this covers the vendor's standalone installer, whose versions follow the package.
+   */
+  npmPackage?: string
+  /** The harness's own update subcommand, as its `--help` names it (`claude update`). */
+  selfUpdateArgv?: readonly string[]
 }>
 
 // Capability names are stable strings, not authority: launch-time revalidation
@@ -145,6 +152,8 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     limitations: ['history_is_native_not_adea'],
     requiredCapabilities: ['native'],
     acpServer: true,
+    npmPackage: '@anthropic-ai/claude-code',
+    selfUpdateArgv: ['update'],
     // `claude --help` names these aliases for `--model`; the CLI has no command that lists models.
     modelSource: {
       kind: 'curated',
@@ -174,6 +183,7 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     limitations: ['history_is_native_not_adea'],
     requiredCapabilities: ['native'],
     modelSource: { kind: 'cli', argv: ['debug', 'models'], format: 'codex-catalog' },
+    npmPackage: '@openai/codex',
   },
   {
     family: 'opencode',
@@ -195,6 +205,8 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     requiredCapabilities: ['native'],
     acpServer: true,
     acpArgv: ['acp'],
+    npmPackage: 'opencode-ai',
+    selfUpdateArgv: ['upgrade'],
     // No `modelSource`: a launch passes opencode no model flag, so a listed model would be a choice
     // the harness never receives. Its `opencode models` listing is unverified here.
   },
@@ -267,6 +279,8 @@ function acpHarness(options: {
   homeRelativePaths?: readonly string[]
   absolutePaths?: readonly string[]
   appBundlePaths?: readonly string[]
+  npmPackage?: string
+  selfUpdateArgv?: readonly string[]
 }): HarnessFamilySpec {
   return {
     family: options.family,
@@ -287,6 +301,8 @@ function acpHarness(options: {
     requiredCapabilities: ['acp'],
     acpServer: true,
     acpArgv: options.acpArgv,
+    ...(options.npmPackage ? { npmPackage: options.npmPackage } : {}),
+    ...(options.selfUpdateArgv ? { selfUpdateArgv: options.selfUpdateArgv } : {}),
   }
 }
 
@@ -301,6 +317,7 @@ const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
     displayName: 'Cursor',
     executableNames: ['cursor-agent'],
     acpArgv: ['acp'],
+    selfUpdateArgv: ['update'],
   }),
   acpHarness({
     family: 'kiro',
@@ -308,6 +325,7 @@ const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
     executableNames: ['kiro-cli'],
     acpArgv: ['acp'],
     appBundlePaths: ['Kiro CLI.app/Contents/MacOS'],
+    selfUpdateArgv: ['update'],
   }),
   acpHarness({
     family: 'devin',
@@ -321,42 +339,49 @@ const acpHarnessSpecs: readonly HarnessFamilySpec[] = [
     executableNames: ['hermes'],
     acpArgv: ['acp'],
     homeRelativePaths: ['.local/bin', '.hermes/hermes-agent/venv/bin'],
+    selfUpdateArgv: ['update'],
   }),
   acpHarness({
     family: 'kilo',
     displayName: 'Kilo',
     executableNames: ['kilo', 'kilocode'],
     acpArgv: ['acp'],
+    npmPackage: '@kilocode/cli',
   }),
   acpHarness({
     family: 'gemini',
     displayName: 'Gemini CLI',
     executableNames: ['gemini'],
     acpArgv: ['--experimental-acp'],
+    npmPackage: '@google/gemini-cli',
   }),
   acpHarness({
     family: 'qwen',
     displayName: 'Qwen Code',
     executableNames: ['qwen'],
     acpArgv: ['--experimental-acp'],
+    npmPackage: '@qwen-code/qwen-code',
   }),
   acpHarness({
     family: 'goose',
     displayName: 'Goose',
     executableNames: ['goose'],
     acpArgv: ['acp'],
+    selfUpdateArgv: ['update'],
   }),
   acpHarness({
     family: 'copilot',
     displayName: 'Copilot CLI',
     executableNames: ['copilot'],
     acpArgv: ['--acp'],
+    npmPackage: '@github/copilot',
   }),
   acpHarness({
     family: 'auggie',
     displayName: 'Auggie',
     executableNames: ['auggie'],
     acpArgv: ['--acp'],
+    npmPackage: '@augmentcode/auggie',
   }),
 ]
 

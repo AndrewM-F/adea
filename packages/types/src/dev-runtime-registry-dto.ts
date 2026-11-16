@@ -63,6 +63,9 @@ const connectionHostPattern = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5
 
 const MAX_GIT_HOSTING_BINDINGS = 64
 const MAX_HARNESS_BINDINGS = harnessAccountFamilies.length
+/** Every discovered family is listed, not only the ones that take an account. */
+const MAX_AVAILABLE_HARNESSES = 64
+const HARNESS_FAMILY_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
 
 function connectionHost(value: unknown, path: string): string {
   const host = stringValue(value, path, 1, 253)
@@ -348,13 +351,28 @@ export function decodeRegistryDto(name: string, value: unknown, path: string): u
     integerValue(item.version, `${path}.version`, 0)
     if (!Array.isArray(item.availableHarnesses))
       fail(`${path}.availableHarnesses`, 'expected array')
-    if (item.availableHarnesses.length > harnessAccountFamilies.length)
-      fail(`${path}.availableHarnesses`, `array exceeds ${harnessAccountFamilies.length}`)
+    if (item.availableHarnesses.length > MAX_AVAILABLE_HARNESSES)
+      fail(`${path}.availableHarnesses`, `array exceeds ${MAX_AVAILABLE_HARNESSES}`)
     item.availableHarnesses.forEach((entry, index) => {
       const at = `${path}.availableHarnesses[${index}]`
       const harness = record(entry, at)
-      exactKeys(harness, ['harnessId', 'displayName', 'accountHosts', 'auth'], [], at)
-      literal(harness.harnessId, harnessAccountFamilies, `${at}.harnessId`)
+      exactKeys(
+        harness,
+        ['harnessId', 'displayName', 'accountHosts', 'auth'],
+        ['version', 'latestVersion', 'update'],
+        at
+      )
+      if (!HARNESS_FAMILY_ID.test(stringValue(harness.harnessId, `${at}.harnessId`, 1, 64)))
+        fail(`${at}.harnessId`, 'expected a harness family id')
+      if (harness.version !== undefined) stringValue(harness.version, `${at}.version`, 1, 64)
+      if (harness.latestVersion !== undefined)
+        stringValue(harness.latestVersion, `${at}.latestVersion`, 1, 64)
+      if (harness.update !== undefined) {
+        const update = record(harness.update, `${at}.update`)
+        exactKeys(update, ['manager', 'command'], [], `${at}.update`)
+        literal(update.manager, ['bun', 'npm', 'pnpm', 'brew', 'self'], `${at}.update.manager`)
+        stringValue(update.command, `${at}.update.command`, 1, 256)
+      }
       literal(harness.auth, ['ready', 'required', 'expired', 'unknown'], `${at}.auth`)
       stringValue(harness.displayName, `${at}.displayName`, 1, 128)
       if (!Array.isArray(harness.accountHosts)) fail(`${at}.accountHosts`, 'expected array')

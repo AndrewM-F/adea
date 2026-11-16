@@ -31,6 +31,7 @@ import {
 import type { PrivateContentResolver } from './platform'
 import { artifactAttachment } from './artifact-attachment'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { agentAvatarSrc } from './agent-avatars'
 import { AvatarContent } from './conversation-avatar'
 import type { RowSizeMemory } from './row-size-memory'
 
@@ -331,7 +332,7 @@ export function MessageRow(props: {
                   <ConversationAvatar kind={props.message.sender.kind}>
                     <AvatarContent
                       kind={props.message.sender.kind}
-                      avatarRef={senderAgent()?.avatarRef}
+                      avatarRef={agentAvatarSrc(senderAgent())}
                     />
                   </ConversationAvatar>
                 }

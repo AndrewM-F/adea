@@ -55,6 +55,7 @@ import {
   type AddressingMode,
   type QualifiedAgent,
 } from './addressed-turn-model'
+import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
 import type {
   GroupAudienceContext,
@@ -302,7 +303,7 @@ export function GroupAddressingController(props: {
         ])
       }
     },
-    agentAvatar: (agentId) => context().agents.get(agentId)?.avatarRef,
+    agentAvatar: (agentId) => agentAvatarSrc(context().agents.get(agentId)),
     audience: () => audienceLabel(props.channel.visibility),
     canRunLead,
     leadTurnHost: {

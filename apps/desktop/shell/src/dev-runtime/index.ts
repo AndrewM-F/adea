@@ -125,7 +125,8 @@ import { registerGithubRuntime, type GhRunner, type GithubRepoContext } from './
 import { registerGitlabRuntime, type GlabRunner } from './gitlab/register'
 import { createCredentialVault, type CredentialVault } from './vault'
 import { registerConnectionsRuntime, type ConnectionsRuntime } from './connections/register'
-import { isHarnessAccountFamily } from './connections/store'
+import { harnessFamilySpec } from './discovery/families'
+import { createLatestVersionCache, resolveHarnessUpdate, runHarnessUpdate } from './harness/update'
 import { createGitRemoteEnvResolver } from './connections/transport-env'
 import { createPiSessionResolver } from './pi-sessions/resolver'
 import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
@@ -246,6 +247,8 @@ export type CreateDevRuntimeHostInput = {
    * local-executable source; absent, the harness inventory is read-only.
    */
   discoverySources?: readonly HarnessDiscoverySource[]
+  /** Scan once at start and renew a stale observation in the background. Default: on, off in tests. */
+  keepInventoryFresh?: boolean
   /**
    * Test-only: let `dev.project.clone` admit `file://` remotes (local fixture
    * origins). The shipped shell (`bun/index.ts`) never sets it, so production
@@ -406,6 +409,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // harness launch below resolves through this one seam; it reads only the
   // active scope's partition, so no workspace ever borrows another's binding.
   let harness: HarnessRuntimeRegistration | undefined
+  const latestVersions = createLatestVersionCache()
   const connections = input.scope
     ? registerConnectionsRuntime({
         authority: input.authority,
@@ -414,12 +418,25 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         vault,
         ...(input.audit ? { audit: input.audit } : {}),
         ...(input.publish ? { publish: input.publish } : {}),
-        discoveredHarnesses: () =>
-          (harness?.discoveredFamilies() ?? []).flatMap((entry) =>
-            isHarnessAccountFamily(entry.harnessId)
-              ? [{ harnessId: entry.harnessId, displayName: entry.displayName, auth: entry.auth }]
-              : []
-          ),
+        // Every discovered family is listed; one that takes no account simply has none to pick.
+        discoveredHarnesses: () => harness?.discoveredFamilies() ?? [],
+        updater: {
+          resolve: (entry) =>
+            entry.executable
+              ? resolveHarnessUpdate({
+                  executable: entry.executable,
+                  spec: harnessFamilySpec(entry.harnessId),
+                })
+              : undefined,
+          latest: (npmPackage) => latestVersions.read(npmPackage),
+          refreshLatest: (npmPackages) => latestVersions.refresh(npmPackages),
+          run: async (update) => {
+            await runHarnessUpdate(update)
+            if (update.npmPackage) latestVersions.forget(update.npmPackage)
+            await harness?.rescan()
+            if (update.npmPackage) await latestVersions.refresh([update.npmPackage])
+          },
+        },
         signIn: async (harnessId) => {
           if (!harness)
             throw {
@@ -714,6 +731,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         checkpointRestoreAdapter: input.checkpointRestoreAdapter,
         checkpointRestoreTimeoutMs: input.checkpointRestoreTimeoutMs,
         ...(input.discoverySources ? { discoverySources: input.discoverySources } : {}),
+        // On by default outside tests, so a test's discovery source is only probed when asked.
+        ...((input.keepInventoryFresh ?? process.env.NODE_ENV !== 'test')
+          ? { keepInventoryFresh: true }
+          : {}),
         ...(input.memory
           ? {
               memoryPreamble: input.memory.preamble,
