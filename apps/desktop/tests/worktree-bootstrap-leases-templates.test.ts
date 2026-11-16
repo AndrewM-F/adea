@@ -89,6 +89,30 @@ function approvalFor(workflow: BootstrapWorkflow, repoRoot: string): BootstrapAp
   }
 }
 
+/**
+ * Longest stretch the event loop was held by this process's own synchronous work. A 1 ms timer
+ * notes how late each tick is, and how much CPU time this process used meanwhile; a stretch counts
+ * only as far as both passed. Wall time alone also grows when a loaded runner deschedules the
+ * process, which once read as a 34 ms "block" in an 84 ms call and failed the test (adea pipeline
+ * 3073085034). Lateness without CPU time is the machine, not this code.
+ */
+function watchEventLoopBlocks() {
+  let longest = 0
+  let lastWall = performance.now()
+  let lastCpu = process.cpuUsage()
+  const timer = setInterval(() => {
+    const wall = performance.now()
+    const cpu = process.cpuUsage(lastCpu)
+    longest = Math.max(longest, Math.min(wall - lastWall, (cpu.user + cpu.system) / 1000))
+    lastWall = wall
+    lastCpu = process.cpuUsage()
+  }, 1)
+  return {
+    stop: () => clearInterval(timer),
+    longest: () => longest,
+  }
+}
+
 describe('approved bootstrap', () => {
   test('runs argv steps and refuses shell command text', async () => {
     const dir = scratch()
@@ -491,6 +515,28 @@ describe('dependency-template cache', () => {
     }
   })
 
+  test('the event-loop probe sees a synchronous block and ignores an idle wait', async () => {
+    const busy = watchEventLoopBlocks()
+    // A real synchronous block: this process burns 60 ms of its own CPU time, however long a
+    // loaded machine takes to give it that much, so wall time and CPU time both pass.
+    const before = process.cpuUsage()
+    for (;;) {
+      const used = process.cpuUsage(before)
+      if ((used.user + used.system) / 1000 >= 60) break
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    busy.stop()
+    expect(busy.longest()).toBeGreaterThan(40)
+
+    // Wall time passing while this process does no work (as when a loaded runner deschedules
+    // it) is not a block of the event loop by this code.
+    const idle = watchEventLoopBlocks()
+    Bun.sleepSync(60)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    idle.stop()
+    expect(idle.longest()).toBeLessThan(20)
+  })
+
   test('materializing a large template lets the event loop turn between clones', async () => {
     const dir = scratch()
     try {
@@ -511,13 +557,7 @@ describe('dependency-template cache', () => {
         for (let file = 0; file < 50; file += 1) writeFileSync(join(path, `f${file}.js`), '')
       }
       await build.commit()
-      let longest = 0
-      let last = performance.now()
-      const gaps = setInterval(() => {
-        const now = performance.now()
-        longest = Math.max(longest, now - last)
-        last = now
-      }, 1)
+      const blocks = watchEventLoopBlocks()
       const started = performance.now()
       let result
       try {
@@ -531,8 +571,9 @@ describe('dependency-template cache', () => {
         // One more tick, so a block that ran right up to the answer is measured too.
         await new Promise((resolve) => setTimeout(resolve, 5))
       } finally {
-        clearInterval(gaps)
+        blocks.stop()
       }
+      const longest = blocks.longest()
       const total = performance.now() - started
       expect(result.copied).toBe(3000)
       // Before: the 3,000 clones ran as one synchronous loop, most of the whole call; the scan
