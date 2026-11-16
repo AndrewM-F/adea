@@ -30,7 +30,7 @@
     "@adea-ai/app-framework": "0.45.0",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
-    "@adea-ai/runtime-gateway-protocol": "1.17.4",
+    "@adea-ai/runtime-gateway-protocol": "1.18.0",
     "@adea-ai/types": "workspace:*"
   }
 }

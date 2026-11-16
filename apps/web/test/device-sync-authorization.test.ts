@@ -4,7 +4,11 @@ import {
   signAuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { signSyncRequest } from '@adea-ai/runtime-gateway-protocol/device-sync'
-import { authorizeSyncRequest, SYNC_ACTIONS } from '../src/server/device-sync-authorization'
+import {
+  authorizeSyncRequest,
+  SYNC_ACTIONS,
+  syncReaderKeyIdOnLog,
+} from '../src/server/device-sync-authorization'
 
 const workspaceId = `wsp_${'0'.repeat(26)}`
 const deviceId = `rnr_${'2'.repeat(26)}`
@@ -182,6 +186,54 @@ describe('device sync request authorization', () => {
     expect(await request(setup, 'append', { entries: [own] })).toMatchObject({
       payload: { entries: [own] },
     })
+  })
+
+  test('only the primary registers a checkpoint (403 SYNC_AUTHOR_NOT_PRIMARY otherwise)', async () => {
+    const setup = await world()
+    const body = { entryId: `sen_${'e'.repeat(32)}`, throughSeq: 7, prevEntryId: null }
+    expect(await request(setup, 'register', body)).toEqual({
+      status: 403,
+      code: 'SYNC_AUTHOR_NOT_PRIMARY',
+    })
+    expect(await request(setup, 'register', body, { signer: setup.machine })).toMatchObject({
+      payload: { ...body, authorKeyId: setup.machine.keyId },
+    })
+    // A stranger is refused as unknown before primaryness is even asked.
+    expect(await request(setup, 'register', body, { signer: setup.stranger })).toMatchObject({
+      status: 401,
+    })
+    expect(
+      await request(setup, 'register', { ...body, throughSeq: -1 }, { signer: setup.machine })
+    ).toEqual({ status: 400, code: 'SYNC_REQUEST_INVALID' })
+  })
+
+  test('names the reader on checkpoint and ack, and on log/read only when enabled', async () => {
+    const setup = await world()
+    const reader = setup.session.keyId
+    expect(await request(setup, 'checkpoint', {})).toMatchObject({
+      payload: { readerKeyId: reader },
+    })
+    expect(await request(setup, 'checkpoint', { readerKeyId: reader })).toEqual({
+      status: 400,
+      code: 'SYNC_REQUEST_INVALID',
+    })
+    expect(await request(setup, 'ack', { appliedSeq: 3 })).toMatchObject({
+      payload: { appliedSeq: 3, readerKeyId: reader },
+    })
+    // The client never names a reader itself: the worker names the verified signer.
+    expect(await request(setup, 'ack', { appliedSeq: 3, readerKeyId: reader })).toEqual({
+      status: 400,
+      code: 'SYNC_REQUEST_INVALID',
+    })
+    const plain = await request(setup, 'log', { afterSeq: 0 })
+    expect(plain).toMatchObject({ payload: { afterSeq: 0 } })
+    expect((plain as { payload: object }).payload).not.toHaveProperty('readerKeyId')
+    expect(await request(setup, 'log', { afterSeq: 0 }, { readerKeyIdOnLog: true })).toMatchObject({
+      payload: { afterSeq: 0, readerKeyId: reader },
+    })
+    expect(syncReaderKeyIdOnLog({})).toBe(false)
+    expect(syncReaderKeyIdOnLog({ DEVICE_SYNC_READER_KEY_ID: 'enabled' })).toBe(true)
+    expect(syncReaderKeyIdOnLog({ DEVICE_SYNC_READER_KEY_ID: '1' })).toBe(false)
   })
 
   test('refuses a body its action does not accept', async () => {

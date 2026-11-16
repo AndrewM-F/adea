@@ -346,18 +346,9 @@ export const PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS = 15 * 60_000
  * machine may take to admit it: as long as the relay keeps a command for an offline machine, so a
  * turn queued at admission can still prepare when the machine comes back. It bounds only that
  * wait. The machine counts the turn's execution deadline (5 min) from when it admits the intent.
+ * It stays within the protocol's `MAX_RELAY_INTENT_LIFETIME_MS` (rgp `device-relay`), which bounds
+ * every Adea sender; api-client's `relay-intent-lifetime` test checks it.
  */
-/**
- * The longest a lead intent may live, from its creation to its `expiresAt`. Every Adea sender stays
- * within it (the web hands an intent out for `PI_DEVICE_RELAY_INTENT_LIFETIME_MS`, the desktop's
- * local agent for exactly this long), and a session refuses to send an intent whose `expiresAt`
- * lies further ahead than this plus the relay's clock skew.
- *
- * TODO: import `MAX_RELAY_INTENT_LIFETIME_MS` from `@adea-ai/runtime-gateway-protocol/device-relay`
- * once the protocol minor that defines it ships, and delete this copy.
- */
-export const MAX_RELAY_INTENT_LIFETIME_MS = 30 * 60_000
-
 export const PI_DEVICE_RELAY_INTENT_LIFETIME_MS = PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS
 
 /** How long the machine's sealed answer to a queued command waits for its session to collect it. */

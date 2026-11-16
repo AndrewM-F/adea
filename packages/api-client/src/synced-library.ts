@@ -1,19 +1,23 @@
+import type { ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
   compareSyncHlc,
   type SyncItemState,
   type SyncItemVersion,
   type SyncNamespace,
+  type SyncSnapshot,
+  type SyncSnapshotHead,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import {
   DeviceSyncRequestError,
   syncOutboxCounts,
+  type DeviceSyncBase,
   type DeviceSyncObjectRef,
   type DeviceSyncPull,
   type OpenedSyncEntry,
   type PendingSyncWrite,
 } from './device-sync.js'
-import type { DeviceSyncLogStore } from './device-sync-store.js'
+import type { DeviceSyncLogBase, DeviceSyncLogStore } from './device-sync-store.js'
 
 /**
  * What Agent view's Synced section reads (adea-ai/adea#1867): the items the encrypted sync log
@@ -292,6 +296,88 @@ export function compactSyncedEntries(entries: Iterable<OpenedSyncEntry>): Opened
   return all.filter((entry) => kept.has(entry))
 }
 
+/** An opened entry with the log seq it was read at, as a checkpoint writer keeps it. */
+export type SeqSyncEntry = OpenedSyncEntry & Readonly<{ seq: number }>
+
+/**
+ * The items of a checkpoint snapshot (sync-compaction design 2.2) from opened entries that each
+ * carry their log seq: per item, the heads `compactSyncedEntries` keeps, each put's data key taken
+ * from its object's newest rewrap and then passed through `reseal` (sealed again under the newest
+ * content key version). Delete heads are kept while newer than `tombstonesSinceMs`; an item left
+ * with only older deletes is absent, which reads as deleted. Only the primary's rewraps count, as
+ * in the protocol's fold. Items and heads come out in the snapshot's canonical order.
+ */
+export async function syncSnapshotItems(
+  entries: Iterable<SeqSyncEntry>,
+  options: Readonly<{
+    primarySigningKeyId: string
+    tombstonesSinceMs: number
+    reseal: (objectId: string, dataKey: ContentSeal) => Promise<ContentSeal>
+  }>
+): Promise<SyncSnapshot['items']> {
+  const primary = [...entries].filter(
+    (entry) => entry.kind !== 'rewrap' || entry.authorKeyId === options.primarySigningKeyId
+  )
+  const byItem = new Map<string, SeqSyncEntry[]>()
+  for (const entry of compactSyncedEntries(primary) as SeqSyncEntry[]) {
+    const list = byItem.get(entry.itemId)
+    if (list) list.push(entry)
+    else byItem.set(entry.itemId, [entry])
+  }
+  const items: SyncSnapshot['items'][number][] = []
+  for (const [itemId, list] of byItem) {
+    const writes = list.filter((entry) => entry.kind !== 'rewrap')
+    const namespace = writes[0]?.namespace
+    if (namespace === undefined) continue
+    const named = new Set(writes.flatMap((entry) => entry.parents))
+    const heads = writes.filter(
+      (entry) => !named.has(entry.entryId) && entry.namespace === namespace
+    )
+    if (
+      heads.every((head) => head.kind === 'delete' && head.hlc.wallMs < options.tombstonesSinceMs)
+    )
+      continue
+    const newest = new Map<string, Readonly<{ hlc: SeqSyncEntry['hlc']; dataKey: ContentSeal }>>()
+    for (const entry of list) {
+      if (entry.kind !== 'rewrap') continue
+      const known = newest.get(entry.objectId)
+      if (!known || compareSyncHlc(entry.hlc, known.hlc) > 0)
+        newest.set(entry.objectId, { hlc: entry.hlc, dataKey: entry.dataKey })
+    }
+    const snapshotHeads: SyncSnapshotHead[] = []
+    for (const head of heads.toSorted((left, right) => compareIds(left.entryId, right.entryId))) {
+      const common = {
+        seq: head.seq,
+        entryId: head.entryId,
+        authorKeyId: head.authorKeyId,
+        hlc: head.hlc,
+        parents: [...head.parents],
+      }
+      if (head.kind === 'delete') {
+        snapshotHeads.push({ ...common, kind: 'delete' })
+        continue
+      }
+      if (head.kind !== 'put') continue
+      const dataKey = newest.get(head.objectId)?.dataKey ?? head.dataKey
+      snapshotHeads.push({
+        ...common,
+        kind: 'put',
+        path: head.path,
+        objectId: head.objectId,
+        dataKey: await options.reseal(head.objectId, dataKey),
+        plaintextSha256: head.plaintextSha256,
+        size: head.size,
+        ...(head.contentType === undefined ? {} : { contentType: head.contentType }),
+        ...(head.mtimeMs === undefined ? {} : { mtimeMs: head.mtimeMs }),
+      })
+    }
+    items.push({ itemId, namespace, heads: snapshotHeads })
+  }
+  return items.toSorted((left, right) => compareIds(left.itemId, right.itemId))
+}
+
+const compareIds = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0)
+
 /** Picks how a file opens from its type and name. Never trusts the type for anything riskier. */
 export function previewKind(
   item: Pick<SyncedItem, 'name' | 'contentType'>
@@ -338,6 +424,15 @@ export function createSyncedLibrary(
   const take = (
     pull: DeviceSyncPull & Readonly<{ lastWrite?: Readonly<Record<string, number>> }>
   ) => {
+    // An adopted checkpoint replaces everything read up to it: what was opened becomes its heads,
+    // and each author's last write is what the surviving heads show (design Q8).
+    if (pull.base) {
+      opened.clear()
+      lastWrites.clear()
+      rejected = 0
+      for (const head of pull.base.heads) opened.set(head.entryId, head)
+      noteLastWrites(lastWrites, pull.base.heads)
+    }
     for (const entry of pull.entries) opened.set(entry.entryId, entry)
     noteLastWrites(lastWrites, pull.entries)
     for (const [key, at] of Object.entries(pull.lastWrite ?? {}))
@@ -463,6 +558,17 @@ export type IndexedSyncClient = SyncedSource &
   Readonly<{
     openStored(stored: DeviceSyncPull['sealed']): Promise<DeviceSyncPull>
     clock(): import('@adea-ai/runtime-gateway-protocol/device-sync').SyncHlc | undefined
+    /** Opens a checkpoint the index kept; needed once the index holds one. */
+    openBase?(
+      input: Readonly<{
+        checkpoint: DeviceSyncBase['checkpoint']
+        parts: readonly Uint8Array[]
+        floorSeq: number
+        cursor: number
+      }>
+    ): Promise<DeviceSyncBase>
+    /** Tells Adea the index durably holds the log through a seq; best effort, never throws. */
+    ack?(appliedSeq: number): Promise<boolean>
   }>
 
 /**
@@ -470,12 +576,48 @@ export type IndexedSyncClient = SyncedSource &
  * on the next run: items show while Adea is unreachable, a reload reads only what is new, and the
  * kept cursor stays the rollback floor across reloads, so a log served shorter than one this
  * device already read is refused even right after a restart.
+ *
+ * When a pull adopted a checkpoint (Adea compacted the log), the index is rebased onto it in one
+ * step: the checkpoint and its sealed snapshot replace every kept entry below it. With
+ * `acknowledge`, a store that keeps the cursor durably (IndexedDB, not memory) tells Adea how far
+ * it holds the log after each save that moved it, so pruning never strands this reader.
  */
 export function createIndexedSyncedSource(
-  input: Readonly<{ sync: IndexedSyncClient; log: DeviceSyncLogStore; now?: () => Date }>
+  input: Readonly<{
+    sync: IndexedSyncClient
+    log: DeviceSyncLogStore
+    now?: () => Date
+    acknowledge?: boolean
+  }>
 ): SyncedSource {
   const now = input.now ?? (() => new Date())
   const { sync, log } = input
+
+  /** Opens the checkpoint the index kept, as a fresh pull would (offline: no floor known). */
+  async function keptBase(base: DeviceSyncLogBase): Promise<DeviceSyncBase> {
+    if (!sync.openBase) throw new Error('SYNC_INDEX_UNAVAILABLE')
+    return sync.openBase({ checkpoint: base.checkpoint, parts: base.parts, floorSeq: 0, cursor: 0 })
+  }
+
+  /** Keeps what a pull read (rebasing onto a checkpoint it adopted), then acknowledges it. */
+  async function keep(pulled: DeviceSyncPull, syncedAt: string) {
+    const update = {
+      cursor: pulled.cursor,
+      entries: pulled.sealed,
+      syncedAt,
+      ...(sync.clock() ? { hlc: sync.clock()! } : {}),
+    }
+    const before = await log.cursor().catch(() => 0)
+    if (pulled.base)
+      await log.rebase({
+        ...update,
+        base: { checkpoint: pulled.base.checkpoint, parts: pulled.base.parts },
+      })
+    else await log.append(update)
+    // Only after the cursor is on disk, and only when it moved.
+    if (input.acknowledge && pulled.cursor > before) await sync.ack?.(pulled.cursor)
+  }
+
   return {
     fold: (entries) => sync.fold(entries),
     getObject: (ref) => sync.getObject(ref),
@@ -483,10 +625,19 @@ export function createIndexedSyncedSource(
     ...(sync.pending ? { pending: () => sync.pending!() } : {}),
     async restore() {
       const kept = await log.read()
+      const base = kept.base ? await keptBase(kept.base) : undefined
       const opened = await sync.openStored(kept.entries)
+      const from = base?.throughSeq ?? 0
       // The kept cursor is the floor even when the last kept entries were read but not stored.
-      const cursor = opened.waitingForKey ? opened.cursor : Math.max(opened.cursor, kept.cursor)
-      return { ...opened, cursor, ...(kept.syncedAt ? { syncedAt: kept.syncedAt } : {}) }
+      const cursor = opened.waitingForKey
+        ? Math.max(opened.cursor, from)
+        : Math.max(opened.cursor, kept.cursor, from)
+      return {
+        ...opened,
+        cursor,
+        ...(base ? { base } : {}),
+        ...(kept.syncedAt ? { syncedAt: kept.syncedAt } : {}),
+      }
     },
     async pull(afterSeq) {
       // Never read below what the index already holds: a reader that starts at 0 still gets the
@@ -494,34 +645,39 @@ export function createIndexedSyncedSource(
       const floor = await log.cursor().catch(() => 0)
       if (afterSeq < floor) {
         const kept = await log.read()
-        const older = await sync.openStored(kept.entries.filter((entry) => entry.seq > afterSeq))
+        // Below a kept checkpoint, the checkpoint is where the older part starts.
+        const base =
+          kept.base && afterSeq < kept.base.checkpoint.throughSeq
+            ? await keptBase(kept.base)
+            : undefined
+        const older = await sync.openStored(
+          base ? kept.entries : kept.entries.filter((entry) => entry.seq > afterSeq)
+        )
         // Still missing a key the kept part needs: nothing after that entry may apply yet.
-        if (older.waitingForKey) return older
+        if (older.waitingForKey)
+          return {
+            ...older,
+            cursor: Math.max(older.cursor, base?.throughSeq ?? 0),
+            ...(base ? { base } : {}),
+          }
         const fresh = await sync.pull(floor)
         const syncedAt = now().toISOString()
-        await log.append({
-          cursor: fresh.cursor,
-          entries: fresh.sealed,
-          syncedAt,
-          ...(sync.clock() ? { hlc: sync.clock()! } : {}),
-        })
+        await keep(fresh, syncedAt)
+        // Adea compacted past the index too: the checkpoint it adopted replaces all of it.
+        if (fresh.base) return { ...fresh, syncedAt }
         return {
           entries: [...older.entries, ...fresh.entries],
           rejected: [...older.rejected, ...fresh.rejected],
           cursor: fresh.cursor,
           waitingForKey: fresh.waitingForKey,
           sealed: [...older.sealed, ...fresh.sealed],
+          ...(base ? { base } : {}),
           syncedAt,
         }
       }
       const pulled = await sync.pull(afterSeq)
       const syncedAt = now().toISOString()
-      await log.append({
-        cursor: pulled.cursor,
-        entries: pulled.sealed,
-        syncedAt,
-        ...(sync.clock() ? { hlc: sync.clock()! } : {}),
-      })
+      await keep(pulled, syncedAt)
       return { ...pulled, syncedAt }
     },
   }

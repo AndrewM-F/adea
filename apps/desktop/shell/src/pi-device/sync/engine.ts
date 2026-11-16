@@ -28,6 +28,7 @@ import {
   DeviceSyncRequestError,
   syncOutboxCounts,
   type createDeviceSync,
+  type DeviceSyncBase,
   type OpenedSyncEntry,
 } from '@adea-ai/api-client/device-sync'
 import {
@@ -86,7 +87,10 @@ export type PiSyncClient = Pick<
   | 'contentKeyVersion'
 > &
   Partial<
-    Pick<ReturnType<typeof createDeviceSync>, 'usage' | 'flush' | 'pending' | 'replayRevoked'>
+    Pick<
+      ReturnType<typeof createDeviceSync>,
+      'usage' | 'flush' | 'pending' | 'replayRevoked' | 'ack'
+    >
   >
 
 export type PiSyncResult = Readonly<{
@@ -122,7 +126,21 @@ export type PiSyncEngineOptions = Readonly<{
   publisher?: Pick<PiSyncPublisher, 'observe' | 'publish'>
   /** The primary device only: rewraps live versions after a content key rotation, each round. */
   rewrapper?: Pick<PiSyncRewrapper, 'observe' | 'rewrap'>
+  /**
+   * The primary device only: writes a checkpoint of the log at the end of a round, when its gates
+   * allow (checkpoint.ts). Runs after `release`, before the round's final save.
+   */
+  checkpointer?: Readonly<{
+    observe(pulled: PulledLog, from: number): void
+    write(sync: PiSyncClient): Promise<unknown>
+  }>
 }>
+
+/** What a pull answered, as the writers that follow the engine's reads see it. */
+export type PulledLog = Pick<
+  Awaited<ReturnType<PiSyncClient['pull']>>,
+  'entries' | 'sealed' | 'cursor' | 'waitingForKey' | 'base'
+>
 
 type Resolution = {
   item: SyncedItem
@@ -299,7 +317,108 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     delete item.objectId
     delete item.dataKey
     delete item.base
+    delete item.pendingCheckpointDelete
     item.deletedAt ??= now().toISOString()
+  }
+
+  /**
+   * Rebases the state on a checkpoint the pull adopted (sync-compaction design 2.6): each `files`
+   * item the snapshot holds takes its heads; replaced objects become history, as `foldIn` makes
+   * them. An item the snapshot lacks, and the tail after it does not name, was deleted more than
+   * the retention window ago or never had a live head: unchanged here, it is deleted as a pulled
+   * delete would be (answered for the step after the save); changed here, it is kept and sent again
+   * as a new write with no parents, so local bytes are never lost. Local edits not sent yet keep
+   * the heads they were made on as their base, so they go out as concurrent writes.
+   */
+  async function rebase(
+    current: PiSyncState,
+    folder: string,
+    base: DeviceSyncBase,
+    tail: readonly OpenedSyncEntry[]
+  ): Promise<SyncedItem[]> {
+    const disk = directView(folder)
+    const pace = createPacer()
+    const at = now().toISOString()
+    const snapshot = new Map<string, SyncHead[]>()
+    for (const head of base.heads) {
+      if (head.namespace !== 'files' || head.kind === 'rewrap') continue
+      const list = snapshot.get(head.itemId)
+      if (list) list.push(head)
+      else snapshot.set(head.itemId, [head])
+    }
+    const named = new Set(tail.filter((entry) => entry.namespace === 'files').map((e) => e.itemId))
+    const gone: SyncedItem[] = []
+    const retire = (item: SyncedItem, keep: ReadonlySet<string>) => {
+      for (const head of item.heads)
+        if (
+          head.kind === 'put' &&
+          !keep.has(head.objectId) &&
+          !current.superseded.some((entry) => entry.objectId === head.objectId)
+        )
+          current.superseded.push({ objectId: head.objectId, at })
+    }
+    for (const item of Object.values(current.items)) {
+      await pace()
+      const heads = snapshot.get(item.itemId)
+      if (heads) {
+        snapshot.delete(item.itemId)
+        retire(item, new Set(heads.flatMap((head) => (head.kind === 'put' ? [head.objectId] : []))))
+        if (!item.base && item.heads.length > 0 && (await locallyModified(disk, item)))
+          item.base = headIds(item)
+        if (item.sent && heads.some((head) => head.entryId === item.sent)) delete item.sent
+        item.heads = heads
+        continue
+      }
+      // Not written yet, or written after the checkpoint: the tail folds it.
+      if (item.heads.length === 0 || named.has(item.itemId)) continue
+      retire(item, new Set())
+      const modified = await locallyModified(disk, item)
+      item.heads = []
+      delete item.sent
+      if (modified && item.path && disk.stat(item.path)) {
+        // Sent again as a new item version on nothing, by the next push.
+        item.base = []
+        delete item.metadata
+        delete item.entryId
+        delete item.objectId
+        delete item.dataKey
+      } else if (item.path || item.sha256) {
+        item.pendingCheckpointDelete = true
+        gone.push(item)
+      } else item.deletedAt ??= at
+    }
+    for (const [itemId, heads] of snapshot) current.items[itemId] = { itemId, heads }
+    return gone
+  }
+
+  /** Removes the files of items a rebase found deleted, once the rebased state is on disk. */
+  async function removeGone(current: PiSyncState, folder: string, gone: readonly SyncedItem[]) {
+    if (gone.length === 0) return
+    const retained = new Set<SyncedItem>()
+    let writesUsed: FolderWrites | undefined
+    await withWrites(current, folder, async (writes) => {
+      writesUsed = writes
+      for (const item of gone) {
+        const file = item.path ? writes.stat(item.path) : undefined
+        if (!file || !item.path) continue
+        if (await locallyModified(writes, item)) retained.add(item)
+        else writes.remove(item.path, file.metadata)
+      }
+    })
+    for (const item of gone) {
+      if (retained.has(item) || (item.path && writesUsed?.skippedRemovals.has(item.path))) {
+        // The user edited the file after checkpoint adoption, including during the batch flush.
+        item.base = []
+        // A changed identity is kept conservatively even if its bytes still match; force the
+        // next scan to publish it as a fresh version rather than leaving an untracked local file.
+        delete item.sha256
+        delete item.metadata
+        delete item.entryId
+        delete item.objectId
+        delete item.dataKey
+        delete item.pendingCheckpointDelete
+      } else forget(item)
+    }
   }
 
   /** Folds newly pulled entries onto each item's known heads. */
@@ -656,11 +775,25 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     sync: PiSyncClient,
     resolveConflicts: boolean
   ): Promise<boolean> {
+    // A saved checkpoint may have advanced the cursor before its local removals completed.
+    // Finish those first, including after a restart, before reading past that checkpoint.
+    const pending = Object.values(current.items).filter((item) => item.pendingCheckpointDelete)
+    if (pending.length > 0) {
+      await removeGone(current, folder, pending)
+      save()
+      await stateSaved()
+    }
     const pulled = await sync.pull(current.cursor)
     for (const rejected of pulled.rejected) log(rejected.code)
     // The writers record what came back before the cursor moves past it.
-    await options.publisher?.observe(pulled.entries)
-    options.rewrapper?.observe(pulled.entries, current.cursor, pulled.cursor)
+    await options.publisher?.observe([...(pulled.base?.heads ?? []), ...pulled.entries])
+    options.rewrapper?.observe(pulled.entries, current.cursor, pulled.cursor, pulled.base)
+    options.checkpointer?.observe(pulled, current.cursor)
+    let gone: SyncedItem[] = []
+    if (pulled.base) {
+      log('SYNC_LOG_COMPACTED_ADOPTED')
+      gone = await rebase(current, folder, pulled.base, pulled.entries)
+    }
     await foldIn(current, folder, pulled.entries)
     // The folded heads and the cursor are saved before any file is written: a file changed in
     // place by a step that never finished is then recognised as the version that landed.
@@ -668,6 +801,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     // A turn first: a save after a large fold serializes every item it changed.
     await nextTurn()
     save()
+    await removeGone(current, folder, gone)
     // Each file the step writes is recorded in the state only once the whole batch is flushed;
     // a failed flush saves nothing of it, and the next round writes those files again.
     const resolutions = await withWrites(current, folder, (writes) =>
@@ -746,7 +880,12 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       // the round is not synced until the queue is empty, and this throws why it is not.
       await deliverQueued(sync)
       await release(current, sync)
+      // The primary's checkpoint, when its gates allow; it never fails the round.
+      await options.checkpointer?.write(sync).catch((error: unknown) => log(codeOf(error)))
       await stateSaved()
+      // The cursor is on disk: tell Adea how far this device read, so pruning never strands it.
+      // Best effort and quiet against a Control Plane from before compaction.
+      await sync.ack?.(current.cursor)
       approval = undefined
       verifyState()
       return { status: 'synced' }

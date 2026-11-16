@@ -92,6 +92,14 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   The only Agent profile pin Adea admits is the built-in device lead pin,
   which the user's own Pi host publishes; any other pin is refused with
   `503 CONTROL_PLANE_UNAVAILABLE` and reads as `unavailable`.
+- **Device sync readers.** The sync worker forwards `log/checkpoint`,
+  `log/checkpoint/register` (from the keyring's primary key only, else
+  `403 SYNC_AUTHOR_NOT_PRIMARY`) and `log/ack`, naming the verified caller
+  as `readerKeyId` on the checkpoint read and the acknowledgement. It names
+  the reader on `log/read` too only when the deployment sets
+  `DEVICE_SYNC_READER_KEY_ID=enabled`: a Control Plane from before log
+  compaction (CP !84) refuses the field there and every pull would fail.
+  Leave it unset until that Control Plane is deployed.
 - **Provider keys never reach a hosted Control Plane.** Model provider API
   keys (Workspace settings › Connections › Providers) live only in the
   vault of the Pi host on the workspace's machine. No Adea web route accepts

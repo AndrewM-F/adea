@@ -5,13 +5,15 @@ import {
   type RelaySigningKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import {
+  assertSyncCheckpoint,
   assertSyncLogAdvances,
+  assertSyncLogContiguous,
   DeviceSyncError,
-  type DeviceSyncErrorCode,
   foldSyncItems,
   generateSyncDataKey,
   MAX_SYNC_BATCH,
   MAX_SYNC_LOG_PAGE,
+  MAX_SYNC_OBJECT_BYTES,
   newSyncEntryId,
   newSyncObjectId,
   nextSyncHlc,
@@ -19,11 +21,18 @@ import {
   openSyncBlob,
   openSyncDataKey,
   openSyncEntry,
+  openSyncLogEntry,
+  parseSyncSnapshot,
   sealSyncBlob,
   sealSyncDataKey,
   sealSyncEntry,
+  sealedBlobLength,
   signSyncRequest,
+  splitSyncSnapshot,
+  SyncAckResponseSchema,
   SyncAppendResponseSchema,
+  SyncCheckpointRegisterResponseSchema,
+  SyncCheckpointResponseSchema,
   SyncCommitResponseSchema,
   SyncDownloadResponseSchema,
   SyncLogPageSchema,
@@ -34,10 +43,13 @@ import {
   syncAuthor,
   type SignedSyncEntry,
   type StoredSyncEntry,
+  type SyncCheckpointEntry,
   type SyncEntry,
   type SyncHlc,
   type SyncItemState,
+  type SyncLogEntry,
   type SyncNamespace,
+  type SyncRegisteredCheckpoint,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import {
@@ -66,6 +78,9 @@ export type DeviceSyncAction =
   | 'append'
   | 'log'
   | 'usage'
+  | 'checkpoint'
+  | 'register'
+  | 'ack'
 
 /**
  * Why Adea or the object store refused a sync call. `code` is the server's (`SYNC_*`,
@@ -81,6 +96,48 @@ export class DeviceSyncRequestError extends Error {
     this.name = 'DeviceSyncRequestError'
   }
 }
+
+/**
+ * Adea pruned the log below the cursor a read asked from (`SYNC_LOG_COMPACTED`, sync-compaction
+ * design 2.5): the read never returns a partial page, and the device bootstraps from the latest
+ * registered checkpoint instead. `pull` does that itself; this reaches a caller only when no
+ * checkpoint could be adopted after a few tries.
+ */
+export class DeviceSyncCompactedError extends DeviceSyncRequestError {
+  constructor(readonly afterSeq: number) {
+    super('SYNC_LOG_COMPACTED', 409)
+    this.name = 'DeviceSyncCompactedError'
+  }
+}
+
+/**
+ * A primary-signed checkpoint this device verified and opened: every live head of the log through
+ * `throughSeq`, from the sealed snapshot. A reader adopting it replaces what it folded from the log
+ * up to there with `heads`, then folds the tail after `throughSeq` on top.
+ */
+export type DeviceSyncBase = Readonly<{
+  /** The checkpoint entry as Adea stored and registered it (sealed), for a device's index. */
+  checkpoint: SyncRegisteredCheckpoint
+  /** The snapshot's parts as sealed blobs, in order, for a device's index. */
+  parts: readonly Uint8Array[]
+  throughSeq: number
+  /** The live heads (puts and deletes) the snapshot holds, opened, each with its author. */
+  heads: readonly OpenedSyncEntry[]
+  /** The log seq of each head, by entry id. */
+  headSeqs: Readonly<Record<string, number>>
+}>
+
+/** One sealed object of a checkpoint snapshot, as the checkpoint entry names it. */
+export type DeviceSyncSnapshotPart = SyncCheckpointEntry['snapshot']['parts'][number]
+
+/** What a checkpoint entry says besides what the client fills in (version, kind, clock). */
+export type DeviceSyncCheckpointFields = Omit<
+  SyncCheckpointEntry,
+  'entryVersion' | 'kind' | 'namespace' | 'hlc'
+>
+
+/** How long acknowledgements pause after Adea answers that it cannot take them. */
+export const SYNC_ACK_PAUSE_MS = 15 * 60_000
 
 /** An entry the log served that this device refused to apply, and why. */
 export type RejectedSyncEntry = Readonly<{
@@ -101,6 +158,12 @@ export type DeviceSyncPull = Readonly<{
   waitingForKey: boolean
   /** Every entry read up to `cursor` exactly as Adea served it (sealed), for a device's index. */
   sealed: readonly StoredSyncEntry[]
+  /**
+   * Set when the log was pruned below the cursor asked from and this pull adopted the latest
+   * checkpoint instead: what was folded before is replaced by `base.heads`, and `entries`,
+   * `rejected` and `sealed` are the tail after `base.throughSeq` only.
+   */
+  base?: DeviceSyncBase
 }>
 
 /** What a device's index shows of a write it has not delivered: never a path or a byte. */
@@ -206,35 +269,15 @@ export type DeviceSyncOptions = Readonly<{
   outbox?: DeviceSyncOutboxStore
 }>
 
-// TODO: runtime-gateway-protocol 1.17.4 (control-plane main) names these codes, checks contiguity
-// itself (`assertSyncLogContiguous`) and folds with `primarySigningKeyId`; use those and drop the
-// casts once Adea pins it. 1.17.1's error code type predates them.
-const truncated = () => new DeviceSyncError('SYNC_LOG_TRUNCATED' as DeviceSyncErrorCode)
-const notPrimary = () => new DeviceSyncError('SYNC_AUTHOR_NOT_PRIMARY' as DeviceSyncErrorCode)
-
 /**
- * Refuses a log page with a hole (sync-compaction design 2.5). The server allocates seqs without
- * gaps and pruning removes only a prefix, so a page after `cursor` starts at `cursor + 1` and steps
- * by one; anything else means an entry was withheld (`SYNC_LOG_TRUNCATED`) or the log went back
- * (`SYNC_LOG_ROLLED_BACK`). An empty page while the head is past the cursor is a pull ended early,
- * not the end of the log.
+ * Only the keyring's primary rewraps (recovery design G4): another key's rewrap could seal a
+ * different data key for someone else's object and make it unreadable. The protocol's fold drops
+ * such a rewrap (`foldSyncItems(entries, { primarySigningKeyId })`); this client refuses it one
+ * step earlier, when it is opened, so the views that keep opened entries without folding them
+ * (an index's compaction, the primary's rewrap view, the desktop library's kept state) never hold
+ * one either.
  */
-function assertSyncLogContiguous(
-  cursor: number,
-  page: readonly Readonly<{ seq: number }>[],
-  headSeq?: number
-): void {
-  let previous = cursor
-  for (const entry of page) {
-    if (entry.seq <= previous) throw new DeviceSyncError('SYNC_LOG_ROLLED_BACK')
-    if (entry.seq !== previous + 1) throw truncated()
-    previous = entry.seq
-  }
-  if (headSeq !== undefined) {
-    if (headSeq < previous) throw new DeviceSyncError('SYNC_LOG_ROLLED_BACK')
-    if (page.length === 0 && headSeq > cursor) throw truncated()
-  }
-}
+const notPrimary = () => new DeviceSyncError('SYNC_AUTHOR_NOT_PRIMARY')
 
 const codeOf = (error: unknown) =>
   error instanceof DeviceSyncRequestError || error instanceof DeviceSyncError
@@ -395,9 +438,13 @@ export function createDeviceSync(options: DeviceSyncOptions) {
 
   /** Appends one entry at once, outside the queue: for rewraps, which a retry may simply repeat. */
   async function append(entry: SyncEntry): Promise<number> {
-    const signed = await seal(entry, await newestKey())
+    return appendSigned(await seal(entry, await newestKey()))
+  }
+
+  /** Appends one sealed entry as it is; Adea answers the same seq for a repeat of the same bytes. */
+  async function appendSigned(signed: SignedSyncEntry): Promise<number> {
     const answer = await call('append', { entries: [signed] }, SyncAppendResponseSchema)
-    const stored = answer.entries.find((candidate) => candidate.entryId === entry.entryId)
+    const stored = answer.entries.find((candidate) => candidate.entryId === signed.entryId)
     if (!stored) throw new DeviceSyncRequestError('SYNC_RESPONSE_INVALID', 200)
     return stored.seq
   }
@@ -415,7 +462,7 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     }
   }
 
-  async function seal(entry: SyncEntry, key: ContentKey): Promise<SignedSyncEntry> {
+  async function seal(entry: SyncLogEntry, key: ContentKey): Promise<SignedSyncEntry> {
     return sealSyncEntry({
       contentKey: key,
       workspaceId: options.controlPlaneWorkspaceId,
@@ -424,17 +471,28 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     })
   }
 
+  // The primary of the keyring this client last opened entries with: folds take rewraps from it only.
+  let primarySigningKeyId: string | undefined
+
   async function openOne(
     stored: unknown,
     keyring: AuthorizedSenderKeyring
-  ): Promise<OpenedSyncEntry> {
-    const opened = await openSyncEntry({
+  ): Promise<OpenedSyncEntry | undefined> {
+    const opened = await openSyncLogEntry({
       workspaceId: options.controlPlaneWorkspaceId,
       keyring,
       entry: stored,
       contentKey,
     })
     hlc = observeSyncHlc(hlc, opened.hlc)
+    if (opened.kind === 'rewrap' && opened.authorKeyId !== keyring.primarySigningKeyId)
+      throw notPrimary()
+    // A checkpoint read in the tail is never folded as an item (design 2.5): it is checked like any
+    // checkpoint (only the primary writes one) and otherwise stepped past.
+    if (opened.kind === 'checkpoint') {
+      if (opened.authorKeyId !== keyring.primarySigningKeyId) throw notPrimary()
+      return undefined
+    }
     return opened
   }
 
@@ -447,15 +505,12 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     const entries: OpenedSyncEntry[] = []
     const rejected: RejectedSyncEntry[] = []
     const read: StoredSyncEntry[] = []
+    primarySigningKeyId = keyring.primarySigningKeyId
     let cursor = from
     for (const entry of stored) {
       try {
         const opened = await openOne(entry, keyring)
-        // Only the primary rewraps (recovery design G4): another key's rewrap could seal a
-        // different data key for someone else's object and make it unreadable.
-        if (opened.kind === 'rewrap' && opened.authorKeyId !== keyring.primarySigningKeyId)
-          throw notPrimary()
-        entries.push(opened)
+        if (opened) entries.push(opened)
       } catch (error) {
         if (!(error instanceof DeviceSyncError)) throw error
         // This device has not received that content key yet: stop before the entry, so the
@@ -469,6 +524,190 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     }
     return { entries, rejected, cursor, waitingForKey: false, read }
   }
+
+  /** Reads the log after `from` to its head; `floor` is the cursor below which a head is a rollback. */
+  async function pullFrom(
+    from: number,
+    floor: number,
+    keyring: AuthorizedSenderKeyring,
+    limit: number
+  ): Promise<DeviceSyncPull> {
+    const entries: OpenedSyncEntry[] = []
+    const rejected: RejectedSyncEntry[] = []
+    const sealed: StoredSyncEntry[] = []
+    let cursor = from
+    for (;;) {
+      let page
+      try {
+        page = await call('log', { afterSeq: cursor, limit }, SyncLogPageSchema)
+      } catch (error) {
+        if (codeOf(error) === 'SYNC_LOG_COMPACTED') throw new DeviceSyncCompactedError(cursor)
+        throw error
+      }
+      if (page.headSeq < floor) throw new DeviceSyncError('SYNC_LOG_ROLLED_BACK')
+      assertSyncLogContiguous(cursor, page.entries, page.headSeq)
+      see(page.entries)
+      const opened = await openInOrder(page.entries, keyring, cursor)
+      entries.push(...opened.entries)
+      rejected.push(...opened.rejected)
+      sealed.push(...opened.read)
+      cursor = opened.cursor
+      if (opened.waitingForKey) return { entries, rejected, cursor, waitingForKey: true, sealed }
+      if (cursor >= page.headSeq || page.entries.length === 0) break
+    }
+    return { entries, rejected, cursor, waitingForKey: false, sealed }
+  }
+
+  /** Downloads a bounded sealed object; never buffers bytes beyond its committed size. */
+  async function download(objectId: string, expectedSize?: number): Promise<Uint8Array> {
+    const answer = await call('downloads', { objectIds: [objectId] }, SyncDownloadResponseSchema)
+    const found = answer.downloads.find((candidate) => candidate.objectId === objectId)
+    if (!found) throw new DeviceSyncRequestError('SYNC_OBJECT_NOT_COMMITTED', 404)
+    if (
+      !Number.isSafeInteger(found.size) ||
+      found.size > sealedBlobLength(MAX_SYNC_OBJECT_BYTES) ||
+      (expectedSize !== undefined && found.size !== expectedSize)
+    )
+      throw new DeviceSyncError('SYNC_BLOB_INVALID')
+    const response = await storage(found.url, { method: 'GET' })
+    const reader = response.body?.getReader()
+    if (!reader) throw new DeviceSyncError('SYNC_BLOB_INVALID')
+    const chunks: Uint8Array[] = []
+    let total = 0
+    let complete = false
+    try {
+      for (;;) {
+        const part = await reader.read()
+        if (part.done) {
+          complete = true
+          break
+        }
+        if (!part.value) continue
+        total += part.value.byteLength
+        if (total > found.size) throw new DeviceSyncError('SYNC_BLOB_INVALID')
+        chunks.push(part.value)
+      }
+    } finally {
+      if (!complete) void reader.cancel().catch(() => undefined)
+    }
+    if (total !== found.size) throw new DeviceSyncError('SYNC_BLOB_INVALID')
+    const sealed = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      sealed.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return sealed
+  }
+
+  /** Opens a sealed object with its sealed data key; checks the digest when one is given. */
+  async function openObject(ref: DeviceSyncObjectRef, sealed: Uint8Array): Promise<Uint8Array> {
+    const key = await contentKey(ref.dataKey.ckv)
+    if (!key) throw new DeviceSyncError('SYNC_KEY_UNAVAILABLE')
+    const dataKey = await openSyncDataKey(key, binding(ref.objectId), ref.dataKey)
+    try {
+      const plaintext = await openSyncBlob(dataKey, binding(ref.objectId), sealed)
+      if (ref.plaintextSha256 !== undefined && (await sha256(plaintext)) !== ref.plaintextSha256)
+        throw new DeviceSyncError('SYNC_BLOB_INVALID')
+      return plaintext
+    } finally {
+      dataKey.fill(0)
+    }
+  }
+
+  /**
+   * Verifies and opens a registered checkpoint and its sealed snapshot parts (design 2.5, `adopt`):
+   * the entry must be the primary's, match what Adea registered, cover at least `cursor`, and sit
+   * at or above Adea's floor (`assertSyncCheckpoint`); the snapshot must hash to what the signed
+   * entry says and repeat its workspace, entry and seq (`parseSyncSnapshot`). Nothing is fetched.
+   */
+  async function openBase(
+    input: Readonly<{
+      checkpoint: SyncRegisteredCheckpoint
+      parts: readonly Uint8Array[]
+      floorSeq: number
+      cursor: number
+    }>
+  ): Promise<DeviceSyncBase> {
+    const opened = await openCheckpoint(input.checkpoint, input.floorSeq, input.cursor)
+    return openSnapshot(opened, input.checkpoint, input.parts)
+  }
+
+  /** Opens a registered checkpoint entry and checks it (`assertSyncCheckpoint`), nothing else. */
+  async function openCheckpoint(
+    registered: SyncRegisteredCheckpoint,
+    floorSeq: number,
+    cursor: number
+  ): Promise<SyncCheckpointEntry & { readonly authorKeyId: string }> {
+    const keyring = await options.keyring()
+    const {
+      throughSeq: _throughSeq,
+      prevEntryId: _prevEntryId,
+      partObjectIds: _partObjectIds,
+      registeredAt: _registeredAt,
+      ...stored
+    } = registered
+    const entry = await openSyncLogEntry({
+      workspaceId: options.controlPlaneWorkspaceId,
+      keyring,
+      entry: stored,
+      contentKey,
+    })
+    if (entry.kind !== 'checkpoint') throw new DeviceSyncError('SYNC_CHECKPOINT_INVALID')
+    assertSyncCheckpoint({ keyring, entry, registered, floorSeq, cursor })
+    primarySigningKeyId = keyring.primarySigningKeyId
+    return entry
+  }
+
+  /** Opens a checked checkpoint's sealed snapshot parts and parses the heads they hold. */
+  async function openSnapshot(
+    entry: SyncCheckpointEntry,
+    registered: SyncRegisteredCheckpoint,
+    parts: readonly Uint8Array[]
+  ): Promise<DeviceSyncBase> {
+    if (parts.length !== entry.snapshot.parts.length)
+      throw new DeviceSyncError('SYNC_CHECKPOINT_INVALID')
+    const plaintext: Uint8Array[] = []
+    for (const [index, part] of entry.snapshot.parts.entries())
+      plaintext.push(await openObject(part, parts[index]!))
+    const { snapshot, heads } = await parseSyncSnapshot({
+      workspaceId: options.controlPlaneWorkspaceId,
+      checkpoint: entry,
+      parts: plaintext,
+    })
+    see([registered])
+    hlc = observeSyncHlc(hlc, entry.hlc)
+    for (const head of heads) hlc = observeSyncHlc(hlc, head.hlc)
+    return {
+      checkpoint: registered,
+      parts,
+      throughSeq: entry.throughSeq,
+      heads,
+      headSeqs: Object.fromEntries(
+        snapshot.items.flatMap((item) => item.heads.map((head) => [head.entryId, head.seq]))
+      ),
+    }
+  }
+
+  /**
+   * Fetches the latest registered checkpoint, checks it for `cursor` before anything else is
+   * fetched, then downloads and opens its snapshot.
+   */
+  async function adopt(cursor: number): Promise<DeviceSyncBase> {
+    const answer = await call('checkpoint', {}, SyncCheckpointResponseSchema)
+    // Adea pruned past what any checkpoint covers: shown as an error, never as offline.
+    if (!answer.checkpoint) throw new DeviceSyncError('SYNC_CHECKPOINT_INVALID')
+    const entry = await openCheckpoint(answer.checkpoint, answer.floorSeq, cursor)
+    const parts: Uint8Array[] = []
+    for (const part of entry.snapshot.parts)
+      parts.push(await download(part.objectId, sealedBlobLength(part.size)))
+    return openSnapshot(entry, answer.checkpoint, parts)
+  }
+
+  // Acknowledgements are best effort: the highest seq Adea took, and a pause after it said it
+  // cannot take them (a Control Plane from before compaction answers 404 or 503).
+  let acked = 0
+  let ackPausedUntil = Number.NEGATIVE_INFINITY
 
   async function tick(): Promise<SyncHlc> {
     hlc = nextSyncHlc(hlc, now().getTime(), (await options.signingKey()).keyId)
@@ -1014,29 +1253,136 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     /**
      * Reads the log after `afterSeq` up to its head, verifying each entry against the keyring and
      * opening it with the content key version it names. A head below `afterSeq` is a rollback and
-     * throws. Clocks seen are folded into this device's clock.
+     * throws, and so does a page with a hole. Clocks seen are folded into this device's clock.
+     *
+     * When Adea pruned the log below `afterSeq` (`SYNC_LOG_COMPACTED`), this adopts the latest
+     * registered checkpoint, checked as `openBase` describes, and reads the tail after it: the
+     * answer then carries `base`, which replaces everything folded up to `base.throughSeq`.
      */
     async pull(afterSeq: number, limit = MAX_SYNC_LOG_PAGE): Promise<DeviceSyncPull> {
       const keyring = await options.keyring()
-      const entries: OpenedSyncEntry[] = []
-      const rejected: RejectedSyncEntry[] = []
-      const sealed: StoredSyncEntry[] = []
-      let cursor = afterSeq
-      for (;;) {
-        const page = await call('log', { afterSeq: cursor, limit }, SyncLogPageSchema)
-        if (page.headSeq < afterSeq) throw new DeviceSyncError('SYNC_LOG_ROLLED_BACK')
-        assertSyncLogContiguous(cursor, page.entries, page.headSeq)
-        see(page.entries)
-        const opened = await openInOrder(page.entries, keyring, cursor)
-        entries.push(...opened.entries)
-        rejected.push(...opened.rejected)
-        sealed.push(...opened.read)
-        cursor = opened.cursor
-        if (opened.waitingForKey) return { entries, rejected, cursor, waitingForKey: true, sealed }
-        if (cursor >= page.headSeq || page.entries.length === 0) break
+      let adopted: DeviceSyncBase | undefined
+      // A prune that lands between the checkpoint read and the tail read is retried, a few times.
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const tail = await pullFrom(adopted?.throughSeq ?? afterSeq, afterSeq, keyring, limit)
+          return adopted ? { ...tail, base: adopted } : tail
+        } catch (error) {
+          if (!(error instanceof DeviceSyncCompactedError) || attempt >= 2) throw error
+          adopted = await adopt(afterSeq)
+        }
       }
-      return { entries, rejected, cursor, waitingForKey: false, sealed }
     },
+
+    /**
+     * The latest registered checkpoint, the one before it, the floor and the head, as Adea answers
+     * them (unverified: `openBase` checks a checkpoint). A Control Plane from before compaction
+     * has no such route and the call throws.
+     */
+    checkpoint: () => call('checkpoint', {}, SyncCheckpointResponseSchema),
+
+    /** Verifies and opens a checkpoint a device kept (its index), exactly as a fresh pull would. */
+    openBase,
+
+    /**
+     * Tells Adea this reader has durably applied the log through `appliedSeq`, so pruning never
+     * strands it (design 2.5). Call it only after the cursor is saved. Best effort: it never
+     * throws, sends nothing unless the seq moved past the last one taken, and pauses for
+     * `SYNC_ACK_PAUSE_MS` after Adea answers that it cannot take acknowledgements at all.
+     */
+    async ack(appliedSeq: number): Promise<boolean> {
+      if (appliedSeq <= acked || now().getTime() < ackPausedUntil) return false
+      try {
+        const answer = await call('ack', { appliedSeq }, SyncAckResponseSchema)
+        acked = Math.max(acked, answer.appliedSeq, appliedSeq)
+        return true
+      } catch (error) {
+        if (
+          error instanceof DeviceSyncRequestError &&
+          (error.status === 404 || error.status === 501 || error.status === 503)
+        )
+          ackPausedUntil = now().getTime() + SYNC_ACK_PAUSE_MS
+        return false
+      }
+    },
+
+    /**
+     * Seals a snapshot (the canonical bytes `encodeSyncSnapshot` gives) as one or more objects,
+     * each under a fresh data key sealed under the newest content key version, and uploads and
+     * commits them. Answers the parts a checkpoint entry names, in order.
+     */
+    async uploadSnapshot(bytes: Uint8Array): Promise<DeviceSyncSnapshotPart[]> {
+      const key = await newestKey()
+      const parts: DeviceSyncSnapshotPart[] = []
+      for (const plaintext of splitSyncSnapshot(bytes)) {
+        const objectId = newSyncObjectId()
+        const dataKey = generateSyncDataKey()
+        try {
+          const blob = await sealSyncBlob(dataKey, binding(objectId), plaintext)
+          const ciphertextSha256 = await sha256(blob)
+          const upload = await call(
+            'uploads',
+            { objectId, size: blob.byteLength, ciphertextSha256 },
+            SyncUploadResponseSchema
+          )
+          if (upload.objectId !== objectId)
+            throw new DeviceSyncRequestError('SYNC_RESPONSE_INVALID', 200)
+          await storage(upload.url, {
+            method: 'PUT',
+            headers: upload.headers,
+            body: blob as Uint8Array<ArrayBuffer>,
+          })
+          const committed = await call('commits', { objectId }, SyncCommitResponseSchema)
+          if (committed.objectId !== objectId || committed.size !== blob.byteLength)
+            throw new DeviceSyncRequestError('SYNC_RESPONSE_INVALID', 200)
+          parts.push({
+            objectId,
+            dataKey: await sealSyncDataKey(key, binding(objectId), dataKey),
+            plaintextSha256: await sha256(plaintext),
+            size: plaintext.byteLength,
+          })
+        } finally {
+          dataKey.fill(0)
+        }
+      }
+      return parts
+    },
+
+    /**
+     * Seals a checkpoint entry under the newest content key version, signed by this device, with a
+     * fresh clock reading. Only the keyring's primary writes one; any other key is refused before
+     * anything is sealed. Keep the result: `appendSealed` resends exactly these bytes on a retry.
+     */
+    async sealCheckpoint(fields: DeviceSyncCheckpointFields): Promise<SignedSyncEntry> {
+      const [keyring, signer] = await Promise.all([options.keyring(), options.signingKey()])
+      if (signer.keyId !== keyring.primarySigningKeyId) throw notPrimary()
+      return seal(
+        {
+          ...fields,
+          entryVersion: 2,
+          kind: 'checkpoint',
+          namespace: 'files',
+          hlc: await tick(),
+        },
+        await newestKey()
+      )
+    },
+
+    /** Appends one sealed entry outside the queue; a repeat of the same bytes answers the same seq. */
+    appendSealed: appendSigned,
+
+    /**
+     * Registers an appended checkpoint (compare-and-set on `prevEntryId`). A stale `prevEntryId`
+     * throws `SYNC_CHECKPOINT_CONFLICT`; the worker refuses any key but the primary's.
+     */
+    registerCheckpoint: (
+      body: Readonly<{
+        entryId: string
+        throughSeq: number
+        prevEntryId: string | null
+        partObjectIds?: readonly string[]
+      }>
+    ) => call('register', body, SyncCheckpointRegisterResponseSchema),
 
     /**
      * Opens entries a device kept from earlier pulls (its index), checked against today's keyring
@@ -1056,33 +1402,16 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       }
     },
 
-    /** Item states from opened entries: the winning version, conflicts and missing parents. */
+    /**
+     * Item states from opened entries: the winning version, conflicts and missing parents. A
+     * rewrap counts only from the primary of the keyring this client last opened entries with.
+     */
     fold: (entries: Iterable<OpenedSyncEntry>): Map<string, SyncItemState> =>
-      foldSyncItems(entries),
+      foldSyncItems(entries, primarySigningKeyId === undefined ? {} : { primarySigningKeyId }),
 
     /** Downloads one object straight from the store and opens it with its sealed data key. */
     async getObject(ref: DeviceSyncObjectRef): Promise<Uint8Array> {
-      const answer = await call(
-        'downloads',
-        { objectIds: [ref.objectId] },
-        SyncDownloadResponseSchema
-      )
-      const download = answer.downloads.find((candidate) => candidate.objectId === ref.objectId)
-      if (!download) throw new DeviceSyncRequestError('SYNC_OBJECT_NOT_COMMITTED', 404)
-      const key = await contentKey(ref.dataKey.ckv)
-      if (!key) throw new DeviceSyncError('SYNC_KEY_UNAVAILABLE')
-      const dataKey = await openSyncDataKey(key, binding(ref.objectId), ref.dataKey)
-      try {
-        const response = await storage(download.url, { method: 'GET' })
-        const sealed = new Uint8Array(await response.arrayBuffer())
-        if (sealed.byteLength !== download.size) throw new DeviceSyncError('SYNC_BLOB_INVALID')
-        const plaintext = await openSyncBlob(dataKey, binding(ref.objectId), sealed)
-        if (ref.plaintextSha256 !== undefined && (await sha256(plaintext)) !== ref.plaintextSha256)
-          throw new DeviceSyncError('SYNC_BLOB_INVALID')
-        return plaintext
-      } finally {
-        dataKey.fill(0)
-      }
+      return openObject(ref, await download(ref.objectId))
     },
 
     /**
@@ -1131,6 +1460,23 @@ export function createDeviceSync(options: DeviceSyncOptions) {
           dataKey: resealed,
         })
         return { entryId, seq, hlc: clock, dataKey: resealed }
+      } finally {
+        dataKey.fill(0)
+      }
+    },
+
+    /**
+     * An object's data key sealed again under the newest content key version, with nothing
+     * appended: what a checkpoint snapshot holds for each live put (design 2.7, step 2).
+     */
+    async resealDataKey(objectId: string, sealed: ContentSeal): Promise<ContentSeal> {
+      const key = await newestKey()
+      if (sealed.ckv === key.ckv) return sealed
+      const sealedUnder = await contentKey(sealed.ckv)
+      if (!sealedUnder) throw new DeviceSyncError('SYNC_KEY_UNAVAILABLE')
+      const dataKey = await openSyncDataKey(sealedUnder, binding(objectId), sealed)
+      try {
+        return await sealSyncDataKey(key, binding(objectId), dataKey)
       } finally {
         dataKey.fill(0)
       }

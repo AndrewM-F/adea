@@ -3,6 +3,7 @@ import type {
   StoredSyncEntry,
   SyncHlc,
   SyncNamespace,
+  SyncRegisteredCheckpoint,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 /**
@@ -66,11 +67,23 @@ export interface DeviceSyncOutboxStore {
   land(entryId: string, original: QueuedSyncWrite): Promise<void>
 }
 
+/**
+ * A checkpoint the device adopted after Adea compacted its log (sync-compaction design 2.6): the
+ * registered checkpoint entry and its snapshot parts, sealed, exactly as Adea served them. The
+ * kept entries are the tail after its `throughSeq`.
+ */
+export type DeviceSyncLogBase = Readonly<{
+  checkpoint: SyncRegisteredCheckpoint
+  parts: readonly Uint8Array[]
+}>
+
 /** The log a device has read, as Adea served it: sealed entries up to `cursor`. */
 export type DeviceSyncLogSnapshot = Readonly<{
   /** The highest seq read: where the next pull starts, and the floor below which a head is a rollback. */
   cursor: number
   hlc?: SyncHlc
+  /** The checkpoint the entries continue from, once the device adopted one. */
+  base?: DeviceSyncLogBase
   entries: readonly StoredSyncEntry[]
   /** When this device last finished a pull, as an ISO time. */
   syncedAt?: string
@@ -82,6 +95,12 @@ export interface DeviceSyncLogStore {
   cursor(): Promise<number>
   /** Adds the entries a pull read and moves the cursor; a cursor below the stored one is refused. */
   append(update: DeviceSyncLogSnapshot): Promise<void>
+  /**
+   * In one durable step: forgets every kept entry, keeps `base` and the entries after its
+   * `throughSeq` up to `cursor`, and moves the cursor. A cursor below the stored one is refused,
+   * as `append` refuses it.
+   */
+  rebase(update: DeviceSyncLogSnapshot & Readonly<{ base: DeviceSyncLogBase }>): Promise<void>
 }
 
 /** A device's sync index: the log it read and the writes it queued. */
@@ -100,6 +119,25 @@ export class DeviceSyncIndexError extends Error {
 }
 
 const copyBytes = (bytes: Uint8Array): Uint8Array => new Uint8Array(bytes)
+
+/** A rebase as the stored log it leaves: the base and the entries after it, up to the cursor. */
+function rebasedSyncLog(
+  stored: DeviceSyncLogSnapshot,
+  update: DeviceSyncLogSnapshot & Readonly<{ base: DeviceSyncLogBase }>
+): DeviceSyncLogSnapshot {
+  if (update.cursor < stored.cursor) throw new DeviceSyncIndexError('SYNC_INDEX_ROLLED_BACK')
+  const from = update.base.checkpoint.throughSeq
+  return mergeSyncLog(
+    { cursor: from, base: update.base, entries: [] },
+    {
+      ...update,
+      ...((update.hlc ?? stored.hlc) ? { hlc: update.hlc ?? stored.hlc } : {}),
+      ...((update.syncedAt ?? stored.syncedAt)
+        ? { syncedAt: update.syncedAt ?? stored.syncedAt }
+        : {}),
+    }
+  )
+}
 
 function copyWrite(write: QueuedSyncWrite): QueuedSyncWrite {
   return structuredClone({
@@ -122,6 +160,7 @@ export function mergeSyncLog(
     .filter((entry, index, sorted) => index === 0 || sorted[index - 1]!.seq !== entry.seq)
   return {
     cursor: update.cursor,
+    ...(stored.base ? { base: stored.base } : {}),
     entries: [...stored.entries, ...added],
     ...((update.hlc ?? stored.hlc) ? { hlc: update.hlc ?? stored.hlc } : {}),
     ...((update.syncedAt ?? stored.syncedAt)
@@ -140,6 +179,9 @@ export function createMemorySyncIndex(): DeviceSyncIndex {
       cursor: async () => log.cursor,
       async append(update) {
         log = mergeSyncLog(log, structuredClone(update))
+      },
+      async rebase(update) {
+        log = rebasedSyncLog(log, structuredClone(update))
       },
     },
     outbox: {
@@ -173,7 +215,13 @@ export function createMemorySyncIndex(): DeviceSyncIndex {
 const LOG_STORE = 'log'
 const META_STORE = 'meta'
 const OUTBOX_STORE = 'outbox'
-const INDEX_DB_VERSION = 1
+/** One row, the adopted checkpoint (`DeviceSyncLogBase`); added in version 2. */
+const BASE_STORE = 'base'
+/**
+ * 2: the `base` store (sync-compaction design 2.6). Raising it is one way: a build from before it
+ * fails to open the index (`VersionError`) and reads the log from Adea instead.
+ */
+const INDEX_DB_VERSION = 2
 
 /** The IndexedDB database name for one workspace's sync index. */
 export const syncIndexDatabaseName = (controlPlaneWorkspaceId: string) =>
@@ -200,6 +248,11 @@ function finished(transaction: IDBTransaction): Promise<void> {
 
 type OutboxRow = QueuedSyncWrite & { order: number }
 type MetaRow = { key: 'log'; cursor: number; hlc?: SyncHlc; syncedAt?: string; nextOrder: number }
+type BaseRow = {
+  key: 'base'
+  checkpoint: SyncRegisteredCheckpoint
+  parts: readonly Uint8Array[]
+}
 
 async function meta(transaction: IDBTransaction): Promise<MetaRow> {
   const row = (await done(transaction.objectStore(META_STORE).get('log'))) as MetaRow | undefined
@@ -229,6 +282,8 @@ export function createIndexedDbSyncIndex(
           const outbox = db.createObjectStore(OUTBOX_STORE, { keyPath: 'entryId' })
           outbox.createIndex('order', 'order')
         }
+        if (!db.objectStoreNames.contains(BASE_STORE))
+          db.createObjectStore(BASE_STORE, { keyPath: 'key' })
       })
       request.addEventListener('success', () => {
         const db = request.result
@@ -256,14 +311,18 @@ export function createIndexedDbSyncIndex(
       },
       async read() {
         const db = await database()
-        const transaction = db.transaction([LOG_STORE, META_STORE], 'readonly')
-        const [row, entries] = await Promise.all([
+        const transaction = db.transaction([LOG_STORE, META_STORE, BASE_STORE], 'readonly')
+        const [row, entries, base] = await Promise.all([
           meta(transaction),
           done(transaction.objectStore(LOG_STORE).getAll()) as Promise<StoredSyncEntry[]>,
+          done(transaction.objectStore(BASE_STORE).get('base')) as Promise<BaseRow | undefined>,
         ])
         return {
           cursor: row.cursor,
-          entries: entries.filter((entry) => entry.seq <= row.cursor),
+          ...(base ? { base: { checkpoint: base.checkpoint, parts: base.parts } } : {}),
+          entries: entries.filter(
+            (entry) => entry.seq <= row.cursor && (!base || entry.seq > base.checkpoint.throughSeq)
+          ),
           ...(row.hlc ? { hlc: row.hlc } : {}),
           ...(row.syncedAt ? { syncedAt: row.syncedAt } : {}),
         }
@@ -289,6 +348,49 @@ export function createIndexedDbSyncIndex(
           const store = transaction.objectStore(LOG_STORE)
           for (const entry of update.entries)
             if (entry.seq > row.cursor && entry.seq <= update.cursor) store.put(entry)
+          transaction.objectStore(META_STORE).put({
+            ...row,
+            cursor: update.cursor,
+            ...((update.hlc ?? row.hlc) ? { hlc: update.hlc ?? row.hlc } : {}),
+            ...((update.syncedAt ?? row.syncedAt)
+              ? { syncedAt: update.syncedAt ?? row.syncedAt }
+              : {}),
+          } satisfies MetaRow)
+        })
+        try {
+          await commit
+        } catch (error) {
+          if (refused) throw new DeviceSyncIndexError('SYNC_INDEX_ROLLED_BACK')
+          throw error
+        }
+      },
+      async rebase(update) {
+        const db = await database()
+        const transaction = db.transaction([LOG_STORE, META_STORE, BASE_STORE], 'readwrite')
+        const commit = finished(transaction)
+        let refused = false
+        const read = transaction.objectStore(META_STORE).get('log')
+        read.addEventListener('success', () => {
+          const row: MetaRow = (read.result as MetaRow | undefined) ?? {
+            key: 'log',
+            cursor: 0,
+            nextOrder: 1,
+          }
+          if (update.cursor < row.cursor) {
+            refused = true
+            transaction.abort()
+            return
+          }
+          const from = update.base.checkpoint.throughSeq
+          const store = transaction.objectStore(LOG_STORE)
+          store.clear()
+          for (const entry of update.entries)
+            if (entry.seq > from && entry.seq <= update.cursor) store.put(entry)
+          transaction.objectStore(BASE_STORE).put({
+            key: 'base',
+            checkpoint: update.base.checkpoint,
+            parts: update.base.parts.map(copyBytes),
+          } satisfies BaseRow)
           transaction.objectStore(META_STORE).put({
             ...row,
             cursor: update.cursor,
@@ -366,10 +468,10 @@ export function createIndexedDbSyncIndex(
     },
     async clear() {
       const db = await database()
-      const transaction = db.transaction([LOG_STORE, META_STORE, OUTBOX_STORE], 'readwrite')
+      const stores = [LOG_STORE, META_STORE, OUTBOX_STORE, BASE_STORE]
+      const transaction = db.transaction(stores, 'readwrite')
       const commit = finished(transaction)
-      for (const store of [LOG_STORE, META_STORE, OUTBOX_STORE])
-        transaction.objectStore(store).clear()
+      for (const store of stores) transaction.objectStore(store).clear()
       await commit
     },
   }

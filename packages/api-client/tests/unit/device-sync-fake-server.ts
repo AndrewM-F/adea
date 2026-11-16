@@ -1,10 +1,18 @@
 // The in-memory Adea sync route and object store the device-sync client tests run against.
-import type { AuthorizedSenderKeyring } from '@adea-ai/runtime-gateway-protocol/device-relay'
+import {
+  sha256,
+  type AuthorizedSenderKeyring,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
 import {
   DeviceSyncError,
+  encodeSyncSnapshot,
+  newSyncEntryId,
   SYNC_REQUEST_HEADER,
   verifySyncRequest,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
+
+import type { createDeviceSync } from '../../src/device-sync'
+import { syncSnapshotItems } from '../../src/synced-library'
 
 export const adeaWorkspaceId = '6f1c2a3e-1b2c-4d5e-8f90-0a1b2c3d4e5f'
 export const workspaceId = 'wsp_sync-client-1'
@@ -28,6 +36,19 @@ export type SyncBody = {
   entries: Stored[]
   afterSeq: number
   limit?: number
+  entryId: string
+  throughSeq: number
+  prevEntryId: string | null
+  partObjectIds?: string[]
+  appliedSeq: number
+}
+
+/** A checkpoint as the fake Control Plane registered it. */
+export type Registered = Stored & {
+  throughSeq: number
+  prevEntryId: string | null
+  partObjectIds: string[]
+  registeredAt: string
 }
 
 /** An in-memory Adea sync route and object store that check what a real one checks. */
@@ -43,6 +64,15 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
   let servePage:
     | ((page: { entries: Stored[]; headSeq: number }, afterSeq: number) => unknown)
     | undefined
+  // Log compaction (sync-compaction design 2.3): rows at or below `floor` are pruned.
+  let floor = 0
+  const checkpoints: Registered[] = []
+  const acks: { readerKeyId: string; appliedSeq: number }[] = []
+  // How a server from before compaction answers its routes: an old worker (404) or an old
+  // Control Plane behind a new worker (503 CONTROL_PLANE_UNAVAILABLE).
+  let compaction: 'on' | 404 | 503 = 'on'
+  // Answers the next `log/checkpoint` read through this, once (a tampered or stale answer).
+  let serveCheckpoint: ((answer: Record<string, unknown>) => unknown) | undefined
   const fetch = async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input), 'https://octy.ink')
     const headers = new Headers(init.headers)
@@ -91,7 +121,12 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
       return json({ code: failure.code }, failure.status)
     }
     const request = JSON.parse(new TextDecoder().decode(body)) as SyncBody
-    switch (url.pathname.slice(route.length)) {
+    const action = url.pathname.slice(route.length)
+    if (compaction !== 'on' && ['checkpoint', 'register', 'ack'].includes(action))
+      return compaction === 404
+        ? json({ code: 'NOT_FOUND' }, 404)
+        : json({ code: 'CONTROL_PLANE_UNAVAILABLE' }, 503)
+    switch (action) {
       case 'uploads': {
         const { objectId, size, ciphertextSha256 } = request
         const checksum = Buffer.from(ciphertextSha256.slice(7), 'hex').toString('base64')
@@ -140,11 +175,48 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
       }
       case 'log': {
         const { afterSeq, limit = 500 } = request
+        // Never a partial page: a read below the floor is refused whole.
+        if (afterSeq < floor) return json({ code: 'SYNC_LOG_COMPACTED' }, 409)
         const page = {
           entries: log.filter((entry) => entry.seq > afterSeq).slice(0, limit),
           headSeq: log.length,
         }
         return json(servePage ? servePage(page, afterSeq) : page)
+      }
+      case 'checkpoint': {
+        const answer = {
+          checkpoint: checkpoints.at(-1) ?? null,
+          previous: checkpoints.at(-2) ?? null,
+          floorSeq: floor,
+          headSeq: log.length,
+        }
+        const serve = serveCheckpoint
+        serveCheckpoint = undefined
+        return json(serve ? serve(answer) : answer)
+      }
+      case 'register': {
+        const { entryId, throughSeq, prevEntryId, partObjectIds = [] } = request
+        const row = log.find((entry) => entry.entryId === entryId)
+        if (!row || row.authorKeyId !== author.senderKeyId || throughSeq >= row.seq)
+          return json({ code: 'SYNC_CHECKPOINT_INVALID' }, 409)
+        const latest = checkpoints.at(-1)
+        const answer = { entryId, seq: row.seq, throughSeq, prevEntryId }
+        if (latest?.entryId === entryId && latest.throughSeq === throughSeq) return json(answer)
+        if ((latest?.entryId ?? null) !== prevEntryId || throughSeq <= (latest?.throughSeq ?? -1))
+          return json({ code: 'SYNC_CHECKPOINT_CONFLICT' }, 409)
+        checkpoints.push({
+          ...row,
+          throughSeq,
+          prevEntryId,
+          partObjectIds,
+          registeredAt: now().toISOString(),
+        })
+        return json(answer)
+      }
+      case 'ack': {
+        if (request.appliedSeq > log.length) return json({ code: 'SYNC_REQUEST_INVALID' }, 400)
+        acks.push({ readerKeyId: author.senderKeyId, appliedSeq: request.appliedSeq })
+        return json({ appliedSeq: request.appliedSeq })
       }
       case 'usage':
         return json({
@@ -167,5 +239,94 @@ export function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
     servePages(serve: typeof servePage) {
       servePage = serve
     },
+    checkpoints,
+    acks,
+    /** Prunes every row at or below `through`, as the Control Plane's prune job would. */
+    prune(through: number) {
+      floor = Math.max(floor, through)
+    },
+    floor: () => floor,
+    /** Answers the compaction routes as a server from before them would. */
+    compactionRoutes(mode: typeof compaction) {
+      compaction = mode
+    },
+    /** Answers the next `log/checkpoint` read through `serve`. */
+    serveCheckpointOnce(serve: typeof serveCheckpoint) {
+      serveCheckpoint = serve
+    },
   }
 }
+
+/** The client calls a checkpoint writer needs (the primary's). */
+type CheckpointClient = Pick<
+  ReturnType<typeof createDeviceSync>,
+  | 'pull'
+  | 'resealDataKey'
+  | 'uploadSnapshot'
+  | 'sealCheckpoint'
+  | 'appendSealed'
+  | 'registerCheckpoint'
+>
+
+/**
+ * Writes and registers a checkpoint through the log's head as the primary would (design 2.7):
+ * every head with its seq, data keys sealed again under the newest version, the snapshot sealed
+ * and uploaded, the entry appended and registered. Answers the entry id and what it covers.
+ */
+export async function writeCheckpoint(
+  client: CheckpointClient,
+  input: Readonly<{
+    primarySigningKeyId: string
+    prev: Readonly<{ entryId: string; throughSeq: number }> | null
+    /** Override the throughSeq the entry claims (to forge a mismatch). */
+    claim?: number
+    register?: boolean
+  }>
+): Promise<Readonly<{ entryId: string; throughSeq: number; seq: number }>> {
+  const pulled = await client.pull(input.prev?.throughSeq ?? 0)
+  const seqOf = new Map(pulled.sealed.map((entry) => [entry.entryId, entry.seq]))
+  const opened = [
+    ...(pulled.base?.heads ?? []).map((head) => ({
+      ...head,
+      seq: pulled.base!.headSeqs[head.entryId]!,
+    })),
+    ...pulled.entries.map((entry) => ({ ...entry, seq: seqOf.get(entry.entryId)! })),
+  ]
+  const throughSeq = input.claim ?? pulled.cursor
+  const entryId = newSyncEntryId()
+  const items = await syncSnapshotItems(opened, {
+    primarySigningKeyId: input.primarySigningKeyId,
+    tombstonesSinceMs: 0,
+    reseal: (objectId, dataKey) => client.resealDataKey(objectId, dataKey),
+  })
+  const bytes = encodeSyncSnapshot({
+    format: 'adea.sync-snapshot',
+    version: 1,
+    workspaceId,
+    checkpointEntryId: entryId,
+    throughSeq,
+    prev: input.prev,
+    items,
+  })
+  const parts = await client.uploadSnapshot(bytes)
+  const sealed = await client.sealCheckpoint({
+    entryId,
+    itemId: CHECKPOINT_ITEM,
+    throughSeq,
+    prev: input.prev,
+    snapshot: { plaintextSha256: await sha256(bytes), size: bytes.byteLength, parts },
+    itemCount: items.length,
+    headCount: items.reduce((sum, item) => sum + item.heads.length, 0),
+    tombstonesSince: new Date(0).toISOString(),
+  })
+  const seq = await client.appendSealed(sealed)
+  if (input.register !== false)
+    await client.registerCheckpoint({
+      entryId,
+      throughSeq: pulled.cursor,
+      prevEntryId: input.prev?.entryId ?? null,
+    })
+  return { entryId, throughSeq: pulled.cursor, seq }
+}
+
+const CHECKPOINT_ITEM = `sit_${'c'.repeat(32)}`

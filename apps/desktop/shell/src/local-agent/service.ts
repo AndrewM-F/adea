@@ -15,9 +15,9 @@ import {
   type ContentKey,
   type ContentSeal,
 } from '@adea-ai/runtime-gateway-protocol/content-key'
+import { MAX_RELAY_INTENT_LIFETIME_MS } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../../../packages/types/src/device-lead-profile'
-import { MAX_RELAY_INTENT_LIFETIME_MS } from '../../../../../packages/types/src/pi-device-relay'
 import type {
   AgentSummary,
   ChannelReadStateSummary,

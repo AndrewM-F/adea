@@ -25,6 +25,14 @@ import {
 } from './publish'
 import { harnessSyncSessions, type HarnessSessionAccess } from './harness-sessions'
 import { createPiSyncRewrapper, piSyncHeadsPath } from './rewrap'
+import {
+  checkpointReadersCurrent,
+  createPiSyncCheckpointer,
+  piSyncCheckpointsEnabled,
+  piSyncCheckpointReaderVersion,
+  piSyncCheckpointViewPath,
+  type PiSyncRuntimeNode,
+} from './checkpoint'
 import { piHostSyncSessions } from './sessions'
 import { openPiSyncOutbox, piSyncOutboxPath, type PiSyncOutbox } from './outbox'
 import { createPiSyncLibrarySource, piSyncLibraryStatePath } from './library-state'
@@ -46,7 +54,32 @@ export type PiDeviceSyncInput = KeyringInput &
     artifactsRoot?: string
     log?: (code: string) => void
     engine?: Partial<Pick<PiSyncEngineOptions, 'intervalMs' | 'debounceMs' | 'watch' | 'now'>>
+    /** Where `ADEA_SYNC_CHECKPOINTS` is read; the process environment unless given. */
+    environment?: Readonly<Record<string, string | undefined>>
   }>
+
+/** The workspace's machines as Adea lists them: what the checkpoint rollout gate reads. */
+async function runtimeNodes(input: PiDeviceSyncInput): Promise<PiSyncRuntimeNode[]> {
+  const response = await cloudFetch(input.fetchImpl)(
+    `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/runtime-nodes`,
+    { method: 'GET', headers: desktopHeaders(input) }
+  )
+  if (!response.ok) throw new Error('SYNC_RUNTIME_NODES_UNAVAILABLE')
+  const body = (await response.json().catch(() => null)) as { nodes?: unknown } | null
+  if (!Array.isArray(body?.nodes)) throw new Error('SYNC_RUNTIME_NODES_UNAVAILABLE')
+  return (body.nodes as Array<Record<string, unknown>>).flatMap((node) =>
+    typeof node?.softwareVersion === 'string' &&
+    typeof node.controlPlaneRuntimeNodeRefId === 'string' &&
+    node.pairingState === 'paired'
+      ? [
+          {
+            controlPlaneRuntimeNodeRefId: node.controlPlaneRuntimeNodeRefId,
+            softwareVersion: node.softwareVersion,
+          },
+        ]
+      : []
+  )
+}
 
 export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle {
   const log = input.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
@@ -111,6 +144,25 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       authors: async () => authorsFromKeyring(await keyring()),
       selfKeyId: async () => signingKey.keyId,
     })
+    const primary = input.pairing.runtimeNodeRefId === input.pairing.relay.primaryDeviceId
+    // The client of the engine's current round, which the checkpoint writer uses too.
+    let roundClient: ReturnType<typeof syncClient> | undefined
+    const checkpointer = primary
+      ? createPiSyncCheckpointer({
+          statePath: piSyncCheckpointViewPath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
+          controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
+          keyId: signingKey.keyId,
+          enabled: () => piSyncCheckpointsEnabled(input.environment),
+          readersCurrent: async () => {
+            const readerVersion = piSyncCheckpointReaderVersion(input.environment)
+            return (
+              readerVersion !== undefined &&
+              checkpointReadersCurrent(await keyring(), await runtimeNodes(input), readerVersion)
+            )
+          },
+          log,
+        })
+      : undefined
     engine = createPiSyncEngine({
       ...input.engine,
       root: input.root,
@@ -124,7 +176,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
           : { fingerprint: asked.fingerprint, expiresAt: asked.expiresAt }
       },
       // Only the engine writes, so only its client delivers the queue.
-      client: (hlc) => syncClient(hlc, outbox),
+      client: (hlc) => (roundClient = syncClient(hlc, outbox)),
       publisher: createPiSyncPublisher({
         statePath: piSyncPublishStatePath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
         sessions: [
@@ -144,12 +196,23 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
         log,
       }),
       // The primary device makes every content key version, so it rewraps after each rotation.
-      ...(input.pairing.runtimeNodeRefId === input.pairing.relay.primaryDeviceId
+      ...(primary
         ? {
             rewrapper: createPiSyncRewrapper({
               statePath: piSyncHeadsPath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
               log,
             }),
+          }
+        : {}),
+      // Off unless `ADEA_SYNC_CHECKPOINTS=on`, and then only while every device reads checkpoints.
+      ...(checkpointer
+        ? {
+            checkpointer: {
+              observe: checkpointer.observe,
+              write: async (sync) => {
+                if (roundClient && sync === roundClient) await checkpointer.write(roundClient)
+              },
+            },
           }
         : {}),
     })

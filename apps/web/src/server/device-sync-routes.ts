@@ -18,6 +18,7 @@ import {
   authorizeSyncRequest,
   MAX_SYNC_REQUEST_BYTES,
   SYNC_ACTIONS,
+  syncReaderKeyIdOnLog,
 } from './device-sync-authorization'
 import {
   relayAccess,
@@ -127,6 +128,7 @@ export async function handleDeviceSync(
     workspaceId: access.workspaceId,
     principalId: access.principalId,
     now: new Date(nowMs),
+    readerKeyIdOnLog: syncReaderKeyIdOnLog(dependencies.hop?.environment),
   })
   if (!('author' in authorized))
     return workspaceJsonResponse({ code: authorized.code }, access.resolution, request, {
