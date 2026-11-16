@@ -1,13 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import type { AgentSummary } from '@adea-ai/types'
+import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 
 import { createRoot } from 'solid-js'
+import { payerLabel } from '../../src/lead-payer'
 
 import {
   modelChoiceId,
   newConversationAgents,
+  newConversationProjects,
   newConversationTitle,
-  payerLabel,
 } from '../../src/new-conversation-model'
 import {
   newConversationRequests,
@@ -15,6 +16,8 @@ import {
   takeNewConversationRequest,
 } from '../../src/new-conversation-intent'
 
+const project = (id: string, sortOrder: number, lifecycleState = 'active') =>
+  ({ id, name: id, sortOrder, lifecycleState }) as ProjectSummary
 const agent = (id: string, overrides: Partial<AgentSummary> = {}) =>
   ({ id, lifecycleState: 'active', name: id, ...overrides }) as AgentSummary
 
@@ -50,14 +53,23 @@ describe('who a new conversation can be with', () => {
   })
 })
 
-describe('model and payer pills', () => {
+describe('model and project pills', () => {
   test('a model choice is one stable id', () => {
     expect(modelChoiceId({ connectionRef: 'mc_1', providerModel: 'sonnet' })).toBe('mc_1::sonnet')
   })
 
+  test('a new conversation can start in an active project only, in project order', () => {
+    const list = newConversationProjects([
+      project('b', 2),
+      project('archived', 0, 'archived'),
+      project('a', 1),
+    ])
+    expect(list.map(({ id }) => id)).toEqual(['a', 'b'])
+  })
+
   test('who pays follows the chosen model, and the default when none is chosen', () => {
-    expect(payerLabel(undefined)).toBe('Workspace default')
-    expect(payerLabel('hq_managed')).toBe('ADEA managed')
+    expect(payerLabel(undefined)).toBe('Any payer')
+    expect(payerLabel('hq_managed')).toBe('Adea credits')
     expect(payerLabel('byo_api')).toBe('Your API key')
   })
 })

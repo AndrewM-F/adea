@@ -27,6 +27,23 @@ describe('conversation query contracts', () => {
     expect(queryClient.getQueryData(channelQueryKeys.detail('w', 'topic-1'))).toEqual(result)
     expect(queryClient.getQueryData(channelQueryKeys.detail('other', 'topic-1'))).toBeUndefined()
   })
+  test('turns a direct conversation into a group with the version seen and caches the group', async () => {
+    const received: unknown[] = []
+    const client = {
+      convertToGroup: async (...input: unknown[]) => {
+        received.push(input)
+        return { channel: { id: 'topic-1', kind: 'group', version: 3 } }
+      },
+    } as never
+    const queryClient = new QueryClient()
+    const options = channelMutationOptions.convertToGroup(client, queryClient, 'w')
+    const selection = { agents: [], humans: ['user-2'] }
+    const context = options.onMutate()
+    const result = await options.mutationFn({ channelId: 'topic-1', expectedVersion: 1, selection })
+    await options.onSuccess(result, undefined, context)
+    expect(received).toEqual([['w', 'topic-1', selection, 1]])
+    expect(queryClient.getQueryData(channelQueryKeys.detail('w', 'topic-1'))).toEqual(result)
+  })
   test('keeps Channel and Message caches workspace scoped', () => {
     expect(channelQueryKeys.list('w')).toEqual(['workspaces', 'w', 'channels', 'list'])
     expect(messageQueryKeys.list('w', 'c')).toEqual([

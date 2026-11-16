@@ -57,6 +57,7 @@ async function setAppearanceFontRoles(page: Page) {
     ['Content', 'Geist', '18'],
     ['Code', 'JetBrains Mono', '16'],
   ] as const) {
+    if (role === 'Code') await popup.getByRole('tab', { name: 'Code', exact: true }).click()
     await popup.getByRole('button', { name: fontFamily(role) }).click()
     const menu = page.getByRole('menu', { name: fontFamily(role) })
     await menu.getByRole('menuitemradio', { name: family, exact: true }).click()

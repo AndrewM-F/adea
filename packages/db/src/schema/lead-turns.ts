@@ -53,6 +53,8 @@ export const leadTurnIntents = appSchema.table(
     requestedModelSelections: jsonb(
       'requested_model_selections'
     ).$type<RequestedRoleModelSelections>(),
+    /** The funding source the person asked to pay with; null leaves the payer to the selection. */
+    requestedFundingSource: text('requested_funding_source'),
     /** Structured handoff target: exact direct session, never prose. Null for legacy admissions. */
     handoffTargetSessionId: text('handoff_target_session_id'),
     handoffTargetGeneration: integer('handoff_target_generation'),
@@ -121,6 +123,10 @@ export const leadTurnIntents = appSchema.table(
           sql` and `
         )}
       )`
+    ),
+    check(
+      'lead_turn_intents_requested_funding_source_valid',
+      sql`${table.requestedFundingSource} is null or ${table.requestedFundingSource} in ('byo_api', 'external_subscription', 'hq_managed')`
     ),
     check(
       'lead_turn_intents_rollback_fence_complete',

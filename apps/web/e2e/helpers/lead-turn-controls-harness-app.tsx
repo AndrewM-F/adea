@@ -8,14 +8,25 @@ import { LeadTurnControls } from '../../../../packages/workspace-ui/src/lead-tur
 // Scripted product reads isolate mounted Solid reactivity; no runtime/provider claim.
 function Harness() {
   const [cancelCalls, setCancelCalls] = createSignal(0)
-  let current: ApiLeadTurnStatus = {
-    schemaVersion: 'adea-lead-turn/v1',
-    intentId: '259edabb-3c45-41df-a9a9-e9a14c1b9571',
-    messageId: '1b2a893b-36c9-4e71-8ab0-b9a8d3c9f377',
-    state: 'running',
-    availability: 'available',
-    dispatchId: 'dispatch_11111111111111111111111111111111',
-  }
+  // ?payerRefused: Adea refused to prepare the turn on another payer than the one picked for it.
+  const payerRefused = new URLSearchParams(location.search).has('payerRefused')
+  let current: ApiLeadTurnStatus = payerRefused
+    ? {
+        schemaVersion: 'adea-lead-turn/v1',
+        intentId: '259edabb-3c45-41df-a9a9-e9a14c1b9571',
+        messageId: '1b2a893b-36c9-4e71-8ab0-b9a8d3c9f377',
+        state: 'blocked',
+        availability: 'unavailable',
+        reasonCode: 'REQUESTED_PAYER_MISMATCH',
+      }
+    : {
+        schemaVersion: 'adea-lead-turn/v1',
+        intentId: '259edabb-3c45-41df-a9a9-e9a14c1b9571',
+        messageId: '1b2a893b-36c9-4e71-8ab0-b9a8d3c9f377',
+        state: 'running',
+        availability: 'available',
+        dispatchId: 'dispatch_11111111111111111111111111111111',
+      }
   let resolveLatest: ((value: { leadTurn: ApiLeadTurnStatus }) => void) | undefined
   let resolveCancellation: ((value: { leadTurn: ApiLeadTurnStatus }) => void) | undefined
   const client = new AgentHqApiClient()

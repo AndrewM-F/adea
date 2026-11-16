@@ -20,7 +20,7 @@ test.afterAll(async () => {
   await harness?.close()
 })
 
-type PickerLabel = 'Lead model' | 'Model for delegated agents'
+type PickerLabel = 'Lead model' | 'Model for delegated agents' | 'Who pays'
 
 /** The composer-bar dropdown for a role; its name is "<label>: <current pick>". */
 const picker = (page: Page, label: PickerLabel) =>
@@ -197,4 +197,52 @@ test('the lead menu orders models by Cost, Balanced or Latency and says why', as
   await expect(picker(page, 'Lead model')).toBeFocused()
   // Ordering never picks for the person: nothing is requested until one is chosen.
   await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: Lead: default')
+})
+
+test('who pays lists the payers the machine offers, and the pick goes with the message', async ({
+  page,
+}) => {
+  await page.goto(`${url}?payers`)
+  await expect(picker(page, 'Who pays')).toHaveAccessibleName('Who pays: Any payer')
+  await picker(page, 'Who pays').click()
+  await expect(
+    page.getByRole('menuitemradio').filter({ hasText: /^(Any payer|Your API key|Adea credits)/ })
+  ).toHaveCount(3)
+  await expect(option(page, 'Your API key')).toContainText('scripted · account-a')
+  await expect(option(page, 'Adea credits')).toContainText('scripted · account-b')
+  await option(page, 'Your API key').click()
+  await expect(picker(page, 'Who pays')).toHaveAccessibleName('Who pays: Your API key')
+  // A lead model paid another way is flagged before anything is sent: Adea would refuse it.
+  await pick(page, 'Lead model', 'model-b')
+  await picker(page, 'Who pays').click()
+  await expect(page.locator('[data-payer-conflict]')).toHaveText(
+    'model-b is paid with adea credits, so Adea will refuse to prepare this turn. Pick a model paid with your api key.'
+  )
+  await page.keyboard.press('Escape')
+  await pick(page, 'Lead model', 'model-a')
+  await picker(page, 'Who pays').click()
+  await expect(page.locator('[data-payer-conflict]')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+  await expect(page.getByLabel('Saved payer')).toHaveText(
+    JSON.stringify({ fundingSource: 'byo_api' })
+  )
+  // The payer is still reviewed and confirmed exactly before the lead starts.
+  await page.getByRole('button', { name: 'Review model and payer', exact: true }).click()
+  await expect(page.getByLabel('Current model and payer')).toContainText(
+    'Recorded workspace payer · API key'
+  )
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Confirm payer', exact: true }).click()
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await expect(page.getByLabel('Lead starts')).toHaveText('1')
+})
+
+test('choosing any payer again sends none', async ({ page }) => {
+  await page.goto(`${url}?payers`)
+  await pick(page, 'Who pays', 'Adea credits')
+  await pick(page, 'Who pays', 'Any payer')
+  await expect(picker(page, 'Who pays')).toHaveAccessibleName('Who pays: Any payer')
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+  await expect(page.getByLabel('Saved payer')).toHaveText('null')
 })

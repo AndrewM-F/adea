@@ -1,5 +1,6 @@
 import './harness.css'
 import { AgentHqApiClient, ApiClientError, type ApiAddressedTurn } from '@adea-ai/api-client'
+import type { AgentHqModelConnectionsClient } from '@adea-ai/api-client/model-connections'
 import { AgentHqQueryProvider } from '@adea-ai/data'
 import type { AgentSummary, ChannelSummary, OpenedMessage } from '@adea-ai/types'
 import { createComponent, createSignal } from 'solid-js'
@@ -52,7 +53,17 @@ const aria: AgentSummary = {
 
 type Harness = {
   answer: (turnId: string) => void
-  calls: { address: number; cancel: number; list: number; mentions: string[][]; messages: number }
+  calls: {
+    address: number
+    cancel: number
+    list: number
+    mentions: string[][]
+    messages: number
+    /** Each address request's payer pick, null when none was sent. */
+    payers: (string | null)[]
+  }
+  /** The payer the server retained with each address request, in order; null when none. */
+  retainedPayers: () => (string | null)[]
   dropNextAddressResponse: () => void
   failNextAddressBeforeAdmission: () => void
   /** The next message commits but its response is lost, so the composer retries it. */
@@ -81,6 +92,10 @@ declare global {
   }
 }
 
+async function unscripted(): Promise<never> {
+  throw new Error('Not scripted')
+}
+
 const json = (body: unknown, status = 200) =>
   Response.json(body, { headers: { 'cache-control': 'private, no-store' }, status })
 
@@ -92,9 +107,17 @@ function build() {
     {
       schemaVersion: 'group-address/v1'
       outcomes: { agentId: string; status: 'pending' | 'not_lead' | 'admitted'; turnId: string }[]
+      requestedPayer?: { fundingSource: 'byo_api' | 'external_subscription' | 'hq_managed' }
     }
   >()
-  const calls = { address: 0, cancel: 0, list: 0, mentions: [] as string[][], messages: 0 }
+  const calls = {
+    address: 0,
+    cancel: 0,
+    list: 0,
+    mentions: [] as string[][],
+    messages: 0,
+    payers: [] as (string | null)[],
+  }
   let sequence = 0
   let tick = 0
   let dropAddress = false
@@ -244,8 +267,10 @@ function build() {
       const body = (await request.json()) as {
         agentId: string
         dispatchRevision: number
+        requestedPayer?: { fundingSource: string }
         triggerMessageId: string
       }
+      calls.payers.push(body.requestedPayer?.fundingSource ?? null)
       const causalId = `turn:${body.triggerMessageId}:${body.agentId}:${body.dispatchRevision}`
       const respond = async (created: boolean, turn: ApiAddressedTurn, dispatch: string) => {
         if (addressGate) await addressGate.promise
@@ -306,7 +331,46 @@ function build() {
   }
 
   const client = new AgentHqApiClient({ baseUrl: '/api', fetchImpl })
-  if (sessionStorage.getItem('seed-pending-address') === 'yes') {
+  // The addresser's machine lists one ready model paid with an API key, so "Who pays" offers it.
+  client.useMachineModelConnections(workspaceId, {
+    listModelConnections: async () => ({
+      availability: 'available',
+      target: {
+        location: 'local_device',
+        harness: 'pi_durable',
+        harnessVersion: '1.1.0',
+        providerBinding: 'pi_durable_models',
+      },
+      canManage: true,
+      connections: [
+        {
+          connectionRef: `mconn_${'a'.repeat(32)}`,
+          revision: 1,
+          provider: 'scripted',
+          accountRef: 'account-a',
+          authKind: 'api_key',
+          fundingSource: 'byo_api',
+          status: 'active',
+          models: [
+            {
+              providerModel: 'model-a',
+              readiness: { ready: true, reasonCode: 'READY', remedy: null },
+            },
+          ],
+        },
+      ],
+    }),
+    resolveWorkspaceModelSelection: unscripted,
+    createModelConnection: unscripted,
+    revokeModelConnection: unscripted,
+    getWorkspaceModelDefaults: unscripted,
+    setWorkspaceModelDefaults: unscripted,
+    getModelSelectionFunding: unscripted,
+  } as unknown as AgentHqModelConnectionsClient)
+  // `yes` seeds a retained request with no payer; a funding source seeds one the sender held to it,
+  // as the server keeps it across a reload.
+  const seed = sessionStorage.getItem('seed-pending-address')
+  if (seed) {
     sessionStorage.removeItem('seed-pending-address')
     const created = message({ kind: 'user', userId }, 'Recover this request')
     Object.assign(created, { hasGroupAddressRequest: true })
@@ -314,6 +378,9 @@ function build() {
     addressRequests.set(created.id, {
       schemaVersion: 'group-address/v1',
       outcomes: [{ agentId: ariaId, status: 'pending', turnId: retained.id }],
+      ...(seed === 'byo_api' || seed === 'external_subscription' || seed === 'hq_managed'
+        ? { requestedPayer: { fundingSource: seed } }
+        : {}),
     })
   }
   // The stand-in answers as the client does: each body already opened on this device.
@@ -353,6 +420,9 @@ function build() {
           status: 'pending',
           turnId: claim(created.id, agentId).id,
         })),
+        ...(input.groupAddressRequest?.requestedPayer
+          ? { requestedPayer: input.groupAddressRequest.requestedPayer }
+          : {}),
       })
     }
     omitReceipt = false
@@ -376,6 +446,8 @@ function build() {
       Object.assign(turn, { responseMessageId: reply.id, state: 'responded', updatedAt: stamp() })
     },
     calls,
+    retainedPayers: () =>
+      [...addressRequests.values()].map((entry) => entry.requestedPayer?.fundingSource ?? null),
     dropNextAddressResponse: () => {
       dropAddress = true
     },

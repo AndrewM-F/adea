@@ -24,6 +24,7 @@ const product: CurrentLeadTurnProduct = {
   channelId: crypto.randomUUID(),
   channelVersion: 2,
   channelVisibility: 'participants',
+  conversationProjectId: null,
   audience: [actorUserId],
   messageId,
   messageVersion: 1,
@@ -62,6 +63,14 @@ test('intent evidence pins the original actor and profile, with a stable bounded
       now
     )
   ).toBeUndefined()
+})
+
+test('a conversation filed in a project still sends the Pi host no project, unchanged', () => {
+  const filed = { ...product, conversationProjectId: crypto.randomUUID() }
+  // The host reads projectId as a Control Plane scope and refuses unknown fields, so the intent a
+  // released host receives is byte-for-byte what it was before the conversation had a project.
+  expect(leadIntentEvidence(filed, 300_000, now)).toEqual(leadIntentEvidence(product, 300_000, now))
+  expect(leadIntentEvidence(filed, 300_000, now)?.projectId).toBeNull()
 })
 
 test('stored requested role references enter the evidence and its scope binding', () => {

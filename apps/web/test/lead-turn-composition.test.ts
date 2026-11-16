@@ -192,6 +192,23 @@ test('a retried key-bearing command repeats the same issuedAt so CP binds it to 
   ])
 })
 
+test('a confirmed start refuses funding paid another way than the payer asked for', async () => {
+  const f = fixture()
+  const composed = f.compose()
+  const asked = { ...authority, requestedFundingSource: 'byo_api' as const }
+  f.setFunding({ ...prepared, state: 'ready', fundingSource: 'byo_api' } as never)
+  expect(await composed.authorizeConfirmedStart!(asked, prepared)).toEqual(prepared)
+  for (const fundingSource of ['hq_managed', undefined]) {
+    f.setFunding({ ...prepared, state: 'ready', fundingSource } as never)
+    await expect(composed.authorizeConfirmedStart!(asked, prepared)).rejects.toThrow(
+      'REQUESTED_PAYER_MISMATCH'
+    )
+  }
+  // Without a requested payer, any disclosed funding passes as before.
+  f.setFunding({ ...prepared, state: 'ready', fundingSource: 'hq_managed' } as never)
+  expect(await composed.authorizeConfirmedStart!(authority, prepared)).toEqual(prepared)
+})
+
 test('a blocked funding read at start carries only its bounded readiness reason', async () => {
   const f = fixture()
   const composed = f.compose()

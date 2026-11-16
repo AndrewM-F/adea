@@ -1,5 +1,5 @@
-import type { ApiModelChoice, ApiModelFundingSource } from '@adea-ai/api-client/model-connections'
-import type { AgentSummary } from '@adea-ai/types'
+import type { ApiModelChoice } from '@adea-ai/api-client/model-connections'
+import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 
 /** The composer's channel id until the conversation exists; it also names the draft. */
 export const NEW_CONVERSATION_DRAFT = 'new-conversation'
@@ -46,15 +46,13 @@ export function modelChoiceId(choice: ApiModelChoice): string {
   return `${choice.connectionRef}::${choice.providerModel}`
 }
 
-const fundingLabels: Readonly<Record<ApiModelFundingSource, string>> = {
-  byo_api: 'Your API key',
-  external_subscription: 'Your subscription',
-  hq_managed: 'ADEA managed',
-}
-
-/** Who pays, as far as it is known before the first turn: the chosen model's funding, or the default. */
-export function payerLabel(funding: ApiModelFundingSource | undefined): string {
-  return funding ? fundingLabels[funding] : 'Workspace default'
+/** The projects a new conversation can start in: the workspace's active ones, in their order. */
+export function newConversationProjects(
+  projects: readonly ProjectSummary[]
+): readonly ProjectSummary[] {
+  return projects
+    .filter((project) => project.lifecycleState === 'active')
+    .toSorted((left, right) => left.sortOrder - right.sortOrder)
 }
 
 /**

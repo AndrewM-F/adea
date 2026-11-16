@@ -102,6 +102,13 @@ export function leadIntentEvidence(
     schemaVersion: 'pi-lead-intent/v1' as const,
     intentId: product.intentId,
     workspaceId: product.controlPlaneWorkspaceId,
+    // Always null, even for a conversation filed in an Adea project (`conversationProjectId`). The Pi
+    // host reads `projectId` as a Control Plane execution scope: a value switches the turn from the
+    // workspace plan to a project plan the device's relay principal holds no grant for. The project
+    // travels beside the intent in the handover, and the session adds it to the intent as
+    // `conversationProjectId` only for a machine that advertises it takes one: hosts before that
+    // refuse the field, and Adea cannot read which host a machine runs. See
+    // docs/model-connections.md.
     projectId: null,
     messageRef: `message:${product.messageId}`,
     authorityRevision: product.channelVersion,

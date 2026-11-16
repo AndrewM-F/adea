@@ -210,15 +210,16 @@ describe('group channel isolation gate', () => {
     expect(() => assertGroupChannelGate(gate())).not.toThrow()
   })
 
+  test('accepts a group filed in a project: the project narrows readers, never authority', () => {
+    expect(() => assertGroupChannelGate(gate({ projectId: 'prj_1' }))).not.toThrow()
+  })
+
   test('rejects project lanes, direct topics, workspace-visible channels and foreign workspaces', () => {
     expect(() => assertGroupChannelGate(gate({ kind: 'project' }))).toThrow('Channel unavailable')
     expect(() => assertGroupChannelGate(gate({ kind: 'direct_agent' }))).toThrow(
       'Channel unavailable'
     )
     expect(() => assertGroupChannelGate(gate({ visibility: 'workspace' }))).toThrow(
-      'Channel unavailable'
-    )
-    expect(() => assertGroupChannelGate(gate({ projectId: 'prj_1' }))).toThrow(
       'Channel unavailable'
     )
     expect(() => assertGroupChannelGate(gate({ agentId: 'agt_doc' }))).toThrow(

@@ -38,9 +38,10 @@ export function conversationErrorResponse(
       request,
       { status: 400 }
     )
-  // A plan request the database refused as malformed (a bad id, too many citations): nothing about
-  // any cited job is in the message, so it is answered as a plain invalid request without a log.
-  if (message === 'Plan citations invalid')
+  // A plan request the database refused as malformed (a bad id, too many citations), or a group
+  // request with nothing to do: nothing private is in the message, so it is answered as a plain
+  // invalid request without a log.
+  if (message === 'Plan citations invalid' || message === 'Invalid group request')
     return workspaceJsonResponse(
       { code: 'invalid_request', message: 'Invalid request' },
       resolution,

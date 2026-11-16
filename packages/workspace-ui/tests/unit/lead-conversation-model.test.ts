@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
 import type { ApiMessageResponse } from '@adea-ai/api-client'
 import {
+  canAddPeopleToConversation,
   isWorkspaceLeadConversation,
   messageSubmissionOutcome,
 } from '../../src/lead-conversation-model'
@@ -52,4 +53,12 @@ test('a committed message clears the draft, lead turn or not; a changed audience
   expect(messageSubmissionOutcome(ordinary, false)).toEqual({ clearDraft: false })
   expect(messageSubmissionOutcome(acceptedLead, true)).toEqual({ clearDraft: true })
   expect(messageSubmissionOutcome(acceptedLead, false)).toEqual({ clearDraft: false })
+})
+
+test('a direct conversation offers adding people whether or not it is filed in a project', () => {
+  expect(canAddPeopleToConversation(channel)).toBe(true)
+  expect(canAddPeopleToConversation({ ...channel, projectId: 'project' })).toBe(true)
+  expect(canAddPeopleToConversation({ ...channel, lifecycleState: 'archived' })).toBe(false)
+  expect(canAddPeopleToConversation({ ...channel, kind: 'group' })).toBe(false)
+  expect(canAddPeopleToConversation(undefined)).toBe(false)
 })

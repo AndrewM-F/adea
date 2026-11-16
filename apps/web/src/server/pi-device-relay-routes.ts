@@ -449,7 +449,16 @@ export async function handlePiDeviceRelayLeadIntent(
       // The machine takes only a sealed prompt, so a prompt Adea could read never reaches it.
       if (!intent) return undefined
       // Prepare and dispatch repeat the admission instant, so a retried command is the same one.
-      return { intent, admittedAt: product.intentCreatedAt }
+      // The conversation's project rides beside the intent: the session adds it as the intent's
+      // `conversationProjectId` only for a machine that advertises it, and never as `projectId`,
+      // a Control Plane scope (see `leadIntentEvidence`).
+      return {
+        intent,
+        admittedAt: product.intentCreatedAt,
+        ...(product.conversationProjectId
+          ? { conversationProjectId: product.conversationProjectId }
+          : {}),
+      }
     }
   ).catch((error: unknown) => {
     // An intent that is no longer current evidence (its lead was re-pinned, its audience or topic

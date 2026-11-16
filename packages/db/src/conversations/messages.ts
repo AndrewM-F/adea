@@ -213,7 +213,11 @@ type CreateMessageInput = Readonly<{
   /** Explicit admission mode participates in retry identity; legacy requests omit it. */
   leadTurn?: true
   /** Product request identity; only the explicit group-post adapter supplies this. */
-  groupAddressRequest?: Readonly<{ schemaVersion: 'group-address/v1'; agentIds: readonly string[] }>
+  groupAddressRequest?: Readonly<{
+    schemaVersion: 'group-address/v1'
+    agentIds: readonly string[]
+    requestedPayer?: Readonly<{ fundingSource: string }>
+  }>
   mentions?: readonly ConversationParticipantRef[]
   replyToMessageId?: string
   sender: MessageSenderRef

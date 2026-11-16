@@ -250,6 +250,7 @@ export function ConventionalWorkspaceShell(props: {
       // and cannot open a second conversation.
       requestId: `topic:${start.submission.idempotencyKey}`,
       title: newConversationTitle(start.submission.bodyText),
+      ...(start.projectId ? { projectId: start.projectId } : {}),
     })
     // Nothing returned means the workspace changed while the topic was created: the draft now
     // shown belongs to the new workspace, so it is left alone. Only the text that was sent is

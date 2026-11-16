@@ -8,14 +8,35 @@ import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace
 /** The most a turn request can legitimately weigh; anything larger is refused unread. */
 export const ADDRESSED_TURN_BODY_LIMIT = 1024
 
+type RequestedFundingSource = 'byo_api' | 'external_subscription' | 'hq_managed'
+
 export type AddressedTurnRequestBody = Readonly<{
   agentId: string
   dispatchRevision: number
   parentTurnId: string | null
+  /** The addresser's payer pick for the lead turn this admits; the database stores and enforces it. */
+  requestedPayer?: Readonly<{ fundingSource: RequestedFundingSource }>
   triggerMessageId: string
 }>
 
-const BODY_KEYS = new Set(['agentId', 'dispatchRevision', 'parentTurnId', 'triggerMessageId'])
+const BODY_KEYS = new Set([
+  'agentId',
+  'dispatchRevision',
+  'parentTurnId',
+  'requestedPayer',
+  'triggerMessageId',
+])
+const FUNDING_SOURCES: readonly string[] = ['byo_api', 'external_subscription', 'hq_managed']
+
+/** The same strict shape as a direct lead turn's `requestedPayer`: exactly `{ fundingSource }`. */
+function parseRequestedPayer(value: unknown): AddressedTurnRequestBody['requestedPayer'] | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const payer = value as Record<string, unknown>
+  if (Object.keys(payer).join(',') !== 'fundingSource') return null
+  return typeof payer.fundingSource === 'string' && FUNDING_SOURCES.includes(payer.fundingSource)
+    ? { fundingSource: payer.fundingSource as RequestedFundingSource }
+    : null
+}
 
 /**
  * Strict wire parser. The addresser is always the authenticated principal and the budget is always the
@@ -38,10 +59,14 @@ export function parseAddressedTurnBody(value: unknown): AddressedTurnRequestBody
     !isConversationUuid(body.parentTurnId)
   )
     return null
+  const requestedPayer =
+    body.requestedPayer === undefined ? undefined : parseRequestedPayer(body.requestedPayer)
+  if (requestedPayer === null) return null
   return {
     agentId: body.agentId,
     dispatchRevision: body.dispatchRevision,
     parentTurnId: typeof body.parentTurnId === 'string' ? body.parentTurnId : null,
+    ...(requestedPayer ? { requestedPayer } : {}),
     triggerMessageId: body.triggerMessageId,
   }
 }

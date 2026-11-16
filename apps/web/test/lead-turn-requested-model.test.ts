@@ -25,8 +25,11 @@ const preparedFor = (selectionRef: string, selectionRevision: number) => ({
 
 function fixture(
   requestedLeadSelection: LeadRuntimeAuthority['requestedLeadSelection'],
-  candidate: ReturnType<typeof preparedFor>,
-  options: { stored?: Record<string, unknown> } = {}
+  candidate: ReturnType<typeof preparedFor> & { fundingSource?: 'byo_api' | 'hq_managed' },
+  options: {
+    stored?: Record<string, unknown>
+    requestedFundingSource?: LeadRuntimeAuthority['requestedFundingSource']
+  } = {}
 ) {
   const calls: string[] = []
   let observed: Record<string, unknown> | undefined = options.stored
@@ -37,6 +40,7 @@ function fixture(
     controlPlaneWorkspaceId,
     originalActorRef: 'user:owner',
     requestedLeadSelection,
+    requestedFundingSource: options.requestedFundingSource ?? null,
   }
   const store: LeadRuntimeStore = {
     async authorize() {
@@ -48,6 +52,7 @@ function fixture(
     },
     async prepare(_scope, pin) {
       calls.push('prepare')
+      if ('fundingSource' in pin) calls.push('stored:fundingSource')
       observed = { ...pin, state: 'prepared', preparationExpiresAt: pin.expiresAt }
     },
     async pending() {
@@ -170,4 +175,44 @@ test('confirmed-start selection or revision substitution is refused before pendi
     expect(f.calls).not.toContain('pending')
     expect(f.calls.some((call) => call.startsWith('dispatch:'))).toBe(false)
   }
+})
+
+test('a requested payer is stored only when the preparation discloses that funding source', async () => {
+  const f = fixture(
+    null,
+    { ...preparedFor(requested.selectionRef, 1), fundingSource: 'byo_api' },
+    { requestedFundingSource: 'byo_api' }
+  )
+  const result = await f.service.prepare(scope)
+  expect(result).toMatchObject({ state: 'prepared', selectionRef: requested.selectionRef })
+  expect(result.reasonCode).toBeUndefined()
+  expect(f.calls).toContain('prepare')
+  // The disclosed source is checked, never kept as authority on the stored preparation.
+  expect(f.calls).not.toContain('stored:fundingSource')
+})
+
+test('another payer, or a preparation that names none, is refused before anything is stored', async () => {
+  for (const candidate of [
+    { ...preparedFor(requested.selectionRef, 1), fundingSource: 'hq_managed' as const },
+    preparedFor(requested.selectionRef, 1),
+  ]) {
+    const f = fixture(null, candidate, { requestedFundingSource: 'byo_api' })
+    const result = await f.service.prepare(scope)
+    expect(result).toMatchObject({
+      availability: 'unavailable',
+      reasonCode: 'REQUESTED_PAYER_MISMATCH',
+    })
+    expect(result).not.toHaveProperty('selectionRef')
+    expect(f.calls).not.toContain('prepare')
+  }
+})
+
+test('without a requested payer any disclosed funding source prepares as before', async () => {
+  const f = fixture(null, {
+    ...preparedFor(requested.selectionRef, 1),
+    fundingSource: 'hq_managed',
+  })
+  const result = await f.service.prepare(scope)
+  expect(result.state).toBe('prepared')
+  expect(f.calls).toContain('prepare')
 })

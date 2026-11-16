@@ -2,6 +2,7 @@ import type {
   AgentHqApiClient,
   ApiAddressedTurn,
   ApiGroupAddressRequest,
+  ApiRequestedPayer,
 } from '@adea-ai/api-client'
 import {
   settledConversationPage,
@@ -110,8 +111,24 @@ type CancelState = Readonly<{ status: 'pending' | 'done' | 'failed'; text: strin
 export type GroupAddressing = Readonly<{
   /** Trigger messages that have turns or undelivered requests to show. */
   activeMessageIds: Accessor<ReadonlySet<string>>
-  address: (triggerMessageId: string, agentIds: readonly string[]) => Promise<void>
-  retryAdmission: (triggerMessageId: string, agentId: string) => Promise<void>
+  /**
+   * Addresses a just-sent message's recipients. A payer pick rides on each request, so the lead turn
+   * it admits is held to that payer exactly like a direct lead turn.
+   */
+  address: (
+    triggerMessageId: string,
+    agentIds: readonly string[],
+    requestedPayer?: ApiRequestedPayer
+  ) => Promise<void>
+  /**
+   * Re-admits a recipient whose admission failed. After a reload the queue is empty, so the payer
+   * comes from the retained address request; Adea also holds the admission to that payer.
+   */
+  retryAdmission: (
+    triggerMessageId: string,
+    agentId: string,
+    requestedPayer?: ApiRequestedPayer
+  ) => Promise<void>
   readAddressRequest: (messageId: string) => Promise<ApiGroupAddressRequest | null>
   audienceEpoch: Accessor<number>
   requestRevision: Accessor<number>
@@ -278,15 +295,16 @@ export function GroupAddressingController(props: {
       props.client
         .getGroupAddressRequest(props.workspaceId, props.channel.id, messageId)
         .then((result) => result.groupAddressRequest),
-    address: (triggerMessageId, agentIds) =>
+    address: (triggerMessageId, agentIds, requestedPayer) =>
       queue.enqueue(
         agentIds.map((agentId) => ({
           agentId,
           dispatchRevision: FIRST_DISPATCH_REVISION,
+          ...(requestedPayer ? { requestedPayer } : {}),
           triggerMessageId,
         }))
       ),
-    retryAdmission: async (triggerMessageId, agentId) => {
+    retryAdmission: async (triggerMessageId, agentId, requestedPayer) => {
       const existing = queue
         .intents()
         .find(
@@ -299,7 +317,12 @@ export function GroupAddressingController(props: {
         if (existing.failure?.retryable) await queue.retry(existing.key)
       } else if (!existing) {
         await queue.enqueue([
-          { triggerMessageId, agentId, dispatchRevision: FIRST_DISPATCH_REVISION },
+          {
+            triggerMessageId,
+            agentId,
+            dispatchRevision: FIRST_DISPATCH_REVISION,
+            ...(requestedPayer ? { requestedPayer } : {}),
+          },
         ])
       }
     },
@@ -825,7 +848,7 @@ export function MessageTurns(props: {
               requestStatus={requestStatus(turn.agentId)}
               retryAdmission={() =>
                 void props.addressing
-                  .retryAdmission(props.messageId, turn.agentId)
+                  .retryAdmission(props.messageId, turn.agentId, request()?.value?.requestedPayer)
                   .then(() => refetch())
               }
             />

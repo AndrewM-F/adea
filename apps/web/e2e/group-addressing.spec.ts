@@ -86,6 +86,27 @@ test('a message with no recipient chosen addresses no one', async ({ page }) => 
   expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(0)
 })
 
+test('the group composer picks who pays, and the pick rides on the address request', async ({
+  page,
+}) => {
+  await open(page)
+  const payer = page.getByRole('group', { name: 'Payer for the next lead turn' })
+  // A group's lead runs its own models: only the payer is offered.
+  await expect(payer.getByRole('button', { name: /^Lead model: / })).toHaveCount(0)
+  const pill = payer.getByRole('button', { name: /^Who pays: / })
+  await expect(pill).toHaveAccessibleName('Who pays: Any payer')
+  await pill.click()
+  await page
+    .getByRole('menuitemradio')
+    .filter({ hasText: /^Your API key/ })
+    .click()
+  await expect(pill).toHaveAccessibleName('Who pays: Your API key')
+  await aria(page).click()
+  await send(page, 'Who pays for this one?')
+  await expect(addressed(page)).toContainText('Dispatched')
+  expect(await page.evaluate(() => window.addressingHarness.calls.payers)).toEqual(['byo_api'])
+})
+
 test('an older server without a receipt does not start an address request', async ({ page }) => {
   await open(page)
   await aria(page).click()
@@ -107,6 +128,34 @@ test('a retained pending request is not dispatched on reload and can be explicit
   await addressed(page).getByRole('button', { name: 'Retry admission' }).click()
   await expect(addressed(page)).toContainText('Dispatched')
   expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(1)
+})
+
+test('a payer picked for a request whose admission failed is kept for a retry after a reload', async ({
+  page,
+}) => {
+  await open(page)
+  const pill = page
+    .getByRole('group', { name: 'Payer for the next lead turn' })
+    .getByRole('button', { name: /^Who pays: / })
+  await pill.click()
+  await page
+    .getByRole('menuitemradio')
+    .filter({ hasText: /^Your API key/ })
+    .click()
+  await aria(page).click()
+  await page.evaluate(() => window.addressingHarness.failNextAddressBeforeAdmission())
+  await send(page, 'Pay with my key')
+  await expect(addressed(page)).toContainText('Pending admission')
+  // The payer is retained with the address request itself, not only in this tab's queue.
+  expect(await page.evaluate(() => window.addressingHarness.retainedPayers())).toEqual(['byo_api'])
+
+  // A reload empties the queue; the retained request still names the payer, and the retry carries it.
+  await page.evaluate(() => sessionStorage.setItem('seed-pending-address', 'byo_api'))
+  await open(page)
+  await expect(addressed(page)).toContainText('Pending admission')
+  await addressed(page).getByRole('button', { name: 'Retry admission' }).click()
+  await expect(addressed(page)).toContainText('Dispatched')
+  expect(await page.evaluate(() => window.addressingHarness.calls.payers)).toEqual(['byo_api'])
 })
 
 test('two recipients are addressed by identity in committed order, and the non-lead one stays visibly unstarted', async ({

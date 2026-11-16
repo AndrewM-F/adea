@@ -74,7 +74,7 @@ export const LEAD_TURN_NEW_ADMISSION_COPY = 'Payer changed. Start a new turn.'
 export const LEAD_TURN_EXPIRED_COPY = 'Expired before it started. Draft kept.'
 
 export type LeadTurnNotice = Readonly<{
-  kind: 'readiness' | 'publication' | 'model' | 'setup' | 'read' | 'unknown'
+  kind: 'readiness' | 'publication' | 'model' | 'payer' | 'setup' | 'read' | 'unknown'
   text: string
 }>
 
@@ -103,7 +103,9 @@ export function leadTurnPresentation(
   const refusal = fresh
     ? turn.readinessReason
     : turn.state === 'blocked' &&
-        !turn.reasonCode?.match(/^(REQUESTED_MODEL_MISMATCH|PUBLICATION_WITHHELD)$/)
+        !turn.reasonCode?.match(
+          /^(REQUESTED_MODEL_MISMATCH|REQUESTED_PAYER_MISMATCH|PUBLICATION_WITHHELD)$/
+        )
       ? lastRefusal
       : undefined
   if (fresh || refusal) {
@@ -133,6 +135,15 @@ export function leadTurnPresentation(
       label,
       tone: 'warn',
       notice: { kind: 'model', text: 'Couldn’t prepare that model. Nothing ran.' },
+    }
+  if (turn.reasonCode === 'REQUESTED_PAYER_MISMATCH')
+    return {
+      label,
+      tone: 'warn',
+      notice: {
+        kind: 'payer',
+        text: 'The payer you picked can’t pay for this turn. Nothing ran. Send again with another payer or model.',
+      },
     }
   if (turn.state === 'blocked' && settling && !turn.dispatchId)
     return { label: 'Preparing', tone: 'live', notice: null }

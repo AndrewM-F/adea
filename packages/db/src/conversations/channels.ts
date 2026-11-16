@@ -636,6 +636,56 @@ export const createProjectChannel = (
     visibility: 'workspace',
   })
 
+const openFreshDefaultDirectAgentChannel = (
+  database: AgentHqDatabase,
+  workspaceId: string,
+  agentId: string,
+  principal: UserPrincipalRef
+) =>
+  createChannel(database, workspaceId, principal, {
+    agentId,
+    idempotencyKey: `direct-agent:${agentId}:${randomUUID()}`,
+    kind: 'direct_agent',
+    title: 'Direct conversation',
+    visibility: 'participants',
+  })
+
+async function defaultDirectAgentKeyHeldByGroup(
+  database: Database,
+  workspaceId: string,
+  agentId: string
+) {
+  const [row] = await database
+    .select({ kind: channels.kind })
+    .from(channels)
+    .where(
+      and(
+        eq(channels.workspaceId, workspaceId),
+        eq(channels.idempotencyKey, `direct-agent:${agentId}`)
+      )
+    )
+    .limit(1)
+  return row?.kind === 'group'
+}
+
+/**
+ * Whether an insert lost the race on the active default lane's unique index. The driver's error
+ * names the constraint on its cause (the query wrapper's own message is the SQL text).
+ */
+function violatesActiveDefaultLane(error: unknown): boolean {
+  for (let current = error, depth = 0; current && depth < 4; depth += 1) {
+    const record = current as { constraint_name?: unknown; message?: unknown; cause?: unknown }
+    if (
+      record.constraint_name === 'channels_active_default_direct_agent_unique' ||
+      (typeof record.message === 'string' &&
+        record.message.includes('channels_active_default_direct_agent_unique'))
+    )
+      return true
+    current = record.cause
+  }
+  return false
+}
+
 /** Open the optional legacy default lane. This never selects an explicit topic. */
 export const createDirectAgentChannel = async (
   database: AgentHqDatabase,
@@ -645,6 +695,22 @@ export const createDirectAgentChannel = async (
 ) => {
   await requireMembership(database, workspaceId, principal)
   await requireActiveAgent(database, workspaceId, agentId)
+  // Concurrent opens race on the active-default unique index. The loser returns the winner's
+  // live lane instead of surfacing the violation, whichever insert path it took.
+  const winnerOfRace = async (error: unknown) => {
+    if (violatesActiveDefaultLane(error)) {
+      const retry = await findActiveDefaultDirectAgentChannel(database, workspaceId, agentId)
+      if (retry) {
+        await requireChannelAccess(database, workspaceId, retry.id, principal)
+        return channelSummary(database, retry)
+      }
+    }
+    throw error
+  }
+  const openFresh = () =>
+    openFreshDefaultDirectAgentChannel(database, workspaceId, agentId, principal).catch(
+      winnerOfRace
+    )
   const live = await findActiveDefaultDirectAgentChannel(database, workspaceId, agentId)
   if (live) {
     await requireChannelAccess(database, workspaceId, live.id, principal)
@@ -664,37 +730,33 @@ export const createDirectAgentChannel = async (
     }
     // A deleted conversation stays deleted: opening a new one starts fresh
     // history under a unique key instead of resurrecting the archived row.
-    return await createChannel(database, workspaceId, principal, {
-      agentId,
-      idempotencyKey: `direct-agent:${agentId}:${randomUUID()}`,
-      kind: 'direct_agent',
-      title: 'Direct conversation',
-      visibility: 'participants',
-    })
+    return await openFresh()
   } catch (error) {
-    // A concurrent open may have inserted the live row after the lookup above.
-    // Return it instead of surfacing the unique violation as a generic error.
+    // A default lane converted to a group before conversion moved it off the
+    // default key still holds that key. The group keeps its history; the
+    // default lane opens fresh under a unique key, as after a deletion.
     if (
       error instanceof Error &&
-      error.message.includes('channels_active_default_direct_agent_unique')
-    ) {
-      const retry = await findActiveDefaultDirectAgentChannel(database, workspaceId, agentId)
-      if (retry) {
-        await requireChannelAccess(database, workspaceId, retry.id, principal)
-        return channelSummary(database, retry)
-      }
-    }
-    throw error
+      error.message === 'Channel idempotency conflict' &&
+      (await defaultDirectAgentKeyHeldByGroup(database, workspaceId, agentId))
+    )
+      return openFresh()
+    // A concurrent open may have inserted the live row after the lookup above.
+    return winnerOfRace(error)
   }
 }
 
-/** New topics have independent history and caller-scoped immutable retry identity. */
+/**
+ * New topics have independent history and caller-scoped immutable retry identity. A topic may take
+ * one of the workspace's active projects the caller can write to; it is then visible only to
+ * people who can read that project, like every other project-linked conversation.
+ */
 export const createDirectAgentTopic = (
   database: AgentHqDatabase,
   workspaceId: string,
   agentId: string,
   principal: UserPrincipalRef,
-  input: Readonly<{ idempotencyKey: string; title: string }>
+  input: Readonly<{ idempotencyKey: string; projectId?: string; title: string }>
 ) => {
   const requestKey = input.idempotencyKey.trim()
   const title = input.title.trim()
@@ -702,9 +764,17 @@ export const createDirectAgentTopic = (
     throw new Error('Invalid topic request')
   return createChannel(database, workspaceId, principal, {
     agentId,
-    createPayloadHash: hashPayload({ agentId, principal, title, workspaceId }),
+    // The project joins the retry identity only when given, so earlier topic keys hash as before.
+    createPayloadHash: hashPayload({
+      agentId,
+      principal,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+      title,
+      workspaceId,
+    }),
     idempotencyKey: `direct-topic:${principal.userId}:${requestKey}`,
     kind: 'direct_agent',
+    ...(input.projectId ? { projectId: input.projectId } : {}),
     title,
     visibility: 'participants',
   })
