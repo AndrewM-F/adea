@@ -46,14 +46,21 @@ test('report paths become repo-relative once, and say which workspace a test is 
   expect(repoRelativeJunit(xml, undefined)).toBe(xml)
 })
 
-function lane(statusOf: (command: string, args: string[]) => number, junitDirectory?: string) {
+function lane(
+  statusOf: (command: string, args: string[]) => number,
+  junitDirectory?: string,
+  absent: string[] = []
+) {
   const calls: string[][] = []
   const lines: string[] = []
   const written = new Map<string, string>()
   const stored = new Map([
     ['/junit/unit-a.xml', '<testcase file="tests/a.test.ts" />'],
+    ['/junit/unit-b.xml', '<testcase file="tests/b.test.ts" />'],
     ['/junit/unit-desktop-watcher.xml', '<testcase file="tests/w.test.ts" />'],
+    ['/junit/unit-coverage.xml', '<testcase file="scripts/c.test.ts" />'],
   ])
+  for (const path of absent) stored.delete(path)
   const code = runQualificationLane({
     suites: [
       { name: 'orch:a:test', report: 'unit-a.xml', workspace: 'packages/a' },
@@ -109,8 +116,7 @@ test('with a report folder, reports are rewritten and the coverage run writes it
   expect(written.get('/junit/unit-desktop-watcher.xml')).toBe(
     '<testcase file="apps/desktop/tests/w.test.ts" />'
   )
-  // A suite that wrote no report is left alone.
-  expect(written.has('/junit/unit-b.xml')).toBe(false)
+  expect(written.get('/junit/unit-b.xml')).toBe('<testcase file="packages/b/tests/b.test.ts" />')
   expect(calls.at(-1)).toEqual([
     'bun',
     'run',
@@ -118,4 +124,19 @@ test('with a report folder, reports are rewritten and the coverage run writes it
     '--reporter=junit',
     '--reporter-outfile=/junit/unit-coverage.xml',
   ])
+})
+
+test('a suite whose report is missing has failed, whatever its exit status', () => {
+  // Every command exits 0. Bun does that too when it cannot write its report.
+  expect(lane(() => 0, '/junit').code).toBe(0)
+  const suite = lane(() => 0, '/junit', ['/junit/unit-b.xml'])
+  expect(suite.code).toBe(1)
+  expect(suite.lines).toContain('no report at /junit/unit-b.xml: counted as failed')
+  expect(suite.lines).toContain('  FAILED  unit-b.xml (report)')
+  expect(suite.written.has('/junit/unit-b.xml')).toBe(false)
+  const coverage = lane(() => 0, '/junit', ['/junit/unit-coverage.xml'])
+  expect(coverage.code).toBe(1)
+  expect(coverage.lines).toContain('  FAILED  test:coverage')
+  // Without a report folder nothing is expected, as before.
+  expect(lane(() => 0).code).toBe(0)
 })

@@ -270,6 +270,9 @@ integration:
   script:
     - mkdir -p "$ADEA_JUNIT_DIR"
     - bun run test:integration
+    # Bun exits 0 when it cannot write a report, so in a qualification run a shard that left none
+    # fails. The route flow belongs to shard 1 (scripts/integration-inventory.mjs).
+    - if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/require-junit-reports.mjs "$ADEA_JUNIT_DIR" integration-packages- $([ "${CI_NODE_INDEX:-1}" = 1 ] && echo integration-routes-); fi
 
 # The app the E2E shards test, built once per pipeline (apps/web/start/build-e2e.mjs) instead of a
 # Vite dev server booted and warmed in every shard: about 2 m 20 s of each shard's 2 test CPUs went to
@@ -367,6 +370,8 @@ e2e:
   script:
     - mkdir -p "$ADEA_JUNIT_DIR"
     - bun run test:e2e
+    # A shard that left no report fails in a qualification run.
+    - if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then bun scripts/require-junit-reports.mjs "$ADEA_JUNIT_DIR" e2e-; fi
   artifacts:
     when: always
     expire_in: 7 days
