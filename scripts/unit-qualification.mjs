@@ -77,6 +77,10 @@ export function runQualificationLane({
           report,
           repoRelativeJunit(files.readFileSync(report, 'utf8'), suite.workspace)
         )
+      } else {
+        // Bun exits 0 when it cannot write its report, so a suite without one has not passed.
+        log.log(`no report at ${report}: counted as failed`)
+        outcomes.push({ suite: `${suite.report} (report)`, passed: false })
       }
     }
   }
@@ -88,7 +92,10 @@ export function runQualificationLane({
     : []
   const built = run(vp, ['run', '--concurrency-limit', limit, 'orch:build'])
   const coverage = built === 0 ? run('bun', ['run', 'test:coverage', ...coverageArgs]) : built
-  outcomes.push({ suite: 'test:coverage', passed: coverage === 0 })
+  const coverageReport = junitDirectory ? join(junitDirectory, 'unit-coverage.xml') : undefined
+  const coverageReported = !coverageReport || built !== 0 || files.existsSync(coverageReport)
+  if (!coverageReported) log.log(`no report at ${coverageReport}: counted as failed`)
+  outcomes.push({ suite: 'test:coverage', passed: coverage === 0 && coverageReported })
 
   log.log('\nQualification unit lane, every suite:')
   for (const outcome of outcomes) {
