@@ -44,7 +44,7 @@ describe('who pays', () => {
   test('names the payer asked for, or none', () => {
     expect(payerLabel(undefined)).toBe('Any payer')
     expect(payerLabel('external_subscription')).toBe('Your subscription')
-    expect(payerLabel('hq_managed')).toBe('Adea credits')
+    expect(payerLabel('hq_managed')).toBe('ADEA credits')
   })
 
   test('warns when the lead model is paid another way, and only then', () => {
