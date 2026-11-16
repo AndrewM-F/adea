@@ -47,6 +47,22 @@ describe('Secrets Store binding hydration', () => {
     expect(process.env.STORE_SECRET).toBeUndefined()
   })
 
+  test('Durable Object namespaces, KV namespaces and R2 buckets are not read as secrets', async () => {
+    let reads = 0
+    const read = () => {
+      reads += 1
+      throw new TypeError('get() needs an id or a key')
+    }
+    await hydrateSecretStoreBindings({
+      PI_DEVICE_RELAY: { get: read, idFromName: () => ({}) },
+      SESSIONS: { get: read, list: async () => [], put: async () => undefined },
+      STORE_SECRET: { get: async () => 'store-value' },
+    })
+    expect(reads).toBe(0)
+    expect(process.env.STORE_SECRET).toBe('store-value')
+    expect('PI_DEVICE_RELAY' in process.env).toBe(false)
+  })
+
   test('non-object environments are ignored', async () => {
     await hydrateSecretStoreBindings(undefined)
     await hydrateSecretStoreBindings(null)

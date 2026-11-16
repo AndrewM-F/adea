@@ -1,0 +1,101 @@
+// The History pane rebuilds its prompt list and its search from the whole
+// retained window on every streamed frame and every keystroke. Each event's
+// text is redacted once, not once per rebuild, so a rebuild costs a pass over
+// the window instead of a redaction of every retained reply.
+import { expect, test } from 'bun:test'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+
+import {
+  redactSearchText,
+  searchConversationHistory,
+} from '../src/chat/search/conversation-search-model'
+import { buildAllSessionsView } from '../src/history/all-sessions-model'
+import type { AllSessionsScan } from '../src/history/all-sessions-scan'
+import { buildHistoryTurns } from '../src/history/turns-model'
+
+const KINDS = [
+  'turn.user_input',
+  'turn.assistant_message',
+  'tool.requested',
+  'tool.completed',
+  'turn.result',
+]
+
+function windowOf(session: string, count: number): RuntimeEvent[] {
+  return Array.from({ length: count }, (_, index) => ({
+    schemaVersion: 1,
+    eventId: `${session}-event-${index}`,
+    runtimeSessionId: session,
+    generation: 1,
+    seq: String(index + 1),
+    occurredAt: new Date(1_700_000_000_000 + index * 1_000).toISOString(),
+    receivedAt: new Date(1_700_000_000_000 + index * 1_000).toISOString(),
+    source: 'host',
+    sourceEventId: `source-${index}`,
+    confidence: 'authoritative',
+    classification: 'workspace_metadata',
+    kind: KINDS[index % KINDS.length]!,
+    payload: { text: `word ${index} `.repeat(400), name: 'bash' },
+  })) as RuntimeEvent[]
+}
+
+const elapsed = (run: () => unknown) => {
+  const started = performance.now()
+  run()
+  return performance.now() - started
+}
+
+test('a preview is cut from the start of a long text, not from the whole text', () => {
+  const long = 'word '.repeat(12_000)
+  expect(redactSearchText(long)).toBe('word '.repeat(48))
+  expect(redactSearchText('a\u0007b\u007fc', 2)).toBe('ab')
+  expect(
+    elapsed(() => {
+      for (let index = 0; index < 500; index += 1) redactSearchText(long)
+    })
+  ).toBeLessThan(100)
+})
+
+test('rebuilding the prompt list of an unchanged window does not redact it again', () => {
+  const events = windowOf('session-1', 1_000)
+  const first = buildHistoryTurns(events)
+  expect(first).toHaveLength(200)
+  expect(first[0]!.prompt.startsWith('word 995 word 995')).toBe(true)
+  expect(
+    elapsed(() => {
+      for (let index = 0; index < 20; index += 1) buildHistoryTurns(events)
+    })
+  ).toBeLessThan(150)
+})
+
+test('searching an unchanged window again reuses its rows', () => {
+  const events = new Map([['session-1', windowOf('session-1', 1_000)]])
+  const search = (query: string) =>
+    searchConversationHistory({ sessions: [], runs: [], events, query, matchOn: 'preview' })
+  const first = search('word 99')
+  expect(first.totalMatches).toBeGreaterThan(0)
+  // The same event yields the same row object, so keyed lists keep its DOM.
+  expect(search('word 99').items[0]).toBe(first.items[0])
+  expect(
+    elapsed(() => {
+      for (let index = 0; index < 20; index += 1) search(`word ${index}`)
+    })
+  ).toBeLessThan(150)
+})
+
+test('All sessions over twenty full windows rebuilds within a frame budget', () => {
+  const scan = {
+    sessions: [],
+    runs: [],
+    events: new Map(
+      Array.from({ length: 20 }, (_, index) => [`s-${index}`, windowOf(`s-${index}`, 1_000)])
+    ),
+    searched: 20,
+    partial: false,
+    scannedAt: 0,
+  } as unknown as AllSessionsScan
+  buildAllSessionsView(scan, 'word 5', 50)
+  buildAllSessionsView(scan, '', 50)
+  expect(elapsed(() => buildAllSessionsView(scan, 'word 5', 50))).toBeLessThan(120)
+  expect(elapsed(() => buildAllSessionsView(scan, '', 50))).toBeLessThan(120)
+})

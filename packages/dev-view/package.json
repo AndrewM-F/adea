@@ -24,53 +24,17 @@
       "development": "./src/browser/index.ts",
       "import": "./dist/browser/index.js"
     },
-    "./devices": {
-      "types": "./dist/devices/index.d.ts",
-      "solid": "./src/devices/index.ts",
-      "development": "./src/devices/index.ts",
-      "import": "./dist/devices/index.js"
-    },
     "./computeruse": {
       "types": "./dist/computeruse/index.d.ts",
       "solid": "./src/computeruse/index.ts",
       "development": "./src/computeruse/index.ts",
       "import": "./dist/computeruse/index.js"
     },
-    "./resources": {
-      "types": "./dist/resources/index.d.ts",
-      "solid": "./src/resources/index.ts",
-      "development": "./src/resources/index.ts",
-      "import": "./dist/resources/index.js"
-    },
-    "./agents": {
-      "types": "./dist/agents/index.d.ts",
-      "solid": "./src/agents/index.ts",
-      "development": "./src/agents/index.ts",
-      "import": "./dist/agents/index.js"
-    },
-    "./history": {
-      "types": "./dist/history/index.d.ts",
-      "solid": "./src/history/index.ts",
-      "development": "./src/history/index.ts",
-      "import": "./dist/history/index.js"
-    },
     "./permissions": {
       "types": "./dist/permissions/index.d.ts",
       "solid": "./src/permissions/index.ts",
       "development": "./src/permissions/index.ts",
       "import": "./dist/permissions/index.js"
-    },
-    "./files": {
-      "types": "./dist/files/index.d.ts",
-      "solid": "./src/files/index.ts",
-      "development": "./src/files/index.ts",
-      "import": "./dist/files/index.js"
-    },
-    "./source-control": {
-      "types": "./dist/source-control/index.d.ts",
-      "solid": "./src/source-control/index.ts",
-      "development": "./src/source-control/index.ts",
-      "import": "./dist/source-control/index.js"
     },
     "./source-control-app": {
       "types": "./dist/source-control-app/index.d.ts",
@@ -120,12 +84,6 @@
       "development": "./src/chat/index.ts",
       "import": "./dist/chat/index.js"
     },
-    "./sidebar/dev-nav-dialogs": {
-      "types": "./dist/sidebar/dev-nav-dialogs.d.ts",
-      "solid": "./src/sidebar/dev-nav-dialogs.tsx",
-      "development": "./src/sidebar/dev-nav-dialogs.tsx",
-      "import": "./dist/sidebar/dev-nav-dialogs.js"
-    },
     "./chat/model": {
       "types": "./dist/chat/model/index.d.ts",
       "solid": "./src/chat/model/index.ts",
@@ -143,12 +101,6 @@
       "solid": "./src/chat/lead-turn-transcript.tsx",
       "development": "./src/chat/lead-turn-transcript.tsx",
       "import": "./dist/chat/lead-turn-transcript.js"
-    },
-    "./chat/search": {
-      "types": "./dist/chat/search/index.d.ts",
-      "solid": "./src/chat/search/index.ts",
-      "development": "./src/chat/search/index.ts",
-      "import": "./dist/chat/search/index.js"
     },
     "./chat/notifications": {
       "types": "./dist/chat/notifications/index.d.ts",

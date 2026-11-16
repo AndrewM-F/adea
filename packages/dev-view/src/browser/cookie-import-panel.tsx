@@ -6,8 +6,9 @@
  * and every value it renders comes from a value-free plan fact.
  */
 import type { DevError, DevOperation, MutationPlan } from '@adea-ai/types/dev-runtime'
-import { createResource, createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 
+import { createShownResource } from '../shown-resource'
 import {
   canCommit,
   cookieSourceLabel,
@@ -56,19 +57,22 @@ export function CookieImportPanel(props: CookieImportPanelProps) {
   const [failure, setFailure] = createSignal<string | undefined>(undefined)
   const [busy, setBusy] = createSignal(false)
 
-  const [sources, { refetch }] = createResource(async () => {
-    // The read is caught here, not left to the resource: a rejected fetcher
-    // makes every JSX read of the resource re-throw, which tears the panel
-    // down before its typed error can render. A failed read is surface state.
-    try {
-      const page = (await props.run('dev.browser.cookieSources', {})) as {
-        items: readonly CookieSource[]
+  const [sources, { refetch }] = createShownResource(
+    async () => {
+      // The read is caught here, not left to the resource: a rejected fetcher
+      // makes every JSX read of the resource re-throw, which tears the panel
+      // down before its typed error can render. A failed read is surface state.
+      try {
+        const page = (await props.run('dev.browser.cookieSources', {})) as {
+          items: readonly CookieSource[]
+        }
+        return { items: page.items, failure: undefined }
+      } catch (error) {
+        return { items: [] as readonly CookieSource[], failure: errorMessage(error) }
       }
-      return { items: page.items, failure: undefined }
-    } catch (error) {
-      return { items: [] as readonly CookieSource[], failure: errorMessage(error) }
-    }
-  })
+    },
+    { suspend: false }
+  )
 
   async function planFor(source: CookieSource): Promise<void> {
     setBusy(true)

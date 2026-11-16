@@ -5,7 +5,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { providerName } from '@adea-ai/types/model-providers'
 import { Check, CircleStop, RefreshCw, SlidersHorizontal } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import {
   createLeadTurnViewController,
   leadChildAllowanceChip,
@@ -22,6 +22,7 @@ import {
   type LeadTurnTone,
 } from './lead-turn-presentation'
 import { LeadChildJobs } from './lead-child-jobs'
+import { useViewActive } from './view-active'
 
 const toneDot: Readonly<Record<LeadTurnTone, string>> = {
   neutral: 'bg-muted-foreground',
@@ -189,24 +190,34 @@ export function LeadTurnControls(props: {
     lastPublished = published
     props.onTimelineChange()
   })
+  // The turn is followed only while it is on screen: a hidden view or window
+  // skips its ticks and catches up once when it is shown again.
+  const active = useViewActive()
+  const tick = () => {
+    if (!active() || document.visibilityState === 'hidden') return
+    setNow(Date.now())
+    const state = view().turn?.state
+    if (
+      state === 'starting' ||
+      state === 'running' ||
+      state === 'awaiting_input' ||
+      state === 'cancelling' ||
+      state === 'dispatch_pending' ||
+      settling() ||
+      // A prepare queued for an offline machine is collected as soon as the machine answers.
+      view().machineQueuedUntil
+    )
+      void controller.refresh()
+  }
   onMount(() => {
-    const timer = setInterval(() => {
-      setNow(Date.now())
-      const state = view().turn?.state
-      if (
-        state === 'starting' ||
-        state === 'running' ||
-        state === 'awaiting_input' ||
-        state === 'cancelling' ||
-        state === 'dispatch_pending' ||
-        settling() ||
-        // A prepare queued for an offline machine is collected as soon as the machine answers.
-        view().machineQueuedUntil
-      )
-        void controller.refresh()
-    }, 5_000)
-    onCleanup(() => clearInterval(timer))
+    const timer = setInterval(tick, 5_000)
+    document.addEventListener('visibilitychange', tick)
+    onCleanup(() => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    })
   })
+  createEffect(on(active, tick, { defer: true }))
   onCleanup(controller.dispose)
   const canStart = () =>
     view().turn?.state === 'prepared' &&

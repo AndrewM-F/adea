@@ -22,8 +22,10 @@ import {
 import {
   createSessionTerminal,
   openCreatedTerminal,
+  openTerminal,
   terminateSessionTerminal,
 } from '../src/terminal/open-terminal'
+import { cachedShellProfiles } from '../src/terminal/shell-profiles'
 
 const scope: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -422,6 +424,33 @@ describe('createExclusiveRunner', () => {
       })
       .catch(() => undefined)
     expect(runner.running()).toBe(false)
+  })
+})
+
+describe('openTerminal shell list', () => {
+  test('a new terminal with the device default reuses the shell list the panes read', async () => {
+    const operations: string[] = []
+    const execute = async (command: DevCommand): Promise<DevReply> => {
+      operations.push(command.operation)
+      if (command.operation === 'dev.terminal.shellProfiles')
+        return success(command, { items: [{ id: 'zsh' }] })
+      return success(command, record({ id: other }))
+    }
+    const runtime = {}
+    await cachedShellProfiles({ runtime, execute, scope })
+    await openTerminal({
+      runtime,
+      execute,
+      scope,
+      runtimeSessionId: session,
+      worktreeId: worktree,
+      shellProfileId: 'device-default',
+      canAttach: () => true,
+      attach: () => undefined,
+    })
+    expect(
+      operations.filter((operation) => operation === 'dev.terminal.shellProfiles')
+    ).toHaveLength(1)
   })
 })
 

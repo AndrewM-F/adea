@@ -55,6 +55,7 @@ import {
   createSignal,
   onCleanup,
   onMount,
+  untrack,
   type JSX,
 } from 'solid-js'
 
@@ -287,9 +288,11 @@ export function ProjectPicker(props: ProjectPickerProps) {
     put({ status: 'ready', rows: repositoryRows(reply.value as readonly unknown[]) })
   }
 
-  /** List one directory once; later keystrokes in it filter the cached names. */
+  /** List one directory once; later keystrokes in it filter the cached names. A listing that
+   * failed is asked for again when the person comes back to the directory. */
   const loadDirectory = async (directoryPath: string) => {
-    if (directoryPath === '' || browseCache().has(directoryPath)) return
+    const cached = untrack(browseCache).get(directoryPath)
+    if (directoryPath === '' || (cached && cached.status !== 'failed')) return
     const put = (entry: Listing<FilesystemBrowseEntry> & { parentPath?: string }) =>
       setBrowseCache((current) => new Map(current).set(directoryPath, entry))
     put({ status: 'loading' })
@@ -315,9 +318,11 @@ export function ProjectPicker(props: ProjectPickerProps) {
     const rows = listing?.status === 'ready' ? listing.rows : []
     return filterFilesystemBrowseEntries(rows, browsePath().filterQuery)
   })
-  // Fetch whenever the directory part of the query changes.
+  // Fetch whenever the directory part of the query changes; typing within it only filters.
+  const browseDirectory = createMemo(() => (isBrowsing() ? browsePath().directoryPath : undefined))
   createEffect(() => {
-    if (isBrowsing()) void loadDirectory(browsePath().directoryPath)
+    const directoryPath = browseDirectory()
+    if (directoryPath !== undefined) void loadDirectory(directoryPath)
   })
 
   /**

@@ -15,29 +15,32 @@ function sourceFiles(directory: string): string[] {
   return files
 }
 
-// The workspace-ui barrel re-exports every module in the package, including
-// the dialogs and the conventional shell. A runtime import of one symbol pulls
-// the whole re-export graph into the importing chunk's static dependency list
-// — which is exactly how the plugins and settings dialogs ended up preloaded
-// at startup. Subpath imports (@adea-ai/workspace-ui/<module>) keep each
-// chunk's graph shallow; type-only barrel imports erase at compile time and
-// are harmless.
-const RUNTIME_BARREL = /^import\s+(?!type\b)[^;\n]*from\s+['"]@adea-ai\/workspace-ui['"]/m
-const DYNAMIC_BARREL = /import\(\s*['"]@adea-ai\/workspace-ui['"]\s*\)/
+// workspace-ui has no root entry. Its old barrel re-exported every module in
+// the package, including the dialogs and the conventional shell, so a runtime
+// import of one symbol pulled the whole re-export graph into the importing
+// chunk — which is how the plugins and settings dialogs ended up preloaded at
+// startup. Every import names its module (@adea-ai/workspace-ui/<module>),
+// which keeps each chunk's graph shallow.
+const ROOT_IMPORT = /(?:from\s+|import\(\s*)['"]@adea-ai\/workspace-ui['"]/
 
 describe('workspace-ui import boundary', () => {
-  test('apps/web uses subpath imports, never the runtime barrel', () => {
-    const offenders = sourceFiles(join(root, 'apps/web/src')).filter((file) => {
-      const source = readFileSync(file, 'utf8')
-      return RUNTIME_BARREL.test(source) || DYNAMIC_BARREL.test(source)
-    })
-    expect(offenders.map((file) => file.slice(root.length + 1))).toEqual([])
+  test('the package publishes no root barrel', () => {
+    const manifest = JSON.parse(
+      readFileSync(join(root, 'packages/workspace-ui/package.json'), 'utf8')
+    ) as { exports: Record<string, unknown>; main?: string }
+    expect(Object.keys(manifest.exports)).not.toContain('.')
+    expect(manifest.main).toBeUndefined()
+    expect(existsSync(join(root, 'packages/workspace-ui/src/index.ts'))).toBe(false)
   })
 
-  test('packages never reach apps through the runtime barrel', () => {
-    const offenders = ['packages/workspace-ui/src', 'packages/dev-view/src'].flatMap((directory) =>
+  test('nothing imports the package root', () => {
+    const offenders = [
+      'apps/web/src',
+      'packages/workspace-ui/src',
+      'packages/dev-view/src',
+    ].flatMap((directory) =>
       sourceFiles(join(root, directory)).filter((file) =>
-        RUNTIME_BARREL.test(readFileSync(file, 'utf8'))
+        ROOT_IMPORT.test(readFileSync(file, 'utf8'))
       )
     )
     expect(offenders.map((file) => file.slice(root.length + 1))).toEqual([])

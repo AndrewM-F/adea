@@ -27,10 +27,12 @@ import { homedir } from 'node:os'
 import { createDeviceSessionRegistry, type VerifiedInventory } from '../devices/device-sessions'
 import { createBunDeviceRunner, createHostDeviceEngine, type DeviceEngine } from '../devices/engine'
 import {
+  ADB_DEVICES_ARGV,
   buildDeviceCapabilityReport,
   parseAdbDevices,
   parseAvdList,
   parseSimctlDevicesJson,
+  SIMCTL_LIST_ARGV,
   simulatorDisplayNames,
   type DeviceToolProbe,
 } from '../devices/inventory'
@@ -38,7 +40,7 @@ import { createDeviceProviders, deviceProviderError } from '../devices/providers
 import type { ChannelAuthority, ChannelIdentity } from '../channel/authority'
 import type { ChannelGateway, StreamProvider } from '../channel/server'
 import { createCookieImportService } from './cookie-import'
-import { detectCookieSources, readCookieSource } from './cookie-sources'
+import { detectCookieSources, readCookieSource, type KeychainSecretReader } from './cookie-sources'
 import {
   CHROMIUM_LANE_KEYCHAIN_SERVICE,
   CHROMIUM_LANE_KINDS,
@@ -94,7 +96,7 @@ export type BrowserDeviceRuntimeInput = Readonly<{
   /** Home directory the cookie-source detection scans (#610). */
   cookieSourceHomeDir?: () => string
   /** Keychain read for the Chromium family (tests script it). */
-  keychainSecret?: (service: string) => string | null
+  keychainSecret?: KeychainSecretReader
 }>
 
 async function runDeviceProbe(argv: string[]): Promise<DeviceToolProbe> {
@@ -187,8 +189,8 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
   const refreshInventory = async () => {
     const observedAt = new Date().toISOString()
     const [simctl, adb, avds] = await Promise.all([
-      runDeviceProbe(['xcrun', 'simctl', 'list', 'devices', '-j']),
-      runDeviceProbe(['adb', 'devices', '-l']),
+      runDeviceProbe(['xcrun', ...SIMCTL_LIST_ARGV]),
+      runDeviceProbe(['adb', ...ADB_DEVICES_ARGV]),
       runDeviceProbe(['emulator', '-list-avds']),
     ])
     deviceCapabilityReport = buildDeviceCapabilityReport(
@@ -281,7 +283,7 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
     ...(input.keychainSecret ? { keychainSecret: input.keychainSecret } : {}),
     cookieImport: {
       service: cookies,
-      readSource: (sourceProfileId) => {
+      readSource: async (sourceProfileId) => {
         const home = (input.cookieSourceHomeDir ?? homedir)()
         const source = detectCookieSources(home).find(
           (candidate) => candidate.id === sourceProfileId
@@ -291,14 +293,14 @@ export function registerBrowserDeviceRuntime(input: BrowserDeviceRuntimeInput) {
             'invalid_state',
             'no installed browser profile matches that cookie source'
           )
-        const result = readCookieSource(
+        const result = await readCookieSource(
           source,
           input.keychainSecret ? { keychainSecret: input.keychainSecret } : {}
         )
         // A typed refusal is the answer, never an empty list: the plan must
         // fail as `cookie_import_failed`, not stage zero rows.
         if (!result.ok) throw new Error(`${result.code}: ${result.message}`)
-        return Promise.resolve(result.cookies)
+        return result.cookies
       },
       targetStore: (lane) => {
         const kinds = input.cookieImport?.laneKinds ?? CHROMIUM_LANE_KINDS

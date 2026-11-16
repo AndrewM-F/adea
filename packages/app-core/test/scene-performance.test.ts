@@ -200,4 +200,29 @@ describe('scene performance budget (#27)', () => {
     const graph = buildSceneGraph(large)
     expect(diffSceneGraph(graph, buildSceneGraph(large))).toEqual([])
   })
+
+  test('agents without a direct conversation all gather in the commons in linear time', () => {
+    // 20,000 agents in one area: grouping by copying the area's list on every append took ~1 s.
+    const agents = Array.from({ length: 20_000 }, (_, n) => ({
+      id: id('ws-commons-agent', n),
+      workspaceId: 'ws-commons',
+      name: `Agent ${n}`,
+      lifecycleState: 'active' as const,
+      isWorkspaceLead: n === 0,
+      profile: { state: 'available' as const },
+    }))
+    const snapshot: SceneWorkspaceSnapshot = {
+      ...workload('ws-commons'),
+      agents,
+      conversations: [],
+      turns: [],
+      childJobs: [],
+    }
+    let placed = 0
+    const ms = best(3, () => {
+      placed = layoutSceneGraph(buildSceneGraph(snapshot)).placements.size
+    })
+    expect(placed).toBeGreaterThan(20_000)
+    expect(ms).toBeLessThan(400)
+  })
 })

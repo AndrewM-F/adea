@@ -9,6 +9,7 @@ import { ChevronDown, ChevronRight, History, Search, X } from 'lucide-solid'
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from 'solid-js'
 
 import { searchConversationHistory, type ConversationSearchJump } from '../chat/search'
+import { keepEqual } from '../source-control-app/model/keep-equal'
 import { AllSessionsResults, type AllSessionsFeed } from './all-sessions-results'
 import type { ResumeTarget } from './all-sessions-model'
 import { Entry, EntryList, ResultRow } from './history-parts'
@@ -73,6 +74,8 @@ export type HistoryPaneProps = Readonly<{
 }>
 
 const SEARCH_PAGE = 100
+/** The most rows one search call returns. */
+const SEARCH_CHUNK = 500
 
 // What the pane says when it has no feed to show. No `action` means no retry.
 const STATE_COPY: Partial<
@@ -114,8 +117,10 @@ function TurnRow(props: {
   nowMs: number
   id: string
   highlighted: boolean
+  expanded: boolean
+  onToggle: () => void
 }): JSX.Element {
-  const [expanded, setExpanded] = createSignal(false)
+  const expanded = () => props.expanded
   const status = () => TURN_STATUS[props.turn.state]
   const bodyId = () => `${props.id}-body`
   return (
@@ -131,7 +136,7 @@ function TurnRow(props: {
           aria-label={expanded() ? 'Show less of this prompt' : 'Show full prompt and reply'}
           aria-expanded={expanded()}
           aria-controls={bodyId()}
-          onClick={() => setExpanded((current) => !current)}
+          onClick={() => props.onToggle()}
         >
           <Show when={expanded()} fallback={<ChevronRight aria-hidden="true" />}>
             <ChevronDown aria-hidden="true" />
@@ -188,8 +193,6 @@ function TurnRow(props: {
   )
 }
 
-// Moved to the pure turns model so tests can reach it without loading this component.
-
 const REVEAL_MS = 2_400
 
 function Segmented<T extends string>(props: {
@@ -222,6 +225,14 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
   const [query, setQuery] = createSignal('')
   const [pageCount, setPageCount] = createSignal(1)
   const [highlightedTurn, setHighlightedTurn] = createSignal<string>()
+  // Kept here by turn id: a turn whose reply arrives is a new row object.
+  const [expandedTurns, setExpandedTurns] = createSignal<ReadonlySet<string>>(new Set())
+  const toggleTurn = (id: string) =>
+    setExpandedTurns((current) => {
+      const next = new Set(current)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
   // A reveal in this list answers a "Go to" without persisting a scope change.
   const [scopeOverride, setScopeOverride] = createSignal<HistoryScope>()
   const scope = () => scopeOverride() ?? props.scope ?? 'session'
@@ -231,11 +242,16 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
   let body: HTMLDivElement | undefined
   let searchInput: HTMLInputElement | undefined
 
-  const turns = createMemo(() =>
-    buildHistoryTurns(props.events, { runActive: props.runActive === true })
+  // The window is rebuilt on every frame; an unchanged turn or result keeps its
+  // object, so the keyed lists below leave its row alone.
+  const turns = createMemo((previous: readonly HistoryTurn[] | undefined) =>
+    keepEqual(previous, buildHistoryTurns(props.events, { runActive: props.runActive === true }))
   )
   const searching = () => query().trim().length > 0
-  const page = createMemo(() => {
+  const page = createMemo((previous: ReturnType<typeof searchPage> | undefined) =>
+    keepEqual(previous, searchPage())
+  )
+  function searchPage() {
     if (!searching()) return undefined
     const sessionId = props.session?.id ?? props.events[0]?.runtimeSessionId
     const input = {
@@ -244,18 +260,22 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
       events: new Map(sessionId ? [[sessionId, props.events]] : []),
       query: query(),
       matchOn: 'preview' as const,
-      limit: SEARCH_PAGE,
     }
-    // "Load more" extends the list; each page continues from the previous
-    // page's cursor, so earlier rows never drop out from under the reader.
-    let result = searchConversationHistory(input)
+    // "Load more" extends the list; each call continues from the previous
+    // call's cursor, so earlier rows never drop out from under the reader.
+    const wanted = pageCount() * SEARCH_PAGE
+    let result = searchConversationHistory({ ...input, limit: Math.min(wanted, SEARCH_CHUNK) })
     const items = [...result.items]
-    for (let loaded = 1; loaded < pageCount() && result.nextCursor; loaded += 1) {
-      result = searchConversationHistory({ ...input, cursor: result.nextCursor })
+    while (items.length < wanted && result.nextCursor) {
+      result = searchConversationHistory({
+        ...input,
+        cursor: result.nextCursor,
+        limit: Math.min(wanted - items.length, SEARCH_CHUNK),
+      })
       items.push(...result.items)
     }
     return { ...result, items }
-  })
+  }
 
   const updateQuery = (value: string) => {
     setQuery(value)
@@ -367,6 +387,8 @@ export function HistoryPane(props: HistoryPaneProps): JSX.Element {
                       nowMs={nowMs()}
                       id={`${idPrefix}-${turn.id}`}
                       highlighted={highlightedTurn() === turn.id}
+                      expanded={expandedTurns().has(turn.id)}
+                      onToggle={() => toggleTurn(turn.id)}
                     />
                   )}
                 </For>

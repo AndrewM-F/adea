@@ -32,7 +32,7 @@ export type JanitorFs = Readonly<{
   lstat(path: string): JanitorFsEntry | undefined
   readdir(path: string): readonly string[]
   rename(from: string, to: string): void
-  removeRecursive(path: string): void
+  removeRecursive(path: string): void | Promise<void>
   /** First bytes of a small regular file (a worktree's `.git` pointer);
    * absent when unreadable. Optional so a scripted filesystem may omit it. */
   readText?(path: string): string | undefined
@@ -344,22 +344,6 @@ export type JanitorCooperation = Readonly<{
   yieldNow?: () => Promise<void>
   aborted?: () => boolean
 }>
-
-/** Time-sliced yielding: hands the event loop back whenever `sliceMs` of
- * synchronous work has passed since the last hand-back, so the host never
- * stalls longer than about one slice plus one filesystem call. */
-export function createSlicedYield(
-  now: () => number,
-  sliceMs = 8,
-  pause: () => Promise<void> = () => new Promise<void>((resolve) => setImmediate(resolve))
-): () => Promise<void> {
-  let sliceStart = now()
-  return async () => {
-    if (now() - sliceStart < sliceMs) return
-    await pause()
-    sliceStart = now()
-  }
-}
 
 /** Bounded byte walk: no symlink follow, bounded depth, a shared deadline,
  * and per-walk entry budget. Returns measured bytes, `stale` when the budget

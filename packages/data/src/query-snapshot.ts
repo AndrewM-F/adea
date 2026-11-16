@@ -1,0 +1,89 @@
+/**
+ * Query results that Solid's store keeps as they are, and that keep their identity across refetches.
+ *
+ * `@tanstack/solid-query` writes every result into a Solid store. The store setter unwraps the
+ * value it is given, which walks every plain object and array in it (`Object.keys` and
+ * `getOwnPropertyDescriptors` on each), and then wraps what it reads in proxies. A transcript page
+ * of 100 messages cost about 0.85 ms per write unthrottled, on every refetch of every mounted page.
+ * Solid only walks values whose prototype is `Object.prototype`, `null`, or an array, so an object
+ * created from `QuerySnapshot` ends the walk where it sits: the page itself, or each channel of the
+ * channel list (an array is always walked, but its snapshot entries are not).
+ *
+ * solid-query also turns query-core's structural sharing off for every query, so each refetch
+ * handed every reader brand-new objects. `shareRecords` keeps the previous object for every record
+ * whose data did not change, and the query functions return the previous result itself when
+ * nothing changed, which the store then ignores.
+ *
+ * Snapshots are read-only data like any query result: their fields are plain, and the readers that
+ * need reactivity track the query's `data`, which changes whenever a refetch changes anything.
+ */
+export class QuerySnapshot {
+  /** Names snapshots in a debugger; Solid looks only at the prototype. */
+  get [Symbol.toStringTag]() {
+    return 'QuerySnapshot'
+  }
+}
+
+/** A copy of `value` whose prototype ends Solid's store walk at this object. */
+export function querySnapshot<T extends object>(value: T): T {
+  return Object.assign(new QuerySnapshot(), value) as T
+}
+
+/** Deep equality of JSON-shaped data, ignoring prototypes. */
+export function sameData(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null)
+    return false
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false
+    for (let index = 0; index < left.length; index++)
+      if (!sameData(left[index], right[index])) return false
+    return true
+  }
+  if (Array.isArray(right)) return false
+  const leftKeys = Object.keys(left)
+  if (leftKeys.length !== Object.keys(right).length) return false
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key)) return false
+    if (!sameData((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]))
+      return false
+  }
+  return true
+}
+
+/**
+ * `next`, with each record replaced by the previous record of the same key (its `id` unless `key`
+ * says otherwise) when their data is equal. Unchanged records keep their identity, so keyed lists
+ * and memos downstream skip them.
+ */
+export function shareRecords<T extends object>(
+  previous: readonly T[] | undefined,
+  next: readonly T[],
+  key: (record: T) => string = (record) => (record as Readonly<{ id: string }>).id
+): T[] {
+  if (!previous?.length) return [...next]
+  const byKey = new Map<string, T>()
+  for (const record of previous) byKey.set(key(record), record)
+  return next.map((record) => {
+    const prior = byKey.get(key(record))
+    return prior && sameData(prior, record) ? prior : record
+  })
+}
+
+/**
+ * A refetched list as snapshot records: unchanged records keep the previous object, and when
+ * nothing changed the previous list itself comes back, which Solid's store then ignores.
+ */
+export function shareSnapshotList<T extends object>(
+  previous: readonly T[] | undefined,
+  listed: readonly T[],
+  key?: (record: T) => string
+): readonly T[] {
+  const records = shareRecords(previous, listed.map(querySnapshot), key)
+  return previous && sameRecords(previous, records) ? previous : records
+}
+
+/** Whether two arrays hold the same records in the same order. */
+export function sameRecords(left: readonly unknown[], right: readonly unknown[]): boolean {
+  return left.length === right.length && left.every((record, index) => record === right[index])
+}

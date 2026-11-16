@@ -11,12 +11,9 @@ import { join } from 'node:path'
 
 import {
   decideMemoryPromotion,
-  isMemoryAudience,
   memoryOriginsEqual,
   recordedAgentOrigin,
   storedMemoryOrigin,
-  requireMemoryPromotion,
-  type MemoryProvenanceRefusal,
   type MemoryProvenanceRecord,
 } from '../shell/src/memory/provenance'
 import { createMemoryStore } from '../shell/src/memory/store'
@@ -53,15 +50,6 @@ function provenanceRecord(overrides: Partial<MemoryProvenanceRecord> = {}): Memo
     workspaceId: WORKSPACE_A,
     ...overrides,
   }
-}
-
-function refusalOf(run: () => unknown): MemoryProvenanceRefusal | undefined {
-  try {
-    run()
-  } catch (error) {
-    return (error as { reason?: MemoryProvenanceRefusal }).reason
-  }
-  return undefined
 }
 
 describe('memory provenance and audience guard', () => {
@@ -184,21 +172,6 @@ describe('memory provenance and audience guard', () => {
     ).toBe(false)
   })
 
-  test('requireMemoryPromotion throws the typed reason and never mutates', () => {
-    const record = provenanceRecord()
-    expect(
-      refusalOf(() =>
-        requireMemoryPromotion({
-          entry: record,
-          authorizedWorkspaceId: WORKSPACE_A,
-          expectedRevision: 2,
-        })
-      )
-    ).toBe('memory_stale_revision')
-    expect(record.status).toBe('pending')
-    expect(record.revision).toBe(1)
-  })
-
   test('the store accepts a proposal without relabelling it', () => {
     withStore(({ store }) => {
       const proposed = store.propose(WORKSPACE_A, { text: 'agent learned this', origin: TRACE })
@@ -216,7 +189,6 @@ describe('memory provenance and audience guard', () => {
       })
       expect(accepted.createdAt).toBe(proposed.createdAt)
       // A foreign workspace reads the same entry as absent, never promoted.
-      expect(isMemoryAudience(accepted, WORKSPACE_B)).toBe(false)
       expect(store.list(WORKSPACE_B).entries).toEqual([])
     })
   })

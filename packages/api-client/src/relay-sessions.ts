@@ -1,4 +1,5 @@
 import { relayControlCalls, RelayLeadError, type RelayControlOptions } from './relay-lead.js'
+import { isRecord } from './record.js'
 
 const SESSION_STATES = [
   'active',
@@ -30,9 +31,6 @@ export type RelayMachineSessionsPage = Readonly<{
   sessions: readonly RelayMachineSession[]
   nextCursor?: string
 }>
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const invalid = (): never => {
   throw new RelayLeadError('RELAY_SESSIONS_RESPONSE_INVALID', 0)

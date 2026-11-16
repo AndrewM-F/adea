@@ -60,13 +60,17 @@ export function createSessionHistoryReader(input: {
     schemaVersion: 1,
     label: 'transcript cursor key',
   })
+  // Read (or made) once: every page signs its cursors, and the key never changes once written.
+  let loadedKey: string | undefined
   const key = () => {
+    if (loadedKey !== undefined) return loadedKey
     const records = keys.load().records
-    if (records.length === 1 && /^[a-f0-9]{64}$/.test(records[0]!.key)) return records[0]!.key
+    if (records.length === 1 && /^[a-f0-9]{64}$/.test(records[0]!.key))
+      return (loadedKey = records[0]!.key)
     if (records.length > 0) refuse('resync_required')
     const generated = randomBytes(32).toString('hex')
     keys.save([{ key: generated }])
-    return generated
+    return (loadedKey = generated)
   }
   const sign = (payload: string) => createHmac('sha256', key()).update(payload).digest('base64url')
   const encode = (cursor: Cursor) => {

@@ -66,6 +66,8 @@ export const PORTABLE_EXTERNAL_DOMAIN_CLASSES = [
 
 export const PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS = 10_000
 export const PORTABLE_WORKSPACE_EXPORT_MAX_MESSAGE_TEXT_LENGTH = 100_000
+/** A rejected bundle reports at most this many issues; the check stops at the last one. */
+export const PORTABLE_WORKSPACE_EXPORT_MAX_ISSUES = 100
 export { PORTABLE_WORKSPACE_EXPORT_MAX_BYTES } from './portable-export-limits'
 
 const portableJsonTextEncoder = new TextEncoder()
@@ -511,6 +513,10 @@ export type PortableContentRef = Readonly<{
   schemaVersion: number
   sensitivity: 'restricted' | 'sensitive'
   storagePolicy: 'local_authority'
+  /**
+   * The format's own spelling: the synchronized policy stays `agent_hq_e2ee_sync` in versions 1
+   * and 2 so every reader of those versions accepts every export. Stores call it `adea_e2ee_sync`.
+   */
   synchronizationPolicy: 'agent_hq_e2ee_sync' | 'e2e_optional' | 'local_only'
   taskId: string | null
   updatedAt: string
@@ -1002,11 +1008,19 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const isIsoTimestamp = (value: string) =>
   !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value
 
+/** Stops a check once the sink is full; never escapes `validatePortableWorkspaceExport`. */
+const sinkFull = Symbol('portable export issue sink full')
+
 class IssueSink {
   readonly issues: PortableWorkspaceExportIssue[] = []
 
+  /**
+   * Stops the check at `PORTABLE_WORKSPACE_EXPORT_MAX_ISSUES`, so a malformed bundle cannot turn
+   * each of its bytes into a reported issue.
+   */
   add(code: PortableWorkspaceExportIssueCode, path: string, message: string) {
     this.issues.push(Object.freeze({ code, message, path }))
+    if (this.issues.length >= PORTABLE_WORKSPACE_EXPORT_MAX_ISSUES) throw sinkFull
   }
 }
 
@@ -1222,7 +1236,13 @@ function checkContent(
     if (channel.isPrimaryProjectChannel === true && channel.kind !== 'project')
       sink.add('invariant', base, 'only project channels are primary')
     const participants = recordsOf(channel.participants)
-    const keys = participants.map((participant) => JSON.stringify(participant))
+    // By identity, not by encoding: the same participant written with its keys in another order
+    // is still the same participant.
+    const keys = participants.map((participant) =>
+      participant.kind === 'user'
+        ? `user:${String(participant.userId)}`
+        : `agent:${String(participant.agentId)}`
+    )
     if (new Set(keys).size !== keys.length)
       sink.add('duplicate', `${base}.participants`, 'is repeated')
     for (const [pIndex, participant] of participants.entries())
@@ -1393,6 +1413,16 @@ function checkContent(
  */
 export function validatePortableWorkspaceExport(value: unknown): PortableWorkspaceExportValidation {
   const sink = new IssueSink()
+  try {
+    checkDocument(value, sink)
+  } catch (error) {
+    if (error !== sinkFull) throw error
+  }
+  if (sink.issues.length > 0) return { issues: Object.freeze(sink.issues), ok: false }
+  return { document: value as AnyPortableWorkspaceExport, ok: true }
+}
+
+function checkDocument(value: unknown, sink: IssueSink): void {
   const formatVersion =
     isPlainObject(value) && value.formatVersion === PORTABLE_WORKSPACE_EXPORT_V1_FORMAT_VERSION
       ? PORTABLE_WORKSPACE_EXPORT_V1_FORMAT_VERSION
@@ -1411,8 +1441,6 @@ export function validatePortableWorkspaceExport(value: unknown): PortableWorkspa
       )
     checkContent(value.content as Record<string, unknown>, formatVersion, sink)
   }
-  if (sink.issues.length > 0) return { issues: Object.freeze(sink.issues), ok: false }
-  return { document: value as AnyPortableWorkspaceExport, ok: true }
 }
 
 /**
@@ -1425,16 +1453,7 @@ export function upgradePortableWorkspaceContent(
   document: AnyPortableWorkspaceExport
 ): PortableWorkspaceExportContent {
   if (document.formatVersion === PORTABLE_WORKSPACE_EXPORT_FORMAT_VERSION) return document.content
-  const content = document.content
-  return {
-    ...content,
-    artifacts: [],
-    contentRefs: content.contentRefs.map((ref) => ({
-      ...ref,
-      bodyAvailabilityAtExport: ref.bodyState === 'deleted' ? 'deleted' : 'missing',
-    })),
-    messages: content.messages.map((message) => ({ ...message, artifactIds: [] })),
-  }
+  return withoutLocalState(document.content)
 }
 
 /**
@@ -1444,6 +1463,13 @@ export function upgradePortableWorkspaceContent(
  */
 export function portableRestorableContent(
   content: PortableWorkspaceExportContent
+): PortableWorkspaceExportContent {
+  return withoutLocalState(content)
+}
+
+/** The content with no artifact and no body held: what a v1 document carries, and what a restore writes. */
+function withoutLocalState(
+  content: PortableWorkspaceExportContent | PortableWorkspaceExportContentV1
 ): PortableWorkspaceExportContent {
   return {
     ...content,

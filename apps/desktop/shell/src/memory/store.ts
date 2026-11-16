@@ -12,23 +12,17 @@
 // workspace metadata; the text is restricted local content and never leaves
 // this module except to the authorized workspace's own callers.
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
-import {
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+
+import { writeFileDurably } from '../durable-file'
 
 import {
   workspaceMemoryLimits,
   type WorkspaceMemoryEntry,
   type WorkspaceMemorySnapshot,
 } from '../../../../../packages/types/src/index'
-import { compileMemoryPreamble, type MemoryPreamble } from './preamble'
+import { compileMemoryPreamble, newestFirst, type MemoryPreamble } from './preamble'
 import {
   decideMemoryPromotion,
   memoryProvenanceRecord,
@@ -153,10 +147,9 @@ function associatedData(workspaceId: string, id: string): Buffer {
   )
 }
 
+/** Flushed temp file, rename, flushed directory: a crash leaves the old record or the new one. */
 function writeAtomic(file: string, value: unknown): void {
-  const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`
-  writeFileSync(temp, JSON.stringify(value), { mode: 0o600 })
-  renameSync(temp, file)
+  writeFileDurably(file, JSON.stringify(value), { mode: 0o600 })
 }
 
 // The names `writeAtomic` gives its temp files. A crash between the write and
@@ -197,11 +190,6 @@ function toEntry(record: StoredRecord, text: string): WorkspaceMemoryEntry {
     updatedAt: record.updatedAt,
     revision: record.revision,
   }
-}
-
-function newestFirst(left: WorkspaceMemoryEntry, right: WorkspaceMemoryEntry): number {
-  if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? 1 : -1
-  return left.id < right.id ? 1 : left.id > right.id ? -1 : 0
 }
 
 function requireRevision(record: StoredRecord, expected: unknown): void {

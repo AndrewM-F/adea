@@ -1,5 +1,6 @@
 import {
   MIGRATION_SNAPSHOT_MAX_RECORDS_PER_SECTION,
+  nativeSessionLifecycles,
   type MigrationSnapshotSection,
   type NativeSessionSnapshotRecord,
 } from './migration-snapshot'
@@ -92,15 +93,7 @@ export class NativeSessionInventoryError extends Error {
   }
 }
 
-const nativeSessionLifecycles = new Set([
-  'preparing',
-  'ready',
-  'active',
-  'disconnected',
-  'completed',
-  'failed',
-  'cancelled',
-])
+const knownLifecycles: ReadonlySet<string> = new Set(nativeSessionLifecycles)
 
 function isNonEmptyString(value: unknown): value is string {
   return (
@@ -174,7 +167,7 @@ function toRecord(
     !isSafeIdentifier(candidate.projectId) ||
     !isSafeIdentifier(candidate.worktreeId) ||
     typeof candidate.lifecycle !== 'string' ||
-    !nativeSessionLifecycles.has(candidate.lifecycle) ||
+    !knownLifecycles.has(candidate.lifecycle) ||
     typeof candidate.archived !== 'boolean' ||
     !Number.isSafeInteger(candidate.generation) ||
     (candidate.generation as number) < 0 ||

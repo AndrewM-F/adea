@@ -67,6 +67,13 @@
       "development": "./src/nav-row-menu.tsx",
       "import": "./dist/nav-row-menu.js",
       "default": "./dist/nav-row-menu.js"
+    },
+    "./row-actions": {
+      "types": "./dist/row-actions.d.ts",
+      "solid": "./src/row-actions.tsx",
+      "development": "./src/row-actions.tsx",
+      "import": "./dist/row-actions.js",
+      "default": "./dist/row-actions.js"
     }
   },
   "scripts": {

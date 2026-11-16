@@ -1,13 +1,17 @@
 import { MachineNotConnectedError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useCreateMessageMutation } from '@adea-ai/data'
-import { LEAD_PROFILE_NOT_ON_DEVICE, LEAD_TURN_MACHINE_MISMATCH } from '@adea-ai/types'
+import {
+  LEAD_PROFILE_NOT_ON_DEVICE,
+  LEAD_TURN_MACHINE_MISMATCH,
+  LEAD_TURN_MESSAGE_CONFLICT,
+} from '@adea-ai/types'
 import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { createSignal, Show } from 'solid-js'
 
 import { isWorkspaceLeadConversation } from './lead-conversation-model'
-import { leadTurnMachineMismatchCopy } from './lead-turn-presentation'
+import { leadTurnMachineMismatchCopy, leadTurnMessageConflictCopy } from './lead-turn-presentation'
 import { leadTurnRefusalState } from './lead-turn-state'
 import { machineChoiceCopy, machineSelection } from './machine-selection'
 import { createClientRequestId } from './request-id'
@@ -36,6 +40,7 @@ export function dispatchErrorMessage(error: unknown): string {
   const refusal = leadTurnRefusalState(error)
   if (refusal === LEAD_TURN_MACHINE_MISMATCH)
     return leadTurnMachineMismatchCopy('the machine it started on')
+  if (refusal === LEAD_TURN_MESSAGE_CONFLICT) return leadTurnMessageConflictCopy('Your machine')
   if (refusal === LEAD_PROFILE_NOT_ON_DEVICE)
     return `${LEAD_PROFILE_NOT_ON_DEVICE_DETAIL} Your message is kept here.`
   if (error instanceof MachineNotConnectedError) return 'Connect your main machine to message Octy.'

@@ -42,7 +42,11 @@ function isSecretsStoreBinding(value: unknown): value is SecretsStoreBinding {
   return (
     typeof value === 'object' &&
     value !== null &&
-    typeof (value as { get?: unknown }).get === 'function'
+    typeof (value as { get?: unknown }).get === 'function' &&
+    // Durable Object namespaces, KV namespaces and R2 buckets have a `get` too, taking an id or a
+    // key. Calling one with no argument only throws, on every request.
+    !('idFromName' in value) &&
+    !('put' in value)
   )
 }
 

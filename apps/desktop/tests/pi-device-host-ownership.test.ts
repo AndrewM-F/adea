@@ -57,7 +57,7 @@ function harness(
     /** Mock store holders and what each orphan port's /health says. */
     legacy?: ReadonlyArray<LegacyPiHostHolder>
     /** Optional explicit scanner result for active, unknown, or unavailable cases. */
-    legacyHosts?: () => LegacyStoreInspection
+    legacyHosts?: () => LegacyStoreInspection | Promise<LegacyStoreInspection>
     legacyHealth?: (port: number) => string | 'down'
     legacyGone?: (pid: number) => boolean
   }> = {}
@@ -682,6 +682,24 @@ describe('Pi host legacy orphans (no owner record)', () => {
     expect(states).toEqual(['store_held'])
     expect(timers.map((timer) => timer.ms)).toEqual([30_000])
     await host.stop()
+  })
+
+  test('a holder listing that answers later starts the host once it says clear, or holds on failure', async () => {
+    let answer!: (inspection: LegacyStoreInspection) => void
+    const clear = harness({
+      legacyHosts: () => new Promise((resolve) => (answer = resolve)),
+    })
+    expect(clear.launches).toHaveLength(0)
+    answer({ status: 'clear' })
+    await settle()
+    expect(clear.launches).toHaveLength(1)
+    clear.host.stop()
+
+    const failed = harness({ legacyHosts: () => Promise.reject(new Error('lsof failed')) })
+    await settle()
+    expect(failed.launches).toHaveLength(0)
+    expect(failed.states).toEqual(['store_held'])
+    failed.host.stop()
   })
 
   test('does not launch when handle enumeration is unavailable or throws', () => {

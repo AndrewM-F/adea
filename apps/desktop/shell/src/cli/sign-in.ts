@@ -127,9 +127,15 @@ export async function signOutCli(
  * session; a refusal keeps it too until it expires, so a cloud hiccup never signs the host out.
  */
 export async function refreshCliSession(
-  input: Readonly<{ cloudOrigin: string; store: VaultKeyStore; broker?: DesktopSessionBroker }>
+  input: Readonly<{
+    cloudOrigin: string
+    store: VaultKeyStore
+    broker?: DesktopSessionBroker
+    /** The session to refresh when it is not (yet) the stored one: see CliSessionNotSavedError. */
+    session?: DesktopSession
+  }>
 ): Promise<'refreshed' | 'offline' | 'refused' | 'signed_out'> {
-  const session = loadCliSession(input.store)
+  const session = input.session ?? loadCliSession(input.store)
   if (!session) return 'signed_out'
   let next: DesktopSession
   try {
@@ -137,6 +143,23 @@ export async function refreshCliSession(
   } catch (error) {
     return error instanceof TypeError ? 'offline' : 'refused'
   }
-  saveCliSession(input.store, next)
+  try {
+    saveCliSession(input.store, next)
+  } catch (error) {
+    // The cloud has already rotated the credential, so the stored session is dead: the caller
+    // keeps the new one rather than losing the sign-in.
+    throw new CliSessionNotSavedError(next, error)
+  }
   return 'refreshed'
+}
+
+/** A refresh the cloud accepted whose rotated session the secret store did not keep. */
+export class CliSessionNotSavedError extends Error {
+  readonly session: DesktopSession
+
+  constructor(session: DesktopSession, cause: unknown) {
+    super(`the secret store did not keep the refreshed session (${(cause as Error)?.message})`)
+    this.name = 'CliSessionNotSavedError'
+    this.session = session
+  }
 }

@@ -26,6 +26,7 @@
  */
 import { lstatSync, readdirSync, readFileSync, statSync, type Dirent } from 'node:fs'
 import { join } from 'node:path'
+import { createSlicedYield } from '../sliced-yield'
 
 export type ScanBudgets = Readonly<{
   maxDepth: number
@@ -103,6 +104,11 @@ class BudgetStop extends Error {}
 class CancelledStop extends Error {}
 
 type WalkState = {
+  /**
+   * Hands the event loop back between slices: the walk reads directories synchronously (up to
+   * 100,000 entries and a 10 s budget) and must not hold the whole shell for all of it.
+   */
+  breathe: () => Promise<void>
   budgets: ScanBudgets
   examined: number
   entries: ScanCandidate[]
@@ -547,12 +553,13 @@ type DirListing = {
  * never followed, standard heavy directories are pruned before descent, and
  * the directory's own .gitignore is parsed into the active rule stack.
  */
-function listDir(
+async function listDir(
   absoluteDir: string,
   relativeDir: string,
   parentRules: readonly IgnoreRule[][],
   state: WalkState
-): DirListing {
+): Promise<DirListing> {
+  await state.breathe()
   charge(state)
   let dirents: Dirent[]
   try {
@@ -603,25 +610,25 @@ function listDir(
  * as the walker. Missing literal members are reported; glob patterns that
  * match nothing are ordinary empty results.
  */
-function expandMemberPattern(
+async function expandMemberPattern(
   root: string,
   pattern: string,
   parentRules: readonly IgnoreRule[][],
   state: WalkState
-): { dirs: string[]; missingLiteral: boolean } {
+): Promise<{ dirs: string[]; missingLiteral: boolean }> {
   const segments = pattern.split('/').filter((segment) => segment !== '' && segment !== '.')
   if (segments.some((segment) => segment === '..')) {
     state.diagnostics.add(`workspace_member_outside_root:${pattern}`)
     return { dirs: [], missingLiteral: false }
   }
   const results: string[] = []
-  const walk = (
+  const walk = async (
     absoluteDir: string,
     relativeDir: string,
     remaining: readonly string[],
     rules: readonly IgnoreRule[][],
     depth: number
-  ): void => {
+  ): Promise<void> => {
     if (state.entries.length + results.length >= state.budgets.maxPackages) {
       state.partial = true
       state.diagnostics.add('budget_exhausted')
@@ -634,13 +641,13 @@ function expandMemberPattern(
     }
     const segment = remaining[0]!
     const rest = remaining.slice(1)
-    const listing = listDir(absoluteDir, relativeDir, rules, state)
+    const listing = await listDir(absoluteDir, relativeDir, rules, state)
     if (segment === '**') {
       // Any-depth descent; prune-first stops at package leaves below.
       for (const [, childRelative] of listing.subdirs) {
         results.push(childRelative)
         const childAbsolute = join(root, childRelative)
-        walk(childAbsolute, childRelative, ['**'], listing.ignoreRules, depth + 1)
+        await walk(childAbsolute, childRelative, ['**'], listing.ignoreRules, depth + 1)
       }
       return
     }
@@ -658,7 +665,8 @@ function expandMemberPattern(
       for (const [name, childRelative] of listing.subdirs) {
         if (!matcher.test(name)) continue
         if (last) results.push(childRelative)
-        else walk(join(absoluteDir, name), childRelative, rest, listing.ignoreRules, depth + 1)
+        else
+          await walk(join(absoluteDir, name), childRelative, rest, listing.ignoreRules, depth + 1)
       }
       return
     }
@@ -671,9 +679,9 @@ function expandMemberPattern(
       return
     }
     if (last) results.push(childRelative)
-    else walk(join(absoluteDir, segment), childRelative, rest, listing.ignoreRules, depth + 1)
+    else await walk(join(absoluteDir, segment), childRelative, rest, listing.ignoreRules, depth + 1)
   }
-  walk(root, '', segments, parentRules, 0)
+  await walk(root, '', segments, parentRules, 0)
   const dirs: string[] = []
   let missingLiteral = false
   for (const entry of results) {
@@ -693,15 +701,16 @@ function expandMemberPattern(
  * authority proves that before calling); nothing below it is followed
  * through a symlink.
  */
-export function scanDirectoryRoot(input: {
+export async function scanDirectoryRoot(input: {
   canonicalRoot: string
   budgets?: Partial<ScanBudgets>
   shouldCancel?: ScanShouldCancel
   now?: () => number
-}): DirectoryScanResult {
+}): Promise<DirectoryScanResult> {
   const budgets: ScanBudgets = { ...DEFAULT_SCAN_BUDGETS, ...input.budgets }
   const now = input.now ?? (() => Date.now())
   const state: WalkState = {
+    breathe: createSlicedYield(() => performance.now()),
     budgets,
     examined: 0,
     entries: [],
@@ -722,12 +731,12 @@ export function scanDirectoryRoot(input: {
     }
   }
   try {
-    const rootListing = listDir(input.canonicalRoot, '', [], state)
+    const rootListing = await listDir(input.canonicalRoot, '', [], state)
     const declaration = readWorkspaceDeclaration(input.canonicalRoot, rootListing, state)
     if (declaration) {
-      collectDeclaredMembers(input.canonicalRoot, rootListing, declaration, state)
+      await collectDeclaredMembers(input.canonicalRoot, rootListing, declaration, state)
     } else {
-      walkForPackages(input.canonicalRoot, rootListing, state, 0, '')
+      await walkForPackages(input.canonicalRoot, rootListing, state, 0, '')
     }
   } catch (error) {
     if (!(error instanceof BudgetStop) && !(error instanceof CancelledStop)) throw error
@@ -814,18 +823,18 @@ function readWorkspaceDeclaration(
   return { members, source, ...(managerHint ? { managerHint } : {}) }
 }
 
-function collectDeclaredMembers(
+async function collectDeclaredMembers(
   root: string,
   rootListing: DirListing,
   declaration: WorkspaceDeclaration,
   state: WalkState
-): void {
+): Promise<void> {
   // The root itself is a package when it carries its own manifest.
   const rootCandidate = manifestInfoForDir(root, '', rootListing.files, state)
   if (rootCandidate) pushCandidate(state, rootCandidate)
   for (const pattern of declaration.members) {
     // '**' patterns resolve through the pruned expansion; plain globs too.
-    const { dirs } = expandMemberPattern(root, pattern, rootListing.ignoreRules, state)
+    const { dirs } = await expandMemberPattern(root, pattern, rootListing.ignoreRules, state)
     for (const relativeDir of dirs) {
       if (state.entries.length >= state.budgets.maxPackages) {
         state.partial = true
@@ -833,7 +842,7 @@ function collectDeclaredMembers(
         throw new BudgetStop()
       }
       const absoluteDir = join(root, relativeDir)
-      const listing = listDir(absoluteDir, relativeDir, rootListing.ignoreRules, state)
+      const listing = await listDir(absoluteDir, relativeDir, rootListing.ignoreRules, state)
       const depth = relativeDir.split('/').length
       if (depth > state.budgets.maxDepth) {
         state.partial = true
@@ -871,7 +880,7 @@ function collectDeclaredMembers(
  * carrying a recognizable manifest is a candidate, and the walk never
  * descends into a discovered package.
  */
-function walkForPackages(
+async function walkForPackages(
   root: string,
   listing: DirListing,
   state: WalkState,
@@ -884,7 +893,7 @@ function walkForPackages(
    */
   relativeDir: string,
   rootFiles: ReadonlySet<string> = listing.files
-): void {
+): Promise<void> {
   if (state.entries.length >= state.budgets.maxPackages) {
     state.partial = true
     state.diagnostics.add('budget_exhausted')
@@ -908,8 +917,8 @@ function walkForPackages(
     }
     const childAbsolute = join(root, name)
     charge(state)
-    const childListing = listDir(childAbsolute, childRelative, listing.ignoreRules, state)
-    walkForPackages(childAbsolute, childListing, state, depth + 1, childRelative, rootFiles)
+    const childListing = await listDir(childAbsolute, childRelative, listing.ignoreRules, state)
+    await walkForPackages(childAbsolute, childListing, state, depth + 1, childRelative, rootFiles)
   }
 }
 

@@ -118,7 +118,8 @@ export function NewPullRequestDialog(props: {
       props.open && base() && head() && base() !== head()
         ? { base: base(), head: head() }
         : undefined,
-    (source) => props.client.compare(props.repoId, source.base, source.head)
+    (source) => props.client.compare(props.repoId, source.base, source.head),
+    { identity: (source) => `${source.base}\n${source.head}` }
   )
 
   const options = () =>
@@ -156,12 +157,14 @@ export function NewPullRequestDialog(props: {
             ...(labels().length > 0 ? { labels: { add: [...labels()], remove: [] } } : {}),
           })
           .catch((error) => followUps.push(`reviewers and labels (${errorText(error)})`))
-      if (!draft() && autoMerge()) {
-        const summary = await props.client.summary(pr.id, true)
+      if (!draft() && autoMerge())
+        // Reading the head is part of the step: its failure is reported with it.
         await props.client
-          .autoMerge(pr.id, summary.headSha, true, props.mergeMethod)
+          .summary(pr.id, true)
+          .then((summary) =>
+            props.client.autoMerge(pr.id, summary.headSha, true, props.mergeMethod)
+          )
           .catch((error) => followUps.push(`merge when ready (${errorText(error)})`))
-      }
       props.notify(
         pr.reconciled
           ? 'Opened the existing pull request.'

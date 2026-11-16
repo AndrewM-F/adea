@@ -248,3 +248,32 @@ describe('object identity while a reply streams', () => {
     expect(acceptRuntimeEvent(state, collision).availability.status).toBe('conflict')
   })
 })
+
+describe('work saved across streamed frames', () => {
+  test('an event is projected into its row once, however many frames redraw it', () => {
+    const next = eventFactory()
+    const events = [
+      next('turn.user_input', { text: 'go' }, 'u1'),
+      next('turn.assistant_message', { text: 'Done.' }, 'a1'),
+    ]
+    const first = projectTranscriptEvents(events)
+    const second = projectTranscriptEvents(events)
+    expect(second[0]).toBe(first[0]!)
+    expect(second[1]).toBe(first[1]!)
+  })
+
+  test('an unchanged entry of the streaming turn keeps its object', () => {
+    const next = eventFactory()
+    const log = transcript()
+    const identity = createChatPresentationIdentity()
+    log.push(next('turn.user_input', { text: 'go' }, 'u1'))
+    log.push(next('tool.started', { name: 'bash' }, 't1'))
+    log.push(next('turn.assistant_delta', { text: 'Wor' }, 'd1'))
+    const [before] = present(identity, log.events()).turns
+    log.push(next('turn.assistant_delta', { text: 'king' }, 'd2'))
+    const [after] = present(identity, log.events()).turns
+    expect(after).not.toBe(before!)
+    expect(after?.entries[0]).toBe(before!.entries[0]!)
+    expect(after?.entries[1]).not.toBe(before!.entries[1]!)
+  })
+})

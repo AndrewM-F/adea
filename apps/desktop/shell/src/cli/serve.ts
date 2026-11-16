@@ -14,6 +14,8 @@ import { hostname } from 'node:os'
 
 import { piRelayKeyFingerprint } from '../../../../../packages/types/src/pi-device-relay'
 
+import type { DesktopSession } from '@adea-ai/auth/desktop'
+
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { createPiDeviceManager, PI_HOST_DEFAULT_PORT, type PiDeviceStatus } from '../pi-device'
 import type { PiHostBundle } from '../pi-device/host'
@@ -24,9 +26,11 @@ import {
 } from '../pi-device/relay-keyring'
 import {
   CLI_SHELL_ORIGIN,
+  CliSessionNotSavedError,
   createCliSessionBroker,
   liveCliSession,
   refreshCliSession,
+  saveCliSession,
 } from './sign-in'
 import {
   cliSyncFolderConflict,
@@ -44,8 +48,12 @@ import {
 const RELAY_APPROVAL_WAIT_MS = 120_000
 /** How often serve re-checks the session, the chosen workspace and the host. */
 const SERVE_RECONCILE_MS = 30_000
-/** How often serve refreshes (and so rotates) the desktop session. */
+/** How old a session may grow before serve refreshes (and so rotates) it. */
 const SESSION_REFRESH_MS = 12 * 60 * 60_000
+/** How often serve checks whether the session is due; a restart checks at once. */
+const SESSION_CHECK_MS = 60 * 60_000
+/** The cloud's desktop session lifetime (packages/auth desktop-server DEFAULT_SESSION_TTL_MS). */
+const SESSION_TTL_MS = 30 * 24 * 60 * 60_000
 
 type Timer = ReturnType<typeof setInterval>
 
@@ -223,28 +231,55 @@ export function startServe(options: ServeOptions): ServeHandle {
   const now = options.now ?? Date.now
   const startedAt = new Date(now()).toISOString()
   let lastLine = serveStatusLine('starting')
+  // A refreshed session the secret store failed to keep. The cloud rotated the credential, so the
+  // stored one is dead: serve runs on this one, and saves it again on each session check.
+  let unsaved: DesktopSession | undefined
+  const currentSession = (): DesktopSession | undefined =>
+    unsaved && Date.parse(unsaved.expiresAt) > now()
+      ? unsaved
+      : liveCliSession(options.store, now())
+  // A background step that fails is logged and retried on its next round; it never ends serve
+  // (Bun exits on an unhandled rejection).
+  const background = (what: string, step: () => unknown) => {
+    try {
+      void Promise.resolve(step()).catch((error: unknown) =>
+        log(`${what} failed: ${(error as Error)?.message}; retrying`)
+      )
+    } catch (error) {
+      log(`${what} failed: ${(error as Error)?.message}; retrying`)
+    }
+  }
   // Without a live session and a chosen workspace the manager serves the device-local pairing,
   // which never talks to the relay: say so, rather than that the machine is reachable.
   const reachable = (): ServeReach => {
-    const workspaceId = readCliConfig(options.dataDir).workspaceId
-    return liveCliSession(options.store, now()) && workspaceId && WORKSPACE_UUID.test(workspaceId)
-      ? 'relay'
-      : 'this_machine'
+    try {
+      const workspaceId = readCliConfig(options.dataDir).workspaceId
+      return currentSession() && workspaceId && WORKSPACE_UUID.test(workspaceId)
+        ? 'relay'
+        : 'this_machine'
+    } catch {
+      // A secret store that cannot answer right now: the status line errs on the cautious side.
+      return 'this_machine'
+    }
   }
   const report = (status: string) => {
     const line = serveStatusLine(status, reachable())
     const changed = line !== lastLine
     lastLine = line
-    const record: CliServeStatus = {
-      pid: process.pid,
-      status,
-      workspaceId: readCliConfig(options.dataDir).workspaceId ?? null,
-      hostPort: hostPort(),
-      hostWorkspaceId: hostWorkspaceId?.() ?? null,
-      startedAt,
-      updatedAt: new Date(now()).toISOString(),
+    try {
+      const record: CliServeStatus = {
+        pid: process.pid,
+        status,
+        workspaceId: readCliConfig(options.dataDir).workspaceId ?? null,
+        hostPort: hostPort(),
+        hostWorkspaceId: hostWorkspaceId?.() ?? null,
+        startedAt,
+        updatedAt: new Date(now()).toISOString(),
+      }
+      writeServeStatus(options.dataDir, record)
+    } catch (error) {
+      log(`could not record the serve status: ${(error as Error)?.message}`)
     }
-    writeServeStatus(options.dataDir, record)
     if (changed) log(line)
   }
 
@@ -254,7 +289,7 @@ export function startServe(options: ServeOptions): ServeHandle {
     shellOrigin: CLI_SHELL_ORIGIN,
     credentialStore: options.store,
     bundle: options.bundle,
-    readSession: () => liveCliSession(options.store, now()) ?? null,
+    readSession: () => currentSession() ?? null,
     currentWorkspaceId: () => readCliConfig(options.dataDir).workspaceId,
     displayName: options.displayName ?? hostname(),
     // A headless machine is a VPS to the decision layer, whatever its operating system.
@@ -288,21 +323,50 @@ export function startServe(options: ServeOptions): ServeHandle {
   hostWorkspaceId = () => manager.localHost()?.pairing.controlPlaneWorkspaceId ?? null
 
   const refreshSession = async () => {
-    const result = await refreshCliSession({
-      cloudOrigin: options.cloudOrigin,
-      store: options.store,
-      broker: createCliSessionBroker(options.cloudOrigin, options.fetchImpl),
-    })
+    let result: Awaited<ReturnType<typeof refreshCliSession>>
+    try {
+      result = await refreshCliSession({
+        cloudOrigin: options.cloudOrigin,
+        store: options.store,
+        broker: createCliSessionBroker(options.cloudOrigin, options.fetchImpl),
+        ...(unsaved ? { session: unsaved } : {}),
+      })
+      unsaved = undefined
+    } catch (error) {
+      if (!(error instanceof CliSessionNotSavedError)) throw error
+      unsaved = error.session
+      log(`${error.message}; serving on it and saving it again within the hour`)
+      return 'refreshed'
+    }
     if (result === 'refused') log('the cloud refused to refresh the session; run adea login')
     return result
+  }
+  // The session is refreshed once it is SESSION_REFRESH_MS old, judged from its expiry rather than
+  // from this process's start: a service restarted more often than that still refreshes, instead
+  // of running the session out and signing itself out.
+  const checkSession = async () => {
+    if (unsaved) {
+      try {
+        saveCliSession(options.store, unsaved)
+        unsaved = undefined
+        log('the refreshed session is saved')
+      } catch {
+        /* still unsaved: kept in memory and tried again on the next check */
+      }
+    }
+    const session = currentSession()
+    if (!session || Date.parse(session.expiresAt) - now() > SESSION_TTL_MS - SESSION_REFRESH_MS)
+      return
+    if ((await refreshSession()) === 'refreshed') await manager.reconcile()
   }
 
   report('starting')
   const timers: Timer[] = [
-    setInterval(() => void manager.reconcile(), SERVE_RECONCILE_MS),
-    setInterval(() => void refreshSession().then(() => manager.reconcile()), SESSION_REFRESH_MS),
+    setInterval(() => background('reconcile', () => manager.reconcile()), SERVE_RECONCILE_MS),
+    setInterval(() => background('session refresh', checkSession), SESSION_CHECK_MS),
   ]
-  void manager.reconcile()
+  background('reconcile', () => manager.reconcile())
+  background('session refresh', checkSession)
 
   return {
     reconcile: () => manager.reconcile(),

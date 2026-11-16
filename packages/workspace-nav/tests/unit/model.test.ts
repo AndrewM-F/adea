@@ -4,13 +4,11 @@ import {
   activeWorkspace,
   emptyWorkspaceHint,
   groupTree,
-  mergeLeaves,
   navTimeAgo,
   projectCollapsedSummary,
   projectSummary,
   reuseGrouping,
   sortProjectLeaves,
-  strongerStatus,
   type NavLeaf,
   type NavProject,
   type NavWorkspace,
@@ -31,153 +29,6 @@ function leaf(partial: Partial<NavLeaf> & Pick<NavLeaf, 'id'>): NavLeaf {
 function project(partial: Partial<NavProject> & Pick<NavProject, 'id'>): NavProject {
   return { name: partial.id, source: 'local_repo', sortOrder: 0, leaves: [], ...partial }
 }
-
-describe('strongerStatus', () => {
-  test('orders needs_you > running > in_review > idle', () => {
-    expect(strongerStatus('idle', 'needs_you')).toBe('needs_you')
-    expect(strongerStatus('running', 'needs_you')).toBe('needs_you')
-    expect(strongerStatus('in_review', 'running')).toBe('running')
-    expect(strongerStatus('idle', 'in_review')).toBe('in_review')
-    expect(strongerStatus('idle', 'idle')).toBe('idle')
-  })
-})
-
-describe('mergeLeaves', () => {
-  test('a worktree linked to a task becomes one leaf with the task title and worktree branch', () => {
-    const leaves = mergeLeaves(
-      [
-        {
-          id: 'wt-1',
-          projectId: 'adea',
-          kind: 'worktree',
-          branchRef: 'sidebar-ux-redesign',
-          taskId: 'task-1',
-          status: 'idle',
-          diff: { added: 412, removed: 88 },
-          lastActivityAt: at(1),
-        },
-      ],
-      [
-        {
-          id: 'task-1',
-          projectId: 'adea',
-          title: 'Redesign the sidebar',
-          status: 'running',
-          pullRequest: { number: 1031 },
-          lastActivityAt: at(5),
-        },
-      ]
-    )
-    expect(leaves).toEqual([
-      {
-        id: 'wt-1',
-        kind: 'worktree',
-        projectId: 'adea',
-        worktreeId: 'wt-1',
-        taskId: 'task-1',
-        title: 'Redesign the sidebar',
-        branchRef: 'sidebar-ux-redesign',
-        status: 'running',
-        diff: { added: 412, removed: 88 },
-        pullRequest: { number: 1031 },
-        lastActivityAt: at(5),
-      },
-    ])
-  })
-
-  test('the merged status takes the more urgent side either way', () => {
-    const [merged] = mergeLeaves(
-      [
-        {
-          id: 'wt',
-          projectId: 'p',
-          kind: 'worktree',
-          branchRef: 'b',
-          taskId: 't',
-          status: 'needs_you',
-          lastActivityAt: at(9),
-        },
-      ],
-      [{ id: 't', projectId: 'p', title: 'T', status: 'in_review', lastActivityAt: at(1) }]
-    )
-    expect(merged?.status).toBe('needs_you')
-    expect(merged?.lastActivityAt).toBe(at(9))
-  })
-
-  test('unlinked tasks become task leaves and the checkout is always first', () => {
-    const leaves = mergeLeaves(
-      [
-        {
-          id: 'wt-old',
-          projectId: 'p',
-          kind: 'worktree',
-          branchRef: 'old',
-          status: 'idle',
-          lastActivityAt: at(1),
-        },
-        {
-          id: 'checkout',
-          projectId: 'p',
-          kind: 'checkout',
-          branchRef: 'main',
-          status: 'idle',
-          lastActivityAt: at(0),
-        },
-        {
-          id: 'wt-new',
-          projectId: 'p',
-          kind: 'worktree',
-          branchRef: 'new',
-          status: 'idle',
-          lastActivityAt: at(8),
-        },
-      ],
-      [
-        {
-          id: 'task',
-          projectId: 'p',
-          title: 'Cloud task',
-          status: 'running',
-          lastActivityAt: at(4),
-        },
-      ]
-    )
-    expect(leaves.map((entry) => [entry.id, entry.kind])).toEqual([
-      ['checkout', 'checkout'],
-      ['wt-new', 'worktree'],
-      ['task', 'task'],
-      ['wt-old', 'worktree'],
-    ])
-    expect(leaves[2]).toEqual({
-      id: 'task',
-      kind: 'task',
-      projectId: 'p',
-      taskId: 'task',
-      title: 'Cloud task',
-      status: 'running',
-      lastActivityAt: at(4),
-    })
-  })
-
-  test('a worktree naming a missing task stays a plain worktree', () => {
-    const [only] = mergeLeaves(
-      [
-        {
-          id: 'wt',
-          projectId: 'p',
-          kind: 'worktree',
-          branchRef: 'b',
-          taskId: 'gone',
-          status: 'idle',
-          lastActivityAt: at(0),
-        },
-      ],
-      []
-    )
-    expect(only?.taskId).toBeUndefined()
-    expect(only?.title).toBeUndefined()
-  })
-})
 
 describe('sortProjectLeaves', () => {
   test('keeps the checkout first and breaks activity ties by id', () => {

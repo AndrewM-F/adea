@@ -598,14 +598,23 @@ export async function reorderWorkspaces(
     const orderedIds = personalId
       ? [personalId, ...workspaceIds.filter((id) => id !== personalId)]
       : workspaceIds
-    for (const [sortOrder, workspaceId] of orderedIds.entries())
+    // One statement places every membership instead of one update per workspace.
+    if (orderedIds.length > 0)
       await transaction
         .update(workspaceMemberships)
-        .set({ sortOrder, updatedAt: new Date() })
+        .set({
+          sortOrder: sql`(case ${workspaceMemberships.workspaceId} ${sql.join(
+            orderedIds.map(
+              (workspaceId, sortOrder) => sql`when ${workspaceId}::uuid then ${sortOrder}::integer`
+            ),
+            sql` `
+          )} end)`,
+          updatedAt: new Date(),
+        })
         .where(
           and(
             eq(workspaceMemberships.userId, principal.userId),
-            eq(workspaceMemberships.workspaceId, workspaceId)
+            inArray(workspaceMemberships.workspaceId, [...orderedIds])
           )
         )
     return (await workspacesForUser(transaction, principal)).map(({ sortOrder, workspace }) =>

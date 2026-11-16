@@ -32,6 +32,8 @@ import {
 import { createChannelProofVerifier } from '@adea-ai/app-framework/channel-proof'
 import { matchesLoopbackOrigin, type LoopbackPolicy } from '@adea-ai/app-framework/loopback-policy'
 
+import { ChannelRejection } from './rejection'
+
 export const LEGACY_INVOKE_PROOF_CONTEXT = 'adea-invoke-v1'
 
 /**
@@ -71,19 +73,7 @@ const MAX_NONCES_PER_KEY = 4096
 const MAX_ACTIVE_CHANNELS = 4
 const MAX_AUDIT_RECORDS = 512
 
-export class ChannelRejection extends Error {
-  readonly code: DevErrorCode
-  readonly httpStatus: number
-  readonly retryable: boolean
-
-  constructor(code: DevErrorCode, message: string, httpStatus = 401, retryable = false) {
-    super(message)
-    this.name = 'ChannelRejection'
-    this.code = code
-    this.httpStatus = httpStatus
-    this.retryable = retryable
-  }
-}
+export { ChannelRejection }
 
 export type ChannelIdentity = Readonly<{ channelId: string; clientCredentialId: string }>
 

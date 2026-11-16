@@ -33,7 +33,12 @@ import {
   type PortableWorkspaceExportContent,
   type PortableWorkspaceExportContentV1,
 } from '@adea-ai/types/portable-export'
-import type { ChannelSummary, ConversationParticipantRef, MessageSummary } from '@adea-ai/types'
+import {
+  type ChannelSummary,
+  type ConversationParticipantRef,
+  type MessageSummary,
+  workspaceAccentIds,
+} from '@adea-ai/types'
 
 import type {
   agents,
@@ -278,7 +283,11 @@ export function mapPortableContent(
   const agentIds = new Set(input.agentRows.map((row) => row.id))
 
   const portableWorkspace: PortableWorkspace = {
-    accent: input.workspace.accent as PortableWorkspace['accent'],
+    // The format names only the theme accents. A custom colour is presentation, like an image
+    // logo below, and is not exported: the restored workspace inherits the default accent.
+    accent: (workspaceAccentIds as readonly (string | null)[]).includes(input.workspace.accent)
+      ? (input.workspace.accent as PortableWorkspace['accent'])
+      : null,
     createdAt: iso(input.workspace.createdAt),
     // An uploaded image is a presentation asset and is not exported (the same
     // treatment as agent avatars): the document carries the default box mark.
@@ -484,7 +493,12 @@ export function mapPortableContent(
       schemaVersion: row.schemaVersion,
       sensitivity: row.sensitivity,
       storagePolicy: row.storagePolicy,
-      synchronizationPolicy: row.synchronizationPolicy,
+      // The portable format keeps its pre-Adea spelling of the synchronized policy, so an older
+      // reader still accepts a new export; the importer reads it back as adea_e2ee_sync.
+      synchronizationPolicy:
+        row.synchronizationPolicy === 'adea_e2ee_sync'
+          ? 'agent_hq_e2ee_sync'
+          : row.synchronizationPolicy,
       taskId: row.taskId && taskIds.has(row.taskId) ? row.taskId : null,
       updatedAt: iso(row.updatedAt),
     }),

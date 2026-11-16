@@ -20,6 +20,7 @@ import {
 } from '@adea-ai/data'
 import type { SimSceneEntity } from '@adea-ai/spatial/sim-bridge'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ChevronDown, ChevronUp } from 'lucide-solid'
@@ -46,6 +47,7 @@ import {
   type SceneMapHandle,
 } from './virtual-scene-binding'
 import { VirtualSceneDispatch } from './virtual-scene-dispatch'
+import { useViewActive } from './view-active'
 import { sceneWireEntities } from './virtual-scene-wire'
 import { focusedConversations, virtualSceneInput } from './virtual-scene-model'
 import { projectWorkspaceNavigation } from './workspace-model'
@@ -111,6 +113,15 @@ export function VirtualSceneMap(props: {
   const profiler = props.profiler
   const timed = <T,>(phase: string, run: () => T): T =>
     profiler ? profiler.measure(phase, run) : run()
+  // The map stays mounted while another view shows. It then does no work of its own: no polling,
+  // no lead-turn reads or streams, no machine presence, and its scene holds still instead of being
+  // rebuilt for every workspace event. Showing it again catches up once.
+  const active = useViewActive()
+  const whileActive = <T,>(compute: () => T, initial?: T) =>
+    createMemo<T>(
+      (previous) => (active() || previous === undefined ? compute() : previous),
+      initial as T
+    )
   const bootstrap = useWorkspaceBootstrapQuery(props.client)
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
@@ -127,7 +138,7 @@ export function VirtualSceneMap(props: {
   // whichever view this browser opened first.
   createMachineConnection({
     client: props.client,
-    workspaceId,
+    workspaceId: () => (active() ? workspaceId() : undefined),
     userId: () => settledData(bootstrap)?.principal.userId,
   })
   const channels = useChannelListQuery(props.client, workspaceId)
@@ -139,14 +150,14 @@ export function VirtualSceneMap(props: {
     const list = settledConversationPage(channels, audienceEpoch())
     return list?.conversationWorkspaceId === workspaceId() ? list : undefined
   }
-  const agents = () => settledData(agentsQuery) ?? []
+  const agents = whileActive(() => settledData(agentsQuery) ?? [])
   // The same read state the sidebar orders by, from the same cache entry.
   const readStateQuery = useReadStateQuery(props.client, workspaceId)
   const readState = () => settledData(readStateQuery)?.readState ?? []
-  const navigation = createMemo(() =>
+  const navigation = whileActive(() =>
     timed('conversation_list.project', () => projectWorkspaceNavigation([], channelData() ?? []))
   )
-  const focus = createMemo(
+  const focus = whileActive(
     () => focusedConversations(navigation(), agents(), selectedChannelId()).join('\u0000'),
     ''
   )
@@ -162,23 +173,28 @@ export function VirtualSceneMap(props: {
     [...leadTurns().values()].some((turns) => turns[0] !== undefined && liveTurn(turns[0]))
   )
   createEffect(() => {
-    const timer = setInterval(
-      () => {
-        if (typeof document === 'undefined' || document.visibilityState !== 'hidden')
-          setTick((value) => value + 1)
-      },
-      anyLive() ? VIRTUAL_SCENE_LIVE_REFRESH_MS : VIRTUAL_SCENE_REFRESH_MS
+    if (!active()) return
+    onCleanup(
+      visibleInterval(
+        () => setTick((value) => value + 1),
+        anyLive() ? VIRTUAL_SCENE_LIVE_REFRESH_MS : VIRTUAL_SCENE_REFRESH_MS
+      )
     )
-    onCleanup(() => clearInterval(timer))
   })
   let epoch = 0
   let lastRead = ''
   createEffect(() => {
+    if (!active()) {
+      // The first read after showing again is not held back to coalesce a burst.
+      lastRead = ''
+      return
+    }
     void tick()
     // Every message and channel event, and every resync, refetches the conversation list, so the
     // map re-reads lead turns then too: a turn started from Agent view shows up without waiting
     // for the next tick, and a replay or resync converges the map with the durable state (#27).
-    void channels.data
+    // The fetch time, not the list: a refetch that changes no channel keeps the same list.
+    void channels.dataUpdatedAt
     const id = workspaceId()
     const ids = focus() ? focus().split('\u0000') : []
     const current = ++epoch
@@ -226,9 +242,17 @@ export function VirtualSceneMap(props: {
     onCleanup(() => clearTimeout(timer))
   })
 
-  const lead = () => agents().find((agent) => agent.isWorkspaceLead)
-  const leadChannelId = () =>
-    navigation().directAgentChannels.find((channel) => channel.agentId === lead()?.id)?.id
+  // Memos, and the lead looked up once per search: with hundreds of agents and direct channels a
+  // `find` that re-read `lead()` for every channel cost tens of milliseconds per read, and the
+  // lead-turn and event-stream accessors below read it on every refetch.
+  const lead = createMemo(() => agents().find((agent) => agent.isWorkspaceLead))
+  const leadChannel = createMemo(() => {
+    const leadId = lead()?.id
+    return leadId === undefined
+      ? undefined
+      : navigation().directAgentChannels.find((channel) => channel.agentId === leadId)
+  })
+  const leadChannelId = () => leadChannel()?.id
   // The lead's newest live turn in its own conversation streams its events, like Threads does, so a
   // governed effect waiting on the owner shows on the map.
   const leadTurn = () => {
@@ -237,6 +261,7 @@ export function VirtualSceneMap(props: {
     return newest && liveTurn(newest) ? newest : undefined
   }
   const leadEventsSource = () => {
+    if (!active()) return undefined
     const turn = leadTurn()
     const id = workspaceId()
     if (!id || !turn?.dispatchId || !turn.messageId) return undefined
@@ -251,7 +276,7 @@ export function VirtualSceneMap(props: {
   const leadEvents = useLeadTurnEvents({ source: leadEventsSource, dispatchId: leadDispatch })
   const decisions = () => pendingLeadApprovals(leadEvents.events()).length
 
-  const input = createMemo(() => {
+  const input = whileActive(() => {
     const current = workspace()
     if (!current || !channelData()) return undefined
     return virtualSceneInput({
@@ -329,9 +354,6 @@ export function VirtualSceneMap(props: {
     const entity = id ? graph()?.byId.get(sceneEntityId('conversation', id)) : undefined
     return entity?.detail.kind === 'conversation' ? entity : undefined
   }
-  const leadChannel = () =>
-    navigation().directAgentChannels.find((channel) => channel.agentId === lead()?.id)
-
   let areas!: SVGGElement
   let points!: SVGGElement
   onMount(() => {

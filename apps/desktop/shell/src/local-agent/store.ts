@@ -218,6 +218,10 @@ export function openLocalAgentStore(path: string) {
 
   return {
     close: () => db.close(),
+    /** Runs `work` as one transaction: one commit for many writes, and no interleaved writer. */
+    transaction<T>(work: () => T): T {
+      return db.transaction(work).immediate()
+    },
 
     // Product metadata only. Core remains the authority for repository bindings and sessions.
     listProjects(workspaceId: string): ProjectSummary[] {
@@ -362,31 +366,55 @@ export function openLocalAgentStore(path: string) {
     appendMessage(
       message: Omit<StoredMessage, 'sequence' | 'version' | 'deleted' | 'deletedAt' | 'editedAt'>
     ): StoredMessage {
-      const sequence = this.latestSequence(message.channelId) + 1
-      db.query(
-        `INSERT INTO messages (id, channel_id, sequence, sender, body_sealed, body_status, mentions,
+      // One immediate transaction: the next sequence is read and taken under the same write lock
+      // (another process sharing the file cannot take it in between), and the append commits once.
+      return db
+        .transaction(() => {
+          const sequence = this.latestSequence(message.channelId) + 1
+          db.query(
+            `INSERT INTO messages (id, channel_id, sequence, sender, body_sealed, body_status, mentions,
            reply_to_message_id, thread_root_message_id, version, created_at, updated_at,
            idempotency_key)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
-      ).run(
-        message.id,
-        message.channelId,
-        sequence,
-        JSON.stringify(message.sender),
-        message.bodySealed ? JSON.stringify(message.bodySealed) : null,
-        message.bodyStatus ? JSON.stringify(message.bodyStatus) : null,
-        JSON.stringify(message.mentions),
-        message.replyToMessageId,
-        message.threadRootMessageId,
-        message.createdAt,
-        message.updatedAt,
-        message.idempotencyKey
+          ).run(
+            message.id,
+            message.channelId,
+            sequence,
+            JSON.stringify(message.sender),
+            message.bodySealed ? JSON.stringify(message.bodySealed) : null,
+            message.bodyStatus ? JSON.stringify(message.bodyStatus) : null,
+            JSON.stringify(message.mentions),
+            message.replyToMessageId,
+            message.threadRootMessageId,
+            message.createdAt,
+            message.updatedAt,
+            message.idempotencyKey
+          )
+          db.query('UPDATE channels SET updated_at = ? WHERE id = ?').run(
+            message.updatedAt,
+            message.channelId
+          )
+          return this.message(message.id)!
+        })
+        .immediate()
+    },
+    /**
+     * How many of the first `limit` top-level messages after `afterSequence` are unread: not
+     * deleted and not the person's own. Counted in SQL, so no row is decoded.
+     */
+    unreadCount(channelId: string, afterSequence: number, limit: number): number {
+      return (
+        (one(
+          `SELECT COUNT(*) AS n FROM (
+             SELECT deleted, sender FROM messages
+             WHERE channel_id = ? AND thread_root_message_id IS NULL AND sequence > ?
+             ORDER BY sequence ASC LIMIT ?
+           ) WHERE deleted = 0 AND json_extract(sender, '$.kind') IS NOT 'user'`,
+          channelId,
+          afterSequence,
+          limit
+        )?.n as number | null) ?? 0
       )
-      db.query('UPDATE channels SET updated_at = ? WHERE id = ?').run(
-        message.updatedAt,
-        message.channelId
-      )
-      return this.message(message.id)!
     },
     /** A page of a channel's messages, ascending: forward, backward from a sequence, or the tail. */
     listMessages(

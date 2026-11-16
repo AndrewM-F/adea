@@ -19,13 +19,14 @@ import {
   devOperationMetadataFor_dev_machine_terminalCreate,
   devOperationMetadataFor_dev_terminal_list,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
-import { createEffect, createSignal, on, onCleanup, untrack } from 'solid-js'
+import { createEffect, createSignal, on, untrack } from 'solid-js'
 
 import {
   buildDevCommandFromMetadata,
   type BoundDevOperationMetadata,
 } from '../browser/command-core'
 import type { DevRuntimeService } from '../platform'
+import { createLatest, createPoll } from '../polling'
 
 export type LocationRef = Readonly<{
   rootId: string
@@ -77,7 +78,9 @@ export function createLocationController(input: {
   const [harnesses, setHarnesses] = createSignal<readonly MachineHarness[]>([])
   const [selectedId, setSelectedId] = createSignal<string | undefined>()
   const [busy, setBusy] = createSignal(false)
+  // A failed start stays until the next start; a failed read of the list clears on the next good read.
   const [error, setError] = createSignal<string | undefined>()
+  const [readError, setReadError] = createSignal<string | undefined>()
 
   async function send(
     metadata: BoundDevOperationMetadata,
@@ -95,15 +98,20 @@ export function createLocationController(input: {
   // A reply for a location the person has since left is dropped.
   const stillHere = (ref: LocationRef) => input.location().rootId === ref.rootId
 
+  // Of overlapping list reads (the poll, a read after a create) only the newest lands.
+  const terminalRead = createLatest()
+
   async function refresh(): Promise<void> {
     const ref = input.location()
+    const current = terminalRead.begin()
     try {
       const page = (await send(devOperationMetadataFor_dev_terminal_list, {
         worktreeId: ref.rootId,
         runtimeSessionId: ref.runtimeSessionId,
         limit: 500,
       })) as { items: readonly TerminalRecord[] }
-      if (!stillHere(ref)) return
+      if (!current() || !stillHere(ref)) return
+      setReadError(undefined)
       const live = reconcileTerminals(
         untrack(terminals),
         page.items.filter((terminal) => terminal.state !== 'exited')
@@ -114,7 +122,8 @@ export function createLocationController(input: {
       if (!selected || !live.some((terminal) => terminal.id === selected))
         setSelectedId(live.at(-1)?.id)
     } catch (caught) {
-      if (stillHere(ref)) setError(failureMessage(caught, "Couldn't read this folder's terminals."))
+      if (current() && stillHere(ref))
+        setReadError(failureMessage(caught, "Couldn't read this folder's terminals."))
     }
   }
 
@@ -139,6 +148,7 @@ export function createLocationController(input: {
         setHarnesses([])
         setSelectedId(undefined)
         setError(undefined)
+        setReadError(undefined)
         void refresh()
         void readHarnesses()
       }
@@ -146,25 +156,8 @@ export function createLocationController(input: {
   )
 
   // The poll reaches a remote machine, so it runs only while the window is visible; coming back
-  // reads at once rather than waiting for the next tick.
-  const [visible, setVisible] = createSignal(
-    typeof document === 'undefined' || document.visibilityState !== 'hidden'
-  )
-  if (typeof document !== 'undefined') {
-    const onVisibility = () => {
-      const next = document.visibilityState !== 'hidden'
-      if (next && !untrack(visible)) void refresh()
-      setVisible(next)
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-    onCleanup(() => document.removeEventListener('visibilitychange', onVisibility))
-  }
-  createEffect(() => {
-    void input.location().rootId
-    if (!visible()) return
-    const timer = setInterval(() => void refresh(), POLL_MS)
-    onCleanup(() => clearInterval(timer))
-  })
+  // after a missed interval reads at once. The location effect above does the first read.
+  createPoll(refresh, POLL_MS, { immediate: false })
 
   async function open(
     metadata: BoundDevOperationMetadata,
@@ -197,7 +190,7 @@ export function createLocationController(input: {
     selectedId,
     select: setSelectedId,
     busy,
-    error,
+    error: () => error() ?? readError(),
     refresh,
     newTerminal: () =>
       open(devOperationMetadataFor_dev_machine_terminalCreate, {}, "Couldn't start a terminal."),

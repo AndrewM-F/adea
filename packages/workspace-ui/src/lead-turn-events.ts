@@ -29,6 +29,55 @@ const BACKOFF_MAX_MS = 30_000
 
 type MaybeAccessor<T> = T | Accessor<T>
 
+type SeqEvent = Readonly<{ seq: number; event: RuntimeEvent }>
+
+/**
+ * Adds a page's new events (seqs not yet held) to the events held, ordered by seq, and returns the
+ * new list; `seqs` (the held seqs, in the same order) is updated in place. Only the page is sorted.
+ * A page past the last seq held, which is every page of a turn read in order, is appended; an
+ * earlier one is merged from the first position it lands at, and everything before that is kept.
+ */
+function mergeBySeq(
+  events: readonly RuntimeEvent[],
+  seqs: number[],
+  fresh: SeqEvent[]
+): readonly RuntimeEvent[] {
+  for (let index = 1; index < fresh.length; index += 1)
+    if (fresh[index]!.seq < fresh[index - 1]!.seq) {
+      fresh.sort((a, b) => a.seq - b.seq)
+      break
+    }
+  const first = fresh[0]!.seq
+  if (seqs.length === 0 || seqs[seqs.length - 1]! < first) {
+    for (const item of fresh) seqs.push(item.seq)
+    return events.concat(fresh.map((item) => item.event))
+  }
+  // The first held seq above the page's first seq: everything before it stays where it is.
+  let low = 0
+  let high = seqs.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (seqs[middle]! < first) low = middle + 1
+    else high = middle
+  }
+  const heldSeqs = seqs.splice(low)
+  const next = events.slice(0, low)
+  let held = 0
+  let added = 0
+  while (held < heldSeqs.length || added < fresh.length) {
+    if (added < fresh.length && (held >= heldSeqs.length || fresh[added]!.seq < heldSeqs[held]!)) {
+      next.push(fresh[added]!.event)
+      seqs.push(fresh[added]!.seq)
+      added += 1
+    } else {
+      next.push(events[low + held]!)
+      seqs.push(heldSeqs[held]!)
+      held += 1
+    }
+  }
+  return next
+}
+
 /**
  * A lead turn's runtime events, long-polled from its machine from the last seq received, ordered
  * and de-duplicated by seq, until the turn is complete. A failed read backs off and keeps what
@@ -73,7 +122,10 @@ export function useLeadTurnEvents(input: {
         let cancelTimer: (() => void) | undefined
         let cursor = 0
         let failures = 0
-        const bySeq = new Map<number, RuntimeEvent>()
+        // The events so far, ordered by seq, with their seqs alongside (read once per event).
+        let ordered: readonly RuntimeEvent[] = []
+        const orderedSeqs: number[] = []
+        const seen = new Set<number>()
         const poll = async () => {
           cancelTimer = undefined
           const startedAt = now()
@@ -81,17 +133,17 @@ export function useLeadTurnEvents(input: {
             const page = await source.events(cursor, LEAD_TURN_EVENTS_WAIT_MS)
             if (!active) return
             failures = 0
-            let added = false
+            const fresh: SeqEvent[] = []
             for (const event of page.events) {
               const seq = Number(event.seq)
-              if (!Number.isSafeInteger(seq) || seq <= 0 || bySeq.has(seq)) continue
-              bySeq.set(seq, event)
+              if (!Number.isSafeInteger(seq) || seq <= 0 || seen.has(seq)) continue
+              seen.add(seq)
+              fresh.push({ seq, event })
               cursor = Math.max(cursor, seq)
-              added = true
             }
+            const added = fresh.length > 0
             if (Number.isSafeInteger(page.nextSeq)) cursor = Math.max(cursor, page.nextSeq)
-            if (added)
-              setEvents([...bySeq.keys()].toSorted((a, b) => a - b).map((seq) => bySeq.get(seq)!))
+            if (added) setEvents((ordered = mergeBySeq(ordered, orderedSeqs, fresh)))
             if (page.complete) {
               setState('complete')
               return

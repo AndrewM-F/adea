@@ -198,6 +198,25 @@ describe('a location', () => {
     })
   })
 
+  test('a failed read of the terminals clears once the machine answers again', async () => {
+    const state = world({ failing: new Set(['dev.terminal.list']) })
+    await withController(state, async (controller) => {
+      expect(controller.error()).toBe('machine is down')
+      state.failing.clear()
+      await controller.refresh()
+      expect(controller.error()).toBeUndefined()
+    })
+  })
+
+  test('a failed start stays shown across a poll that read the terminals', async () => {
+    const state = world({ failing: new Set(['dev.machine.harnessLaunch']) })
+    await withController(state, async (controller) => {
+      await controller.launchHarness('claude')
+      await controller.refresh()
+      expect(controller.error()).toBe('machine is down')
+    })
+  })
+
   test('a reply for a folder the person has left is dropped', async () => {
     const state = world({ terminals: [{ id: 'a', worktreeId: 'root-1', state: 'running' }] })
     let current = REF

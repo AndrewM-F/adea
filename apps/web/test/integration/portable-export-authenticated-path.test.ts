@@ -502,7 +502,7 @@ describe('authenticated portable export and import request path', () => {
       schemaVersion: 1,
       sensitivity: 'sensitive',
       storagePolicy: 'local_authority',
-      synchronizationPolicy: 'agent_hq_e2ee_sync',
+      synchronizationPolicy: 'adea_e2ee_sync',
     })
     await createMessage(db, workspaceId, groupId, owner.principal, {
       bodyContentRefId: bodyRef,

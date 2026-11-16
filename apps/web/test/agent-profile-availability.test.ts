@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, test } from 'bun:test'
 import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary } from '@adea-ai/types'
 import {
   AGENT_PROFILE_READ_LIMITS,
@@ -278,16 +278,30 @@ describe('authoritative exact-pin Agent availability', () => {
   test('the overall deadline returns unavailable even while scope resolution is stalled', async () => {
     const deps = await fixture()
     let release!: (value: { workspaceId: string }) => void
-    const [result] = await withAgentProfileAvailability([agent], correlation, {
-      ...deps,
-      resolveControlPlaneScope: () =>
-        new Promise((resolve) => {
-          release = resolve
-        }),
-    })
-    expect(result!.profile.state).toBe('unavailable')
-    release({ workspaceId })
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(deps.requests).toHaveLength(0)
-  }, 8_000)
+    // The deadline is the real 5 s timer; the clock is advanced to it, not waited for.
+    jest.useFakeTimers()
+    try {
+      const pending = withAgentProfileAvailability([agent], correlation, {
+        ...deps,
+        resolveControlPlaneScope: () =>
+          new Promise((resolve) => {
+            release = resolve
+          }),
+      })
+      await Promise.resolve()
+      jest.advanceTimersByTime(AGENT_PROFILE_READ_LIMITS.deadlineMs - 1)
+      let settled = false
+      void pending.then(() => (settled = true))
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve()
+      expect(settled).toBe(false)
+      jest.advanceTimersByTime(1)
+      const [result] = await pending
+      expect(result!.profile.state).toBe('unavailable')
+      release({ workspaceId })
+      for (let turn = 0; turn < 10; turn += 1) await Promise.resolve()
+      expect(deps.requests).toHaveLength(0)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 })

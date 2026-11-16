@@ -7,6 +7,7 @@ import {
 import {
   assertSyncLogAdvances,
   DeviceSyncError,
+  type DeviceSyncErrorCode,
   foldSyncItems,
   generateSyncDataKey,
   MAX_SYNC_BATCH,
@@ -204,6 +205,36 @@ export type DeviceSyncOptions = Readonly<{
    */
   outbox?: DeviceSyncOutboxStore
 }>
+
+// TODO: runtime-gateway-protocol 1.17.4 (control-plane main) names these codes, checks contiguity
+// itself (`assertSyncLogContiguous`) and folds with `primarySigningKeyId`; use those and drop the
+// casts once Adea pins it. 1.17.1's error code type predates them.
+const truncated = () => new DeviceSyncError('SYNC_LOG_TRUNCATED' as DeviceSyncErrorCode)
+const notPrimary = () => new DeviceSyncError('SYNC_AUTHOR_NOT_PRIMARY' as DeviceSyncErrorCode)
+
+/**
+ * Refuses a log page with a hole (sync-compaction design 2.5). The server allocates seqs without
+ * gaps and pruning removes only a prefix, so a page after `cursor` starts at `cursor + 1` and steps
+ * by one; anything else means an entry was withheld (`SYNC_LOG_TRUNCATED`) or the log went back
+ * (`SYNC_LOG_ROLLED_BACK`). An empty page while the head is past the cursor is a pull ended early,
+ * not the end of the log.
+ */
+function assertSyncLogContiguous(
+  cursor: number,
+  page: readonly Readonly<{ seq: number }>[],
+  headSeq?: number
+): void {
+  let previous = cursor
+  for (const entry of page) {
+    if (entry.seq <= previous) throw new DeviceSyncError('SYNC_LOG_ROLLED_BACK')
+    if (entry.seq !== previous + 1) throw truncated()
+    previous = entry.seq
+  }
+  if (headSeq !== undefined) {
+    if (headSeq < previous) throw new DeviceSyncError('SYNC_LOG_ROLLED_BACK')
+    if (page.length === 0 && headSeq > cursor) throw truncated()
+  }
+}
 
 const codeOf = (error: unknown) =>
   error instanceof DeviceSyncRequestError || error instanceof DeviceSyncError
@@ -419,7 +450,12 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     let cursor = from
     for (const entry of stored) {
       try {
-        entries.push(await openOne(entry, keyring))
+        const opened = await openOne(entry, keyring)
+        // Only the primary rewraps (recovery design G4): another key's rewrap could seal a
+        // different data key for someone else's object and make it unreadable.
+        if (opened.kind === 'rewrap' && opened.authorKeyId !== keyring.primarySigningKeyId)
+          throw notPrimary()
+        entries.push(opened)
       } catch (error) {
         if (!(error instanceof DeviceSyncError)) throw error
         // This device has not received that content key yet: stop before the entry, so the
@@ -989,7 +1025,7 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       for (;;) {
         const page = await call('log', { afterSeq: cursor, limit }, SyncLogPageSchema)
         if (page.headSeq < afterSeq) throw new DeviceSyncError('SYNC_LOG_ROLLED_BACK')
-        assertSyncLogAdvances(cursor, page.entries)
+        assertSyncLogContiguous(cursor, page.entries, page.headSeq)
         see(page.entries)
         const opened = await openInOrder(page.entries, keyring, cursor)
         entries.push(...opened.entries)
@@ -1049,6 +1085,14 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       }
     },
 
+    /**
+     * Whether this device or session can open what is sealed under version `ckv`, from its wraps or
+     * the versions it kept: what a pull needs to read past an entry sealed under it.
+     */
+    async holdsContentKey(ckv: number): Promise<boolean> {
+      return (await contentKey(ckv).catch(() => undefined)) !== undefined
+    },
+
     /** The newest content key version this device or session holds, re-read from its keys. */
     async contentKeyVersion(): Promise<number | undefined> {
       return (await load(true))[0]?.ckv
@@ -1057,13 +1101,17 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     /**
      * Seals an object's data key again under the newest content key version and appends a signed
      * `rewrap` entry for it, so the object opens without the version it was first sealed under.
-     * The object itself is not uploaded again. The primary device does this after a rotation.
+     * The object itself is not uploaded again. Only the keyring's primary device does this, after a
+     * rotation; any other key is refused (`SYNC_AUTHOR_NOT_PRIMARY`) before anything is sent.
      */
     async rewrap(
       namespace: SyncNamespace,
       itemId: string,
       ref: Pick<DeviceSyncObjectRef, 'objectId' | 'dataKey'>
     ): Promise<Readonly<{ entryId: string; seq: number; hlc: SyncHlc; dataKey: ContentSeal }>> {
+      // Readers refuse any other key's rewrap, so only the primary writes one.
+      const [keyring, signer] = await Promise.all([options.keyring(), options.signingKey()])
+      if (signer.keyId !== keyring.primarySigningKeyId) throw notPrimary()
       const sealedUnder = await contentKey(ref.dataKey.ckv)
       if (!sealedUnder) throw new DeviceSyncError('SYNC_KEY_UNAVAILABLE')
       const key = await newestKey()

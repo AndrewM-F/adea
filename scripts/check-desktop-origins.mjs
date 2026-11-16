@@ -55,6 +55,11 @@ const ORIGIN_LITERAL = /https?:\/\/[A-Za-z0-9.-]+(?::\d+)?/g
  */
 export const BASELINED_ORIGINS = [
   {
+    origin: 'https://registry.npmjs.org',
+    reason: 'the shell reads public package metadata for user-installed harness version checks',
+    files: ['apps/desktop/shell/src/dev-runtime/harness/update.ts'],
+  },
+  {
     origin: 'https://api.github.com',
     reason: 'the release feed the desktop update check polls (shell process, never the webview)',
   },
@@ -114,16 +119,17 @@ export function isLoopbackOrigin(origin) {
  * only allowed where it is defined; every other file has to import it.
  */
 export function allowedOriginsFor(file, canonical) {
+  const baselined = BASELINED_ORIGINS.filter((entry) => !entry.files || entry.files.includes(file))
   if (file === CLOUD_ORIGIN_SOURCE) {
     return [
       {
         origin: canonical,
         reason: 'the canonical cloud origin, defined in this module',
       },
-      ...BASELINED_ORIGINS,
+      ...baselined,
     ]
   }
-  return [...BASELINED_ORIGINS]
+  return [...baselined]
 }
 
 /**

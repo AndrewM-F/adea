@@ -100,7 +100,6 @@ export const workspaceMemberships = appSchema.table(
   (table) => [
     unique('workspace_memberships_workspace_user_unique').on(table.workspaceId, table.userId),
     check('workspace_memberships_sort_order_nonnegative', sql`${table.sortOrder} >= 0`),
-    index('workspace_memberships_user_idx').on(table.userId, table.workspaceId),
     index('workspace_memberships_user_order_idx').on(table.userId, table.sortOrder),
     index('workspace_memberships_workspace_role_idx').on(table.workspaceId, table.role),
   ]

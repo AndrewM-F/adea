@@ -2,6 +2,8 @@
 // row for PID, creation time and executable path; never substitute the command
 // we intended to launch, a process name, or PID alone for observed identity.
 import { win32 } from 'node:path'
+
+import { captureOutput } from './capture'
 import type { CurrentProcessIdentity } from './supervisor'
 
 export function parseWindowsProcessIdentity(
@@ -27,7 +29,9 @@ export function parseWindowsProcessIdentity(
   }
 }
 
-export function observeWindowsProcessIdentity(pid: number): CurrentProcessIdentity | null {
+export async function observeWindowsProcessIdentity(
+  pid: number
+): Promise<CurrentProcessIdentity | null> {
   if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffffffff)
     throw new Error('invalid Windows process ID')
   const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT
@@ -44,7 +48,7 @@ export function observeWindowsProcessIdentity(pid: number): CurrentProcessIdenti
     '@{ processId = [long]$p.ProcessId; startTicks = $p.CreationDate.ToUniversalTime().Ticks.ToString([System.Globalization.CultureInfo]::InvariantCulture); executablePath = $p.ExecutablePath } | ConvertTo-Json -Compress',
   ].join('; ')
   try {
-    const result = Bun.spawnSync(
+    const result = await captureOutput(
       [
         win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
         '-NoLogo',
@@ -53,7 +57,7 @@ export function observeWindowsProcessIdentity(pid: number): CurrentProcessIdenti
         '-Command',
         script,
       ],
-      { stdout: 'pipe', stderr: 'pipe', timeout: 2_000, maxBuffer: 64 * 1024, windowsHide: true }
+      { timeoutMs: 2_000, maxBytes: 64 * 1024, windowsHide: true }
     )
     if (result.exitCode !== 0) throw new Error('Windows process identity query failed')
     const stdout = result.stdout.toString().trim()

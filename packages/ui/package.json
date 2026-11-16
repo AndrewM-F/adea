@@ -24,15 +24,7 @@
     "README.md"
   ],
   "type": "module",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "solid": "./src/index.tsx",
-      "development": "./src/index.tsx",
-      "import": "./dist/index.js"
-    },
     "./components/*": {
       "types": "./dist/components/*.d.ts",
       "solid": "./src/components/*",

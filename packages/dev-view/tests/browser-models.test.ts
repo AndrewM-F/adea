@@ -239,6 +239,24 @@ describe('annotation model (t3code ports)', () => {
         elements: [{ id: 'e1', element: valid, rect: { x: 0, y: 0, width: '10', height: 10 } }],
       })
     ).toBe(false)
+    // A stroke point is page content too: a null or non-object point fails closed instead of
+    // throwing out of the validator.
+    for (const point of [null, 7, 'p']) {
+      expect(
+        isPreviewAnnotationPayload({
+          ...annotation,
+          strokes: [
+            {
+              id: 's1',
+              color: 'red',
+              width: 2,
+              points: [point],
+              bounds: { x: 0, y: 0, width: 1, height: 1 },
+            },
+          ],
+        })
+      ).toBe(false)
+    }
   })
 })
 

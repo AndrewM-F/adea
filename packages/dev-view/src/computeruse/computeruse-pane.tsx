@@ -7,8 +7,9 @@
  * always reachable while a lane is live.
  */
 import type { ComputerUseCapabilityReport, ComputerUseLane } from '@adea-ai/types/dev-runtime'
-import { For, Show, createResource, createSignal } from 'solid-js'
+import { For, Show, createSignal } from 'solid-js'
 
+import { createShownResource } from '../shown-resource'
 import type { DevRuntimeService } from '../platform'
 import { buildDevCommand } from '../browser/command'
 import {
@@ -48,10 +49,10 @@ export function ComputerUsePane(props: { runtime: DevRuntimeService; runtimeSess
   }
 
   const serviceReady = () => props.runtime.state().status === 'ready'
-  const [report] = createResource(serviceReady, async (ready) =>
+  const [report] = createShownResource(serviceReady, async (ready) =>
     ready ? execute<ComputerUseCapabilityReport>('dev.computeruse.capabilities', {}) : undefined
   )
-  const [lanes, { refetch }] = createResource(serviceReady, async (ready) => {
+  const [lanes, { refetch }] = createShownResource(serviceReady, async (ready) => {
     if (!ready) return { items: [] as readonly ComputerUseLane[] }
     const page = await execute<ComputerUseLanesPage>('dev.computeruse.lanes', {})
     for (const lane of page.items) {

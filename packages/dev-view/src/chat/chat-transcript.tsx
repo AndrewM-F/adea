@@ -44,7 +44,7 @@ import {
 import { messageCitations } from '@adea-ai/ui/components/composites/inline-citation'
 import { formatDuration, Reasoning } from '@adea-ai/ui/components/composites/reasoning'
 import { Sources, type Source } from '@adea-ai/ui/components/composites/sources'
-import { MessageScroller } from '@adea-ai/ui/components/composites/message-scroller'
+import { MessageScroller } from '@adea-ai/app-ui/components/message-scroller'
 import type {
   RuntimeEvent,
   RuntimeQuestionAnswer,
@@ -819,9 +819,11 @@ function ActivityLine(props: { item: () => ChatTranscriptItem | undefined }): JS
           >
             {(text) => (
               <TraceLine {...lineProps()}>
-                <TraceDetail>
-                  <CodeBlock code={text()} language="text" size="sm" wrap maxHeight="12rem" />
-                </TraceDetail>
+                {() => (
+                  <TraceDetail>
+                    <CodeBlock code={text()} language="text" size="sm" wrap maxHeight="12rem" />
+                  </TraceDetail>
+                )}
               </TraceLine>
             )}
           </Show>

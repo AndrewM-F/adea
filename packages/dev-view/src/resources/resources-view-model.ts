@@ -406,7 +406,7 @@ export function worktreeTitle(worktree: Worktree): string {
   return worktree.id
 }
 
-export function attributionLabel(record: ForeignProcessRecord): string | undefined {
+function attributionLabel(record: ForeignProcessRecord): string | undefined {
   switch (record.attribution.kind) {
     case 'harness':
       return record.attribution.harness
@@ -419,13 +419,10 @@ export function attributionLabel(record: ForeignProcessRecord): string | undefin
   }
 }
 
+/** `metrics` are the record's own samples (grouped by `processRecordId`). */
 function metricPoints(metrics: readonly ResourceMetric[], record: ProcessRecord) {
   const points = metrics
-    .filter(
-      (point) =>
-        point.processRecordId === record.id &&
-        (point.generation === undefined || point.generation === record.generation)
-    )
+    .filter((point) => point.generation === undefined || point.generation === record.generation)
     .toSorted((left, right) => left.observedAt.localeCompare(right.observedAt))
   const history: BytePoint[] = []
   const cpuHistory: number[] = []
@@ -521,19 +518,29 @@ export function serverGroups(input: {
     }))
   }
 
-  const claimedPorts = new Set<string>()
+  // Samples and Adea ports grouped once: filtering the whole lists per process
+  // cost processes x samples on every refresh.
+  const metricsByRecord = new Map<string, ResourceMetric[]>()
+  for (const point of snapshot.metrics) {
+    if (point.processRecordId === undefined) continue
+    const list = metricsByRecord.get(point.processRecordId)
+    if (list) list.push(point)
+    else metricsByRecord.set(point.processRecordId, [point])
+  }
+  const adeaPorts = snapshot.ports.filter((port) => port.owner === 'adea')
   for (const record of snapshot.processes) {
     if (record.state === 'exited') continue
-    const ports = snapshot.ports.filter(
+    const ports = adeaPorts.filter(
       (port) =>
-        port.owner === 'adea' &&
-        (port.processRecordId === record.id ||
-          (port.processRecordId === undefined &&
-            record.runtimeSessionId !== undefined &&
-            port.runtimeSessionId === record.runtimeSessionId))
+        port.processRecordId === record.id ||
+        (port.processRecordId === undefined &&
+          record.runtimeSessionId !== undefined &&
+          port.runtimeSessionId === record.runtimeSessionId)
     )
-    for (const port of ports) claimedPorts.add(port.id)
-    const { history, cpuHistory, cpuPoints, cpuPercent } = metricPoints(snapshot.metrics, record)
+    const { history, cpuHistory, cpuPoints, cpuPercent } = metricPoints(
+      metricsByRecord.get(record.id) ?? [],
+      record
+    )
     const previewUrl = ports.find((port) => port.preview !== undefined)?.preview?.url
     const command = basename(record.executableIdentity)
     const startedAt = parseStartIdentity(record.startIdentity)

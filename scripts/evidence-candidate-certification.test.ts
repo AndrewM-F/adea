@@ -734,8 +734,8 @@ describe('counts, lanes and summary', () => {
   })
 
   test('the disposable lane accepts only a loopback database', () => {
-    expect(isLoopbackDatabaseUrl('postgres://user:pass@127.0.0.1:55432/agent_hq')).toBe(true)
-    expect(isLoopbackDatabaseUrl('postgres://user:pass@localhost:55432/agent_hq')).toBe(true)
+    expect(isLoopbackDatabaseUrl('postgres://user:pass@127.0.0.1:55432/adea')).toBe(true)
+    expect(isLoopbackDatabaseUrl('postgres://user:pass@localhost:55432/adea')).toBe(true)
     expect(isLoopbackDatabaseUrl('postgres://user:pass@db.example.com:5432/agent_hq')).toBe(false)
     expect(isLoopbackDatabaseUrl('postgres://user:pass@10.0.0.4:5432/agent_hq')).toBe(false)
     expect(isLoopbackDatabaseUrl('')).toBe(false)

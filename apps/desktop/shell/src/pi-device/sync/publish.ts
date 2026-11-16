@@ -31,8 +31,8 @@ import {
 
 import type { OpenedSyncEntry } from '@adea-ai/api-client/device-sync'
 import type { RuntimeEvent } from '../../../../../../packages/types/src/dev-runtime'
-import { writeFileDurably } from '../../durable-file'
-import { readFile, scanFolder, sha256Hex } from './folder'
+import { readAndHash, scanFolder, type LocalFile } from './folder'
+import { createPiSyncStateWriter } from './state'
 
 /** The largest plaintext one session segment holds. */
 export const PI_SYNC_SEGMENT_BYTES = 1024 * 1024
@@ -145,11 +145,6 @@ function readState(path: string): PiSyncPublishState {
   return value
 }
 
-/** Owner-only, through a temporary file and a rename, like the folder's own state. */
-function writeState(path: string, state: PiSyncPublishState): void {
-  writeFileDurably(path, `${JSON.stringify(state)}\n`)
-}
-
 /** Events that belong in a session's history: no transient deltas, no private bodies. */
 function kept(event: RuntimeEvent): boolean {
   return (
@@ -221,13 +216,39 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
   const now = options.now ?? (() => new Date())
   const log = options.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
   let state: PiSyncPublishState | undefined
+  // The text last handed to the writer, so a save that changes nothing writes nothing.
+  let savedText: string | undefined
   const load = () => (state ??= readState(options.statePath))
+  // Owner-only, through a temporary file, fsync and rename, like the folder's own state, but off
+  // the main thread: the state holds every artifact and session this machine ever sent, and a round
+  // that sends 64 of them saved it twice each.
+  const writer = createPiSyncStateWriter(options.statePath)
   const save = () => {
-    if (state) writeState(options.statePath, state)
+    if (!state) return
+    const text = `${JSON.stringify(state)}\n`
+    if (text === savedText) return
+    savedText = text
+    writer.write(text)
+  }
+  /**
+   * Waits until every save so far is on disk; throws when one failed. Before a put, so the item id
+   * it goes out under is recorded first: a crash after the put sends the same item again, never a
+   * second one.
+   */
+  const saved = async () => {
+    try {
+      await writer.idle()
+    } catch (error) {
+      savedText = undefined
+      throw error
+    }
   }
 
-  /** Marks the writes whose entries came back in a pull as done. */
-  function observe(entries: readonly OpenedSyncEntry[]) {
+  /**
+   * Marks the writes whose entries came back in a pull as done, and resolves once that is on disk:
+   * the engine moves its cursor past those entries only after.
+   */
+  async function observe(entries: readonly OpenedSyncEntry[]): Promise<void> {
     const current = load()
     const seen = new Set(
       entries
@@ -248,7 +269,9 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
         record.done = true
         changed = true
       }
-    if (changed) save()
+    if (!changed) return
+    save()
+    await saved()
   }
 
   /** Reads a session's events after what was sent, up to `limit` closed segments' worth. */
@@ -351,6 +374,7 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
             delete record.pending
             save()
           } else {
+            await saved()
             await sync.putObject(
               'sessions',
               record.pending.itemId,
@@ -377,6 +401,7 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
           const part = record.parts + 1
           record.pending = { itemId: newSyncItemId(), through: segment.through }
           save()
+          await saved()
           await sync.putObject(
             'sessions',
             record.pending.itemId,
@@ -417,8 +442,12 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
     let sent = false
     const files = await scanFolder(root)
     for (const path of Object.keys(current.files)) if (!files.has(path)) delete current.files[path]
+    // The batch's item ids are recorded together, in one save that is on disk before the first
+    // put: a crash after any put sends that artifact again under the same item id.
+    const picked: { file: LocalFile; sha256: string; itemId: string }[] = []
+    const pickedHashes = new Set<string>()
     for (const file of files.values()) {
-      if (budget.left <= 0) break
+      if (picked.length >= budget.left) break
       try {
         let known = current.files[file.path]
         if (!known || known.metadata !== file.metadata) {
@@ -426,28 +455,45 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
             log('SYNC_BLOB_TOO_LARGE')
             continue
           }
-          known = { metadata: file.metadata, sha256: sha256Hex(readFile(root, file.path)) }
+          known = {
+            metadata: file.metadata,
+            sha256: (await readAndHash(root, file.path, file.size)).sha256,
+          }
           current.files[file.path] = known
         }
         const record = current.artifacts[known.sha256]
-        if (record?.done) continue
+        if (record?.done || pickedHashes.has(known.sha256)) continue
         const itemId = record?.itemId ?? newSyncItemId()
         current.artifacts[known.sha256] = { itemId }
-        save()
-        const bytes = readFile(root, file.path)
+        pickedHashes.add(known.sha256)
+        picked.push({ file, sha256: known.sha256, itemId })
+      } catch (error) {
+        log(codeOfPublish(error))
+      }
+    }
+    if (picked.length === 0) {
+      save()
+      return false
+    }
+    save()
+    await saved()
+    for (const { file, sha256, itemId } of picked) {
+      try {
+        const read = await readAndHash(root, file.path, file.size)
         // The bytes changed between hashing and reading: hash again next round.
-        if (sha256Hex(bytes) !== known.sha256) {
+        if (read.sha256 !== sha256) {
           delete current.files[file.path]
           continue
         }
-        await sync.putObject('artifacts', itemId, bytes, {
+        await sync.putObject('artifacts', itemId, read.bytes, {
           path: file.path,
           parents: [],
           contentType:
             CONTENT_TYPES[extname(file.path).toLowerCase()] ?? 'application/octet-stream',
           mtimeMs: Math.floor(file.mtimeMs),
         })
-        current.artifacts[known.sha256] = { itemId, done: true }
+        current.artifacts[sha256] = { itemId, done: true }
+        // Queued, not awaited: lost to a crash, the artifact is sent again under the same item id.
         save()
         budget.left -= 1
         sent = true
@@ -479,6 +525,9 @@ export function createPiSyncPublisher(options: PiSyncPublisherOptions) {
           log(codeOfPublish(error))
         }
       }
+      // The round's last saves are on disk before it reports; one that failed is written whole
+      // by the next save.
+      await saved().catch((error: unknown) => log(codeOfPublish(error)))
       return sent
     },
   }

@@ -431,3 +431,31 @@ test('a session offers its own signing key for requests it signs outside the rel
   expect(key.privateKey.extractable).toBe(false)
   expect(key.privateKey.usages).toContain('sign')
 })
+
+test('first calls that race make one session key, not one each', async () => {
+  const server = adea()
+  const store = memoryStore()
+  let saves = 0
+  const counted: RelaySessionStore = {
+    load: store.load,
+    save: async (record) => {
+      saves += 1
+      await store.save(record)
+    },
+  }
+  const session = createRelaySession({
+    request: server.request,
+    workspaceId: adeaWorkspaceId,
+    store: counted,
+    now,
+  })
+  const [first, second, third] = await Promise.all([
+    session.identity(),
+    session.identity(),
+    session.identity(),
+  ])
+  expect(second.keyId).toBe(first.keyId)
+  expect(third.keyId).toBe(first.keyId)
+  expect(saves).toBe(1)
+  expect(store.record?.key.keyId).toBe(first.keyId)
+})

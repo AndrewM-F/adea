@@ -69,14 +69,18 @@ const MAX_PAGE = 500
 const MAX_EVENT_WINDOW = 1_000
 const MAX_TEXT = 240
 
+// Stops at the limit: a long reply is cut to a preview, not split whole first.
 function codePointText(value: string, limit = MAX_TEXT): string {
-  return Array.from(value)
-    .filter((character) => {
-      const code = character.codePointAt(0) ?? 0
-      return code >= 0x20 && code !== 0x7f
-    })
-    .slice(0, limit)
-    .join('')
+  let text = ''
+  let kept = 0
+  for (const character of value) {
+    if (kept >= limit) break
+    const code = character.codePointAt(0) ?? 0
+    if (code < 0x20 || code === 0x7f) continue
+    text += character
+    kept += 1
+  }
+  return text
 }
 
 /** Apply the same safe display boundary to history/search as live transcript. */
@@ -112,16 +116,37 @@ function payloadString(event: RuntimeEvent, keys: readonly string[]): string | u
   return undefined
 }
 
-function sessionTitle(session: RuntimeSession | undefined, id: string): string {
-  return session?.displayName
-    ? redactSearchText(session.displayName, 120)
-    : `Session ${id.slice(0, 8)}`
+/** A session's redacted display name; undefined when it has none. */
+function sessionName(session: RuntimeSession | undefined): string | undefined {
+  return session?.displayName ? redactSearchText(session.displayName, 120) : undefined
 }
+
+function sessionTitle(name: string | undefined, id: string): string {
+  return name ?? `Session ${id.slice(0, 8)}`
+}
+
+// A row is built once per event and title: every keystroke and every streamed
+// frame searches the same retained events again, and redacting each preview
+// anew made that cost grow with the whole window. A kept row also keeps its
+// identity, so the keyed result lists do not rebuild unchanged rows.
+const builtRows = new WeakMap<
+  RuntimeEvent,
+  Readonly<{ title: string; row: ConversationSearchRow | undefined }>
+>()
 
 function eventRow(
   event: RuntimeEvent,
-  session: RuntimeSession | undefined
+  name: string | undefined
 ): ConversationSearchRow | undefined {
+  const title = sessionTitle(name, event.runtimeSessionId)
+  const built = builtRows.get(event)
+  if (built?.title === title) return built.row
+  const row = buildEventRow(event, title)
+  builtRows.set(event, { title, row })
+  return row
+}
+
+function buildEventRow(event: RuntimeEvent, title: string): ConversationSearchRow | undefined {
   const kind = event.kind
   let searchKind: ConversationSearchKind
   let preview: string | undefined
@@ -151,7 +176,7 @@ function eventRow(
     kind: searchKind,
     runtimeSessionId: event.runtimeSessionId,
     generation: event.generation,
-    title: sessionTitle(session, event.runtimeSessionId),
+    title,
     preview: preview ?? kind,
     occurredAt: event.occurredAt,
     jump: {
@@ -171,7 +196,7 @@ function runRow(run: HarnessRun, session: RuntimeSession | undefined): Conversat
     kind: 'run',
     runtimeSessionId: run.runtimeSessionId,
     generation: run.generation,
-    title: sessionTitle(session, run.runtimeSessionId),
+    title: sessionTitle(sessionName(session), run.runtimeSessionId),
     preview: redactSearchText(`Harness ${run.state}`),
     ...(run.startedAt !== undefined ? { occurredAt: run.startedAt } : {}),
     jump: { runtimeSessionId: run.runtimeSessionId },
@@ -202,6 +227,24 @@ function rowTime(row: ConversationSearchRow): string {
   return row.occurredAt ?? ''
 }
 
+// The same ordering as `localeCompare`, without building a collator per call.
+let collator: Intl.Collator | undefined
+const compareText = (left: string, right: string) =>
+  (collator ??= new Intl.Collator()).compare(left, right)
+
+// What a query is matched against, lower-cased once per kept row.
+const haystacks = new WeakMap<ConversationSearchRow, { preview?: string; all?: string }>()
+
+function haystackOf(row: ConversationSearchRow, matchOn: 'all' | 'preview'): string {
+  let known = haystacks.get(row)
+  if (!known) haystacks.set(row, (known = {}))
+  return (known[matchOn] ??= (
+    matchOn === 'preview'
+      ? row.preview
+      : [row.title, row.preview, row.kind, row.runtimeSessionId].join(' ')
+  ).toLocaleLowerCase())
+}
+
 /** Search canonical run records and bounded event windows without an index. */
 export function searchConversationHistory(input: ConversationSearchInput): ConversationSearchPage {
   const sessions = new Map(input.sessions.map((session) => [session.id, session]))
@@ -209,13 +252,14 @@ export function searchConversationHistory(input: ConversationSearchInput): Conve
     runRow(run, sessions.get(run.runtimeSessionId))
   )
   for (const [runtimeSessionId, source] of input.events) {
-    const session = sessions.get(runtimeSessionId)
+    const name = sessionName(sessions.get(runtimeSessionId))
     // Credential-classified events never reach a surface, search included.
-    for (const event of source
+    for (const [, event] of source
       .filter((candidate) => candidate.classification !== 'credential')
-      .toSorted((left, right) => (sequence(right) < sequence(left) ? -1 : 1))
+      .map((candidate) => [sequence(candidate), candidate] as const)
+      .toSorted(([left], [right]) => (right < left ? -1 : 1))
       .slice(0, MAX_EVENT_WINDOW)) {
-      const row = eventRow(event, session)
+      const row = eventRow(event, name)
       if (row) rows.push(row)
     }
   }
@@ -224,15 +268,11 @@ export function searchConversationHistory(input: ConversationSearchInput): Conve
     .filter((row) => {
       if (input.kinds && !input.kinds.includes(row.kind)) return false
       if (!normalizedQuery) return true
-      const haystack =
-        input.matchOn === 'preview'
-          ? [row.preview]
-          : [row.title, row.preview, row.kind, row.runtimeSessionId]
-      return haystack.join(' ').toLocaleLowerCase().includes(normalizedQuery)
+      return haystackOf(row, input.matchOn ?? 'all').includes(normalizedQuery)
     })
     .toSorted((left, right) => {
-      const time = rowTime(right).localeCompare(rowTime(left))
-      return time !== 0 ? time : right.id.localeCompare(left.id)
+      const time = compareText(rowTime(right), rowTime(left))
+      return time !== 0 ? time : compareText(right.id, left.id)
     })
   const sessionMatches = new Map<string, number>()
   for (const row of filtered)
@@ -240,11 +280,10 @@ export function searchConversationHistory(input: ConversationSearchInput): Conve
   const offset = Math.min(cursorOffset(input.cursor), filtered.length)
   const limit = Math.min(Math.max(input.limit ?? 100, 1), MAX_PAGE)
   const items = filtered.slice(offset, offset + limit)
+  const next = nextCursor(offset + items.length, filtered.length)
   return {
     items,
-    ...(nextCursor(offset + items.length, filtered.length)
-      ? { nextCursor: nextCursor(offset + items.length, filtered.length) }
-      : {}),
+    ...(next ? { nextCursor: next } : {}),
     totalMatches: filtered.length,
     sessionMatches,
   }

@@ -16,7 +16,7 @@ export const contentStoragePolicy = appSchema.enum('content_storage_policy', ['l
 export const contentSynchronizationPolicy = appSchema.enum('content_synchronization_policy', [
   'local_only',
   'e2e_optional',
-  'agent_hq_e2ee_sync',
+  'adea_e2ee_sync',
 ])
 export const contentAvailability = appSchema.enum('content_availability', [
   'available',

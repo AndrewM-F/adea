@@ -1,8 +1,7 @@
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { settledData } from '@adea-ai/data'
+import { settledData, useQuery } from '@adea-ai/data'
 import { controlPlaneQueryOptions } from '@adea-ai/data/control-plane'
-import { useQuery } from '@tanstack/solid-query'
 import { Bot, MessageCircle, Pencil, Plus, Upload } from 'lucide-solid'
 import { createMemo, createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
 

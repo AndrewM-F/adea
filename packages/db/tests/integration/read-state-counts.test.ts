@@ -624,9 +624,10 @@ describe.skipIf(!connectionUrl)('read state unread counts', () => {
       }
     }
 
-    // Two for the project access scope, one canonical read of this user's group
+    // One for the project access scope, one canonical read of this user's group
     // admissions, then one channel aggregate and one thread aggregate. The
-    // measured total includes the read snapshot's begin, isolation setup, and
+    // measured total includes the read snapshot's begin, isolation setup, its
+    // JIT setting (sent with the first read, no round trip of its own), and
     // commit — never one read per channel, thread, or message.
     const small = await countQueries(bob)
     expect(small.queries).toBe(8)

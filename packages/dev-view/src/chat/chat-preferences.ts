@@ -70,12 +70,18 @@ export function subscribeChatPreferences(listener: () => void): () => void {
   return () => state.listeners.delete(listener)
 }
 
+// One formatter each, made on first use: `toLocaleTimeString` with options builds a new one
+// for every call, and every drawn message of yours asks for two labels.
+let timeFormat: Intl.DateTimeFormat | undefined
+let dateTimeFormat: Intl.DateTimeFormat | undefined
+
 /** The time of a message in the viewer's own zone, as `HH:MM`; empty for a missing or bad stamp. */
 export function messageTimeLabel(occurredAt: string | undefined): string {
   if (!occurredAt) return ''
   const at = new Date(occurredAt)
   if (Number.isNaN(at.getTime())) return ''
-  return at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  timeFormat ??= new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' })
+  return timeFormat.format(at)
 }
 
 /** The full date and time, for a message's tooltip; empty for a missing or bad stamp. */
@@ -83,5 +89,6 @@ export function messageDateTimeLabel(occurredAt: string | undefined): string {
   if (!occurredAt) return ''
   const at = new Date(occurredAt)
   if (Number.isNaN(at.getTime())) return ''
-  return at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })
+  dateTimeFormat ??= new Intl.DateTimeFormat([], { dateStyle: 'medium', timeStyle: 'medium' })
+  return dateTimeFormat.format(at)
 }

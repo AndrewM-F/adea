@@ -244,11 +244,11 @@ describe.skipIf(!connectionUrl || !migrationUrl)(
         )`
         )
         await migration.db.execute(
-          sql`grant select, insert, delete on ${sql.identifier(schema)}.${sql.identifier(table)} to agent_hq_local_app`
+          sql`grant select, insert, delete on ${sql.identifier(schema)}.${sql.identifier(table)} to adea_local_app`
         )
       }
       await migration.db.execute(
-        sql`grant usage on schema ${sql.identifier(schema)} to agent_hq_local_app`
+        sql`grant usage on schema ${sql.identifier(schema)} to adea_local_app`
       )
     })
 

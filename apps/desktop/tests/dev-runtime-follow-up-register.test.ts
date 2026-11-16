@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -19,11 +19,11 @@ import {
 } from '../shell/src/dev-runtime/channel/authority'
 import { registerHarnessRuntime } from '../shell/src/dev-runtime/harness/register'
 import { EVENT_PAGE_MAX } from '../shell/src/dev-runtime/harness/events'
-import { createDurableJsonStore } from '../shell/src/dev-runtime/host-store'
 import { createRepoMutationOwner } from '../shell/src/dev-runtime/worktrees/mutation-owner'
 import { createFollowUpStorage } from '../shell/src/dev-runtime/harness/follow-up-storage'
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import type { CheckpointRestoreAdapter } from '../shell/src/dev-runtime/harness/checkpoints'
+import { readSessionEventRecords, writeSessionEventRecords } from './support/session-event-journal'
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -306,11 +306,10 @@ describe('follow-up production registration and M10 gate', () => {
           kind: 'capability.restored',
           sourceEventId: 'legacy-usage',
         })
-        const file = join(s.dataDir, 'dev-runtime', 'harness', 'session-events.json')
-        const stored = JSON.parse(readFileSync(file, 'utf8'))
-        stored.records[0].kind = 'usage.observed'
-        stored.records[0].payload = { tokens: 123 }
-        writeFileSync(file, JSON.stringify(stored))
+        const stored = readSessionEventRecords(s.dataDir)
+        stored[0]!.kind = 'usage.observed'
+        stored[0]!.payload = { tokens: 123 }
+        writeSessionEventRecords(s.dataDir, stored)
         expect(() => s.host.events.events()).toThrow()
         expect(
           value(
@@ -328,12 +327,8 @@ describe('follow-up production registration and M10 gate', () => {
         expect(value(await s.execute(s.command({ ...s.target, action: 'read' })))).toMatchObject({
           version: 1,
         })
-        const saved = JSON.parse(readFileSync(file, 'utf8'))
-        expect(
-          saved.records.find(
-            (event: { sourceEventId: string }) => event.sourceEventId === 'legacy-usage'
-          )
-        ).toEqual(stored.records[0])
+        const saved = readSessionEventRecords(s.dataDir)
+        expect(saved.find((event) => event.sourceEventId === 'legacy-usage')).toEqual(stored[0])
         expect(() =>
           s.host.events.read(retained.runtimeSessionId, { generation: retained.generation })
         ).toThrow()
@@ -346,24 +341,20 @@ describe('follow-up production registration and M10 gate', () => {
     const s = boot(false)
     try {
       // More than one retained page (EVENT_PAGE_MAX) of the target generation must precede the
-      // queue event. Appending them one by one costs one atomic store rewrite and two fsyncs
-      // each, which is what pushed this test past its budget on a loaded runner. Append the
-      // first through the real log, then persist the rest as copies of that stored record in
-      // one durable write. Every later read and append still goes through the event log.
+      // queue event. Appending them one by one costs one flushed write each, which is what
+      // pushed this test past its budget on a loaded runner. Append the first through the real
+      // log, then write the rest as copies of that stored record in one go. Every later read and
+      // append still goes through the event log.
       s.host.events.append({
         ...s.target,
         generation: 1,
         kind: 'capability.restored',
         sourceEventId: 'page-0',
       })
-      const store = createDurableJsonStore<Record<string, unknown>>({
-        file: join(s.dataDir, 'dev-runtime', 'harness', 'session-events.json'),
-        schemaVersion: 1,
-        label: 'runtime session events',
-      })
-      const [first] = store.load().records
+      const [first] = readSessionEventRecords(s.dataDir)
       expect(first).toMatchObject({ seq: '1', sourceEventId: 'page-0' })
-      store.save(
+      writeSessionEventRecords(
+        s.dataDir,
         Array.from({ length: EVENT_PAGE_MAX + 1 }, (_, i) => ({
           ...first,
           eventId: i === 0 ? first!.eventId : randomUUID(),

@@ -16,6 +16,7 @@ import {
   deriveChromiumKey,
   detectCookieSources,
   readCookieSource,
+  readKeychainSecretWithSecurity,
 } from '../shell/src/dev-runtime/browser/cookie-sources'
 import { COOKIE_IMPORT_MAX_SERIALIZED_BYTES } from '../shell/src/dev-runtime/browser/cookie-limits'
 import { createCookieImportService } from '../shell/src/dev-runtime/browser/cookie-import'
@@ -125,7 +126,7 @@ function firefoxStore(
 }
 
 describe('cookie source detection (#610)', () => {
-  test('reports every installed profile as a typed source, including the ones it cannot read', () => {
+  test('reports every installed profile as a typed source, including the ones it cannot read', async () => {
     const { home, cleanup } = scratch()
     try {
       const chromeRoot = join(home, 'Library/Application Support/Google/Chrome')
@@ -173,7 +174,7 @@ describe('cookie source detection (#610)', () => {
     }
   })
 
-  test('a machine with no supported browser reports no sources rather than failing', () => {
+  test('a machine with no supported browser reports no sources rather than failing', async () => {
     const { home, cleanup } = scratch()
     try {
       expect(detectCookieSources(home)).toEqual([])
@@ -183,8 +184,30 @@ describe('cookie source detection (#610)', () => {
   })
 })
 
+describe('the Keychain read', () => {
+  test('waits for the answer without holding the event loop (a macOS prompt waits on the person)', async () => {
+    let ticks = 0
+    const ticker = setInterval(() => (ticks += 1), 5)
+    try {
+      const read = readKeychainSecretWithSecurity('Chrome Safe Storage', [
+        'sh',
+        '-c',
+        'sleep 0.2; echo " keychain-secret "',
+      ])
+      // Before: a spawnSync that held the whole shell until the prompt was answered.
+      expect(read).toBeInstanceOf(Promise)
+      expect(await read).toBe('keychain-secret')
+      expect(ticks).toBeGreaterThan(5)
+      expect(await readKeychainSecretWithSecurity('x', ['sh', '-c', 'exit 44'])).toBeNull()
+      expect(await readKeychainSecretWithSecurity('x', ['/no/such/security'])).toBeNull()
+    } finally {
+      clearInterval(ticker)
+    }
+  })
+})
+
 describe('cookie source reading (#610)', () => {
-  test('a Firefox store reads its plaintext cookies with fields mapped', () => {
+  test('a Firefox store reads its plaintext cookies with fields mapped', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'cookies.sqlite')
@@ -196,7 +219,7 @@ describe('cookie source reading (#610)', () => {
         storePath: path,
         availability: 'available' as const,
       }
-      const result = readCookieSource(source)
+      const result = await readCookieSource(source)
       expect(result.ok).toBe(true)
       if (!result.ok) return
       expect(result.cookies).toEqual([
@@ -216,7 +239,7 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('a Chromium store decrypts with the Keychain secret and keeps partitions', () => {
+  test('a Chromium store decrypts with the Keychain secret and keeps partitions', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'Cookies')
@@ -237,7 +260,7 @@ describe('cookie source reading (#610)', () => {
         storePath: path,
         availability: 'available' as const,
       }
-      const result = readCookieSource(source, { keychainSecret: () => 'test-secret' })
+      const result = await readCookieSource(source, { keychainSecret: () => 'test-secret' })
       expect(result.ok).toBe(true)
       if (!result.ok) return
       expect(result.cookies).toHaveLength(1)
@@ -259,7 +282,7 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('the samesite column keeps Chromium\u2019s own convention, never the API enum', () => {
+  test('the samesite column keeps Chromium\u2019s own convention, never the API enum', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'Cookies')
@@ -274,7 +297,7 @@ describe('cookie source reading (#610)', () => {
         { domain: '.c.example', name: 'lax', value: 'v', sameSite: 1 },
         { domain: '.d.example', name: 'strict', value: 'v', sameSite: 2 },
       ])
-      const result = readCookieSource(
+      const result = await readCookieSource(
         {
           id: 'chrome:Default',
           kind: 'chrome' as const,
@@ -299,7 +322,7 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('only a stored partition key makes a cookie partitioned', () => {
+  test('only a stored partition key makes a cookie partitioned', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'Cookies')
@@ -320,7 +343,7 @@ describe('cookie source reading (#610)', () => {
         ],
         { flagDefault: 1 }
       )
-      const result = readCookieSource(
+      const result = await readCookieSource(
         {
           id: 'chrome:Default',
           kind: 'chrome' as const,
@@ -344,7 +367,7 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('an older store naming the flag is_cross_site still reads', () => {
+  test('an older store naming the flag is_cross_site still reads', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'Cookies')
@@ -360,7 +383,7 @@ describe('cookie source reading (#610)', () => {
         ],
         { schema: 'legacy', flagDefault: 1 }
       )
-      const result = readCookieSource(
+      const result = await readCookieSource(
         {
           id: 'chromium:Default',
           kind: 'chromium' as const,
@@ -381,14 +404,14 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('a row that was never OS-encrypted reads its plaintext column', () => {
+  test('a row that was never OS-encrypted reads its plaintext column', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'Cookies')
       chromiumStore(path, [
         { domain: '.example.com', name: 'plain', value: 'plain-value', plaintext: true },
       ])
-      const result = readCookieSource(
+      const result = await readCookieSource(
         {
           id: 'chromium:Default',
           kind: 'chromium' as const,
@@ -406,14 +429,14 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('a SQLite database without the Chromium columns is a format answer, not an I/O failure', () => {
+  test('a SQLite database without the Chromium columns is a format answer, not an I/O failure', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'Cookies')
       const database = new Database(path)
       database.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
       database.close()
-      const result = readCookieSource(
+      const result = await readCookieSource(
         {
           id: 'chromium:Default',
           kind: 'chromium' as const,
@@ -432,7 +455,7 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('a refused Keychain item is typed with guidance, never a silent empty import', () => {
+  test('a refused Keychain item is typed with guidance, never a silent empty import', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'Cookies')
@@ -444,7 +467,7 @@ describe('cookie source reading (#610)', () => {
         storePath: path,
         availability: 'available' as const,
       }
-      const refused = readCookieSource(source, { keychainSecret: () => null })
+      const refused = await readCookieSource(source, { keychainSecret: () => null })
       expect(refused).toMatchObject({
         ok: false,
         code: 'keychain_denied',
@@ -455,7 +478,7 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('values encrypted with another key are a typed decryption failure, not an empty profile', () => {
+  test('values encrypted with another key are a typed decryption failure, not an empty profile', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'Cookies')
@@ -469,7 +492,7 @@ describe('cookie source reading (#610)', () => {
         storePath: path,
         availability: 'available' as const,
       }
-      const result = readCookieSource(source, { keychainSecret: () => 'a-different-key' })
+      const result = await readCookieSource(source, { keychainSecret: () => 'a-different-key' })
       expect(result).toMatchObject({ ok: false, code: 'decryption_failed' })
       // The refusal must not carry the value it could not decrypt.
       expect(JSON.stringify(result)).not.toContain('secret-value')
@@ -478,8 +501,8 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('an unsupported format and an unreadable store are distinct typed states', () => {
-    const safari = readCookieSource({
+  test('an unsupported format and an unreadable store are distinct typed states', async () => {
+    const safari = await readCookieSource({
       id: 'safari:legacy',
       kind: 'safari',
       label: 'Safari',
@@ -489,7 +512,7 @@ describe('cookie source reading (#610)', () => {
     })
     expect(safari).toMatchObject({ ok: false, code: 'unsupported_format' })
 
-    const missing = readCookieSource({
+    const missing = await readCookieSource({
       id: 'chrome:Default',
       kind: 'chrome',
       label: 'Chrome',
@@ -499,7 +522,7 @@ describe('cookie source reading (#610)', () => {
     expect(missing).toMatchObject({ ok: false, code: 'unreadable' })
   })
 
-  test('the spec bounds are enforced as typed limits', () => {
+  test('the spec bounds are enforced as typed limits', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'Cookies')
@@ -515,7 +538,7 @@ describe('cookie source reading (#610)', () => {
         storePath: path,
         availability: 'available' as const,
       }
-      const result = readCookieSource(source, {
+      const result = await readCookieSource(source, {
         keychainSecret: () => 'test-secret',
         maxCookies: 2,
       })
@@ -527,7 +550,7 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('serialized source limits count UTF-8 bytes and allow the exact boundary', () => {
+  test('serialized source limits count UTF-8 bytes and allow the exact boundary', async () => {
     const { home, cleanup } = scratch()
     try {
       const path = join(home, 'cookies.sqlite')
@@ -554,10 +577,10 @@ describe('cookie source reading (#610)', () => {
       ])
       const byteLength = new TextEncoder().encode(serialized).byteLength
       expect(byteLength).toBeGreaterThan(serialized.length)
-      expect(readCookieSource(source, { maxSerializedBytes: byteLength })).toMatchObject({
+      expect(await readCookieSource(source, { maxSerializedBytes: byteLength })).toMatchObject({
         ok: true,
       })
-      expect(readCookieSource(source, { maxSerializedBytes: byteLength - 1 })).toMatchObject({
+      expect(await readCookieSource(source, { maxSerializedBytes: byteLength - 1 })).toMatchObject({
         ok: false,
         code: 'limit_exceeded',
       })
@@ -570,7 +593,7 @@ describe('cookie source reading (#610)', () => {
     }
   })
 
-  test('an undecryptable prefix is refused rather than returned as plaintext', () => {
+  test('an undecryptable prefix is refused rather than returned as plaintext', async () => {
     const key = deriveChromiumKey('test-secret')
     expect(decryptChromiumValue(new TextEncoder().encode('v10xx'), key)).toBeNull()
     expect(decryptChromiumValue(Buffer.from('legacy-plaintext'), key)).toBeNull()

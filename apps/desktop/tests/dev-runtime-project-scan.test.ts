@@ -29,7 +29,7 @@ function manifestAt(root: string, relativeDir: string, file: string, content: st
 }
 
 describe('project scanner walker (#398)', () => {
-  test('a nested .gitignore is applied on top of the root one, and a negation is reported', () => {
+  test('a nested .gitignore is applied on top of the root one, and a negation is reported', async () => {
     const { root, cleanup } = scratch()
     try {
       writeFileSync(join(root, '.gitignore'), 'ignored-at-root/\n')
@@ -39,7 +39,7 @@ describe('project scanner walker (#398)', () => {
       packageAt(root, 'packages/skip')
       packageAt(root, 'packages/keep')
 
-      const result = scanDirectoryRoot({ canonicalRoot: root })
+      const result = await scanDirectoryRoot({ canonicalRoot: root })
       const dirs = result.entries.map((entry) => entry.relativeDir)
 
       // The root rule prunes its own subtree; the rule file *one level down*
@@ -52,7 +52,7 @@ describe('project scanner walker (#398)', () => {
       // Control: remove the nested rule file and the pruned package appears,
       // which is what makes the assertion above about the nested rule itself.
       rmSync(join(root, 'packages', '.gitignore'))
-      const control = scanDirectoryRoot({ canonicalRoot: root })
+      const control = await scanDirectoryRoot({ canonicalRoot: root })
       expect(control.entries.map((entry) => entry.relativeDir)).toEqual([
         'packages/keep',
         'packages/skip',
@@ -62,13 +62,52 @@ describe('project scanner walker (#398)', () => {
     }
   })
 
-  test('never follows a symlinked directory', () => {
+  test('a large tree is walked in slices, so the shell keeps answering during the scan', async () => {
+    const { root, cleanup } = scratch()
+    try {
+      // 400 directories of 50 files: no manifests, so the walk visits all of it.
+      for (let dir = 0; dir < 400; dir += 1) {
+        const path = join(root, `d${dir}`)
+        mkdirSync(path)
+        for (let file = 0; file < 50; file += 1) writeFileSync(join(path, `f${file}.txt`), '')
+      }
+      // The walk hands the loop back with setImmediate once a slice (8 ms) has run, so a
+      // self-rescheduling immediate counts every hand-back. A 1 ms interval is not a reliable
+      // probe: timers may not come due between two immediates.
+      let ticks = 0
+      let spinning = true
+      const spin = (): void => {
+        if (!spinning) return
+        ticks += 1
+        setImmediate(spin)
+      }
+      setImmediate(spin)
+      const started = performance.now()
+      let elapsed = 0
+      try {
+        const result = await scanDirectoryRoot({ canonicalRoot: root })
+        elapsed = performance.now() - started
+        expect(result.examinedEntries).toBeGreaterThan(20_000)
+      } finally {
+        spinning = false
+      }
+      // Before: one synchronous walk, so nothing else ran until it had finished. A walk that
+      // finished inside about two slices may never have needed to yield (a warm page cache
+      // reads this tree in a few milliseconds), so the hand-back is required only past that.
+      if (elapsed > 20) expect(ticks).toBeGreaterThan(0)
+    } finally {
+      cleanup()
+    }
+    // Writing the 20,000 fixture files alone can take several seconds on a slow disk.
+  }, 30_000)
+
+  test('never follows a symlinked directory', async () => {
     const { root, cleanup } = scratch()
     try {
       packageAt(root, 'real')
       symlinkSync(join(root, 'real'), join(root, 'linked'), 'dir')
 
-      const result = scanDirectoryRoot({ canonicalRoot: root })
+      const result = await scanDirectoryRoot({ canonicalRoot: root })
       const dirs = result.entries.map((entry) => entry.relativeDir)
 
       // Each package keeps its own relative dir (the walker used to report
@@ -81,12 +120,15 @@ describe('project scanner walker (#398)', () => {
     }
   })
 
-  test('a file-count budget ends the walk as partial, with its diagnostic', () => {
+  test('a file-count budget ends the walk as partial, with its diagnostic', async () => {
     const { root, cleanup } = scratch()
     try {
       for (let index = 0; index < 12; index += 1) packageAt(root, `pkg-${index}`)
 
-      const result = scanDirectoryRoot({ canonicalRoot: root, budgets: { maxExaminedEntries: 3 } })
+      const result = await scanDirectoryRoot({
+        canonicalRoot: root,
+        budgets: { maxExaminedEntries: 3 },
+      })
 
       expect(result.partial).toBe(true)
       expect(result.diagnostics).toContain('budget_exhausted')
@@ -96,12 +138,12 @@ describe('project scanner walker (#398)', () => {
     }
   })
 
-  test('a package-count budget ends the walk as partial, with its diagnostic', () => {
+  test('a package-count budget ends the walk as partial, with its diagnostic', async () => {
     const { root, cleanup } = scratch()
     try {
       for (let index = 0; index < 5; index += 1) packageAt(root, `pkg-${index}`)
 
-      const result = scanDirectoryRoot({ canonicalRoot: root, budgets: { maxPackages: 2 } })
+      const result = await scanDirectoryRoot({ canonicalRoot: root, budgets: { maxPackages: 2 } })
 
       expect(result.partial).toBe(true)
       expect(result.diagnostics).toContain('budget_exhausted')
@@ -111,14 +153,14 @@ describe('project scanner walker (#398)', () => {
     }
   })
 
-  test('cancellation stops the walk and says so', () => {
+  test('cancellation stops the walk and says so', async () => {
     const { root, cleanup } = scratch()
     try {
       // The probe is consulted at least every 100 entries, so the tree has to
       // be big enough for the walk to reach a check.
       for (let index = 0; index < 120; index += 1) packageAt(root, `pkg-${index}`)
 
-      const result = scanDirectoryRoot({ canonicalRoot: root, shouldCancel: () => true })
+      const result = await scanDirectoryRoot({ canonicalRoot: root, shouldCancel: () => true })
 
       expect(result.cancelled).toBe(true)
       expect(result.partial).toBe(true)
@@ -128,12 +170,15 @@ describe('project scanner walker (#398)', () => {
     }
   })
 
-  test('a manifest beyond the byte budget is surfaced, not parsed', () => {
+  test('a manifest beyond the byte budget is surfaced, not parsed', async () => {
     const { root, cleanup } = scratch()
     try {
       packageAt(root, 'huge', `{"name":"huge","padding":"${'x'.repeat(512)}"}`)
 
-      const result = scanDirectoryRoot({ canonicalRoot: root, budgets: { maxManifestBytes: 32 } })
+      const result = await scanDirectoryRoot({
+        canonicalRoot: root,
+        budgets: { maxManifestBytes: 32 },
+      })
       const entry = result.entries.find((candidate) => candidate.relativeDir === 'huge')
 
       expect(entry?.diagnostics).toContain('manifest_too_large')
@@ -145,7 +190,7 @@ describe('project scanner walker (#398)', () => {
 })
 
 describe('project scanner ecosystems (#398)', () => {
-  test('every supported package manager is recognized from its own manifest or lockfile', () => {
+  test('every supported package manager is recognized from its own manifest or lockfile', async () => {
     const { root, cleanup } = scratch()
     try {
       const packageJson = '{"name":"app"}'
@@ -163,7 +208,7 @@ describe('project scanner ecosystems (#398)', () => {
       manifestAt(root, 'pip-svc', 'pyproject.toml', '[project]\nname = "svc"\n')
 
       const byDir = new Map(
-        scanDirectoryRoot({ canonicalRoot: root }).entries.map((entry) => [
+        (await scanDirectoryRoot({ canonicalRoot: root })).entries.map((entry) => [
           entry.relativeDir,
           entry,
         ])
@@ -198,7 +243,7 @@ describe('project scanner ecosystems (#398)', () => {
     }
   })
 
-  test('a mixed monorepo reports every package with its own directory and manager', () => {
+  test('a mixed monorepo reports every package with its own directory and manager', async () => {
     const { root, cleanup } = scratch()
     try {
       manifestAt(root, 'apps/web', 'package.json', '{"name":"web","scripts":{"test":"x"}}')
@@ -206,7 +251,7 @@ describe('project scanner ecosystems (#398)', () => {
       manifestAt(root, 'crates/core', 'Cargo.toml', '[package]\nname = "core"\n')
       manifestAt(root, 'tools/ops', 'pyproject.toml', '[project]\nname = "ops"\n')
 
-      const entries = scanDirectoryRoot({ canonicalRoot: root }).entries
+      const entries = (await scanDirectoryRoot({ canonicalRoot: root })).entries
       const byDir = new Map(entries.map((entry) => [entry.relativeDir, entry]))
 
       expect(byDir.get('apps/web')).toMatchObject({
@@ -230,13 +275,13 @@ describe('project scanner ecosystems (#398)', () => {
     }
   })
 
-  test('a malformed manifest is reported in place, not dropped and not fatal', () => {
+  test('a malformed manifest is reported in place, not dropped and not fatal', async () => {
     const { root, cleanup } = scratch()
     try {
       manifestAt(root, 'broken-app', 'package.json', '{ this is not json')
       manifestAt(root, 'healthy-app', 'package.json', '{"name":"ok"}')
 
-      const result = scanDirectoryRoot({ canonicalRoot: root })
+      const result = await scanDirectoryRoot({ canonicalRoot: root })
       const broken = result.entries.find((entry) => entry.relativeDir === 'broken-app')
 
       // The candidate still appears, named by its directory, with the parse
@@ -255,13 +300,13 @@ describe('project scanner ecosystems (#398)', () => {
     }
   })
 
-  test('a Rust workspace root orchestrates members without becoming a candidate itself', () => {
+  test('a Rust workspace root orchestrates members without becoming a candidate itself', async () => {
     const { root, cleanup } = scratch()
     try {
       manifestAt(root, '', 'Cargo.toml', '[workspace]\nmembers = ["crates/a"]\n')
       manifestAt(root, 'crates/a', 'Cargo.toml', '[package]\nname = "a"\n')
 
-      const entries = scanDirectoryRoot({ canonicalRoot: root }).entries
+      const entries = (await scanDirectoryRoot({ canonicalRoot: root })).entries
       expect(entries.map((entry) => entry.relativeDir)).toEqual(['crates/a'])
     } finally {
       cleanup()

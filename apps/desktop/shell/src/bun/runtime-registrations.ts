@@ -9,7 +9,9 @@
 // This registrar owns exactly what the host composition registers. Before each
 // recomposition it retires the previous composition's registrations, and it
 // retires a failed composition's partial registrations too. Anything the shell
-// registered outside a composition is never touched.
+// registered outside a composition is never touched. A composition that
+// returns a `dispose` is disposed when it is retired, so what it holds on the
+// shell's long-lived objects (listeners, watchers, streams) goes with it.
 import type { DevOperation, DevStreamProtocol } from '../../../../../packages/types/src/dev-runtime'
 import type { ChannelAuthority, StreamProviderRegistration } from '../dev-runtime/channel/authority'
 import type { ChannelGateway } from '../dev-runtime/channel/server'
@@ -91,7 +93,23 @@ export function createRuntimeRegistrar<
       const registration = track()
       try {
         const result = build(registration.surface)
-        active = registration
+        const dispose = (result as { dispose?: unknown } | null | undefined)?.dispose
+        active =
+          typeof dispose === 'function'
+            ? {
+                retire: () => {
+                  registration.retire()
+                  try {
+                    ;(dispose as () => void).call(result)
+                  } catch (error) {
+                    console.error(
+                      'desktop shell: a retired Dev Runtime composition did not dispose',
+                      error
+                    )
+                  }
+                },
+              }
+            : registration
         return result
       } catch (error) {
         registration.retire()

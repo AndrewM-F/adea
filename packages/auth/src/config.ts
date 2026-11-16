@@ -2,7 +2,8 @@ import { Client } from 'pg'
 
 export type AuthEnvironment = Record<string, string | undefined>
 
-function isLoopback(hostname: string) {
+/** Loopback hosts, where plain HTTP and a plaintext database are development-only and allowed. */
+export function isLoopback(hostname: string) {
   return (
     hostname === 'localhost' ||
     hostname === '127.0.0.1' ||

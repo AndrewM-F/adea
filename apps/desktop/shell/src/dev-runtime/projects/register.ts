@@ -79,12 +79,35 @@ export function registerProjectScanRuntime(input: {
   /** Scan budget overrides (tests use tiny budgets to prove partial pages). */
   budgets?: Partial<ScanBudgets>
   /** Test seam: inject the directory scan instead of the real walker. */
-  scan?: (canonicalRoot: string) => ReturnType<typeof scanDirectoryRoot>
+  scan?: (
+    canonicalRoot: string
+  ) => Awaited<ReturnType<typeof scanDirectoryRoot>> | ReturnType<typeof scanDirectoryRoot>
 }): ProjectScanRuntime {
   const cache = new Map<string, CachedScan>()
+  /** A scan running for a root: a second request for the same root and facts joins it. */
+  const running = new Map<string, Readonly<{ fingerprint: string; scan: Promise<CachedScan> }>>()
   const scanOf = input.scan ?? ((canonicalRoot: string) => scanDirectoryRoot({ canonicalRoot }))
+  const scanRoot = (rootBookmarkId: string, canonicalRoot: string, fingerprint: string) => {
+    const joined = running.get(rootBookmarkId)
+    if (joined?.fingerprint === fingerprint) return joined.scan
+    const scan = (async (): Promise<CachedScan> => {
+      const result = await scanOf(canonicalRoot)
+      const scanned = {
+        fingerprint,
+        entries: result.entries,
+        partial: result.partial,
+        diagnostics: result.diagnostics,
+      }
+      cache.set(rootBookmarkId, scanned)
+      return scanned
+    })().finally(() => {
+      if (running.get(rootBookmarkId)?.scan === scan) running.delete(rootBookmarkId)
+    })
+    running.set(rootBookmarkId, { fingerprint, scan })
+    return scan
+  }
 
-  const provider = (command: DevCommand): ProjectScanPage => {
+  const provider = async (command: DevCommand): Promise<ProjectScanPage> => {
     if (!sameScope(command.scope, input.scope))
       throw new DevAuthorityError('unauthorized', 'project scan scope is not authorized')
     const body = devOperationDecoders['dev.project.scan'].request(command.body)
@@ -93,16 +116,8 @@ export function registerProjectScanRuntime(input: {
     const root = input.resolveScanRoot(rootBookmarkId)
     const fingerprint = rootScanFingerprint(root.canonicalRoot)
     let cached = cache.get(rootBookmarkId)
-    if (!cached || force || cached.fingerprint !== fingerprint) {
-      const result = scanOf(root.canonicalRoot)
-      cached = {
-        fingerprint,
-        entries: result.entries,
-        partial: result.partial,
-        diagnostics: result.diagnostics,
-      }
-      cache.set(rootBookmarkId, cached)
-    }
+    if (!cached || force || cached.fingerprint !== fingerprint)
+      cached = await scanRoot(rootBookmarkId, root.canonicalRoot, fingerprint)
     let offset = 0
     if (typeof body.cursor === 'string') {
       const cursor = decodeCursor(body.cursor)

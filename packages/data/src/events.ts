@@ -14,7 +14,8 @@ import {
   projectQueryKeys,
   taskQueryKeys,
   workspaceQueryKeys,
-} from './index'
+  messageKeyChannel,
+} from './query-keys'
 
 /**
  * Client for the durable workspace event stream.
@@ -325,8 +326,8 @@ export function cachedMessageChannel(
   for (const query of queryClient
     .getQueryCache()
     .findAll({ queryKey: channelQueryKeys.all(workspaceId) })) {
-    const [, , , channelId, group] = query.queryKey
-    if (group !== 'messages' || typeof channelId !== 'string') continue
+    const channelId = messageKeyChannel(query.queryKey)
+    if (channelId === undefined) continue
     const messages = (query.state.data as { messages?: unknown } | undefined)?.messages
     if (!Array.isArray(messages)) continue
     for (const message of messages)

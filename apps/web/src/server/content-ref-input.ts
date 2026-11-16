@@ -1,4 +1,5 @@
 import type { ApiContentRefCreateInput, ApiContentRefUpdateInput } from '@adea-ai/api-client'
+import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const DIGEST = /^[0-9a-f]{64}$/
@@ -31,6 +32,8 @@ const positiveInteger = (value: unknown) => Number.isSafeInteger(value) && Numbe
 export function parseContentRefCreateInput(value: unknown): ApiContentRefCreateInput | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const input = value as Record<string, unknown>
+  // Older desktops still send the pre-Adea spelling of the synchronized policy.
+  const synchronizationPolicy = normalizeContentSynchronizationPolicy(input.synchronizationPolicy)
   if (
     Object.keys(input).some((key) => !CREATE_KEYS.has(key)) ||
     !isContentRefUuid(input.id) ||
@@ -42,15 +45,13 @@ export function parseContentRefCreateInput(value: unknown): ApiContentRefCreateI
     !positiveInteger(input.schemaVersion) ||
     !['sensitive', 'restricted'].includes(String(input.sensitivity)) ||
     input.storagePolicy !== 'local_authority' ||
-    !['local_only', 'e2e_optional', 'agent_hq_e2ee_sync'].includes(
-      String(input.synchronizationPolicy)
-    ) ||
+    !synchronizationPolicy ||
     !['available', 'offline', 'missing'].includes(String(input.availability)) ||
     (input.taskId !== undefined && !isContentRefUuid(input.taskId)) ||
     (input.messageId !== undefined && !isContentRefUuid(input.messageId))
   )
     return null
-  return input as ApiContentRefCreateInput
+  return { ...input, synchronizationPolicy } as ApiContentRefCreateInput
 }
 
 export function parseContentRefUpdateInput(value: unknown): ApiContentRefUpdateInput | null {

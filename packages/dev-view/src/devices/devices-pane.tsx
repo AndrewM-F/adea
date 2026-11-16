@@ -11,8 +11,9 @@ import type {
   DeviceSession,
 } from '@adea-ai/types/dev-runtime'
 import { MonitorSmartphone, Play, Smartphone, Square } from 'lucide-solid'
-import { For, Show, createResource, createSignal, onCleanup } from 'solid-js'
+import { For, Show, createSignal, onCleanup } from 'solid-js'
 
+import { createShownResource } from '../shown-resource'
 import { findResponsiveInventoryItem, groupDeviceInventory } from './device-model'
 import '../browser/browser-pane.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -47,13 +48,13 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
   const sessionKey = () => (hasDevUtilitySession(context()) ? contextKey() : undefined)
 
   const serviceReady = () => runtime().state().status === 'ready'
-  const [inventory] = createResource(contextKey, async (key) => {
+  const [inventory] = createShownResource(contextKey, async (key) => {
     const fence = fences.capture('scope')
     if (!key || !fence || devUtilityContextKey(fence.context) !== key) return { items: [] }
     const page = await readDevUtilityCommand<DeviceInventoryPage>(fence, 'dev.device.list', {})
     return { contextKey: key, items: page?.items ?? [] }
   })
-  const [sessions, { refetch: refetchSessions }] = createResource(sessionKey, async (key) => {
+  const [sessions, { refetch: refetchSessions }] = createShownResource(sessionKey, async (key) => {
     const fence = fences.capture('session')
     if (!key || !fence || devUtilityContextKey(fence.context) !== key) return { items: [] }
     const page = await readDevUtilityCommand<DeviceSessionsPage>(fence, 'dev.device.sessions', {
@@ -68,7 +69,7 @@ export function DevicesPane(props: { context: DevUtilityContextReader }) {
       ),
     }
   })
-  const [capabilities] = createResource(contextKey, async (key) => {
+  const [capabilities] = createShownResource(contextKey, async (key) => {
     const fence = fences.capture('scope')
     if (!key || !fence || devUtilityContextKey(fence.context) !== key) return undefined
     const report = await readDevUtilityCommand<DeviceCapabilityReport>(

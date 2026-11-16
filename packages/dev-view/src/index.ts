@@ -11,8 +11,8 @@ export * from './selection'
 export { sessionBadges, type DevSessionBadge, type DevSessionBadgeState } from './sidebar/badges'
 // Browser/device models ship behind the `./browser` / `./devices` subpath
 // exports only: re-exporting them here would grow the lazy Dev chunk the
-// client-budget check measures, and the panes are not yet wired into the
-// shell layout (see issue #422 integration notes).
+// client-budget check measures. The panes themselves load lazily from the
+// shared utility host.
 export * from './layout/persistence'
 export * from './layout/storage'
 export * from './platform'

@@ -15,12 +15,11 @@ assertLocalTestTargets()
 // Local development database shared with scripts/test-integration.mjs.
 // Used only when DATABASE_URL is not already set (CI provides its own).
 const localDatabaseEnvironment = {
-  DATABASE_URL:
-    'postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55432/agent_hq?sslmode=disable',
+  DATABASE_URL: 'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea?sslmode=disable',
   DATABASE_URL_UNPOOLED:
-    'postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55432/agent_hq?sslmode=disable',
+    'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea?sslmode=disable',
   DATABASE_MIGRATION_URL:
-    'postgresql://agent_hq_local_migration:agent_hq_local_migration@127.0.0.1:55432/agent_hq?sslmode=disable',
+    'postgresql://adea_local_migration:adea_local_migration@127.0.0.1:55432/adea?sslmode=disable',
 }
 
 function run(command, args, environment) {

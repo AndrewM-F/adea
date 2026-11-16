@@ -2,19 +2,13 @@ import { workspaceStore } from '@adea-ai/state'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, onCleanup, Show, type JSX, type ParentProps } from 'solid-js'
 
+import { type MaybeAccessor, resolveAccessor } from './accessor'
 import { setWorkspaceEventStreamStatus } from './event-stream-status'
 import { type CursorStorage, createWorkspaceEventSubscription } from './events'
 
 // Equal to `workspaceQueryKeys.bootstrap`; imported there it would pull the whole
 // data module (and its query hooks) into this provider.
 const WORKSPACE_BOOTSTRAP_KEY = ['workspaces', 'bootstrap'] as const
-
-/** A value that may be supplied as a Solid accessor so subscriptions stay reactive. */
-type MaybeAccessor<T> = T | (() => T)
-
-function resolveAccessor<T>(value: MaybeAccessor<T>): T {
-  return typeof value === 'function' ? (value as () => T)() : value
-}
 
 /**
  * Releases every cached query and in-flight request belonging to one workspace.
@@ -48,15 +42,26 @@ export function retainRecentWorkspaceCache(
   return recent
 }
 
+/**
+ * Defaults for every workspace query client.
+ *
+ * Nothing reads a settled mutation back from the mutation cache (each caller
+ * gets its result from its own observer, and `onSuccess` writes what it needs
+ * into the query cache), so a settled mutation is dropped as soon as its
+ * observer moves on. The default (five minutes) kept every mark-read and send,
+ * with the full response it carried, for five minutes of a busy conversation.
+ * A pending or paused mutation is never collected, whatever its `gcTime`.
+ */
+export const WORKSPACE_QUERY_CLIENT_DEFAULTS = {
+  queries: {
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  },
+  mutations: { gcTime: 0 },
+} as const satisfies NonNullable<ConstructorParameters<typeof QueryClient>[0]>['defaultOptions']
+
 function createWorkspaceQueryClient(): QueryClient {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        staleTime: 30_000,
-        refetchOnWindowFocus: false,
-      },
-    },
-  })
+  const queryClient = new QueryClient({ defaultOptions: WORKSPACE_QUERY_CLIENT_DEFAULTS })
   // Most recently selected first. Returning to a recent workspace paints from
   // its cache while stale entries revalidate on mount and the event stream
   // resumes from its cursor; older workspaces are released so the cache stays

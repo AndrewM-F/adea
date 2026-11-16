@@ -7,6 +7,20 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 import type { createRelaySession } from './relay-session.js'
 
+/** Opened bodies remembered per session: several conversations' loaded history. */
+const OPENED_BODY_LIMIT = 2000
+
+function sameSeal(left: SealedMessageBody, right: SealedMessageBody) {
+  return (
+    left.workspaceId === right.workspaceId &&
+    left.messageId === right.messageId &&
+    left.field === right.field &&
+    left.ckv === right.ckv &&
+    left.nonce === right.nonce &&
+    left.ciphertext === right.ciphertext
+  )
+}
+
 /**
  * This session's end of conversation content: it seals every message body it writes and opens
  * the bodies Adea stores sealed. Keys are the content key versions the primary device
@@ -34,6 +48,12 @@ export function createRelayContent(options: {
     if (!found) throw new Error('RELAY_CONTENT_KEY_UNAVAILABLE')
     return found
   }
+  // Bodies already opened, by seal. A seal always opens to the same text, and a
+  // message page lists the same messages on every refresh, so each is decrypted
+  // once. A hit must match the whole seal (binding, nonce, ciphertext): anything
+  // else, such as a ciphertext presented for another message, is opened afresh and
+  // refused by its authentication. Bounded; the least recently read goes first.
+  const opened = new Map<string, Readonly<{ body: SealedMessageBody; text: Promise<string> }>>()
   async function sealField(
     messageId: string,
     field: string,
@@ -63,8 +83,24 @@ export function createRelayContent(options: {
     /** Opens a body Adea stores sealed; it must be bound to this workspace. */
     async open(body: SealedMessageBody): Promise<string> {
       if (body.workspaceId !== options.workspaceId) throw new Error('RELAY_CONTENT_FOREIGN')
+      const cacheKey = `${body.ckv}:${body.nonce}`
+      const hit = opened.get(cacheKey)
+      if (hit && sameSeal(hit.body, body)) {
+        opened.delete(cacheKey)
+        opened.set(cacheKey, hit)
+        return hit.text
+      }
       const { ckv, nonce, ciphertext, ...binding } = body
-      return openContent(await key(ckv), binding, { ckv, nonce, ciphertext })
+      const text = (async () => openContent(await key(ckv), binding, { ckv, nonce, ciphertext }))()
+      const entry = { body: { ...body }, text }
+      opened.delete(cacheKey)
+      opened.set(cacheKey, entry)
+      while (opened.size > OPENED_BODY_LIMIT) opened.delete(opened.keys().next().value!)
+      // A seal that does not open is not remembered.
+      text.catch(() => {
+        if (opened.get(cacheKey) === entry) opened.delete(cacheKey)
+      })
+      return text
     },
     /**
      * Opens a seal the machine made for one field of a message that Adea never stores, such as a

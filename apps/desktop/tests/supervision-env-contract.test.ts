@@ -104,6 +104,8 @@ describe('process adapter env/argv contract at the Bun.spawn seam', () => {
     // launching a real component child. The observed pid is this test
     // process, so the adapter's identity loop observes a real, live process.
     ;(Bun as { spawn: typeof Bun.spawn }).spawn = ((argv: string[], options?: unknown) => {
+      // The identity queries run for real.
+      if (argv[0] === 'ps') return realSpawn(argv, options as never)
       captured.push({ argv: [...argv], options: { ...(options as object) } })
       return { pid: process.pid, kill: () => {} } as Bun.Subprocess
     }) as typeof Bun.spawn
@@ -204,15 +206,13 @@ describe('spawned child environment (real process, one bounded burst)', () => {
 
   test('an observation failure terminates the newly spawned child', async () => {
     const realSpawn = Bun.spawn
-    const realObserve = Bun.spawnSync
     let child: Bun.Subprocess | undefined
     Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
+      if ((args[0] as string[])[0] === 'ps')
+        throw new Error('injected identity observation failure')
       child = realSpawn(...args)
       return child
     }) as typeof Bun.spawn
-    Bun.spawnSync = (() => {
-      throw new Error('injected identity observation failure')
-    }) as typeof Bun.spawnSync
     try {
       const adapter = createProcessAdapter({
         probe: { argv: [process.execPath, '-e', 'setInterval(() => {}, 1000)'] },
@@ -228,11 +228,25 @@ describe('spawned child environment (real process, one bounded burst)', () => {
       expect(exited).toBe(true)
     } finally {
       Bun.spawn = realSpawn
-      Bun.spawnSync = realObserve
       if (child) {
         child.kill(9)
         await child.exited
       }
     }
   }, 10_000)
+})
+
+describe.skipIf(process.platform === 'win32')('identity observation', () => {
+  test('a probe leaves the event loop running while ps answers', async () => {
+    const adapter = createProcessAdapter({})
+    let ticked = false
+    setTimeout(() => {
+      ticked = true
+    }, 0)
+    const identity = await adapter.currentIdentity(process.pid)
+    // A synchronous ps held the thread until both answers were in; the timer ran only after.
+    expect(ticked).toBe(true)
+    expect(identity?.pid).toBe(process.pid)
+    expect(identity?.pidStartIdentity).toMatch(/\d{2}:\d{2}:\d{2} \d{4}$/)
+  })
 })

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
 import { createComponent, createRoot, createSignal } from 'solid-js'
 import { workspaceStore } from '@adea-ai/state'
 
@@ -144,8 +144,28 @@ function installBrowserStorage(storage: MemoryStorage) {
   }
 }
 
-const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+// The provider's retries and debounces are plain timers (a 1 s storage retry, for
+// one). The clock is advanced through them in small steps, draining the
+// microtasks each step schedules, instead of waiting in real time.
+beforeEach(() => {
+  jest.useFakeTimers()
+})
+afterEach(() => {
+  jest.useRealTimers()
+})
+const drain = async () => {
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+}
+const tick = async () => {
+  jest.advanceTimersByTime(0)
+  await drain()
+}
+const sleep = async (ms: number) => {
+  for (let elapsed = 0; elapsed < ms; elapsed += 10) {
+    jest.advanceTimersByTime(Math.min(10, ms - elapsed))
+    await drain()
+  }
+}
 
 function recordState(overrides: Partial<PersistedWorkspaceState> = {}): PersistedWorkspaceState {
   return { ...emptyPersistedWorkspaceState(), ...overrides }

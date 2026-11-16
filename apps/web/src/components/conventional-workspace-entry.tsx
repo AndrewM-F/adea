@@ -1,6 +1,7 @@
 import { TooltipProvider } from '@adea-ai/ui/components/ui/tooltip'
 import {
   ConventionalWorkspaceShell,
+  ViewActiveProvider,
   type WorkspaceDeepLink,
   type WorkspaceNavHost,
 } from '@adea-ai/workspace-ui/conventional-workspace-shell'
@@ -9,6 +10,8 @@ import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 
 export function ConventionalWorkspaceEntry(props: {
+  /** False while the frame keeps this view mounted behind another one. */
+  active?: () => boolean
   client: AgentHqApiClient
   restoreFocusRef?: () => HTMLElement | undefined
   deepLink?: () => WorkspaceDeepLink
@@ -23,18 +26,20 @@ export function ConventionalWorkspaceEntry(props: {
 }) {
   return (
     <TooltipProvider openDelay={200} closeDelay={300} skipDelayDuration={300}>
-      <ConventionalWorkspaceShell
-        taskBoardOnly={props.taskBoardOnly}
-        restoreFocusRef={props.restoreFocusRef}
-        deepLink={props.deepLink}
-        onBootstrapFallbackChange={props.onBootstrapFallbackChange}
-        onConsumeDeepLink={props.onConsumeDeepLink}
-        onOpenTaskBoard={props.onOpenTaskBoard}
-        onViewChange={props.onViewChange}
-        view="agent"
-        services={{ ...props.services, client: props.client }}
-        workspaceHost={props.workspaceHost}
-      />
+      <ViewActiveProvider value={() => props.active?.() ?? true}>
+        <ConventionalWorkspaceShell
+          taskBoardOnly={props.taskBoardOnly}
+          restoreFocusRef={props.restoreFocusRef}
+          deepLink={props.deepLink}
+          onBootstrapFallbackChange={props.onBootstrapFallbackChange}
+          onConsumeDeepLink={props.onConsumeDeepLink}
+          onOpenTaskBoard={props.onOpenTaskBoard}
+          onViewChange={props.onViewChange}
+          view="agent"
+          services={{ ...props.services, client: props.client }}
+          workspaceHost={props.workspaceHost}
+        />
+      </ViewActiveProvider>
     </TooltipProvider>
   )
 }

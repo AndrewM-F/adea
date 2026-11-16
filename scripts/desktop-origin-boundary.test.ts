@@ -146,6 +146,18 @@ describe('desktop cloud-origin pin', () => {
     ).not.toContain(canonical)
   })
 
+  test('permits npm metadata only in the harness update module', () => {
+    const origin = 'https://registry.npmjs.org'
+    expect(
+      allowedOriginsFor('apps/desktop/shell/src/dev-runtime/harness/update.ts', '').map(
+        (entry) => entry.origin
+      )
+    ).toContain(origin)
+    expect(
+      allowedOriginsFor('apps/desktop/shell/src/bun/index.ts', '').map((entry) => entry.origin)
+    ).not.toContain(origin)
+  })
+
   test('allows no origin literal outside the allowlist', async () => {
     const violations = await scanDesktopOrigins(root, await canonicalCloudOrigin(root))
 

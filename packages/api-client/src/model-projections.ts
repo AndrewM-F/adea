@@ -10,6 +10,7 @@ import type {
   ApiModelSelection,
   ApiWorkspaceModelDefaults,
 } from './model-connections.js'
+import { isRecord } from './record.js'
 
 /**
  * Allow-listed product projections of the Control Plane's model metadata. Whoever reads the
@@ -397,9 +398,6 @@ function authKind(value: unknown): ApiModelAuthKind {
 }
 function fundingSource(value: unknown): ApiModelFundingSource {
   return enumValue(value, ['byo_api', 'external_subscription', 'hq_managed'] as const)
-}
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 function unavailable() {
   return new ModelMetadataUnavailable()

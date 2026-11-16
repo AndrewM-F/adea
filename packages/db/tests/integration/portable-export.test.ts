@@ -10,7 +10,7 @@ import {
   validatePortableWorkspaceExport,
   portableRestorableContent,
 } from '@adea-ai/types/portable-export'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import { type AgentHqDatabase, createDatabase, type DatabaseConnection } from '../../src/connection'
 import { createTemporaryUserSession } from '../../src/identity'
@@ -59,6 +59,25 @@ import {
   removeWorkspaceMembership,
 } from '../../src/workspaces'
 import { ciphertextOf, sealedBody } from '../fixtures/sealed-body'
+
+// Count the statements a writer builds on its database, through its transactions.
+function countingStatements<T extends object>(target: T, tally: { statements: number }): T {
+  return new Proxy(target, {
+    get(object, property, receiver) {
+      const value = Reflect.get(object, property, receiver)
+      if (property === 'transaction')
+        return (operation: (inner: T) => unknown, ...rest: unknown[]) =>
+          (value as (...args: unknown[]) => unknown).call(
+            object,
+            (inner: T) => operation(countingStatements(inner, tally)),
+            ...rest
+          )
+      if (['select', 'insert', 'update', 'delete', 'execute'].includes(String(property)))
+        tally.statements += 1
+      return typeof value === 'function' ? value.bind(object) : value
+    },
+  })
+}
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -714,6 +733,21 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(reinstated.content.messages.length).toBeGreaterThan(0)
   })
 
+  test('exports a workspace with a custom accent colour, leaving the accent out', async () => {
+    const fixture = await seed('custom-accent')
+    await db
+      .update(workspaces)
+      .set({ accent: '#1a2b3c' })
+      .where(eq(workspaces.id, fixture.workspaceId))
+    const document = await exportPortableWorkspace(db, {
+      principal: fixture.owner.principal,
+      workspaceId: fixture.workspaceId,
+    })
+    // The format names only the theme accents; a custom colour is presentation, like an image logo.
+    expect(document.content.workspace.accent).toBeNull()
+    expect(validatePortableWorkspaceExport(document).ok).toBe(true)
+  })
+
   test('refuses an export while the workspace is being deleted', async () => {
     const fixture = await seed('deleting')
     await db
@@ -1006,6 +1040,115 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(
       owner.content.messages.find((message) => message.body.kind === 'deleted')?.deletedAt
     ).not.toBeNull()
+  })
+
+  const exportWithExtraRefs = async (name: string, extraRefs: number) => {
+    const fixture = await seed(name)
+    for (let index = 0; index < extraRefs; index += 1) {
+      const [ref] = await db
+        .insert(contentRefs)
+        .values({
+          availability: 'offline',
+          contentType: 'message_body',
+          digestSha256: 'd'.repeat(64),
+          keyVersion: 1,
+          revision: 1,
+          schemaVersion: 1,
+          sensitivity: 'sensitive',
+          storagePolicy: 'local_authority',
+          synchronizationPolicy: 'local_only',
+          workspaceId: fixture.workspaceId,
+        })
+        .returning()
+      await db.insert(messages).values({
+        bodyContentRefId: ref!.id,
+        channelId: fixture.channels.general.id,
+        createPayloadHash: 'a'.repeat(64),
+        idempotencyKey: `extra-ref-${index}`,
+        senderKind: 'user',
+        senderUserId: fixture.owner.principal.userId,
+        workspaceId: fixture.workspaceId,
+      })
+    }
+    const tally = { statements: 0 }
+    const document = await exportPortableWorkspace(countingStatements(db, tally), {
+      principal: fixture.owner.principal,
+      workspaceId: fixture.workspaceId,
+    })
+    return { document, statements: tally.statements }
+  }
+
+  test('an export proves its content refs in a fixed number of statements', async () => {
+    const plain = await exportWithExtraRefs('refs-plain', 0)
+    const many = await exportWithExtraRefs('refs-many', 12)
+    expect(
+      many.document.content.contentRefs.length - plain.document.content.contentRefs.length
+    ).toBe(12)
+    // A page of refs is proved at once. One visibility check and one revision read per ref
+    // made twelve more refs cost 84 more statements.
+    expect(many.statements).toBe(plain.statements)
+  })
+
+  test('an import restores reply and thread links in a fixed number of statements', async () => {
+    const importOf = async (name: string, extraReplies: number) => {
+      const fixture = await seed(name)
+      const replies = Array.from({ length: extraReplies }, (_, index) => ({
+        ...sealedBody(`Reply ${index}`),
+        channelId: fixture.channels.general.id,
+        createPayloadHash: 'a'.repeat(64),
+        idempotencyKey: `extra-reply-${index}`,
+        replyToMessageId: fixture.messages.m1.id,
+        senderKind: 'user' as const,
+        senderUserId: fixture.owner.principal.userId,
+        threadRootMessageId: fixture.messages.m1.id,
+        workspaceId: fixture.workspaceId,
+      }))
+      const inserted = replies.length
+        ? await db.insert(messages).values(replies).returning({ id: messages.id })
+        : []
+      const bundle = await exportPortableWorkspace(db, {
+        principal: fixture.owner.principal,
+        workspaceId: fixture.workspaceId,
+      })
+      const importer = await createTemporaryUserSession(db, {
+        credentialDigest: `importer-${run}-${name}`,
+        displayName: 'Importer Person',
+        expiresAt: future(),
+      })
+      await deleteWorkspace(fixture.workspaceId)
+      const tally = { statements: 0 }
+      const restored = await importPortableWorkspace(countingStatements(db, tally), {
+        bundle,
+        importer: importer.principal,
+      })
+      created.push(restored.workspaceId)
+      return { fixture, inserted, statements: tally.statements }
+    }
+
+    const plain = await importOf('links-plain', 0)
+    const threaded = await importOf('links-threaded', 24)
+    // One update per linked message made the second import 24 statements dearer.
+    expect(threaded.statements).toBe(plain.statements)
+    const links = await db
+      .select({
+        replyToMessageId: messages.replyToMessageId,
+        threadRootMessageId: messages.threadRootMessageId,
+      })
+      .from(messages)
+      .where(
+        inArray(
+          messages.id,
+          threaded.inserted.map(({ id }) => id)
+        )
+      )
+    expect(links).toHaveLength(24)
+    expect(
+      links.every(
+        (link) =>
+          link.replyToMessageId === threaded.fixture.messages.m1.id &&
+          link.threadRootMessageId === threaded.fixture.messages.m1.id
+      )
+    ).toBe(true)
   })
 
   test('a bundle restores into a clean destination exactly, and keeps residency unchanged', async () => {

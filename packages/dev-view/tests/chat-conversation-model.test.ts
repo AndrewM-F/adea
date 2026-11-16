@@ -1849,3 +1849,26 @@ describe('launching an agent in an existing session', () => {
     expect(calls.some((call) => call.operation.startsWith('dev.session.launch'))).toBe(false)
   })
 })
+
+describe('registry cost', () => {
+  // Remembering each listed session used to project the whole registry, so a
+  // list of N sessions cost O(N^2) (about 0.9 s for 2000, now about 25 ms);
+  // one session's conversation is now projected alone.
+  test('a long session list is remembered in linear time', async () => {
+    const many = Array.from({ length: 2_000 }, (_, index) =>
+      session({ id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}` })
+    )
+    const service = fakeService(async (command) => {
+      const hierarchy = hierarchyReply(command.operation)
+      if (hierarchy) return hierarchy
+      if (command.operation === 'dev.session.list')
+        return ok(command.operation, { items: many, observedAt: '2026-09-22T10:00:00Z' })
+      throw new Error(`unexpected ${command.operation}`)
+    })
+    const model = createChatConversationModel(service, SCOPE)
+    const started = performance.now()
+    const listed = await model.list()
+    expect(listed).toHaveLength(2_000)
+    expect(performance.now() - started).toBeLessThan(400)
+  })
+})

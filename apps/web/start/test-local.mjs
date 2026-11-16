@@ -38,7 +38,7 @@ const environment = Object.fromEntries(
 Object.assign(environment, { WRANGLER_SEND_METRICS: 'false' })
 let databaseStarted = false
 // Optional: a disposable loopback PostgreSQL 18 cluster that already has the
-// agent_hq database and roles. When set, Docker Compose is not used at all.
+// adea database and roles. When set, Docker Compose is not used at all.
 const externalDatabasePort = process.env.ADEA_AUTH_WORKER_POSTGRES_PORT
 if (externalDatabasePort !== undefined && !/^\d{2,5}$/.test(externalDatabasePort)) {
   throw new Error('ADEA_AUTH_WORKER_POSTGRES_PORT must be a port number')
@@ -187,15 +187,15 @@ const compatibility = {
   compatibility_flags: ['nodejs_compat', 'global_fetch_strictly_public', 'enable_request_signal'],
 }
 const databaseUrl = (role) =>
-  `postgresql://${role}:${role}@127.0.0.1:${databasePort}/agent_hq?sslmode=disable`
+  `postgresql://${role}:${role}@127.0.0.1:${databasePort}/adea?sslmode=disable`
 const databaseEnvironment = {
   ...environment,
-  DATABASE_URL: databaseUrl('agent_hq_local_app'),
-  DATABASE_URL_UNPOOLED: databaseUrl('agent_hq_local_app'),
-  DATABASE_MIGRATION_URL: databaseUrl('agent_hq_local_migration'),
+  DATABASE_URL: databaseUrl('adea_local_app'),
+  DATABASE_URL_UNPOOLED: databaseUrl('adea_local_app'),
+  DATABASE_MIGRATION_URL: databaseUrl('adea_local_migration'),
   ADEA_POSTGRES_PORT: String(databasePort),
 }
-const authDatabase = new URL(databaseUrl('agent_hq_local_app'))
+const authDatabase = new URL(databaseUrl('adea_local_app'))
 authDatabase.searchParams.set('options', `-c search_path=${authSchema}`)
 authDatabase.searchParams.set('application_name', authWorkerApplicationName)
 const authDatabaseUrl = authDatabase.toString()
@@ -210,7 +210,7 @@ const host = {
     {
       binding: 'HYPERDRIVE',
       id: 'local',
-      localConnectionString: databaseUrl('agent_hq_local_app'),
+      localConnectionString: databaseUrl('adea_local_app'),
     },
   ],
   vars: {
@@ -235,7 +235,7 @@ const authTestEnvironment = {
   AUTH_SECRET: authSecret,
   AUTH_SECURE_COOKIES: 'true',
   AUTH_TRUSTED_ORIGINS: baseURL,
-  AUTH_POSTGRES_TEST_URL: databaseUrl('agent_hq_local_migration'),
+  AUTH_POSTGRES_TEST_URL: databaseUrl('adea_local_migration'),
   AUTH_TEST_SCHEMA: authSchema,
   AUTH_WORKER_APPLICATION_NAME: authWorkerApplicationName,
 }

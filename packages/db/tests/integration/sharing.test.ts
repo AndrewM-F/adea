@@ -619,7 +619,7 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
       schemaVersion: 1,
       sensitivity: 'restricted',
       storagePolicy: 'local_authority',
-      synchronizationPolicy: 'agent_hq_e2ee_sync',
+      synchronizationPolicy: 'adea_e2ee_sync',
     })
     await createMessage(connection.db, workspace.id, secretChannel!.id, owner, {
       bodyContentRefId: privateContentId,

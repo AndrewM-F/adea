@@ -13,7 +13,7 @@ import type {
   ManagedPiStatus,
   RuntimeConnectionInventorySnapshot,
 } from '@adea-ai/types/dev-runtime'
-import { createMemo, createResource, createSignal, onCleanup } from 'solid-js'
+import { createMemo, createSignal, onCleanup } from 'solid-js'
 
 import {
   createDevUtilityFenceSource,
@@ -23,6 +23,7 @@ import {
   sameDevUtilityScope,
   type DevUtilityContextReader,
 } from '../utility-context'
+import { createShownResource, sameKey } from '../shown-resource'
 import { executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
 import {
   buildHarnessInventoryRows,
@@ -113,113 +114,133 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
     return fence && devUtilityContextKey(fence.context) === key ? fence : undefined
   }
 
-  const [runs] = createResource(staticKey, async ({ key }) => {
-    const fence = fenceFor(key)
-    if (!fence) return { contextKey: undefined, items: [] as readonly HarnessRun[] }
-    return guarded(
-      key!,
-      'the harness runs',
-      async () => {
-        const page = await readDevUtilityCommand<{ items: readonly HarnessRun[] }>(
-          fence,
-          'dev.harness.runs',
-          { runtimeSessionId: fence.context.runtimeSessionId! }
-        )
-        return {
-          items: (page?.items ?? []).filter(
-            (run) =>
-              run.runtimeSessionId === fence.context.runtimeSessionId &&
-              sameDevUtilityScope(run.scope, fence.context.scope)
-          ),
-        }
-      },
-      { items: [] as readonly HarnessRun[] }
-    )
-  })
-  const [preferences] = createResource(refetchKey, async ({ key }) => {
-    const fence = fenceFor(key)
-    if (!fence) return { contextKey: undefined, items: [] as readonly HarnessPreference[] }
-    return guarded(
-      key!,
-      'the harness preferences',
-      async () => {
-        const page = await readDevUtilityCommand<{ items: readonly HarnessPreference[] }>(
-          fence,
-          'dev.harness.preferences',
-          { projectId: fence.context.projectId! }
-        )
-        return {
-          items: (page?.items ?? []).filter(
-            (preference) =>
-              sameDevUtilityScope(preference.scope, fence.context.scope) &&
-              (preference.projectId === undefined ||
-                preference.projectId === fence.context.projectId)
-          ),
-        }
-      },
-      { items: [] as readonly HarnessPreference[] }
-    )
-  })
+  const [runs] = createShownResource(
+    staticKey,
+    async ({ key }) => {
+      const fence = fenceFor(key)
+      if (!fence) return { contextKey: undefined, items: [] as readonly HarnessRun[] }
+      return guarded(
+        key!,
+        'the harness runs',
+        async () => {
+          const page = await readDevUtilityCommand<{ items: readonly HarnessRun[] }>(
+            fence,
+            'dev.harness.runs',
+            { runtimeSessionId: fence.context.runtimeSessionId! }
+          )
+          return {
+            items: (page?.items ?? []).filter(
+              (run) =>
+                run.runtimeSessionId === fence.context.runtimeSessionId &&
+                sameDevUtilityScope(run.scope, fence.context.scope)
+            ),
+          }
+        },
+        { items: [] as readonly HarnessRun[] }
+      )
+    },
+    sameKey
+  )
+  const [preferences] = createShownResource(
+    refetchKey,
+    async ({ key }) => {
+      const fence = fenceFor(key)
+      if (!fence) return { contextKey: undefined, items: [] as readonly HarnessPreference[] }
+      return guarded(
+        key!,
+        'the harness preferences',
+        async () => {
+          const page = await readDevUtilityCommand<{ items: readonly HarnessPreference[] }>(
+            fence,
+            'dev.harness.preferences',
+            { projectId: fence.context.projectId! }
+          )
+          return {
+            items: (page?.items ?? []).filter(
+              (preference) =>
+                sameDevUtilityScope(preference.scope, fence.context.scope) &&
+                (preference.projectId === undefined ||
+                  preference.projectId === fence.context.projectId)
+            ),
+          }
+        },
+        { items: [] as readonly HarnessPreference[] }
+      )
+    },
+    sameKey
+  )
   // Reads never probe: a device that was never scanned lists nothing until the
   // user rescans. Scanning is always an explicit action.
-  const [inventory] = createResource(refetchKey, async ({ key }) => {
-    const fence = fenceFor(key)
-    if (!fence) return undefined
-    return guarded(
-      key!,
-      'the installed harnesses',
-      async () => {
-        const snapshot = await readDevUtilityCommand<RuntimeConnectionInventorySnapshot>(
-          fence,
-          'dev.harness.inventory',
-          {}
-        )
-        return {
-          snapshot:
-            snapshot && sameDevUtilityScope(snapshot.scope, fence.context.scope)
-              ? snapshot
-              : undefined,
-        }
-      },
-      { snapshot: undefined }
-    )
-  })
-  const [deviceDefault] = createResource(refetchKey, async ({ key }) => {
-    const fence = fenceFor(key)
-    if (!fence) return undefined
-    return guarded(
-      key!,
-      'the device default',
-      async () => ({
-        value: await readDevUtilityCommand<HarnessDeviceDefault>(
-          fence,
-          'dev.harness.deviceDefault',
-          {}
-        ),
-      }),
-      { value: undefined }
-    )
-  })
-  const [managedPi] = createResource(staticKey, async ({ key }) => {
-    const fence = fenceFor(key)
-    if (!fence) return undefined
-    return guarded(
-      key!,
-      'the managed Pi status',
-      async () => {
-        const status = await readDevUtilityCommand<ManagedPiStatus>(
-          fence,
-          'dev.harness.managedPiStatus',
-          {}
-        )
-        return {
-          status:
-            status && sameDevUtilityScope(status.scope, fence.context.scope) ? status : undefined,
-        }
-      },
-      { status: undefined }
-    )
-  })
+  const [inventory] = createShownResource(
+    refetchKey,
+    async ({ key }) => {
+      const fence = fenceFor(key)
+      if (!fence) return undefined
+      return guarded(
+        key!,
+        'the installed harnesses',
+        async () => {
+          const snapshot = await readDevUtilityCommand<RuntimeConnectionInventorySnapshot>(
+            fence,
+            'dev.harness.inventory',
+            {}
+          )
+          return {
+            snapshot:
+              snapshot && sameDevUtilityScope(snapshot.scope, fence.context.scope)
+                ? snapshot
+                : undefined,
+          }
+        },
+        { snapshot: undefined }
+      )
+    },
+    sameKey
+  )
+  const [deviceDefault] = createShownResource(
+    refetchKey,
+    async ({ key }) => {
+      const fence = fenceFor(key)
+      if (!fence) return undefined
+      return guarded(
+        key!,
+        'the device default',
+        async () => ({
+          value: await readDevUtilityCommand<HarnessDeviceDefault>(
+            fence,
+            'dev.harness.deviceDefault',
+            {}
+          ),
+        }),
+        { value: undefined }
+      )
+    },
+    sameKey
+  )
+  const [managedPi] = createShownResource(
+    staticKey,
+    async ({ key }) => {
+      const fence = fenceFor(key)
+      if (!fence) return undefined
+      return guarded(
+        key!,
+        'the managed Pi status',
+        async () => {
+          const status = await readDevUtilityCommand<ManagedPiStatus>(
+            fence,
+            'dev.harness.managedPiStatus',
+            {}
+          )
+          return {
+            status:
+              status && sameDevUtilityScope(status.scope, fence.context.scope) ? status : undefined,
+          }
+        },
+        { status: undefined }
+      )
+    },
+    sameKey
+  )
 
   const currentPreferences = (): readonly HarnessPreference[] =>
     preferences()?.contextKey === contextKey()

@@ -31,19 +31,22 @@ import {
   type OpenedSyncEntry,
 } from '@adea-ai/api-client/device-sync'
 import {
-  readFile,
-  removeFile,
+  createFolderWrites,
+  readAndHash,
+  hashFile,
+  removeStaleTemporaries,
   scanFolder,
-  sha256Hex,
   statFile,
-  writeFileAtomic,
+  type FlushedWrites,
+  type FolderWrites,
   type LocalFile,
 } from './folder'
 import { conflictPath, isIgnoredName, PiSyncPathError, resolveInRoot } from './paths'
 import {
+  createPiSyncStateWriter,
   readPiSyncState,
-  serializePiSyncState,
-  writePiSyncState,
+  trackPiSyncState,
+  type TrackedPiSyncState,
   type PiSyncState,
   type SyncedItem,
   type SyncHead,
@@ -57,6 +60,17 @@ export const PI_SYNC_INTERVAL_MS = 60_000
 export const PI_SYNC_DEBOUNCE_MS = 2_000
 /** The most often the state is saved between the network writes of one step. */
 export const PI_SYNC_CHECKPOINT_MS = 1_000
+/**
+ * How often, at most, a synced round starts a check of the state's serialized items against the
+ * items themselves (state.ts verifyPieces), so a change the save tracking missed is written anyway.
+ */
+export const PI_SYNC_VERIFY_MS = 5 * 60_000
+/**
+ * A long download flushes its files whenever this many are waiting, or the oldest has waited this
+ * long, so they appear in the folder as it goes and few temporary files are ever pending.
+ */
+export const PI_SYNC_FLUSH_FILES = 1_000
+export const PI_SYNC_FLUSH_MS = 2_000
 /** How long a replaced or deleted version stays recoverable before its object is released. */
 export const PI_SYNC_HISTORY_MS = 30 * 24 * 60 * 60_000
 
@@ -95,6 +109,8 @@ export type PiSyncEngineOptions = Readonly<{
   watch?: boolean
   /** Bounded local metadata fallback; on by default, separate from periodic cloud pulls. */
   reconcile?: boolean
+  /** How often the local metadata fallback looks; PI_RECONCILE_LIMITS.intervalMs by default. */
+  reconcileIntervalMs?: number
   /** Receives error codes only, never a path or a name. */
   log?: (code: string) => void
   /**
@@ -133,6 +149,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   let lastSyncedAt: string | undefined
   let root: string | undefined
   let state: PiSyncState | undefined
+  // The state's serialization, tracked per item; dropped with the state.
+  let tracked: TrackedPiSyncState | undefined
   let client: PiSyncClient | undefined
   let running: Promise<PiSyncResult> | undefined
   let again = false
@@ -142,6 +160,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   let reconciler: ReturnType<typeof createSyncReconciler> | undefined
   // The approval this device asked for, kept until it expires so a round never asks twice.
   let approval: PiSyncApproval | undefined
+  // The step's folder writes not yet flushed; the state is never saved while it holds any.
+  let batch: FolderWrites | undefined
 
   function prepare() {
     if (!root) {
@@ -149,25 +169,64 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       // Every containment check compares against the real folder, not a link to it.
       root = realpathSync(options.root)
     }
-    state ??= readPiSyncState(options.statePath)
+    if (!state) {
+      state = readPiSyncState(options.statePath)
+      tracked = trackPiSyncState(state)
+    }
     client ??= options.client(state.hlc)
     return { root, state, client }
   }
 
-  // The state text last written, so a save that changes nothing writes nothing.
-  let savedText: string | undefined
+  // Writes the state file off the main thread, newest text last.
+  const stateWriter = createPiSyncStateWriter(options.statePath)
   // When the state was last written (monotonic), for checkpoints between network writes.
   let savedAt = Number.NEGATIVE_INFINITY
 
+  // When the last check of the serialized items started (monotonic).
+  let verifiedAt = Number.NEGATIVE_INFINITY
+
+  /**
+   * Now and then, in the background between turns: items whose serialized form drifted from the
+   * item without the tracking seeing it are written by the next save, and reported.
+   */
+  function verifyState() {
+    if (!tracked || performance.now() - verifiedAt < PI_SYNC_VERIFY_MS) return
+    verifiedAt = performance.now()
+    void tracked
+      .verifyPieces()
+      .then((drifted) => {
+        if (drifted > 0) log('SYNC_STATE_DRIFT')
+      })
+      .catch(() => undefined)
+  }
+
   /** Writes the state when it differs from what is on disk. */
   function save() {
-    if (!state) return
+    if (!state || !tracked) return
+    // State naming a file whose bytes may not be on disk yet must never be written: after a power
+    // loss it would describe a file that is not there, and the next round would send a delete.
+    if (batch && batch.size > 0) throw new Error('SYNC_UNFLUSHED')
     state.hlc = client?.clock() ?? state.hlc
-    const text = serializePiSyncState(state)
+    // Only the items changed since the last save are serialized; nothing at all when none did.
+    const chunks = tracked.changedChunks()
     savedAt = performance.now()
-    if (text === savedText) return
-    writePiSyncState(options.statePath, state, text)
-    savedText = text
+    if (chunks === undefined) return
+    stateWriter.write(chunks)
+  }
+
+  /**
+   * Waits until every saved state is on disk. Rounds start and end here, and a step's files are
+   * renamed into place only after it: the folded heads they belong to must be on disk first, so a
+   * file changed in place by a step that never finished is recognised as the version that landed.
+   */
+  async function stateSaved() {
+    try {
+      await stateWriter.idle()
+    } catch (error) {
+      // Not on disk: the next save writes it again.
+      tracked?.invalidate()
+      throw error
+    }
   }
 
   /**
@@ -178,6 +237,56 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
    */
   function checkpoint() {
     if (performance.now() - savedAt >= PI_SYNC_CHECKPOINT_MS) save()
+  }
+
+  /** Starts the folder writes of one step. */
+  function beginWrites(folder: string): FolderWrites {
+    batch = createFolderWrites(folder)
+    return batch
+  }
+
+  /**
+   * Gives up a step whose writes could not all be made durable: its temporary files go, and the
+   * state in memory, which records them, is dropped. The next round reads the state saved before
+   * the step and fetches those files again (or adopts one already in place with the same bytes).
+   */
+  function abandon(writes: FolderWrites) {
+    writes.discard()
+    if (batch === writes) batch = undefined
+    state = undefined
+    tracked = undefined
+  }
+
+  /** Flushes the step's writes, then gives what recorded them their final stat. */
+  async function flushWrites(current: PiSyncState, writes: FolderWrites) {
+    let flushed: FlushedWrites
+    try {
+      await stateSaved()
+      flushed = await writes.flush()
+    } catch (error) {
+      abandon(writes)
+      throw error
+    }
+    if (flushed.size > 0) adoptFlushed(current, flushed)
+  }
+
+  /** Runs one step that writes into the folder, flushing its writes before anything is saved. */
+  async function withWrites<T>(
+    current: PiSyncState,
+    folder: string,
+    step: (writes: FolderWrites) => Promise<T>
+  ): Promise<T> {
+    const writes = beginWrites(folder)
+    let result: T
+    try {
+      result = await step(writes)
+    } catch (error) {
+      abandon(writes)
+      throw error
+    }
+    await flushWrites(current, writes)
+    if (batch === writes) batch = undefined
+    return result
   }
 
   function forget(item: SyncedItem) {
@@ -194,15 +303,20 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   }
 
   /** Folds newly pulled entries onto each item's known heads. */
-  function foldIn(current: PiSyncState, folder: string, entries: readonly OpenedSyncEntry[]) {
+  async function foldIn(current: PiSyncState, folder: string, entries: readonly OpenedSyncEntry[]) {
+    const disk = directView(folder)
+    const pace = createPacer()
     let supersededIds: Set<string> | undefined
     const byItem = new Map<string, OpenedSyncEntry[]>()
     for (const entry of entries) {
       // Phase 1 syncs the folder only; other namespaces belong to other writers.
       if (entry.namespace !== 'files') continue
-      byItem.set(entry.itemId, [...(byItem.get(entry.itemId) ?? []), entry])
+      const group = byItem.get(entry.itemId)
+      if (group) group.push(entry)
+      else byItem.set(entry.itemId, [entry])
     }
     for (const [itemId, list] of byItem) {
+      await pace()
       const item: SyncedItem = current.items[itemId] ?? { itemId, heads: [] }
       const writes = [
         ...item.heads,
@@ -230,7 +344,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         current.superseded.push({ objectId: write.objectId, at })
       }
       // A local edit made before this change arrived replaces the heads it was made on.
-      if (!item.base && item.heads.length > 0 && locallyModified(folder, item))
+      if (!item.base && item.heads.length > 0 && (await locallyModified(disk, item)))
         item.base = headIds(item)
       if (item.sent && list.some((entry) => entry.entryId === item.sent)) delete item.sent
       item.heads = nextHeads
@@ -239,8 +353,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   }
 
   async function applyWinner(
-    current: PiSyncState,
+    index: ItemIndex,
     folder: string,
+    writes: FolderWrites,
     sync: PiSyncClient,
     item: SyncedItem,
     winner: SyncItemVersion
@@ -249,10 +364,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     resolveInRoot(folder, winner.path)
     let path = winner.path
     let adopt = false
-    const holder = Object.values(current.items).find(
-      (other) => other.itemId !== item.itemId && other.path === path
-    )
-    const disk = statFile(folder, path)
+    const holder = index.holder(path, item)
+    // What is on disk at the path matters only when the item is moving there.
+    const disk = item.path === path ? undefined : writes.stat(path)
     // The bytes are here already: at the path, or beside it while something else holds the path.
     if (
       item.path &&
@@ -267,23 +381,26 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     if (holder || (disk && path !== item.path)) {
       // Something else is at the path: the same bytes (a conflict copy this device already
       // wrote, say) become this item; different bytes keep their place and the version goes beside.
-      if (!holder && disk && sha256Hex(readFile(folder, path)) === winner.plaintextSha256)
-        adopt = true
+      if (!holder && disk && (await writes.hash(path)) === winner.plaintextSha256) adopt = true
       else {
-        const target = copyTarget(current, folder, winner, item)
+        const target = await copyTarget(index, folder, writes, winner, item)
         if (!target) throw new PiSyncPathError('SYNC_PATH_INVALID')
         path = target.path
         adopt = target.present
       }
     }
     const file = adopt
-      ? statFile(folder, path)!
-      : writeFileAtomic(folder, path, await sync.getObject(winner), winner.mtimeMs)
-    if (item.path && item.path !== path && item.sha256 && statFile(folder, item.path))
-      removeFile(folder, item.path)
-    for (const other of Object.values(current.items))
+      ? writes.keep(path)
+      : await writes.write(path, await sync.getObject(winner), winner.mtimeMs)
+    if (item.path && item.path !== path && item.sha256 && writes.stat(item.path))
+      writes.remove(item.path)
+    // Deleting from a Set while iterating it is safe; nothing is added here.
+    for (const other of index.withCopies) {
       other.copies = other.copies?.filter((copy) => copy.path !== path)
+      index.update(other)
+    }
     record(item, file, winner.plaintextSha256)
+    index.update(item)
     item.entryId = winner.entryId
     item.objectId = winner.objectId
     item.dataKey = winner.dataKey
@@ -293,51 +410,70 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
 
   /** Writes another device's losing version beside the winner, once. */
   async function keepCopy(
-    current: PiSyncState,
+    index: ItemIndex,
     folder: string,
+    writes: FolderWrites,
     sync: PiSyncClient,
     item: SyncedItem,
     version: SyncItemVersion
   ) {
     if (item.copies?.some((copy) => copy.entryId === version.entryId)) return
-    const target = copyTarget(current, folder, version)
+    const target = await copyTarget(index, folder, writes, version)
     if (!target) throw new PiSyncPathError('SYNC_PATH_INVALID')
     const file = target.present
-      ? statFile(folder, target.path)
-      : writeFileAtomic(folder, target.path, await sync.getObject(version), version.mtimeMs)
+      ? writes.keep(target.path)
+      : await writes.write(target.path, await sync.getObject(version), version.mtimeMs)
     item.copies = [
       ...(item.copies ?? []),
       {
         entryId: version.entryId,
         path: target.path,
         sha256: version.plaintextSha256,
-        ...(file ? { metadata: file.metadata } : {}),
+        metadata: file.metadata,
       },
     ]
+    index.update(item)
   }
 
   /** Brings the folder to each item's folded state; returns this device's conflicts to resolve. */
   async function materialize(
     current: PiSyncState,
     folder: string,
+    writes: FolderWrites,
     sync: PiSyncClient
   ): Promise<Resolution[]> {
     const resolutions: Resolution[] = []
+    const index = indexItems(current)
+    let flushedAt = performance.now()
+    const pace = createPacer()
     for (const item of Object.values(current.items)) {
+      await pace()
+      // Flushed in batches as it goes; the state is still saved only after the step.
+      if (
+        writes.size >= PI_SYNC_FLUSH_FILES ||
+        (writes.size > 0 && performance.now() - flushedAt >= PI_SYNC_FLUSH_MS)
+      ) {
+        await flushWrites(current, writes)
+        flushedAt = performance.now()
+      }
       const folded = foldSyncItems(item.heads).get(item.itemId)
+      // Already the winner, with nothing beside it: nothing to read, write or stat. Every round
+      // used to stat each file here, and to look for the item at its path among all items.
+      if (folded && isSettled(item, folded)) continue
       // A local change not sent yet wins the file until it is sent and folded.
-      if (!folded || locallyModified(folder, item)) continue
+      if (!folded || (await locallyModified(writes, item))) continue
       try {
-        if (folded.current) await applyWinner(current, folder, sync, item, folded.current)
+        if (folded.current) await applyWinner(index, folder, writes, sync, item, folded.current)
         else if (item.path || item.sha256) {
-          if (item.path && statFile(folder, item.path)) removeFile(folder, item.path)
+          if (item.path && writes.stat(item.path)) writes.remove(item.path)
           forget(item)
+          index.update(item)
         } else item.deletedAt ??= now().toISOString()
         const mine: SyncItemVersion[] = []
         for (const version of folded.conflicts) {
           if (version.authorKeyId === options.keyId) {
             if (!item.resolved?.includes(version.entryId)) mine.push(version)
-          } else await keepCopy(current, folder, sync, item, version)
+          } else await keepCopy(index, folder, writes, sync, item, version)
         }
         if (mine.length > 0)
           resolutions.push({ item, winner: folded.current, mine, heads: headIds(item) })
@@ -350,6 +486,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       item.resolved = item.resolved?.filter((entryId) => live.has(entryId))
       if (item.copies?.length === 0) delete item.copies
       if (item.resolved?.length === 0) delete item.resolved
+      index.update(item)
     }
     return resolutions
   }
@@ -364,46 +501,53 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     sync: PiSyncClient,
     resolutions: readonly Resolution[]
   ) {
-    for (const { item, winner, mine, heads } of resolutions) {
-      for (const version of mine) {
-        const target = copyTarget(current, folder, version)
-        if (!target) throw new PiSyncPathError('SYNC_PATH_INVALID')
-        const bytes = await sync.getObject(version)
-        const file = target.present
-          ? statFile(folder, target.path)!
-          : writeFileAtomic(folder, target.path, bytes, version.mtimeMs)
-        const itemId = newSyncItemId()
-        const copy: SyncedItem = { itemId, heads: [] }
-        record(copy, file, version.plaintextSha256)
-        current.items[itemId] = copy
-        const put = await sync.putObject('files', itemId, bytes, {
-          path: target.path,
-          parents: [],
-          ...(version.mtimeMs === undefined ? {} : { mtimeMs: version.mtimeMs }),
-        })
-        copy.sent = put.entryId
-        item.copies = item.copies?.filter((entry) => entry.path !== target.path)
-      }
-      if (winner) {
-        const local =
-          item.path === winner.path && item.sha256 === winner.plaintextSha256
-            ? readFile(folder, winner.path)
-            : undefined
-        const bytes =
-          local && sha256Hex(local) === winner.plaintextSha256
-            ? local
-            : await sync.getObject(winner)
-        item.sent = (
-          await sync.putObject('files', item.itemId, bytes, {
-            path: winner.path,
-            parents: heads,
-            ...(winner.mtimeMs === undefined ? {} : { mtimeMs: winner.mtimeMs }),
+    const index = indexItems(current)
+    await withWrites(current, folder, async (writes) => {
+      for (const { item, winner, mine, heads } of resolutions) {
+        for (const version of mine) {
+          const target = await copyTarget(index, folder, writes, version)
+          if (!target) throw new PiSyncPathError('SYNC_PATH_INVALID')
+          const bytes = await sync.getObject(version)
+          const file = target.present
+            ? writes.keep(target.path)
+            : await writes.write(target.path, bytes, version.mtimeMs)
+          const itemId = newSyncItemId()
+          const copy: SyncedItem = { itemId, heads: [] }
+          record(copy, file, version.plaintextSha256)
+          current.items[itemId] = copy
+          index.update(copy)
+          const put = await sync.putObject('files', itemId, bytes, {
+            path: target.path,
+            parents: [],
+            ...(version.mtimeMs === undefined ? {} : { mtimeMs: version.mtimeMs }),
           })
-        ).entryId
-      } else item.sent = (await sync.deleteItem('files', item.itemId, { parents: heads })).entryId
-      item.resolved = [...(item.resolved ?? []), ...mine.map((version) => version.entryId)]
-      checkpoint()
-    }
+          copy.sent = put.entryId
+          item.copies = item.copies?.filter((entry) => entry.path !== target.path)
+          index.update(item)
+        }
+        if (winner) {
+          const local =
+            item.path === winner.path && item.sha256 === winner.plaintextSha256
+              ? await writes.readAndHash(winner.path)
+              : undefined
+          const bytes =
+            local?.sha256 === winner.plaintextSha256 ? local.bytes : await sync.getObject(winner)
+          item.sent = (
+            await sync.putObject('files', item.itemId, bytes, {
+              path: winner.path,
+              parents: heads,
+              ...(winner.mtimeMs === undefined ? {} : { mtimeMs: winner.mtimeMs }),
+            })
+          ).entryId
+        } else item.sent = (await sync.deleteItem('files', item.itemId, { parents: heads })).entryId
+        item.resolved = [...(item.resolved ?? []), ...mine.map((version) => version.entryId)]
+        // A checkpoint names this step's files, so they are flushed first.
+        if (performance.now() - savedAt >= PI_SYNC_CHECKPOINT_MS) {
+          await flushWrites(current, writes)
+          save()
+        }
+      }
+    })
     save()
   }
 
@@ -413,18 +557,22 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     folder: string,
     sync: PiSyncClient
   ): Promise<boolean> {
-    const files = await scanFolder(folder)
+    const temporaries: string[] = []
+    const files = await scanFolder(folder, temporaries)
+    // Left by a step that crashed before its flush; every step of this engine has flushed by now.
+    await removeStaleTemporaries(temporaries)
     const handled = new Set<string>()
     let sent = false
+    const pace = createPacer()
     for (const item of Object.values(current.items)) {
+      await pace()
       for (const copy of item.copies ?? []) {
         const file = files.get(copy.path)
         // An untouched copy stays local; an edited one becomes an item below; a removed one is gone.
         // Its stat identity is compared first, so an untouched copy is not read and hashed again.
         if (
           file &&
-          (file.metadata === copy.metadata ||
-            sha256Hex(readFile(folder, copy.path)) === copy.sha256)
+          (file.metadata === copy.metadata || (await hashFile(folder, copy.path)) === copy.sha256)
         ) {
           handled.add(copy.path)
           copy.metadata = file.metadata
@@ -443,8 +591,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
           sent = true
         } else if (file.metadata !== item.metadata) {
           if (file.size > MAX_SYNC_OBJECT_BYTES) throw new DeviceSyncError('SYNC_BLOB_TOO_LARGE')
-          const bytes = readFile(folder, item.path)
-          const sha256 = sha256Hex(bytes)
+          const { bytes, sha256 } = await readAndHash(folder, item.path, file.size)
           // The edit is already the item's winning version: a queued write of it landed after
           // a lost answer or a restart. Sending it again on the old base would fork the item.
           const landed = foldSyncItems(item.heads).get(item.itemId)?.current
@@ -476,10 +623,11 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       checkpoint()
     }
     for (const file of files.values()) {
+      await pace()
       if (handled.has(file.path)) continue
       try {
         if (file.size > MAX_SYNC_OBJECT_BYTES) throw new DeviceSyncError('SYNC_BLOB_TOO_LARGE')
-        const bytes = readFile(folder, file.path)
+        const { bytes, sha256 } = await readAndHash(folder, file.path, file.size)
         const itemId = unsent.get(file.path) ?? newSyncItemId()
         unsent.set(file.path, itemId)
         const put = await sync.putObject('files', itemId, bytes, {
@@ -488,7 +636,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
           mtimeMs: Math.floor(file.mtimeMs),
         })
         const item: SyncedItem = { itemId, heads: [], sent: put.entryId }
-        record(item, file, sha256Hex(bytes))
+        record(item, file, sha256)
         current.items[itemId] = item
         unsent.delete(file.path)
         sent = true
@@ -511,12 +659,21 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     const pulled = await sync.pull(current.cursor)
     for (const rejected of pulled.rejected) log(rejected.code)
     // The writers record what came back before the cursor moves past it.
-    options.publisher?.observe(pulled.entries)
+    await options.publisher?.observe(pulled.entries)
     options.rewrapper?.observe(pulled.entries, current.cursor, pulled.cursor)
-    foldIn(current, folder, pulled.entries)
+    await foldIn(current, folder, pulled.entries)
+    // The folded heads and the cursor are saved before any file is written: a file changed in
+    // place by a step that never finished is then recognised as the version that landed.
     current.cursor = pulled.cursor
+    // A turn first: a save after a large fold serializes every item it changed.
+    await nextTurn()
     save()
-    const resolutions = await materialize(current, folder, sync)
+    // Each file the step writes is recorded in the state only once the whole batch is flushed;
+    // a failed flush saves nothing of it, and the next round writes those files again.
+    const resolutions = await withWrites(current, folder, (writes) =>
+      materialize(current, folder, writes, sync)
+    )
+    await nextTurn()
     save()
     // With part of the log unread, this device's view is behind: write nothing on top of it.
     if (pulled.waitingForKey) return true
@@ -557,6 +714,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   async function round(): Promise<PiSyncResult> {
     roundCodes.clear()
     try {
+      // A state dropped by a failed step is read again from disk, so the last save must be there.
+      await stateSaved()
       const { root: folder, state: current, client: sync } = prepare()
       // The pull goes first: it shows which content key versions exist, and with part of the log
       // unread this device's keys are behind, so its queue holds rather than send under them.
@@ -587,9 +746,12 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       // the round is not synced until the queue is empty, and this throws why it is not.
       await deliverQueued(sync)
       await release(current, sync)
+      await stateSaved()
       approval = undefined
+      verifyState()
       return { status: 'synced' }
     } catch (error) {
+      await stateSaved().catch(() => undefined)
       const code = isOffline(error) ? 'SYNC_OFFLINE' : codeOf(error)
       log(code)
       // The keys this device could read are not current: nothing was sealed or sent under them.
@@ -705,6 +867,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
             identity,
             onChange: schedule,
             onError: log,
+            ...(options.reconcileIntervalMs === undefined
+              ? {}
+              : { intervalMs: options.reconcileIntervalMs }),
           })
           reconciler.start()
         } catch {
@@ -759,6 +924,26 @@ function isOffline(error: unknown): boolean {
   )
 }
 
+/** How long a loop over every item may run before it lets the shell answer. */
+const PACE_SLICE_MS = 8
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+/**
+ * For loops over every item or file of the folder: resolves at once until PACE_SLICE_MS have
+ * passed since the last yield, then yields one turn of the event loop. A 10,000-item fold or idle
+ * pass ran 80-130 ms in one piece. Rounds never overlap, so nothing else changes the state while
+ * a loop waits.
+ */
+function createPacer() {
+  let sliceStart = performance.now()
+  return async () => {
+    if (performance.now() - sliceStart < PACE_SLICE_MS) return
+    await nextTurn()
+    sliceStart = performance.now()
+  }
+}
+
 const headIds = (item: SyncedItem) => item.heads.map((head) => head.entryId)
 
 /** The heads a local change replaces: what the edit was based on, or this device's last send. */
@@ -768,13 +953,43 @@ const parentsFor = (item: SyncedItem) =>
     ? [item.sent]
     : headIds(item))
 
+/**
+ * Reads of the folder: directly, or through a step's pending writes. Hashing never holds the loop:
+ * a file over 4 MiB is read off the main thread a slice at a time (folder.ts hashFileAt).
+ */
+type FolderView = Pick<FolderWrites, 'stat' | 'hash'>
+
+const directView = (folder: string): FolderView => ({
+  stat: (path) => statFile(folder, path),
+  hash: (path) => hashFile(folder, path),
+})
+
 /** Whether the file differs from what the log last gave or took for this item. */
-function locallyModified(folder: string, item: SyncedItem): boolean {
+async function locallyModified(view: FolderView, item: SyncedItem): Promise<boolean> {
   if (!item.path || !item.sha256) return false
-  const file = statFile(folder, item.path)
+  const file = view.stat(item.path)
   if (!file) return true
   if (file.metadata === item.metadata) return false
-  return sha256Hex(readFile(folder, item.path)) !== item.sha256
+  return (await view.hash(item.path)) !== item.sha256
+}
+
+/**
+ * After a flush: each item and conflict copy recorded from one of the step's writes takes the
+ * file's final stat (the rename into place changed its ctime), so it is not taken for a local edit.
+ */
+function adoptFlushed(current: PiSyncState, flushed: FlushedWrites) {
+  for (const item of Object.values(current.items)) {
+    const own = item.path === undefined ? undefined : flushed.get(item.path)
+    if (own && item.metadata === own.provisionalMetadata) {
+      item.size = own.file.size
+      item.mtimeMs = own.file.mtimeMs
+      item.metadata = own.file.metadata
+    }
+    for (const copy of item.copies ?? []) {
+      const kept = flushed.get(copy.path)
+      if (kept && copy.metadata === kept.provisionalMetadata) copy.metadata = kept.file.metadata
+    }
+  }
 }
 
 function record(item: SyncedItem, file: LocalFile, sha256: string) {
@@ -789,22 +1004,87 @@ function record(item: SyncedItem, file: LocalFile, sha256: string) {
  * A path for a conflict copy that no other item holds, or the one already holding the version's
  * bytes. `self` is the item being placed, whose own file never blocks it.
  */
-function copyTarget(
-  current: PiSyncState,
+async function copyTarget(
+  index: ItemIndex,
   folder: string,
+  view: FolderView,
   version: SyncItemVersion,
   self?: SyncedItem
-): Readonly<{ path: string; present: boolean }> | undefined {
+): Promise<Readonly<{ path: string; present: boolean }> | undefined> {
   for (let attempt = 1; attempt <= 8; attempt += 1) {
     const path = conflictPath(version.path, version.authorKeyId, attempt)
     resolveInRoot(folder, path)
-    const held = Object.values(current.items).some((item) => item !== self && item.path === path)
-    const disk = statFile(folder, path)
+    const held = index.holder(path, self) !== undefined
+    const disk = view.stat(path)
     if (!held && !disk) return { path, present: false }
-    if (!held && disk && sha256Hex(readFile(folder, path)) === version.plaintextSha256)
+    if (!held && disk && (await view.hash(path)) === version.plaintextSha256)
       return { path, present: true }
   }
   return undefined
+}
+
+/**
+ * Whether the item is its folded winner exactly, with no conflict, copy or resolved version: what
+ * applying the winner would leave as it is.
+ */
+function isSettled(
+  item: SyncedItem,
+  folded: Readonly<{ current?: SyncItemVersion; conflicts: readonly SyncItemVersion[] }>
+): boolean {
+  const winner = folded.current
+  return (
+    winner !== undefined &&
+    folded.conflicts.length === 0 &&
+    item.copies === undefined &&
+    item.resolved === undefined &&
+    item.path === winner.path &&
+    item.sha256 === winner.plaintextSha256 &&
+    item.entryId === winner.entryId &&
+    item.objectId === winner.objectId &&
+    item.dataKey === winner.dataKey
+  )
+}
+
+type ItemIndex = ReturnType<typeof indexItems>
+
+/**
+ * The items at each path and the items keeping conflict copies, for one step over the state.
+ * Finding the item at a path was a scan of every item, once or more per applied version: quadratic
+ * in the folder's size. The step calls `update` after it changes an item's path or copies.
+ */
+function indexItems(current: PiSyncState) {
+  const byPath = new Map<string, Set<SyncedItem>>()
+  const pathOf = new Map<SyncedItem, string>()
+  const withCopies = new Set<SyncedItem>()
+  function update(item: SyncedItem) {
+    const before = pathOf.get(item)
+    if (before !== item.path) {
+      if (before !== undefined) {
+        const holders = byPath.get(before)!
+        holders.delete(item)
+        if (holders.size === 0) byPath.delete(before)
+        pathOf.delete(item)
+      }
+      if (item.path !== undefined) {
+        let holders = byPath.get(item.path)
+        if (!holders) byPath.set(item.path, (holders = new Set()))
+        holders.add(item)
+        pathOf.set(item, item.path)
+      }
+    }
+    if (item.copies?.length) withCopies.add(item)
+    else withCopies.delete(item)
+  }
+  for (const item of Object.values(current.items)) update(item)
+  return {
+    update,
+    withCopies: withCopies as ReadonlySet<SyncedItem>,
+    /** An item other than `self` at `path`. */
+    holder(path: string, self?: SyncedItem): SyncedItem | undefined {
+      for (const item of byPath.get(path) ?? []) if (item !== self) return item
+      return undefined
+    },
+  }
 }
 
 /** A code for a log line: the sync codes, a file system errno, or a generic failure. */

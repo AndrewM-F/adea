@@ -2,6 +2,7 @@
 // entry feeds it the cookie bootstrap, the desktop entry feeds it the shell
 // session bootstrap. Anything desktop-only is a flag-guarded surface
 // (`updates`, account handlers, `platform`), never a forked render tree.
+import { createKeptViewMode } from '../lib/kept-view-mode'
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
 import {
   createComputed,
@@ -232,6 +233,20 @@ const sidebarOpener = () =>
   document.querySelector<HTMLButtonElement>(
     '.workspace-frame [data-slot="shell-top-bar-toggle"] button'
   ) ?? undefined
+
+// Publishes one view's sidebar path to the top bar; a later registration wins,
+// and an unregister clears only its own crumbs.
+const breadcrumbHost = (
+  current: Accessor<Accessor<readonly WorkspaceBreadcrumb[]> | undefined>,
+  set: (crumbs: Accessor<readonly WorkspaceBreadcrumb[]> | undefined) => void
+): WorkspaceNavHost => ({
+  registerBreadcrumbs: (crumbs) => {
+    set(crumbs)
+    return () => {
+      if (current() === crumbs) set(undefined)
+    }
+  },
+})
 
 const DevWorkspace = lazyComponent(
   () =>
@@ -1025,6 +1040,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     workspaceId: () => props.activeWorkspace?.id,
   })
   const search = useSearch({ strict: false })
+  const currentSearch = () => search() as WorkspaceSearch
   const navigate = useNavigate()
 
   const audienceEpoch = useWorkspaceState(
@@ -1045,7 +1061,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     (currentSearch().app === 'home' ? undefined : currentSearch().app) ??
     (roomDesignerEnabled() || characterDesignerEnabled() ? 'virtual' : currentSearch().view) ??
     (props.virtual ? 'virtual' : 'agent')
-  const activeApp = () => resolveWorkspaceApp(railPreferences(), requestedAppId())
+  // Read by every rail button, the top bar and each view branch: resolve it once per change.
+  const activeApp = createMemo(() => resolveWorkspaceApp(railPreferences(), requestedAppId()))
   const activeAppId = (): WorkspaceAppId => activeApp()?.id ?? 'agent'
   const libraryOpen = () => currentSearch().app === 'library' || !activeApp()
   // Home is a fixed rail destination, not a rail app: it lays over the Agent view's route.
@@ -1143,7 +1160,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
         : waitingApprovals() > 0
           ? `Expand threads, ${relayApprovalLabel(waitingApprovals())}`
           : 'Expand threads'
-  const orderedViews = () => enabledWorkspaceApps(railPreferences()).map((app) => app.id)
+  const orderedViews = createMemo(() =>
+    enabledWorkspaceApps(railPreferences()).map((app) => app.id)
+  )
   // Once the first view has drawn and the window is idle, fetch the code of the other enabled
   // views, so the first switch to each one draws without waiting on its chunk.
   const preloadEnabledViews = () => {
@@ -1166,7 +1185,6 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     const value = currentSearch().scene
     return props.activeWorkspace?.scene ?? (value === 'work' ? 'work' : 'home')
   }
-  const currentSearch = () => search() as WorkspaceSearch
   const currentCharacter = () =>
     parseSimCharacterValue(currentSearch().character) ?? props.virtualProps.initialCharacter
   createEffect(() => {
@@ -1408,26 +1426,27 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // plain title.
   const [navBreadcrumbs, setNavBreadcrumbs] =
     createSignal<Accessor<readonly WorkspaceBreadcrumb[]>>()
+  // Agent view stays mounted behind Virtual, so each keeps its own crumbs: a
+  // shared slot would be cleared by Virtual's unmount while Agent shows.
+  const [agentBreadcrumbs, setAgentBreadcrumbs] =
+    createSignal<Accessor<readonly WorkspaceBreadcrumb[]>>()
   const [devBreadcrumb, setDevBreadcrumb] = createSignal<DevBreadcrumbSelection>()
   const topBarBreadcrumbs = (): readonly WorkspaceBreadcrumb[] | undefined => {
     const workspace = props.activeWorkspace
     if (libraryOpen() || designerActive() || !workspace) return undefined
     if (activeAppId() === 'dev') return devBreadcrumbs(workspace, devBreadcrumb())
-    if (activeAppId() === 'agent' || activeAppId() === 'virtual') return navBreadcrumbs()?.()
+    if (activeAppId() === 'agent') return agentBreadcrumbs()?.()
+    if (activeAppId() === 'virtual') return navBreadcrumbs()?.()
     return undefined
   }
 
   // The workspace switcher in the top bar switches through the same helper the
   // `?workspace=` links use, so a click and a link authorize and reset context
   // identically. The sidebar only reports its breadcrumb path.
-  const workspaceHost: WorkspaceNavHost = {
-    registerBreadcrumbs: (crumbs) => {
-      setNavBreadcrumbs(() => crumbs)
-      return () => {
-        if (navBreadcrumbs() === crumbs) setNavBreadcrumbs(undefined)
-      }
-    },
-  }
+  const workspaceHost = breadcrumbHost(navBreadcrumbs, (crumbs) => setNavBreadcrumbs(() => crumbs))
+  const agentWorkspaceHost = breadcrumbHost(agentBreadcrumbs, (crumbs) =>
+    setAgentBreadcrumbs(() => crumbs)
+  )
 
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
 
@@ -1649,19 +1668,32 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     resolveWorkspaceApp(railPreferences(), 'kanban')?.id === 'kanban'
       ? () => changeApp('kanban')
       : undefined
-  // Agent view's conversations; the Kanban app renders the board alone.
+  // Agent view's conversations; the Kanban app renders the board alone. Once
+  // shown it stays mounted, hidden, while another view, Home or the library shows,
+  // so switching back does not rebuild the sidebar, transcript and composer.
+  const agentShowing = createMemo(
+    () =>
+      surface() === 'workspace' &&
+      view() === 'agent' &&
+      !(import.meta.env.DEV && currentSearch().chatE2e === 'visual')
+  )
+  const agentMounted = createMemo((mounted: boolean) => mounted || agentShowing(), false)
+  // The shell's mode follows the app only while it shows, so leaving Kanban for
+  // another view keeps the hidden board instead of rebuilding the Agent surface.
+  const taskBoardOnly = createKeptViewMode(agentShowing, () => activeAppId() === 'kanban')
   const agentWorkspace = () => (
     <ConventionalWorkspace
+      active={agentShowing}
       restoreFocusRef={sidebarOpener}
-      taskBoardOnly={activeAppId() === 'kanban'}
+      taskBoardOnly={taskBoardOnly()}
       client={props.client}
       deepLink={deepLink}
       onConsumeDeepLink={consumeDeepLink}
-      onOpenTaskBoard={activeAppId() === 'kanban' ? undefined : openTaskBoard()}
+      onOpenTaskBoard={taskBoardOnly() ? undefined : openTaskBoard()}
       onBootstrapFallbackChange={setAgentShellBootstrapFallback}
       onViewChange={changeView}
       services={props.services}
-      workspaceHost={workspaceHost}
+      workspaceHost={agentWorkspaceHost}
     />
   )
   const changeView = (nextView: WorkspaceView) => {
@@ -1902,6 +1934,28 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     window.dispatchEvent(new PopStateEvent('popstate'))
     if (enabled && view() !== 'virtual') void setViewParam('virtual')
   }
+  // Virtual view is kept too, once shown, like Agent view: while another view shows it waits
+  // hidden with its scene and map unmounted, so returning draws the scene without rebuilding or
+  // restyling the sidebar's hundreds of conversation rows.
+  const virtualShowing = createMemo(
+    () => surface() === 'workspace' && view() === 'virtual' && !designerActive()
+  )
+  const virtualMounted = createMemo((mounted: boolean) => mounted || virtualShowing(), false)
+  const spatialWorkspace = () => (
+    <SpatialWorkspace
+      {...props.virtualProps}
+      initialCharacter={currentCharacter()}
+      restoreFocusRef={sidebarOpener}
+      apiClient={props.client}
+      initialScene={scene()}
+      onOpenRoomDesigner={() => setRoomDesignerRoute(true)}
+      onWorkspaceViewChange={changeView}
+      services={props.services}
+      showing={virtualShowing()}
+      workspaceHost={workspaceHost}
+      workspaceView={view()}
+    />
+  )
   const openSettings = (section: SettingsSection) => {
     // Terminal and Code live in the Appearance panel; asking for them opens it on that tab.
     const panelTab = appearancePanelTabForSection(section)
@@ -2443,6 +2497,25 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               })}
             >
               <div class="workspace-contextual-utility-frame__view">
+                {/* Each view loads behind its own boundary: a view that suspends (its code
+                    loading the first time it opens) shows its own fallback, and never takes a
+                    kept-alive view out of the document, which would reset its scroll. */}
+                <Show when={agentMounted()}>
+                  <div
+                    class="workspace-view-keepalive"
+                    data-kept-hidden={agentShowing() ? undefined : ''}
+                  >
+                    <Suspense fallback={<WorkspaceEntryLoading />}>{agentWorkspace()}</Suspense>
+                  </div>
+                </Show>
+                <Show when={virtualMounted()}>
+                  <div
+                    class="workspace-view-keepalive"
+                    data-kept-hidden={virtualShowing() ? undefined : ''}
+                  >
+                    <Suspense fallback={<WorkspaceEntryLoading />}>{spatialWorkspace()}</Suspense>
+                  </div>
+                </Show>
                 <Suspense fallback={<WorkspaceEntryLoading />}>
                   <Show when={surface() === 'home'}>
                     <HomeView
@@ -2580,31 +2653,12 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                       <Show
                         when={view() === 'virtual'}
                         fallback={
-                          <Show
-                            when={import.meta.env.DEV && currentSearch().chatE2e === 'visual'}
-                            fallback={agentWorkspace()}
-                          >
+                          <Show when={import.meta.env.DEV && currentSearch().chatE2e === 'visual'}>
                             <ChatVisualFixture state={chatVisualState()} />
                           </Show>
                         }
                       >
-                        <Show
-                          when={designerActive()}
-                          fallback={
-                            <SpatialWorkspace
-                              {...props.virtualProps}
-                              initialCharacter={currentCharacter()}
-                              restoreFocusRef={sidebarOpener}
-                              apiClient={props.client}
-                              initialScene={scene()}
-                              onOpenRoomDesigner={() => setRoomDesignerRoute(true)}
-                              onWorkspaceViewChange={changeView}
-                              services={props.services}
-                              workspaceHost={workspaceHost}
-                              workspaceView={view()}
-                            />
-                          }
-                        >
+                        <Show when={designerActive()}>
                           <Show
                             when={characterDesignerEnabled()}
                             fallback={

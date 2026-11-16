@@ -445,17 +445,20 @@ function mondayOf(day: string): string {
   return date.toISOString().slice(0, 10)
 }
 
+/** Groups by appending in place; a copied array per value made grouping quadratic. */
+function appendTo<K, V>(groups: Map<K, V[]>, key: K, value: V): void {
+  const group = groups.get(key)
+  if (group) group.push(value)
+  else groups.set(key, [value])
+}
+
 /** Several rows of one period merged: per agent, and per model within each agent. */
 function mergeRows(period: string, rows: readonly UsageReportRow[]): UsageReportRow {
   const byAgent = new Map<string, UsageAgentRow[]>()
-  for (const row of rows)
-    for (const agent of row.agents)
-      byAgent.set(agent.agent, [...(byAgent.get(agent.agent) ?? []), agent])
+  for (const row of rows) for (const agent of row.agents) appendTo(byAgent, agent.agent, agent)
   const agents = [...byAgent].map(([agent, parts]): UsageAgentRow => {
     const byModel = new Map<string, UsageModelBreakdown[]>()
-    for (const part of parts)
-      for (const model of part.models)
-        byModel.set(model.model, [...(byModel.get(model.model) ?? []), model])
+    for (const part of parts) for (const model of part.models) appendTo(byModel, model.model, model)
     return {
       agent,
       ...sum(parts),
@@ -480,10 +483,7 @@ function sliceSections(
   const days = (parsed.sections.daily ?? []).filter((row) => inRange(row.period, since, until))
   const group = (key: (day: string) => string) => {
     const buckets = new Map<string, UsageReportRow[]>()
-    for (const row of days) {
-      const period = key(row.period)
-      buckets.set(period, [...(buckets.get(period) ?? []), row])
-    }
+    for (const row of days) appendTo(buckets, key(row.period), row)
     return [...buckets].map(([period, rows]) => mergeRows(period, rows))
   }
   const sessions = (parsed.sections.session ?? []).filter(
@@ -776,8 +776,7 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
       }
       const byAgent = new Map<string, UsageTokenCounts[]>()
       for (const row of monthly.rows)
-        for (const agent of row.agents)
-          byAgent.set(agent.agent, [...(byAgent.get(agent.agent) ?? []), agent])
+        for (const agent of row.agents) appendTo(byAgent, agent.agent, agent)
       const period = { from: since.toISOString(), to: until.toISOString() }
       const observations: UsageObservation[] = [...byAgent].map(([agent, rows]) => {
         const total = sum(rows)

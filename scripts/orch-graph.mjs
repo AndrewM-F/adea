@@ -379,5 +379,39 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
     const deps = buildsOf([...closure(byName, workspace)]).map((dep) => taskName(dep, 'build'))
     if (deps.length > 0) tasks[`orch:deps-of-${workspace.short}:build`] = group(deps)
   }
+  // What a Vite bundle of the web app reads: Vite resolves a workspace package that exports a `solid`
+  // condition to its source, so only the `dist` of the others (and, through their own `dependsOn`, the
+  // declarations their `tsc` build needs) is read. The Cloudflare and desktop client builds wait for these
+  // alone; the Solid packages' library builds serve tests and typechecks, not the bundle.
+  const web = workspaces.find((workspace) => workspace.dir === 'apps/web')
+  if (web) {
+    const bundled = bundledDependencies(byName, web).map((dep) => taskName(dep, 'build'))
+    tasks['orch:bundle-deps-of-web:build'] = group(bundled)
+    // The desktop lane bundles the web client and then the Bun shell, which reads its own dependencies'
+    // `dist` (and the shell typecheck their declarations).
+    const desktop = workspaces.find((workspace) => workspace.dir === 'apps/desktop')
+    const shell = desktop
+      ? buildsOf([...closure(byName, desktop)]).map((dep) => taskName(dep, 'build'))
+      : []
+    tasks['orch:desktop-client-deps:build'] = group([...new Set([...bundled, ...shell])].toSorted())
+  }
   return tasks
+}
+
+/** True when a manifest exports a `solid` condition anywhere: Vite (vite-plugin-solid) then bundles its source. */
+export function exportsSolidSource(manifest) {
+  return hasSolidCondition(manifest.exports)
+}
+
+const hasSolidCondition = (value) =>
+  value !== null &&
+  typeof value === 'object' &&
+  Object.entries(value).some(([key, inner]) => key === 'solid' || hasSolidCondition(inner))
+
+/** The built dependencies a Vite bundle of `workspace` reads: its closure minus packages bundled from source. */
+export function bundledDependencies(byName, workspace) {
+  return [...closure(byName, workspace)]
+    .map((name) => byName.get(name))
+    .filter((dep) => has(dep, 'build') && !exportsSolidSource(dep.manifest))
+    .toSorted((left, right) => left.dir.localeCompare(right.dir))
 }

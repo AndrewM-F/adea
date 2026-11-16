@@ -151,7 +151,10 @@ export function ChecksView(props: {
     async (source) =>
       (await props.client.checks(source.pr, source.sha)).items.toSorted(
         (left, right) => checkRank(left) - checkRank(right) || left.name.localeCompare(right.name)
-      )
+      ),
+    // A new head (a push) or another commit re-reads the same pull request's checks: the list stays
+    // shown until the read lands.
+    { identity: (source) => source.pr }
   )
   const summary = createMemo(() => {
     const list = checks() ?? []
@@ -180,7 +183,8 @@ export function ChecksView(props: {
   }
   const [log] = createReadResource(
     () => (loggedCheck() ? { pr: props.pr.id, id: selected()! } : undefined),
-    async (source) => props.client.checkLog(source.pr, source.id)
+    async (source) => props.client.checkLog(source.pr, source.id),
+    { identity: (source) => `${source.pr}\n${source.id}` }
   )
   const lines = createMemo(() => (log() ? logLines(log()!.text) : []))
   const shown = createMemo(() => (mode() === 'failures' ? failureLines(lines()) : lines()))

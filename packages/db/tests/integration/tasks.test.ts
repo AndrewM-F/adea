@@ -57,6 +57,33 @@ describe.skipIf(!connectionUrl)('durable product Tasks', () => {
   })
   afterAll(async () => connection.close())
 
+  test('a workspace past the list bound lists its newest tasks, oldest first', async () => {
+    const owner = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `task-bound-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: `tasks-bound-${crypto.randomUUID()}`,
+      name: 'Busy board',
+      owner: owner.principal,
+    })
+    const created: string[] = []
+    for (let index = 0; index < 203; index += 1) {
+      const task = await createTask(
+        connection.db,
+        workspace.id,
+        owner.principal,
+        { objective: 'Keep the board current', title: `Task ${index}` },
+        command(`bound-${index}`)
+      )
+      created.push(task.id)
+    }
+    const listed = await listTasksForUser(connection.db, workspace.id, owner.principal)
+    expect(listed).toHaveLength(200)
+    // The three oldest fall outside the bound; the task created last is listed, last.
+    expect(listed.map((task) => task.id)).toEqual(created.slice(3))
+  })
+
   test('persists workspace-scoped task context without requiring execution or a channel', async () => {
     const owner = await createTemporaryUserSession(connection.db, {
       credentialDigest: `task-owner-${crypto.randomUUID()}`,

@@ -387,7 +387,8 @@ async function seedLegacyFixture(connection: DatabaseConnection): Promise<Fixtur
     schemaVersion: 1,
     sensitivity: 'restricted',
     storagePolicy: 'local_authority',
-    synchronizationPolicy: 'agent_hq_e2ee_sync',
+    // The pre-cutover schema still spells the synchronized policy the pre-Adea way; 0080 renames it.
+    synchronizationPolicy: 'agent_hq_e2ee_sync' as never,
     taskId,
   })
 
@@ -402,7 +403,8 @@ async function seedLegacyFixture(connection: DatabaseConnection): Promise<Fixtur
     schemaVersion: 1,
     sensitivity: 'restricted',
     storagePolicy: 'local_authority',
-    synchronizationPolicy: 'agent_hq_e2ee_sync',
+    // The pre-cutover schema still spells the synchronized policy the pre-Adea way; 0080 renames it.
+    synchronizationPolicy: 'agent_hq_e2ee_sync' as never,
   })
 
   // The user leaves the workspace; the legacy roster rows remain, as they did for real departures.

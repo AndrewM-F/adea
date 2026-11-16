@@ -22,11 +22,13 @@ import {
   RESULT_PAGE,
   ResumeRefusedError,
   buildAllSessionsView,
+  type AllSessionsView,
   type ResumeTarget,
   type SessionGroup,
 } from './all-sessions-model'
 import type { AllSessionsScan } from './all-sessions-scan'
 import { EntryList, ResultRow } from './history-parts'
+import { keepEqual } from '../source-control-app/model/keep-equal'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -191,12 +193,20 @@ export function AllSessionsResults(props: {
   onRetry?: (() => void) | undefined
 }): JSX.Element {
   const [confirming, setConfirming] = createSignal<ResumeTarget>()
-  const view = createMemo(() => {
+  // Rebuilt whenever the bound session streams; unchanged groups and rows keep
+  // their objects, so only what changed is drawn again.
+  const view = createMemo((previous: AllSessionsView | undefined) => {
     const scan = props.feed.scan
     return props.feed.status === 'ready' && scan
-      ? buildAllSessionsView(scan, props.query, props.pageCount * RESULT_PAGE, props.overrides)
+      ? keepEqual(
+          previous,
+          buildAllSessionsView(scan, props.query, props.pageCount * RESULT_PAGE, props.overrides)
+        )
       : undefined
   })
+  // Groups are listed by session, so a group whose rows changed keeps its
+  // header and an open resume confirmation (its focus and its progress).
+  const groupIds = createMemo(() => view()?.groups.map((group) => group.runtimeSessionId) ?? [])
   createEffect(
     on(
       () => props.query,
@@ -277,39 +287,52 @@ export function AllSessionsResults(props: {
               >
                 <div class="p-3">
                   <EntryList label="Matches in all sessions">
-                    <For each={current().groups}>
-                      {(group) => (
-                        <li class="flex flex-col gap-2">
-                          <GroupHeader
-                            group={group}
-                            recent={current().mode === 'recent'}
-                            bound={group.runtimeSessionId === props.boundSessionId}
-                            onResume={props.onResume ? setConfirming : undefined}
-                          />
-                          <Show when={props.onResume && confirmingIn(group)}>
-                            {(target) => (
-                              <ResumeConfirm
-                                target={target()}
-                                nowMs={props.nowMs}
-                                onResume={props.onResume!}
-                                onClose={() => setConfirming(undefined)}
-                              />
+                    <For each={groupIds()}>
+                      {(id) => {
+                        // Holds its last group while the list drops this session.
+                        const group = createMemo(
+                          (last: SessionGroup | undefined) =>
+                            current().groups.find(
+                              (candidate) => candidate.runtimeSessionId === id
+                            ) ?? last
+                        )
+                        return (
+                          <Show when={group()}>
+                            {(shown) => (
+                              <li class="flex flex-col gap-2">
+                                <GroupHeader
+                                  group={shown()}
+                                  recent={current().mode === 'recent'}
+                                  bound={id === props.boundSessionId}
+                                  onResume={props.onResume ? setConfirming : undefined}
+                                />
+                                <Show when={props.onResume && confirmingIn(shown())}>
+                                  {(target) => (
+                                    <ResumeConfirm
+                                      target={target()}
+                                      nowMs={props.nowMs}
+                                      onResume={props.onResume!}
+                                      onClose={() => setConfirming(undefined)}
+                                    />
+                                  )}
+                                </Show>
+                                <EntryList label={`Matches in ${shown().title}`}>
+                                  <For each={shown().rows}>
+                                    {(row) => (
+                                      <ResultRow
+                                        row={row}
+                                        query={props.query}
+                                        nowMs={props.nowMs}
+                                        onGo={props.onGo}
+                                      />
+                                    )}
+                                  </For>
+                                </EntryList>
+                              </li>
                             )}
                           </Show>
-                          <EntryList label={`Matches in ${group.title}`}>
-                            <For each={group.rows}>
-                              {(row) => (
-                                <ResultRow
-                                  row={row}
-                                  query={props.query}
-                                  nowMs={props.nowMs}
-                                  onGo={props.onGo}
-                                />
-                              )}
-                            </For>
-                          </EntryList>
-                        </li>
-                      )}
+                        )
+                      }}
                     </For>
                   </EntryList>
                 </div>

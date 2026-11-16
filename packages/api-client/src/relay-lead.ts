@@ -6,11 +6,14 @@ import {
   type RuntimeEvent,
   type RuntimeQuestionAnswer,
 } from '@adea-ai/types/dev-runtime-wire'
+import { MAX_RELAY_INTENT_LIFETIME_MS } from '@adea-ai/types/pi-device-relay'
+import { MAX_RELAY_CLOCK_SKEW_MS } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import type {
   createRelayDeviceCall,
   createRelayQueuedDeviceCall,
   RelayDeviceAnswer,
 } from './relay-device-fetch.js'
+import { isRecord } from './record.js'
 
 /**
  * The hand-off target a dispatch asks the Control Plane to bind to the intent (the shape of its
@@ -318,6 +321,30 @@ const LEAD = '/v3/pi-durable/lead-dispatches'
 const INTENT_PATH = '/v1/relay/lead-intents'
 /** A queued prepare needs at least this long before the intent expires to be worth keeping. */
 const QUEUED_PREPARE_MIN_MS = 60_000
+
+/**
+ * Refuses, before anything is sent, an intent the machine would refuse for its age: one whose
+ * `expiresAt` passed more than the relay's clock skew ago (`RELAY_INTENT_EXPIRED`, which a machine
+ * also answers, as 410), or one that lies further ahead than any sender gives an intent
+ * (`RELAY_INTENT_INVALID`). The skew is allowed on both sides, as the machine allows it, so a
+ * session whose clock runs a little ahead never refuses what the machine would still take.
+ */
+export function assertRelayIntentLive(intent: Pick<RelayLeadIntent, 'expiresAt'>, nowMs: number) {
+  const expiresAt = Date.parse(intent.expiresAt)
+  if (!Number.isFinite(expiresAt)) throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
+  if (expiresAt + MAX_RELAY_CLOCK_SKEW_MS <= nowMs)
+    throw new RelayLeadError('RELAY_INTENT_EXPIRED', 0)
+  if (expiresAt > nowMs + MAX_RELAY_INTENT_LIFETIME_MS + MAX_RELAY_CLOCK_SKEW_MS)
+    throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
+}
+
+/** A refusal for the intent's age, from this session's own check or from the machine. */
+export function isRelayIntentExpired(error: unknown): boolean {
+  return (
+    error instanceof RelayLeadError &&
+    (error.code === 'RELAY_INTENT_EXPIRED' || error.status === 410)
+  )
+}
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const CODE = /^[A-Z][A-Z0-9_]{2,63}$/
 const LEAD_TURN_EVENTS_CONTRACT_VERSION = 1
@@ -400,9 +427,6 @@ async function sha256Hex(value: string) {
   )
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** The machine and workspace a session's Control Plane envelopes go to. */
 export type RelayControlOptions = Readonly<{
@@ -970,10 +994,6 @@ export function createRelayLeadClient(
 ) {
   const { post, read, command, commandRequest } = relayControlCalls(options)
   const now = options.now ?? Date.now
-  /**
-   * Each question's unsettled attempt, so a retry is the very command its first attempt sent: the
-   * same instant, command id and sealed bytes.
-   */
   /** Each approval's unsettled decision, so a retry repeats the same command and decision id. */
   const approvalAttempts = new Map<
     string,
@@ -989,6 +1009,10 @@ export function createRelayLeadClient(
       payload: Record<string, unknown>
     }>
   >()
+  /**
+   * Each question's unsettled attempt, so a retry is the very command its first attempt sent: the
+   * same instant, command id and sealed bytes.
+   */
   const answerAttempts = new Map<
     string,
     Readonly<{
@@ -1011,6 +1035,7 @@ export function createRelayLeadClient(
     async deliverIntent(intent: RelayLeadIntent): Promise<void> {
       if (intent.workspaceId !== options.workspaceId)
         throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
+      assertRelayIntentLive(intent, now())
       const { data } = await post(INTENT_PATH, 'relay.lead-intent', { intent })
       if (data.intentId !== intent.intentId)
         throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
@@ -1025,6 +1050,7 @@ export function createRelayLeadClient(
       if (!options.queued) throw new RelayLeadError('RELAY_DEVICE_OFFLINE', 409)
       if (intent.workspaceId !== options.workspaceId)
         throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
+      assertRelayIntentLive(intent, now())
       const lifetimeMs = Date.parse(intent.expiresAt) - now()
       if (!(lifetimeMs > QUEUED_PREPARE_MIN_MS))
         throw new RelayLeadError('RELAY_DEVICE_OFFLINE', 409)

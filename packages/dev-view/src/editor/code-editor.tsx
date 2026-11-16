@@ -5,7 +5,7 @@
  * identity, and deterministic save-conflict handling — Reload (discard local
  * edits) or explicit Overwrite, never a silent clobber.
  */
-import type { FileEntry, FileIdentity } from '@adea-ai/types/dev-runtime'
+import type { DevStreamGrant, FileEntry, FileIdentity } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { RefreshCw, Save } from 'lucide-solid'
 import { For, Show, createEffect, onCleanup, onMount, createSignal, type JSX } from 'solid-js'
@@ -150,8 +150,13 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     save: () => save(),
   })
 
+  // A load is superseded by a newer one (Reload) or by closing the editor; a
+  // superseded load must not mount a CodeMirror view nothing would destroy.
+  let loads = 0
+  let disposed = false
+
   onMount(() => {
-    void load()
+    void load(props.identity)
     const stopPreferences = subscribeEditorPreferences(() => {
       const preferences = editorPreferences()
       mirror()?.setLineWrapping(preferences.wordWrap)
@@ -163,6 +168,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   })
 
   onCleanup(() => {
+    disposed = true
     autosave.dispose()
     membership?.leave()
     mirror()?.destroy()
@@ -189,11 +195,30 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     handle.revealLine(reveal.line, reveal.column)
   })
 
-  async function readWindow(): Promise<FileReadReply> {
-    return executeOperation<FileReadReply>(
+  function scopeOf() {
+    const scope = props.runtime.preferenceScope?.()
+    if (!scope) throw { error: { code: 'unauthenticated', message: 'runtime scope missing' } }
+    return scope
+  }
+
+  function transportOf() {
+    const transport = streamTransportOf(props.runtime)
+    if (!transport)
+      throw {
+        error: { code: 'capability_unavailable', retryable: false, message: 'no stream transport' },
+      }
+    return transport
+  }
+
+  /** The operation on this file: its worktree path and the worktree resource. */
+  function onFile<T>(
+    operation: Parameters<typeof executeOperation>[2],
+    body: Record<string, unknown> = {}
+  ): Promise<T> {
+    return executeOperation<T>(
       props.runtime,
       scopeOf(),
-      'dev.files.read',
+      operation,
       {
         worktreeId: props.worktree.worktreeId,
         path: {
@@ -201,6 +226,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
           rootIdentity: props.worktree.rootIdentity,
           relativePath: props.relativePath,
         },
+        ...body,
       },
       {
         kind: 'workspace_root',
@@ -210,21 +236,23 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     )
   }
 
-  function scopeOf() {
-    const scope = props.runtime.preferenceScope?.()
-    if (!scope) throw { error: { code: 'unauthenticated', message: 'runtime scope missing' } }
-    return scope
+  /** The file's identity on disk now. */
+  async function liveIdentity(): Promise<FileIdentity> {
+    return (await onFile<{ identity: FileIdentity }>('dev.files.stat')).identity
   }
 
-  /** `fromPeer`: start from the text another pane already holds for this file. */
-  async function load(fromPeer = true): Promise<void> {
+  /** Opens the file as `identity` describes it: its size picks the read path. */
+  async function load(identity: FileIdentity, fromPeer = true): Promise<void> {
+    const ticket = (loads += 1)
+    const current = () => !disposed && ticket === loads
     try {
       setStatus('loading')
-      const streamSized = Number(props.identity.size) > CONTROL_INLINE_MAX
+      const size = Number(identity.size)
       const read =
-        streamSized && Number(props.identity.size) <= FILE_STREAM_MAX
-          ? await streamOpen()
-          : await readWindow()
+        size > CONTROL_INLINE_MAX && size <= FILE_STREAM_MAX
+          ? await streamOpen(identity)
+          : await onFile<FileReadReply>('dev.files.read')
+      if (!current()) return
       // (Re)loading pins the disk identity and clears any conflict — the
       // Reload resolution's model transition; local edits are dropped here.
       setCas(editorCasAfterReload(read.entry.identity))
@@ -255,6 +283,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       setDocument(parsed)
       setReadOnlyReason(undefined)
       const { createMirror } = await import('./editor-mirror')
+      if (!current()) return
       setStatus('ready')
       const container = surfaceElement
       if (!container) return
@@ -286,6 +315,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       if (sharedText !== undefined && sharedText !== parsed.text) setDirty(true)
       void loadGitBase(handle, parsed.text)
     } catch (reply) {
+      if (!current()) return
       setNotice(describeError(reply))
       setStatus('failed')
     }
@@ -322,36 +352,15 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     }
   }
 
-  /** Bulk open: mint a file-bytes-v1 read grant, pump the bytes through the
-   *  lazy stream model, and feed them through the same document pipeline. */
-  async function streamOpen(): Promise<FileReadReply> {
-    const scope = props.runtime.preferenceScope?.()
-    if (!scope) throw { error: { code: 'unauthenticated', message: 'runtime scope missing' } }
-    const transport = streamTransportOf(props.runtime)
-    if (!transport)
-      throw {
-        error: { code: 'capability_unavailable', retryable: false, message: 'no stream transport' },
-      }
-    const grant = await executeOperation<import('@adea-ai/types/dev-runtime').DevStreamGrant>(
-      props.runtime,
-      scope,
-      'dev.files.readStream',
-      {
-        worktreeId: props.worktree.worktreeId,
-        path: {
-          worktreeId: props.worktree.worktreeId,
-          rootIdentity: props.worktree.rootIdentity,
-          relativePath: props.relativePath,
-        },
-        expectedIdentity: cas().pinnedIdentity,
-        direction: 'read',
-      },
-      {
-        kind: 'workspace_root',
-        id: props.worktree.worktreeId,
-        generation: props.worktree.generation,
-      }
-    )
+  /** Bulk open: mint a file-bytes-v1 read grant pinned to `identity`, pump the
+   *  bytes through the lazy stream model, and feed them through the same
+   *  document pipeline. The read is refused if the file is no longer `identity`. */
+  async function streamOpen(identity: FileIdentity): Promise<FileReadReply> {
+    const transport = transportOf()
+    const grant = await onFile<DevStreamGrant>('dev.files.readStream', {
+      expectedIdentity: identity,
+      direction: 'read',
+    })
     const { readFileViaStream } = await import('../files/file-stream')
     const bytes = await readFileViaStream(transport, grant)
     const entry: FileEntry = {
@@ -360,7 +369,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         rootIdentity: props.worktree.rootIdentity,
         relativePath: props.relativePath,
       },
-      identity: props.identity,
+      identity,
       kind: 'file',
       size: String(bytes.byteLength),
       observedAt: new Date().toISOString(),
@@ -397,29 +406,11 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   }
 
   async function controlSave(content: Uint8Array): Promise<FileIdentity> {
-    const scope = props.runtime.preferenceScope?.()
-    if (!scope) throw { error: { code: 'unauthenticated', message: 'runtime scope missing' } }
-    const written = await executeOperation<{ entry: { identity: FileIdentity } }>(
-      props.runtime,
-      scope,
-      'dev.files.write',
-      {
-        worktreeId: props.worktree.worktreeId,
-        path: {
-          worktreeId: props.worktree.worktreeId,
-          rootIdentity: props.worktree.rootIdentity,
-          relativePath: props.relativePath,
-        },
-        expectedIdentity: cas().pinnedIdentity,
-        content,
-        eolPolicy: 'preserve',
-      },
-      {
-        kind: 'workspace_root',
-        id: props.worktree.worktreeId,
-        generation: props.worktree.generation,
-      }
-    )
+    const written = await onFile<{ entry: { identity: FileIdentity } }>('dev.files.write', {
+      expectedIdentity: cas().pinnedIdentity,
+      content,
+      eolPolicy: 'preserve',
+    })
     return written.entry.identity
   }
 
@@ -427,84 +418,25 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
    *  the provider's atomic rename replaces the file only after a byte-exact,
    *  digest-exact transfer. Returns the live identity for the next CAS. */
   async function streamSave(content: Uint8Array): Promise<FileIdentity> {
-    const scope = props.runtime.preferenceScope?.()
-    if (!scope) throw { error: { code: 'unauthenticated', message: 'runtime scope missing' } }
-    const transport = streamTransportOf(props.runtime)
-    if (!transport)
-      throw {
-        error: { code: 'capability_unavailable', retryable: false, message: 'no stream transport' },
-      }
-    const grant = await executeOperation<import('@adea-ai/types/dev-runtime').DevStreamGrant>(
-      props.runtime,
-      scope,
-      'dev.files.writeStream',
-      {
-        worktreeId: props.worktree.worktreeId,
-        path: {
-          worktreeId: props.worktree.worktreeId,
-          rootIdentity: props.worktree.rootIdentity,
-          relativePath: props.relativePath,
-        },
-        expectedIdentity: cas().pinnedIdentity,
-        byteLength: String(content.byteLength),
-        contentSha256: await sha256Hex(content),
-        eolPolicy: 'preserve',
-        direction: 'write',
-      },
-      {
-        kind: 'workspace_root',
-        id: props.worktree.worktreeId,
-        generation: props.worktree.generation,
-      }
-    )
+    const transport = transportOf()
+    const grant = await onFile<DevStreamGrant>('dev.files.writeStream', {
+      expectedIdentity: cas().pinnedIdentity,
+      byteLength: String(content.byteLength),
+      contentSha256: await sha256Hex(content),
+      eolPolicy: 'preserve',
+      direction: 'write',
+    })
     const { writeFileViaStream } = await import('../files/file-stream')
     await writeFileViaStream(transport, grant, content)
-    const live = await executeOperation<{ identity: FileIdentity }>(
-      props.runtime,
-      scope,
-      'dev.files.stat',
-      {
-        worktreeId: props.worktree.worktreeId,
-        path: {
-          worktreeId: props.worktree.worktreeId,
-          rootIdentity: props.worktree.rootIdentity,
-          relativePath: props.relativePath,
-        },
-      },
-      {
-        kind: 'workspace_root',
-        id: props.worktree.worktreeId,
-        generation: props.worktree.generation,
-      }
-    )
-    return live.identity
+    return liveIdentity()
   }
 
   /** The explicit overwrite resolution: observe the live identity, pin it,
    *  then retry the save as a fresh compare-and-swap. */
   async function overwrite(): Promise<void> {
-    const scope = props.runtime.preferenceScope?.()
-    if (!scope) return
+    if (!props.runtime.preferenceScope?.()) return
     try {
-      const stat = await executeOperation<{ identity: FileIdentity }>(
-        props.runtime,
-        scope,
-        'dev.files.stat',
-        {
-          worktreeId: props.worktree.worktreeId,
-          path: {
-            worktreeId: props.worktree.worktreeId,
-            rootIdentity: props.worktree.rootIdentity,
-            relativePath: props.relativePath,
-          },
-        },
-        {
-          kind: 'workspace_root',
-          id: props.worktree.worktreeId,
-          generation: props.worktree.generation,
-        }
-      )
-      setCas(editorCasAfterOverwritePin(stat.identity))
+      setCas(editorCasAfterOverwritePin(await liveIdentity()))
       await save()
     } catch (reply) {
       setNotice(describeError(reply))
@@ -517,7 +449,15 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     setMirror(undefined)
     setDirty(false)
     setNotice(undefined)
-    await load(false)
+    let identity: FileIdentity
+    try {
+      identity = await liveIdentity()
+    } catch (reply) {
+      setNotice(describeError(reply))
+      return
+    }
+    if (disposed) return
+    await load(identity)
     const handle = mirror()
     if (options.broadcast !== false && handle)
       membership?.baseline({

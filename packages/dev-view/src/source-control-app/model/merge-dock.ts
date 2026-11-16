@@ -22,6 +22,7 @@ import {
   hasConflicts,
   isBehind,
   reviewFacet,
+  sameLogin,
   viewerIsAuthor,
   viewerIsRequested,
   viewerReviewedHead,
@@ -101,8 +102,6 @@ export function mergeDock(
     merge: mergeControl(pr, method, capabilities, conflicts, behind),
   }
 }
-
-const sameLogin = (left: string, right: string) => left.toLowerCase() === right.toLowerCase()
 
 /** "Your review is requested · dana approved · Waiting on rhea." The
  *  viewer's own pending request leads, because it is the one thing on the

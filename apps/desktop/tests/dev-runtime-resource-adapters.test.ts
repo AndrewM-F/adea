@@ -281,23 +281,23 @@ function scriptedGit(rows: Record<string, { exitCode: number; stdout: string }>)
 }
 
 describe('cleanup worktree facts', () => {
-  test('unknown worktrees and unreadable stores return undefined (fail closed)', () => {
+  test('unknown worktrees and unreadable stores return undefined (fail closed)', async () => {
     const git = scriptedGit({})
     const facts = createCleanupWorktreeFacts({
       worktrees: fakeSource({ throwOnGet: true }),
       scope: SCOPE,
       runGit: git.runGit,
     })
-    expect(facts('wt-1')).toBeUndefined()
+    expect(await facts('wt-1')).toBeUndefined()
     const absent = createCleanupWorktreeFacts({
       worktrees: fakeSource({}),
       scope: SCOPE,
       runGit: git.runGit,
     })
-    expect(absent('wt-unknown')).toBeUndefined()
+    expect(await absent('wt-unknown')).toBeUndefined()
   })
 
-  test('maps clean, pushed, lease, and archive facts onto the policy contract', () => {
+  test('maps clean, pushed, lease, and archive facts onto the policy contract', async () => {
     const git = scriptedGit({
       'status --porcelain': { exitCode: 0, stdout: '' },
       'rev-parse --verify --quiet feature@{upstream}': { exitCode: 0, stdout: 'sha' },
@@ -315,7 +315,7 @@ describe('cleanup worktree facts', () => {
       runGit: git.runGit,
       clock: () => new Date('2026-09-21T00:00:00.000Z'),
     })
-    const observed = facts('wt-1')
+    const observed = await facts('wt-1')
     // Upstream known, ahead 0 → pushed. One live lease (the expired view
     // holds nothing). Not archived.
     expect(observed).toEqual({
@@ -334,7 +334,7 @@ describe('cleanup worktree facts', () => {
     expect(leased.blockers[0]).toMatchObject({ code: 'leased' })
   })
 
-  test('a dirty tree, unpushed branch, and archived-at timestamp are observed truthfully', () => {
+  test('a dirty tree, unpushed branch, and archived-at timestamp are observed truthfully', async () => {
     const git = scriptedGit({
       'status --porcelain': { exitCode: 0, stdout: ' M file\n' },
       'rev-parse --verify --quiet feature@{upstream}': { exitCode: 1, stdout: '' },
@@ -353,7 +353,7 @@ describe('cleanup worktree facts', () => {
       runGit: git.runGit,
       clock: () => new Date('2026-09-20T01:00:00.000Z'),
     })
-    const observed = facts('wt-1')
+    const observed = await facts('wt-1')
     expect(observed).toEqual({
       clean: 'false',
       pushed: 'false',
@@ -366,7 +366,7 @@ describe('cleanup worktree facts', () => {
     expect(stricter.matched).toBe(false)
   })
 
-  test('a failed git command or missing branch leaves the fact absent, never false-positive', () => {
+  test('a failed git command or missing branch leaves the fact absent, never false-positive', async () => {
     const git = scriptedGit({
       // status fails outright.
       'status --porcelain': { exitCode: 128, stdout: '' },
@@ -376,7 +376,7 @@ describe('cleanup worktree facts', () => {
       scope: SCOPE,
       runGit: git.runGit,
     })
-    const observed = facts('wt-1')
+    const observed = await facts('wt-1')
     // No `clean` and no `pushed`: unprovable, so the predicates fail closed.
     expect(observed).toEqual({ active_leases: '0', archived_seconds: '0' })
     const evaluation = evaluatePredicates([{ kind: 'clean' }, { kind: 'pushed' }], observed ?? {})
@@ -396,10 +396,111 @@ describe('cleanup worktree facts', () => {
         throw new Error(`unexpected git call: ${args.join(' ')}`)
       },
     })
-    const branchlessFacts = branchless('wt-1')
+    const branchlessFacts = await branchless('wt-1')
     // Push state is unprovable without a branch ref (absent); the working
     // tree clean fact is still observed.
     expect(branchlessFacts?.['pushed']).toBeUndefined()
     expect(branchlessFacts?.['clean']).toBe('true')
+  })
+})
+
+describe('cleanup worktree facts: merge journal and the production git runner', () => {
+  test('a merged journal record is verified against its target ref and cited by token', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cleanup-facts-journal-'))
+    try {
+      const journal = join(dir, 'merge-records.json')
+      writeFileSync(
+        journal,
+        JSON.stringify({
+          schemaVersion: 1,
+          records: [
+            {
+              token: 'tok-old',
+              worktreeId: 'wt-1',
+              state: 'merged',
+              sourceBranch: 'refs/heads/feature',
+              targetRef: 'refs/heads/main',
+              publishedSha: 'old',
+              repoPath: '/repo',
+              updatedAt: '2026-09-01T00:00:00.000Z',
+            },
+            {
+              token: 'tok-new',
+              worktreeId: 'wt-1',
+              state: 'merged',
+              sourceBranch: 'refs/heads/feature',
+              targetRef: 'refs/heads/main',
+              publishedSha: 'new',
+              repoPath: '/repo',
+              updatedAt: '2026-09-02T00:00:00.000Z',
+            },
+          ],
+        })
+      )
+      const git = scriptedGit({
+        'status --porcelain': { exitCode: 0, stdout: '' },
+        'merge-base --is-ancestor new refs/heads/main': { exitCode: 0, stdout: '' },
+      })
+      const facts = createCleanupWorktreeFacts({
+        worktrees: fakeSource({ record: structuredClone(RECORD), leaseStates: [] }),
+        scope: SCOPE,
+        mergeRecordsPath: journal,
+        runGit: git.runGit,
+      })
+      const observed = await facts('wt-1')
+      expect(observed?.['pr_merged']).toBe('true')
+      expect(observed?.['pr_merged_source']).toBe('merge-record:tok-new')
+      const missing = createCleanupWorktreeFacts({
+        worktrees: fakeSource({ record: structuredClone(RECORD), leaseStates: [] }),
+        scope: SCOPE,
+        mergeRecordsPath: join(dir, 'absent.json'),
+        runGit: git.runGit,
+      })
+      expect((await missing('wt-1'))?.['pr_merged']).toBeUndefined()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('observes a real checkout without holding the event loop while git answers', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cleanup-facts-git-'))
+    try {
+      const git = (...args: string[]) =>
+        Bun.spawnSync(['git', ...args], { cwd: dir, stdout: 'ignore', stderr: 'ignore' })
+      git('init', '-q', '-b', 'main')
+      writeFileSync(join(dir, 'file.txt'), 'one\n')
+      git('add', '-A')
+      git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init')
+      git('branch', 'feature')
+      const facts = createCleanupWorktreeFacts({
+        worktrees: fakeSource({
+          record: { ...structuredClone(RECORD), canonicalRoot: dir },
+          leaseStates: [],
+        }),
+        scope: SCOPE,
+      })
+      let ticked = false
+      setTimeout(() => {
+        ticked = true
+      }, 0)
+      const observed = await facts('wt-1')
+      expect(ticked).toBe(true)
+      expect(observed).toMatchObject({ clean: 'true', pushed: 'false', active_leases: '0' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('the production process sampler', () => {
+  test('samples a live process without holding the event loop while ps answers', async () => {
+    const sample = createProcessSampler()
+    let ticked = false
+    setTimeout(() => {
+      ticked = true
+    }, 0)
+    const samples = await sample([process.pid])
+    expect(ticked).toBe(true)
+    expect(samples.map((entry) => entry.pid)).toEqual([process.pid])
   })
 })

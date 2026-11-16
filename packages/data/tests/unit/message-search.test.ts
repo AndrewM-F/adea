@@ -1,8 +1,14 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import type { MessageSummary } from '@adea-ai/types'
 import { QueryClient } from '@tanstack/solid-query'
 
-import { messageQueryKeys, searchOpenedMessages } from '../../src/index'
+import {
+  channelQueryKeys,
+  messageKeyChannel,
+  messageQueryKeys,
+  readStateQueryKeys,
+  searchOpenedMessages,
+} from '../../src/index'
 
 const workspaceId = 'workspace-1'
 
@@ -60,4 +66,16 @@ test('searches the opened history newest first, using only the newest version of
     searchOpenedMessages(client, workspaceId, 'lumen', { channelId: 'channel-a', limit: 1 })
   ).toEqual([{ message: expect.objectContaining({ id: 'm6' }), snippet: 'a lumen reply' }])
   expect(searchOpenedMessages(client, workspaceId, 'l')).toEqual([])
+})
+
+describe('messageKeyChannel', () => {
+  test('names the channel of every message query key and nothing else', () => {
+    expect(messageKeyChannel(messageQueryKeys.all('w', 'c'))).toBe('c')
+    expect(messageKeyChannel(messageQueryKeys.list('w', 'c'))).toBe('c')
+    expect(messageKeyChannel(messageQueryKeys.page('w', 'c', { limit: 50 }))).toBe('c')
+    expect(messageKeyChannel(messageQueryKeys.detail('w', 'm'))).toBeUndefined()
+    expect(messageKeyChannel(channelQueryKeys.detail('w', 'c'))).toBeUndefined()
+    expect(messageKeyChannel(channelQueryKeys.list('w'))).toBeUndefined()
+    expect(messageKeyChannel(readStateQueryKeys.detail('w'))).toBeUndefined()
+  })
 })

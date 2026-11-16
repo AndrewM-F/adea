@@ -642,10 +642,14 @@ describe('test suite boundaries', () => {
 
     expect(packageJson.scripts['test:integration']).toBe('bun scripts/integration-shard-entry.mjs')
     const base = pipeline['.adea-db-proof']!
-    // Ready merge requests only, and a prose-docs-only change skips the proof.
-    expect(base.rules![0]).toEqual(['.adea-rules', 'skip-main-push'])
+    // The full proof is excluded from MR pipelines and retained for qualification.
+    expect(base.rules![0]).toEqual({
+      if: '$CI_PIPELINE_SOURCE == "merge_request_event"',
+      when: 'never',
+    })
+    expect(base.rules![1]).toEqual(['.adea-rules', 'skip-main-push'])
     // Only a change that can reach a proof runs it; the list must keep covering every input.
-    const changes = (base.rules![1] as { changes: string[] }).changes
+    const changes = (base.rules![2] as { changes: string[] }).changes
     for (const path of [
       '.gitlab-ci.yml',
       'bun.lock',
@@ -678,7 +682,7 @@ describe('test suite boundaries', () => {
     for (const file of ['apps/desktop/src/bun/index.ts', 'docs/guide.md', 'apps/mobile/app.json']) {
       expect(matches(file)).toBe(false)
     }
-    expect(base.rules).toHaveLength(2)
+    expect(base.rules).toHaveLength(3)
     expect(pipeline['.adea-db-proof-selection']!.script!.join('\n')).toContain(
       'node scripts/ci-lane-selection.mjs database'
     )
@@ -696,7 +700,7 @@ describe('test suite boundaries', () => {
     }
   })
 
-  test('runs four E2E shards and two integration shards in the GitLab merge request pipeline', () => {
+  test('retains four E2E and two integration shards for qualification', () => {
     const config = Bun.YAML.parse(
       readFileSync(resolve(root, '.github/code-foundry.yml'), 'utf8')
     ) as { e2e_shards: number }
@@ -717,9 +721,19 @@ describe('test suite boundaries', () => {
       INTEGRATION_SHARD_INDEX: '$CI_NODE_INDEX',
       INTEGRATION_TOTAL_SHARDS: '2',
     })
-    // Ready merge requests only: never on drafts, release merge requests or main pushes.
-    for (const job of ['integration', 'e2e', 'sim-frame-host', 'cloudflare-preview-guard']) {
-      expect(pipeline[job]!.rules![0]).toEqual(['.adea-rules', 'skip-main-push'])
+    for (const job of ['integration', 'e2e']) {
+      expect(pipeline[job]!.rules![0]).toEqual({
+        if: '$CI_PIPELINE_SOURCE == "merge_request_event"',
+        when: 'never',
+      })
+      expect(pipeline[job]!.rules![1]).toEqual(['.adea-rules', 'skip-main-push'])
+    }
+    for (const job of ['sim-frame-host', 'cloudflare-preview-guard']) {
+      expect(pipeline[job]!.rules![0]).toEqual({
+        if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"',
+        when: 'never',
+      })
+      expect(pipeline[job]!.rules![1]).toEqual(['.adea-rules', 'skip-main-push'])
     }
   })
 

@@ -57,6 +57,19 @@ export type WorkspaceAuthorizationDependencies = Readonly<{
   ): Promise<Readonly<{ role: WorkspaceRole; deletionPending?: boolean }> | null>
 }>
 
+const rolePermissionSets = Object.freeze({
+  owner: new Set<WorkspacePermission>(workspaceRolePermissions.owner),
+  admin: new Set<WorkspacePermission>(workspaceRolePermissions.admin),
+  member: new Set<WorkspacePermission>(workspaceRolePermissions.member),
+})
+
+const deletionPendingPermissions = new Set<WorkspacePermission>([
+  'workspace.read',
+  'workspace.events.read',
+  'membership.read',
+  'workspace.delete',
+])
+
 const privilegedPermissions = new Set<WorkspacePermission>([
   'billing.manage',
   'membership.manage',
@@ -86,11 +99,8 @@ export async function authorizeWorkspaceAction(
   })
   const allowed = Boolean(
     membership &&
-    (!membership.deletionPending ||
-      ['workspace.read', 'workspace.events.read', 'membership.read', 'workspace.delete'].includes(
-        request.permission
-      )) &&
-    new Set<WorkspacePermission>(workspaceRolePermissions[membership.role]).has(request.permission)
+    (!membership.deletionPending || deletionPendingPermissions.has(request.permission)) &&
+    rolePermissionSets[membership.role].has(request.permission)
   )
 
   if (dependencies.audit && (!allowed || privilegedPermissions.has(request.permission))) {

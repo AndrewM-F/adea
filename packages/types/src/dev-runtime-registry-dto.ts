@@ -438,7 +438,7 @@ export function decodeProject(value: unknown): Project {
 export function decodeNewProjectResult(value: unknown, path = 'reply.value'): NewProjectResult {
   const item = record(value, path)
   exactKeys(item, ['project', 'workspaceRoot'], ['commitError'], path)
-  decodeProject(item.project)
+  decodeRegistryDto('Project', item.project, `${path}.project`)
   stringValue(item.workspaceRoot, `${path}.workspaceRoot`, 1, 4096)
   if (item.commitError !== undefined) stringValue(item.commitError, `${path}.commitError`, 1, 4096)
   return value as NewProjectResult

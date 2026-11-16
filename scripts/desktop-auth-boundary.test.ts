@@ -120,6 +120,9 @@ describe('desktop shell auth commands', () => {
 describe('desktop packaging and single-UI client boundary', () => {
   test('builds the single UI from the web workspace before the shell bundles it', async () => {
     const manifest = JSON.parse(await readFile(join(root, 'apps/desktop/package.json'), 'utf8'))
+    const apiManifest = JSON.parse(
+      await readFile(join(root, 'packages/api-client/package.json'), 'utf8')
+    )
     const clientBuild = await readFile(join(root, 'apps/desktop/scripts/client.mjs'), 'utf8')
     const shellRunner = await readFile(join(root, 'apps/desktop/scripts/shell.mjs'), 'utf8')
     const webBuild = await readFile(join(root, 'apps/web/vite.desktop.config.ts'), 'utf8')
@@ -135,20 +138,26 @@ describe('desktop packaging and single-UI client boundary', () => {
       '@adea-ai/auth': 'workspace:*',
       '@adea-ai/dev-view': 'workspace:*',
       // The device relay's signed keyrings and sealed envelopes.
-      '@adea-ai/runtime-gateway-protocol': '1.17.3',
+      '@adea-ai/runtime-gateway-protocol':
+        apiManifest.dependencies['@adea-ai/runtime-gateway-protocol'],
       // The host notification preference projection shared with the web client.
       '@adea-ai/types': 'workspace:*',
     })
     expect(manifest.devDependencies).toBeUndefined()
     // The client build is the web app's own build pipeline, preceded by the
     // build of the workspace packages the web app consumes.
-    expect(clientBuild).toContain("'bun', ['run', 'build:web-deps']")
+    expect(clientBuild).toContain("'bun', ['run', 'build:desktop-client-deps']")
     expect(clientBuild).toContain("'desktop:build'")
     expect(clientBuild).toContain('ADEA_DESKTOP_CLOUD_ORIGIN')
     // The SPA output is what the shell's static server serves; no second client.
     expect(webBuild).toContain('spa: { enabled: true')
     expect(webBuild).toContain("outDir: 'dist-desktop'")
-    expect(webBuild).toContain('forbiddenClientModule')
+    // The client boundary check lives in the bundle rules both web builds share.
+    expect(webBuild).toContain("from './start/client-bundle.ts'")
+    expect(webBuild).toContain('protectClientGraph()')
+    expect(await readFile(join(root, 'apps/web/start/client-bundle.ts'), 'utf8')).toContain(
+      'forbiddenClientModule'
+    )
     // The client build runs before the shell bundling step.
     expect(shellRunner).toContain("['run', 'shell:client:build']")
     expect(shellRunner.indexOf("['run', 'shell:client:build']")).toBeLessThan(
@@ -300,7 +309,7 @@ describe('desktop packaging and single-UI client boundary', () => {
     // a marketplace route that resolves without `createTemporary` answers 401
     // for the very session bootstrap just created, which surfaces as an
     // empty "Plugin catalog unavailable" dialog for every guest.
-    for (const route of ['catalog', 'install', 'install-plan']) {
+    for (const route of ['catalog', 'install']) {
       const source = await readFile(
         join(root, `apps/web/src/start/routes/api/marketplace/${route}.ts`),
         'utf8'
@@ -543,7 +552,8 @@ describe('desktop packaging and single-UI client boundary', () => {
     // The desktop build enforces the same boundary mechanically; this test
     // pins the plugin wiring in the build that produces the shell's client.
     const webBuild = await readFile(join(root, 'apps/web/vite.desktop.config.ts'), 'utf8')
-    expect(webBuild).toContain('protectClientGraph')
-    expect(webBuild).toContain('Server-only or framework-server module in client')
+    expect(webBuild).toContain('protectClientGraph()')
+    const bundleRules = await readFile(join(root, 'apps/web/start/client-bundle.ts'), 'utf8')
+    expect(bundleRules).toContain('Server-only or framework-server module in client')
   })
 })

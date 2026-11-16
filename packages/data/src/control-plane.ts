@@ -5,7 +5,8 @@ import type {
   ApiProviderKeyRotateInput,
   ApiSkillPublishInput,
 } from '@adea-ai/api-client'
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/solid-query'
+import { type QueryClient, useMutation, useQueryClient } from '@tanstack/solid-query'
+import { useQuery } from './use-query'
 
 /**
  * Workspace Skills (ADR 0013), served by the Control Plane through Adea's

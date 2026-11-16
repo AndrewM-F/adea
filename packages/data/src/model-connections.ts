@@ -6,7 +6,10 @@ import type {
   ApiModelConnectionCreateInput,
   ApiModelConnectionRevokeInput,
 } from '@adea-ai/api-client/model-connections'
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/solid-query'
+import { type QueryClient, useMutation, useQueryClient } from '@tanstack/solid-query'
+import { useQuery } from './use-query'
+
+import { clientIdentity } from './client-identity'
 
 export const modelConnectionsQueryKeys = {
   all: (workspaceId: string) => ['workspaces', workspaceId, 'model-connections'] as const,
@@ -22,41 +25,26 @@ export const modelConnectionsQueryKeys = {
       binding?.selectionRef ?? '',
       binding?.selectionRevision ?? 0,
     ] as const,
-  listForClient: (workspaceId: string, clientIdentity: number) =>
-    [...modelConnectionsQueryKeys.list(workspaceId), 'client', clientIdentity] as const,
-  defaultsForClient: (workspaceId: string, clientIdentity: number) =>
-    [...modelConnectionsQueryKeys.defaults(workspaceId), 'client', clientIdentity] as const,
+  listForClient: (workspaceId: string, clientKey: number) =>
+    [...modelConnectionsQueryKeys.list(workspaceId), 'client', clientKey] as const,
+  defaultsForClient: (workspaceId: string, clientKey: number) =>
+    [...modelConnectionsQueryKeys.defaults(workspaceId), 'client', clientKey] as const,
   fundingForClient: (
     workspaceId: string,
     binding: ApiModelFundingBinding | undefined,
-    clientIdentity: number
-  ) =>
-    [...modelConnectionsQueryKeys.funding(workspaceId, binding), 'client', clientIdentity] as const,
+    clientKey: number
+  ) => [...modelConnectionsQueryKeys.funding(workspaceId, binding), 'client', clientKey] as const,
 }
 
 // A signed client can be replaced while the workspace remains selected (for
 // example after reconnecting). Inventory responses are authority-scoped to
-// that client, so sharing the workspace-only cache entry would expose the
-// previous client's model data to the replacement client. Defaults and funding
-// are also authority-scoped, even when the workspace and execution match.
-const modelClientIdentities = new WeakMap<object, number>()
-let nextModelClientIdentity = 0
-
-function modelClientIdentity(client: AgentHqModelConnectionsClient): number {
-  let identity = modelClientIdentities.get(client)
-  if (identity === undefined) {
-    identity = ++nextModelClientIdentity
-    modelClientIdentities.set(client, identity)
-  }
-  return identity
-}
-
+// that client, so every key carries `clientIdentity(client)`: sharing the
+// workspace-only entry would expose the previous client's model data to the
+// replacement client. Defaults and funding are also authority-scoped, even when
+// the workspace and execution match.
 export const modelConnectionsQueryOptions = {
   list: (client: AgentHqModelConnectionsClient, workspaceId?: string, enabled = true) => ({
-    queryKey: modelConnectionsQueryKeys.listForClient(
-      workspaceId ?? '',
-      modelClientIdentity(client)
-    ),
+    queryKey: modelConnectionsQueryKeys.listForClient(workspaceId ?? '', clientIdentity(client)),
     queryFn: () => client.listModelConnections(workspaceId!),
     enabled: Boolean(workspaceId) && enabled,
     retry: false,
@@ -64,7 +52,7 @@ export const modelConnectionsQueryOptions = {
   defaults: (client: AgentHqModelConnectionsClient, workspaceId?: string, enabled = true) => ({
     queryKey: modelConnectionsQueryKeys.defaultsForClient(
       workspaceId ?? '',
-      modelClientIdentity(client)
+      clientIdentity(client)
     ),
     queryFn: () => client.getWorkspaceModelDefaults(workspaceId!),
     enabled: Boolean(workspaceId) && enabled,
@@ -79,7 +67,7 @@ export const modelConnectionsQueryOptions = {
     queryKey: modelConnectionsQueryKeys.fundingForClient(
       workspaceId ?? '',
       binding,
-      modelClientIdentity(client)
+      clientIdentity(client)
     ),
     queryFn: () => client.getModelSelectionFunding(workspaceId!, binding!),
     enabled: Boolean(workspaceId && binding) && enabled,

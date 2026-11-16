@@ -54,6 +54,8 @@ function makeHarness(
   const sockets: FakeServer[] = []
   const contexts: TerminalAttachContext[] = []
   const output: Array<{ sequence: string; text: string }> = []
+  /** Output and repaint resets, in the order the terminal would see them. */
+  const timeline: string[] = []
   const states: string[] = []
   const gaps: Array<{ expected: string; received: string }> = []
   const resyncs: string[] = []
@@ -124,7 +126,12 @@ function makeHarness(
   const transport = createTerminalTransport({
     connect,
     heartbeatMode: harnessOptions.heartbeatMode,
-    onOutput: (sequence, bytes) => output.push({ sequence, text: new TextDecoder().decode(bytes) }),
+    onOutput: (sequence, bytes) => {
+      const text = new TextDecoder().decode(bytes)
+      output.push({ sequence, text })
+      timeline.push(`output ${text}`)
+    },
+    onRepaint: () => timeline.push('reset'),
     onConnectionState: (state) => states.push(state),
     onConnectionError: (error) => errors.push(error),
     onSequenceGap: (expected, received) => gaps.push({ expected, received }),
@@ -151,6 +158,7 @@ function makeHarness(
     sockets,
     contexts,
     output,
+    timeline,
     states,
     gaps,
     resyncs,
@@ -494,6 +502,39 @@ describe('terminal transport', () => {
     }
   })
 
+  test('server-only mode answers each host heartbeat with a no-credit ack', async () => {
+    const harness = makeHarness({}, { heartbeatMode: 'server_only' })
+    harness.transport.start('0')
+    await Bun.sleep(1)
+    harness.server!.deliver({
+      type: 'heartbeat',
+      observedAt: new Date().toISOString(),
+      throughSequence: '0',
+    })
+    await waitFor(
+      () => harness.server!.frames.some((frame) => frame.type === 'ack'),
+      'the keepalive ack'
+    )
+    expect(harness.server!.frames.filter((frame) => frame.type === 'ack')).toEqual([
+      { type: 'ack', throughSequence: '0', availableCreditBytes: 0 },
+    ])
+    // After output, the keepalive names the last sequence taken and still returns no credit
+    // beyond what the output's own ack returned.
+    harness.server!.deliver(data('0', 'hello'))
+    harness.server!.deliver({
+      type: 'heartbeat',
+      observedAt: new Date().toISOString(),
+      throughSequence: '0',
+    })
+    await waitFor(
+      () => harness.server!.frames.filter((frame) => frame.type === 'ack').length >= 2,
+      'the next ack'
+    )
+    const acks = harness.server!.frames.filter((frame) => frame.type === 'ack')
+    expect(acks.at(-1)).toEqual({ type: 'ack', throughSequence: '0', availableCreditBytes: 5 })
+    harness.transport.dispose()
+  })
+
   test('server-only heartbeat mode listens and enforces timeout without sending a client heartbeat', async () => {
     const harness = makeHarness(
       { heartbeatIntervalMs: 10, heartbeatUnhealthyAfterMs: 50 },
@@ -604,6 +645,28 @@ describe('terminal transport', () => {
     harness.server!.deliver(data('3', 'after resync'))
     await Bun.sleep(10)
     expect(harness.output.map((entry) => entry.text)).toEqual(['after resync'])
+    harness.transport.dispose()
+  })
+
+  test('the screen is reset before the reattached stream draws its repaint', async () => {
+    // Core opens a resynced stream with a full repaint of the current screen;
+    // drawn over the old screen it duplicated or garbled what was shown.
+    const harness = makeHarness()
+    harness.transport.start('0')
+    await Bun.sleep(5)
+    harness.server!.deliver(data('0', 'old screen'))
+    await waitFor(() => harness.output.length === 1, 'the first output')
+    harness.transport.resyncFrom('5')
+    await Bun.sleep(10)
+    harness.server!.deliver(data('5', 'repaint'))
+    harness.server!.deliver(data('6', 'more'))
+    await waitFor(() => harness.output.length === 3, 'the reattached output')
+    expect(harness.timeline).toEqual([
+      'output old screen',
+      'reset',
+      'output repaint',
+      'output more',
+    ])
     harness.transport.dispose()
   })
 

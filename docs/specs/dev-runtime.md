@@ -4575,7 +4575,8 @@ emission and crash-storm bound tests),
 `apps/desktop/tests/supervision-env-contract.test.ts`,
 `apps/desktop/tests/supervision-failure-injection.test.ts`,
 `apps/desktop/tests/dev-runtime-vault-key-roles.test.ts`,
-and `apps/desktop/tests/shell-injection-adversarial.test.ts`; the packaged supervision
+`apps/desktop/tests/shell-injection-adversarial.test.ts`, and
+`apps/desktop/tests/desktop-updates.test.ts`; the packaged supervision
 smoke's proofs 5 and 6 prove the same bound and the managed-Pi registration
 on real processes.
 
@@ -4970,7 +4971,7 @@ Scanner defaults:
 - cache by repo/common-dir identity plus manifest/ignore fingerprints;
 - recommendations are previews; scanning never executes install/bootstrap.
 
-Watchers coalesce bursts for 500 ms, cap refresh concurrency at 4, prioritize
+Watchers coalesce bursts for 500 ms, prioritize
 visible rows, and degrade to explicit refresh plus a 60-second minimum
 fingerprint interval. There is no steady per-row subprocess polling.
 
@@ -6090,51 +6091,38 @@ hunks rely on git's context matching; an application failure is typed
 ### Watcher-driven status invalidation (M12 #399 residue)
 
 `dev.git.status` stays authoritative and stateless; the watcher lane makes a
-consumer's status cache honest when the tree moves underneath the pane. One
-bounded watcher per ready worktree root watches the worktree recursively
-through a deprecation-safe handle factory: a platform that cannot watch, or
-a handle that errors mid-stream, degrades exactly once to a stat-fingerprint
-lane (root/`.git/HEAD`/`.git/index` facts, no subprocess, no traversal)
-checked no faster than the watcher/status floor (60 seconds) and only
-demand-driven from reads — there is no steady per-row subprocess polling.
+consumer's status cache honest when the tree moves underneath the pane. It
+is an invalidation source only: it holds no status and runs no git, and each
+consumer re-reads `dev.git.status` when told. One bounded watcher per ready
+worktree root watches the worktree recursively through a deprecation-safe
+handle factory: a platform that cannot watch, or a handle that errors
+mid-stream, degrades exactly once to a stat-fingerprint lane
+(root/`.git/HEAD`/`.git/index` facts, no subprocess, no traversal) checked no
+faster than the watcher/status floor (60 seconds) and only demand-driven from
+`dev.git.status` reads — there is no steady per-row subprocess polling.
 Events that cannot move status are dropped before coalescing: under `.git/`
 only the index, `HEAD`, the merge-state heads, `packed-refs`, `info/exclude`
-and `refs/**` count (object, log and lock writes, including a refresh's own
-index lock, do not). A path under a `node_modules`, `dist`, `.turbo` or
-`target` directory is dropped only once git has answered that the directory
-is ignored and tracks no file beneath it (`git check-ignore` plus
-`git ls-files`, cached per directory and forgotten on any `.gitignore`,
-`info/exclude` or index change); until then, or on any doubt, it invalidates,
-so an edit to a tracked `dist/` file is never lost. An event without a
-filename always counts.
-Bursts coalesce for 500 ms into ONE invalidation and at most one refresh,
-and the named limits live in `STATUS_WATCHER_LIMITS`
-(`coalesceMs`, `maxRefreshConcurrency`, `fingerprintMinIntervalMs`).
-Refresh concurrency is capped at 4 through a gate shared by a host's
-watchers; concurrent refreshes on one watcher dedupe onto the in-flight
-read. Everything is generation-fenced: cache entries, events, and in-flight
-reads carry the worktree generation they were produced under, and a re-fence
-discards results from the dead generation — a stale generation never
-publishes. The cache is honest on misses: an invalidated entry is undefined,
-never a stale value labeled fresh; a failed read stays empty rather than
-publishing stale bytes as current. Status is read only through the injected
-`readStatus` seam bound to the provider's public status path — the git
-provider itself is untouched.
+and `refs/**` count (object, log and lock writes do not). A path under a
+`node_modules`, `dist`, `.turbo` or `target` directory is dropped only once
+git has answered that the directory is ignored and tracks no file beneath it
+(`git check-ignore` plus `git ls-files`, cached per directory and forgotten on
+any `.gitignore`, `info/exclude` or index change); until then, or on any
+doubt, it invalidates, so an edit to a tracked `dist/` file is never lost. An
+event without a filename always counts. Bursts coalesce for 500 ms into ONE
+invalidation, and the named limits live in `STATUS_WATCHER_LIMITS`
+(`coalesceMs`, `fingerprintMinIntervalMs`). Every event carries the worktree
+generation it was produced under; a re-fence announces the new generation
+(`refenced`) so consumers re-resolve before trusting what they cached.
 
 Constructed in production: the git registrar owns the lane. On every git
 dispatch, the live-worktree resolution that already re-proves
 scope/generation/lifecycle also reconciles the watcher map: the first ready
 sighting constructs and starts the watcher (recursive `fs.watch` through the
-production handle factory, the `setTimeout` coalesce scheduler, and one
-refresh gate shared by the host's watchers), a moved generation `refence`s
-the watcher (the old cache dies with its generation), and a disappeared or
-non-ready record stops the watcher and discards it — a watcher's lifetime is
-exactly the worktree's live/generation state, with no polling and no second
-lifecycle authority. The injected `readStatus` dispatches the REGISTERED
-`dev.git.status` provider with a full command envelope pinned to the live
-generation, so scope admission, resource binding, and the generation fence
-re-run exactly as for an external caller; a typed refusal (a race lost to a
-re-fence) resolves undefined and the cache stays honestly empty. Tree-moving
+production handle factory and the `setTimeout` coalesce scheduler), a moved
+generation `refence`s the watcher, and a disappeared or non-ready record
+stops the watcher and discards it — a watcher's lifetime is exactly the
+worktree's live/generation state, with no polling and no second lifecycle
+authority. Tree-moving
 mutations (stage, unstage, commit, discard, restore, hunk staging)
 additionally invalidate through the manual lane to skip watcher latency. A
 platform that cannot watch degrades exactly once — typed `mode: 'degraded'`
@@ -8978,7 +8966,7 @@ never truncates silently or allocates an unbounded fallback.
 | terminal              | 64 KiB chunks; 4 MiB/10,000-chunk memory ring; 256 MiB/session; 2 GiB/workspace; 4,096 sealed segments/session; 8 subscribers; 1 MiB input/subscriber queue                                                                                                                    |
 | terminal liveness     | 15-second heartbeat; unhealthy at 45 seconds; reconnect 250 ms exponential to 30 seconds; checkpoint ≤5 seconds and each 1 MiB                                                                                                                                                 |
 | scanner               | depth 16; 100,000 entries; 10,000 packages; 2 MiB/manifest; 10 seconds; concurrency 8                                                                                                                                                                                          |
-| watcher/status        | 500 ms coalesce; refresh concurrency 4; degraded fingerprint no faster than 60 seconds                                                                                                                                                                                         |
+| watcher/status        | 500 ms coalesce into one invalidation (the lane runs no git); degraded fingerprint no faster than 60 seconds                                                                                                                                                                   |
 | include copy          | 1,000 regular files; 100 MiB total; 16 MiB/file                                                                                                                                                                                                                                |
 | bootstrap/teardown    | 15 minutes/step; 10 MiB output; one owned process group                                                                                                                                                                                                                        |
 | files                 | directory page 500; inline read/write 256 KiB on the control path; bulk via `file-bytes-v1` stream (64 MiB, 64 KiB frames, 1 MiB read credit); editable 8 MiB; preview 64 MiB; 30-second operation; tree plans: depth 64, 5,000 items, 256 MiB copy volume, 10-minute plan TTL |

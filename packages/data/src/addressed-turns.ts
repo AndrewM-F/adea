@@ -7,7 +7,10 @@ import type {
   ApiAddressedTurnState,
 } from '@adea-ai/api-client'
 import { workspaceStore } from '@adea-ai/state'
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/solid-query'
+import { type QueryClient, useMutation, useQueryClient } from '@tanstack/solid-query'
+import { useQuery } from './use-query'
+
+import { type MaybeAccessor, resolveAccessor } from './accessor'
 
 /**
  * Addressed Agent turns in a group conversation (adea-ai/adea#1179).
@@ -105,8 +108,10 @@ export function foldAddressedTurns(
     let insertAt = result.length
     while (insertAt > 0 && compareAddressedTurns(turn, result[insertAt - 1]!) < 0) insertAt -= 1
     result.splice(insertAt, 0, turn)
-    for (const [causalId, at] of index) if (at >= insertAt) index.set(causalId, at + 1)
-    index.set(turn.causalId, insertAt)
+    // Only the turns after the insertion point moved. A replay arrives in order, so nearly every
+    // turn is appended and nothing moves; walking the whole index per turn made a capped
+    // 5,000-turn replay quadratic (about 120 ms on every poll).
+    for (let at = insertAt; at < result.length; at += 1) index.set(result[at]!.causalId, at)
   }
   return result
 }
@@ -398,11 +403,6 @@ export const addressedTurnMutationOptions = {
   }),
 }
 
-type MaybeAccessor<T> = T | (() => T)
-function resolve<T>(value: MaybeAccessor<T>): T {
-  return typeof value === 'function' ? (value as () => T)() : value
-}
-
 /** The group's addressed turns in committed order. A cache from a replaced audience is not served. */
 export function useAddressedTurnsQuery(
   client: AgentHqApiClient,
@@ -411,8 +411,12 @@ export function useAddressedTurnsQuery(
   options: Readonly<{ enabled?: MaybeAccessor<boolean> }> = {}
 ) {
   return useQuery(() => {
-    const base = addressedTurnQueryOptions.list(client, resolve(workspaceId), resolve(channelId))
-    const enabled = options.enabled === undefined ? true : resolve(options.enabled)
+    const base = addressedTurnQueryOptions.list(
+      client,
+      resolveAccessor(workspaceId),
+      resolveAccessor(channelId)
+    )
+    const enabled = options.enabled === undefined ? true : resolveAccessor(options.enabled)
     return { ...base, enabled: base.enabled && enabled }
   })
 }
@@ -425,10 +429,10 @@ export function useAddressTurnMutation(
   const queryClient = useQueryClient()
   return useMutation(() =>
     addressedTurnMutationOptions.address(
-      resolve(client),
+      resolveAccessor(client),
       queryClient,
-      resolve(workspaceId),
-      resolve(channelId)
+      resolveAccessor(workspaceId),
+      resolveAccessor(channelId)
     )
   )
 }
@@ -441,10 +445,10 @@ export function useCancelAddressedTurnMutation(
   const queryClient = useQueryClient()
   return useMutation(() =>
     addressedTurnMutationOptions.cancel(
-      resolve(client),
+      resolveAccessor(client),
       queryClient,
-      resolve(workspaceId),
-      resolve(channelId)
+      resolveAccessor(workspaceId),
+      resolveAccessor(channelId)
     )
   )
 }

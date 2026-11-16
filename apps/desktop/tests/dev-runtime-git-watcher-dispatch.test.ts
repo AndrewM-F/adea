@@ -1,12 +1,8 @@
-// The watcher lane's status read rides the authority gate (M12): the git
-// registrar's injected `readStatus` seam dispatches the REGISTERED
-// `dev.git.status` provider through `authority.dispatchLocal` — the in-process
-// lane that runs the same terminal admission steps as the socket path — never
-// a private call into the porcelain helpers. This suite proves the dispatch
-// evidence on a real disposable repository with a scripted watcher handle and
-// a manual clock shared by the registrar AND the authority: a refresh that
-// fills the cache leaves `command_accepted` audit records with NO channel
-// fields (the internal-lane signature) even though no socket path ever ran.
+// The watcher lane only invalidates (M12): a burst of tree events announces
+// ONE `tree_changed` and runs no git of its own. `dev.git.status` stays the
+// one status read; it used to be dispatched by the lane itself after every
+// burst, into a cache nothing read. A degraded lane (no native events) checks
+// its stat fingerprint on status reads, no faster than the floor.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -26,7 +22,6 @@ import {
 import { registerGitRuntime } from '../shell/src/dev-runtime/git/register'
 import {
   STATUS_WATCHER_LIMITS,
-  createRefreshGate,
   type OpenWatcher,
   type StatusWatchEvent,
 } from '../shell/src/dev-runtime/git/status-watcher'
@@ -84,15 +79,15 @@ function scriptedWatcher(): {
   }
 }
 
-function makeStatusCommand(worktreeId: string, generation: number): DevCommand {
+function makeStatusCommand(worktreeId: string, generation: number, at = Date.now()): DevCommand {
   const definition = devOperationDefinitions['dev.git.status']
   return {
     schemaVersion: 1,
     operation: 'dev.git.status',
     requestId: randomUUID(),
     nonce: Buffer.from(randomBytes(16)).toString('base64url'),
-    issuedAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 30_000).toISOString(),
+    issuedAt: new Date(at).toISOString(),
+    expiresAt: new Date(at + 30_000).toISOString(),
     scope,
     capabilities: [...definition.capabilities],
     resource: { kind: 'worktree', id: worktreeId, generation },
@@ -100,17 +95,8 @@ function makeStatusCommand(worktreeId: string, generation: number): DevCommand {
   }
 }
 
-async function waitUntil(condition: () => boolean, timeoutMs = 10_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (condition()) return
-    await new Promise((resolve) => setTimeout(resolve, 25))
-  }
-  throw new Error('watcher condition not met before its timeout')
-}
-
-describe('watcher status reads ride the authority gate (dispatchLocal)', () => {
-  test('a watcher refresh dispatches the registered provider through dispatchLocal, audited without channel fields', async () => {
+describe('the watcher lane invalidates and never reads status itself', () => {
+  test('a burst announces one tree_changed and dispatches no status read', async () => {
     const base = mkdtempSync(join(tmpdir(), 'adea-watcher-gate-'))
     try {
       const repoPath = initRepo(join(base, 'worktree'))
@@ -122,8 +108,6 @@ describe('watcher status reads ride the authority gate (dispatchLocal)', () => {
       const clock = manualClock()
       const watcher = scriptedWatcher()
       const events: StatusWatchEvent[] = []
-      // One manual clock shared by the authority and the registrar: the
-      // watcher's envelopes are always fresh to the gate it dispatches into.
       const authority = createChannelAuthority({
         now: clock.now,
         shellHost: '127.0.0.1',
@@ -138,18 +122,10 @@ describe('watcher status reads ride the authority gate (dispatchLocal)', () => {
             ? { canonicalRoot: repoPath, rootIdentity, generation: 3, lifecycle: 'ready' }
             : undefined,
         onWatcherEvent: (event) => events.push(event),
-        watcher: {
-          openWatcher: watcher.open,
-          schedule: clock.schedule,
-          gate: createRefreshGate(STATUS_WATCHER_LIMITS.maxRefreshConcurrency),
-        },
+        watcher: { openWatcher: watcher.open, schedule: clock.schedule },
       })
       try {
-        // No socket path exists in this suite: no handshake, no signed frame.
-        expect(authority.activeChannelIds().length).toBe(0)
-
-        // The construction dispatch (an internal-lane dispatch itself)
-        // reconciles the watcher map: the ready sighting starts the watcher.
+        // The construction dispatch reconciles the watcher map: the ready sighting starts it.
         const bootstrapReply = await authority.dispatchLocal(
           INTERNAL_DISPATCH_MARKER,
           makeStatusCommand(WORKTREE_ID, 3)
@@ -160,83 +136,69 @@ describe('watcher status reads ride the authority gate (dispatchLocal)', () => {
           generation: 3,
           mode: 'watching',
         })
+        const accepted = authority.countersSnapshot().commandsAccepted
 
-        // A real tree move, fired through the scripted handle: 250 ms
-        // coalesce → ONE invalidation → one refresh read THROUGH THE GATE.
         writeFileSync(join(repoPath, 'tracked.txt'), 'one\ntwo\n')
-        watcher.fire()
+        for (let index = 0; index < 50; index += 1) watcher.fire()
         clock.advance(STATUS_WATCHER_LIMITS.coalesceMs + 1)
-        await waitUntil(() => events.some((event) => event.reason === 'refreshed'))
+        // Give a (wrongly) scheduled read every chance to land.
+        await new Promise((resolve) => setTimeout(resolve, 200))
 
-        // The cache repopulated with real status bytes read through the gate.
-        const snapshot = registered.statusWatchers.snapshot(WORKTREE_ID)
-        expect(snapshot).toMatchObject({ generation: 3, stale: false, cachedGeneration: 3 })
-
-        // Dispatch evidence: every accepted dev.git.status record carries NO
-        // channel fields — the internal-lane signature — and the socket lane
-        // never contributed a single record.
-        const accepted = authority
-          .auditSnapshot()
-          .filter((record) => record.kind === 'command_accepted')
-        expect(accepted.length).toBeGreaterThanOrEqual(2)
-        for (const record of accepted) {
-          expect(record.operation).toBe('dev.git.status')
-          expect(record.channelId).toBeUndefined()
-          expect(record.clientCredentialId).toBeUndefined()
-        }
-        expect(authority.countersSnapshot().commandsAccepted).toBe(accepted.length)
-        expect(authority.countersSnapshot().commandsRefused).toBe(0)
+        expect(events.map((event) => [event.reason, event.generation])).toEqual([
+          ['tree_changed', 3],
+        ])
+        expect(authority.countersSnapshot().commandsAccepted).toBe(accepted)
       } finally {
         registered.statusWatchers.stopAll()
       }
     } finally {
       rmSync(base, { recursive: true, force: true })
     }
-  }, 20_000)
+  })
 
-  test('a stale-generation envelope refuses at the gate and the cache stays honestly empty', async () => {
-    const base = mkdtempSync(join(tmpdir(), 'adea-watcher-gate-race-'))
+  test('a degraded lane checks its fingerprint on status reads, no faster than the floor', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-watcher-degraded-'))
     try {
       const repoPath = initRepo(join(base, 'worktree'))
       const identity = directoryIdentity(repoPath)
       const rootIdentity = { ...identity.identity } as FileIdentity
-      const watcher = scriptedWatcher()
+      const clock = manualClock()
       const events: StatusWatchEvent[] = []
       const authority = createChannelAuthority({
+        now: clock.now,
         shellHost: '127.0.0.1',
         shellOrigin: 'https://127.0.0.1:4789',
       })
       const registered = registerGitRuntime({
         authority,
         scope,
+        now: clock.now,
         resolveWorktree: (worktreeId) =>
           worktreeId === WORKTREE_ID
             ? { canonicalRoot: repoPath, rootIdentity, generation: 4, lifecycle: 'ready' }
             : undefined,
         onWatcherEvent: (event) => events.push(event),
-        watcher: {
-          openWatcher: watcher.open,
-          schedule: () => () => undefined,
-        },
+        watcher: { openWatcher: () => undefined, schedule: clock.schedule },
       })
-      try {
-        // The live record sits at generation 4; the envelope pins 3 — the
-        // lost-race shape the watcher lane must survive honestly.
+      const read = async () => {
         const reply = await authority.dispatchLocal(
           INTERNAL_DISPATCH_MARKER,
-          makeStatusCommand(WORKTREE_ID, 3)
+          makeStatusCommand(WORKTREE_ID, 4, clock.now())
         )
-        expect(reply.ok).toBe(false)
-        if (!reply.ok) expect(reply.error.code).toBe('stale_generation')
-        // Reconcile ran on the resolution path (the watcher map tracks the
-        // live record even when the command is then refused), but the
-        // refused read left no cached state behind.
-        const snapshot = registered.statusWatchers.snapshot(WORKTREE_ID)
-        expect(snapshot).toMatchObject({ generation: 4, mode: 'watching' })
-        expect(snapshot?.stale).toBe(true)
-        expect(snapshot?.cachedGeneration).toBeUndefined()
-        expect(authority.countersSnapshot().commandsAccepted).toBe(0)
-        expect(authority.countersSnapshot().commandsRefused).toBe(1)
+        expect(reply.ok).toBe(true)
+      }
+      try {
+        await read()
+        expect(registered.statusWatchers.snapshot(WORKTREE_ID)?.mode).toBe('degraded')
+        // The index moves; a read inside the floor does not look.
+        writeFileSync(join(repoPath, 'new.txt'), 'x\n')
+        Bun.spawnSync(['git', 'add', 'new.txt'], { cwd: repoPath })
+        clock.advance(1_000)
+        await read()
+        expect(events.filter((event) => event.reason === 'tree_changed')).toEqual([])
+        clock.advance(STATUS_WATCHER_LIMITS.fingerprintMinIntervalMs)
+        await read()
+        expect(events.filter((event) => event.reason === 'tree_changed').length).toBe(1)
       } finally {
         registered.statusWatchers.stopAll()
       }

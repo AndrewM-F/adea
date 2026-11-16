@@ -5,11 +5,13 @@
  */
 import type { GitHubCheckRollup } from '@adea-ai/types/dev-runtime'
 
+import { plural } from './format'
 import type { PullRequestView, Tone } from './types'
 
 export type Facet = Readonly<{ tone: Tone; label: string; detail?: string }>
 
-const sameLogin = (left: string, right: string) => left.toLowerCase() === right.toLowerCase()
+/** GitHub and GitLab logins compare without case. */
+export const sameLogin = (left: string, right: string) => left.toLowerCase() === right.toLowerCase()
 
 export function approvalCount(pr: PullRequestView): number {
   return pr.reviews.filter((review) => review.state === 'approved').length
@@ -66,9 +68,6 @@ export function viewerReviewedHead(pr: PullRequestView, viewer: string | undefin
 export function viewerIsAuthor(pr: PullRequestView, viewer: string | undefined): boolean {
   return Boolean(viewer && pr.author && sameLogin(pr.author.login, viewer))
 }
-
-const plural = (count: number, one: string, many = `${one}s`) =>
-  `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
 
 export function checksFacet(checks: GitHubCheckRollup): Facet {
   if (checks.total === 0 && checks.state === 'none') return { tone: 'neutral', label: 'No checks' }

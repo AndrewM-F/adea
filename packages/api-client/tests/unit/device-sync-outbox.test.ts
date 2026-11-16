@@ -306,6 +306,45 @@ describe('device-sync index: restart recovery', () => {
     expect(snapshot.items).toEqual([])
   })
 
+  // Every refresh checks the pull against the kept cursor. It used to read (and, in memory, deep
+  // copy) the whole kept log for that one number: about 7 ms a refresh at 5,000 entries.
+  test('a refresh reads the kept cursor, not the kept entries', async () => {
+    for (const index of [
+      createMemorySyncIndex(),
+      createIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_cursor-1' }),
+    ]) {
+      const w = await syncWorld()
+      await w.client(w.keys.primary).putObject('files', newSyncItemId(), canary('one'), {
+        path: 'one.txt',
+      })
+      let reads = 0
+      const log = {
+        ...index.log,
+        read: () => {
+          reads += 1
+          return index.log.read()
+        },
+      }
+      const library = createSyncedLibrary(
+        createIndexedSyncedSource({ sync: w.client(w.keys.phone), log })
+      )
+      await library.refresh()
+      const afterRestore = reads
+      expect((await library.refresh()).items.map((item) => item.name)).toEqual(['one.txt'])
+      expect(reads).toBe(afterRestore)
+      expect(await index.log.cursor()).toBe(1)
+    }
+    await deleteIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_cursor-1' })
+  })
+
+  test('a pull that repeats a seq keeps one copy of it', async () => {
+    const index = createMemorySyncIndex()
+    const entry = (seq: number, entryId: string) =>
+      ({ seq, entryId }) as unknown as Parameters<typeof index.log.append>[0]['entries'][number]
+    await index.log.append({ cursor: 2, entries: [entry(2, 'b'), entry(1, 'a'), entry(2, 'b')] })
+    expect((await index.log.read()).entries.map((kept) => kept.seq)).toEqual([1, 2])
+  })
+
   test('clear forgets the log and the queue', async () => {
     const index = createIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_clear-1' })
     await index.log.append({ cursor: 3, entries: [] })

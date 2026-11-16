@@ -131,16 +131,32 @@ export function createChannelGateway(input: {
 }) {
   const { authority } = input
   type EventSubscriber = {
+    kind: 'sse' | 'mux' | 'ws'
     events: Set<string>
-    deliver: (event: string, payload: unknown) => void
+    socket?: ChannelSocket
+    deliver: (frame: Uint8Array | string) => boolean
     close: () => void
   }
-  const eventSubscribers = new Set<EventSubscriber>()
-  // One multiplexed event stream per channel. A browser allows about six connections to one origin,
-  // and a page that held one stream per listener (menu, sign-in, git status, plus one for every
-  // terminal) used them all up with two terminals open: every later request then waited for a free
-  // connection for good. A page now holds this one stream and names its events on it.
+  const eventSubscribers = new Map<string, Set<EventSubscriber>>()
   const multiplexedStreams = new Map<string, EventSubscriber>()
+  const sseEncoder = new TextEncoder()
+
+  function subscribe(event: string, subscriber: EventSubscriber): void {
+    let subscribers = eventSubscribers.get(event)
+    if (!subscribers) {
+      subscribers = new Set()
+      eventSubscribers.set(event, subscribers)
+    }
+    subscribers.add(subscriber)
+    subscriber.events.add(event)
+  }
+
+  function unsubscribe(event: string, subscriber: EventSubscriber): void {
+    subscriber.events.delete(event)
+    const subscribers = eventSubscribers.get(event)
+    if (!subscribers?.delete(subscriber)) return
+    if (subscribers.size === 0) eventSubscribers.delete(event)
+  }
   const streamHandlers = new Map<string, StreamProvider>()
 
   function bridgeScript(): string {
@@ -165,29 +181,30 @@ export function createChannelGateway(input: {
 
   function sseStream(event: string, multiplexedChannelId?: string): Response {
     let heartbeat: ReturnType<typeof setInterval> | undefined
-    const encoder = new TextEncoder()
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined
     const multiplexed = multiplexedChannelId !== undefined
-    const write = (frame: unknown): void => {
-      try {
-        controller?.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`))
-      } catch {
-        /* subscriber vanished mid-write */
-      }
-    }
-    const retire = (): void => {
-      eventSubscribers.delete(subscriber)
+    const release = () => {
+      for (const name of subscriber.events) unsubscribe(name, subscriber)
       if (heartbeat) clearInterval(heartbeat)
-      if (multiplexed && multiplexedStreams.get(multiplexedChannelId) === subscriber) {
+      heartbeat = undefined
+      if (multiplexed && multiplexedStreams.get(multiplexedChannelId) === subscriber)
         multiplexedStreams.delete(multiplexedChannelId)
+    }
+    const write = (frame: Uint8Array | string): boolean => {
+      try {
+        controller?.enqueue(typeof frame === 'string' ? sseEncoder.encode(frame) : frame)
+        return true
+      } catch {
+        release()
+        return false
       }
     }
     const subscriber: EventSubscriber = {
-      events: new Set([event]),
-      // A multiplexed stream carries several events, so each frame names its own.
-      deliver: (name, payload) => write(multiplexed ? { event: name, payload } : { payload }),
+      kind: multiplexed ? 'mux' : 'sse',
+      events: new Set(),
+      deliver: write,
       close: () => {
-        retire()
+        release()
         try {
           controller?.close()
         } catch {
@@ -195,31 +212,54 @@ export function createChannelGateway(input: {
         }
       },
     }
-    const stream = new ReadableStream({
+    const stream = new ReadableStream<Uint8Array>({
       start(streamController) {
         controller = streamController
-        controller.enqueue(encoder.encode(': connected\n\n'))
-        heartbeat = setInterval(() => write({ at: Date.now() }), 30_000)
+        controller.enqueue(sseEncoder.encode(': connected\n\n'))
+        heartbeat = setInterval(
+          () => write(`data: ${JSON.stringify({ at: Date.now() })}\n\n`),
+          30_000
+        )
       },
       cancel() {
-        retire()
+        release()
       },
     })
     if (multiplexed) {
-      // A channel holds one multiplexed stream; a newer one (the page reconnected) replaces it.
       multiplexedStreams.get(multiplexedChannelId)?.close()
       multiplexedStreams.set(multiplexedChannelId, subscriber)
     }
-    eventSubscribers.add(subscriber)
+    subscribe(event, subscriber)
     return new Response(stream, {
       headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' },
     })
   }
 
-  /** Delivers a shell event to every authenticated subscriber. */
-  function publish(event: string, payload: unknown): void {
-    for (const subscriber of eventSubscribers) {
-      if (subscriber.events.has(event)) subscriber.deliver(event, payload)
+  /** Delivers each authenticated event with one serialization per transport. */
+  function publish(event: string, payload: unknown, json?: string): void {
+    const subscribers = eventSubscribers.get(event)
+    if (!subscribers) return
+    const encoded = json ?? JSON.stringify(payload)
+    let sseFrame: Uint8Array | undefined
+    let muxFrame: Uint8Array | undefined
+    let wsFrame: string | undefined
+    for (const subscriber of subscribers) {
+      if (subscriber.kind === 'sse')
+        subscriber.deliver(
+          (sseFrame ??= sseEncoder.encode(
+            `data: ${encoded === undefined ? '{}' : `{"payload":${encoded}}`}\n\n`
+          ))
+        )
+      else if (subscriber.kind === 'mux')
+        subscriber.deliver(
+          (muxFrame ??= sseEncoder.encode(
+            `data: {"event":${JSON.stringify(event)}${encoded === undefined ? '' : `,"payload":${encoded}`}}\n\n`
+          ))
+        )
+      else
+        subscriber.deliver(
+          (wsFrame ??= `{"method":"dev.runtime.events.v1"${encoded === undefined ? '' : `,"payload":${encoded}`}}`)
+        )
     }
   }
 
@@ -230,8 +270,8 @@ export function createChannelGateway(input: {
   function isListening(event: string, channelId: string): boolean {
     if (multiplexedStreams.get(channelId)?.events.has(event)) return true
     const shared = new Set(multiplexedStreams.values())
-    for (const subscriber of eventSubscribers) {
-      if (subscriber.events.has(event) && !shared.has(subscriber)) return true
+    for (const subscriber of eventSubscribers.get(event) ?? []) {
+      if (!shared.has(subscriber)) return true
     }
     return false
   }
@@ -361,13 +401,14 @@ export function createChannelGateway(input: {
         return
       }
       data.subscriptions.add(event)
-      eventSubscribers.add({
-        events: new Set([event]),
-        deliver: (_event, eventPayload) =>
-          socket.send(
-            JSON.stringify({ method: 'dev.runtime.events.v1', payload: eventPayload }),
-            false
-          ),
+      subscribe(event, {
+        kind: 'ws',
+        socket,
+        events: new Set(),
+        deliver: (frame) => {
+          socket.send(frame as string, false)
+          return true
+        },
         close: () => {},
       })
       return
@@ -512,12 +553,12 @@ export function createChannelGateway(input: {
         const stream = multiplexedStreams.get(identity.channelId)
         if (!stream) return Response.json({ ok: false, error: 'no event stream' }, { status: 409 })
         if (change.subscribed === false) {
-          stream.events.delete(event)
+          unsubscribe(event, stream)
         } else {
           if (!stream.events.has(event) && stream.events.size >= MAX_MULTIPLEXED_EVENTS) {
             throw new ChannelRejection('invalid_state', 'too many event subscriptions', 400)
           }
-          stream.events.add(event)
+          subscribe(event, stream)
         }
         return Response.json({ ok: true })
       }
@@ -555,6 +596,12 @@ export function createChannelGateway(input: {
         closing?.onClose?.()
       } catch {
         /* provider cleanup must never break the socket path */
+      }
+      // The socket's event subscriptions end with it; publish must not keep sending to it.
+      for (const event of data.subscriptions) {
+        for (const subscriber of eventSubscribers.get(event) ?? [])
+          if (subscriber.kind === 'ws' && subscriber.socket === socket)
+            unsubscribe(event, subscriber)
       }
       data.subscriptions.clear()
     },

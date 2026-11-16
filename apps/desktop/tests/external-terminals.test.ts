@@ -17,7 +17,7 @@ const lookup = {
 
 describe('external terminals', () => {
   test("lists the installed terminals from every application folder, in the table's order", () => {
-    expect(installedExternalTerminals(lookup)).toEqual([
+    expect(installedExternalTerminals(lookup).map(({ id, label }) => ({ id, label }))).toEqual([
       { id: 'terminal', label: 'Terminal' },
       { id: 'ghostty', label: 'Ghostty' },
     ])

@@ -199,6 +199,33 @@ describe('createDeviceSync', () => {
     expect(pulled.cursor).toBe(2)
   })
 
+  test('refuses a page with a withheld entry, or one that ends while the head is past it', async () => {
+    const w = await world()
+    for (const path of ['a', 'b', 'c'])
+      await w.phone.putObject('files', newSyncItemId(), canaryBody, { path })
+    // The middle entry is withheld: the page skips a seq.
+    w.server.servePages((page) => ({
+      ...page,
+      entries: page.entries.filter((entry) => entry.seq !== 2),
+    }))
+    expect(await code(w.desktop.pull(0))).toBe('SYNC_LOG_TRUNCATED')
+    // A page that starts past the cursor is a hole too.
+    w.server.servePages((page) => ({ ...page, entries: page.entries.slice(1) }))
+    expect(await code(w.desktop.pull(0))).toBe('SYNC_LOG_TRUNCATED')
+    // An empty page while the head is past the cursor ends the pull early: refused, never a quiet stop.
+    w.server.servePages((page) => ({ ...page, entries: [] }))
+    expect(await code(w.desktop.pull(1))).toBe('SYNC_LOG_TRUNCATED')
+    // The first page stops after the second entry; the next one is withheld.
+    w.server.servePages((page, afterSeq) => (afterSeq >= 2 ? { ...page, entries: [] } : page))
+    expect(await code(w.desktop.pull(0, 2))).toBe('SYNC_LOG_TRUNCATED')
+    // A whole log reads as before, page by page.
+    w.server.servePages(undefined)
+    expect((await w.desktop.pull(0, 1)).cursor).toBe(3)
+    // A head below the last entry served is a rollback.
+    w.server.servePages((page) => ({ ...page, headSeq: 2 }))
+    expect(await code(w.desktop.pull(0))).toBe('SYNC_LOG_ROLLED_BACK')
+  })
+
   test('refuses an object the server swapped for another', async () => {
     const w = await world()
     const a = await w.phone.putObject('files', newSyncItemId(), canaryBody, {

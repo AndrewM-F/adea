@@ -20,7 +20,11 @@ import {
   decodeWorkspaceEventCursor,
   encodeWorkspaceEventCursor,
 } from '../../../../../../server/event-cursor'
-import { openRequestScope, type RequestScope } from '../../../../../../server/request-scope'
+import {
+  openRequestScope,
+  RequestAnsweredError,
+  type RequestScope,
+} from '../../../../../../server/request-scope'
 import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
 import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
 import {
@@ -39,12 +43,14 @@ import {
   StreamConnections,
   WorkspaceEventFrameTooLargeError,
   type ResyncReason,
+  STREAM_BUFFER_BYTES,
   STREAM_HEARTBEAT_MS,
   STREAM_IDLE_POLL_MAX_MS,
   STREAM_IDLE_POLLS_PER_STEP,
   STREAM_POLL_MS,
   STREAM_REAUTHORIZE_MS,
   STREAM_RETRY_MS,
+  STREAM_STALL_MS,
 } from '../../../../../../server/workspace-event-stream'
 
 /**
@@ -135,10 +141,13 @@ async function get(
     connections.release(workspaceId)
   }
   let wake: (() => void) | undefined
+  // Resolves a producer waiting for the client to read what is already queued.
+  let capacity: (() => void) | undefined
   const cancelDelivery = () => {
     cancelled = true
     releaseSlot()
     wake?.()
+    capacity?.()
   }
   // The poll interval ends early on cancellation instead of holding the
   // producer (and its database client) open for up to a second.
@@ -155,227 +164,276 @@ async function get(
     })
   const releaseProducer = requestScope.retain()
 
-  const body = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const send = (frame: string) => {
-        if (!stopped()) controller.enqueue(encoder.encode(frame))
+  // The producer runs beside the stream rather than inside `start`: `pull`, which says the
+  // client has read enough to make room, is only called once `start` has returned.
+  const produce = async (controller: ReadableStreamDefaultController<Uint8Array>) => {
+    const send = (frame: string) => {
+      if (!stopped()) controller.enqueue(encoder.encode(frame))
+    }
+
+    request.signal.addEventListener('abort', () => {
+      cancelDelivery()
+      try {
+        controller.close()
+      } catch {
+        // Already closed by the client.
       }
+    })
 
-      request.signal.addEventListener('abort', () => {
-        cancelDelivery()
+    // Every page — replay and live — is classified against the subscriber's
+    // current project access before it is framed, so a members-only project
+    // never reaches someone who cannot see it, and a resumed cursor is
+    // filtered exactly like live delivery. `false` means the subscriber is no
+    // longer a member: the stream ends as a revoked membership. `stopped`
+    // means the subscriber went away mid-page: nothing more is read or sent.
+    const sendPage = async (
+      page: readonly WorkspaceEventView[]
+    ): Promise<'sent' | 'revoked' | 'stopped'> => {
+      const deliveries = await classifyWorkspaceEventsForUser(
+        database,
+        workspaceId,
+        resolution.principal.userId,
+        page
+      )
+      if (stopped()) return 'stopped'
+      if (!deliveries) return 'revoked'
+      for (const [index, delivery] of deliveries.entries()) {
+        const event = page[index]!
+        const cursor = await encodeWorkspaceEventCursor({
+          sequence: event.workspaceSequence,
+          workspaceId,
+        })
+        if (stopped()) return 'stopped'
         try {
-          controller.close()
-        } catch {
-          // Already closed by the client.
+          send(deliveryFrame(delivery, cursor ?? ''))
+        } catch (error) {
+          if (error instanceof WorkspaceEventFrameTooLargeError)
+            console.error('[workspace-events] oversized event frame', {
+              workspaceId,
+              workspaceSequence: event.workspaceSequence,
+            })
+          throw error
         }
-      })
+      }
+      return 'sent'
+    }
 
-      // Every page — replay and live — is classified against the subscriber's
-      // current project access before it is framed, so a members-only project
-      // never reaches someone who cannot see it, and a resumed cursor is
-      // filtered exactly like live delivery. `false` means the subscriber is no
-      // longer a member: the stream ends as a revoked membership. `stopped`
-      // means the subscriber went away mid-page: nothing more is read or sent.
-      const sendPage = async (
-        page: readonly WorkspaceEventView[]
-      ): Promise<'sent' | 'revoked' | 'stopped'> => {
-        const deliveries = await classifyWorkspaceEventsForUser(
+    // Backpressure. A client that stops reading (a stalled tab, a slow link) must not make the
+    // stream read and buffer the log without bound, so no further page is read while the
+    // queue is over its bound. A client that stays stalled is told to reconnect: it resumes
+    // from the last cursor it received, so nothing is lost, and the stream's database client
+    // and connection slot are freed instead of held behind an unread queue.
+    const backlogged = () => (controller.desiredSize ?? 1) <= 0
+    const roomForPage = async (): Promise<boolean> => {
+      const deadline = Date.now() + STREAM_STALL_MS
+      while (backlogged() && !stopped()) {
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) return false
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer)
+            capacity = undefined
+            resolve()
+          }
+          const timer = setTimeout(done, remaining)
+          capacity = done
+        })
+      }
+      return true
+    }
+
+    try {
+      send(`retry: ${STREAM_RETRY_MS}\n\n`)
+
+      const window = await workspaceEventWindow(database, workspaceId)
+      if (stopped()) return
+      const decision = cursorRejection
+        ? ({ mode: 'resync', reason: cursorRejection } as const)
+        : decideReplay(requestedSequence, window)
+
+      let lastSequence: number
+      if (decision.mode === 'resync') {
+        // Tell the client where to resume from, then continue live: replaying
+        // an unprovable range would hand it a silent gap.
+        const cursor = await encodeWorkspaceEventCursor({ sequence: window.latest, workspaceId })
+        if (stopped()) return
+        send(resyncFrame(decision.reason, cursor ?? ''))
+        lastSequence = window.latest
+      } else {
+        lastSequence = decision.from
+        if (decision.mode === 'live-from-head') {
+          const cursor = await encodeWorkspaceEventCursor({ sequence: lastSequence, workspaceId })
+          if (stopped()) return
+          if (cursor) send(positionFrame(lastSequence, cursor))
+        }
+        let page = await listWorkspaceEventsAfter(
           database,
           workspaceId,
-          resolution.principal.userId,
-          page
+          lastSequence,
+          WORKSPACE_EVENT_PAGE_LIMIT
         )
-        if (stopped()) return 'stopped'
-        if (!deliveries) return 'revoked'
-        for (const [index, delivery] of deliveries.entries()) {
-          const event = page[index]!
-          const cursor = await encodeWorkspaceEventCursor({
-            sequence: event.workspaceSequence,
-            workspaceId,
-          })
-          if (stopped()) return 'stopped'
-          try {
-            send(deliveryFrame(delivery, cursor ?? ''))
-          } catch (error) {
-            if (error instanceof WorkspaceEventFrameTooLargeError)
-              console.error('[workspace-events] oversized event frame', {
-                workspaceId,
-                workspaceSequence: event.workspaceSequence,
-              })
-            throw error
-          }
-        }
-        return 'sent'
-      }
-
-      try {
-        send(`retry: ${STREAM_RETRY_MS}\n\n`)
-
-        const window = await workspaceEventWindow(database, workspaceId)
-        if (stopped()) return
-        const decision = cursorRejection
-          ? ({ mode: 'resync', reason: cursorRejection } as const)
-          : decideReplay(requestedSequence, window)
-
-        let lastSequence: number
-        if (decision.mode === 'resync') {
-          // Tell the client where to resume from, then continue live: replaying
-          // an unprovable range would hand it a silent gap.
-          const cursor = await encodeWorkspaceEventCursor({ sequence: window.latest, workspaceId })
+        while (page.length > 0) {
           if (stopped()) return
-          send(resyncFrame(decision.reason, cursor ?? ''))
-          lastSequence = window.latest
-        } else {
-          lastSequence = decision.from
-          if (decision.mode === 'live-from-head') {
-            const cursor = await encodeWorkspaceEventCursor({ sequence: lastSequence, workspaceId })
-            if (stopped()) return
-            if (cursor) send(positionFrame(lastSequence, cursor))
+          const sent = await sendPage(page)
+          if (sent === 'stopped') return
+          if (sent === 'revoked') {
+            send(drainingFrame('membership-revoked'))
+            return
           }
-          let page = await listWorkspaceEventsAfter(
+          lastSequence = page.at(-1)!.workspaceSequence
+          await markEventDispatchesNotified(database, workspaceId, lastSequence)
+          if (stopped()) return
+          if (page.length < WORKSPACE_EVENT_PAGE_LIMIT) break
+          if (!(await roomForPage())) {
+            send(drainingFrame())
+            return
+          }
+          if (stopped()) return
+          page = await listWorkspaceEventsAfter(
             database,
             workspaceId,
             lastSequence,
             WORKSPACE_EVENT_PAGE_LIMIT
           )
-          while (page.length > 0) {
-            if (stopped()) return
-            const sent = await sendPage(page)
-            if (sent === 'stopped') return
-            if (sent === 'revoked') {
-              send(drainingFrame('membership-revoked'))
-              return
-            }
-            lastSequence = page.at(-1)!.workspaceSequence
-            await markEventDispatchesNotified(database, workspaceId, lastSequence)
-            if (stopped()) return
-            page =
-              page.length < WORKSPACE_EVENT_PAGE_LIMIT
-                ? []
-                : await listWorkspaceEventsAfter(
-                    database,
-                    workspaceId,
-                    lastSequence,
-                    WORKSPACE_EVENT_PAGE_LIMIT
-                  )
-          }
         }
+      }
 
-        // The poll below repeats the same read for the life of the stream, so its
-        // query is built once here and only the cursor changes. An idle stream backs
-        // off (see idlePollDelay); the wait never runs past the next heartbeat,
-        // reauthorization or lifetime deadline, so those keep their exact cadence.
-        const pollEventsAfter = prepareWorkspaceEventsAfter(
-          database,
-          workspaceId,
-          WORKSPACE_EVENT_PAGE_LIMIT
+      // The poll below repeats the same read for the life of the stream, so its
+      // query is built once here and only the cursor changes. An idle stream backs
+      // off (see idlePollDelay); the wait never runs past the next heartbeat,
+      // reauthorization or lifetime deadline, so those keep their exact cadence.
+      const pollEventsAfter = prepareWorkspaceEventsAfter(
+        database,
+        workspaceId,
+        WORKSPACE_EVENT_PAGE_LIMIT
+      )
+      const startedAt = Date.now()
+      let lastHeartbeat = Date.now()
+      let lastReauthorize = Date.now()
+      let emptyPolls = 0
+      const pollDelay = () =>
+        idlePollDelay(
+          emptyPolls,
+          STREAM_POLL_MS,
+          STREAM_IDLE_POLL_MAX_MS,
+          STREAM_IDLE_POLLS_PER_STEP
         )
-        const startedAt = Date.now()
-        let lastHeartbeat = Date.now()
-        let lastReauthorize = Date.now()
-        let emptyPolls = 0
-        const pollDelay = () =>
-          idlePollDelay(
-            emptyPolls,
-            STREAM_POLL_MS,
-            STREAM_IDLE_POLL_MAX_MS,
-            STREAM_IDLE_POLLS_PER_STEP
-          )
-        let nextPollAt = Date.now() + pollDelay()
+      let nextPollAt = Date.now() + pollDelay()
 
-        while (!stopped()) {
-          const wakeAt = Math.min(
-            nextPollAt,
-            lastHeartbeat + STREAM_HEARTBEAT_MS,
-            lastReauthorize + STREAM_REAUTHORIZE_MS,
-            startedAt + STREAM_LIFETIME_MS
-          )
-          await pause(Math.max(0, wakeAt - Date.now()))
+      while (!stopped()) {
+        const wakeAt = Math.min(
+          nextPollAt,
+          lastHeartbeat + STREAM_HEARTBEAT_MS,
+          lastReauthorize + STREAM_REAUTHORIZE_MS,
+          startedAt + STREAM_LIFETIME_MS
+        )
+        await pause(Math.max(0, wakeAt - Date.now()))
+        if (stopped()) break
+
+        // A revoked session or membership must stop delivery promptly, not at
+        // the next reconnect. The subscriber is re-resolved and re-authorized
+        // while the stream is open, so a deleted credential counts too. It runs
+        // before the poll, so when both are due a revocation wins: nothing
+        // appended after it is delivered.
+        if (Date.now() - lastReauthorize >= STREAM_REAUTHORIZE_MS) {
+          lastReauthorize = Date.now()
+          const current = await resolveWorkspacePrincipal(request)
+          // A subscriber that left while the principal resolved gets no
+          // further database work on its behalf.
           if (stopped()) break
-
-          // A revoked session or membership must stop delivery promptly, not at
-          // the next reconnect. The subscriber is re-resolved and re-authorized
-          // while the stream is open, so a deleted credential counts too. It runs
-          // before the poll, so when both are due a revocation wins: nothing
-          // appended after it is delivered.
-          if (Date.now() - lastReauthorize >= STREAM_REAUTHORIZE_MS) {
-            lastReauthorize = Date.now()
-            const current = await resolveWorkspacePrincipal(request)
-            // A subscriber that left while the principal resolved gets no
-            // further database work on its behalf.
-            if (stopped()) break
-            const recheck = current
-              ? await authorizeWorkspace(current.principal, 'workspace.events.read', workspaceId)
-              : { allowed: false }
-            if (stopped()) break
-            const outcome = revalidationOutcome(
-              current ? { principalId: current.principal.userId } : null,
-              resolution.principal.userId,
-              recheck
-            )
-            if (outcome.state === 'terminate') {
-              send(drainingFrame(outcome.reason))
-              break
-            }
-          }
-
-          if (Date.now() >= nextPollAt) {
-            // Bounded catch-up reads are what keep delivery correct when a wake-up
-            // is lost or delayed; the log is the source of truth.
-            const events = await pollEventsAfter(lastSequence)
-            if (stopped()) break
-            if (events.length > 0) {
-              emptyPolls = 0
-              const sent = await sendPage(events)
-              if (sent === 'stopped') break
-              if (sent === 'revoked') {
-                send(drainingFrame('membership-revoked'))
-                break
-              }
-              lastSequence = events.at(-1)!.workspaceSequence
-              await markEventDispatchesNotified(database, workspaceId, lastSequence)
-              if (stopped()) break
-            } else {
-              emptyPolls += 1
-            }
-            // A full page means more is probably queued: read again at once so a
-            // backlog drains as fast as it is classified, not 200 events per interval.
-            nextPollAt =
-              events.length >= WORKSPACE_EVENT_PAGE_LIMIT ? Date.now() : Date.now() + pollDelay()
-          }
-
-          const now = Date.now()
-          if (now - lastHeartbeat >= STREAM_HEARTBEAT_MS) {
-            lastHeartbeat = now
-            send(heartbeatFrame())
-          }
-
-          if (now - startedAt >= STREAM_LIFETIME_MS) {
-            // Long-lived streams end deliberately so the client reconnects with
-            // a fresh cursor instead of holding a stale authorization forever.
-            send(drainingFrame())
+          const recheck = current
+            ? await authorizeWorkspace(current.principal, 'workspace.events.read', workspaceId)
+            : { allowed: false }
+          if (stopped()) break
+          const outcome = revalidationOutcome(
+            current ? { principalId: current.principal.userId } : null,
+            resolution.principal.userId,
+            recheck
+          )
+          if (outcome.state === 'terminate') {
+            send(drainingFrame(outcome.reason))
             break
           }
         }
-      } catch {
-        // The client went away or the database read failed: end the stream and
-        // let the client reconnect with its cursor.
-      } finally {
-        releaseSlot()
-        try {
-          controller.close()
-        } catch {
-          // Already closed.
+
+        if (Date.now() >= nextPollAt && backlogged()) {
+          // The client has not read the last pages yet: wait for it (or end a stalled
+          // stream) before reading more, rather than queueing the log in memory.
+          if (!(await roomForPage())) {
+            send(drainingFrame())
+            break
+          }
+          if (stopped()) break
         }
-        // Last: the producer has unwound, so nothing is still using the
-        // request's database client and the scope may close it.
-        releaseProducer()
+
+        if (Date.now() >= nextPollAt) {
+          // Bounded catch-up reads are what keep delivery correct when a wake-up
+          // is lost or delayed; the log is the source of truth.
+          const events = await pollEventsAfter(lastSequence)
+          if (stopped()) break
+          if (events.length > 0) {
+            emptyPolls = 0
+            const sent = await sendPage(events)
+            if (sent === 'stopped') break
+            if (sent === 'revoked') {
+              send(drainingFrame('membership-revoked'))
+              break
+            }
+            lastSequence = events.at(-1)!.workspaceSequence
+            await markEventDispatchesNotified(database, workspaceId, lastSequence)
+            if (stopped()) break
+          } else {
+            emptyPolls += 1
+          }
+          // A full page means more is probably queued: read again at once so a
+          // backlog drains as fast as it is classified, not 200 events per interval.
+          nextPollAt =
+            events.length >= WORKSPACE_EVENT_PAGE_LIMIT ? Date.now() : Date.now() + pollDelay()
+        }
+
+        const now = Date.now()
+        if (now - lastHeartbeat >= STREAM_HEARTBEAT_MS) {
+          lastHeartbeat = now
+          send(heartbeatFrame())
+        }
+
+        if (now - startedAt >= STREAM_LIFETIME_MS) {
+          // Long-lived streams end deliberately so the client reconnects with
+          // a fresh cursor instead of holding a stale authorization forever.
+          send(drainingFrame())
+          break
+        }
       }
+    } catch {
+      // The client went away or the database read failed: end the stream and
+      // let the client reconnect with its cursor.
+    } finally {
+      releaseSlot()
+      try {
+        controller.close()
+      } catch {
+        // Already closed.
+      }
+      // Last: the producer has unwound, so nothing is still using the
+      // request's database client and the scope may close it.
+      releaseProducer()
+    }
+  }
+
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        void produce(controller)
+      },
+      pull() {
+        capacity?.()
+      },
+      cancel() {
+        cancelDelivery()
+      },
     },
-    cancel() {
-      cancelDelivery()
-    },
-  })
+    new ByteLengthQueuingStrategy({ highWaterMark: STREAM_BUFFER_BYTES })
+  )
 
   return withDesktopWorkspaceCors(
     new Response(body, {
@@ -398,6 +456,11 @@ export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/events')({
         const requestScope = openRequestScope()
         return requestScope
           .run(() => get(request, { params: { workspaceId } }, requestScope))
+          .catch((error: unknown) => {
+            // A principal lookup whose session store is down answers 503 by itself.
+            if (error instanceof RequestAnsweredError) return error.response
+            throw error
+          })
           .finally(async () => {
             await requestScope.end()
             // A stream's client closes after the handler returned; the runtime

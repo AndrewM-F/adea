@@ -39,6 +39,8 @@ const EVENTS_PAGES_MAX = 256
 const HISTORY_LIMIT_MAX = 500
 /** The history page decoder's bound is 224 KiB; the page is trimmed from its oldest end. */
 const HISTORY_BYTES_MAX = 220 * 1024
+/** Sessions whose transcript length is remembered, so the newest page need not re-read it all. */
+const KNOWN_LENGTHS_MAX = 256
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant or escaped value, anchored; not attacker input
 const OPAQUE = (prefix: string) => new RegExp(`^${prefix}_[0-9A-HJKMNP-TV-Z]{26}$`)
@@ -187,6 +189,20 @@ export function createPiSessionResolver(input: {
     return project(sessions[0], runtimeSessionId, input.scope)
   }
 
+  // A session's journal is append-only with contiguous seqs from 1 (`eventsOf` refuses anything
+  // else), so the length last read is a floor for every later read. Reads start on the host's
+  // page grid at most `limit` events before what they need, instead of at seq 1: a page of a
+  // 20,000-event transcript took 79-81 host reads, now 2-3.
+  const knownLengths = new Map<string, number>()
+  const rememberLength = (runtimeSessionId: string, length: number): void => {
+    knownLengths.delete(runtimeSessionId)
+    knownLengths.set(runtimeSessionId, length)
+    if (knownLengths.size > KNOWN_LENGTHS_MAX)
+      knownLengths.delete(knownLengths.keys().next().value as string)
+  }
+  const pageStart = (end: number, limit: number): number =>
+    Math.floor(Math.max(0, end - limit) / EVENTS_PAGE_MAX) * EVENTS_PAGE_MAX
+
   const history = async (
     runtimeSessionId: string,
     request: PiSessionHistoryRead
@@ -205,27 +221,49 @@ export function createPiSessionResolver(input: {
     const before = boundary === undefined ? undefined : Number(boundary)
     if (before !== undefined && !Number.isSafeInteger(before))
       throw new DevAuthorityError('invalid_state', 'history window is invalid')
-    // The host pages forward from the start; the newest `limit` events before the boundary are kept.
-    let window: RuntimeEvent[] = []
-    let afterSeq = 0
-    for (let page = 0; ; page += 1) {
-      if (page >= EVENTS_PAGES_MAX)
-        throw new DevAuthorityError('limit_exceeded', 'Pi session transcript is too long to page')
-      if (before !== undefined && afterSeq + 1 >= before) break
-      const data = await read(SESSION_EVENTS_PATH, 'pi-durable.lead.session-events', {
-        runtimeSessionId,
-        afterSeq,
-        waitMs: 0,
-        limit: EVENTS_PAGE_MAX,
-      })
-      const events = eventsOf(data, runtimeSessionId, afterSeq)
-      if (events.length === 0) break
-      for (const event of events)
-        if (before === undefined || Number(event.seq) < before) window.push(event)
-      if (window.length > limit) window = window.slice(window.length - limit)
-      afterSeq += events.length
+    // The host pages forward; the newest `limit` events before the boundary are kept. With a
+    // boundary the needed events are exactly seqs `before - limit` to `before - 1`; without one,
+    // the remembered length says where the newest events start.
+    const known = knownLengths.get(runtimeSessionId)
+    const start =
+      before !== undefined
+        ? pageStart(before - 1, limit)
+        : known !== undefined
+          ? pageStart(known, limit)
+          : 0
+    const readFrom = async (from: number) => {
+      let window: RuntimeEvent[] = []
+      let afterSeq = from
+      for (let page = 0; ; page += 1) {
+        if (page >= EVENTS_PAGES_MAX)
+          throw new DevAuthorityError('limit_exceeded', 'Pi session transcript is too long to page')
+        if (before !== undefined && afterSeq + 1 >= before) break
+        const data = await read(SESSION_EVENTS_PATH, 'pi-durable.lead.session-events', {
+          runtimeSessionId,
+          afterSeq,
+          waitMs: 0,
+          limit: EVENTS_PAGE_MAX,
+        })
+        const events = eventsOf(data, runtimeSessionId, afterSeq)
+        // The journal ends before where this read started (a reset host): nothing was read.
+        if (events.length === 0 && page === 0 && from > 0) return undefined
+        if (events.length === 0) break
+        for (const event of events)
+          if (before === undefined || Number(event.seq) < before) window.push(event)
+        if (window.length > limit) window = window.slice(window.length - limit)
+        afterSeq += events.length
+      }
+      return { window, afterSeq }
     }
-    const last = afterSeq
+    let loaded = await readFrom(start)
+    if (!loaded) {
+      knownLengths.delete(runtimeSessionId)
+      loaded = (await readFrom(0))!
+    }
+    let window = loaded.window
+    const last = loaded.afterSeq
+    if (last > (knownLengths.get(runtimeSessionId) ?? 0) || before === undefined)
+      rememberLength(runtimeSessionId, last)
     const beforeSequence = String(before === undefined ? last + 1 : Math.min(before, last + 1))
     if (last === 0)
       return decodePage({
@@ -237,8 +275,7 @@ export function createPiSessionResolver(input: {
         historyStart: 'unavailable',
         items: [],
       })
-    while (window.length > 1 && utf8Bytes(JSON.stringify(window)) > HISTORY_BYTES_MAX)
-      window = window.slice(1)
+    window = trimToBytes(window, HISTORY_BYTES_MAX)
     const first = window[0]?.seq
     return decodePage({
       runtimeSessionId,
@@ -427,8 +464,21 @@ function isInstant(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
 }
 
-function utf8Bytes(text: string): number {
-  return new TextEncoder().encode(text).byteLength
+/**
+ * The newest events whose JSON array fits `maxBytes` (at least one). Each event is measured once:
+ * the array's JSON is its items' JSON joined by commas inside brackets. (Re-serializing the whole
+ * window after dropping each event cost O(n²): 0.2 s for a 500-event page of 2 KB events.)
+ */
+export function trimToBytes<T>(window: readonly T[], maxBytes: number): T[] {
+  const sizes = window.map((event) => Buffer.byteLength(JSON.stringify(event)))
+  let total = 2 + Math.max(0, sizes.length - 1)
+  for (const size of sizes) total += size
+  let first = 0
+  while (window.length - first > 1 && total > maxBytes) {
+    total -= sizes[first]! + 1
+    first += 1
+  }
+  return window.slice(first)
 }
 
 /** `<prefix>_<ULID>` in the Control Plane identifier grammar. */

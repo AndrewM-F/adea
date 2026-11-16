@@ -296,3 +296,30 @@ test('a rebuilt row reserves the size it last had and reports its own', () => {
   expect(unmeasuredRow.style.getPropertyValue('--message-row-block-size')).toBe('')
   expect(unmeasuredRow.hasAttribute('class')).toBe(false)
 })
+
+test("an Agent's row builds its avatar and time once", () => {
+  // The shared header and avatar read these JSX props twice; each read used to
+  // build a second, detached copy that the row kept alive for its whole life.
+  const built: Record<string, number> = {}
+  const clone = Node.prototype.cloneNode
+  Node.prototype.cloneNode = function (this: Node, deep?: boolean) {
+    const node = clone.call(this, deep)
+    if (node instanceof Element) {
+      const key = node.getAttribute('data-slot') ?? node.tagName.toLowerCase()
+      built[key] = (built[key] ?? 0) + 1
+    }
+    return node
+  } as typeof clone
+  try {
+    mount({
+      message: message({ sender: { kind: 'agent', agentId: 'agent-1' }, bodyText: 'Done' }),
+    })
+  } finally {
+    Node.prototype.cloneNode = clone
+  }
+  expect(built['conversation-avatar']).toBe(1)
+  expect(built.time).toBe(1)
+  // The avatar and the thread action each draw one icon.
+  expect(built.svg).toBe(2)
+  expect(document.querySelectorAll('[data-slot="conversation-avatar"] svg')).toHaveLength(1)
+})

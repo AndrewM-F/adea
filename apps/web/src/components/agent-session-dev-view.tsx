@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import { visibleInterval } from '@adea-ai/state/visible-interval'
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -65,8 +66,7 @@ export function AgentSessionDevView(
   createEffect(() => {
     const value = read()
     if (!value || !LIVE.has(value.session.lifecycle)) return
-    const timer = setInterval(() => void load(), LIVE_REFRESH_MS)
-    onCleanup(() => clearInterval(timer))
+    onCleanup(visibleInterval(load, LIVE_REFRESH_MS))
   })
   onCleanup(() => {
     epoch++

@@ -125,11 +125,12 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
   async function allPages<T>(
     operation: Operation,
     body: Record<string, unknown>,
-    resource?: Resource
+    resource?: Resource,
+    maxPages = 20
   ): Promise<T[]> {
     const items: T[] = []
     let cursor: string | undefined
-    for (let page = 0; page < 20; page += 1) {
+    for (let page = 0; page < maxPages; page += 1) {
       const result = await call<DevRuntimePage<T>>(
         operation,
         { ...body, ...(cursor ? { cursor } : {}) },
@@ -179,42 +180,28 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
         { pullRequestId, ...(refresh ? { refresh } : {}) },
         pr(pullRequestId)
       ),
-    timeline: async (pullRequestId: string) => {
-      const items: GitHubTimelineItem[] = []
-      let cursor: string | undefined
-      for (let page = 0; page < 10; page += 1) {
-        const result = await call<DevRuntimePage<GitHubTimelineItem>>(
+    timeline: async (pullRequestId: string) =>
+      (
+        await allPages<GitHubTimelineItem>(
           op('timeline', pullRequestId),
-          { pullRequestId, limit: 100, ...(cursor ? { cursor } : {}) },
-          pr(pullRequestId)
+          { pullRequestId, limit: 100 },
+          pr(pullRequestId),
+          10
         )
-        items.push(...result.items)
-        if (!result.nextCursor) break
-        cursor = result.nextCursor
-      }
-      return items.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt))
-    },
+      ).toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
     commits: (pullRequestId: string) =>
       call<DevRuntimePage<GitHubCommitSummary>>(
         op('commits', pullRequestId),
         { pullRequestId, limit: 100 },
         pr(pullRequestId)
       ),
-    files: async (pullRequestId: string) => {
-      const items: GitHubChangedFile[] = []
-      let cursor: string | undefined
-      for (let page = 0; page < 30; page += 1) {
-        const result = await call<DevRuntimePage<GitHubChangedFile>>(
-          op('files', pullRequestId),
-          { pullRequestId, limit: 100, ...(cursor ? { cursor } : {}) },
-          pr(pullRequestId)
-        )
-        items.push(...result.items)
-        if (!result.nextCursor) break
-        cursor = result.nextCursor
-      }
-      return items
-    },
+    files: (pullRequestId: string) =>
+      allPages<GitHubChangedFile>(
+        op('files', pullRequestId),
+        { pullRequestId, limit: 100 },
+        pr(pullRequestId),
+        30
+      ),
     checks: (pullRequestId: string, sha?: string) =>
       call<DevRuntimePage<GitHubCheck>>(
         op('checks', pullRequestId),

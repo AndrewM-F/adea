@@ -79,21 +79,34 @@ export function createCoreHost(options: CoreHostOptions): CoreHost {
 
   async function establish(): Promise<CoreConnection> {
     const connection = await options.open()
-    // Events at or below the snapshot's seq are already in it.
+    // Events at or below the snapshot's seq are already in it. Events can arrive before the
+    // subscribe call returns its snapshot (Core sends them right behind the reply): they wait, and
+    // the ones newer than the snapshot are applied on top of it instead of being overwritten by it.
     let floor = 0
+    let waiting: CoreEvent[] | undefined = []
+    const apply = (event: CoreEvent) => {
+      if (event.seq <= floor) return
+      setMirror(applyEvent(mirror, event))
+      for (const listener of eventListeners) listener(event)
+    }
     const snapshot = await connection.subscribe({
       onEvent: (event) => {
-        if (event.seq <= floor) return
-        setMirror(applyEvent(mirror, event))
-        for (const listener of eventListeners) listener(event)
+        if (waiting) waiting.push(event)
+        else apply(event)
       },
       onMissed: (missed) => {
         floor = missed.seq
         setMirror(mirrorFromSnapshot(missed.terminals as readonly CoreTerminal[]))
       },
     })
-    floor = snapshot.seq
-    setMirror(mirrorFromSnapshot(snapshot.terminals))
+    // A `missed` resync newer than the subscribe snapshot already replaced it.
+    if (snapshot.seq >= floor) {
+      floor = snapshot.seq
+      setMirror(mirrorFromSnapshot(snapshot.terminals))
+    }
+    const early = waiting
+    waiting = undefined
+    for (const event of early) apply(event)
     return connection
   }
 

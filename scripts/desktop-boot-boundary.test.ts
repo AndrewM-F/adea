@@ -72,9 +72,13 @@ describe('desktop shell boot', () => {
     // The baselined non-cloud origins (the release feed the update check
     // polls) are shell-process endpoints, documented in
     // `check-desktop-origins.mjs`; nothing here serves them to the webview.
-    const baselined = new Set(BASELINED_ORIGINS.map((origin) => new URL(origin.origin).host))
     const violations: string[] = []
     for (const { path, source } of await shellSources()) {
+      const baselined = new Set(
+        BASELINED_ORIGINS.filter((origin) => !origin.files || origin.files.includes(path)).map(
+          (origin) => new URL(origin.origin).host
+        )
+      )
       for (const [index, line] of source.split('\n').entries()) {
         const trimmed = line.trim()
         if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue
@@ -121,7 +125,7 @@ describe('desktop shell boot', () => {
     expect(existsSync(join(root, 'apps/desktop/src'))).toBe(false)
     expect(existsSync(join(root, 'apps/desktop/index.html'))).toBe(false)
     const clientBuild = await readFile(join(root, 'apps/desktop/scripts/client.mjs'), 'utf8')
-    expect(clientBuild).toContain("'build:web-deps'")
+    expect(clientBuild).toContain("'build:desktop-client-deps'")
     expect(clientBuild).toContain("'desktop:build'")
 
     // The client ships inside the bundle; a packaged app that only read the

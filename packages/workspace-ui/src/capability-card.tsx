@@ -18,7 +18,7 @@ const toneBadge = {
  * One capability's status. The shell reports every local prerequisite through
  * this shape, so a new capability needs no new rendering.
  */
-export function CapabilityCard(props: { status: CapabilityStatus }) {
+function CapabilityCard(props: { status: CapabilityStatus }) {
   const capability = () => presentCapability(props.status)
   return (
     <Item

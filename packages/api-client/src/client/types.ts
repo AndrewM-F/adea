@@ -419,27 +419,6 @@ export type ApiMarketplaceInstallInput = Readonly<{
   idempotencyKey: string
 }>
 
-export type ApiMarketplaceInstallPlanInput = Readonly<{
-  pluginId: string
-  releaseId: string
-  instanceId: string
-  requestedHarness: string
-  workspaceIdentity: Readonly<{ userId: string; workspaceId: string }>
-}>
-
-export type ApiMarketplaceInstallPlanResponse = Readonly<{
-  planVersion: 2
-  pluginId: string
-  releaseId: string
-  instanceId: string
-  strategy: 'native-agent-plugin' | 'component-adapter' | 'unavailable'
-  compatibility: 'full' | 'partial' | 'unsupported'
-  allowedToActivate: false
-  approvalRequired: true
-  packageDigest?: string
-  [key: string]: unknown
-}>
-
 export type ApiMarketplaceInstallResponse = Readonly<{
   installationId: string
   installationInstanceId?: string
@@ -604,11 +583,6 @@ export type ApiClientOptions = {
 }
 
 /**
- * One refusal in a `400 group_grant_rejected` answer: the group-creation reason, and the participant it is
- * about when it is about one (a group-wide reason carries none). Values are read as received; the reader
- * decides which reasons it recognizes.
- */
-/**
  * Who a group should hold, by stable identity: user ids and workspace-qualified
  * Agents. It carries no grant, revision or time; the server issues those.
  */
@@ -648,6 +622,11 @@ export type ApiGroupAgentCandidatesResponse = Readonly<{
   status: 'available' | 'unavailable'
 }>
 
+/**
+ * One refusal in a `400 group_grant_rejected` answer: the group-creation reason, and the participant it is
+ * about when it is about one (a group-wide reason carries none). Values are read as received; the reader
+ * decides which reasons it recognizes.
+ */
 export type ApiGroupGrantRejection = Readonly<{
   participant?: ConversationParticipantRef
   reason: string

@@ -9,7 +9,8 @@
 // recoverable items into the user's Trash, and reports one typed outcome per
 // item — skipped or failed items never fail the whole run silently, and a
 // changed identity is never disposed.
-import { closeSync, lstatSync, openSync, readdirSync, readSync, renameSync, rmSync } from 'node:fs'
+import { closeSync, lstatSync, openSync, readdirSync, readSync, renameSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -25,9 +26,9 @@ import type {
 } from '../../../../../../packages/types/src/dev-runtime'
 
 import { runGit } from '../worktrees/git-run'
+import { createSlicedYield } from '../sliced-yield'
 import {
   basenameOf,
-  createSlicedYield,
   discoverRepositoryRoots,
   identityMatches,
   janitorExtraRoots,
@@ -228,8 +229,9 @@ const nodeJanitorFs: JanitorFs = {
   rename(from, to) {
     renameSync(from, to)
   },
+  // An emptied Trash entry can be a whole dependency tree; its removal runs off the event loop.
   removeRecursive(path) {
-    rmSync(path, { recursive: true, force: false })
+    return rm(path, { recursive: true, force: false })
   },
   readText(path) {
     let descriptor: number | undefined
@@ -895,7 +897,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
       // Only ever reached for entries discovered inside the Trash: the OS
       // already classified them deleted, so this is the permanent step.
       try {
-        fs.removeRecursive(entry.canonicalPath)
+        await fs.removeRecursive(entry.canonicalPath)
         return { itemId: entry.id, outcome: 'emptied' }
       } catch (error) {
         return {

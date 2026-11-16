@@ -1,6 +1,6 @@
-CREATE ROLE agent_hq_local_migration
+CREATE ROLE adea_local_migration
   LOGIN
-  PASSWORD 'agent_hq_local_migration'
+  PASSWORD 'adea_local_migration'
   NOSUPERUSER
   NOCREATEDB
   NOCREATEROLE
@@ -8,9 +8,9 @@ CREATE ROLE agent_hq_local_migration
   NOREPLICATION
   NOBYPASSRLS;
 
-CREATE ROLE agent_hq_local_app
+CREATE ROLE adea_local_app
   LOGIN
-  PASSWORD 'agent_hq_local_app'
+  PASSWORD 'adea_local_app'
   NOSUPERUSER
   NOCREATEDB
   NOCREATEROLE
@@ -18,17 +18,17 @@ CREATE ROLE agent_hq_local_app
   NOREPLICATION
   NOBYPASSRLS;
 
-GRANT CONNECT ON DATABASE agent_hq TO agent_hq_local_app, agent_hq_local_migration;
-GRANT CREATE ON DATABASE agent_hq TO agent_hq_local_migration;
+GRANT CONNECT ON DATABASE adea TO adea_local_app, adea_local_migration;
+GRANT CREATE ON DATABASE adea TO adea_local_migration;
 
-SET ROLE agent_hq_local_migration;
+SET ROLE adea_local_migration;
 CREATE SCHEMA app;
-GRANT USAGE ON SCHEMA app TO agent_hq_local_app;
+GRANT USAGE ON SCHEMA app TO adea_local_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA app
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO agent_hq_local_app;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO adea_local_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA app
-  GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO agent_hq_local_app;
+  GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO adea_local_app;
 RESET ROLE;
 
-ALTER ROLE agent_hq_local_app IN DATABASE agent_hq SET search_path = app, public;
-ALTER ROLE agent_hq_local_migration IN DATABASE agent_hq SET search_path = app, public;
+ALTER ROLE adea_local_app IN DATABASE adea SET search_path = app, public;
+ALTER ROLE adea_local_migration IN DATABASE adea SET search_path = app, public;

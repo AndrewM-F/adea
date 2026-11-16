@@ -31,7 +31,7 @@ assert.match(
   'ADEA_AUTH_WORKER_POSTGRES_PORT must name a loopback PostgreSQL port'
 )
 const databaseUrl = (role) =>
-  `postgresql://${role}:${role}@127.0.0.1:${postgresPort}/agent_hq?sslmode=disable`
+  `postgresql://${role}:${role}@127.0.0.1:${postgresPort}/adea?sslmode=disable`
 const fixtureDist = resolve(
   process.env.ADEA_AUTH_FIXTURE_DIST ?? resolve(start, '.checks/auth-fixture/dist')
 )
@@ -228,7 +228,7 @@ async function acceptFixture() {
   outbox = await startOutbox()
   const outboxUrl = `http://127.0.0.1:${outbox.address().port}`
 
-  const authDatabase = new URL(databaseUrl('agent_hq_local_app'))
+  const authDatabase = new URL(databaseUrl('adea_local_app'))
   authDatabase.searchParams.set('options', `-c search_path=${authSchema}`)
   authDatabase.searchParams.set('application_name', workerApplicationName)
   const authDatabaseUrl = authDatabase.toString()
@@ -250,7 +250,7 @@ async function acceptFixture() {
       {
         binding: 'HYPERDRIVE',
         id: 'local',
-        localConnectionString: databaseUrl('agent_hq_local_app'),
+        localConnectionString: databaseUrl('adea_local_app'),
       },
     ],
     vars: {
@@ -275,7 +275,7 @@ async function acceptFixture() {
     AUTH_SECRET: authSecret,
     AUTH_SECURE_COOKIES: 'true',
     AUTH_TRUSTED_ORIGINS: baseURL,
-    AUTH_POSTGRES_TEST_URL: databaseUrl('agent_hq_local_migration'),
+    AUTH_POSTGRES_TEST_URL: databaseUrl('adea_local_migration'),
     AUTH_TEST_SCHEMA: authSchema,
     AUTH_WORKER_APPLICATION_NAME: workerApplicationName,
     ADEA_AUTH_FIXTURE_OUTBOX_URL: outboxUrl,

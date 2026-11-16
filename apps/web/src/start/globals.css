@@ -195,8 +195,10 @@ html {
 .workspace-shell--contextual > [data-conventional-sidebar] {
   flex-basis: var(--conventional-sidebar-width, 13rem);
 }
-.workspace-shell--contextual:has(> [data-conventional-sidebar]:not([data-open='true']))
-  > [data-conventional-sidebar] {
+/* A closed sidebar collapses its own flex basis. A `:has()` on the shell said the same
+   thing, but Chromium restyled the whole view through it whenever a child of the shell
+   was inserted, such as the scene viewport on returning to Virtual view. */
+.workspace-shell--contextual > [data-conventional-sidebar]:not([data-open='true']) {
   flex-basis: 0;
 }
 .workspace-shell--contextual > .workspace-scene-viewport {

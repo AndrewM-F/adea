@@ -74,7 +74,7 @@ function filesResource(expected = generation) {
 
 type Published = { streamId: string; frame: RelayFrame }
 
-function harness() {
+function harness(options: { now?: () => number } = {}) {
   const providers = new Map<string, StreamProvider>()
   const authority = createChannelAuthority({
     shellHost: '127.0.0.1',
@@ -100,12 +100,15 @@ function harness() {
     rgPath: () => 'rg',
   })
   const published: Published[] = []
+  const publishedJson: (string | undefined)[] = []
   const relay = createFileStreamRelay({
     authority,
+    ...(options.now ? { now: options.now } : {}),
     providerFor: (protocol) => providers.get(protocol) as never,
-    publish: (event, payload) => {
+    publish: (event, payload, json) => {
       if (event !== FILE_STREAM_RELAY_EVENT) throw new Error(`unexpected event ${event}`)
       published.push(payload as Published)
+      publishedJson.push(json)
     },
   })
 
@@ -244,6 +247,7 @@ function harness() {
     openRelay,
     frames,
     publishedEvents: () => published,
+    publishedJson: () => publishedJson,
     dataBytes,
     ackAll,
     mintForeignGrant: () =>
@@ -403,6 +407,10 @@ describe('file-stream relay (grant → attach → bytes → ack → close)', () 
     ).toEqual([frameBytes.slice(0, 64 * 1024), frameBytes.slice(64 * 1024)])
     for (const payload of state.publishedEvents())
       expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThanOrEqual(128 * 1024)
+    // The JSON the size check measured is what the gateway sends; it is not serialized again.
+    expect(state.publishedJson()).toEqual(
+      state.publishedEvents().map((payload) => JSON.stringify(payload))
+    )
   })
 
   test('write offset discipline closes gapped and replayed chunks typed', async () => {
@@ -610,5 +618,42 @@ describe('file-stream relay (grant → attach → bytes → ack → close)', () 
     })
     expect(after.status).toBe('refused')
     expect(existsSync(join(fixtureRoot(), 'dispose.bin'))).toBe(true)
+  })
+
+  test("client frames keep a page's long-lived streams alive; silence still reclaims them", async () => {
+    let offset = 0
+    const state = harness({ now: () => Date.now() + offset })
+    writeFileSync(join(fixtureRoot(), 'long-lived.bin'), Buffer.alloc(400 * 1024, 3))
+    const identity = await statIdentity(state, 'long-lived.bin')
+    const readGrant = () =>
+      grantFor(state, 'dev.files.readStream', {
+        worktreeId: WORKTREE_ID,
+        path: wsPath('long-lived.bin'),
+        expectedIdentity: identity,
+        direction: 'read',
+      })
+    const busy = await readGrant()
+    const quiet = await readGrant()
+    expect((await state.openRelay(busy)).status).toBe('granted')
+    expect((await state.openRelay(quiet)).status).toBe('granted')
+    const ack = (streamId: string) =>
+      state.relay.frame({
+        identity: state.identity,
+        streamId,
+        frame: { type: 'ack', throughSequence: '0', availableCreditBytes: 0 },
+      }).status
+    // Twelve minutes of the page acknowledging one stream every two minutes:
+    // well past the attach expiry plus grace (six minutes). Both streams, the
+    // quiet one included, are still live.
+    for (let minute = 2; minute <= 12; minute += 2) {
+      offset = minute * 60_000
+      expect(ack(busy.grantId)).toBe('accepted')
+    }
+    expect(ack(quiet.grantId)).toBe('accepted')
+    // A page silent for longer than the grace is reclaimed as abandoned.
+    offset += 5 * 60_000 + 1
+    expect(ack(busy.grantId)).toBe('refused')
+    expect(state.frames(busy.grantId).at(-1)).toMatchObject({ type: 'close', code: 'expired' })
+    expect(state.frames(quiet.grantId).at(-1)).toMatchObject({ type: 'close', code: 'expired' })
   })
 })

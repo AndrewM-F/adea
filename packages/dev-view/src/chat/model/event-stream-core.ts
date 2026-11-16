@@ -1,4 +1,3 @@
-import { decodeCbor, decodeRuntimeBrowserEnvelope } from '@adea-ai/types/dev-runtime-browser'
 import type { DevStreamFrame, RuntimeEvent, Scope } from '@adea-ai/types/dev-runtime'
 
 import { buildDevCommand } from '../../browser/command'
@@ -7,13 +6,22 @@ import { ChatRuntimeError, eventSourceForStream, executeChatCommand } from './co
 import {
   acceptRuntimeStreamFrame,
   createTranscriptAccumulator,
+  decodeStreamEvent,
   markStreamClosed,
-  relayedEventSource,
+  transcriptHolds,
   type TranscriptAccumulator,
 } from './transcript'
 
+const identities = new WeakMap<RuntimeEvent, string>()
+
+/** Built once per event: the registry's merge compares every retained event on each frame. */
 export function eventIdentity(event: RuntimeEvent): string {
-  return `${event.generation}\u0000${event.source}\u0000${event.sourceEventId}`
+  let identity = identities.get(event)
+  if (identity === undefined) {
+    identity = `${event.generation}\u0000${event.source}\u0000${event.sourceEventId}`
+    identities.set(event, identity)
+  }
+  return identity
 }
 
 export type RuntimeEventStream = Readonly<{
@@ -99,29 +107,21 @@ export async function openRuntimeEventStream(input: OpenRuntimeEventStreamInput)
     onFrame: (frame) => {
       const source = eventSourceForStream({ source: input.source })
       if (frame.type === 'heartbeat') deliveredThrough = frame.throughSequence
-      let decodedEvent: RuntimeEvent | undefined
-      if (frame.type === 'data') {
-        try {
-          const decoded = decodeCbor(frame.bytes)
-          const candidate = decodeRuntimeBrowserEnvelope(decoded.value, {
-            source: relayedEventSource(decoded.value, source),
-          })
-          if (
-            candidate.seq === frame.sequence &&
-            candidate.runtimeSessionId === runtimeSessionId &&
-            candidate.generation === input.generation
-          )
-            decodedEvent = candidate
-        } catch {
-          decodedEvent = undefined
-        }
-      }
-      transcript = acceptRuntimeStreamFrame(transcript, frame, source)
+      // Decoded once: the accumulator takes the same event the ack decision reads.
+      const decoded = frame.type === 'data' ? decodeStreamEvent(frame.bytes, source) : undefined
+      const decodedEvent =
+        decoded !== undefined &&
+        frame.type === 'data' &&
+        decoded.seq === frame.sequence &&
+        decoded.runtimeSessionId === runtimeSessionId &&
+        decoded.generation === input.generation
+          ? decoded
+          : undefined
+      transcript = acceptRuntimeStreamFrame(transcript, frame, source, decoded)
       if (frame.type === 'data' && decodedEvent) {
-        // The decoded identity is invariant across the window, so build it
-        // once instead of once per retained event on every streamed frame.
-        const decodedIdentity = eventIdentity(decodedEvent)
-        const accepted = transcript.events.some((event) => eventIdentity(event) === decodedIdentity)
+        // The window's own index answers whether the event landed (accepted
+        // now, or already held), instead of a scan of every retained event.
+        const accepted = transcriptHolds(transcript, decodedEvent)
         if (accepted) input.onAccepted?.(decodedEvent)
         if (
           accepted &&

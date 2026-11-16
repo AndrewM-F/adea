@@ -209,6 +209,18 @@ export const messages = appSchema.table(
       table.sequence
     ),
     index('messages_task_idx').on(table.workspaceId, table.taskId),
+    // Live messages only, covering what unread counting reads: a channel's top-level messages
+    // past a read frontier (and whether any is a reply) and every thread's replies are counted
+    // from the index alone, without visiting the table.
+    index('messages_live_thread_idx')
+      .on(
+        table.workspaceId,
+        table.channelId,
+        table.threadRootMessageId,
+        table.sequence,
+        table.replyToMessageId
+      )
+      .where(sql`${table.deletedAt} is null`),
   ]
 )
 

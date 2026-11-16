@@ -11,7 +11,12 @@
  * See NOTICE and docs/research/dev-view-donor-audit.md.
  */
 import type { TerminalAgentTools } from './terminal/adea-view'
-import { useWorkspaceState, workspaceStore, wideViewportAtLoad } from '@adea-ai/state'
+import {
+  browserStorage,
+  useWorkspaceState,
+  workspaceStore,
+  wideViewportAtLoad,
+} from '@adea-ai/state'
 import type {
   DevCapability,
   DevUtilityPane,
@@ -54,6 +59,7 @@ import { Portal } from 'solid-js/web'
 import { sessionSurfaceFor, sessionSurfacePreferences, setSessionSurface } from './session-surface'
 
 import { createDevKeyboardController } from './keyboard'
+import { createProjectionLoad } from './projection-load'
 import { DevEmptyView } from './dev-empty-view'
 import { KeyringNotice } from './keyring-notice'
 import {
@@ -598,6 +604,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       (terminals) =>
         terminals.openTerminal({
           ...options,
+          runtime: props.runtime,
           execute: (command) => props.runtime.execute(command),
         }),
       () => 'The runtime could not open a new terminal.'
@@ -623,23 +630,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
 
   const activeScope = () => props.runtime.preferenceScope?.()
 
-  /** Production path: the authoritative projection, reloaded on demand. */
-  // Loads overlap (the sidebar and a session start each ask after a change), and a slow earlier load
-  // used to land last and put a stale list over a newer one: the new session vanished from the
-  // projection and the selection recovered with "That session link is no longer available". Only the
-  // latest load may apply.
-  let projectionRequest = 0
+  /** Production path: the authoritative projection, reloaded on demand (latest load wins). */
+  const readProjection = createProjectionLoad({
+    read: (scope) => props.runtime.projection!(scope),
+    apply: setProjection,
+  })
   const loadProjection = async () => {
     if (props.projects !== undefined) return
     const scope = activeScope()
     if (!scope || !props.runtime.projection) return
-    const request = ++projectionRequest
-    try {
-      const next = await props.runtime.projection(scope)
-      if (request === projectionRequest) setProjection(next)
-    } catch {
-      if (request === projectionRequest) setProjection(undefined)
-    }
+    await readProjection(scope)
   }
 
   onMount(() => {
@@ -961,14 +961,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // nothing below runs and the center is the one layout it always was.
   const tabsOn = () => devTabsEnabled() && !fixtureMode()
   const [tabSet, setTabSet] = createSignal<DevTabSet>(initialTabSet())
-  const tabStorage = (): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined => {
-    if (props.storage) return props.storage
-    try {
-      return typeof localStorage === 'undefined' ? undefined : localStorage
-    } catch {
-      return undefined
-    }
-  }
+  const tabStorage = (): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined =>
+    props.storage ?? browserStorage()
   const tabStorageKey = createMemo(() => {
     const scope = activeScope()
     const projectId = selectedProject()
@@ -1658,8 +1652,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * shown or collapses the slot — no per-group toolbar buttons.
    */
   const toggleRightUtilitySlot = () => {
+    const wasOpen = Boolean(visiblePaneOf('right'))
     utilityOwner.toggleRightUtility(selectedCanonicalBinding() ?? null)
-    setAnnouncement('Right utility slot opened')
+    setAnnouncement(`Right utility slot ${wasOpen ? 'collapsed' : 'opened'}`)
   }
   const setPaneSize = (pane: DevUtilityPane, size: number) => {
     utilityOwner.setUtilityPaneSize(pane, size, selectedCanonicalBinding() ?? null)

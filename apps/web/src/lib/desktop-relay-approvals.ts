@@ -6,7 +6,7 @@ import type {
   SelfRelaySessionService,
   SpendAlertNotice,
   SpendAlertService,
-} from '@adea-ai/workspace-ui'
+} from '@adea-ai/workspace-ui/platform'
 import { invoke } from './desktop-bridge'
 
 export const desktopRelayApprovals: RelayApprovalService = Object.freeze({

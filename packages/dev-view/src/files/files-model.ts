@@ -176,6 +176,53 @@ function sortNodesInPlace(level: MutableNode[]): MutableNode[] {
   return sorted
 }
 
+/**
+ * One row object per tree node. A row is a pure function of its node (the
+ * depth follows from the node's path), and the tree is copy-on-write, so a
+ * node that an expand, collapse or listing did not touch keeps its row object
+ * and the keyed row list keeps its DOM instead of remounting every row.
+ */
+const rowByNode = new WeakMap<FileTreeNode, VisibleRow>()
+
+function rowFor(node: FileTreeNode, depth: number): VisibleRow {
+  const known = rowByNode.get(node)
+  if (known && known.depth === depth) return known
+  const row: VisibleRow = { node, depth, hasChildren: node.kind === 'directory' }
+  rowByNode.set(node, row)
+  return row
+}
+
+/**
+ * The node at `relativePath`, found by walking its path segments: each level
+ * holds only the paths under its parent, so the walk reads one level per
+ * segment instead of searching the whole loaded tree (which every click,
+ * expand and refresh used to do).
+ */
+export function findNode(
+  nodes: readonly FileTreeNode[],
+  relativePath: string
+): FileTreeNode | undefined {
+  let level = nodes
+  for (let at = relativePath.indexOf('/'); ; at = relativePath.indexOf('/', at + 1)) {
+    const prefix = at === -1 ? relativePath : relativePath.slice(0, at)
+    const node = level.find((candidate) => candidate.relativePath === prefix)
+    if (!node || at === -1) return node
+    level = node.children
+  }
+}
+
+/** Every loaded file path, depth first, collected into one array. */
+export function flattenPaths(
+  nodes: readonly FileTreeNode[],
+  paths: string[] = []
+): readonly string[] {
+  for (const node of nodes) {
+    if (node.kind === 'file') paths.push(node.relativePath)
+    flattenPaths(node.children, paths)
+  }
+  return paths
+}
+
 /** Depth-first visible rows: expanded directories expose their children. */
 export function visibleRows(
   nodes: readonly FileTreeNode[],
@@ -184,8 +231,9 @@ export function visibleRows(
 ): readonly VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const node of nodes) {
-    const hasChildren = node.kind === 'directory'
-    rows.push({ node, depth, hasChildren })
+    const row = rowFor(node, depth)
+    const hasChildren = row.hasChildren
+    rows.push(row)
     if (hasChildren && expanded.has(node.relativePath)) {
       // Append in place rather than spreading: a directory's whole flattened
       // subtree is passed as one call argument, and a large enough directory
@@ -199,83 +247,69 @@ export function visibleRows(
   return rows
 }
 
-/** Keep nodes whose own name/path matches the query, plus every ancestor of
- *  a match, plus directories that still have (filtered) children. */
-export function filterTree(nodes: readonly FileTreeNode[], query: string): readonly FileTreeNode[] {
-  const needle = query.toLowerCase()
-  if (needle.length === 0) return nodes
-  const keep: FileTreeNode[] = []
-  for (const node of nodes) {
-    const children = filterTree(node.children, query)
-    const selfMatch =
-      node.name.toLowerCase().includes(needle) || node.relativePath.toLowerCase().includes(needle)
-    if (selfMatch || children.length > 0) {
-      keep.push({ ...node, children })
-    }
-  }
-  return keep
-}
-
-/** Quick-open ranking: exact-name matches first, then prefix, then substring
- *  position; ties break by shorter path. Returns ranked relative paths. */
-export function rankQuickOpen(
-  paths: readonly string[],
-  query: string,
-  limit = 20
-): readonly string[] {
-  const needle = query.toLowerCase()
-  if (needle.length === 0) return []
-  const scored: Array<{ path: string; score: number }> = []
-  for (const path of paths) {
-    const name = (path.split('/').pop() ?? path).toLowerCase()
-    let score = Number.POSITIVE_INFINITY
-    if (name === needle) score = 0
-    else if (name.startsWith(needle)) score = 1
-    else if (name.includes(needle)) score = 2
-    else if (path.toLowerCase().includes(needle)) score = 3
-    if (score !== Number.POSITIVE_INFINITY) scored.push({ path, score })
-  }
-  return scored
-    .toSorted((left, right) =>
-      left.score !== right.score
-        ? left.score - right.score
-        : left.path.length - right.path.length || left.path.localeCompare(right.path)
-    )
-    .slice(0, limit)
-    .map((entry) => entry.path)
-}
-
 /** Characters that start a "word" inside a path: a match right after one of
  *  these (or at position 0) is worth more than a mid-word match. */
 const BOUNDARY_CHARS = new Set(['/', '-', '_', '.', ' '])
 
-/** Fuzzy quick-open (v1): case-insensitive in-order subsequence match over
- *  the currently loaded paths. Scoring prefers consecutive runs, matches
- *  after path/word boundaries, and matches inside the filename over matches
- *  in parent directories; ties break by shorter path, then lexicographically.
- *  Bounded results keep the picker O(20) renders. Fuzzy matching rides only
- *  the paths already loaded into the tree — a prebuilt index over the whole
- *  worktree is a future slice (see the dev-runtime spec). */
-export function fuzzyQuickOpen(
-  paths: readonly string[],
-  query: string,
-  limit = 20
-): readonly string[] {
-  const needle = query.toLowerCase()
-  if (needle.length === 0) return []
-  const scored: Array<{ path: string; score: number }> = []
-  for (const path of paths) {
-    const score = fuzzyScore(path.toLowerCase(), needle)
-    if (score !== undefined) scored.push({ path, score })
+type Scored = { path: string; score: number }
+
+function compareScored(left: Scored, right: Scored): number {
+  return left.score !== right.score
+    ? right.score - left.score
+    : left.path.length - right.path.length || left.path.localeCompare(right.path)
+}
+
+/** Keeps the best `limit` entries in rank order, in one pass (insertion into
+ *  a short sorted array) instead of sorting every match: a one-letter query
+ *  over a large tree matches nearly every path. Earlier entries stay ahead of
+ *  equal later ones, as a stable full sort would keep them. */
+function topRanked(scored: Iterable<Scored>, limit: number): Scored[] {
+  const best: Scored[] = []
+  for (const entry of scored) {
+    if (best.length === limit && compareScored(entry, best[limit - 1]!) >= 0) continue
+    let at = best.length
+    while (at > 0 && compareScored(entry, best[at - 1]!) < 0) at -= 1
+    best.splice(at, 0, entry)
+    if (best.length > limit) best.pop()
   }
-  return scored
-    .toSorted((left, right) =>
-      left.score !== right.score
-        ? right.score - left.score
-        : left.path.length - right.path.length || left.path.localeCompare(right.path)
-    )
-    .slice(0, limit)
-    .map((entry) => entry.path)
+  return best
+}
+
+export type QuickOpenIndex = Readonly<{
+  search: (query: string, limit?: number) => readonly string[]
+}>
+
+/**
+ * Fuzzy quick-open over one set of loaded paths, for a query typed a key at a
+ * time. Paths are lowercased once per path set rather than once per
+ * keystroke, and a query that extends the previous one only re-scores the
+ * paths the previous one matched (a path that does not contain "ab" as a
+ * subsequence cannot contain "abc"). Results are the same as ranking every
+ * path afresh.
+ */
+export function createQuickOpenIndex(paths: readonly string[]): QuickOpenIndex {
+  let lowered: string[] | undefined
+  let last: { needle: string; matches: number[] } | undefined
+  return {
+    search(query, limit = 20) {
+      const needle = query.toLowerCase()
+      if (needle.length === 0) return []
+      lowered ??= paths.map((path) => path.toLowerCase())
+      const candidates = last && needle.startsWith(last.needle) ? last.matches : undefined
+      const matches: number[] = []
+      const scored: Scored[] = []
+      const consider = (index: number) => {
+        const score = fuzzyScore(lowered![index]!, needle)
+        if (score === undefined) return
+        matches.push(index)
+        scored.push({ path: paths[index]!, score })
+      }
+      if (candidates) for (const index of candidates) consider(index)
+      else for (let index = 0; index < paths.length; index += 1) consider(index)
+      last = { needle, matches }
+      return topRanked(scored, limit).map((entry) => entry.path)
+    },
+  }
 }
 
 /** Deterministic greedy subsequence score: the leftmost match wins, runs of
@@ -552,7 +586,9 @@ export function withRecentFirst(
   limit = 20
 ): readonly string[] {
   const recentMatches =
-    query.length === 0 ? recent : recent.filter((path) => fuzzyQuickOpen([path], query).length > 0)
+    query.length === 0
+      ? recent
+      : recent.filter((path) => fuzzyScore(path.toLowerCase(), query.toLowerCase()) !== undefined)
   const seen = new Set<string>()
   const merged: string[] = []
   for (const path of [...recentMatches, ...ranked]) {

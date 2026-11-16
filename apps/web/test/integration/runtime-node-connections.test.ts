@@ -303,7 +303,7 @@ describe('runtime connections: route to Control Plane to typed client and data q
       schemaVersion: 1,
       sensitivity: 'sensitive',
       storagePolicy: 'local_authority',
-      synchronizationPolicy: 'agent_hq_e2ee_sync',
+      synchronizationPolicy: 'adea_e2ee_sync',
     })
     const synchronizedMessage = await createMessage(runtime.db, workspaceId, channelId, owner, {
       bodyContentRefId: synchronizedContentRefId,
@@ -604,7 +604,7 @@ describe('runtime connections: route to Control Plane to typed client and data q
         .update('synchronized private conversation text')
         .digest('hex'),
       id: synchronizedContentRefId,
-      synchronizationPolicy: 'agent_hq_e2ee_sync',
+      synchronizationPolicy: 'adea_e2ee_sync',
     })
     expect(JSON.stringify(transcriptRef)).not.toContain('synchronized private conversation text')
 

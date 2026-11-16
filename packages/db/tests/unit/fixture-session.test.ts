@@ -37,7 +37,7 @@ describe('directFixtureUrl', () => {
 })
 
 describe('withFixtureSession', () => {
-  const url = 'postgresql://app:secret@127.0.0.1:55432/agent_hq?sslmode=disable'
+  const url = 'postgresql://app:secret@127.0.0.1:55432/adea?sslmode=disable'
 
   test('the default connector rejects a malformed URL before running the fixture body', async () => {
     let bodyRan = false

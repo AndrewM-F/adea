@@ -177,19 +177,11 @@ export function createAuthClientAdapter(
         client.resetPassword({ newPassword: input.newPassword, token: input.token })
       ),
     deleteAccount: (input) => resultlessCall(() => client.deleteUser({ password: input.password })),
-    async resendVerificationEmail(input) {
-      // Keep this at the Better Auth client boundary: the provider-neutral
-      // credential adapter never needs to know about verification email
-      // delivery, and this request carries no password or session data.
-      try {
-        const result = await client.sendVerificationEmail({
-          email: input.email,
-          callbackURL: input.callbackURL,
-        })
-        if (result.error) throw browserProviderError(result.error)
-      } catch (error) {
-        throw browserProviderError(error)
-      }
-    },
+    // Kept at the Better Auth client boundary: the provider-neutral credential adapter never needs
+    // to know about verification email delivery, and this request carries no password or session.
+    resendVerificationEmail: (input) =>
+      resultlessCall(() =>
+        client.sendVerificationEmail({ email: input.email, callbackURL: input.callbackURL })
+      ),
   }
 }

@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { BOOT_PAGE_ROUTE_MODULES } from '../vite.config'
+import { BOOT_PAGE_ROUTE_MODULES } from '../start/client-bundle'
 
 const start = join(import.meta.dir, '..', 'src', 'start')
 

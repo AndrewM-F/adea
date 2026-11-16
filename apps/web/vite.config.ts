@@ -1,11 +1,15 @@
 import { fileURLToPath } from 'node:url'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { defineConfig, type ConfigEnv, type Plugin, type UserConfig } from 'vite'
+import { defineConfig, type ConfigEnv, type UserConfig } from 'vite'
 import { cloudflare } from '@cloudflare/vite-plugin'
 import { tanstackStart } from '@tanstack/solid-start/plugin/vite'
 import tailwindcss from '@tailwindcss/postcss'
-import { forbiddenClientModule, PUBLIC_ENV_NAMES } from './start/client-policy.mjs'
+import {
+  betterAuthBrowserEnv,
+  clientCodeSplitting,
+  protectClientGraph,
+  trimZodLocales,
+} from './start/client-bundle.ts'
+import { PUBLIC_ENV_NAMES } from './start/client-policy.mjs'
 import { publicFontAssetDirectories } from './start/public-font-assets.ts'
 import { solidPlugins } from './start/solid-compile.ts'
 import { lucideDevShimCheck } from './start/lucide-dev-shim-check.ts'
@@ -40,166 +44,6 @@ function lucideDevShimAlias() {
   return {
     find: /^lucide-solid$/,
     replacement: fileURLToPath(new URL('./start/lucide-solid-dev-shim.jsx', import.meta.url)),
-  }
-}
-
-// Each exact-path cohort had the same static reachability from all original
-// client/auth/workspace entry roots. Keep bootstrap separate from workspace
-// data/state: a workspace-union comparison alone cannot establish that boundary.
-// Dependencies are never included recursively; requalify individual entries
-// and actual auth/guest requests when changing these pinned module cohorts.
-/**
- * Every page route module the route tree imports, outside `routes/api/`. They must all sit in the
- * boot chunk with routeTree.gen.ts: a route module left out lands in the entry chunk, which
- * imports boot, so boot's route tree reads that route before it exists and every page fails to
- * hydrate. That broke the desktop sign-in hand-off on octy.ink (adea-ai/adea#267). The pattern
- * matches the route file itself, never its `?tsr-split` component, which stays lazy.
- */
-export const BOOT_PAGE_ROUTE_MODULES = /\/apps\/web\/src\/start\/routes\/(?!api\/)[^?]*\.tsx$/
-
-const entryFoundationGroups = [
-  {
-    name: 'boot',
-    modules: [
-      /\/apps\/web\/src\/lib\/desktop-bridge\.ts$/,
-      /\/apps\/web\/src\/start\/(?:client\.tsx|routeTree\.gen\.ts|router\.tsx|search-codec\.mjs)$/,
-      BOOT_PAGE_ROUTE_MODULES,
-      /\/node_modules\/@adea-ai\/ui\/src\/components\/ui\/text-link\/text-link\.tsx$/,
-      /\/node_modules\/@adea-ai\/ui\/src\/components\/ui\/typography\/typography\.tsx$/,
-      /\/node_modules\/@solidjs\/meta\/dist\/index\.jsx$/,
-      /\/node_modules\/@tanstack\/history\/dist\/esm\/index\.js$/,
-      /\/node_modules\/@tanstack\/router-core\/dist\/esm\/(?:invariant\.js|link\.js|load-client\.js|new-process-route-tree\.js|not-found\.js|path\.js|qss\.js|redirect\.js|rewrite\.js|root\.js|route\.js|router\.js|scroll-restoration\.js|searchParams\.js|sieve-cache\.js|stores\.js|utils\.js)$/,
-      /\/node_modules\/@tanstack\/router-core\/dist\/esm\/scroll-restoration-script\/client\.js$/,
-      /\/node_modules\/@tanstack\/router-core\/dist\/esm\/ssr\/(?:bodyScripts\.js|ssr-match-id\.js)$/,
-      /\/node_modules\/@tanstack\/router-core\/dist\/esm\/ssr\/serializer\/(?:RawStream\.js|RawStreamJSONPlugin\.js|RawStreamRPCPlugin\.js|ShallowErrorPlugin\.js|makeSerovalPlugin\.js|rawStreamCodec\.js|seroval-plugins\.js|transformer\.js)$/,
-      /\/node_modules\/@tanstack\/solid-router\/dist\/source\/(?:Asset\.jsx|CatchBoundary\.jsx|ClientOnly\.jsx|Match\.jsx|Matches\.jsx|RouterProvider\.jsx|SafeFragment\.jsx|ScriptOnce\.jsx|Scripts\.jsx|Transitioner\.jsx|fileRoute\.js|lazyRouteComponent\.jsx|link\.jsx|matchContext\.jsx|not-found\.jsx|renderRouteNotFound\.jsx|route\.jsx|router\.js|routerContext\.jsx|routerStores\.js|scroll-restoration\.jsx|useLoaderData\.jsx|useLoaderDeps\.jsx|useMatch\.jsx|useNavigate\.jsx|useParams\.jsx|useRouteContext\.js|useRouter\.jsx|useSearch\.jsx|utils\.js)$/,
-      /\/node_modules\/@tanstack\/solid-start-client\/dist\/esm\/(?:StartClient\.js|hydrateStart\.js)$/,
-      /\/node_modules\/@tanstack\/start-client-core\/dist\/esm\/(?:constants\.js|empty-plugin-adapters\.js|getDefaultSerovalPlugins\.js|getStartOptions\.js)$/,
-      /\/node_modules\/@tanstack\/start-client-core\/dist\/esm\/client\/(?:ServerFunctionSerializationAdapter\.js|hydrateStart\.js)$/,
-      /\/node_modules\/@tanstack\/start-client-core\/dist\/esm\/client-rpc\/(?:createClientRpc\.js|frame-decoder\.js|serverFnFetcher\.js)$/,
-      /\/node_modules\/seroval-plugins\/dist\/web-CDQeyEaf\.js$/,
-      /\/node_modules\/seroval\/dist\/index\.js$/,
-      /\/packages\/spatial\/dist\/(?:index\.js|manifests\.js|telemetry\.js)$/,
-    ],
-  },
-  {
-    name: 'tooltip',
-    modules: [
-      /\/node_modules\/@adea-ai\/ui\/src\/components\/ui\/tooltip\/tooltip\.tsx$/,
-      /\/node_modules\/@adea-ai\/ui\/src\/lib\/(?:overlay\.ts|tooltip-focus-gate\.ts)$/,
-      /\/node_modules\/@corvu\/utils\/dist\/chunk\/U42ECMND\.jsx$/,
-      /\/node_modules\/@floating-ui\/core\/dist\/floating-ui\.core\.mjs$/,
-      /\/node_modules\/@floating-ui\/dom\/dist\/floating-ui\.dom\.mjs$/,
-      /\/node_modules\/@floating-ui\/utils\/dist\/(?:floating-ui\.utils\.dom\.mjs|floating-ui\.utils\.mjs)$/,
-      /\/node_modules\/@internationalized\/number\/dist\/private\/NumberFormatter\.mjs$/,
-      /\/node_modules\/@kobalte\/core\/dist\/chunk\/(?:3DLZMX4Z\.jsx|5WXHJDCZ\.jsx|AAA75RJW\.jsx|E53DB7BS\.jsx|FN6EICGO\.jsx|IARUYOQZ\.jsx|IGYOA2ZZ\.jsx|JNCCF6MP\.jsx|LP6E37CW\.jsx|OGE3DKII\.jsx|V3Y2TT5R\.jsx)$/,
-      /\/node_modules\/@kobalte\/utils\/dist\/index\.js$/,
-      /\/node_modules\/@solid-primitives\/props\/dist\/combineProps\.js$/,
-      /\/node_modules\/solid-presence\/dist\/index\.jsx$/,
-    ],
-  },
-  {
-    name: 'theme',
-    modules: [
-      /\/node_modules\/@adea-ai\/themes\/dist\/(?:accents\.js|derive\.js|oklch\.js|policy\.js|schema\.js)$/,
-      /\/node_modules\/@adea-ai\/themes\/dist\/adapters\/shadcn\.js$/,
-      /\/node_modules\/@adea-ai\/ui\/src\/lib\/(?:accent-roles\.ts|theme-accents\.ts|theme-css\.ts|theme-defaults\.generated\.ts|theme-defaults\.ts|theme-records\.ts)$/,
-    ],
-  },
-  {
-    name: 'mount',
-    modules: [
-      /\/apps\/web\/src\/components\/workspace-entry\.tsx$/,
-      /\/apps\/web\/src\/start\/(?:workspace-mount\.tsx|workspace-selection\.mjs)$/,
-      /\/node_modules\/@adea-ai\/app-framework\/src\/appearance\/(?:appearance-host\.tsx|appearance-preferences\.ts|custom-theme-library\.ts)$/,
-      /\/node_modules\/@adea-ai\/ui\/src\/components\/theme\/(?:theme-catalogue-source\.ts|theme-context\.ts|theme-document-core\.ts|theme-persistence\.ts|theme-provider-core\.tsx|theme-provider-lazy\.tsx|theme-provider-value\.ts|theme-state-core\.ts)$/,
-      /\/node_modules\/@adea-ai\/ui\/src\/lib\/(?:accent-presets\.ts|appearance-font-settings\.ts|font-catalog\.ts|font-zoom\.ts|preference-store\.ts|theme-engine-light\.ts|theme-engine\.ts|theme-surface\.ts)$/,
-      /\/node_modules\/lucide-solid\/dist\/source\/icons\/(?:music-2\.jsx|music\.jsx)$/,
-      /\/packages\/app-core\/dist\/workspace-scene\.js$/,
-      /\/packages\/audio\/src\/(?:config\.ts|controller\.ts|sound\.tsx)$/,
-      /\/packages\/spatial\/dist\/scene-spawn\.js$/,
-      /\/packages\/workspace-ui\/src\/(?:rail-preferences\.ts|workspace-apps\.ts)$/,
-    ],
-  },
-] as const
-
-function protectClientGraph(): Plugin {
-  // Evidence follows the configured output directory, so a build with another
-  // outDir (the auth fixture build) never rewrites the production dist/.checks.
-  let checksDirectory = ''
-  return {
-    name: 'adea-start-client-boundary',
-    apply: 'build',
-    // The top-level outDir, not an environment's (dist/client), so the evidence
-    // stays where the production artifact check reads it.
-    config(userConfig) {
-      checksDirectory = resolve(root, userConfig.build?.outDir ?? 'dist', '.checks')
-    },
-    configResolved() {
-      rmSync(join(checksDirectory, 'client-modules.json'), { force: true })
-      rmSync(join(checksDirectory, 'client-rendered-modules.json'), { force: true })
-    },
-    generateBundle(_options, bundle) {
-      if (this.environment.name !== 'client') return
-      const modules = new Set<string>()
-      const renderedModules = new Set<string>()
-      for (const output of Object.values(bundle)) {
-        if (output.type !== 'chunk') continue
-        for (const [id, module] of Object.entries(output.modules)) {
-          if (forbiddenClientModule(id))
-            this.error(`Server-only or framework-server module in client: ${id}`)
-          // Keep portable evidence, not absolute build-machine paths.
-          const portableId = id
-            .replaceAll('\\', '/')
-            .replace(repositoryRoot, '<repository>/')
-            .replace(/^.*\/node_modules\//, '<dependencies>/')
-          modules.add(portableId)
-          // Rolldown also records wholly tree-shaken modules with zero bytes.
-          if (module.renderedLength > 0) renderedModules.add(portableId)
-        }
-      }
-      mkdirSync(checksDirectory, { recursive: true })
-      writeFileSync(
-        join(checksDirectory, 'client-modules.json'),
-        JSON.stringify([...modules].toSorted())
-      )
-      writeFileSync(
-        join(checksDirectory, 'client-rendered-modules.json'),
-        JSON.stringify([...renderedModules].toSorted())
-      )
-    },
-  }
-}
-
-// better-auth pulls `z` in wholesale, and zod v4's barrel re-exports ~1.2MB of
-// per-language error catalogues via `export * as locales` — dead weight the
-// namespace import makes un-shakeable. Nothing configures a non-English
-// locale, so the barrel serves only `en` and the other ~50 locale modules
-// leave the module graph entirely.
-function trimZodLocales(): Plugin {
-  return {
-    name: 'adea-trim-zod-locales',
-    enforce: 'pre',
-    load(id) {
-      if (!id.replaceAll('\\', '/').endsWith('/zod/v4/locales/index.js')) return null
-      return 'export { default as en } from "./en.js"'
-    },
-  }
-}
-
-// Better Auth's browser URL helper imports the shared environment module,
-// whose server-only env map includes AUTH_SECRET. The browser client uses the
-// current window origin and same-origin /api/auth path, so give only the
-// client environment an empty public env map. The Worker keeps the real module.
-function betterAuthBrowserEnv(): Plugin {
-  const shim = fileURLToPath(new URL('./start/better-auth-browser-env.mjs', import.meta.url))
-  return {
-    name: 'adea-better-auth-browser-env',
-    enforce: 'pre',
-    resolveId(source) {
-      if (source === '@better-auth/core/env' && this.environment.name === 'client') return shim
-      return null
-    },
   }
 }
 
@@ -254,93 +98,7 @@ export const webConfig = ({ command }: ConfigEnv, options: WebConfigOptions = {}
       build: {
         rolldownOptions: {
           output: {
-            codeSplitting: {
-              // These small shared navigation glyphs otherwise each cost a
-              // request. Leave feature components and their dependencies to
-              // automatic splitting instead of grouping a whole icon catalogue.
-              groups: [
-                ...entryFoundationGroups.map(({ name, modules }) => ({
-                  name,
-                  priority: 100,
-                  test: (id: string) =>
-                    modules.some((pattern) => pattern.test(id.replaceAll('\\', '/'))),
-                  includeDependenciesRecursively: false,
-                })),
-                {
-                  name: 'lazy-ui',
-                  test: /@adea-ai\/ui\/src\/components\/ui\/(label\/label|skeleton\/skeleton|status-chip\/status-chip|badge\/badge|empty\/empty)\.tsx$/,
-                  includeDependenciesRecursively: false,
-                  minShareCount: 2,
-                },
-                // Small dialog and form controls that only lazy surfaces load, often
-                // together. As ten requests each compresses alone; one chunk shares the
-                // Solid template and prop boilerplate they repeat.
-                {
-                  name: 'lazy-ui-controls',
-                  test: /@adea-ai\/ui\/src\/components\/ui\/(dialog|modal-dialog|sheet|tabs|switch|toggle-group|native-select|item|avatar|field)\/\1.tsx$/,
-                  includeDependenciesRecursively: false,
-                },
-                // The device relay's encryption code (HPKE, envelope schemas) loads only
-                // when a browser first uses the relay. Keeping it in its own chunk stops
-                // shared bundler helpers from landing beside it and pulling it into startup.
-                {
-                  name: 'device-relay',
-                  test: /(@adea-ai\/runtime-gateway-protocol|@hpke|\/zod\/|api-client\/(?:src|dist)\/relay-)/,
-                  includeDependenciesRecursively: false,
-                },
-                // The Connections section loads its device, host and model panes
-                // together; one chunk replaces five requests that each carry their
-                // own import and preload boilerplate.
-                {
-                  name: 'connections-section',
-                  test: /packages\/workspace-ui\/src\/(connections-pane|connections-model|runtime-nodes-pane|runtime-inventory-model|lead-model-pane|control-plane-hosts)\.tsx?$/,
-                  includeDependenciesRecursively: false,
-                },
-                // Keep the lean browser envelope/CBOR helpers together. The public
-                // wire facade also re-exports complete admission; leave that
-                // facade outside this group so its cold dependencies stay lazy.
-                {
-                  name: 'dev-runtime-contract',
-                  test: /packages\/types\/dist\/dev-runtime-(browser|cbor|envelope|event-kinds|follow-up-event|unicode|usage|cbor-length|validation-internal)\.js$/,
-                  includeDependenciesRecursively: false,
-                },
-                // The contextual host and its lazy panes share this small command
-                // helper and lazy status models. Co-locate their wrappers without hoisting
-                // eager context or runtime decoder dependencies across boundaries.
-                {
-                  name: 'utility-host',
-                  test: /packages\/dev-view\/src\/(?:utility-(?:host\.tsx|command\.ts)|agents\/harness-status-model\.ts|files\/status-cache\.ts)$/,
-                  includeDependenciesRecursively: false,
-                },
-                // The shared appearance editor reaches Kobalte's radio internals
-                // directly, which would otherwise split them from the radio
-                // group into a second request for the same panel.
-                {
-                  name: 'radio-group',
-                  test: /(@kobalte\/core\/dist\/chunk\/H7BK6JF7\.jsx|@adea-ai\/ui\/src\/components\/ui\/radio-group\/radio-group\.tsx)$/,
-                  includeDependenciesRecursively: false,
-                },
-                // arrow-down, plus and sliders-horizontal are imported by the
-                // startup entries and by terminal, App Library and Chat code;
-                // left alone each is a request of a few hundred bytes. Folding
-                // them into this startup-loaded group frees three files for the
-                // lazy terminal addon chunks without moving any bytes out of
-                // the measured graphs.
-                {
-                  name: 'nav',
-                  test: /lucide-solid\/dist\/source\/icons\/(check|chevron-down|chevron-right|chevron-up|square|arrow-left|arrow-right|arrow-down|plus|sliders-horizontal)\.jsx$/,
-                  minShareCount: 2,
-                },
-                // These shared cold-pane glyphs can share their factory and
-                // module boilerplate while remaining outside the startup graph.
-                {
-                  name: 'shared-lazy-icons',
-                  test: /lucide-solid\/dist\/source\/icons\/(archive|arrow-up|pin|book-open|bot|download|external-link|file-text|message-square|lock-keyhole|mic|pencil|play|rotate-ccw|square-terminal|upload|copy|file|trash|eye-off|shield-check|git-commit-horizontal|git-pull-request|grip-vertical|monitor)\.jsx$/,
-                  includeDependenciesRecursively: false,
-                  minShareCount: 2,
-                },
-              ],
-            },
+            codeSplitting: clientCodeSplitting,
           },
         },
       },

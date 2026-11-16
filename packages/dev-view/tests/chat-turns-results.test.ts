@@ -288,6 +288,30 @@ describe('structured results', () => {
     expect(result?.type === 'terminal' ? result.text.length : 0).toBeLessThanOrEqual(16_384)
   })
 
+  test('a long-running command is parsed once per frame, not once per chunk', () => {
+    // Each chunk used to re-parse and re-redact the whole joined output, so 600
+    // chunks took about 0.9 s per build (a frame); it is now a few milliseconds.
+    const events: RuntimeEvent[] = [prompt('u1')]
+    for (let index = 0; index < 600; index += 1)
+      events.push(
+        chunk(`k${index}`, index + 1, `\u001b[32mok\u001b[0m line ${index} ${'x'.repeat(40)}\n`)
+      )
+    const items = projectTranscriptEvents(events)
+    const started = performance.now()
+    const { turns } = buildChatTurns(items)
+    const cold = performance.now() - started
+    const again = performance.now()
+    buildChatTurns(items)
+    const warm = performance.now() - again
+    const [entry] = results(turns[0]!.entries)
+    expect(results(turns[0]!.entries)).toHaveLength(1)
+    expect(entry!.eventIds).toHaveLength(600)
+    expect(terminalText(turns[0]!.entries)?.startsWith('ok line 0 ')).toBe(true)
+    expect(styledText(turns[0]!.entries)?.spans[0]).toBe('ok')
+    expect(cold).toBeLessThan(250)
+    expect(warm).toBeLessThan(100)
+  })
+
   test('the same terminal and command in another run is another result', () => {
     const { turns } = build([
       prompt('u1'),

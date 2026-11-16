@@ -156,6 +156,7 @@ export function createChatPresentationIdentity(): ChatPresentationIdentity {
   const entries = new Level()
   let previousTurns: ReadonlyMap<string, PresentedTurn> = new Map()
   let previousSegments: ReadonlyMap<string, PresentedSegment> = new Map()
+  let previousEntries: ReadonlyMap<string, PresentedEntry> = new Map()
 
   return {
     present(projection) {
@@ -164,11 +165,17 @@ export function createChatPresentationIdentity(): ChatPresentationIdentity {
       entries.begin()
       const nextTurns = new Map<string, PresentedTurn>()
       const nextSegments = new Map<string, PresentedSegment>()
+      const nextEntries = new Map<string, PresentedEntry>()
       const presented = projection.turns.map((turn): PresentedTurn => {
-        const keyed = turn.entries.map((entry): PresentedEntry => ({
-          ...entry,
-          key: entries.name(entry.id, eventIdsOf(entry)),
-        }))
+        // Each entry is compared once, here; the segment and turn comparisons
+        // below then meet the kept entry objects and end on identity checks
+        // instead of walking every entry of the window again (twice).
+        const keyed = turn.entries.map((entry): PresentedEntry => {
+          const key = entries.name(entry.id, eventIdsOf(entry))
+          const kept = reuse(previousEntries, key, { ...entry, key })
+          nextEntries.set(key, kept)
+          return kept
+        })
         const turnEvents = [...(turn.user ? [turn.user.id] : []), ...keyed.flatMap(eventIdsOf)]
         const key = turns.name(turn.id, turnEvents)
         // The entries carry their keys, so the segments built from them hold the keyed objects.
@@ -212,6 +219,7 @@ export function createChatPresentationIdentity(): ChatPresentationIdentity {
       // Only this pass's objects are remembered, so the memory never outgrows the window.
       previousTurns = nextTurns
       previousSegments = nextSegments
+      previousEntries = nextEntries
       return { turns: presented, entryByEventId: projection.entryByEventId }
     },
   }

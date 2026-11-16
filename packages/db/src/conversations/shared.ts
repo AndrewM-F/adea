@@ -8,7 +8,7 @@ import type {
   MessageSummary,
   UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from '../connection'
 import { decideGroupTurn, evaluateGroupGrantWindow } from '../group-participation-policy'
@@ -297,6 +297,46 @@ export async function assertGroupAuthorizationBound(
       .where(and(eq(table.workspaceId, workspaceId), eq(table.channelId, channelId)))
       .limit(limit + 1)
     if (rows.length > limit) throw new ChannelParticipantOverflowError()
+  }
+}
+
+/**
+ * `assertGroupAuthorizationBound` for several groups of one workspace, in four statements however
+ * many groups there are. Each group's records are still counted only up to `limit + 1` per family,
+ * so a vast group is refused without being read in full, and any group over the bound refuses the
+ * whole call with the same error the single check throws.
+ */
+export async function assertGroupAuthorizationBounds(
+  database: Database,
+  workspaceId: string,
+  channelIds: readonly string[],
+  limit: number
+): Promise<void> {
+  const ids = [...new Set(channelIds)]
+  if (!ids.length) return
+  const requested = sql.join(
+    ids.map((id) => sql`${id}::uuid`),
+    sql`, `
+  )
+  for (const table of [
+    groupAdmissions,
+    groupAudienceGrants,
+    groupEnlistmentGrants,
+    groupSharingGrants,
+  ]) {
+    const over = (await database.execute(sql`
+      select requested.id
+      from unnest(array[${requested}]) as requested(id)
+      where (
+        select count(*) from (
+          select 1 from ${table}
+          where ${table.workspaceId} = ${workspaceId} and ${table.channelId} = requested.id
+          limit ${limit + 1}
+        ) as bounded
+      ) > ${limit}
+      limit 1
+    `)) as unknown as readonly unknown[]
+    if (over.length > 0) throw new ChannelParticipantOverflowError()
   }
 }
 

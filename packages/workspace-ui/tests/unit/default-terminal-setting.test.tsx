@@ -10,7 +10,7 @@ import type { DefaultTerminalService, DefaultTerminalState } from '../../src/pla
 GlobalRegistrator.register()
 
 const { render } = await import('solid-js/web')
-const { DefaultTerminalSetting } = await import('../../src/default-terminal-setting')
+const { DefaultTerminalSetting } = await import('../../src/default-app-setting')
 
 const disposers: Array<() => void> = []
 afterEach(() => {

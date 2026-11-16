@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createCommandSurface } from '../shell/src/commands'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
+import { createLocalAgent } from '../shell/src/local-agent/service'
 import { openLocalAgentStore, LocalStoreConflict } from '../shell/src/local-agent/store'
 import { signLocalKeyring } from '../shell/src/local-agent/host-session'
 import {
@@ -242,6 +243,23 @@ describe('the local agent routes', () => {
     expect(status.body.leadTurn.messageId).toBe('turn-1')
     expect(local.available()).toBe(false)
     expect(await local.invoke('turns', 'queued', [])).toBe(false)
+  })
+
+  test('the webview names only driver methods, never an inherited member or a helper', async () => {
+    const local = agent()
+    for (const [area, method, args] of [
+      ['turns', 'constructor', []],
+      ['turns', '__defineGetter__', ['x', () => 1]],
+      ['turns', 'toString', []],
+      ['models', 'constructor', ['wrk_personal']],
+      ['models', 'hasOwnProperty', ['wrk_personal', 'x']],
+    ] as const)
+      // Refused as a bad request before any host is asked (no host runs here: that would be 503).
+      await expect(local.invoke(area, method, [...args])).rejects.toMatchObject({ status: 400 })
+    // A real method still reaches the (absent) host.
+    await expect(local.invoke('turns', 'status', ['turn-1', {}])).rejects.toMatchObject({
+      status: 503,
+    })
   })
 
   test('answers a repeated post with the same message', async () => {
@@ -513,6 +531,34 @@ describe('child agents on this machine', () => {
     )
     expect(agentMessages).toHaveLength(1)
     expect(await local.content.open(agentMessages[0].bodySealed)).toBe('found it')
+  })
+})
+
+describe('model connections on this machine', () => {
+  test('follow the host to its new port after it restarts', async () => {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
+    let hostOrigin = 'http://127.0.0.1:3210'
+    const envelopes: string[] = []
+    const local = createLocalAgent({
+      store: openLocalAgentStore(join(tempDir(), 'c.sqlite')),
+      scope: () => ({ identity, pairing }),
+      host: () => ({ hostOrigin, pairing, identity, ready: () => true }),
+      fetchImpl: (async (input: string | URL | Request) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        if (url.pathname.endsWith('/envelopes')) {
+          envelopes.push(url.origin)
+          return new Response(null, { status: 503 })
+        }
+        return new Response(null, { status: 200 })
+      }) as unknown as typeof fetch,
+    })
+    await local.invoke('models', 'listModelConnections', [WORKSPACE]).catch(() => undefined)
+    // The host restarted on another port (3210 was busy): a new session, a new call.
+    hostOrigin = 'http://127.0.0.1:3211'
+    await local.invoke('models', 'listModelConnections', [WORKSPACE]).catch(() => undefined)
+    expect(envelopes.length).toBeGreaterThan(1)
+    expect(envelopes.at(-1)).toBe('http://127.0.0.1:3211')
   })
 })
 

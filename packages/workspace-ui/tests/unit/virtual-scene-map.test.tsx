@@ -7,6 +7,8 @@ const { render } = await import('solid-js/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { workspaceStore } = await import('@adea-ai/state')
 const { coordinationCopy, VirtualSceneMap } = await import('../../src/virtual-scene-map')
+const { ViewActiveProvider } = await import('../../src/view-active')
+const { createSignal } = await import('solid-js')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -142,7 +144,7 @@ function fakeClient() {
   return { client, reads }
 }
 
-function mount() {
+function mount(options: { active?: () => boolean; onScene?: (scene: unknown) => void } = {}) {
   const { client, reads } = fakeClient()
   const opened: string[] = []
   const root = document.createElement('div')
@@ -153,11 +155,14 @@ function mount() {
   dispose = render(
     () => (
       <QueryClientProvider client={queryClient}>
-        <VirtualSceneMap
-          client={client as never}
-          onOpenConversation={(id) => opened.push(id)}
-          onOpenAgents={() => opened.push('agents')}
-        />
+        <ViewActiveProvider value={options.active ?? (() => true)}>
+          <VirtualSceneMap
+            client={client as never}
+            onOpenConversation={(id) => opened.push(id)}
+            onOpenAgents={() => opened.push('agents')}
+            onScene={options.onScene}
+          />
+        </ViewActiveProvider>
       </QueryClientProvider>
     ),
     root
@@ -281,6 +286,39 @@ test('a burst of conversation list refetches reads lead turns once', async () =>
   await new Promise((resolve) => setTimeout(resolve, 300))
   await settle()
   expect(reads.length - before).toBe(2)
+})
+
+test('a map kept behind another view does no work until it shows again', async () => {
+  const [active, setActive] = createSignal(true)
+  let scenes = 0
+  const { reads, queryClient } = mount({ active, onScene: () => (scenes += 1) })
+  await settle()
+  const nodes = [...document.querySelectorAll('[data-scene-entity]')]
+  expect(nodes.length).toBeGreaterThan(3)
+  setActive(false)
+  await settle()
+  const readsBefore = reads.length
+  const scenesBefore = scenes
+  // Workspace events refetch the conversation list while another view shows.
+  for (let index = 0; index < 3; index += 1) {
+    await queryClient.invalidateQueries({ queryKey: ['workspaces', WS, 'channels'] })
+  }
+  await queryClient.invalidateQueries({ queryKey: ['workspaces', WS, 'agents'] })
+  workspaceStore.getState().setSelectedChannelId('c-octy')
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  await settle()
+  // No lead-turn reads, no new scene for the sim, and the map's nodes are the same ones.
+  expect(reads.length).toBe(readsBefore)
+  expect(scenes).toBe(scenesBefore)
+  expect([...document.querySelectorAll('[data-scene-entity]')]).toEqual(nodes)
+  // Showing it again catches up at once, without waiting to coalesce a burst.
+  setActive(true)
+  await settle()
+  expect(reads.length).toBeGreaterThan(readsBefore)
+  const launch = nodes.find(
+    (element) => element.getAttribute('data-scene-entity') === 'conversation:c-launch'
+  )
+  expect(launch?.isConnected).toBe(true)
 })
 
 test('coordination copy', () => {

@@ -302,14 +302,14 @@ export function decodeDecisionLayerResolution(value: unknown): DecisionLayerReso
   const ceiling = record(delegation.childCeiling)
   stringValue(ceiling.runtimeDefinitionId, 'resolution.delegation.childCeiling.runtimeDefinitionId')
   stringArray(ceiling.capabilityNames, 'resolution.delegation.childCeiling.capabilityNames')
-  diagnostics(item.diagnostics)
+  const checked = diagnostics(item.diagnostics)
   const trace = record(item.trace)
   return {
     ...item,
     contractVersion: { major: 1, minor: contract.minor as number },
     resolution: output as DecisionLayerResolution['resolution'],
     trace: trace as DecisionLayerResolution['trace'],
-    diagnostics: diagnostics(item.diagnostics),
+    diagnostics: checked,
   } as DecisionLayerResolution
 }
 

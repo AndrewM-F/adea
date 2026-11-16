@@ -5,8 +5,6 @@
  */
 import type { DiffHunk, GitStatus } from '@adea-ai/types/dev-runtime'
 
-export type StatusBucket = 'staged' | 'unstaged' | 'untracked' | 'conflicted'
-
 type StatusEntry = GitStatus['entries'][number]
 
 export type GroupedStatus = Readonly<{
@@ -43,6 +41,40 @@ export function groupStatus(status: Pick<GitStatus, 'entries'>): GroupedStatus {
     if (entry.unstaged !== '.') unstaged.push(entry)
   }
   return { staged, unstaged, untracked, conflicted }
+}
+
+/**
+ * A re-read status whose unchanged entries are the previous read's objects.
+ * Every watcher push re-reads status, and each read deserialises fresh entry
+ * objects, so the keyed status lists unmounted and remounted every row (up to
+ * the 500-entry page) although nothing about most of them changed.
+ */
+export function keepStatusEntries<T extends Pick<GitStatus, 'entries'>>(
+  previous: T | undefined,
+  next: T
+): T {
+  if (!previous || previous.entries.length === 0) return next
+  const known = new Map<string, StatusEntry>()
+  for (const entry of previous.entries) known.set(entry.path.relativePath, entry)
+  let reused = 0
+  const entries = next.entries.map((entry) => {
+    const before = known.get(entry.path.relativePath)
+    if (before && sameStatusEntry(before, entry)) {
+      reused += 1
+      return before
+    }
+    return entry
+  })
+  return reused === 0 ? next : { ...next, entries }
+}
+
+function sameStatusEntry(left: StatusEntry, right: StatusEntry): boolean {
+  return (
+    left.staged === right.staged &&
+    left.unstaged === right.unstaged &&
+    left.untracked === right.untracked &&
+    JSON.stringify(left.path) === JSON.stringify(right.path)
+  )
 }
 
 export type CheckState = 'checked' | 'unchecked' | 'indeterminate'

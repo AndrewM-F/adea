@@ -64,10 +64,13 @@ export async function localProjectRequest(input: {
     // Everything below is synchronous, including native projection and SQLite writes.
     // Imported guest bindings predate metadata: retain their ids and visibility.
     // Tombstones and explicit metadata always win, so archived/deleted projects stay retired.
+    // Each import is appended after the projects already listed; counted once, not per import.
+    let listed: number | undefined
     for (const binding of input.boundProjects?.() ?? []) {
       if (binding.scope.workspaceId !== workspaceId)
         throw new Error('local_project_scope_unavailable')
       if (store.project(workspaceId, binding.id)) continue
+      listed ??= store.listProjects(workspaceId).length
       const now = input.now()
       const root = binding.repos?.[0]?.canonicalRoot
       store.insertProject({
@@ -79,7 +82,7 @@ export async function localProjectRequest(input: {
         accent: null,
         lifecycleState: binding.lifecycle === 'archived' ? 'archived' : 'active',
         visibility: 'workspace',
-        sortOrder: store.listProjects(workspaceId).length,
+        sortOrder: listed++,
         createdAt: now,
         updatedAt: now,
         version: 1,

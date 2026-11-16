@@ -25,6 +25,7 @@ import {
   type BoundDevOperationMetadata,
 } from '../browser/command-core'
 import type { DevRuntimeService } from '../platform'
+import { createLatest } from '../polling'
 
 export type FolderPreview = Readonly<{
   title: string
@@ -71,12 +72,16 @@ export function createFolderController(input: {
     return reply.value
   }
 
-  // A reply for a folder the person has since left, or a directory they have since left, is dropped.
-  const current = (rootId: string, path?: string) =>
-    input.rootId() === rootId && (path === undefined || directory() === path)
+  // A reply for a folder the person has since left is dropped.
+  const current = (rootId: string) => input.rootId() === rootId
+  // Of overlapping listings, and of overlapping file or change reads, only the newest lands: a slow
+  // reply for a directory or file the person has already moved past never replaces the newer one.
+  const listing = createLatest()
+  const reading = createLatest()
 
   async function list(path: string): Promise<void> {
     const rootId = input.rootId()
+    const latest = listing.begin()
     setLoading(true)
     setError(undefined)
     try {
@@ -84,7 +89,7 @@ export function createFolderController(input: {
         rootId,
         ...(path ? { path } : {}),
       })) as { items: readonly MachineFileEntry[] }
-      if (!current(rootId)) return
+      if (!latest() || !current(rootId)) return
       setDirectory(path)
       // Directories first, then files, each alphabetical.
       setEntries(
@@ -95,9 +100,10 @@ export function createFolderController(input: {
         )
       )
     } catch (caught) {
-      if (current(rootId)) setError(failureMessage(caught, "Couldn't list this folder."))
+      if (latest() && current(rootId))
+        setError(failureMessage(caught, "Couldn't list this folder."))
     } finally {
-      if (current(rootId)) setLoading(false)
+      if (latest() && current(rootId)) setLoading(false)
     }
   }
 
@@ -122,20 +128,22 @@ export function createFolderController(input: {
     if (kind !== 'file') return
     const rootId = input.rootId()
     const path = childPath(directory(), name)
+    const latest = reading.begin()
     setError(undefined)
     try {
       const content = (await send(devOperationMetadataFor_dev_machine_fileRead, {
         rootId,
         path,
       })) as { text: string; lines: number }
-      if (current(rootId)) setPreview({ title: path, kind: 'file', text: content.text })
+      if (latest() && current(rootId)) setPreview({ title: path, kind: 'file', text: content.text })
     } catch (caught) {
-      if (current(rootId)) setError(failureMessage(caught, "Couldn't read that file."))
+      if (latest() && current(rootId)) setError(failureMessage(caught, "Couldn't read that file."))
     }
   }
 
   async function showChange(path: string, staged: boolean): Promise<void> {
     const rootId = input.rootId()
+    const latest = reading.begin()
     setError(undefined)
     try {
       const diff = (await send(devOperationMetadataFor_dev_machine_gitDiff, {
@@ -143,7 +151,7 @@ export function createFolderController(input: {
         file: path,
         staged,
       })) as MachineGitDiff
-      if (!current(rootId)) return
+      if (!latest() || !current(rootId)) return
       setPreview({
         title: path,
         kind: 'change',
@@ -151,7 +159,8 @@ export function createFolderController(input: {
         ...(diff.truncated ? { note: 'The diff is cut short.' } : {}),
       })
     } catch (caught) {
-      if (current(rootId)) setError(failureMessage(caught, "Couldn't read that change."))
+      if (latest() && current(rootId))
+        setError(failureMessage(caught, "Couldn't read that change."))
     }
   }
 

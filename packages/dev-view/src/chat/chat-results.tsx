@@ -150,30 +150,34 @@ function TerminalResult(props: {
       status={status()}
       meta={meta()}
     >
-      <Terminal
-        output={output()}
-        status={terminalStatus()}
-        size="sm"
-        wrap
-        // The shared terminal copies the string it draws, colour codes included.
-        // The colour lives in the rendering only, so a copy is replaced at once by
-        // the plain text the reader sees. `unknown`: the prop's type also takes the
-        // element's own clipboard handler, though the terminal calls it with a boolean.
-        onCopy={(copied: unknown) => {
-          if (copied === true && output() !== props.terminal.text)
-            void writeClipboardText(props.terminal.text).catch(() => undefined)
-        }}
-      />
-      <Show when={props.terminal.cut}>
-        <TraceDetail>Later output is not shown.</TraceDetail>
-      </Show>
-      <Show
-        when={
-          props.terminal.streams.includes('stdout') && props.terminal.streams.includes('stderr')
-        }
-      >
-        <TraceDetail>Standard output and error are interleaved.</TraceDetail>
-      </Show>
+      {() => (
+        <>
+          <Terminal
+            output={output()}
+            status={terminalStatus()}
+            size="sm"
+            wrap
+            // The shared terminal copies the string it draws, colour codes included.
+            // The colour lives in the rendering only, so a copy is replaced at once by
+            // the plain text the reader sees. `unknown`: the prop's type also takes the
+            // element's own clipboard handler, though the terminal calls it with a boolean.
+            onCopy={(copied: unknown) => {
+              if (copied === true && output() !== props.terminal.text)
+                void writeClipboardText(props.terminal.text).catch(() => undefined)
+            }}
+          />
+          <Show when={props.terminal.cut}>
+            <TraceDetail>Later output is not shown.</TraceDetail>
+          </Show>
+          <Show
+            when={
+              props.terminal.streams.includes('stdout') && props.terminal.streams.includes('stderr')
+            }
+          >
+            <TraceDetail>Standard output and error are interleaved.</TraceDetail>
+          </Show>
+        </>
+      )}
     </TraceLine>
   )
 }
@@ -270,29 +274,33 @@ function TestRunResult(props: {
       status={runStatus(props.run.status, props.live)}
       meta={stoppedWord(props.run.status, props.live)}
     >
-      <TestResults
-        suites={testSuites(props.run, props.live)}
-        summary={props.run.summary}
-        running={props.live && props.run.status === 'running'}
-      />
-      <Show when={reportedSuites().length > 0}>
-        <TraceDetail data-suite-status="">
-          <p class="m-0">Suite status as the producer reported it:</p>
-          <ul class="m-0 list-none p-0">
-            <For each={reportedSuites()}>
-              {(suite) => (
-                <li data-suite-id={suite.suiteId}>
-                  {suite.name}: {suite.word}
-                </li>
-              )}
-            </For>
-          </ul>
-        </TraceDetail>
-      </Show>
-      <For each={unattached()}>{(failure) => <FailureBlock failure={failure} />}</For>
-      <Show when={props.run.complete === false}>
-        <TraceDetail>The producer marked this report incomplete.</TraceDetail>
-      </Show>
+      {() => (
+        <>
+          <TestResults
+            suites={testSuites(props.run, props.live)}
+            summary={props.run.summary}
+            running={props.live && props.run.status === 'running'}
+          />
+          <Show when={reportedSuites().length > 0}>
+            <TraceDetail data-suite-status="">
+              <p class="m-0">Suite status as the producer reported it:</p>
+              <ul class="m-0 list-none p-0">
+                <For each={reportedSuites()}>
+                  {(suite) => (
+                    <li data-suite-id={suite.suiteId}>
+                      {suite.name}: {suite.word}
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </TraceDetail>
+          </Show>
+          <For each={unattached()}>{(failure) => <FailureBlock failure={failure} />}</For>
+          <Show when={props.run.complete === false}>
+            <TraceDetail>The producer marked this report incomplete.</TraceDetail>
+          </Show>
+        </>
+      )}
     </TraceLine>
   )
 }
@@ -327,29 +335,33 @@ function FilesResult(props: {
     props.files.complete === undefined && props.files.summary?.files === undefined
   return (
     <TraceLine {...props.common} title="Changed files" description={description()}>
-      <FileTree
-        showSummary={false}
-        files={props.files.files.map((file) => ({
-          path: file.path,
-          // `copied` and `untracked` have no mark in the shared tree; the file is
-          // listed and nothing more is said about it.
-          ...(file.change === 'added' ||
-          file.change === 'modified' ||
-          file.change === 'deleted' ||
-          file.change === 'renamed'
-            ? { change: file.change }
-            : {}),
-          ...(file.previousPath !== undefined ? { renamedFrom: file.previousPath } : {}),
-          ...(file.additions !== undefined ? { additions: file.additions } : {}),
-          ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
-        }))}
-      />
-      <Show when={partial()}>
-        <TraceDetail>Only part of the change set is listed.</TraceDetail>
-      </Show>
-      <Show when={unstated()}>
-        <TraceDetail>The producer did not say whether this list is complete.</TraceDetail>
-      </Show>
+      {() => (
+        <>
+          <FileTree
+            showSummary={false}
+            files={props.files.files.map((file) => ({
+              path: file.path,
+              // `copied` and `untracked` have no mark in the shared tree; the file is
+              // listed and nothing more is said about it.
+              ...(file.change === 'added' ||
+              file.change === 'modified' ||
+              file.change === 'deleted' ||
+              file.change === 'renamed'
+                ? { change: file.change }
+                : {}),
+              ...(file.previousPath !== undefined ? { renamedFrom: file.previousPath } : {}),
+              ...(file.additions !== undefined ? { additions: file.additions } : {}),
+              ...(file.deletions !== undefined ? { deletions: file.deletions } : {}),
+            }))}
+          />
+          <Show when={partial()}>
+            <TraceDetail>Only part of the change set is listed.</TraceDetail>
+          </Show>
+          <Show when={unstated()}>
+            <TraceDetail>The producer did not say whether this list is complete.</TraceDetail>
+          </Show>
+        </>
+      )}
     </TraceLine>
   )
 }
@@ -440,19 +452,23 @@ function TaskResult(props: {
       status={workStatus(props.task.status, props.live)}
       meta={stoppedWord(props.task.status, props.live)}
     >
-      <Show when={props.task.todos.length > 0}>
-        <TaskItemList label={`${props.task.title} items`}>
-          <For each={props.task.todos}>
-            {(item) => (
-              <TaskItemRow
-                text={item.title}
-                description={item.description}
-                status={STEP_STATUS(item.status, props.live) as TaskItemStatus | undefined}
-              />
-            )}
-          </For>
-        </TaskItemList>
-      </Show>
+      {() => (
+        <>
+          <Show when={props.task.todos.length > 0}>
+            <TaskItemList label={`${props.task.title} items`}>
+              <For each={props.task.todos}>
+                {(item) => (
+                  <TaskItemRow
+                    text={item.title}
+                    description={item.description}
+                    status={STEP_STATUS(item.status, props.live) as TaskItemStatus | undefined}
+                  />
+                )}
+              </For>
+            </TaskItemList>
+          </Show>
+        </>
+      )}
     </TraceLine>
   )
 }
@@ -516,7 +532,7 @@ export function ResultLine(props: {
             description={failure().message.split('\n')[0]?.slice(0, 120)}
             status="error"
           >
-            <FailureBlock failure={failure()} />
+            {() => <FailureBlock failure={failure()} />}
           </TraceLine>
         )}
       </Show>

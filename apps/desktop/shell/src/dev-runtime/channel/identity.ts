@@ -36,7 +36,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import { createDurableJsonStore } from '../host-store'
-import { ChannelRejection } from './authority'
+import { ChannelRejection } from './rejection'
 
 export type Scope = Readonly<{
   accountId: string
@@ -241,7 +241,8 @@ export type DesktopIdentityAuthority = Readonly<{
    * An effective scope change notifies listeners like any other selection.
    */
   useDeviceLocal(): DeviceWorkspaceSelection
-  onBindingChanged(listener: (reason: 'bound' | 'unbound' | 'selected') => void): void
+  /** Returns the unsubscribe: a composition that is replaced must not keep listening. */
+  onBindingChanged(listener: (reason: 'bound' | 'unbound' | 'selected') => void): () => void
 }>
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -779,6 +780,9 @@ export function createDesktopIdentityAuthority(options: {
     },
     onBindingChanged(listener) {
       listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
     },
   }
 }

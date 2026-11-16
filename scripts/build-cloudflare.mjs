@@ -22,7 +22,8 @@ function run(args, cwd, env = process.env) {
 // credentials.
 run(['install', '--frozen-lockfile'], repositoryRoot)
 
-run(['run', 'build:web-deps'], repositoryRoot)
+// Only the workspace builds the bundle reads: Vite compiles the Solid packages from source.
+run(['run', 'build:web-bundle-deps'], repositoryRoot)
 
 // Stamp the deployment commit SHA into the bundle so scene telemetry keeps
 // release attribution without a hosting provider (the old platform's

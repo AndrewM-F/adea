@@ -207,6 +207,7 @@ export {
 export * from './schema'
 export {
   appendWorkspaceEvent,
+  appendWorkspaceEvents,
   inTransaction,
   ReadSnapshotIsolationError,
   lockWorkspaceEventSequence,

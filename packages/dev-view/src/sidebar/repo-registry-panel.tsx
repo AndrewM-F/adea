@@ -33,6 +33,7 @@
 import type {
   CredentialRef,
   DevCommand,
+  DevError,
   DevOperation,
   DevReply,
   RootBookmark,
@@ -182,6 +183,13 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
     void load()
   })
 
+  /** A refused repository command: say why, and reload so a retry binds the version the
+   * register holds now (the stale-version notice says the view reloaded). */
+  const refused = async (operation: string, error: DevError): Promise<void> => {
+    setNotice({ tone: 'alert', text: repoCommandNotice(operation, error) })
+    await load()
+  }
+
   const openAdoptPicker = (row: RepoRegistryRow) => {
     setAdoptPickerRepo(row.repoId)
     setAdoptBookmarkId(defaultAdoptBookmarkId(row, bookmarks()))
@@ -207,10 +215,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
           resource: { kind: 'repository', id: row.repoId, generation: expectedVersion },
         })
       )
-      if (!reply.ok) {
-        setNotice({ tone: 'alert', text: repoCommandNotice('Adopt', reply.error) })
-        return
-      }
+      if (!reply.ok) return refused('Adopt', reply.error)
       decodeRepo(reply.value)
       setAdoptPickerRepo('')
       props.announce(`Repository ${repoBaseName(row.canonicalRoot)} adopted.`)
@@ -246,10 +251,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
           resource: { kind: 'repository', id: row.repoId, generation: expectedVersion },
         })
       )
-      if (!reply.ok) {
-        setNotice({ tone: 'alert', text: repoCommandNotice('Authorize', reply.error) })
-        return
-      }
+      if (!reply.ok) return refused('Authorize', reply.error)
       decodeRepo(reply.value)
       setAuthorizePickerRepo('')
       props.announce(`Credential bound for ${repoBaseName(row.canonicalRoot)}.`)
@@ -267,10 +269,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
           resource: { kind: 'repository', id: row.repoId, generation: expectedVersion },
         })
       )
-      if (!reply.ok) {
-        setNotice({ tone: 'alert', text: repoCommandNotice('Inspect', reply.error) })
-        return
-      }
+      if (!reply.ok) return refused('Inspect', reply.error)
       const inspection = decodeRepoInspection(reply.value)
       setState((current) => ({
         ...current,
@@ -292,10 +291,7 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
           resource: { kind: 'repository', id: row.repoId, generation: expectedVersion },
         })
       )
-      if (!reply.ok) {
-        setNotice({ tone: 'alert', text: repoCommandNotice('Refresh', reply.error) })
-        return
-      }
+      if (!reply.ok) return refused('Refresh', reply.error)
       const repo = decodeRepo(reply.value)
       // A stale or unavailable lifecycle is typed truth, not hidden failure.
       setNotice({
@@ -663,7 +659,9 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
                             role="alert"
                             aria-label={`Confirm archiving ${name()}`}
                           >
-                            <AlertDescription>Archive this project?</AlertDescription>
+                            <AlertDescription>
+                              {archived() ? 'Unarchive this project?' : 'Archive this project?'}
+                            </AlertDescription>
                             <AlertAction>
                               <Button
                                 type="button"

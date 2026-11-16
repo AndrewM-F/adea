@@ -178,6 +178,9 @@ export const groupAdmissions = appSchema.table(
     check('group_admissions_auth_grant_nonempty', sql`length(btrim(${table.authGrantId})) > 0`),
     check('group_admissions_auth_revision_positive', sql`${table.authRevision} > 0`),
     index('group_admissions_channel_idx').on(table.workspaceId, table.channelId),
+    index('group_admissions_user_idx')
+      .on(table.userId, table.workspaceId)
+      .where(sql`${table.principalKind} = 'user'`),
   ]
 )
 
@@ -246,6 +249,5 @@ export const legacyAudienceQuarantine = appSchema.table(
         and (${table.withdrawnAudienceGrants} is null or ${table.withdrawnAudienceGrants} >= 0)
         and (${table.withdrawnEnlistmentGrants} is null or ${table.withdrawnEnlistmentGrants} >= 0)`
     ),
-    index('legacy_audience_quarantine_channel_idx').on(table.workspaceId, table.channelId),
   ]
 )

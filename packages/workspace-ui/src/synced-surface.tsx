@@ -31,6 +31,7 @@ import {
 } from 'solid-js'
 
 import { formatSyncBytes } from './device-sync-format'
+import { keyedRows } from './keyed-rows'
 import { SyncedUnavailableError } from './synced-bridge'
 import {
   SYNCED_TABS,
@@ -240,6 +241,12 @@ function ItemTable(props: {
   onSelect: (item: SyncedItem) => void
 }) {
   const authorLabel = createMemo(() => syncedAuthorLabeler(props.snapshot, props.machines))
+  // A refresh reads every item afresh; keying rows by id keeps each row (and a focused button)
+  // in place and updates only what changed in it.
+  const itemRows = keyedRows(
+    () => props.items,
+    (item) => item.id
+  )
   return (
     <div class="overflow-x-auto rounded-lg border">
       <table class="w-full text-left text-sm">
@@ -260,11 +267,11 @@ function ItemTable(props: {
           </tr>
         </thead>
         <tbody>
-          <For each={props.items}>
-            {(item) => (
+          <For each={itemRows()}>
+            {({ item }) => (
               <tr
                 class="border-b last:border-b-0 aria-selected:bg-muted"
-                aria-selected={item.id === props.selectedId}
+                aria-selected={item().id === props.selectedId}
               >
                 <td class="px-3 py-2">
                   <div class="flex flex-wrap items-center gap-2">
@@ -272,19 +279,19 @@ function ItemTable(props: {
                       type="button"
                       variant="link"
                       size="sm"
-                      aria-pressed={item.id === props.selectedId}
-                      onClick={() => props.onSelect(item)}
+                      aria-pressed={item().id === props.selectedId}
+                      onClick={() => props.onSelect(item())}
                     >
-                      {item.name}
+                      {item().name}
                     </Button>
-                    <Show when={item.conflict}>
+                    <Show when={item().conflict}>
                       <Badge variant="warning">Conflict copy</Badge>
                     </Show>
                     <Show
-                      when={syncedSessionOwner(item)}
+                      when={syncedSessionOwner(item())}
                       fallback={
-                        <Show when={item.folder}>
-                          <span class="text-muted-foreground text-xs">{item.folder}</span>
+                        <Show when={item().folder}>
+                          <span class="text-muted-foreground text-xs">{item().folder}</span>
                         </Show>
                       }
                     >
@@ -307,9 +314,9 @@ function ItemTable(props: {
                     </Show>
                   </div>
                 </td>
-                <td class="px-3 py-2">{formatSyncBytes(item.size)}</td>
-                <td class="px-3 py-2">{syncedWhen(item.modifiedAt, props.calendarDay)}</td>
-                <td class="px-3 py-2">{authorLabel()(item)}</td>
+                <td class="px-3 py-2">{formatSyncBytes(item().size)}</td>
+                <td class="px-3 py-2">{syncedWhen(item().modifiedAt, props.calendarDay)}</td>
+                <td class="px-3 py-2">{authorLabel()(item())}</td>
               </tr>
             )}
           </For>

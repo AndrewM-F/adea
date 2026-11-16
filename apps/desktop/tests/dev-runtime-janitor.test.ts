@@ -27,8 +27,8 @@ function replyDecodes(operation: DevOperation, value: unknown): boolean {
   return reply.ok
 }
 import { createJanitorAuthority } from '../shell/src/dev-runtime/resources/janitor'
+import { createSlicedYield } from '../shell/src/dev-runtime/sliced-yield'
 import {
-  createSlicedYield,
   discoverRepositoryRoots,
   janitorExtraRoots,
   janitorPathLabel,
@@ -574,6 +574,28 @@ describe('janitor plan/commit: explicit, proven, recoverable', () => {
       .get('dev')!
       .children!.get('.Trash')!.children as Map<string, FsNode>
     expect(trash.has('old-download.zip')).toBe(false)
+  })
+
+  test('a Trash removal that fails after it starts reports failed, not emptied', async () => {
+    const machine = junkMachine()
+    // The real removal runs off the event loop and settles later.
+    const fs: JanitorFs = {
+      ...fixtureFs(machine),
+      removeRecursive: () => Promise.reject(new Error('EBUSY')),
+    }
+    const { janitor, report } = await scanned(machine, { fs })
+    const entry = report.items.find((item) => item.label === 'old-download.zip')!
+    const plan = await janitor.plan({
+      itemIds: [entry.id],
+      expectedGeneration: report.observationGeneration,
+    })
+    const result = await janitor.commit(
+      { planId: plan.plan.id, planDigest: plan.plan.digest },
+      plan.plan.resource
+    )
+    expect(result.outcomes).toEqual([
+      expect.objectContaining({ itemId: entry.id, outcome: 'failed' }),
+    ])
   })
 
   test('prune runs only while the worktree directory stays gone', async () => {

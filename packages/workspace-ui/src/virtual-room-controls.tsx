@@ -26,6 +26,7 @@ import { useWorkspacePersistence } from './use-workspace-persistence'
 import { projectWorkspaceNavigation, reconcileWorkspaceChannelSelection } from './workspace-model'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { requestNewConversation } from './new-conversation-intent'
+import { useViewActive } from './view-active'
 
 export function VirtualRoomControls(props: {
   client?: AgentHqApiClient
@@ -40,6 +41,8 @@ export function VirtualRoomControls(props: {
   const bootstrap = useWorkspaceBootstrapQuery(client())
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
   const sidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
+  // False while the host keeps Virtual view mounted behind another view.
+  const active = useViewActive()
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
   const bootstrapData = () => settledData(bootstrap)
   const activeWorkspace = () =>
@@ -80,6 +83,9 @@ export function VirtualRoomControls(props: {
   let explicitSelection: string | null = null
   let selectionScope = selectionAuthority()
   createEffect(() => {
+    // A kept, hidden Virtual view leaves the selection to the view on screen and
+    // reconciles it again when it shows.
+    if (!active()) return
     if (!currentSelectionAuthority(selectionScope)) {
       explicitSelection = null
       selectionScope = selectionAuthority()

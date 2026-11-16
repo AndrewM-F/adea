@@ -7,16 +7,16 @@ services:
     image: ${ADEA_POSTGRES_IMAGE:-public.ecr.aws/docker/library/postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5}
     restart: unless-stopped
     environment:
-      POSTGRES_DB: agent_hq
-      POSTGRES_PASSWORD: agent_hq_local_admin
-      POSTGRES_USER: agent_hq_local_admin
+      POSTGRES_DB: adea
+      POSTGRES_PASSWORD: adea_local_admin
+      POSTGRES_USER: adea_local_admin
     ports:
       - '127.0.0.1:${ADEA_POSTGRES_PORT:-55432}:5432'
     volumes:
       - agent-hq-postgres-data:/var/lib/postgresql
       - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U agent_hq_local_admin -d agent_hq']
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U adea_local_admin -d adea']
       interval: 2s
       timeout: 5s
       retries: 15

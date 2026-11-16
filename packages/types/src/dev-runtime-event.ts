@@ -15,10 +15,7 @@ import {
   type RuntimeCallEventKind,
   type RuntimeCallPayload,
 } from './dev-runtime-call'
-import {
-  decodeFollowUpQueueEventPayload,
-  type FollowUpQueueEventPayload,
-} from './dev-runtime-follow-up-event'
+import type { FollowUpQueueEventPayload } from './dev-runtime-follow-up-event'
 import { decodeRuntimeUsageObservedPayload } from './dev-runtime-usage'
 import { decodeRuntimeCommandsAvailablePayload } from './dev-runtime-commands'
 import { assertJsonUnicode, assertWellFormedUnicode } from './dev-runtime-unicode'
@@ -74,7 +71,9 @@ export function decodeRuntimeCallEvent(
   provenance: RuntimeEventProvenance
 ): RuntimeCallEvent {
   decodeRuntimeEvent(value, provenance)
-  validateCall(record(value, 'event'))
+  // A versioned call was checked while decoding; an unversioned one is refused here.
+  const item = record(value, 'event')
+  if (!isVersionedCallClaim(item)) validateCall(item)
   return value as RuntimeCallEvent
 }
 
@@ -126,8 +125,9 @@ export function decodeRuntimeActivityEvent(
   provenance: RuntimeEventProvenance
 ): RuntimeActivityEvent {
   decodeRuntimeEvent(value, provenance)
+  // A versioned activity was checked while decoding; an unversioned one is refused here.
   const item = record(value, 'event')
-  validateActivity(item)
+  if (!isVersionedActivityClaim(item)) validateActivity(item)
   assertActivityOwnership(item, provenance)
   return value as RuntimeActivityEvent
 }
@@ -139,7 +139,7 @@ export function validateRuntimeActivityReplayCandidate(
 ): void {
   validateRuntimeEventReplayCandidate(value, provenance)
   const item = record(value, 'event')
-  validateActivity(item, false)
+  if (!isVersionedActivityClaim(item)) validateActivity(item, false)
   assertActivityOwnership(item, provenance)
 }
 
@@ -174,23 +174,8 @@ function validateCheckpointEvent(item: Record<string, unknown>): void {
 const eventSemantics: EventSemantics = {
   early(item, enforceEnvelopeBounds) {
     validateCheckpointEvent(item)
-    if (item.kind === 'queue.updated') {
-      if (item.source !== 'host' || item.confidence !== 'authoritative')
-        fail('event.source', 'queue facts require the authoritative host')
-      const payload = decodeFollowUpQueueEventPayload(item.payload)
-      if (
-        payload.generation !== item.generation ||
-        payload.runtimeSessionId !== item.runtimeSessionId
-      )
-        fail('event.payload', 'queue identity does not match its event')
-    }
-    if (
-      isRuntimeActivityEventKind(item.kind) &&
-      item.payload !== null &&
-      typeof item.payload === 'object' &&
-      Object.hasOwn(item.payload, 'schemaVersion')
-    )
-      validateActivity(item, enforceEnvelopeBounds)
+    // Each contract is checked once here; the typed decoders below rely on it.
+    if (isVersionedActivityClaim(item)) validateActivity(item, enforceEnvelopeBounds)
     // Lone surrogates in identities would be rewritten by UTF-8/CBOR and so
     // collapse distinct namespaces; refuse them before admission and dedupe.
     for (const key of ['eventId', 'runtimeSessionId', 'sourceEventId', 'harnessRunId'] as const)
@@ -206,9 +191,6 @@ const eventSemantics: EventSemantics = {
           item as RuntimeEvent,
           `maximum encoded assistant event size exceeded (${RUNTIME_EVENT_CBOR_BYTES_MAX} bytes)`
         )
-    }
-    if (isVersionedActivityClaim(item)) {
-      validateActivity(item, enforceEnvelopeBounds)
     }
     let queuePayload: FollowUpQueueEventPayload | undefined
     if (item.kind === 'queue.updated') queuePayload = decodeQueueEventPayload(item)
@@ -255,10 +237,8 @@ export function decodeRuntimeEvent(
   value: unknown,
   provenance: RuntimeEventProvenance
 ): RuntimeEvent {
-  const event = decodeEventEnvelope(value, provenance, true, eventSemantics)
-  return event.kind === 'queue.updated'
-    ? Object.freeze({ ...event, payload: decodeFollowUpQueueEventPayload(event.payload) })
-    : event
+  // A queue event comes back with its payload already decoded and frozen by `eventSemantics`.
+  return decodeEventEnvelope(value, provenance, true, eventSemantics)
 }
 
 /** @internal Validates a retry before comparing it; new records still require full decoding. */

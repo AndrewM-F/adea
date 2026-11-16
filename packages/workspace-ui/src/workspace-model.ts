@@ -77,6 +77,15 @@ export function projectWorkspaceNavigation(
   channels: readonly ChannelSummary[]
 ): WorkspaceNavigation {
   const activeChannels = channels.filter(({ lifecycleState }) => lifecycleState === 'active')
+  // One pass over the conversations instead of one filter per project: this runs after every
+  // message event.
+  const channelsByProject = new Map<string, ChannelSummary[]>()
+  for (const channel of activeChannels) {
+    if (channel.kind !== 'project' || !channel.projectId) continue
+    const list = channelsByProject.get(channel.projectId)
+    if (list) list.push(channel)
+    else channelsByProject.set(channel.projectId, [channel])
+  }
   const projectItems = [...projects]
     .filter(({ lifecycleState }) => lifecycleState === 'active')
     .toSorted(
@@ -86,9 +95,7 @@ export function projectWorkspaceNavigation(
         left.id.localeCompare(right.id)
     )
     .map((project) => {
-      const projectChannels = activeChannels
-        .filter((channel) => channel.kind === 'project' && channel.projectId === project.id)
-        .toSorted(compareChannels)
+      const projectChannels = (channelsByProject.get(project.id) ?? []).toSorted(compareChannels)
       const primaryChannel = projectChannels.find(
         ({ isPrimaryProjectChannel }) => isPrimaryProjectChannel
       )
@@ -122,10 +129,12 @@ export function orderConversationsByActivity(
   readState: ReadonlyMap<string, Pick<ChannelReadStateSummary, 'latestActivityAt'>>,
   rank: (channel: ChannelSummary) => number = () => 0
 ): ChannelSummary[] {
-  const activity = (channel: ChannelSummary) =>
-    Date.parse(readState.get(channel.id)?.latestActivityAt ?? '') || 0
+  // Parse each timestamp once, not twice per comparison.
+  const activity = new Map<string, number>()
+  for (const channel of channels)
+    activity.set(channel.id, Date.parse(readState.get(channel.id)?.latestActivityAt ?? '') || 0)
   return channels.toSorted(
-    (left, right) => rank(left) - rank(right) || activity(right) - activity(left)
+    (left, right) => rank(left) - rank(right) || activity.get(right.id)! - activity.get(left.id)!
   )
 }
 

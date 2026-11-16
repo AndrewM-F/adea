@@ -1,5 +1,6 @@
 // Response-local citation contract (#1389). This module is browser-safe and
 // owns validation only: it never retrieves a URL or infers sources from prose.
+import { assertWellFormedUnicode } from './dev-runtime-unicode'
 import {
   exactKeys,
   fail,
@@ -52,14 +53,7 @@ function responseText(value: unknown, path: string, min: number, max: number): s
   const text = stringValue(value, path, min, max)
   // JSON permits lone UTF-16 surrogates; the stream's UTF-8 encoder replaces
   // them. Refuse them so citation offsets always refer to replay-identical text.
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index)
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = text.charCodeAt(index + 1)
-      if (!(next >= 0xdc00 && next <= 0xdfff)) fail(path, 'unpaired surrogate')
-      index += 1
-    } else if (code >= 0xdc00 && code <= 0xdfff) fail(path, 'unpaired surrogate')
-  }
+  assertWellFormedUnicode(text, path)
   return text
 }
 

@@ -790,3 +790,30 @@ test('the allowance chip is short and exact', () => {
     })
   ).toBe('$5.00 · 200k tokens')
 })
+
+test("a machine that already holds a turn for the message reads as that state, never 'unavailable'", async () => {
+  expect(leadTurnRefusalState({ code: 'RELAY_MESSAGE_INTENT_CONFLICT', status: 409 })).toBe(
+    'lead_turn_message_conflict'
+  )
+  expect(leadTurnRefusalState({ code: 'lead_turn_message_conflict', status: 409 })).toBe(
+    'lead_turn_message_conflict'
+  )
+  expect(leadTurnRefusalState({ code: 'RELAY_MESSAGE_INTENT_CONFLICT', status: 500 })).toBeNull()
+
+  const blocked = fixture({
+    ...admitted(),
+    state: 'blocked',
+    preparationRef: undefined,
+    preparationExpiresAt: undefined,
+  })
+  blocked.overrides.prepare = async () => {
+    throw Object.assign(new Error('lead_turn_message_conflict'), {
+      code: 'lead_turn_message_conflict',
+      status: 409,
+    })
+  }
+  await blocked.controller.prepare()
+  expect(blocked.controller.view.notice).toMatch(
+    /already has a turn for this message, so nothing new ran/
+  )
+})

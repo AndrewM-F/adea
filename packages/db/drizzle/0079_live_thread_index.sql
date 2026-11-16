@@ -1,0 +1,1 @@
+CREATE INDEX "messages_live_thread_idx" ON "app"."messages" USING btree ("workspace_id","channel_id","thread_root_message_id","sequence","reply_to_message_id") WHERE "app"."messages"."deleted_at" is null;

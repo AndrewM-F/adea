@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import { tanstackStart } from '@tanstack/solid-start/plugin/vite'
-import viteSolid from 'vite-plugin-solid'
 import tailwindcss from '@tailwindcss/postcss'
 import {
   CLIENT_ASSET_ASSET_PATTERN,
@@ -15,56 +14,17 @@ import {
   clientAssetChunkEvidenceKey,
   createClientAssetManifest,
 } from '@adea-ai/app-framework/client-asset-manifest'
-import { forbiddenClientModule, PUBLIC_ENV_NAMES } from './start/client-policy.mjs'
+import {
+  betterAuthBrowserEnv,
+  clientCodeSplitting,
+  protectClientGraph,
+  trimZodLocales,
+} from './start/client-bundle.ts'
+import { PUBLIC_ENV_NAMES } from './start/client-policy.mjs'
+import { solidPlugins } from './start/solid-compile.ts'
 import { adeaTailwindSources } from './start/tailwind-sources.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
-const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/')
-
-function protectClientGraph(): Plugin {
-  return {
-    name: 'adea-start-client-boundary',
-    apply: 'build',
-    configResolved() {
-      rmSync(new URL('./dist-desktop/.checks/client-modules.json', import.meta.url), {
-        force: true,
-      })
-      rmSync(new URL('./dist-desktop/.checks/client-rendered-modules.json', import.meta.url), {
-        force: true,
-      })
-    },
-    generateBundle(_options, bundle) {
-      if (this.environment.name !== 'client') return
-      const modules = new Set<string>()
-      const renderedModules = new Set<string>()
-      for (const output of Object.values(bundle)) {
-        if (output.type !== 'chunk') continue
-        for (const [id, module] of Object.entries(output.modules)) {
-          if (forbiddenClientModule(id))
-            this.error(`Server-only or framework-server module in client: ${id}`)
-          // Keep portable evidence, not absolute build-machine paths.
-          const portableId = id
-            .replaceAll('\\', '/')
-            .replace(repositoryRoot, '<repository>/')
-            .replace(/^.*\/node_modules\//, '<dependencies>/')
-          modules.add(portableId)
-          // Rolldown also records wholly tree-shaken modules with zero bytes.
-          if (module.renderedLength > 0) renderedModules.add(portableId)
-        }
-      }
-      mkdirSync(new URL('./dist-desktop/.checks/', import.meta.url), { recursive: true })
-      writeFileSync(
-        new URL('./dist-desktop/.checks/client-modules.json', import.meta.url),
-        JSON.stringify([...modules].toSorted())
-      )
-      writeFileSync(
-        new URL('./dist-desktop/.checks/client-rendered-modules.json', import.meta.url),
-        JSON.stringify([...renderedModules].toSorted())
-      )
-    },
-  }
-}
-
 type ChunkNaming = {
   name: string
   isEntry: boolean
@@ -242,7 +202,14 @@ export default defineConfig(({ command, mode }) => {
       assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined),
     },
     environments: {
-      client: { build: { rolldownOptions: { output: clientAssets.output } } },
+      // The web build's chunk groups: the same client graph, so the same startup split.
+      client: {
+        build: {
+          rolldownOptions: {
+            output: { ...clientAssets.output, codeSplitting: clientCodeSplitting },
+          },
+        },
+      },
     },
     plugins: [
       // SPA mode prerenders the static shell the shell's local server serves;
@@ -251,7 +218,11 @@ export default defineConfig(({ command, mode }) => {
         srcDirectory: './src/start',
         spa: { enabled: true, maskPath: '/', prerender: { enabled: true, outputPath: '/index' } },
       }),
-      viteSolid({ ssr: true }),
+      // The workspace route mounts inside `ClientOnly`, so its modules compile without
+      // the hydration helpers, as in the web build (start/solid-compile.ts).
+      ...solidPlugins(),
+      trimZodLocales(),
+      betterAuthBrowserEnv(),
       adeaTailwindSources(root),
       protectClientGraph(),
       clientAssets.plugin,

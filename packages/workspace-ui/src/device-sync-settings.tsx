@@ -12,6 +12,8 @@ import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/
 import { Folder, LockKeyhole } from 'lucide-solid'
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 
+import { visibleInterval } from '@adea-ai/state/visible-interval'
+
 import { formatSyncBytes, lastSyncedPhrase } from './device-sync-format'
 import type { DeviceSyncService, DeviceSyncStatus } from './platform'
 
@@ -133,8 +135,7 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
 
   onMount(() => {
     void refresh()
-    const timer = setInterval(() => void refresh(), DEVICE_SYNC_REFRESH_MS)
-    onCleanup(() => clearInterval(timer))
+    onCleanup(visibleInterval(refresh, DEVICE_SYNC_REFRESH_MS))
   })
   onCleanup(() => {
     disposed = true

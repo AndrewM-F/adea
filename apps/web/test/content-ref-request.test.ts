@@ -20,8 +20,15 @@ describe('ContentRef request boundary', () => {
     }
     expect(parseContentRefCreateInput(metadata)).toEqual(metadata)
     expect(
+      parseContentRefCreateInput({ ...metadata, synchronizationPolicy: 'adea_e2ee_sync' })
+    ).toMatchObject({ synchronizationPolicy: 'adea_e2ee_sync' })
+    // An older desktop still sends the pre-Adea spelling; it is stored as the new one.
+    expect(
       parseContentRefCreateInput({ ...metadata, synchronizationPolicy: 'agent_hq_e2ee_sync' })
-    ).toMatchObject({ synchronizationPolicy: 'agent_hq_e2ee_sync' })
+    ).toEqual({ ...metadata, synchronizationPolicy: 'adea_e2ee_sync' })
+    expect(
+      parseContentRefCreateInput({ ...metadata, synchronizationPolicy: 'cloud_sync' })
+    ).toBeNull()
     for (const forbidden of ['ciphertext', 'databasePath', 'masterKey', 'nonce', 'plaintext'])
       expect(parseContentRefCreateInput({ ...metadata, [forbidden]: 'canary' })).toBeNull()
   })

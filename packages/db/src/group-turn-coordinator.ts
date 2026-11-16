@@ -768,9 +768,11 @@ async function supersedeAddressedTurnsInTransaction(
     .limit(1)
     .for('update')
   if (!channel) throw new AddressedTurnError('turn_channel_unavailable')
-  const live = await store
-    .select()
-    .from(addressedAgentTurns)
+  // One statement flips every live turn: a busy channel used to pay a read plus an update per
+  // live turn on every new human message.
+  const flipped = await store
+    .update(addressedAgentTurns)
+    .set({ state: 'superseded' })
     .where(
       and(
         eq(addressedAgentTurns.workspaceId, workspaceId),
@@ -778,23 +780,8 @@ async function supersedeAddressedTurnsInTransaction(
         sql`${addressedAgentTurns.state} in ('claimed', 'dispatching')`
       )
     )
-  let flipped = 0
-  for (const turn of live) {
-    const updated = await store
-      .update(addressedAgentTurns)
-      .set({ state: 'superseded' })
-      .where(
-        and(
-          eq(addressedAgentTurns.id, turn.id),
-          eq(addressedAgentTurns.workspaceId, workspaceId),
-          sql`${addressedAgentTurns.state} in ('claimed', 'dispatching')`
-        )
-      )
-      .returning({ id: addressedAgentTurns.id })
-    if (!updated[0]) continue
-    flipped += 1
-  }
-  return flipped
+    .returning({ id: addressedAgentTurns.id })
+  return flipped.length
 }
 
 /**

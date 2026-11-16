@@ -378,6 +378,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       setConnectionError({ code, message: terminalConnectionErrorMessage(code) }),
     onSequenceGap: () => transport.resyncFrom('0'),
     onResyncRequired: (checkpointSequence) => transport.resyncFrom(checkpointSequence),
+    // The reattached stream opens with Core's repaint of the whole screen.
+    onRepaint: () => terminal.reset(),
     onInputOverflow: () => {
       terminal.writeln('\r\n[adea: input queue full — backpressure]')
     },

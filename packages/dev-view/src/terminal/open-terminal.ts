@@ -15,7 +15,7 @@ import {
 
 import { buildDevCommandFromMetadata } from '../browser/command-core'
 import { resolveSelectedTerminal } from './selected-terminal'
-import { listShellProfiles } from './shell-profiles'
+import { cachedShellProfiles, listShellProfiles } from './shell-profiles'
 import { resolveDefaultShellProfileId, toolbarPreferences } from './toolbar-preferences'
 
 /**
@@ -157,6 +157,8 @@ const OUTCOME_MESSAGES: Readonly<Record<OpenedTerminalOutcome['status'], string>
 
 export type OpenTerminalOptions = {
   execute: (command: DevCommand) => Promise<DevReply>
+  /** The runtime the shell list is cached for; every terminal pane shares that list. */
+  runtime?: object
   scope: Scope
   runtimeSessionId: string
   worktreeId: string
@@ -176,7 +178,9 @@ export async function openTerminal(options: OpenTerminalOptions): Promise<string
   const shellProfileId =
     options.shellProfileId === 'device-default'
       ? resolveDefaultShellProfileId(
-          await listShellProfiles({ execute, scope }),
+          await (options.runtime
+            ? cachedShellProfiles({ runtime: options.runtime, execute, scope })
+            : listShellProfiles({ execute, scope })),
           toolbarPreferences().defaultShellProfileId
         )
       : options.shellProfileId

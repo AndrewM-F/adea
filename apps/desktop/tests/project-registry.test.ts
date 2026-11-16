@@ -230,13 +230,15 @@ describe('project registry providers (#398)', () => {
   })
 })
 
+type ScanAnswer = {
+  entries: Record<string, unknown>[]
+  partial?: boolean
+  diagnostics?: string[]
+}
+
 describe('dev.project.scan provider (#398)', () => {
   function bootScan(options?: {
-    scan?: (canonicalRoot: string) => {
-      entries: Record<string, unknown>[]
-      partial?: boolean
-      diagnostics?: string[]
-    }
+    scan?: (canonicalRoot: string) => ScanAnswer | Promise<ScanAnswer>
   }) {
     const root = mkdtempSync(join(tmpdir(), 'adea-scan-root-'))
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root' }))
@@ -261,7 +263,9 @@ describe('dev.project.scan provider (#398)', () => {
           }
         }),
     })
-    const scan = runtime.providers['dev.project.scan'] as (command: DevCommand) => ProjectScanPage
+    const scan = runtime.providers['dev.project.scan'] as (
+      command: DevCommand
+    ) => Promise<ProjectScanPage>
     return {
       scan: (body: unknown, commandScope: Scope = scope) =>
         scan(command('dev.project.scan', body, commandScope)),
@@ -270,37 +274,64 @@ describe('dev.project.scan provider (#398)', () => {
     }
   }
 
-  test('scope enforcement and refused roots', () => {
+  test('scope enforcement and refused roots', async () => {
     const harness = bootScan()
     try {
-      expectCode(() => harness.scan({ rootBookmarkId: BOOKMARK_ID }, otherScope), 'unauthorized')
-      expectCode(() => harness.scan({ rootBookmarkId: randomUUID() }), 'unauthorized_root')
+      await expectReject(
+        () => harness.scan({ rootBookmarkId: BOOKMARK_ID }, otherScope),
+        'unauthorized'
+      )
+      await expectReject(() => harness.scan({ rootBookmarkId: randomUUID() }), 'unauthorized_root')
     } finally {
       rmSync(harness.root, { recursive: true, force: true })
     }
   })
 
-  test('results are cached by fingerprint, force rescans, and changed manifests invalidate', () => {
+  test('results are cached by fingerprint, force rescans, and changed manifests invalidate', async () => {
     const harness = bootScan()
     try {
-      const first = harness.scan({ rootBookmarkId: BOOKMARK_ID })
+      const first = await harness.scan({ rootBookmarkId: BOOKMARK_ID })
       expect(first.items).toEqual([])
       expect(first.partial).toBe(false)
       expect(harness.invocations()).toBe(1)
-      harness.scan({ rootBookmarkId: BOOKMARK_ID })
+      await harness.scan({ rootBookmarkId: BOOKMARK_ID })
       expect(harness.invocations()).toBe(1)
-      harness.scan({ rootBookmarkId: BOOKMARK_ID, force: true })
+      await harness.scan({ rootBookmarkId: BOOKMARK_ID, force: true })
       expect(harness.invocations()).toBe(2)
       // A manifest change moves the fingerprint and forces a fresh scan.
       utimesSync(join(harness.root, 'package.json'), new Date(), new Date(Date.now() + 3000))
-      harness.scan({ rootBookmarkId: BOOKMARK_ID })
+      await harness.scan({ rootBookmarkId: BOOKMARK_ID })
       expect(harness.invocations()).toBe(3)
     } finally {
       rmSync(harness.root, { recursive: true, force: true })
     }
   })
 
-  test('pagination binds the cached fingerprint; a moved scan refuses stale cursors', () => {
+  test('requests that arrive while a root is being scanned share that one scan', async () => {
+    let scans = 0
+    let finish!: () => void
+    const harness = bootScan({
+      scan: () => {
+        scans += 1
+        return new Promise((resolve) => {
+          finish = () => resolve({ entries: [], partial: false, diagnostics: [] })
+        })
+      },
+    })
+    try {
+      const first = harness.scan({ rootBookmarkId: BOOKMARK_ID })
+      const second = harness.scan({ rootBookmarkId: BOOKMARK_ID })
+      await Promise.resolve()
+      finish()
+      expect((await first).partial).toBe(false)
+      expect((await second).partial).toBe(false)
+      expect(scans).toBe(1)
+    } finally {
+      rmSync(harness.root, { recursive: true, force: true })
+    }
+  })
+
+  test('pagination binds the cached fingerprint; a moved scan refuses stale cursors', async () => {
     const entries: ProjectScanEntry[] = Array.from({ length: 201 }, (_, index) => ({
       name: `pkg-${index}`,
       relativeDir: `pkgs/pkg-${index}`,
@@ -314,10 +345,10 @@ describe('dev.project.scan provider (#398)', () => {
       scan: () => ({ entries, partial: false, diagnostics: [] }),
     })
     try {
-      const page1 = harness.scan({ rootBookmarkId: BOOKMARK_ID })
+      const page1 = await harness.scan({ rootBookmarkId: BOOKMARK_ID })
       expect(page1.items.length).toBe(200)
       expect(page1.nextCursor).toBeString()
-      const page2 = harness.scan({
+      const page2 = await harness.scan({
         rootBookmarkId: BOOKMARK_ID,
         cursor: page1.nextCursor as string,
       })
@@ -328,12 +359,12 @@ describe('dev.project.scan provider (#398)', () => {
         JSON.stringify({ fingerprint: 'stale-fingerprint', offset: 200 }),
         'utf8'
       ).toString('base64url')
-      expectCode(
+      await expectReject(
         () => harness.scan({ rootBookmarkId: BOOKMARK_ID, cursor: otherFingerprint }),
         'stale_version'
       )
       // A malformed cursor is not_found, never a crash.
-      expectCode(
+      await expectReject(
         () => harness.scan({ rootBookmarkId: BOOKMARK_ID, cursor: 'not-a-cursor' }),
         'not_found'
       )
@@ -342,7 +373,7 @@ describe('dev.project.scan provider (#398)', () => {
     }
   })
 
-  test('partial scans stay successful and carry their diagnostics', () => {
+  test('partial scans stay successful and carry their diagnostics', async () => {
     const harness = bootScan({
       scan: () => ({
         entries: [],
@@ -351,7 +382,7 @@ describe('dev.project.scan provider (#398)', () => {
       }),
     })
     try {
-      const page = harness.scan({ rootBookmarkId: BOOKMARK_ID })
+      const page = await harness.scan({ rootBookmarkId: BOOKMARK_ID })
       expect(page.partial).toBe(true)
       expect(page.diagnostics).toContain('budget_exhausted')
       // The strict reply decoder accepts a partial page as a success.

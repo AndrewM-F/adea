@@ -1,7 +1,7 @@
 // Counts-only cross-workspace run summary (ADR 0011 "Counts-only
 // cross-workspace status"): the pure fold behind `dev.summary.workspaces`.
 //
-// The input is the shared harness run registry (`dev-runtime/harness/runs.json`)
+// The input is the shared harness run registry (`dev-runtime/harness/runs.jsonl`)
 // — the one durable file that already holds every scope's runs on this device.
 // The fold never opens a project/session authority partition or any other
 // per-scope file, so a collapsed workspace can show "running" and "needs you"

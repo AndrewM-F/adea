@@ -71,4 +71,28 @@ describe('keyedRows', () => {
       dispose()
     })
   })
+
+  test('lets removed rows and the items they showed be collected while the list lives', () => {
+    // A transcript that stays open: every update adds a row and the oldest leaves.
+    const removed: WeakRef<Row>[] = []
+    let current = 0
+    const dispose = createRoot((disposeRoot) => {
+      const [list, setList] = createSignal<readonly Row[]>([row('m0', 'first')])
+      const rows = keyedRows(list, (item) => item.id)
+      for (let index = 1; index <= 200; index++) {
+        const leaving = list()[0]!
+        removed.push(new WeakRef(leaving))
+        setList([...list().slice(-2), row(`m${index}`, `message ${index}`)])
+        void rows()
+      }
+      current = rows().length
+      return disposeRoot
+    })
+    Bun.gc(true)
+    expect(current).toBe(3)
+    // The last few left recently enough to still sit in a list Solid holds, and the collector
+    // scans the stack conservatively, so a stray one or two may survive; a leak keeps all 195.
+    expect(removed.slice(0, -5).filter((ref) => ref.deref() !== undefined).length).toBeLessThan(10)
+    dispose()
+  })
 })

@@ -31,6 +31,8 @@ import {
 } from 'lucide-solid'
 import {
   createMemo,
+  createRenderEffect,
+  createSelector,
   createSignal,
   For,
   lazy,
@@ -38,7 +40,9 @@ import {
   onMount,
   Show,
   Suspense,
+  children as resolveChildren,
   type Accessor,
+  untrack,
   type JSX,
 } from 'solid-js'
 import { createMediaQuery } from '@adea-ai/app-framework/app-utilities'
@@ -47,16 +51,23 @@ import { type ContextualSidebarRenderContext } from '@adea-ai/ui/components/layo
 import { useWorkspaceState, wideViewportAtLoad } from '@adea-ai/state'
 import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
 
+import { createRowActions, RowActionPlaceholder } from '@adea-ai/workspace-nav/row-actions'
 import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import { keyedRows } from './keyed-rows'
+import { staticIcon } from './static-icon'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { SidebarToggleButton } from './sidebar-toggle-button'
+import { useViewActive } from './view-active'
 import type { WorkspaceBreadcrumb } from './workspace-breadcrumbs'
 import {
   agentViewConversations,
   conversationDisplayLabel,
   type WorkspaceNavigation,
 } from './workspace-model'
+
+const optionsIcon = staticIcon(EllipsisVertical)
+const deleteIcon = staticIcon(X)
+const groupIcon = staticIcon(Users)
 
 // The dialogs stay in their own dynamically imported module. A static import
 // here pulled `create-workspace-dialogs` (and the dialog primitives it shares)
@@ -82,6 +93,68 @@ export type WorkspaceNavHost = Readonly<{
   registerBreadcrumbs?: (crumbs: Accessor<readonly WorkspaceBreadcrumb[]>) => () => void
 }>
 
+/** A conversation row's real menu and delete button, mounted on first use of the row. */
+function ConversationRowControls(props: {
+  channel: Accessor<ChannelSummary>
+  deleteLabel: string
+  /** A press on the menu's placeholder mounted these controls: open the menu. */
+  openMenu: boolean
+  optionsLabel: string
+  onArchive: (channel: ChannelSummary) => void
+  onCopyLink: (channel: ChannelSummary) => void
+  onRename: (channel: ChannelSummary) => void
+  portalMount?: HTMLElement
+  tooltips: boolean
+  touchTarget?: 'comfortable'
+}) {
+  // Read once: the menu opens as it mounts, never again from this flag.
+  const openMenu = untrack(() => props.openMenu)
+  return (
+    <>
+      <DropdownMenu defaultOpen={openMenu}>
+        <DropdownMenuTrigger
+          as={ActionButton}
+          variant="ghost"
+          size="icon-xs"
+          touchTarget={props.touchTarget}
+          tooltip={props.tooltips ? props.optionsLabel : undefined}
+          aria-label={props.optionsLabel}
+          data-row-action="options"
+        >
+          <EllipsisVertical aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          hideArrow
+          placement="bottom-end"
+          gutter={4}
+          portalMount={props.portalMount}
+          class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto"
+        >
+          <DropdownMenuItem onSelect={() => props.onRename(props.channel())}>
+            Rename
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => props.onCopyLink(props.channel())}>
+            <Link2 aria-hidden="true" />
+            Copy link
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ActionButton
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        touchTarget={props.touchTarget}
+        tooltip={props.tooltips ? props.deleteLabel : undefined}
+        aria-label={props.deleteLabel}
+        data-row-action="delete"
+        onClick={() => props.onArchive(props.channel())}
+      >
+        <X aria-hidden="true" />
+      </ActionButton>
+    </>
+  )
+}
+
 function ConversationChannelRow(props: {
   channel: Accessor<ChannelSummary>
   icon: Accessor<JSX.Element>
@@ -104,55 +177,64 @@ function ConversationChannelRow(props: {
   /** The compact sheet drops the comfortable rung so row labels keep room. */
   touchTarget?: 'comfortable'
 }) {
-  const optionsTooltip = () =>
-    props.tooltips === false ? undefined : `Conversation options for ${props.label()}`
-  const deleteTooltip = () => (props.tooltips === false ? undefined : `Delete ${props.label()}`)
+  const optionsLabel = () => `Conversation options for ${props.label()}`
+  const deleteLabel = () => `Delete ${props.label()}`
+  const tooltips = () => props.tooltips !== false
+  // The menu, tooltips and their poppers mount when the row is first used;
+  // until then each action is a look-alike placeholder (see row-actions).
+  const actions = createRowActions()
+  // Made once and handed over as a value: SidebarNavRow reads `actions` twice
+  // (to test it and to insert it), and a JSX prop is a getter that would build
+  // every control again on each read.
+  const controls = (
+    <Show
+      when={actions.mounted()}
+      fallback={
+        <>
+          <RowActionPlaceholder
+            actions={actions}
+            action="options"
+            menu
+            tooltip={tooltips()}
+            touchTarget={props.touchTarget}
+            aria-label={optionsLabel()}
+          >
+            {optionsIcon()}
+          </RowActionPlaceholder>
+          <RowActionPlaceholder
+            actions={actions}
+            action="delete"
+            tooltip={tooltips()}
+            touchTarget={props.touchTarget}
+            aria-label={deleteLabel()}
+            onActivate={() => props.onArchive(props.channel())}
+          >
+            {deleteIcon()}
+          </RowActionPlaceholder>
+        </>
+      }
+    >
+      <ConversationRowControls
+        channel={props.channel}
+        deleteLabel={deleteLabel()}
+        openMenu={actions.takePress('options')}
+        optionsLabel={optionsLabel()}
+        onArchive={props.onArchive}
+        onCopyLink={props.onCopyLink}
+        onRename={props.onRename}
+        portalMount={props.portalMount}
+        tooltips={tooltips()}
+        touchTarget={props.touchTarget}
+      />
+    </Show>
+  )
   return (
-    <div class="conventional-conversation-row">
-      <SidebarNavRow
-        actions={
-          <>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                as={ActionButton}
-                variant="ghost"
-                size="icon-xs"
-                touchTarget={props.touchTarget}
-                tooltip={optionsTooltip()}
-                aria-label={`Conversation options for ${props.label()}`}
-              >
-                <EllipsisVertical aria-hidden="true" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                hideArrow
-                placement="bottom-end"
-                gutter={4}
-                portalMount={props.portalMount}
-                class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto"
-              >
-                <DropdownMenuItem onSelect={() => props.onRename(props.channel())}>
-                  Rename
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => props.onCopyLink(props.channel())}>
-                  <Link2 aria-hidden="true" />
-                  Copy link
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <ActionButton
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              touchTarget={props.touchTarget}
-              tooltip={deleteTooltip()}
-              aria-label={`Delete ${props.label()}`}
-              onClick={() => props.onArchive(props.channel())}
-            >
-              <X aria-hidden="true" />
-            </ActionButton>
-          </>
-        }
-      >
+    <div
+      class="conventional-conversation-row"
+      onPointerOver={actions.onPointerOver}
+      onFocusIn={actions.onFocusIn}
+    >
+      <SidebarNavRow actions={controls}>
         <SidebarNavItem
           as="button"
           type="button"
@@ -282,53 +364,69 @@ function ConversationsSection(props: {
     (channel) => channel.id,
     (previous, next) => previous.version === next.version && previous.updatedAt === next.updatedAt
   )
-  const unreadBadge = (channelId: string) => {
+  // What a row's badge says, or nothing. Text, not an element: a read-state
+  // refresh changes the words in a badge that is already there.
+  const unreadLabel = (channelId: string) => {
     const state = readStateByChannel().get(channelId)
     const count = (state?.topLevelUnreadCount ?? 0) + (state?.threadUnreadCount ?? 0)
-    // aria-hidden: the row button's accessible name stays the channel name;
-    // unread counts are surfaced by the row's own unread state.
-    return count || state?.manuallyUnread ? (
-      <span class="conventional-unread-badge" aria-hidden="true">
-        {count > 99 ? '99+' : count || '•'}
-      </span>
-    ) : null
+    if (!count && !state?.manuallyUnread) return undefined
+    return count > 99 ? '99+' : count ? String(count) : '•'
   }
+  const isSelected = createSelector(() => props.selectedChannelId)
   // `label` is a getter so a row renames when the agent list settles.
   const row = (
     channel: Accessor<ChannelSummary>,
     icon: Accessor<JSX.Element>,
     label: Accessor<string>
-  ) => (
-    <ConversationChannelRow
-      channel={channel}
-      icon={icon}
-      label={label}
-      onArchive={props.onArchive}
-      onCopyLink={props.onCopyLink}
-      onRename={props.onRename}
-      onIntent={() => props.onIntent?.(channel().id)}
-      onSelect={() => props.onSelect(channel().id)}
-      selected={() => channel().id === props.selectedChannelId}
-      unread={() => unreadBadge(channel().id)}
-      portalMount={props.portalMount}
-      tooltips={props.tooltips}
-      touchTarget={props.touchTarget}
-    />
-  )
-  const renderLocalChannel = (channel: Accessor<ChannelSummary>) =>
-    row(
+  ) => {
+    const unread = createMemo(() => unreadLabel(channel().id))
+    // Made once per row; only its text follows the read state.
+    // aria-hidden: the row button's accessible name stays the channel name;
+    // unread counts are surfaced by the row's own unread state.
+    const badge = (
+      <Show when={unread()}>
+        {(text) => (
+          <span class="conventional-unread-badge" aria-hidden="true">
+            {text()}
+          </span>
+        )}
+      </Show>
+    )
+    return (
+      <ConversationChannelRow
+        channel={channel}
+        icon={icon}
+        label={label}
+        onArchive={props.onArchive}
+        onCopyLink={props.onCopyLink}
+        onRename={props.onRename}
+        onIntent={() => props.onIntent?.(channel().id)}
+        onSelect={() => props.onSelect(channel().id)}
+        selected={() => isSelected(channel().id)}
+        unread={() => badge}
+        portalMount={props.portalMount}
+        tooltips={props.tooltips}
+        touchTarget={props.touchTarget}
+      />
+    )
+  }
+  const renderLocalChannel = (channel: Accessor<ChannelSummary>) => {
+    // The icon follows the kind, not every refreshed copy of the channel.
+    const kind = createMemo(() => channel().kind)
+    return row(
       channel,
       () =>
-        channel().kind === 'direct_agent' ? (
+        kind() === 'direct_agent' ? (
           <AgentAvatarMark
             src={agentAvatarSrc(agentById().get(channel().agentId ?? ''))}
             class="size-4 shrink-0"
           />
         ) : (
-          <Users aria-hidden="true" />
+          groupIcon()
         ),
       () => (channel().kind === 'direct_agent' ? directLabel(channel()) : channel().title)
     )
+  }
   return (
     <SidebarNavSection
       label="Conversations"
@@ -389,6 +487,12 @@ type Props = Readonly<{
   agents: readonly AgentSummary[]
   channelBusy: boolean
   mobileOpen: boolean
+  /**
+   * Kept in the document while another side of its shell shows: the desktop aside is skipped
+   * like `display: none` (`data-kept-hidden`) but keeps its styles and layout, so showing it again
+   * does not restyle every row.
+   */
+  kept?: boolean
   navigation: WorkspaceNavigation
   readState: readonly ChannelReadStateSummary[]
   restoreFocusRef?: () => HTMLElement | undefined
@@ -416,7 +520,23 @@ type Props = Readonly<{
  * in Dev view's sidebar. The top bar's switcher changes the workspace.
  */
 export function AgentSidebar(props: Props) {
+  // Built once, so deciding to draw the status does not build a second copy.
+  const status = resolveChildren(() => props.status)
   const isNarrowViewport = createMediaQuery('(max-width: 48rem)')
+  // The open state is shared by every view's sidebar. At narrow widths it opens a sheet over the
+  // page, so the sidebar of a view kept behind another one keeps its sheet shut.
+  const active = useViewActive()
+  const open = () => props.mobileOpen && (active() || !isNarrowViewport())
+  const [desktopAside, setDesktopAside] = createSignal<HTMLElement>()
+  createRenderEffect(() => {
+    const aside = desktopAside()
+    if (!aside) return
+    // Out of the accessibility tree too: content-visibility skips the aside's contents, not
+    // the landmark itself.
+    for (const name of ['data-kept-hidden', 'aria-hidden'])
+      if (props.kept) aside.setAttribute(name, name === 'aria-hidden' ? 'true' : '')
+      else aside.removeAttribute(name)
+  })
   const [renaming, setRenaming] = createSignal<ChannelSummary | null>(null)
   const [actionError, setActionError] = createSignal<string | null>(null)
 
@@ -514,7 +634,7 @@ export function AgentSidebar(props: Props) {
             </Alert>
           )}
         </Show>
-        <Show when={props.status}>{props.status}</Show>
+        <Show when={status()}>{status()}</Show>
         <ConversationsSection
           agents={props.agents}
           createDisabled={props.workspaceReady === false}
@@ -546,25 +666,23 @@ export function AgentSidebar(props: Props) {
 
   return (
     <>
-      <Show when={isNarrowViewport()}>
-        <SidebarToggleButton
-          expanded={props.mobileOpen}
-          onOpen={() => props.onToggleMobile(true)}
-        />
+      <Show when={isNarrowViewport() && !props.kept}>
+        <SidebarToggleButton expanded={open()} onOpen={() => props.onToggleMobile(true)} />
       </Show>
       <WorkspaceSidebar
         fallbackRootSelector=".conventional-workspace"
         label="Workspace navigation"
         title={props.activeWorkspace?.name ?? 'Workspace'}
         headingAs="h1"
-        open={props.mobileOpen}
+        open={open()}
         onOpenChange={props.onToggleMobile}
         wideViewportAtLoad={wideViewportAtLoad}
         restoreFocusRef={props.restoreFocusRef}
-        onSidebarElement={(element) => {
+        onSidebarElement={(element, mobile) => {
           // The workspace shell's layout rules find both asides by this hook;
           // the desktop aside's open state is the shared `data-open`.
           element?.setAttribute('data-conventional-sidebar', '')
+          if (!mobile) setDesktopAside(element ?? undefined)
         }}
         titleVisibility="mobile"
         content={renderSidebarContent}

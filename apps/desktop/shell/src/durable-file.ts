@@ -4,6 +4,7 @@
 // file or the new one, never an empty or half-written one.
 import { randomBytes } from 'node:crypto'
 import { closeSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 /** Writes `data` to `path` through a flushed temporary file and a rename. */
@@ -45,5 +46,75 @@ function syncDirectory(directory: string): void {
     // Some filesystems refuse fsync on a directory; the file itself is already flushed.
   } finally {
     if (fd !== undefined) closeSync(fd)
+  }
+}
+
+/**
+ * `writeFileDurably` with the asynchronous calls: the same temporary file, flush, rename and
+ * directory flush, none of them on the calling thread. A crash leaves the old file or the new one.
+ */
+/** Chunks written per vectored write, below every platform's IOV_MAX. */
+const WRITEV_CHUNKS = 512
+
+const encoder = new TextEncoder()
+
+async function writeAll(handle: FileHandle, data: Uint8Array | readonly (string | Uint8Array)[]) {
+  const chunks = data instanceof Uint8Array ? [data] : data
+  for (let start = 0; start < chunks.length; start += WRITEV_CHUNKS) {
+    const group = chunks
+      .slice(start, start + WRITEV_CHUNKS)
+      .map((chunk) => (typeof chunk === 'string' ? encoder.encode(chunk) : chunk))
+    const total = group.reduce((sum, chunk) => sum + chunk.byteLength, 0)
+    let written = (await handle.writev(group)).bytesWritten
+    if (written === total) continue
+    // A short vectored write: the rest goes chunk by chunk from where it stopped.
+    for (const chunk of group) {
+      if (written >= chunk.byteLength) {
+        written -= chunk.byteLength
+        continue
+      }
+      let offset = written
+      written = 0
+      while (offset < chunk.byteLength)
+        offset += (await handle.write(chunk, offset, chunk.byteLength - offset)).bytesWritten
+    }
+  }
+}
+
+export async function writeFileDurablyAsync(
+  path: string,
+  /**
+   * The contents. Chunks are written in order with vectored writes and never joined in memory;
+   * text chunks are encoded one group at a time, between the writes.
+   */
+  data: string | Uint8Array | readonly (string | Uint8Array)[],
+  options: Readonly<{ mode?: number; directoryMode?: number }> = {}
+): Promise<void> {
+  const directory = dirname(path)
+  await mkdir(directory, { recursive: true, mode: options.directoryMode ?? 0o700 })
+  const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
+  const handle = await open(temporary, 'wx', options.mode ?? 0o600)
+  try {
+    try {
+      await writeAll(handle, typeof data === 'string' ? [Buffer.from(data, 'utf8')] : data)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await rename(temporary, path)
+  } catch (error) {
+    await rm(temporary, { force: true })
+    throw error
+  }
+  if (process.platform === 'win32') return
+  try {
+    const directoryHandle = await open(directory, 'r')
+    try {
+      await directoryHandle.sync()
+    } finally {
+      await directoryHandle.close()
+    }
+  } catch {
+    // Some filesystems refuse fsync on a directory; the file itself is already flushed.
   }
 }

@@ -135,6 +135,83 @@ function randomNonce(): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
+type RelayListener = (message: unknown) => void
+
+/**
+ * One relay event subscription shared by every open stream socket.
+ *
+ * The shell publishes every relay frame to every `desktop_file_stream`
+ * subscriber, and each `bridge.listen` is its own EventSource. With one
+ * subscription per socket (a terminal holds two, read and write), every
+ * frame was serialized, sent and JSON-parsed once per open socket and then
+ * dropped by all but one; and each EventSource held one of the six HTTP/1.1
+ * connections the webview allows per origin, so a few open terminals left no
+ * connection for the bridge's own invoke and devExecute requests. Frames are
+ * now routed by stream id from a single subscription, which lives while at
+ * least one socket holds it.
+ */
+function createRelayEventHub(bridge: DesktopShell) {
+  type Subscription = { opening: Promise<() => void>; dispose?: () => void }
+  const routes = new Map<string, RelayListener>()
+  let subscription: Subscription | undefined
+
+  function route(message: unknown): void {
+    const streamId = (message as { payload?: { streamId?: unknown } } | undefined)?.payload
+      ?.streamId
+    if (typeof streamId !== 'string') return
+    routes.get(streamId)?.(message)
+  }
+
+  function release(streamId: string, listener: RelayListener): void {
+    if (routes.get(streamId) !== listener) return
+    routes.delete(streamId)
+    if (routes.size > 0 || !subscription) return
+    const retiring = subscription
+    subscription = undefined
+    // Drop the event source as soon as the last socket lets go, synchronously
+    // when it is already connected.
+    if (retiring.dispose) retiring.dispose()
+    else
+      void retiring.opening.then(
+        (dispose) => dispose(),
+        () => {}
+      )
+  }
+
+  /**
+   * Routes `streamId`'s frames to `listener`. Resolves once the shared
+   * subscription is connected (frames published before then would be lost),
+   * with the function that removes the route.
+   */
+  async function subscribe(streamId: string, listener: RelayListener): Promise<() => void> {
+    routes.set(streamId, listener)
+    let current = subscription
+    if (!current) {
+      const opening = bridge.listen(FILE_STREAM_RELAY_EVENT, route)
+      const created: Subscription = { opening }
+      current = subscription = created
+      opening.then(
+        (dispose) => {
+          created.dispose = dispose
+        },
+        // A refused subscription is not kept: the next socket asks again.
+        () => {
+          if (subscription === created) subscription = undefined
+        }
+      )
+    }
+    try {
+      await current.opening
+    } catch (error) {
+      release(streamId, listener)
+      throw error
+    }
+    return () => release(streamId, listener)
+  }
+
+  return { subscribe }
+}
+
 /**
  * Builds the stream transport from the injected bridge. Returns `undefined`
  * when the bridge predates the relay surface — the pane keeps its bounded
@@ -148,6 +225,7 @@ export function createDesktopStreamTransport(options: {
   // its relay-signing seam is what makes the transport bindable at all.
   if (!bridge.streamAttachProof) return undefined
   const signAttach: NonNullable<DesktopShell['streamAttachProof']> = bridge.streamAttachProof
+  const relayEvents = createRelayEventHub(bridge)
 
   function connect(
     grant: DevStreamGrant,
@@ -392,7 +470,7 @@ export function createDesktopStreamTransport(options: {
         }
         // Subscribe before the open invoke: the relay starts pumping the
         // moment the provider attaches, and no frame may be missed.
-        const unsubscribe = await bridge.listen(FILE_STREAM_RELAY_EVENT, onEvent)
+        const unsubscribe = await relayEvents.subscribe(grant.grantId, onEvent)
         if (settled) {
           unsubscribe()
           return

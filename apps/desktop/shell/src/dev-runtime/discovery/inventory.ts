@@ -35,7 +35,7 @@ import type {
   RuntimeConnectionTransport,
 } from './types'
 
-export type StoredHarnessModel = Readonly<{
+type StoredHarnessModel = Readonly<{
   id: string
   displayName: string
   capabilities: readonly string[]
@@ -531,38 +531,4 @@ function candidateFamilyLabel(candidate: unknown): string {
   const family = (candidate as { family?: unknown } | null)?.family
   if (typeof family === 'string' && family.length > 0) return family.slice(0, 128)
   return '*'
-}
-
-/**
- * Project the exact `HarnessInstallation` DTO shape from an inventory entry —
- * the read model the Dev Runtime contract defines and #400 consumes.
- */
-export function harnessInstallationOf(entry: RuntimeConnectionEntry): {
-  id: string
-  scope: DevScope
-  executableIdentity: string
-  executableLabel: string
-  protocol: HarnessProtocol
-  version?: string
-  auth: HarnessAuthState
-  health: HarnessHealth
-  capabilities: readonly string[]
-  models: readonly StoredHarnessModel[]
-  observedAt: string
-  generation: number
-} {
-  return {
-    id: entry.id,
-    scope: entry.scope,
-    executableIdentity: entry.executableIdentity,
-    executableLabel: entry.executableLabel,
-    protocol: entry.protocol,
-    ...(entry.version !== undefined ? { version: entry.version } : {}),
-    auth: entry.auth,
-    health: entry.health,
-    capabilities: entry.capabilities,
-    models: entry.models,
-    observedAt: entry.observedAt,
-    generation: entry.generation,
-  }
 }

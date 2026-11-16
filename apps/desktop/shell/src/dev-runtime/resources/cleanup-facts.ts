@@ -30,11 +30,10 @@
 //   joined through their runtime-session records) counts resources attached
 //   to this worktree; each counted resource is cited by registry record id
 //   and binding generation in the `owned_resources` provenance fact.
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFile } from 'node:fs/promises'
 
 import type { Scope } from '../../../../../../packages/types/src/dev-runtime'
-import { gitChildEnv } from '../worktrees/git-run'
+import { runGit } from '../worktrees/git-run'
 import type { LeaseView } from '../worktrees/leases'
 import type { WorktreeRecord } from '../worktrees/service'
 import type { CleanupFacts } from './policy'
@@ -47,12 +46,16 @@ type CleanupWorktreeSource = Readonly<{
   leases: Readonly<{ list(worktreeId: string): readonly LeaseView[] }>
 }>
 
+type GitFactOutcome = { exitCode: number; stdout: string } | undefined
+
 /** Injectable read-only git transport: fixed argv plus cwd in, observed
- *  output out. Tests script this; production spawns `git` verbatim. */
+ *  output out (undefined when git could not be observed). Tests script this;
+ *  production runs `git` verbatim as an async child, so a slow `status` on a
+ *  large checkout never holds the shell's main thread. */
 type GitFactRunner = (
   args: readonly string[],
   cwd: string
-) => { exitCode: number; stdout: string } | undefined
+) => GitFactOutcome | Promise<GitFactOutcome>
 
 /** One live owned-resource record the census observed, cited by registry
  *  record id and the generation its binding carries. */
@@ -85,32 +88,32 @@ export type CleanupWorktreeFactsInput = Readonly<{
   clock?: () => Date
 }>
 
-function defaultRunGit(
-  args: readonly string[],
-  cwd: string
-): { exitCode: number; stdout: string } | undefined {
-  const proc = Bun.spawnSync(['git', ...args], {
-    cwd,
-    env: gitChildEnv(),
-    stdout: 'pipe',
-    stderr: 'ignore',
-    timeout: GIT_FACT_TIMEOUT_MS,
-  })
-  return { exitCode: proc.exitCode ?? 1, stdout: proc.stdout.toString() }
+async function defaultRunGit(args: readonly string[], cwd: string): Promise<GitFactOutcome> {
+  try {
+    const result = await runGit(args, { cwd, timeoutMs: GIT_FACT_TIMEOUT_MS })
+    return { exitCode: result.exitCode, stdout: result.stdout }
+  } catch {
+    // Killed on its time or output budget, or not started: nothing was observed.
+    return undefined
+  }
 }
 
-function cleanFact(run: GitFactRunner, cwd: string): string | undefined {
-  const status = run(['status', '--porcelain'], cwd)
+async function cleanFact(run: GitFactRunner, cwd: string): Promise<string | undefined> {
+  const status = await run(['status', '--porcelain'], cwd)
   if (!status || status.exitCode !== 0) return undefined
   return status.stdout.trim().length === 0 ? 'true' : 'false'
 }
 
 /** Push state from the upstream comparison; falls back to the local
  *  no-remote-reachable count when no upstream is configured. */
-function pushedFact(run: GitFactRunner, cwd: string, branch: string): string | undefined {
-  const upstream = run(['rev-parse', '--verify', '--quiet', `${branch}@{upstream}`], cwd)
+async function pushedFact(
+  run: GitFactRunner,
+  cwd: string,
+  branch: string
+): Promise<string | undefined> {
+  const upstream = await run(['rev-parse', '--verify', '--quiet', `${branch}@{upstream}`], cwd)
   if (upstream && upstream.exitCode === 0) {
-    const count = run(
+    const count = await run(
       ['rev-list', '--left-right', '--count', `${branch}...${branch}@{upstream}`],
       cwd
     )
@@ -118,7 +121,7 @@ function pushedFact(run: GitFactRunner, cwd: string, branch: string): string | u
     const ahead = count.stdout.trim().split('\t')[0] ?? ''
     return /^\d+$/.test(ahead) ? (ahead === '0' ? 'true' : 'false') : undefined
   }
-  const unpushed = run(['rev-list', '--count', branch, '--not', '--remotes'], cwd)
+  const unpushed = await run(['rev-list', '--count', branch, '--not', '--remotes'], cwd)
   if (!unpushed || unpushed.exitCode !== 0) return undefined
   const count = unpushed.stdout.trim()
   return /^\d+$/.test(count) ? (count === '0' ? 'true' : 'false') : undefined
@@ -208,12 +211,12 @@ function asMergedRecord(
  * and is never rewritten from here (the owning merge service owns recovery) —
  * `pr_merged` simply stays unprovable.
  */
-function readMergeJournal(path: string): readonly MergeJournalRecord[] {
-  if (!existsSync(path)) return []
+async function readMergeJournal(path: string): Promise<readonly MergeJournalRecord[]> {
   let parsed: unknown
   try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'))
+    parsed = JSON.parse(await readFile(path, 'utf8'))
   } catch {
+    // Absent, unreadable or corrupt: contributes nothing.
     return []
   }
   const envelope = parsed as { schemaVersion?: unknown; records?: unknown } | null
@@ -240,12 +243,12 @@ function readMergeJournal(path: string): readonly MergeJournalRecord[] {
  * (`'false'` — a provable negative), anything else leaves the fact absent.
  * Provenance lands in `pr_merged_source` as `merge-record:<token>`.
  */
-function prMergedFact(input: {
+async function prMergedFact(input: {
   run: GitFactRunner
   records: readonly MergeJournalRecord[]
   worktreeId: string
   branchRef: string
-}): { merged: string; source: string } | undefined {
+}): Promise<{ merged: string; source: string } | undefined> {
   const record = input.records
     .flatMap((entry) => {
       const merged = asMergedRecord(entry, input.worktreeId, input.branchRef)
@@ -256,7 +259,7 @@ function prMergedFact(input: {
         right.updatedAt.localeCompare(left.updatedAt) || right.token.localeCompare(left.token)
     )[0]
   if (!record) return undefined
-  const verified = input.run(
+  const verified = await input.run(
     ['merge-base', '--is-ancestor', record.publishedSha, record.targetRef],
     record.repoPath
   )
@@ -304,64 +307,61 @@ async function ownedResourceFacts(
 /**
  * The cleanup-policy facts seam: `(worktreeId) => facts | undefined`.
  * Unknown worktrees return undefined; known worktrees return exactly the
- * facts the read-only sources proved at call time. The census seam is
- * observed asynchronously, so the returned function resolves a promise only
- * when a census is composed — the policy authority awaits either shape.
+ * facts the read-only sources proved at call time. Every git observation is
+ * an async child and the independent ones (working tree, push state, merge
+ * record) run together, so evaluating a policy never blocks the main thread
+ * for as long as `git status` takes on a large checkout.
  */
 export function createCleanupWorktreeFacts(
   input: CleanupWorktreeFactsInput
-): (worktreeId: string) => CleanupFacts | undefined | Promise<CleanupFacts | undefined> {
+): (worktreeId: string) => Promise<CleanupFacts | undefined> {
   const run = input.runGit ?? defaultRunGit
   const clock = input.clock ?? (() => new Date())
-  return (worktreeId) => {
-    const { census } = input
-    const observe = (): CleanupFacts | undefined => {
-      let record: WorktreeRecord | undefined
-      try {
-        record = input.worktrees.getWorktree(input.scope, worktreeId)
-      } catch {
-        return undefined
-      }
-      if (!record) return undefined
-      const facts: Record<string, string> = {}
-      const leases = leaseFact(input.worktrees.leases, worktreeId)
-      if (leases !== undefined) facts['active_leases'] = leases
-      // Git facts are only observable for a real checkout on disk.
-      const clean = cleanFact(run, join(record.canonicalRoot))
-      if (clean !== undefined) facts['clean'] = clean
-      const branch = record.branchRef?.replace('refs/heads/', '')
-      if (branch) {
-        const pushed = pushedFact(run, record.canonicalRoot, branch)
-        if (pushed !== undefined) facts['pushed'] = pushed
-      }
+  const observe = async (worktreeId: string): Promise<CleanupFacts | undefined> => {
+    let record: WorktreeRecord | undefined
+    try {
+      record = input.worktrees.getWorktree(input.scope, worktreeId)
+    } catch {
+      return undefined
+    }
+    if (!record) return undefined
+    const facts: Record<string, string> = {}
+    const leases = leaseFact(input.worktrees.leases, worktreeId)
+    if (leases !== undefined) facts['active_leases'] = leases
+    const branch = record.branchRef?.replace('refs/heads/', '')
+    const { branchRef } = record
+    // Git facts are only observable for a real checkout on disk.
+    const [clean, pushed, merged] = await Promise.all([
+      cleanFact(run, record.canonicalRoot),
+      branch ? pushedFact(run, record.canonicalRoot, branch) : undefined,
       // The journal is re-read per observation so a merge that landed after
       // this adapter was composed is still provable (pure read, bounded file).
-      if (record.branchRef && input.mergeRecordsPath) {
-        const merged = prMergedFact({
-          run,
-          records: readMergeJournal(input.mergeRecordsPath),
-          worktreeId,
-          branchRef: record.branchRef,
-        })
-        if (merged !== undefined) {
-          facts['pr_merged'] = merged.merged
-          facts['pr_merged_source'] = merged.source
-        }
-      }
-      const archivedSeconds = archivedSecondsFact(record, clock().getTime())
-      if (archivedSeconds !== undefined) facts['archived_seconds'] = archivedSeconds
-      return facts
+      branchRef && input.mergeRecordsPath
+        ? readMergeJournal(input.mergeRecordsPath).then((records) =>
+            prMergedFact({ run, records, worktreeId, branchRef })
+          )
+        : undefined,
+    ])
+    if (clean !== undefined) facts['clean'] = clean
+    if (pushed !== undefined) facts['pushed'] = pushed
+    if (merged !== undefined) {
+      facts['pr_merged'] = merged.merged
+      facts['pr_merged_source'] = merged.source
     }
-    if (census === undefined) return observe()
-    return ownedResourceFacts(census, worktreeId).then((owned) => {
-      if (owned === undefined) return observe()
-      const facts = observe()
-      if (facts === undefined) return undefined
-      return {
-        ...facts,
-        active_owned_resources: owned.count,
-        ...(owned.detail.length > 0 ? { owned_resources: owned.detail } : {}),
-      }
-    })
+    const archivedSeconds = archivedSecondsFact(record, clock().getTime())
+    if (archivedSeconds !== undefined) facts['archived_seconds'] = archivedSeconds
+    return facts
+  }
+  return async (worktreeId) => {
+    const { census } = input
+    if (census === undefined) return observe(worktreeId)
+    const owned = await ownedResourceFacts(census, worktreeId)
+    const facts = await observe(worktreeId)
+    if (owned === undefined || facts === undefined) return facts
+    return {
+      ...facts,
+      active_owned_resources: owned.count,
+      ...(owned.detail.length > 0 ? { owned_resources: owned.detail } : {}),
+    }
   }
 }

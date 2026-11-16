@@ -40,7 +40,8 @@ function formatEntry(entry: WorkspaceMemoryEntry): string {
   return `- ${entry.text.split('\n').join('\n  ')}`
 }
 
-function newestFirst(left: WorkspaceMemoryEntry, right: WorkspaceMemoryEntry): number {
+/** Newest first by creation time, then by id, so the order is total. */
+export function newestFirst(left: WorkspaceMemoryEntry, right: WorkspaceMemoryEntry): number {
   if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? 1 : -1
   return left.id < right.id ? 1 : left.id > right.id ? -1 : 0
 }

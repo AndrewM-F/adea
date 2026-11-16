@@ -15,7 +15,10 @@ import { join } from 'node:path'
 
 import { createRelayApprovalPoll } from './relay-approval-poll'
 
-import type { DesktopSessionLoader } from '../dev-runtime/channel/identity'
+import type {
+  DesktopSessionCredential,
+  DesktopSessionLoader,
+} from '../dev-runtime/channel/identity'
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import {
@@ -239,11 +242,20 @@ export function createPiDeviceManager(
         state: PiHostState
         /** Absent for a device-local host, which has no relay and so no synced folder. */
         keyringInput: Omit<Parameters<typeof startPiDeviceSync>[0], 'dataDir' | 'root'> | undefined
+        /**
+         * The session the relay, keyring and sync rounds present (keyringInput.session, shared by
+         * every copy of it). A refresh rotates its credential in place: the scope is the session,
+         * not its credential, so a refresh never restarts the host and its turns.
+         */
+        liveSession: LiveSession | undefined
         pairedAt: number
         sync: { root: string; handle: PiDeviceSyncHandle } | undefined
         stop(): Promise<boolean>
       }
     | undefined
+  type LiveSession = {
+    -readonly [K in keyof DesktopSessionCredential]: DesktopSessionCredential[K]
+  }
   let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
   let lastStatus: PiDeviceStatus | undefined
   let spendAlert: PiHostSpendAlert | undefined
@@ -298,7 +310,8 @@ export function createPiDeviceManager(
       localWorkspaceId && UUID.test(localWorkspaceId)
         ? options.cortanaLane?.(localWorkspaceId)
         : undefined
-    const scope = [session?.sessionId, session?.credential, workspaceId, localWorkspaceId]
+    // The session's id, not its credential: a refresh rotates the credential of the same session.
+    const scope = [session?.sessionId, workspaceId, localWorkspaceId]
     const key = JSON.stringify([...scope, cortana?.contextEndpoint, cortana?.agentToken])
     const localKey = JSON.stringify([
       'device-local',
@@ -355,6 +368,8 @@ export function createPiDeviceManager(
     if (!session || !workspaceId || !UUID.test(workspaceId))
       return startDeviceLocal(target, capturedGeneration)
     if (running?.key === key) {
+      // A refreshed credential of the same session: the running rounds present it from now on.
+      if (running.liveSession) Object.assign(running.liveSession, session)
       if (now() - running.pairedAt >= PAIRING_RECHECK_MS) {
         try {
           await pairPiDevice({
@@ -466,10 +481,11 @@ export function createPiDeviceManager(
       hostReady: () => host.ready(),
       recheckHost: () => host.recheck(),
     })
+    const liveSession: LiveSession = { ...session }
     const keyringInput = {
       cloudOrigin: options.cloudOrigin,
       shellOrigin: options.shellOrigin,
-      session,
+      session: liveSession,
       workspaceId,
       pairing,
       identity,
@@ -581,6 +597,7 @@ export function createPiDeviceManager(
       host,
       state: hostState,
       keyringInput,
+      liveSession,
       pairedAt: now(),
       sync: undefined,
       stop() {
@@ -688,6 +705,7 @@ export function createPiDeviceManager(
       host,
       state: hostState,
       keyringInput: undefined,
+      liveSession: undefined,
       pairedAt: now(),
       sync: undefined,
       stop() {

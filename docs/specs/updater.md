@@ -34,11 +34,15 @@ without a restart. The selector lives in the Version & updates dialog;
 `desktop_update_channel` reads the channel and `desktop_update_channel_save`
 validates and persists it.
 
-| Channel (UI)     | Release channel | Releases                                | Descriptor               |
-| ---------------- | --------------- | --------------------------------------- | ------------------------ |
-| Stable (default) | stable          | the promoted daily                      | `stable-<platform>.json` |
-| Pre-release      | daily           | `v<version>` Release Please releases    | `daily-<platform>.json`  |
-| Dev              | dev             | `v<version>-dev.N`, one per main commit | `dev-<platform>.json`    |
+| Channel (UI)     | Release channel | Releases                             | Descriptor               |
+| ---------------- | --------------- | ------------------------------------ | ------------------------ |
+| Stable (default) | stable          | the promoted daily                   | `stable-<platform>.json` |
+| Pre-release      | daily           | `v<version>` Release Please releases | `daily-<platform>.json`  |
+
+There are no dev releases. An installation that chose the retired Dev channel
+moves to Pre-release (Daily) at startup (`update-channel-migration.ts` rewrites
+`update-channel.json` before the updater reads it), and a stored `dev` choice in
+the CLI config reads as `daily`.
 
 `<platform>` is `macos-arm64`, `windows-x64` or `linux-x64`; any other host
 reports updates as `unavailable`. Releases are published to the release feed

@@ -92,7 +92,12 @@ export type CoreConnection = {
   isClosed(): boolean
 }
 
-type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void }
+type Pending = {
+  resolve: (value: unknown) => void
+  reject: (error: Error) => void
+  /** Runs synchronously with the reply, before any later frame of the same read is handled. */
+  onResult?: (value: unknown) => void
+}
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -150,8 +155,11 @@ export async function connectCore(options: {
   const closeListeners: ((error: Error | undefined) => void)[] = []
   const decodeFrames = createFrameDecoder()
   let eventBuffer = ''
-  // Early frames for a channel can arrive before the attach reply registers it.
+  // A frame for a channel Core opened before its attach or subscribe reply arrived. Kept only while
+  // such a request is in flight: a frame for a channel nobody is opening (a stream that already
+  // ended, an attach that timed out) is dropped instead of piling up for the connection's life.
   const early = new Map<number, Frame[]>()
+  let opening = 0
 
   type StreamState = {
     handlers: CoreStreamHandlers
@@ -187,6 +195,14 @@ export async function connectCore(options: {
     const waiting = pending.get(message.id)
     if (!waiting) return
     pending.delete(message.id)
+    if (!message.error && waiting.onResult) {
+      try {
+        waiting.onResult(message.result)
+      } catch (error) {
+        waiting.reject(error instanceof Error ? error : new Error(String(error)))
+        return
+      }
+    }
     if (message.error)
       waiting.reject(
         new CoreError(
@@ -200,11 +216,12 @@ export async function connectCore(options: {
 
   function handleEventBytes(bytes: Uint8Array): void {
     eventBuffer += decoder.decode(bytes, { stream: true })
+    let start = 0
     for (;;) {
-      const newline = eventBuffer.indexOf('\n')
-      if (newline < 0) return
-      const line = eventBuffer.slice(0, newline)
-      eventBuffer = eventBuffer.slice(newline + 1)
+      const newline = eventBuffer.indexOf('\n', start)
+      if (newline < 0) break
+      const line = eventBuffer.slice(start, newline)
+      start = newline + 1
       if (line.trim() === '') continue
       let message: { method?: string; params?: unknown }
       try {
@@ -217,6 +234,8 @@ export async function connectCore(options: {
       else if (message.method === 'missed')
         eventHandlers?.onMissed(message.params as { seq: number; terminals: readonly unknown[] })
     }
+    // The rest is cut once per read, not once per line.
+    if (start > 0) eventBuffer = eventBuffer.slice(start)
   }
 
   function deliverStream(channel: number, stream: StreamState, bytes: Uint8Array): void {
@@ -240,7 +259,10 @@ export async function connectCore(options: {
     }
     const stream = streams.get(frame.channel)
     if (!stream) {
-      early.set(frame.channel, [...(early.get(frame.channel) ?? []), frame])
+      if (opening === 0) return
+      const queued = early.get(frame.channel)
+      if (queued) queued.push(frame)
+      else early.set(frame.channel, [frame])
       return
     }
     applyStreamFrame(frame, stream)
@@ -306,7 +328,11 @@ export async function connectCore(options: {
     else transport.write(new Uint8Array([...body, 0x0a]))
   }
 
-  function request<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  function request<T>(
+    method: string,
+    params: Record<string, unknown> = {},
+    onResult?: (value: T) => void
+  ): Promise<T> {
     if (closed)
       return Promise.reject(new CoreError('unavailable', 'the Herdr Core connection is closed'))
     const id = nextId++
@@ -324,6 +350,7 @@ export async function connectCore(options: {
           clearTimeout(timer)
           reject(error)
         },
+        ...(onResult ? { onResult: onResult as (value: unknown) => void } : {}),
       })
       try {
         send(method, params, id)
@@ -363,17 +390,28 @@ export async function connectCore(options: {
     hello,
     request,
     async attach(params, handlers) {
-      const result = await request<{
-        channel: number
-        terminal: CoreTerminal
-      }>('terminal.attach', { ...params })
-      const channel = result.channel
       const state: StreamState = { handlers, closed: false }
-      streams.set(channel, state)
-      for (const queued of early.get(channel) ?? []) {
-        if (!state.closed) applyStreamFrame(queued, state)
+      opening += 1
+      let result: { channel: number; terminal: CoreTerminal }
+      try {
+        // The channel is registered with the reply itself, so the frames that follow it in the
+        // same read reach the stream directly.
+        result = await request<{ channel: number; terminal: CoreTerminal }>(
+          'terminal.attach',
+          { ...params },
+          (reply) => {
+            streams.set(reply.channel, state)
+            for (const queued of early.get(reply.channel) ?? []) {
+              if (!state.closed) applyStreamFrame(queued, state)
+            }
+            early.delete(reply.channel)
+          }
+        )
+      } finally {
+        opening -= 1
+        if (opening === 0) early.clear()
       }
-      early.delete(channel)
+      const channel = result.channel
       const stream: CoreAttachStream = {
         channel,
         write: (bytes) => {
@@ -394,16 +432,24 @@ export async function connectCore(options: {
     },
     async subscribe(handlers, filter) {
       eventHandlers = handlers
-      const result = await request<{
-        channel?: number
-        seq: number
-        terminals: readonly CoreTerminal[]
-      }>('events.subscribe', filter?.labels ? { labels: filter.labels } : {})
-      eventChannel = result.channel
-      for (const queued of early.get(result.channel ?? -1) ?? []) {
-        if (queued.kind === FRAME_KIND.data) handleEventBytes(queued.payload)
+      opening += 1
+      let result: { channel?: number; seq: number; terminals: readonly CoreTerminal[] }
+      try {
+        result = await request<{
+          channel?: number
+          seq: number
+          terminals: readonly CoreTerminal[]
+        }>('events.subscribe', filter?.labels ? { labels: filter.labels } : {}, (reply) => {
+          eventChannel = reply.channel
+          for (const queued of early.get(reply.channel ?? -1) ?? []) {
+            if (queued.kind === FRAME_KIND.data) handleEventBytes(queued.payload)
+          }
+          early.delete(reply.channel ?? -1)
+        })
+      } finally {
+        opening -= 1
+        if (opening === 0) early.clear()
       }
-      early.delete(result.channel ?? -1)
       return { seq: result.seq, terminals: result.terminals }
     },
     onClose: (callback) => {

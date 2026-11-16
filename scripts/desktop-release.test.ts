@@ -47,9 +47,12 @@ describe('CircleCI desktop release', () => {
     expect(existsSync(resolve(root, '.gitlab/desktop-qualify.yml'))).toBe(false)
   })
 
-  test('runs only for release tags, one release job at a time', () => {
+  test('holds release jobs and requires release tags, one release job at a time', () => {
     expect(workflow.when).toEqual({
-      matches: { pattern: '^v[0-9]+\\.[0-9]+\\.[0-9]+$', value: '<< pipeline.git.tag >>' },
+      and: [
+        { equal: [true, false] },
+        { matches: { pattern: '^v[0-9]+\\.[0-9]+\\.[0-9]+$', value: '<< pipeline.git.tag >>' } },
+      ],
     })
     // CircleCI takes serial-group only on workflow invocations, and one key at most once per
     // workflow, so the whole lane is a job group serialized as a unit.

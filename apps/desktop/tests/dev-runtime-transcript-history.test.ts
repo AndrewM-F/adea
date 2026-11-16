@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { decodeRuntimeEventHistoryPage } from '../../../packages/types/src/dev-runtime-history'
 import { createSessionEventLog } from '../shell/src/dev-runtime/harness/events'
 import { transcriptPromptText } from '../shell/src/dev-runtime/harness/transcript-content'
+import { readSessionEventRecords, writeSessionEventRecords } from './support/session-event-journal'
 
 const scope = { accountId: 'account-a', workspaceId: 'workspace-a', runtimeNodeId: 'node-a' }
 const dirs: string[] = []
@@ -28,14 +29,11 @@ function fixture(maxPerSession = 20) {
 }
 
 function seedLegacyPayload(dataDir: string, sourceEventId: string, payload: unknown): void {
-  const file = join(dataDir, 'dev-runtime', 'harness', 'session-events.json')
-  const saved = JSON.parse(readFileSync(file, 'utf8'))
-  const retained = saved.records.find(
-    (event: { sourceEventId: string }) => event.sourceEventId === sourceEventId
-  )
+  const saved = readSessionEventRecords(dataDir)
+  const retained = saved.find((event) => event.sourceEventId === sourceEventId)
   expect(retained).toBeDefined()
-  retained.payload = payload
-  writeFileSync(file, JSON.stringify(saved))
+  retained!.payload = payload
+  writeSessionEventRecords(dataDir, saved)
 }
 
 describe('authorized transcript history storage', () => {
@@ -175,10 +173,10 @@ describe('authorized transcript history storage', () => {
   test('an unexplained missing event is refused instead of turning into a pagination boundary', () => {
     const { log, append, dataDir } = fixture()
     append(6)
-    const file = join(dataDir, 'dev-runtime', 'harness', 'session-events.json')
-    const saved = JSON.parse(readFileSync(file, 'utf8'))
-    saved.records = saved.records.filter((e: { seq: string }) => e.seq !== '4')
-    writeFileSync(file, JSON.stringify(saved))
+    writeSessionEventRecords(
+      dataDir,
+      readSessionEventRecords(dataDir).filter((event) => event.seq !== '4')
+    )
     try {
       log.history('session-a', { generation: 1, beforeSequence: '5' })
       throw new Error('expected refusal')

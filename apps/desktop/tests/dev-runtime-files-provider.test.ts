@@ -382,6 +382,90 @@ describe('files/search provider', () => {
     )
   })
 
+  test('a large listing that hides asks Git once for the whole directory, with the same verdicts', async () => {
+    const dir = join(fixtureRoot(), 'hidden-large')
+    mkdirSync(join(dir, 'dist', 'deep'), { recursive: true })
+    mkdirSync(join(dir, 'src', 'nested'), { recursive: true })
+    writeFileSync(join(dir, '.gitignore'), 'dist\n*.log\n!keep-me.log\n')
+    // An ignored file below a shown directory never hides the directory itself.
+    writeFileSync(join(dir, 'src', 'nested', 'below.log'), 'x\n')
+    writeFileSync(join(dir, 'dist', 'deep', 'out.js'), 'x\n')
+    for (let index = 0; index < 120; index += 1)
+      writeFileSync(join(dir, `item-${String(index).padStart(3, '0')}.txt`), 'x\n')
+    for (let index = 0; index < 30; index += 1) writeFileSync(join(dir, `gen-${index}.log`), 'x\n')
+    writeFileSync(join(dir, 'keep-me.log'), 'negated\n')
+    writeFileSync(join(dir, 'tracked.log'), 'tracked despite the pattern\n')
+    writeFileSync(join(dir, 'caf\u00e9.log'), 'ignored, unusual name\n')
+    const git = (...args: string[]) =>
+      Bun.spawnSync(['git', ...args], { cwd: dir, stdout: 'ignore', stderr: 'ignore' }).exitCode
+    expect(git('init', '-q')).toBe(0)
+    expect(git('add', '-f', 'tracked.log')).toBe(0)
+
+    const { authority } = runtime()
+    const channel = handshakeChannel(authority)
+    const shown: string[] = []
+    let cursor: string | undefined
+    do {
+      const list = await execute(
+        channel,
+        authority,
+        makeCommand(
+          'dev.files.list',
+          {
+            worktreeId: WORKTREE_ID,
+            path: wsPath('hidden-large'),
+            limit: 50,
+            includeHidden: false,
+            ...(cursor ? { cursor } : {}),
+          },
+          filesResource()
+        )
+      )
+      expect(list.ok).toBe(true)
+      if (!list.ok) return
+      shown.push(...list.value.items.map((item) => item.path.relativePath.split('/').at(-1)!))
+      cursor = list.value.nextCursor
+    } while (cursor)
+    const items = Array.from(
+      { length: 120 },
+      (_, index) => `item-${String(index).padStart(3, '0')}.txt`
+    )
+    expect(shown.toSorted()).toEqual([...items, 'keep-me.log', 'src', 'tracked.log'].toSorted())
+  })
+
+  test('a listing that hides inside an ignored directory still answers from Git', async () => {
+    const dir = join(fixtureRoot(), 'hidden-inside-ignored')
+    const inner = join(dir, 'vendor', 'pkg')
+    mkdirSync(inner, { recursive: true })
+    writeFileSync(join(dir, '.gitignore'), 'vendor/\n')
+    for (let index = 0; index < 80; index += 1) writeFileSync(join(inner, `f${index}.js`), 'x\n')
+    writeFileSync(join(inner, 'forced.js'), 'tracked\n')
+    const git = (...args: string[]) =>
+      Bun.spawnSync(['git', ...args], { cwd: dir, stdout: 'ignore', stderr: 'ignore' }).exitCode
+    expect(git('init', '-q')).toBe(0)
+    expect(git('add', '-f', 'vendor/pkg/forced.js')).toBe(0)
+    const { authority } = runtime()
+    const channel = handshakeChannel(authority)
+    const list = await execute(
+      channel,
+      authority,
+      makeCommand(
+        'dev.files.list',
+        {
+          worktreeId: WORKTREE_ID,
+          path: wsPath('hidden-inside-ignored/vendor/pkg'),
+          includeHidden: false,
+        },
+        filesResource()
+      )
+    )
+    expect(list.ok).toBe(true)
+    if (!list.ok) return
+    expect(list.value.items.map((item) => item.path.relativePath.split('/').at(-1))).toEqual([
+      'forced.js',
+    ])
+  })
+
   test('a listing that hides outside a repository hides only dotfiles', async () => {
     const dir = join(fixtureRoot(), 'plain-list')
     mkdirSync(dir, { recursive: true })

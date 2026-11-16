@@ -27,22 +27,36 @@ export type LegacyStoreInspection =
         | 'lsof_failed'
     }>
 
-/** Runs read-only process inspection commands. A missing binary throws. */
-export type LegacyHostCommand = (argv: string[]) => Readonly<{
-  code: number
-  stdout: string
-  stderr?: string
-}>
+type CommandResult = Readonly<{ code: number; stdout: string; stderr?: string }>
+
+/** Runs read-only process inspection commands. A missing binary throws (or rejects). */
+export type LegacyHostCommand = (argv: string[]) => CommandResult | Promise<CommandResult>
 
 type StorePresence = 'present' | 'absent' | 'unavailable'
 type LegacyStorePresence = (storePath: string) => StorePresence
 
-function defaultCommand(argv: string[]): { code: number; stdout: string; stderr: string } {
-  const result = Bun.spawnSync(argv, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+/** A listing that has not answered in this long counts as failed, never as clear. */
+const COMMAND_TIMEOUT_MS = 10_000
+
+// lsof walks every process on the machine (a tenth of a second to over a second), so it runs off
+// the shell's event loop; a launch waits for it, the window does not.
+async function defaultCommand(argv: string[]): Promise<CommandResult> {
+  const child = Bun.spawn(argv, {
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+    timeout: COMMAND_TIMEOUT_MS,
+  })
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ])
+  // A killed listing reports a signal and no exit code: never a clean "nothing holds it".
   return {
-    code: result.exitCode ?? 1,
-    stdout: result.stdout?.toString() ?? '',
-    stderr: result.stderr?.toString() ?? '',
+    code: child.signalCode ? 1 : code,
+    stdout,
+    stderr: child.signalCode ? 'timed out' : stderr,
   }
 }
 
@@ -56,21 +70,22 @@ function defaultStorePresence(storePath: string): StorePresence {
   }
 }
 
-/** `lsof -F p` output: a complete `p<pid>` record per process, newline terminated. */
+/** `lsof -F p` output: each process starts with a pid and may include file descriptors. */
 export function parseLsofPids(stdout: string): number[] | undefined {
   if (!stdout.endsWith('\n')) return undefined
   const records = stdout.slice(0, -1).split('\n')
-  if (records.length === 0 || records.some((record) => !/^p\d+$/.test(record))) return undefined
-
   const pids = new Set<number>()
+  let hasProcess = false
   for (const record of records) {
+    if (hasProcess && /^f[^\s]+$/.test(record)) continue
     const match = /^p(\d+)$/.exec(record)
     if (!match) return undefined
     const pid = Number(match[1])
     if (!Number.isSafeInteger(pid) || pid < 1) return undefined
     pids.add(pid)
+    hasProcess = true
   }
-  return [...pids]
+  return pids.size ? [...pids] : undefined
 }
 
 /** `lsof -F n` listener names: loopback IPv4/IPv6 ports only. */
@@ -98,23 +113,28 @@ function unavailable(
   return { status: 'unavailable', reason }
 }
 
+type InspectionInput = Readonly<{
+  dataDir: string
+  /** The pinned bundle's path; a host's command line must end with its file name. */
+  bundlePath: string
+  /** PIDs that are not signalable; if listed, they still block startup as unknown holders. */
+  excludePids?: readonly number[]
+  command?: LegacyHostCommand
+  storePresence?: LegacyStorePresence
+  platform?: NodeJS.Platform
+}>
+
 /**
  * Enumerates every process holding this store. Only a successfully empty listing is clear.
  * Unknown holders block launch; only an orphan with the pinned bundle command and verified
  * loopback /health identity is eligible for SIGTERM in the host supervisor.
+ *
+ * An answer that needs no process listing (no store yet, an unsupported platform) comes back
+ * synchronously; one that lists processes is a promise, so the listing never blocks the shell.
  */
 export function findLegacyPiHostCandidates(
-  input: Readonly<{
-    dataDir: string
-    /** The pinned bundle's path; a host's command line must end with its file name. */
-    bundlePath: string
-    /** PIDs that are not signalable; if listed, they still block startup as unknown holders. */
-    excludePids?: readonly number[]
-    command?: LegacyHostCommand
-    storePresence?: LegacyStorePresence
-    platform?: NodeJS.Platform
-  }>
-): LegacyStoreInspection {
+  input: InspectionInput
+): LegacyStoreInspection | Promise<LegacyStoreInspection> {
   const store = join(input.dataDir, PI_HOST_STORE_FILE)
   let presence: StorePresence
   try {
@@ -129,16 +149,22 @@ export function findLegacyPiHostCandidates(
 
   const platform = input.platform ?? process.platform
   if (platform !== 'darwin' && platform !== 'linux') return unavailable('unsupported_platform')
+  if (!basename(input.bundlePath)) return unavailable('store_inspection_failed')
+  return listStoreHolders(input, store)
+}
 
+async function listStoreHolders(
+  input: InspectionInput,
+  store: string
+): Promise<LegacyStoreInspection> {
   const command = input.command ?? defaultCommand
   const bundleName = basename(input.bundlePath)
-  if (!bundleName) return unavailable('store_inspection_failed')
   const excluded = new Set(input.excludePids ?? [])
   excluded.add(process.pid)
 
   let holders: number[]
   try {
-    const result = command(['lsof', '-n', '-P', '-F', 'p', '--', store])
+    const result = await command(['lsof', '-n', '-P', '-F', 'p', '--', store])
     const stderr = result.stderr?.trim() ?? ''
     // lsof reports a genuinely empty file listing as exit 1 with no diagnostics. Any diagnostic,
     // other exit code, or malformed output makes the snapshot unavailable rather than clear.
@@ -157,9 +183,9 @@ export function findLegacyPiHostCandidates(
       found.push({ pid, relation: 'unknown', ports: [] })
       continue
     }
-    let ps: Readonly<{ code: number; stdout: string; stderr?: string }>
+    let ps: CommandResult
     try {
-      ps = command(['ps', '-ww', '-o', 'ppid=,args=', '-p', String(pid)])
+      ps = await command(['ps', '-ww', '-o', 'ppid=,args=', '-p', String(pid)])
     } catch {
       found.push({ pid, relation: 'unknown', ports: [] })
       continue
@@ -182,7 +208,7 @@ export function findLegacyPiHostCandidates(
     }
 
     try {
-      const listen = command([
+      const listen = await command([
         'lsof',
         '-n',
         '-P',

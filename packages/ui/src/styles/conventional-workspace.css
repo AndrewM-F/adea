@@ -136,12 +136,34 @@
   }
 }
 
-.workspace-contextual-utility-frame__view > .workspace-shell--contextual {
+.workspace-contextual-utility-frame__view > .workspace-shell--contextual,
+.workspace-contextual-utility-frame__view
+  > .workspace-view-keepalive
+  > .workspace-shell--contextual {
   width: 100%;
   height: 100%;
 }
 
-.workspace-contextual-utility-frame__view > .conventional-workspace {
+/* A view or pane kept mounted behind the one showing. `content-visibility: hidden`
+ * skips it as `display: none` would (nothing in it is painted, hit, focused or
+ * exposed), but keeps its computed styles and layout, so showing it again restyles
+ * a few elements instead of every row in it. The clip hides the box itself. Each
+ * kept element below is taken out of flow at the size it shows at, so showing it
+ * again needs no new layout either. */
+[data-kept-hidden] {
+  content-visibility: hidden;
+  clip-path: inset(50%);
+}
+
+/* A visited view the frame keeps mounted, hidden, behind the one showing, so
+ * switching back to it does not rebuild it. It covers the frame either way. */
+.workspace-view-keepalive {
+  position: absolute;
+  inset: 0;
+}
+
+.workspace-contextual-utility-frame__view > .conventional-workspace,
+.workspace-contextual-utility-frame__view > .workspace-view-keepalive > .conventional-workspace {
   width: 100%;
   height: calc(100svh - var(--workspace-topbar-height));
 }
@@ -405,12 +427,13 @@
   background: var(--cw-surface, var(--card));
   pointer-events: auto;
 }
-.conventional-workspace:has(> [data-conventional-sidebar][data-open='true'])
+.conventional-workspace:has(> [data-conventional-sidebar][data-open='true']:not([data-kept-hidden]))
   .conventional-mobile-menu {
   display: none;
 }
 
 .conventional-main {
+  position: relative;
   grid-column: 2;
   display: flex;
   flex-direction: column;
@@ -420,6 +443,28 @@
   background: var(--cw-main);
 }
 .conventional-main > :not(.conventional-session-notice) {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+/* Agent view's side of the shell, kept while the Kanban board shows. It lays its
+   surface out as the main region would. */
+.conventional-main__pane {
+  display: flex;
+  flex-direction: column;
+}
+.conventional-main__pane[data-kept-hidden] {
+  position: absolute;
+  inset: 0;
+}
+/* The Agent sidebar kept while Kanban shows, at the place and size it shows at. */
+.conventional-workspace > [data-conventional-sidebar][data-kept-hidden] {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: var(--sidebar-width);
+}
+.conventional-main__pane > * {
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -697,13 +742,6 @@
   font-size: var(--text-sm);
 }
 
-/* The agent customize/create panels sit in a published Card; the host keeps
-   only the column width and the gap below it. */
-.conventional-agent-form {
-  max-width: 38rem;
-  margin: 0 auto 1rem;
-}
-
 /* The workspace settings dialog leads its title with the workspace's own mark
    where the app Settings dialog shows the Adea logo. */
 .workspace-details-dialog__mark {
@@ -876,7 +914,10 @@
 /* Sidebar collapse works at every width: a closed navigation aside collapses
    its grid column instead of only sliding off-canvas on small screens. */
 .conventional-workspace:has(
-  > [data-conventional-sidebar][data-contextual-sidebar='desktop']:not([data-open='true'])
+  > [data-conventional-sidebar][data-contextual-sidebar='desktop']:not(
+      [data-open='true'],
+      [data-kept-hidden]
+    )
 ) {
   grid-template-columns: 0 minmax(0, 1fr);
 }

@@ -15,7 +15,7 @@ import {
 } from './test-target-guard.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const local = 'postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55432/agent_hq'
+const local = 'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea'
 const remoteHost = 'db.example.test'
 const remoteUrl = `postgresql://adea_dev_app:secret@${remoteHost}/app?sslmode=require`
 const productionHost = 'db.production.example.test'

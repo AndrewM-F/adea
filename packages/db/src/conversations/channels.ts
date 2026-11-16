@@ -3,7 +3,12 @@
 import { randomUUID } from 'node:crypto'
 
 import { PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS } from '@adea-ai/types/portable-export'
-import type { ChannelSummary, ConversationParticipantRef, UserPrincipalRef } from '@adea-ai/types'
+import type {
+  ChannelSummary,
+  ConversationParticipantRef,
+  GroupAdmission,
+  UserPrincipalRef,
+} from '@adea-ai/types'
 import { and, asc, eq, exists, gt, inArray, max, or, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from '../connection'
@@ -13,6 +18,7 @@ import {
   loadGroupAdmission,
   groupChannelIdsInForce,
   loadGroupRoster,
+  loadGroupRosters,
   retainedArchivedGroupParticipants,
 } from '../group-participation-store'
 import {
@@ -36,6 +42,7 @@ import {
 import {
   ChannelParticipantOverflowError,
   assertGroupAuthorizationBound,
+  assertGroupAuthorizationBounds,
   compareByStableKey,
   hashPayload,
   requireActiveAgent,
@@ -48,28 +55,69 @@ import {
 import type { ChannelRow, Database } from './shared'
 
 async function channelSummary(database: Database, row: ChannelRow): Promise<ChannelSummary> {
-  const participants =
-    row.kind === 'group'
-      ? await groupParticipantsInForce(database, row)
-      : await database
+  const [summary] = await channelSummaries(database, row.workspaceId, [row])
+  return summary!
+}
+
+function participantRef(
+  participant: typeof channelParticipants.$inferSelect
+): ConversationParticipantRef {
+  return participant.principalKind === 'user'
+    ? { kind: 'user', userId: participant.userId! }
+    : { agentId: participant.agentId!, kind: 'agent' }
+}
+
+/**
+ * Summaries for channels of one workspace, in the order given, in a fixed number of statements:
+ * one participant read for every ordinary channel and one roster load for every group. Only an
+ * archived legacy group with no canonical admission reads its retained audience on its own.
+ */
+async function channelSummaries(
+  database: Database,
+  workspaceId: string,
+  rows: readonly ChannelRow[]
+): Promise<ChannelSummary[]> {
+  const ordinaryIds = rows.filter((row) => row.kind !== 'group').map((row) => row.id)
+  const groupRows = rows.filter((row) => row.kind === 'group')
+  const [participantRows, rosters] = await Promise.all([
+    ordinaryIds.length
+      ? database
           .select()
           .from(channelParticipants)
           .where(
             and(
-              eq(channelParticipants.workspaceId, row.workspaceId),
-              eq(channelParticipants.channelId, row.id)
+              eq(channelParticipants.workspaceId, workspaceId),
+              inArray(channelParticipants.channelId, ordinaryIds)
             )
           )
-          .then((participantRows) =>
-            participantRows
-              .map((participant): ConversationParticipantRef =>
-                participant.principalKind === 'user'
-                  ? { kind: 'user', userId: participant.userId! }
-                  : { agentId: participant.agentId!, kind: 'agent' }
-              )
-              .toSorted(compareByStableKey)
-          )
-  return channelSummaryFromRefs(row, participants)
+      : [],
+    loadGroupRosters(
+      database,
+      workspaceId,
+      groupRows.map((row) => row.id)
+    ),
+  ])
+  const participantsByChannel = new Map<string, ConversationParticipantRef[]>()
+  for (const participant of participantRows) {
+    const bucket = participantsByChannel.get(participant.channelId)
+    if (bucket) bucket.push(participantRef(participant))
+    else participantsByChannel.set(participant.channelId, [participantRef(participant)])
+  }
+  const now = new Date().toISOString()
+  const groupParticipants = new Map<string, ConversationParticipantRef[]>()
+  for (const row of groupRows)
+    groupParticipants.set(
+      row.id,
+      await groupParticipantsFromRoster(database, row, rosters.get(row.id) ?? [], now)
+    )
+  return rows.map((row) =>
+    channelSummaryFromRefs(
+      row,
+      row.kind === 'group'
+        ? groupParticipants.get(row.id)!
+        : (participantsByChannel.get(row.id) ?? []).toSorted(compareByStableKey)
+    )
+  )
 }
 
 function channelSummaryFromParticipants(
@@ -126,6 +174,47 @@ export async function groupParticipantsInForce(
       options.authorizationRecordLimit
     )
   const roster = await loadGroupRoster(database, row.workspaceId, row.id)
+  return groupParticipantsFromRoster(database, row, roster, now)
+}
+
+/**
+ * `groupParticipantsInForce` for several groups of one workspace: one bound check and one roster
+ * read for all of them, each group judged exactly as the single read judges it.
+ */
+export async function groupParticipantsInForceForChannels(
+  database: Database,
+  workspaceId: string,
+  rows: readonly ChannelRow[],
+  options: Readonly<{ authorizationRecordLimit?: number }> = {}
+): Promise<Map<string, ConversationParticipantRef[]>> {
+  const participants = new Map<string, ConversationParticipantRef[]>()
+  if (!rows.length) return participants
+  if (rows.some((row) => row.workspaceId !== workspaceId || row.kind !== 'group'))
+    throw new Error('Group participants are read for groups of one workspace')
+  const now = new Date().toISOString()
+  const ids = rows.map((row) => row.id)
+  if (options.authorizationRecordLimit !== undefined)
+    await assertGroupAuthorizationBounds(
+      database,
+      workspaceId,
+      ids,
+      options.authorizationRecordLimit
+    )
+  const rosters = await loadGroupRosters(database, workspaceId, ids)
+  for (const row of rows)
+    participants.set(
+      row.id,
+      await groupParticipantsFromRoster(database, row, rosters.get(row.id) ?? [], now)
+    )
+  return participants
+}
+
+async function groupParticipantsFromRoster(
+  database: Database,
+  row: ChannelRow,
+  roster: readonly GroupAdmission[],
+  now: string
+): Promise<ConversationParticipantRef[]> {
   // An archived legacy group has no canonical admissions; its retained, still-admissible roster is
   // the read-only audience its listing shows (#1222).
   if (row.lifecycleState === 'archived' && roster.length === 0)
@@ -827,29 +916,39 @@ export function listChannelsForUserPage(
       : []
     if (participantRows.length > CHANNEL_PARTICIPANT_BATCH_ROW_LIMIT)
       throw new ChannelParticipantOverflowError()
-    const summaries: ChannelSummary[] = []
-    for (const row of summaryRows) {
-      if (row.kind === 'group') {
-        // Bound the record families used by loadGroupRoster before it materializes them.
-        for (const table of [groupAdmissions, groupAudienceGrants, groupEnlistmentGrants]) {
-          const grants = await snapshot
-            .select({ id: table.id })
-            .from(table)
-            .where(and(eq(table.workspaceId, workspaceId), eq(table.channelId, row.id)))
-            .limit(CHANNEL_PARTICIPANT_BATCH_ROW_LIMIT + 1)
-          if (grants.length > CHANNEL_PARTICIPANT_BATCH_ROW_LIMIT)
-            throw new ChannelParticipantOverflowError()
-        }
-        summaries.push(await channelSummary(snapshot, row))
-      } else {
-        summaries.push(
-          channelSummaryFromParticipants(
-            row,
-            participantRows.filter((participant) => participant.channelId === row.id)
-          )
-        )
-      }
+    const summaryGroupIds = summaryRows.filter((row) => row.kind === 'group').map((row) => row.id)
+    // Bound the record families used by the roster load before it materializes them.
+    for (const table of [groupAdmissions, groupAudienceGrants, groupEnlistmentGrants]) {
+      if (!summaryGroupIds.length) break
+      const [overflow] = await snapshot
+        .select({ channelId: table.channelId })
+        .from(table)
+        .where(and(eq(table.workspaceId, workspaceId), inArray(table.channelId, summaryGroupIds)))
+        .groupBy(table.channelId)
+        .having(sql`count(*) > ${CHANNEL_PARTICIPANT_BATCH_ROW_LIMIT}`)
+        .limit(1)
+      if (overflow) throw new ChannelParticipantOverflowError()
     }
+    const groupSummaries = new Map(
+      (
+        await channelSummaries(
+          snapshot,
+          workspaceId,
+          summaryRows.filter((row) => row.kind === 'group')
+        )
+      ).map((summary) => [summary.id, summary])
+    )
+    const participantsByChannel = new Map<string, (typeof channelParticipants.$inferSelect)[]>()
+    for (const participant of participantRows) {
+      const bucket = participantsByChannel.get(participant.channelId)
+      if (bucket) bucket.push(participant)
+      else participantsByChannel.set(participant.channelId, [participant])
+    }
+    const summaries: ChannelSummary[] = summaryRows.map((row) =>
+      row.kind === 'group'
+        ? groupSummaries.get(row.id)!
+        : channelSummaryFromParticipants(row, participantsByChannel.get(row.id) ?? [])
+    )
     const stoppedEarly = summaryRows.length < page.authorized.length
     const last = stoppedEarly ? summaryRows.at(-1) : page.scanned.at(-1)
     return {
@@ -948,6 +1047,35 @@ async function listChannelsForUserInSnapshot(
     principal,
     'Channel unavailable'
   )
+  // Candidate pruning only: a channel the caller could be listed in. The participant check below
+  // decides, on the same summaries the caller receives; this only skips building summaries for
+  // channels that cannot pass it (another user's private lane or a group they never joined).
+  const listedAsParticipant = exists(
+    database
+      .select({ id: channelParticipants.id })
+      .from(channelParticipants)
+      .where(
+        and(
+          eq(channelParticipants.workspaceId, workspaceId),
+          eq(channelParticipants.channelId, channels.id),
+          eq(channelParticipants.principalKind, 'user'),
+          eq(channelParticipants.userId, principal.userId)
+        )
+      )
+  )
+  const admitted = exists(
+    database
+      .select({ id: groupAdmissions.id })
+      .from(groupAdmissions)
+      .where(
+        and(
+          eq(groupAdmissions.workspaceId, workspaceId),
+          eq(groupAdmissions.channelId, channels.id),
+          eq(groupAdmissions.principalKind, 'user'),
+          eq(groupAdmissions.userId, principal.userId)
+        )
+      )
+  )
   const rows = await database
     .select()
     .from(channels)
@@ -955,11 +1083,18 @@ async function listChannelsForUserInSnapshot(
       and(
         eq(channels.workspaceId, workspaceId),
         visibleProjectCondition(channels.projectId, scope),
-        ...(options.includeArchived ? [] : [eq(channels.lifecycleState, 'active')])
+        ...(options.includeArchived ? [] : [eq(channels.lifecycleState, 'active')]),
+        or(
+          and(sql`${channels.kind} <> 'group'`, eq(channels.visibility, 'workspace')),
+          listedAsParticipant,
+          // An archived legacy group lists its retained roster rows, so a group candidate is
+          // either admitted or listed as a participant.
+          and(eq(channels.kind, 'group'), admitted)
+        )
       )
     )
     .orderBy(asc(channels.sortOrder), asc(channels.id))
-  const summaries = await Promise.all(rows.map((row) => channelSummary(database, row)))
+  const summaries = await channelSummaries(database, workspaceId, rows)
   return summaries.filter(
     (channel) =>
       (channel.kind !== 'group' && channel.visibility === 'workspace') ||

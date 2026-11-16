@@ -183,6 +183,14 @@ export type DevRuntimeHost = Readonly<{
   cleanupPolicies?: CleanupPolicyAuthority
   usage?: UsageService
   registration: DevRuntimeHostRegistration
+  /**
+   * Releases what this composition holds on longer-lived objects: its binding listener, its
+   * terminal backend's Core subscriptions and streams, and its git watchers. A recomposition (a
+   * workspace switch, sign-in or sign-out) retires the previous host through this; before it,
+   * every replaced host stayed subscribed and reachable for the life of the app. Processes keep
+   * running: terminals live on in Core and are found again by the next composition.
+   */
+  dispose(): void
 }>
 
 export type CreateDevRuntimeHostInput = {
@@ -334,8 +342,7 @@ export type CreateDevRuntimeHostInput = {
   /** #399 residue: overrides the git status watcher's production seams
    *  (tests script them; production uses recursive `fs.watch` plus the
    *  `setTimeout` scheduler, and an unwatchable platform degrades — typed
-   *  `mode: 'degraded'`, never a crash). One refresh gate is shared by every
-   *  watcher this host constructs. */
+   *  `mode: 'degraded'`, never a crash). */
   /** Control Plane #5 F-03 (adea#250): maps a desktop grant to its Control Plane `prj_`/`wsp_`
    *  ids. With it, the host keeps the Local Control Plane grants snapshot current; without it,
    *  no snapshot is written and a Local Control Plane composed with the snapshot path refuses
@@ -344,7 +351,6 @@ export type CreateDevRuntimeHostInput = {
   gitStatusWatcher?: {
     openWatcher?: import('./git/status-watcher').OpenWatcher
     schedule?: import('./git/status-watcher').Scheduler
-    gate?: ReturnType<typeof import('./git/status-watcher').createRefreshGate>
   }
 }
 
@@ -864,7 +870,6 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
                 ...(input.gitStatusWatcher.schedule
                   ? { schedule: input.gitStatusWatcher.schedule }
                   : {}),
-                ...(input.gitStatusWatcher.gate ? { gate: input.gitStatusWatcher.gate } : {}),
               },
             }
           : {}),
@@ -1219,7 +1224,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // A re-bind (workspace/account switch) or unbind (sign-out) revokes every
   // channel minted under the previous binding: reconnects fail closed and
   // must complete a fresh trusted handshake.
-  input.identity.onBindingChanged(() => {
+  const stopRevokingOnRebind = input.identity.onBindingChanged(() => {
     input.authority.revokeAllChannels()
   })
 
@@ -1280,5 +1285,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       typedUnavailable: Object.freeze(typedUnavailable),
       unavailableReason: Object.freeze(Object.fromEntries(unavailableReasons)),
     }),
+    dispose: () => {
+      stopRevokingOnRebind()
+      git?.statusWatchers.stopAll()
+      terminal?.dispose()
+    },
   }
 }

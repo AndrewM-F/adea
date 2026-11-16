@@ -1,5 +1,5 @@
 import type { UserPrincipalRef, WorkspaceSearchPage, WorkspaceSearchResult } from '@adea-ai/types'
-import { and, asc, eq, ilike, inArray, or } from 'drizzle-orm'
+import { and, asc, eq, ilike, or } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
@@ -7,7 +7,7 @@ import {
   visibleProjectCondition,
   visibleTaskCondition,
 } from './project-access'
-import { listAccessibleChannelIds } from './read-state'
+import { accessibleChannelPredicate } from './read-state'
 import { searchPageWindow } from './search-paging'
 import { agents, artifacts, channels, projects, tasks } from './schema'
 import { inReadSnapshot } from './transactions'
@@ -67,15 +67,13 @@ async function searchWorkspaceForUserInSnapshot(
   const window = searchPageWindow({ limit: options.limit, offset, resultCount: 0 })
   const limit = window.limit
   const candidateLimit = window.candidateLimit
-  const scope = await requireProjectAccessScope(
-    database,
-    workspaceId,
-    principal,
-    'Search unavailable'
-  )
-  const allowedChannelIds = (await listAccessibleChannelIds(database, workspaceId, principal)).map(
-    ({ id }) => id
-  )
+  // Channels are matched under the same predicate read state uses, in the search statement
+  // itself rather than by listing every accessible id first and sending them back. Inside the
+  // snapshot both calls share one scope read.
+  const [scope, accessibleChannel] = await Promise.all([
+    requireProjectAccessScope(database, workspaceId, principal, 'Search unavailable'),
+    accessibleChannelPredicate(database, workspaceId, principal, 'Search unavailable'),
+  ])
   const like = pattern(normalized)
 
   const [projectRows, channelRows, agentRows, taskRows, artifactRows] = await Promise.all([
@@ -92,20 +90,12 @@ async function searchWorkspaceForUserInSnapshot(
       )
       .orderBy(asc(projects.name), asc(projects.id))
       .limit(candidateLimit),
-    !allowedChannelIds.length
-      ? Promise.resolve([])
-      : database
-          .select({ id: channels.id, label: channels.title, projectId: channels.projectId })
-          .from(channels)
-          .where(
-            and(
-              eq(channels.workspaceId, workspaceId),
-              inArray(channels.id, allowedChannelIds),
-              ilike(channels.title, like)
-            )
-          )
-          .orderBy(asc(channels.title), asc(channels.id))
-          .limit(candidateLimit),
+    database
+      .select({ id: channels.id, label: channels.title, projectId: channels.projectId })
+      .from(channels)
+      .where(and(accessibleChannel, ilike(channels.title, like)))
+      .orderBy(asc(channels.title), asc(channels.id))
+      .limit(candidateLimit),
     database
       .select({ id: agents.id, label: agents.name, roleSummary: agents.roleSummary })
       .from(agents)

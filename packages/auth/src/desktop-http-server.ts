@@ -1,5 +1,5 @@
 import { DESKTOP_CALLBACK_URI, type DesktopSessionExchangeInput } from './desktop'
-import type { DesktopSessionCredential } from './desktop-server'
+import { DesktopSessionRefusedError, type DesktopSessionCredential } from './desktop-server'
 
 const BASE64_URL = /^[A-Za-z0-9_-]+$/u
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
@@ -159,7 +159,9 @@ export function parseDesktopSessionRequest(
   request: Request,
   trustedOrigins: readonly string[]
 ): DesktopSessionCredential {
-  assertTrustedOrigin(request, trustedOrigins)
+  if (!trustedOrigins.includes(request.headers.get('origin') ?? '')) {
+    throw new DesktopSessionRefusedError('Desktop request origin is not trusted')
+  }
   const authorization = request.headers.get('authorization') ?? ''
   const [scheme, credential, extra] = authorization.split(' ')
   const sessionId = request.headers.get('x-adea-desktop-session') ?? ''
@@ -169,7 +171,7 @@ export function parseDesktopSessionRequest(
     !bounded(credential, 32, 512) ||
     !SESSION_ID.test(sessionId)
   ) {
-    throw new Error('Desktop session credential is invalid')
+    throw new DesktopSessionRefusedError('Desktop session credential is invalid')
   }
   return Object.freeze({ credential, sessionId })
 }

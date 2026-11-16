@@ -12,7 +12,6 @@ import {
   compactRetiredNames,
   createRetiredNameLookup,
   EMPTY_RETIRED_NAME_REGISTRY,
-  mergeRetiredNameRegistries,
   selectWorktreeName,
   worktreeNameTier,
 } from '../shell/src/dev-runtime/worktrees/retired-names'
@@ -139,27 +138,6 @@ describe('addRetiredNames', () => {
       exhaustedTiers: 1,
       names: ['nautilus-2'],
     })
-  })
-})
-
-describe('mergeRetiredNameRegistries', () => {
-  test('takes the higher watermark and drops what it covers', () => {
-    expect(
-      mergeRetiredNameRegistries(
-        { exhaustedTiers: 2, names: ['nautilus-3'] },
-        { exhaustedTiers: 0, names: ['nautilus', 'orca-2', 'seahorse-4'] }
-      )
-    ).toEqual({ exhaustedTiers: 2, names: ['nautilus-3', 'seahorse-4'] })
-  })
-
-  test('completes a tier out of two partial peers', () => {
-    const half = Math.floor(POOL.length / 2)
-    expect(
-      mergeRetiredNameRegistries(
-        { exhaustedTiers: 0, names: POOL.slice(0, half) },
-        { exhaustedTiers: 0, names: POOL.slice(half) }
-      )
-    ).toEqual({ exhaustedTiers: 1, names: [] })
   })
 })
 

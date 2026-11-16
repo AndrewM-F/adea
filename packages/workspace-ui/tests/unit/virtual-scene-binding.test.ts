@@ -195,6 +195,29 @@ describe('workspace map binding (#24, #25)', () => {
     )
   })
 
+  test('marking the selection again writes nothing; moving it writes only the two areas', () => {
+    const { show } = mount()
+    show(snapshot())
+    markSelectedArea(areas, 'conversation:ws-1-direct')
+    const observer = new MutationObserver(() => {})
+    observer.observe(areas, { subtree: true, attributes: true })
+    const written = () =>
+      new Set(
+        observer
+          .takeRecords()
+          .map((record) =>
+            (record.target as Element)
+              .closest('[data-scene-entity]')
+              ?.getAttribute('data-scene-entity')
+          )
+      )
+    markSelectedArea(areas, 'conversation:ws-1-direct')
+    expect(written()).toEqual(new Set())
+    markSelectedArea(areas, null)
+    expect(written()).toEqual(new Set(['conversation:ws-1-direct']))
+    observer.disconnect()
+  })
+
   test('activating an area, an agent or a marker reports the entity, by click or by key', () => {
     const { show } = mount()
     show(snapshot())

@@ -13,14 +13,15 @@ import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { RefreshCw } from 'lucide-solid'
-import { For, Show, createSignal, onCleanup, onMount } from 'solid-js'
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
 
 import type { MacPermissionId, MacPermissionReport } from '@adea-ai/types/desktop-permissions'
 
 import {
+  PERMISSION_GROUPS,
   actionsFor,
-  groupPermissions,
   presentPermission,
+  rowMeta,
   snapshotSummary,
   stateChangeAnnouncement,
 } from './model'
@@ -122,12 +123,11 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
     onCleanup(() => window.removeEventListener('focus', onFocus))
   })
 
-  const groups = () =>
-    groupPermissions({
-      hostPlatform: hostPlatform(),
-      permissions: snapshot() ?? [],
-      probedAt: '',
-    })
+  // Rows are keyed by permission id, not by report object: a re-check (every window focus) brings
+  // fresh reports, and re-creating the rows would drop keyboard focus from the action just used.
+  const reports = createMemo(
+    () => new Map((snapshot() ?? []).map((report) => [report.id, report] as const))
+  )
 
   const summaryText = () =>
     snapshotSummary({
@@ -167,48 +167,54 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
           Open ADEA Desktop to check permissions.
         </p>
       </Show>
-      <For each={groups()}>
+      <For each={PERMISSION_GROUPS}>
         {(group) => (
           <SettingsSection title={group.heading} role="group" aria-label={group.heading}>
-            <For each={group.rows}>
-              {(row) => {
-                const presentation = () => presentPermission(row.report, hostPlatform())
-                const degraded = () =>
-                  row.report.state === 'denied' || row.report.state === 'not_determined'
-                return (
-                  <SettingsRow
-                    label={row.meta.title}
-                    help={`${row.meta.purpose} ${degraded() ? 'Without it: ' : 'If denied: '}${row.meta.consequence}`}
-                    description={presentation().hint}
-                    data-permission={row.meta.id}
-                  >
-                    <div class="dev-permissions__actions">
-                      <StatusChip
-                        data-permissions-status=""
-                        tone={PERMISSION_CHIP_TONE[presentation().tone]}
-                        label={presentation().label}
-                      />
-                      <For each={actionsFor(row.report, hostPlatform())}>
-                        {(action) => (
-                          <Button
-                            type="button"
-                            variant={action.kind === 'request' ? 'default' : 'outline'}
-                            size="sm"
-                            aria-disabled={pending() !== undefined}
-                            onClick={() => {
-                              if (pending() !== undefined) return
-                              if (action.kind === 'request') request(row.meta)
-                              else openSettings(row.meta)
-                            }}
-                          >
-                            {action.label}
-                          </Button>
-                        )}
-                      </For>
-                    </div>
-                  </SettingsRow>
-                )
-              }}
+            <For each={group.permissionIds}>
+              {(id) => (
+                <Show when={reports().get(id)}>
+                  {(report) => {
+                    const meta = rowMeta(id)
+                    const presentation = () => presentPermission(report(), hostPlatform())
+                    const degraded = () =>
+                      report().state === 'denied' || report().state === 'not_determined'
+                    const actions = createMemo(() => actionsFor(report(), hostPlatform()))
+                    return (
+                      <SettingsRow
+                        label={meta.title}
+                        help={`${meta.purpose} ${degraded() ? 'Without it: ' : 'If denied: '}${meta.consequence}`}
+                        description={presentation().hint}
+                        data-permission={meta.id}
+                      >
+                        <div class="dev-permissions__actions">
+                          <StatusChip
+                            data-permissions-status=""
+                            tone={PERMISSION_CHIP_TONE[presentation().tone]}
+                            label={presentation().label}
+                          />
+                          <For each={actions().map((action) => action.kind)}>
+                            {(kind) => (
+                              <Button
+                                type="button"
+                                variant={kind === 'request' ? 'default' : 'outline'}
+                                size="sm"
+                                aria-disabled={pending() !== undefined}
+                                onClick={() => {
+                                  if (pending() !== undefined) return
+                                  if (kind === 'request') request(meta)
+                                  else void openSettings(meta)
+                                }}
+                              >
+                                {actions().find((action) => action.kind === kind)?.label}
+                              </Button>
+                            )}
+                          </For>
+                        </div>
+                      </SettingsRow>
+                    )
+                  }}
+                </Show>
+              )}
             </For>
           </SettingsSection>
         )}

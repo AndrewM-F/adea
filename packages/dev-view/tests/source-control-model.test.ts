@@ -8,6 +8,7 @@ import type { DiffHunk, GitStatus } from '@adea-ai/types/dev-runtime'
 
 import { checkStateLabel } from '../src/source-control/remote-model'
 import {
+  keepStatusEntries,
   branchLabel,
   changeEntries,
   changeLabel,
@@ -233,5 +234,40 @@ describe('source control model', () => {
         lines: [],
       })
     ).toBe('@@ -3,0 +4,2 @@ src/a.ts')
+  })
+})
+
+function statusPath(relativePath: string) {
+  return { worktreeId: 'wt', rootIdentity: { mtimeNs: '1', size: '1' }, relativePath }
+}
+
+function statusRead(...entries: [string, string, string][]): Pick<GitStatus, 'entries'> {
+  return {
+    entries: entries.map(([relativePath, staged, unstaged]) => ({
+      path: statusPath(relativePath),
+      staged,
+      unstaged,
+      untracked: false,
+    })),
+  }
+}
+
+describe('keepStatusEntries', () => {
+  test('a re-read keeps unchanged entries and replaces changed ones', () => {
+    const first = statusRead(['a.ts', '.', 'M'], ['b.ts', 'M', '.'])
+    const second = keepStatusEntries(
+      first,
+      statusRead(['a.ts', '.', 'M'], ['b.ts', 'M', 'M'], ['c.ts', 'A', '.'])
+    )
+    expect(second.entries[0]).toBe(first.entries[0]!)
+    expect(second.entries[1]).not.toBe(first.entries[1]!)
+    expect(second.entries[1]!.unstaged).toBe('M')
+    expect(second.entries.map((item) => item.path.relativePath)).toEqual(['a.ts', 'b.ts', 'c.ts'])
+  })
+
+  test('a read with nothing in common is returned as is', () => {
+    const next = statusRead(['z.ts', '.', 'M'])
+    expect(keepStatusEntries(statusRead(['a.ts', '.', 'M']), next)).toBe(next)
+    expect(keepStatusEntries(undefined, next)).toBe(next)
   })
 })

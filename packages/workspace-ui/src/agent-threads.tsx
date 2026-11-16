@@ -13,7 +13,7 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { PanelRightClose } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 
 import { AGENT_THREADS_OVERLAY_QUERY } from './agent-threads-layout'
 import {
@@ -34,6 +34,7 @@ import { MachinePicker } from './machine-picker'
 import { chooseMachine, machineSelection } from './machine-selection'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { LeadTurnTranscript } from './lead-turn-transcript'
+import { useViewActive } from './view-active'
 import { leadTurnCanCancel } from './lead-turn-state'
 import type { RelayAccessState } from './relay-access'
 
@@ -255,10 +256,14 @@ export function AgentThreads(props: {
   }
   // A turn that is running is read every 5 seconds. An idle panel is read every 15, so a turn
   // started from the composer (which this panel is not told about) still shows up on its own.
+  // A view kept mounted behind another one does not poll; showing it again reads at once.
+  const active = useViewActive()
   createEffect(() => {
+    if (!active()) return
     const timer = setInterval(() => void refresh(), live() ? 5_000 : 15_000)
     onCleanup(() => clearInterval(timer))
   })
+  createEffect(on(active, (shown) => shown && void refresh(), { defer: true }))
   // Back online, read at once rather than waiting out the poll.
   const reconnect = () => void refresh()
   onMount(() => {

@@ -34,27 +34,56 @@ export class ReadSnapshotIsolationError extends Error {
   }
 }
 
+/**
+ * Transactions known to hold one snapshot for their whole life: those `inReadSnapshot` opened,
+ * and caller-owned ones whose isolation it has already checked. A transaction's isolation level
+ * cannot change once it has run a statement, so one check per transaction is enough, and a value
+ * read inside it stays true until it ends.
+ */
+const snapshotTransactions = new WeakSet<object>()
+
+/** Whether `database` is a transaction whose reads all see one snapshot. */
+export function isReadSnapshot(database: AgentHqDatabase | AgentHqTransaction): boolean {
+  return snapshotTransactions.has(database)
+}
+
 export function inReadSnapshot<T>(
   database: AgentHqDatabase | AgentHqTransaction,
   operation: (transaction: AgentHqTransaction) => Promise<T>
 ): Promise<T> {
   if ('rollback' in database) return reuseReadSnapshot(database, operation)
-  return database.transaction(operation, {
-    accessMode: 'read only',
-    isolationLevel: 'repeatable read',
-  })
+  return database.transaction(
+    async (transaction) => {
+      snapshotTransactions.add(transaction)
+      // Product reads are short OLTP statements, and PostgreSQL's JIT compiler (on by default)
+      // compiles any plan estimated above jit_above_cost. The channel aggregate of the read state
+      // in a workspace with 1,500 channels crossed it and spent 110-125 ms compiling a 170 ms
+      // query. The setting is sent ahead of the reader's first statement, unawaited, so it shares
+      // that round trip; it ends with the transaction.
+      // drizzle runs a statement when it is first awaited, so `.then` sends it now.
+      const jitOff = transaction.execute(sql`set local jit = off`).then(() => undefined)
+      const [, result] = await Promise.all([jitOff, operation(transaction)])
+      return result
+    },
+    {
+      accessMode: 'read only',
+      isolationLevel: 'repeatable read',
+    }
+  )
 }
 
 async function reuseReadSnapshot<T>(
   transaction: AgentHqTransaction,
   operation: (transaction: AgentHqTransaction) => Promise<T>
 ): Promise<T> {
+  if (snapshotTransactions.has(transaction)) return operation(transaction)
   const [row] = await transaction.execute<{ isolationLevel: string }>(sql`
     select current_setting('transaction_isolation') as "isolationLevel"
   `)
   const isolationLevel = row?.isolationLevel?.toLowerCase() ?? 'unknown'
   if (isolationLevel !== 'repeatable read' && isolationLevel !== 'serializable')
     throw new ReadSnapshotIsolationError(isolationLevel)
+  snapshotTransactions.add(transaction)
   return operation(transaction)
 }
 
@@ -113,26 +142,27 @@ function derivedActor(payload: JsonObject): Readonly<{ kind: 'user'; id: string 
 }
 
 /**
- * Allocate the workspace's next sequence inside the caller's transaction. The
- * upsert takes a row lock, so concurrent writers to one workspace serialize and
- * receive distinct ordered sequences; a rollback releases the increment together
- * with the rest of the transaction, so committed events have no gaps.
+ * Allocate the workspace's next `count` sequences inside the caller's transaction and return the
+ * first. The upsert takes a row lock, so concurrent writers to one workspace serialize and receive
+ * distinct ordered sequences; a rollback releases the increment together with the rest of the
+ * transaction, so committed events have no gaps.
  */
-async function allocateWorkspaceSequence(
+async function allocateWorkspaceSequences(
   transaction: AgentHqTransaction,
-  workspaceId: string
+  workspaceId: string,
+  count: number
 ): Promise<number> {
   const [allocated] = await transaction
     .insert(workspaceEventSequences)
-    .values({ workspaceId, lastSequence: 1 })
+    .values({ workspaceId, lastSequence: count })
     .onConflictDoUpdate({
       target: workspaceEventSequences.workspaceId,
-      set: { lastSequence: sql`${workspaceEventSequences.lastSequence} + 1` },
+      set: { lastSequence: sql`${workspaceEventSequences.lastSequence} + ${count}` },
     })
     .returning({ lastSequence: workspaceEventSequences.lastSequence })
 
   if (!allocated) throw new Error('Workspace event sequence allocation failed')
-  return allocated.lastSequence
+  return allocated.lastSequence - count + 1
 }
 
 /**
@@ -147,49 +177,82 @@ export async function appendWorkspaceEvent(
   transaction: AgentHqTransaction,
   event: WorkspaceEventInput
 ): Promise<WorkspaceEventRecord> {
-  const contract = resolveWorkspaceEventContract(event.eventType)
-  assertCloudSafeEventPayload(event.eventType, event.payload)
+  const [record] = await appendWorkspaceEvents(transaction, event.workspaceId, [event])
+  if (!record) throw new Error(`Workspace event ${event.eventType} was not appended`)
+  return record
+}
 
-  const workspaceSequence = await allocateWorkspaceSequence(transaction, event.workspaceId)
-  const aggregateId = contract.aggregateIdKey
-    ? String(event.payload[contract.aggregateIdKey])
-    : null
-  const actor = event.actor ?? derivedActor(event.payload)
-
-  const [inserted] = await transaction
-    .insert(workspaceEvents)
-    .values({
-      actorId: actor?.id ?? null,
-      actorKind: actor?.kind ?? null,
-      aggregateId,
-      aggregateType: contract.aggregateType,
-      ...(event.correlationId ? { correlationId: event.correlationId } : {}),
-      eventType: event.eventType,
-      ...(event.occurredAt ? { occurredAt: event.occurredAt } : {}),
-      payload: event.payload,
-      schemaVersion: contract.schemaVersion,
-      workspaceId: event.workspaceId,
-      workspaceSequence,
-    })
-    .returning({ id: workspaceEvents.id, occurredAt: workspaceEvents.occurredAt })
-
-  if (!inserted) throw new Error(`Workspace event ${event.eventType} was not appended`)
-
-  await transaction.insert(workspaceEventDispatches).values({
-    eventId: inserted.id,
-    workspaceId: event.workspaceId,
-    workspaceSequence,
+/**
+ * Append several events to one workspace's log, in the order given, with the
+ * same guarantees as `appendWorkspaceEvent`. The sequences are allocated, and
+ * the events and their dispatch records written, in one statement each, so a
+ * cascade over many rows costs three round trips instead of three per event.
+ */
+export async function appendWorkspaceEvents(
+  transaction: AgentHqTransaction,
+  workspaceId: string,
+  events: readonly WorkspaceEventInput[]
+): Promise<WorkspaceEventRecord[]> {
+  if (events.length === 0) return []
+  const prepared = events.map((event) => {
+    if (event.workspaceId !== workspaceId)
+      throw new Error('Workspace events in one append must share a workspace')
+    const contract = resolveWorkspaceEventContract(event.eventType)
+    assertCloudSafeEventPayload(event.eventType, event.payload)
+    const aggregateId = contract.aggregateIdKey
+      ? String(event.payload[contract.aggregateIdKey])
+      : null
+    return { aggregateId, contract, event, actor: event.actor ?? derivedActor(event.payload) }
   })
 
-  return {
-    aggregateId,
-    aggregateType: contract.aggregateType,
-    correlationId: event.correlationId ?? null,
-    eventId: inserted.id,
-    eventType: event.eventType,
-    occurredAt: inserted.occurredAt,
-    schemaVersion: contract.schemaVersion,
-    workspaceId: event.workspaceId,
-    workspaceSequence,
-  }
+  const first = await allocateWorkspaceSequences(transaction, workspaceId, events.length)
+  const inserted = await transaction
+    .insert(workspaceEvents)
+    .values(
+      prepared.map(({ actor, aggregateId, contract, event }, index) => ({
+        actorId: actor?.id ?? null,
+        actorKind: actor?.kind ?? null,
+        aggregateId,
+        aggregateType: contract.aggregateType,
+        ...(event.correlationId ? { correlationId: event.correlationId } : {}),
+        eventType: event.eventType,
+        ...(event.occurredAt ? { occurredAt: event.occurredAt } : {}),
+        payload: event.payload,
+        schemaVersion: contract.schemaVersion,
+        workspaceId,
+        workspaceSequence: first + index,
+      }))
+    )
+    .returning({
+      id: workspaceEvents.id,
+      occurredAt: workspaceEvents.occurredAt,
+      workspaceSequence: workspaceEvents.workspaceSequence,
+    })
+  // RETURNING order is not a documented guarantee, so rows are matched by sequence.
+  const bySequence = new Map(inserted.map((row) => [row.workspaceSequence, row]))
+  const records = prepared.map(({ aggregateId, contract, event }, index) => {
+    const workspaceSequence = first + index
+    const row = bySequence.get(workspaceSequence)
+    if (!row) throw new Error(`Workspace event ${event.eventType} was not appended`)
+    return {
+      aggregateId,
+      aggregateType: contract.aggregateType,
+      correlationId: event.correlationId ?? null,
+      eventId: row.id,
+      eventType: event.eventType,
+      occurredAt: row.occurredAt,
+      schemaVersion: contract.schemaVersion,
+      workspaceId,
+      workspaceSequence,
+    }
+  })
+
+  await transaction.insert(workspaceEventDispatches).values(
+    records.map((record) => ({
+      eventId: record.eventId,
+      workspaceId,
+      workspaceSequence: record.workspaceSequence,
+    }))
+  )
+  return records
 }

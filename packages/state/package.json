@@ -11,6 +11,12 @@
       "solid": "./src/index.ts",
       "development": "./src/index.ts",
       "import": "./dist/index.js"
+    },
+    "./visible-interval": {
+      "types": "./dist/visible-interval.d.ts",
+      "solid": "./src/visible-interval.ts",
+      "development": "./src/visible-interval.ts",
+      "import": "./dist/visible-interval.js"
     }
   },
   "scripts": {

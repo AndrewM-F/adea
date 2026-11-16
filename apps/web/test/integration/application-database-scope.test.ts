@@ -16,7 +16,7 @@ describe('applicationDatabase', () => {
   const original = process.env.DATABASE_URL
   beforeEach(() => {
     // postgres-js connects lazily, so no server is needed to build a client.
-    process.env.DATABASE_URL = 'postgresql://app:secret@127.0.0.1:1/agent_hq'
+    process.env.DATABASE_URL = 'postgresql://app:secret@127.0.0.1:1/adea'
   })
   afterEach(() => {
     if (original === undefined) delete process.env.DATABASE_URL

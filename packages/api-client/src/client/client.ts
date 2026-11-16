@@ -77,8 +77,6 @@ import type {
   ApiMarketplaceCatalogPage,
   ApiMarketplaceCatalogResponse,
   ApiMarketplaceInstallInput,
-  ApiMarketplaceInstallPlanInput,
-  ApiMarketplaceInstallPlanResponse,
   ApiMarketplaceInstallResponse,
   ApiMarketplaceInstallationResponse,
   ApiMarketplaceUninstallResponse,
@@ -155,12 +153,6 @@ function taskCommandHeaders(command: ApiTaskCommand): Record<string, string> {
   }
 }
 
-/**
- * The server validates paging bounds and answers 400 outside them
- * (`search`: limit 1-50, offset 0-5000; `messages`: limit 1-100). Clamping here
- * turns a footgun into a well-defined request instead of a guaranteed
- * rejection, and keeps the two sides from drifting apart silently.
- */
 /** A recorded status, as the timeline shows it. */
 function statusText(status: MessageBodyStatus): string {
   if (status.state === 'completed') return `Child ${status.role} completed.`
@@ -168,6 +160,12 @@ function statusText(status: MessageBodyStatus): string {
   return `Child ${status.role} was cancelled.`
 }
 
+/**
+ * The server validates paging bounds and answers 400 outside them
+ * (`search`: limit 1-50, offset 0-5000; `messages`: limit 1-100). Clamping here
+ * turns a footgun into a well-defined request instead of a guaranteed
+ * rejection, and keeps the two sides from drifting apart silently.
+ */
 function boundedInt(value: number | undefined, min: number, max: number, fallback: number) {
   if (value === undefined) return fallback
   if (!Number.isFinite(value)) return fallback
@@ -241,7 +239,7 @@ export class AgentHqApiClient {
   >()
 
   constructor(options: ApiClientOptions = {}) {
-    this.baseUrl = options.baseUrl ?? '/api'
+    this.baseUrl = (options.baseUrl ?? '/api').replace(/\/+$/, '')
     this.client = options.client ?? 'browser'
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis)
     this.getAccessToken = options.getAccessToken
@@ -391,17 +389,6 @@ export class AgentHqApiClient {
       return parsed.data as ApiMarketplaceCatalogResponse
     }
     return parsed as ApiMarketplaceCatalogResponse
-  }
-
-  async requestMarketplaceInstallPlan(
-    workspaceId: string,
-    input: ApiMarketplaceInstallPlanInput
-  ): Promise<ApiMarketplaceInstallPlanResponse> {
-    return this.request<ApiMarketplaceInstallPlanResponse>('/marketplace/install-plan', {
-      body: JSON.stringify(input),
-      headers: { 'Content-Type': 'application/json' },
-      method: 'POST',
-    })
   }
 
   async requestMarketplaceInstall(
@@ -1885,7 +1872,7 @@ export class AgentHqApiClient {
 
   /** Durable workspace event stream URL for one workspace. */
   workspaceEventStreamUrl(workspaceId: string): string {
-    return `${this.baseUrl}/v1/workspaces/${workspaceId}/events`
+    return this.url(`/v1/workspaces/${encodeURIComponent(workspaceId)}/events`)
   }
 
   /**
@@ -1894,17 +1881,7 @@ export class AgentHqApiClient {
    * identity its REST calls use instead of rebuilding it per application.
    */
   eventStreamHeaders(): Record<string, string> {
-    const headers: Record<string, string> = { Accept: 'text/event-stream' }
-    if (this.client === 'desktop') headers['X-Adea-Client'] = 'desktop'
-    const desktopSession = this.getDesktopSession?.()
-    const accessToken = this.getAccessToken?.()
-    const temporaryCredential = this.getTemporaryCredential?.()
-    if (desktopSession) {
-      headers.Authorization = `Desktop ${desktopSession.credential}`
-      headers['X-Adea-Desktop-Session'] = desktopSession.sessionId
-    } else if (accessToken) headers.Authorization = `Bearer ${accessToken}`
-    else if (temporaryCredential) headers.Authorization = `Temporary ${temporaryCredential}`
-    return headers
+    return Object.fromEntries(this.authHeaders(new Headers({ Accept: 'text/event-stream' })))
   }
 
   private postJson<T>(path: string, body: unknown): Promise<T> {
@@ -1974,6 +1951,14 @@ export class AgentHqApiClient {
     return answer.handled ? localAgentResponse(answer) : undefined
   }
 
+  /**
+   * An API path under this client's base. The path is appended, never resolved, so a path can
+   * never name another origin and take this client's sign-in headers there.
+   */
+  private url(path: string): string {
+    return `${this.baseUrl}/${path.replace(/^\/+/, '')}`
+  }
+
   /** Sends one authenticated request and returns the raw response, whatever its status. */
   private async send(path: string, init: RequestInit = {}, accept = 'application/json') {
     const local = await this.askLocalAgent(path, init)
@@ -1981,10 +1966,7 @@ export class AgentHqApiClient {
     const headers = this.authHeaders(new Headers(init.headers))
     headers.set('Accept', accept)
 
-    const requestUrl = /^https?:\/\//i.test(this.baseUrl)
-      ? new URL(path.replace(/^\//, ''), `${this.baseUrl.replace(/\/$/, '')}/`).toString()
-      : `${this.baseUrl.replace(/\/$/, '')}/${path.replace(/^\//, '')}`
-    return this.fetchImpl(requestUrl, {
+    return this.fetchImpl(this.url(path), {
       ...init,
       credentials: init.credentials ?? (this.client === 'desktop' ? 'omit' : 'include'),
       headers,

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
 import { createRoot, createSignal } from 'solid-js'
 
@@ -221,4 +221,70 @@ test('an empty page answered at once waits out the interval; a held one reads ag
     0,
   ])
   hook.dispose()
+})
+
+test('pages that land before, between and over the events held merge in order, each seq once', async () => {
+  const late = { ...event(6), eventId: 'dsp_1-6-again' }
+  const { source } = scripted([
+    page([event(5), event(6)], 6),
+    // Lands entirely before the events held.
+    page([event(3), event(1)], 6),
+    // Overlaps what is held, interleaves with it, repeats a seq within the page, and runs past it.
+    page([late, event(2), event(4), event(7), event(3), event(2)], 7),
+    page([event(8)], 8, true),
+  ])
+  const clock = timers()
+  const hook = createRoot((dispose) => ({
+    dispose,
+    ...useLeadTurnEvents({ source, dispatchId: 'dsp_1', schedule: clock.schedule }),
+  }))
+  await flush()
+  expect(seqs(hook.events())).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+  // The first event received for a seq is the one kept.
+  expect(hook.events()[5]!.eventId).toBe('dsp_1-6')
+  expect(hook.state()).toBe('complete')
+  hook.dispose()
+})
+
+test('a long turn read in order is appended page by page, never sorted again as a whole', async () => {
+  const pages = 400
+  const perPage = 5
+  const replies = Array.from({ length: pages }, (_page, index) =>
+    page(
+      Array.from({ length: perPage }, (_event, offset) => event(index * perPage + offset + 1)),
+      (index + 1) * perPage,
+      index === pages - 1
+    )
+  )
+  const { source } = scripted(replies)
+  const clock = timers()
+  const sorted: number[] = []
+  const originalToSorted = Array.prototype.toSorted
+  const toSorted = spyOn(Array.prototype, 'toSorted').mockImplementation(function (
+    this: unknown[],
+    compare?: (a: unknown, b: unknown) => number
+  ) {
+    sorted.push(this.length)
+    return originalToSorted.call(this, compare)
+  })
+  const sort = spyOn(Array.prototype, 'sort')
+  try {
+    const hook = createRoot((dispose) => ({
+      dispose,
+      ...useLeadTurnEvents({ source, dispatchId: 'dsp_1', schedule: clock.schedule }),
+    }))
+    for (let index = 0; index < pages * 20; index += 1) await Promise.resolve()
+    expect(hook.state()).toBe('complete')
+    expect(hook.events()).toHaveLength(pages * perPage)
+    expect(seqs(hook.events())).toEqual(
+      Array.from({ length: pages * perPage }, (_, index) => index + 1)
+    )
+    hook.dispose()
+    sorted.push(...sort.mock.contexts.map((context) => (context as unknown[]).length))
+  } finally {
+    toSorted.mockRestore()
+    sort.mockRestore()
+  }
+  // Before, every page sorted every event held: 2,000 by the last page.
+  expect(Math.max(0, ...sorted)).toBeLessThanOrEqual(perPage)
 })

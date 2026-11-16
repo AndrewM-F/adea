@@ -156,7 +156,14 @@ const AUTHORITY_STORE_DIRECTORY = join('dev-runtime', 'project-session')
 /** v2 partitions carry the schema version in their file name, so a v1
  * `authority.sqlite3` / `authority-<digest>.sqlite3` file is never opened. */
 const AUTHORITY_STORE_PREFIX = 'authority-v2-'
-const AUTHORITY_SCHEMA_VERSION = 2
+/**
+ * 3: each runtime session is its own row beside the authority row, whose `sessions` is empty. A
+ * version-2 row (every session inside it) is still read and moved to rows on first open, in one
+ * transaction; a build that only knows version 2 refuses a version-3 row rather than reading it as
+ * a store with no sessions.
+ */
+const AUTHORITY_SCHEMA_VERSION = 3
+const AUTHORITY_SCHEMA_VERSIONS_READ = [2] as const
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** The bounded clone window: a shallow clone of a normal repository is
@@ -554,6 +561,7 @@ export function registerProjectSessionRuntime(input: {
   const store = createDurableSqliteStore<AuthorityRecord>({
     file: authorityStoreFile(input.dataDir, input.scope),
     schemaVersion: AUTHORITY_SCHEMA_VERSION,
+    readableSchemaVersions: AUTHORITY_SCHEMA_VERSIONS_READ,
     label: 'project/session authority',
     scope: input.scope,
   })
@@ -565,14 +573,70 @@ export function registerProjectSessionRuntime(input: {
     sessionCreates: [],
   })
   const loaded = store.load()
-  let record: AuthorityRecord = loaded.records[0] ?? emptyRecord()
+  const storedRow = loaded.records[0]
+  const rowsFormat = storedRow !== undefined && loaded.schemaVersion === AUTHORITY_SCHEMA_VERSION
+  let record: AuthorityRecord = storedRow
+    ? {
+        ...storedRow,
+        sessions: rowsFormat
+          ? store.loadItems().map((item) => item.value as AnyRuntimeSession)
+          : storedRow.sessions,
+      }
+    : emptyRecord()
+  // The row of a version-3 store holds no sessions; sessions found there are not this format.
+  if (rowsFormat && storedRow.sessions.length > 0)
+    throw new DevAuthorityError('corrupt_state', 'authority row holds sessions beside its rows')
   validateStoredRecord(record)
   if (!sameScope(record.scope, input.scope))
     throw new DevAuthorityError(
       'corrupt_state',
       'authority store belongs to another account/workspace/runtime node'
     )
-  const save = () => store.save([record])
+
+  /**
+   * What the store holds, by reference: records are replaced, never changed in place, so a
+   * session object that is still the one written is unchanged, and the authority row needs no
+   * write while none of its parts was replaced.
+   */
+  let persistedSessions = new Map<string, AnyRuntimeSession>()
+  let persistedRow: AuthorityRecord | undefined
+  const rowOf = (from: AuthorityRecord): AuthorityRecord => ({ ...from, sessions: [] })
+  const rowChanged = (from: AuthorityRecord) =>
+    persistedRow === undefined ||
+    (Object.keys(from) as (keyof AuthorityRecord)[]).some(
+      (key) => key !== 'sessions' && from[key] !== persistedRow![key]
+    ) ||
+    (Object.keys(persistedRow) as (keyof AuthorityRecord)[]).some((key) => !(key in from))
+  const remember = (from: AuthorityRecord) => {
+    persistedSessions = new Map(from.sessions.map((session) => [session.id, session]))
+    persistedRow = from
+  }
+  if (storedRow && !rowsFormat)
+    // A version-2 store: every session moves to its own row in the same transaction that stamps
+    // the row version 3, so a crash leaves the old store or the new one.
+    store.commit({
+      records: [rowOf(record)],
+      upserts: record.sessions.map((session) => ({ id: session.id, value: session })),
+      replaceItems: true,
+    })
+  if (storedRow) remember(record)
+
+  /** Writes only what changed since the last write: the sessions replaced or removed, and the
+   *  authority row when any of its other parts was replaced. `next` defaults to the record. */
+  const save = (next: AuthorityRecord = record) => {
+    const upserts: { id: string; value: AnyRuntimeSession }[] = []
+    const present = new Set<string>()
+    for (const session of next.sessions) {
+      present.add(session.id)
+      if (persistedSessions.get(session.id) !== session)
+        upserts.push({ id: session.id, value: session })
+    }
+    const removes = [...persistedSessions.keys()].filter((id) => !present.has(id))
+    const writeRow = rowChanged(next)
+    if (!writeRow && upserts.length === 0 && removes.length === 0) return
+    store.commit({ ...(writeRow ? { records: [rowOf(next)] } : {}), upserts, removes })
+    remember(next)
+  }
 
   /** The wire record for one binding: `id` is the cloud project id. */
   const toProject = (binding: ProjectBinding): Project => {
@@ -1496,7 +1560,7 @@ export function registerProjectSessionRuntime(input: {
       }
       // Sibling authorities use getSession as canonical truth. A refused
       // durable write must not expose an uncommitted generation in that cache.
-      store.save([next])
+      save(next)
       record = next
     },
     getCheckpointRestoreCommit(restoreId) {
@@ -1612,7 +1676,7 @@ export function registerProjectSessionRuntime(input: {
           ? record.sessions.map((entry) => (entry.id === prior.id ? next : entry))
           : [...record.sessions, next],
       }
-      store.save([updated])
+      save(updated)
       record = updated
       publishSession(next, prior ? 'session.remote_reattached' : 'session.remote_attached')
       return next

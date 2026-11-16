@@ -589,9 +589,20 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
 
     const eligibility = await requireEligibleRuntimeNode(connection.db, workspace.id, node.id)
     expect(eligibility.signingKeyFingerprint).toBe(fingerprintOf(fakeKey('signing-v2')))
-    expect(await activeRuntimeNodeSigningKey(connection.db, workspace.id, node.id)).toMatchObject({
+    let statements = 0
+    const counting = new Proxy(connection.db, {
+      get(target, property, receiver) {
+        const value = Reflect.get(target, property, receiver)
+        if (property === 'select') statements += 1
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    expect(await activeRuntimeNodeSigningKey(counting, workspace.id, node.id)).toEqual({
+      fingerprint: fingerprintOf(fakeKey('signing-v2')),
       publicKey: fakeKey('signing-v2'),
     })
+    // The node, then its signing key's fingerprint and public key together.
+    expect(statements).toBe(2)
   })
 
   test('revocation stops eligibility and leaves everything else intact', async () => {

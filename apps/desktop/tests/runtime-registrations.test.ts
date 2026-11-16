@@ -218,3 +218,49 @@ describe('Dev Runtime host registrations across recomposition', () => {
     })
   })
 })
+
+describe('a retired composition is disposed', () => {
+  test('recomposing disposes the previous result once, after its registrations are gone', () => {
+    const w = world()
+    const disposed: string[] = []
+    const compose = (label: string) =>
+      w.registrar.compose(({ authority: registered }) => {
+        registered.registerCommandProvider('dev.project.list', () => ({ items: [] }))
+        return {
+          label,
+          dispose() {
+            disposed.push(`${label}:${w.authority.registeredOperations().length}`)
+          },
+        }
+      })
+    compose('A')
+    expect(disposed).toEqual([])
+    compose('B')
+    // A's providers were retired before A was disposed.
+    expect(disposed).toEqual(['A:0'])
+    w.registrar.retire()
+    w.registrar.retire()
+    expect(disposed).toEqual(['A:0', 'B:0'])
+  })
+
+  test('a dispose that throws still retires and lets the next composition in', async () => {
+    const w = world()
+    w.registrar.compose(({ authority: registered }) => {
+      registered.registerCommandProvider('dev.project.list', () => ({ items: [] }))
+      return {
+        dispose() {
+          throw new Error('broken dispose')
+        },
+      }
+    })
+    const errors = console.error
+    console.error = () => undefined
+    try {
+      w.composeRuntime('B')
+    } finally {
+      console.error = errors
+    }
+    expect((await w.dispatch('dev.project.list')).ok).toBe(true)
+    expect(w.calls).toEqual(['B:project.list'])
+  })
+})

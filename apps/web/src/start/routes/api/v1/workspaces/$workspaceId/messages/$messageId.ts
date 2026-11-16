@@ -2,13 +2,7 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { withRequestScope } from '../../../../../../../server/request-scope'
 import type { ApiMessageResponse } from '@adea-ai/api-client'
 import { isSealedMessageBody, type SealedMessageBody } from '@adea-ai/types'
-import {
-  deleteMessage,
-  editMessage,
-  getChannelForUser,
-  getGroupMessageForUser,
-  getMessageForUser,
-} from '@adea-ai/db'
+import { deleteMessage, editMessage, getMessageForUser } from '@adea-ai/db'
 
 import {
   conversationErrorResponse,
@@ -42,31 +36,15 @@ async function get(request: Request, { params }: Context) {
   if (!(await authorizeWorkspace(resolution.principal, 'workspace.read', workspaceId)).allowed)
     return workspaceUnavailableResponse(request)
   try {
-    // Group messages additionally pass their join point: earlier entries
-    // answer exactly like missing ones.
-    const preview = await getMessageForUser(
-      applicationDatabase(),
-      workspaceId,
-      messageId,
-      resolution.principal
-    )
-    const previewChannel = await getChannelForUser(
-      applicationDatabase(),
-      workspaceId,
-      preview.channelId,
-      resolution.principal
-    )
+    // One snapshot checks channel access, thread ancestry and, for a group, the reader's join
+    // point: earlier group entries answer exactly like missing ones.
     const payload: ApiMessageResponse = {
-      message:
-        previewChannel.kind === 'group'
-          ? await getGroupMessageForUser(
-              applicationDatabase(),
-              workspaceId,
-              preview.channelId,
-              messageId,
-              resolution.principal
-            )
-          : preview,
+      message: await getMessageForUser(
+        applicationDatabase(),
+        workspaceId,
+        messageId,
+        resolution.principal
+      ),
     }
     return workspaceJsonResponse(payload, resolution, request, {
       headers: { 'cache-control': 'private, no-store' },

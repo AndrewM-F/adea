@@ -118,7 +118,13 @@ export function createRelaySession(options: {
   const now = options.now ?? (() => new Date())
   const base = `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/relay`
 
-  async function record(): Promise<RelaySessionRecord> {
+  /**
+   * First calls that race share one creation, so the session never makes two keys and keeps only
+   * the last. A kept record is read fresh each time: another tab may have pinned a primary since.
+   */
+  let creating: Promise<RelaySessionRecord> | undefined
+
+  async function create(): Promise<RelaySessionRecord> {
     const stored = await options.store.load()
     if (stored) return stored
     const pair = await generateRelaySigningKeyPair('session')
@@ -128,6 +134,15 @@ export function createRelaySession(options: {
     }
     await options.store.save(created)
     return created
+  }
+
+  async function record(): Promise<RelaySessionRecord> {
+    const stored = await options.store.load()
+    if (stored) return stored
+    creating ??= create().finally(() => {
+      creating = undefined
+    })
+    return creating
   }
 
   async function storedKeyring(): Promise<unknown> {

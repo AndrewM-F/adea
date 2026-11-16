@@ -1,8 +1,5 @@
 import type { AgentSummary, ArtifactSummary, OpenedMessage, TaskSummary } from '@adea-ai/types'
-import {
-  ConversationAvatar,
-  MessageBody as SharedMessageBody,
-} from '@adea-ai/ui/components/conversation'
+import { MessageBody as SharedMessageBody } from '@adea-ai/ui/components/conversation'
 import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
 import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -18,6 +15,7 @@ import {
 } from '@adea-ai/ui/components/ui/message'
 import { LockKeyhole, MessageSquareReply, Pencil, RotateCcw, Trash2 } from 'lucide-solid'
 import {
+  children as resolveChildren,
   createEffect,
   createMemo,
   createSignal,
@@ -32,8 +30,12 @@ import type { PrivateContentResolver } from './platform'
 import { artifactAttachment } from './artifact-attachment'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { agentAvatarSrc } from './agent-avatars'
-import { AvatarContent } from './conversation-avatar'
+import { ConversationAvatar } from './conversation-avatar'
 import type { RowSizeMemory } from './row-size-memory'
+import { staticIcon } from './static-icon'
+
+// Every row with a thread action draws this icon; it is built once and copied.
+const threadIcon = staticIcon(MessageSquareReply)
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
@@ -211,6 +213,22 @@ function RowBody(props: { message: OpenedMessage; privateContent?: PrivateConten
   )
 }
 
+/**
+ * The shared header reads `avatar` and `time` twice each (to decide whether to
+ * draw them, then to draw them), and a JSX prop is built on each read. Built once
+ * here, both reads get the same nodes instead of a detached second avatar and
+ * time per row that the reactive graph kept alive for the life of the row.
+ */
+function RowHeader(props: { avatar: JSX.Element; time: JSX.Element; children: JSX.Element }) {
+  const avatar = resolveChildren(() => props.avatar)
+  const time = resolveChildren(() => props.time)
+  return (
+    <MessageHeader avatar={avatar()} time={time()}>
+      {props.children}
+    </MessageHeader>
+  )
+}
+
 export function MessageRow(props: {
   /** Memoized id-keyed lookup — one map per surface, shared across all rows. */
   agents: ReadonlyMap<string, AgentSummary>
@@ -327,19 +345,17 @@ export function MessageRow(props: {
           when={own()}
           fallback={
             <>
-              <MessageHeader
+              <RowHeader
                 avatar={
-                  <ConversationAvatar kind={props.message.sender.kind}>
-                    <AvatarContent
-                      kind={props.message.sender.kind}
-                      avatarRef={agentAvatarSrc(senderAgent())}
-                    />
-                  </ConversationAvatar>
+                  <ConversationAvatar
+                    kind={props.message.sender.kind}
+                    avatarRef={agentAvatarSrc(senderAgent())}
+                  />
                 }
                 time={time()}
               >
                 {label()}
-              </MessageHeader>
+              </RowHeader>
               <MessageContent>
                 {body()}
                 {extras()}
@@ -375,7 +391,7 @@ export function MessageRow(props: {
                 onPointerEnter={() => props.onThreadIntent?.(props.message.id)}
                 onFocus={() => props.onThreadIntent?.(props.message.id)}
               >
-                <MessageSquareReply />
+                {threadIcon()}
               </MessageAction>
             </Show>
             <Show when={props.onEdit && !props.message.deleted}>

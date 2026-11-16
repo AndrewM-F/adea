@@ -278,21 +278,50 @@ type ResultState = {
    */
   lastSequence: Map<string, bigint>
   streams: Set<string>
+  /** The newest event folded in; the parsed output is cached on it. */
+  last: object
 }
 
+/**
+ * The parsed and redacted output of one command, by the newest event it was built
+ * from. A command's output is the join of every chunk still retained, so it is
+ * parsed once per change of that join, not once per chunk and not again on the
+ * next frame when nothing reached it; the raw text is compared, so an eviction
+ * that shortens the join never reuses a stale answer.
+ */
+const terminalShown = new WeakMap<
+  object,
+  Readonly<{
+    raw: string
+    text: string
+    spans: ChatTerminalResult['spans']
+    cut: boolean
+  }>
+>()
+
 function terminalDisplay(state: ResultState, next: ChatTerminalResult): ChatTerminalResult {
-  // The raw text is the joined chunks, so a sequence split between two chunks is
-  // whole here; one the output still ends inside is held back until it is.
-  const parsed = parseTerminalOutput(state.raw)
-  const shown = redactDisplay(parsed.text, TERMINAL_TEXT_LIMIT, {
-    layout: true,
-    trace: parsed.spans.length > 0,
-  })
+  let shown = terminalShown.get(state.last)
+  if (shown === undefined || shown.raw !== state.raw) {
+    // The raw text is the joined chunks, so a sequence split between two chunks is
+    // whole here; one the output still ends inside is held back until it is.
+    const parsed = parseTerminalOutput(state.raw)
+    const redacted = redactDisplay(parsed.text, TERMINAL_TEXT_LIMIT, {
+      layout: true,
+      trace: parsed.spans.length > 0,
+    })
+    shown = {
+      raw: state.raw,
+      text: redacted.text,
+      spans: redacted.sources === undefined ? [] : followRedaction(parsed.spans, redacted.sources),
+      cut: redacted.truncated || state.raw.length >= TERMINAL_RAW_LIMIT,
+    }
+    terminalShown.set(state.last, shown)
+  }
   return {
     ...next,
     text: shown.text,
-    spans: shown.sources === undefined ? [] : followRedaction(parsed.spans, shown.sources),
-    cut: shown.truncated || state.raw.length >= TERMINAL_RAW_LIMIT,
+    spans: shown.spans,
+    cut: shown.cut,
     streams: [...state.streams] as ChatTerminalResult['streams'],
   }
 }
@@ -427,6 +456,10 @@ export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnPr
   const reasoning = new Map<string, ReasoningState>()
   const methods = new Map<string, MethodState>()
   const results = new Map<string, ResultState>()
+  // Every result entry is written once, after the whole window was folded: a
+  // command's output used to be re-parsed and re-redacted over its whole joined
+  // text for every chunk, which made a long-running command quadratic per frame.
+  const resultStates: ResultState[] = []
   const foldResult = (turn: OpenTurn, item: ChatTranscriptItem) => {
     const result = item.result as ChatResult
     const identity = resultIdentity(result)
@@ -448,14 +481,17 @@ export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnPr
         raw: chunk.replace(/\r\n?/g, '\n').slice(0, TERMINAL_RAW_LIMIT),
         lastSequence: new Map(chunk === '' ? [] : [[stream, sequence]]),
         streams: new Set(result.type === 'terminal' ? result.streams : []),
+        last: item.event ?? item,
       }
-      if (result.type === 'terminal') state.result = terminalDisplay(state, result)
-      turn.entries.push({ type: 'result', id: item.id, result: state.result, eventIds: [item.id] })
+      // Reserved here, drawn by `settleResults`.
+      turn.entries.push(FOLDED)
+      resultStates.push(state)
       if (key !== undefined) results.set(key, state)
       index(item.id, item.id)
       return
     }
     known.eventIds.push(item.id)
+    known.last = item.event ?? item
     index(item.id, known.id)
     if (result.type === 'terminal') {
       const previous = known.result as ChatTerminalResult
@@ -473,7 +509,7 @@ export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnPr
       const advances =
         !resultSettled(previous) && TERMINAL_RANK[result.phase] >= TERMINAL_RANK[previous.phase]
       const base = advances ? result : previous
-      known.result = terminalDisplay(known, {
+      known.result = {
         ...base,
         ...(base.command === undefined && (result.command ?? previous.command) !== undefined
           ? { command: (result.command ?? previous.command)! }
@@ -485,14 +521,18 @@ export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnPr
         (result.durationMs ?? previous.durationMs) !== undefined
           ? { durationMs: (result.durationMs ?? previous.durationMs)! }
           : {}),
-      })
+      }
     } else if (!resultSettled(known.result)) known.result = result
-    known.entries[known.at] = {
-      type: 'result',
-      id: known.id,
-      result: known.result,
-      eventIds: [...known.eventIds],
-    }
+  }
+  const settleResults = () => {
+    for (const state of resultStates)
+      state.entries[state.at] = {
+        type: 'result',
+        id: state.id,
+        result:
+          state.result.type === 'terminal' ? terminalDisplay(state, state.result) : state.result,
+        eventIds: state.eventIds,
+      }
   }
   const calls = new Map<string, CallState>()
   const callStates: CallState[] = []
@@ -1048,6 +1088,7 @@ export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnPr
     index(item.id, item.id)
   }
   flushDelta()
+  settleResults()
   nestCalls()
   for (const turn of turns)
     if (turn.entries.includes(FOLDED))

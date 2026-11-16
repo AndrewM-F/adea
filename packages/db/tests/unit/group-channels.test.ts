@@ -698,6 +698,7 @@ describe('resolveAdmissionWindow binds every identity and revision field', () =>
 
 describe('canonical loaders over a chainable select surface', () => {
   const admissionRow = {
+    channelId: 'grp_1',
     authGrantId: 'gra_alice',
     authGroupId: 'grp_1',
     authRevision: 1,
@@ -707,6 +708,7 @@ describe('canonical loaders over a chainable select surface', () => {
     userId: 'usr_alice',
   }
   const agentRow = {
+    channelId: 'grp_1',
     agentId: 'agt_doc',
     authGrantId: 'gra_doc',
     authGroupId: 'grp_1',
@@ -716,6 +718,7 @@ describe('canonical loaders over a chainable select surface', () => {
     principalKind: 'agent',
   }
   const audienceRow = {
+    channelId: 'grp_1',
     expiresAt: null,
     grantId: 'gra_alice',
     issuedAt: ISSUED,
@@ -724,6 +727,7 @@ describe('canonical loaders over a chainable select surface', () => {
     userId: 'usr_alice',
   }
   const enlistmentRow = {
+    channelId: 'grp_1',
     agentId: 'agt_doc',
     expiresAt: null,
     grantId: 'gra_doc',
@@ -732,6 +736,7 @@ describe('canonical loaders over a chainable select surface', () => {
     revision: 2,
   }
   const sharingRow = {
+    channelId: 'grp_1',
     agentId: null,
     expiresAt: null,
     grantId: 'gra_share',
@@ -791,6 +796,33 @@ describe('canonical loaders over a chainable select surface', () => {
     const sharing = await loadGroupSharingGrants(database, 'wsp_adea', 'grp_1')
     expect(sharing).toHaveLength(1)
     expect(sharing[0]).toMatchObject({ scope: 'earlier_history' })
+  })
+
+  test('resolveGroupLeadAgentId reads which effective agents lead in one statement', async () => {
+    // Three effective agents, one of them the lead.
+    const admitted = (agentId: string) => ({ ...agentRow, agentId, authGrantId: `gra_${agentId}` })
+    const enlisted = (agentId: string) => ({ ...enlistmentRow, agentId, grantId: `gra_${agentId}` })
+    const crowded = {
+      ...tables,
+      admissions: [admissionRow, agentRow, admitted('agt_two'), admitted('agt_three')],
+      enlistment: [enlistmentRow, enlisted('agt_two'), enlisted('agt_three')],
+    }
+    let agentReads = 0
+    const base = fakeDatabase(crowded) as unknown as {
+      select: () => { from: (table: unknown) => unknown }
+    }
+    const counting = {
+      select: () => ({
+        from: (table: unknown) => {
+          if (table === agents) agentReads += 1
+          return base.select().from(table)
+        },
+      }),
+    } as never
+    expect(await resolveGroupLeadAgentId(counting, 'wsp_adea', 'grp_1', NOW)).toBe('agt_doc')
+    // One read resolves the roster's agent homes; one resolves which agents lead. Before, the
+    // second read ran once per effective agent.
+    expect(agentReads).toBe(2)
   })
 
   test('resolveGroupLeadAgentId honors exactly one effective enlisted lead', async () => {

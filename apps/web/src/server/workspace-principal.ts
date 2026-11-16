@@ -2,7 +2,7 @@ import { authDatabaseConnectionForRequest } from './auth-database'
 import 'server-only'
 
 import type { AuthResult } from '@adea-ai/auth'
-import { createAuthServerAdapter } from '@adea-ai/auth/server'
+import { createAuthServerAdapter, DesktopSessionRefusedError } from '@adea-ai/auth/server'
 import {
   claimTemporaryUserSession,
   createTemporaryUserSession,
@@ -13,8 +13,9 @@ import type { UserPrincipalRef } from '@adea-ai/types'
 import { applicationDatabase } from './database'
 import { emailAllowlistConfigured, isAllowedEmail } from './allowed-emails'
 import { desktopPrincipalMapping, resolveDesktopSessionPrincipal } from './desktop-auth'
+import { withDesktopWorkspaceCors } from './desktop-workspace'
 import { resolveOrProvisionDesktopPrincipal } from './desktop-principal'
-import { registerRequestCleanup } from './request-scope'
+import { registerRequestCleanup, RequestAnsweredError } from './request-scope'
 import {
   createTemporaryCredential,
   digestTemporaryCredential,
@@ -38,9 +39,48 @@ export type WorkspacePrincipalResolution = Readonly<{
   temporary: boolean
 }>
 
+/**
+ * The session store or database could not say who is asking. It is not a refusal: the answer is
+ * 503, so a desktop or browser keeps its session and retries, where a 401 would sign it out.
+ * Inside `withRequestScope` it answers the request by itself.
+ */
+export class WorkspacePrincipalUnavailableError extends RequestAnsweredError {
+  constructor(request: Request, options?: ErrorOptions) {
+    super(
+      withDesktopWorkspaceCors(
+        Response.json(
+          { code: 'session_unavailable', message: 'Session service is unavailable' },
+          { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '5' } }
+        ),
+        request
+      ),
+      'The session service is unavailable',
+      options
+    )
+    this.name = 'WorkspacePrincipalUnavailableError'
+  }
+}
+
+/**
+ * Who is asking: a principal, or null when the request carries no credential this service accepts
+ * (answer 401). A failure to look the credential up throws `WorkspacePrincipalUnavailableError`
+ * (answer 503) instead of reading as "no principal".
+ */
 export async function resolveWorkspacePrincipal(
   request: Request,
   options: Readonly<{ createTemporary?: boolean }> = {}
+): Promise<WorkspacePrincipalResolution | null> {
+  try {
+    return await resolvePrincipal(request, options)
+  } catch (error) {
+    if (error instanceof WorkspacePrincipalUnavailableError) throw error
+    throw new WorkspacePrincipalUnavailableError(request, { cause: error })
+  }
+}
+
+async function resolvePrincipal(
+  request: Request,
+  options: Readonly<{ createTemporary?: boolean }>
 ): Promise<WorkspacePrincipalResolution | null> {
   const database = applicationDatabase()
   if (request.headers.get('authorization')?.startsWith('Desktop ')) {
@@ -61,8 +101,10 @@ export async function resolveWorkspacePrincipal(
             temporary: false,
           })
         : null
-    } catch {
-      return null
+    } catch (error) {
+      // A refused credential is no principal; a store that cannot answer is not a refusal.
+      if (error instanceof DesktopSessionRefusedError) return null
+      throw error
     }
   }
   const credential = readTemporaryCredential(request)

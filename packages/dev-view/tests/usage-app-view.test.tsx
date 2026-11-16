@@ -10,6 +10,7 @@ import type { DevRuntimeService } from '../src/platform'
 GlobalRegistrator.register()
 
 const { render } = await import('solid-js/web')
+const { Suspense } = await import('solid-js')
 const { UsageApp } = await import('../src/usage-app/app')
 
 const scope = {
@@ -138,5 +139,46 @@ describe('Usage app view (#251)', () => {
     view.button('Try again')?.click()
     await waitFor(() => view.text().includes('By agent'), 'the report after a retry')
     expect(view.text()).not.toContain('Usage is unavailable')
+  })
+
+  // The app sits under the workspace's per-view Suspense boundary. A Refresh, or a new period,
+  // re-reads the reports; each read suspended that boundary, so the whole app was swapped for the
+  // workspace loading state and back (and the period's own scanning state never showed).
+  test('a refresh or a new period never suspends the view', async () => {
+    const { runtime, release } = fakeRuntime({ holdWeekly: true })
+    let fallbacks = 0
+    const Fallback = () => {
+      fallbacks += 1
+      return <p>Loading</p>
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(
+        () => (
+          <Suspense fallback={<Fallback />}>
+            <UsageApp runtime={runtime} storage={storage} />
+          </Suspense>
+        ),
+        container
+      )
+    )
+    const text = () => container.textContent ?? ''
+    const button = (label: string) =>
+      [...container.querySelectorAll('button')].find((candidate) =>
+        candidate.textContent?.includes(label)
+      )
+    await waitFor(() => text().includes('By agent'), 'the daily report')
+    const shownBefore = fallbacks
+    const app = container.firstElementChild
+    button('Refresh')?.click()
+    await waitFor(() => !text().includes('Reading transcripts…'), 'the refreshed report')
+    expect(text()).toContain('By agent')
+    button('Week')?.click()
+    await waitFor(() => text().includes('Reading transcripts from your agents'), 'scanning')
+    release()
+    await waitFor(() => text().includes('By agent'), 'the weekly report')
+    expect(fallbacks).toBe(shownBefore)
+    expect(container.firstElementChild).toBe(app)
   })
 })

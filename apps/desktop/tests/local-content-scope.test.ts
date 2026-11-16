@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCommandSurface } from '../shell/src/commands'
@@ -137,3 +137,36 @@ for (const operations of [
     expect(results.filter((result) => !result.ok)).toHaveLength(1)
   })
 }
+
+test('a ref stored with the pre-Adea synchronized policy reads as adea_e2ee_sync', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adea-local-legacy-policy-test-'))
+  const invoke = createCommandSurface(dir, { authorizedWorkspaceId: () => 'workspace-a' })
+  const legacy = { ...createInput, synchronizationPolicy: 'agent_hq_e2ee_sync' }
+  // New writes store the new spelling even when an older renderer sends the old one.
+  expect(await invoke('local_content_create', { input: legacy })).toMatchObject({
+    ok: true,
+    value: { synchronizationPolicy: 'adea_e2ee_sync' },
+  })
+  // An index written by an earlier build still says agent_hq_e2ee_sync on disk.
+  const indexFile = join(dir, 'local-content', 'index.json')
+  const index = JSON.parse(readFileSync(indexFile, 'utf8'))
+  index[id].synchronizationPolicy = 'agent_hq_e2ee_sync'
+  writeFileSync(indexFile, JSON.stringify(index))
+  expect(
+    await invoke('local_content_read', { input: { contentId: id, workspaceId: 'workspace-a' } })
+  ).toMatchObject({
+    ok: true,
+    value: {
+      contentRef: { synchronizationPolicy: 'adea_e2ee_sync' },
+      plaintext: 'synthetic private content',
+    },
+  })
+  expect(
+    await invoke('local_content_update', {
+      input: { contentId: id, workspaceId: 'workspace-a', expectedRevision: 1, plaintext: 'next' },
+    })
+  ).toMatchObject({ ok: true, value: { synchronizationPolicy: 'adea_e2ee_sync', revision: 2 } })
+  expect(JSON.parse(readFileSync(indexFile, 'utf8'))[id].synchronizationPolicy).toBe(
+    'adea_e2ee_sync'
+  )
+})

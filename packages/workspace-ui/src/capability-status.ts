@@ -1,6 +1,6 @@
 import type { CapabilitySnapshot, CapabilityState, CapabilityStatus } from './platform'
 
-export type CapabilityTone = 'ready' | 'attention' | 'blocked'
+type CapabilityTone = 'ready' | 'attention' | 'blocked'
 
 /**
  * How a capability state is presented. Kept as a pure mapping so the rendering

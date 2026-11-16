@@ -144,7 +144,7 @@ export const REUSABLE_PORT = '55432'
 const COMPOSE_VOLUME_KEY = 'agent-hq-postgres-data'
 
 /** The database the Compose stack initialises. */
-const COMPOSE_DATABASE = 'agent_hq'
+const COMPOSE_DATABASE = 'adea'
 
 /**
  * Reads the requested resource mode.

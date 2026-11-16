@@ -33,6 +33,7 @@ import { installedExternalTerminals, type ExternalTerminal } from './external-te
 import { DICTATION_LABEL, type Dictation } from './dictation'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
+import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
 import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
@@ -545,10 +546,15 @@ export function createCommandSurface(
   const contentIndexFile = join(contentDir, 'index.json')
   type ContentRef = Record<string, unknown> & { id: string; workspaceId: string }
   function contentIndex(): Record<string, ContentRef> {
-    const index = readStateFile(contentIndexFile, {})
-    return index && typeof index === 'object' && !Array.isArray(index)
-      ? (index as Record<string, ContentRef>)
-      : {}
+    const stored = readStateFile(contentIndexFile, {})
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
+    const index = stored as Record<string, ContentRef>
+    // Refs written before the rename say `agent_hq_e2ee_sync`; they read as `adea_e2ee_sync`.
+    for (const ref of Object.values(index)) {
+      const policy = normalizeContentSynchronizationPolicy(ref?.synchronizationPolicy)
+      if (policy) ref.synchronizationPolicy = policy
+    }
+    return index
   }
   function writeContentIndex(index: Record<string, ContentRef>): void {
     writeFileAtomicSync(contentIndexFile, JSON.stringify(index))
@@ -842,7 +848,9 @@ export function createCommandSurface(
         digestSha256: '',
         sensitivity: input.sensitivity,
         storagePolicy: input.storagePolicy,
-        synchronizationPolicy: input.synchronizationPolicy,
+        synchronizationPolicy:
+          normalizeContentSynchronizationPolicy(input.synchronizationPolicy) ??
+          input.synchronizationPolicy,
         availability: 'available',
         schemaVersion: 1,
         keyVersion: 1,

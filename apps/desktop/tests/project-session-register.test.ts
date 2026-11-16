@@ -1378,3 +1378,123 @@ describe('workspace deletion session detachment', () => {
     }
   })
 })
+
+describe('project/session authority rows', () => {
+  const sessionAt = (index: number, version = 1): RuntimeSession => ({
+    ...session,
+    id: `00000000-0000-4000-8000-${(index + 256).toString(16).padStart(12, '0')}`,
+    version,
+  })
+  const openRuntime = (dataDir: string) =>
+    registerProjectSessionRuntime({ authority: { registerCommandProvider() {} }, dataDir, scope })
+  const inspect = (dataDir: string) => {
+    const db = new Database(authorityFile(dataDir), { readonly: true })
+    try {
+      const row = db
+        .query(
+          'SELECT schema_version AS schemaVersion, saved_at AS savedAt, payload FROM durable_store_records'
+        )
+        .get() as { schemaVersion: number; savedAt: string; payload: string }
+      const items = db.query('SELECT id FROM durable_store_items ORDER BY seq').all() as {
+        id: string
+      }[]
+      return { row, items: items.map((item) => item.id) }
+    } finally {
+      db.close()
+    }
+  }
+
+  test('a session update writes that session alone, not the row holding every session', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-rows-'))
+    try {
+      const runtime = openRuntime(dataDir)
+      runtime.upsertProject(project)
+      for (let index = 0; index < 20; index += 1) runtime.upsertSession(sessionAt(index))
+      const before = inspect(dataDir)
+      runtime.upsertSession(sessionAt(7, 2))
+      const after = inspect(dataDir)
+      // The authority row is untouched by a session write and holds no session.
+      expect(after.row.savedAt).toBe(before.row.savedAt)
+      expect((JSON.parse(after.row.payload) as { sessions: unknown[] }[])[0]!.sessions).toEqual([])
+      expect(after.row.schemaVersion).toBe(3)
+      expect(after.items).toEqual(Array.from({ length: 20 }, (_, index) => sessionAt(index).id))
+      // Reopened, every session is back in its original order, the update included.
+      const reopened = openRuntime(dataDir)
+      expect(reopened.getSession(sessionAt(7).id)?.version).toBe(2)
+      const listed = provider(reopened, 'dev.session.list')(command({ limit: 100 })) as {
+        items: RuntimeSession[]
+      }
+      expect(listed.items.map((item) => item.id).toSorted()).toEqual(after.items.toSorted())
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a store written with every session in its row is read, then moved to rows in one step', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-rows-migrate-'))
+    try {
+      const sessions = [sessionAt(1), sessionAt(2), sessionAt(3)]
+      const directory = join(dataDir, 'dev-runtime', 'project-session')
+      const file = join(
+        directory,
+        `authority-v2-${createHash('sha256')
+          .update(JSON.stringify([scope.accountId, scope.workspaceId, scope.runtimeNodeId]))
+          .digest('hex')}.sqlite3`
+      )
+      // What a build before rows wrote: schema 2, every session inside the authority row.
+      createDurableSqliteStore({
+        file,
+        schemaVersion: 2,
+        label: 'project/session authority',
+        scope,
+      }).save([
+        {
+          scope,
+          projects: [
+            { projectId: project.id, repoIds: project.repoIds, lifecycle: 'ready', version: 1 },
+          ],
+          sessions,
+          archiveRecords: [],
+          sessionCreates: [],
+        },
+      ])
+      const runtime = openRuntime(dataDir)
+      for (const stored of sessions) expect(runtime.getSession(stored.id)?.id).toBe(stored.id)
+      const moved = inspect(dataDir)
+      expect(moved.row.schemaVersion).toBe(3)
+      expect(moved.items).toEqual(sessions.map((stored) => stored.id))
+      expect((JSON.parse(moved.row.payload) as { sessions: unknown[] }[])[0]!.sessions).toEqual([])
+      // A build that only knows schema 2 refuses the moved store instead of reading no sessions.
+      expect(() =>
+        createDurableSqliteStore({
+          file,
+          schemaVersion: 2,
+          label: 'project/session authority',
+          scope,
+        }).load()
+      ).toThrow()
+      // Opening again reads the rows; nothing is moved twice.
+      const again = openRuntime(dataDir)
+      for (const stored of sessions) expect(again.getSession(stored.id)?.id).toBe(stored.id)
+      again.upsertSession({ ...sessions[1]!, version: 2 })
+      expect(openRuntime(dataDir).getSession(sessions[1]!.id)?.version).toBe(2)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  test('a refused write leaves the stored sessions and the cache as they were', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-rows-refused-'))
+    try {
+      const runtime = openRuntime(dataDir)
+      runtime.upsertProject(project)
+      runtime.upsertSession(sessionAt(1))
+      // A stale version is refused before anything is written.
+      expectCode(() => runtime.upsertSession(sessionAt(1, 1)), 'stale_version')
+      expect(inspect(dataDir).items).toEqual([sessionAt(1).id])
+      expect(runtime.getSession(sessionAt(1).id)?.version).toBe(1)
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+})

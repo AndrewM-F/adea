@@ -40,17 +40,10 @@ import {
   RefreshCw,
   SlidersHorizontal,
 } from 'lucide-solid'
-import {
-  For,
-  Match,
-  Show,
-  Switch as Branch,
-  createMemo,
-  createResource,
-  createSignal,
-} from 'solid-js'
+import { For, Match, Show, Switch as Branch, createMemo, createSignal } from 'solid-js'
 
 import type { DevRuntimeService } from '../platform'
+import { createShownResource } from '../shown-resource'
 import { CcusageMark } from './ccusage-mark'
 import { StackedBars } from './stacked-bars'
 import { createUsageClient, UsageClientError, type UsageClient } from './client'
@@ -156,7 +149,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
   const [enabling, setEnabling] = createSignal(false)
   const [statusError, setStatusError] = createSignal<string>()
 
-  const [status, { mutate: setStatus, refetch: refetchStatus }] = createResource(async () => {
+  const [status, { mutate: setStatus, refetch: refetchStatus }] = createShownResource(async () => {
     setStatusError(undefined)
     try {
       return await props.client.status()
@@ -185,12 +178,18 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
       return props.client.report({ ...request, refresh })
     }
   }
-  const [report] = createResource(query, fetcher())
+  // Any report stays shown while the next loads, so a Refresh or a new period never suspends the
+  // view; `shown` below drops one that no longer answers the current query.
+  const [report] = createShownResource(query, fetcher(), { identity: 'any' })
   // The tiles and table always read the daily report, so switching period keeps them steady.
-  const [daily] = createResource(() => {
-    const current = query()
-    return current ? { ...current, granularity: 'daily' as const } : undefined
-  }, fetcher())
+  const [daily] = createShownResource(
+    () => {
+      const current = query()
+      return current ? { ...current, granularity: 'daily' as const } : undefined
+    },
+    fetcher(),
+    { identity: 'any' }
+  )
   // A resource read throws once it has failed, so the view reads these instead: the value only
   // when it loaded and still answers the current query (a new period or range shows the scanning
   // state rather than the previous report under the new labels).

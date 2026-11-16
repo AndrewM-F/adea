@@ -28,7 +28,7 @@ import {
   type ImportedCookie,
   type LaneCookieStore,
 } from './cookie-import'
-import { detectCookieSources } from './cookie-sources'
+import { detectCookieSources, type KeychainSecretReader } from './cookie-sources'
 import { createLaneDiagnostics, type LaneDiagnostics } from './diagnostics'
 import {
   BrowserLaneError,
@@ -201,7 +201,7 @@ export type BrowserProvidersInput = Readonly<{
    */
   cookieSourceHomeDir?: () => string
   /** Keychain read for the Chromium family; defaults to the host's own. */
-  keychainSecret?: (service: string) => string | null
+  keychainSecret?: KeychainSecretReader
   /**
    * Cookie import (#610). The plan/commit pair needs a reader over a detected
    * source and a store over the lane's own profile; without this seam both

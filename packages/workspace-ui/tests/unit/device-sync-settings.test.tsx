@@ -625,3 +625,31 @@ describe('device sync copy helpers', () => {
     expect(lastSyncedPhrase('2026-10-30T12:00:00Z', now)).toBe('Last synced yesterday.')
   })
 })
+
+test('the status poll waits while the window is hidden and reads again on return', async () => {
+  const { service, calls } = fakeService()
+  const intervals: Array<() => void> = []
+  const realSetInterval = globalThis.setInterval
+  globalThis.setInterval = ((callback: () => void) => {
+    intervals.push(callback)
+    return 0
+  }) as unknown as typeof setInterval
+  try {
+    mount(() => <DeviceSyncSettings service={service} />)
+  } finally {
+    globalThis.setInterval = realSetInterval
+  }
+  await waitFor(() => calls.length === 1, 'the first status')
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+  try {
+    for (const poll of intervals) poll()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(calls).toEqual(['status'])
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => calls.length === 2, 'a status read on return')
+  } finally {
+    // The document's own getter answers again.
+    delete (document as { visibilityState?: unknown }).visibilityState
+  }
+})

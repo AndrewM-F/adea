@@ -134,53 +134,6 @@ export async function proxyMarketplaceCatalog(
   )
 }
 
-export async function proxyMarketplaceInstallPlan(
-  input: Readonly<{
-    pluginId: string
-    releaseId: string
-    instanceId: string
-    requestedHarness: string
-    workspaceIdentity: Readonly<{ userId: string; workspaceId: string }>
-  }>,
-  inbound: InboundCorrelation = {},
-  dependencies: MarketplaceProxyDependencies = {}
-): Promise<Response> {
-  const credential = await marketplaceCredential('marketplace:install', dependencies)
-  const requestId = inbound.requestId ?? identifier('req')
-  const traceId = inbound.traceId ?? identifier('trc')
-  const commandId = identifier('cmd')
-  // Installations are tracked under the authenticated scope, so the identity
-  // in the payload names the same workspace as the envelope.
-  const payload = {
-    ...input,
-    workspaceIdentity: {
-      userId: input.workspaceIdentity.userId,
-      workspaceId: credential.workspaceId,
-    },
-  }
-  // The key hashes the payload, which names the workspace's own `wsp_`
-  // scope, so each workspace has its own plan namespace.
-  const idempotencyKey = `marketplace-plan:${sha256(canonicalJson(payload))}`
-  return proxyControlPlane(
-    credential,
-    '/v1/marketplace/install-plan',
-    {
-      caller: { servicePrincipalId },
-      commandId,
-      contractVersion,
-      correlation: { traceId },
-      idempotencyKey,
-      issuedAt: new Date().toISOString(),
-      operation: 'marketplace.install.plan',
-      payload,
-      payloadHash: sha256(canonicalJson(payload)),
-      requestId,
-      workspaceId: credential.workspaceId,
-    },
-    requestId
-  )
-}
-
 export async function proxyMarketplaceInstall(
   input: Readonly<{
     canonicalContentDigest: string

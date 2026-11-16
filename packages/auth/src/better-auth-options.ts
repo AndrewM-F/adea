@@ -77,6 +77,10 @@ export function createBetterAuthOptions({
       // Better Auth skips its origin and callback-URL checks when NODE_ENV is `test`. Pin
       // them on so the tests exercise the same checks production runs.
       disableOriginCheck: false,
+      // Better Auth checks the schema once per database handle, and every request builds its own
+      // handle, so the check would introspect the catalog on every auth request: two of the four
+      // statements of a session read. The deploy step migrates the schema before traffic.
+      database: { validateSchema: false },
       defaultCookieAttributes: {
         httpOnly: true,
         sameSite: 'lax',

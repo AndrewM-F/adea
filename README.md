@@ -60,6 +60,15 @@ bun run --cwd packages/db db:migrate
 `apps/web/.env.local` is ignored and must never be committed. The `DATABASE_URL`
 value is server-only; do not rename it to a `ADEA_PUBLIC_` or `VITE_` variable.
 
+The local database is `adea`, with the roles `adea_local_admin`, `adea_local_app`
+and `adea_local_migration`. A machine set up before the rename still has
+`agent_hq`, `agent_hq_local_admin`, `agent_hq_local_app` and
+`agent_hq_local_migration` in its Compose volume (the init scripts only run on an
+empty volume). Stop anything connected to it and run `bun run db:rename-local`
+once: it renames the database and roles in place, keeping every row, and updates
+the old URLs in `apps/web/.env`, `.env.local` and `.dev.vars`. It refuses rather
+than guesses when both old and new names exist, and is safe to run again.
+
 For a direct, non-Portless launch, use `PORT=3004 bun run dev`.
 
 - Home workspace: [https://adea.localhost/?scene=home](https://adea.localhost/?scene=home)

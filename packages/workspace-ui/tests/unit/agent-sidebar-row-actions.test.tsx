@@ -1,0 +1,169 @@
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { ChannelSummary } from '@adea-ai/types'
+
+GlobalRegistrator.register()
+
+const { delegateEvents, render } = await import('solid-js/web')
+// Solid delegates these on the document current when a module first loads; in a full run that
+// can be an earlier test file's document, so register them on this one.
+delegateEvents(['click', 'focusin', 'pointerover'])
+const { AgentSidebar } = await import('../../src/agent-sidebar')
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  dispose = undefined
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const settle = async () => {
+  for (let index = 0; index < 4; index += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+const channel = (id: string, title: string) =>
+  ({
+    id,
+    kind: 'group',
+    lifecycleState: 'active',
+    participants: [],
+    title,
+    updatedAt: '2026-08-30T12:00:00.000Z',
+    version: 1,
+    workspaceId: 'workspace-1',
+  }) as unknown as ChannelSummary
+
+const archived: string[] = []
+
+function renderSidebar(count: number) {
+  archived.length = 0
+  const channels = Array.from({ length: count }, (_, index) =>
+    channel(`c${index}`, `Topic ${index}`)
+  )
+  dispose = render(
+    () => (
+      <AgentSidebar
+        view="agent"
+        activeWorkspace={undefined}
+        host={{} as never}
+        agents={[]}
+        channelBusy={false}
+        mobileOpen
+        navigation={{ directAgentChannels: [], groupChannels: channels, projects: [] }}
+        readState={[]}
+        selectedChannelId={null}
+        onArchiveChannel={async (target) => {
+          archived.push(target.id)
+        }}
+        onCreateConversation={() => undefined}
+        onMarkAllRead={() => undefined}
+        onOpenAgents={() => undefined}
+        onRenameChannel={async () => undefined}
+        onSelectChannel={() => undefined}
+        onToggleMobile={() => undefined}
+      />
+    ),
+    document.body
+  )
+}
+
+const rowOf = (title: string) =>
+  [...document.querySelectorAll('.conventional-conversation-row')].find((row) =>
+    row.querySelector('[data-conventional-nav-item]')?.textContent?.includes(title)
+  ) as HTMLElement
+const control = (label: string) =>
+  document.querySelector<HTMLElement>(`button[aria-label="${label}"]`)!
+/** Mounted Kobalte menu triggers (placeholders carry no generated id). */
+const menuTriggers = () => document.querySelectorAll('[id*="dropdownmenu"][id$="-trigger"]')
+const menuItem = (name: string) =>
+  [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+    item.textContent?.includes(name)
+  )
+
+/** The attributes a control shows to CSS and assistive technology, without generated ids. */
+const markup = (element: Element) => {
+  const attributes = [...element.attributes]
+    .filter(
+      (attribute) => attribute.name !== 'id' && attribute.name !== 'data-row-action-placeholder'
+    )
+    .map((attribute) => `${attribute.name}=${attribute.value}`)
+    .toSorted()
+  return { tag: element.tagName, attributes, inner: element.innerHTML }
+}
+
+test('no row menu, tooltip or action button mounts until the row is used', async () => {
+  renderSidebar(40)
+  await settle()
+  expect(document.querySelectorAll('.conventional-conversation-row')).toHaveLength(40)
+  expect(menuTriggers()).toHaveLength(0)
+  expect(document.querySelectorAll('[data-row-action-placeholder]')).toHaveLength(80)
+  // Keyboard and screen-reader users still find both actions by name.
+  expect(control('Conversation options for Topic 7').getAttribute('aria-haspopup')).toBe('true')
+  expect(control('Delete Topic 7').tagName).toBe('BUTTON')
+
+  // A mouse over one row mounts that row's controls only.
+  rowOf('Topic 3').dispatchEvent(
+    new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })
+  )
+  await settle()
+  expect(menuTriggers()).toHaveLength(1)
+  expect(
+    control('Conversation options for Topic 3').hasAttribute('data-row-action-placeholder')
+  ).toBe(false)
+  expect(document.querySelectorAll('[data-row-action-placeholder]')).toHaveLength(78)
+
+  // A touch reports `over` with its press; it waits for the press itself.
+  rowOf('Topic 4').dispatchEvent(
+    new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' })
+  )
+  await settle()
+  expect(menuTriggers()).toHaveLength(1)
+})
+
+test('a placeholder draws the same control as the one that replaces it', async () => {
+  renderSidebar(2)
+  await settle()
+  const options = markup(control('Conversation options for Topic 1'))
+  const remove = markup(control('Delete Topic 1'))
+  ;(rowOf('Topic 1').querySelector('[data-conventional-nav-item]') as HTMLElement).focus()
+  await settle()
+  expect(menuTriggers()).toHaveLength(1)
+  expect(markup(control('Conversation options for Topic 1'))).toEqual(options)
+  expect(markup(control('Delete Topic 1'))).toEqual(remove)
+})
+
+test('the first press on a placeholder opens the menu or runs the action', async () => {
+  renderSidebar(3)
+  await settle()
+  control('Conversation options for Topic 2').click()
+  await settle()
+  expect(menuTriggers()).toHaveLength(1)
+  expect(menuItem('Rename')).toBeDefined()
+  // The open menu is the one the visible trigger owns: the row builds its controls once.
+  const trigger = control('Conversation options for Topic 2')
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  const menus = document.querySelectorAll('[role="menu"]')
+  expect(menus).toHaveLength(1)
+  expect(menus[0]!.id.startsWith(trigger.id.replace(/-trigger$/, ''))).toBe(true)
+
+  control('Delete Topic 0').click()
+  await settle()
+  expect(archived).toEqual(['c0'])
+  expect(document.activeElement).toBe(control('Delete Topic 0'))
+  expect(control('Delete Topic 0').hasAttribute('data-row-action-placeholder')).toBe(false)
+})
+
+test('keyboard focus on a placeholder moves to the real control', async () => {
+  renderSidebar(2)
+  await settle()
+  const placeholder = control('Conversation options for Topic 0')
+  placeholder.focus()
+  await settle()
+  const real = control('Conversation options for Topic 0')
+  expect(real).not.toBe(placeholder)
+  expect(real.hasAttribute('data-row-action-placeholder')).toBe(false)
+  expect(document.activeElement).toBe(real)
+})

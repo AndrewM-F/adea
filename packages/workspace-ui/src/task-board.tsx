@@ -1,6 +1,6 @@
 import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
 import { Play, Plus, Search, X } from 'lucide-solid'
-import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -24,6 +24,7 @@ import type { PrivateContentResolver } from './platform'
 import { TaskObjective } from './private-task-objective'
 import { ProjectIcon } from './project-icon'
 import { cancelTaskBackgroundLease } from './task-background-lease'
+import { TASK_LANE_PAGE, taskSearchText, windowTaskLanes } from './task-board-window'
 import type { TaskPanel } from './task-detail'
 import {
   kindOption,
@@ -130,30 +131,59 @@ export function TaskBoard(props: Props) {
     queued: props.onQueue,
   }
 
+  // Agent and project names are matched lower-cased; the maps are rebuilt only when the lists change.
+  const agentNames = createMemo(
+    () => new Map(props.agents.map((agent) => [agent.id, agent.name.toLowerCase()]))
+  )
+  const projectNames = createMemo(
+    () => new Map(props.projects.map((project) => [project.id, project.name.toLowerCase()]))
+  )
   const matches = (task: TaskSummary, needle: string) => {
-    if (!needle) return true
-    const agent = task.agentId ? agentById().get(task.agentId)?.name : undefined
-    const project = task.projectId ? projectById().get(task.projectId)?.name : undefined
-    return [task.title, task.objective, task.kind, task.priority, agent, project].some((value) =>
-      value?.toLowerCase().includes(needle)
-    )
+    if (taskSearchText(task).includes(needle)) return true
+    const agent = task.agentId ? agentNames().get(task.agentId) : undefined
+    if (agent?.includes(needle)) return true
+    const project = task.projectId ? projectNames().get(task.projectId) : undefined
+    return project?.includes(needle) ?? false
   }
   const visibleTasks = createMemo(() => {
     const needle = query().trim().toLowerCase()
-    return props.tasks.filter((task) => matches(task, needle))
+    return needle ? props.tasks.filter((task) => matches(task, needle)) : props.tasks
   })
+  // Each lane mounts a page of cards and the next page when its last card nears view. A card the
+  // person is acting on (the open task, one just moved) stays mounted wherever it lands.
+  const [laneLimits, setLaneLimits] = createSignal<Readonly<Record<string, number>>>({})
+  const [pinned, setPinned] = createSignal<ReadonlySet<string>>(new Set())
+  const pin = (taskId: string) =>
+    setPinned((current) => (current.has(taskId) ? current : new Set(current).add(taskId)))
+  const lanes = createMemo(() => {
+    const keep = pinned()
+    const selectedId = props.selectedTaskId
+    const limits = laneLimits()
+    return windowTaskLanes(
+      visibleTasks(),
+      (lane) => limits[lane] ?? TASK_LANE_PAGE,
+      (id) => id === selectedId || keep.has(id)
+    )
+  })
+  const showMore = (lane: string) =>
+    setLaneLimits((current) => ({
+      ...current,
+      [lane]: (current[lane] ?? TASK_LANE_PAGE) + TASK_LANE_PAGE,
+    }))
   // Board's <For> sees stable wrappers even when the server returns fresh task
   // objects, so card DOM and focus survive a refetch. Every new object is still
   // pushed through: an optimistic move changes the lane without changing the
   // version, and a version-keyed comparison would hide it until the server
-  // answered.
-  const taskRows = keyedRows(visibleTasks, (task) => task.id)
-  const boardColumns = createMemo<BoardColumn[]>(() =>
-    taskLanes.map((lane) => ({
-      ...lane,
-      count: visibleTasks().filter((task) => task.lifecycleState === lane.id).length,
-    }))
+  // answered. An unchanged object (structural sharing keeps it) updates nothing.
+  const taskRows = keyedRows(
+    () => lanes().tasks,
+    (task) => task.id,
+    (previous, next) => previous === next
   )
+  const boardColumns = createMemo<BoardColumn[]>(() => {
+    const totals = lanes().laneTotals
+    return taskLanes.map((lane) => ({ ...lane, count: totals.get(lane.id) ?? 0 }))
+  })
 
   const queueFromCard = async (task: TaskSummary) => {
     setBoardError(null)
@@ -186,6 +216,7 @@ export function TaskBoard(props: Props) {
     )
       return
     setBoardError(null)
+    pin(task.id)
     try {
       await action(task)
     } catch {
@@ -286,6 +317,9 @@ export function TaskBoard(props: Props) {
             task().agentId ? (agentById().get(task().agentId!)?.name ?? 'Unavailable agent') : null
           return (
             <BoardCardBody>
+              <Show when={lanes().laneEnds.has(entry.key)}>
+                <LaneEnd onVisible={() => showMore(task().lifecycleState)} />
+              </Show>
               <div class="conventional-kanban-card__header">
                 <BoardCardTrigger aria-haspopup="dialog" onClick={() => openTask(task().id)}>
                   {task().title}
@@ -387,4 +421,32 @@ export function TaskBoard(props: Props) {
     const count = props.tasks.length
     return `${count} ${count === 1 ? 'task' : 'tasks'}`
   }
+}
+
+/**
+ * Sits in a lane's last mounted card and asks for the lane's next page once it scrolls within a
+ * few cards of view. It watches the lane's own scroller, which is the card's parent.
+ */
+function LaneEnd(props: { onVisible: () => void }) {
+  let marker: HTMLSpanElement | undefined
+  onMount(() => {
+    if (!marker || typeof IntersectionObserver === 'undefined') return
+    const lane = marker.closest('article')?.parentElement ?? null
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) props.onVisible()
+      },
+      { root: lane, rootMargin: '0px 0px 600px 0px' }
+    )
+    observer.observe(marker)
+    onCleanup(() => observer.disconnect())
+  })
+  return (
+    <span
+      ref={(element) => (marker = element)}
+      aria-hidden="true"
+      data-lane-end=""
+      class="pointer-events-none absolute bottom-0 h-px w-px"
+    />
+  )
 }

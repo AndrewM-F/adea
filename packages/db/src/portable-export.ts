@@ -12,9 +12,9 @@
 // Visibility is the product's own current read authorization, not a copy of it. Channels
 // and messages come from `listChannelsForUser` and `listMessagesForUser`, the readers the
 // workspace API serves, so whatever gate those readers apply reaches the export. Content
-// refs go through `isContentRefVisible`, and tasks and projects use the project predicate
-// the product list readers use. The mapping to the document lives in
-// `portable-export-content.ts`.
+// refs go through `filterVisibleContentRefIds`, the page form of `isContentRefVisible`, and
+// tasks and projects use the project predicate the product list readers use. The mapping to
+// the document lives in `portable-export-content.ts`.
 
 import {
   PORTABLE_WORKSPACE_EXPORT_MAX_BYTES,
@@ -39,7 +39,7 @@ import {
 import {
   CHANNEL_SUMMARY_PAGE_SIZE,
   ChannelParticipantOverflowError,
-  groupParticipantsInForce,
+  groupParticipantsInForceForChannels,
   listChannelIdsForUser,
   listChannelsForUserPage,
   listMessagesForUserForPortableExport,
@@ -47,7 +47,7 @@ import {
   type ChannelPageCursor,
 } from './conversations'
 import {
-  isContentRefVisible,
+  filterVisibleContentRefIds,
   type ProjectAccessScope,
   resolveProjectAccessScope,
   visibleProjectCondition,
@@ -587,14 +587,15 @@ async function readRequesterInputs(
     accountExportLowerBound(readBudget, { filename: row.filename, mediaType: row.mediaType })
 
   await hooks?.beforeStep?.({ name: 'contentRefs' })
+  // A page of refs is checked at once, through the same gates as one ref at a time.
   const visibleContentRefIds = new Set<string>()
-  for (const id of candidateRefIds)
-    if (
-      await readExportRows(transaction, (snapshot) =>
-        isContentRefVisible(snapshot, workspaceId, principal.userId, id)
-      )
-    )
+  for (let offset = 0; offset < candidateRefIds.length; offset += REFERENCE_PAGE) {
+    const page = candidateRefIds.slice(offset, offset + REFERENCE_PAGE)
+    for (const id of await readExportRows(transaction, (snapshot) =>
+      filterVisibleContentRefIds(snapshot, workspaceId, principal.userId, page)
+    ))
       visibleContentRefIds.add(id)
+  }
   const contentRefRows = visibleContentRefIds.size
     ? await readExportRows(transaction, (readTransaction) =>
         readTransaction
@@ -682,15 +683,12 @@ async function readCompleteInputs(
   const participantsByChannel = groupBy(participantRows, (row) => row.channelId)
   // A group's audience is its admissions in force, the rule the product reader applies, not the
   // legacy participant rows. Reading it here makes a restore verify the admissions it wrote.
-  const groupParticipants = new Map<string, ConversationParticipantRef[]>()
-  for (const row of channelRows)
-    if (row.kind === 'group')
-      groupParticipants.set(
-        row.id,
-        await groupParticipantsInForce(transaction, row, {
-          authorizationRecordLimit: PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS,
-        }).catch(rethrowOverflowAsTooLarge)
-      )
+  const groupParticipants = await groupParticipantsInForceForChannels(
+    transaction,
+    workspaceId,
+    channelRows.filter((row) => row.kind === 'group'),
+    { authorizationRecordLimit: PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS }
+  ).catch(rethrowOverflowAsTooLarge)
   const channelSummaries: ChannelSummary[] = channelRows.map((row) => ({
     ...(row.agentId ? { agentId: row.agentId } : {}),
     createdAt: iso(row.createdAt),
@@ -1280,27 +1278,49 @@ async function proveRetainedRecords(
         denyRetainedExport()
     }
   }
-  for (const ref of inputs.contentRefRows) {
-    if (!inputs.visibleContentRefIds.has(ref.id)) continue
-    if (ref.messageId && !provedMessages.has(ref.messageId)) denyRetainedExport()
-    if (!(await isContentRefVisible(snapshot, workspaceId, principal.userId, ref.id)))
-      denyRetainedExport()
-    const [current] = await snapshot
+  const retainedRefs = inputs.contentRefRows.filter((ref) =>
+    inputs.visibleContentRefIds.has(ref.id)
+  )
+  for (let offset = 0; offset < retainedRefs.length; offset += REFERENCE_PAGE) {
+    const expected = retainedRefs.slice(offset, offset + REFERENCE_PAGE)
+    // One read compares a page of refs with what was read, instead of one read per ref.
+    const current = await snapshot
       .select({
-        revision: contentRefs.revision,
+        id: contentRefs.id,
         messageId: contentRefs.messageId,
+        revision: contentRefs.revision,
         taskId: contentRefs.taskId,
       })
       .from(contentRefs)
-      .where(and(eq(contentRefs.workspaceId, workspaceId), eq(contentRefs.id, ref.id)))
-      .limit(1)
-    if (
-      !current ||
-      current.revision !== ref.revision ||
-      current.messageId !== ref.messageId ||
-      current.taskId !== ref.taskId
+      .where(
+        and(
+          eq(contentRefs.workspaceId, workspaceId),
+          inArray(
+            contentRefs.id,
+            expected.map((ref) => ref.id)
+          )
+        )
+      )
+      .limit(expected.length)
+    const byId = new Map(current.map((row) => [row.id, row]))
+    const visible = await filterVisibleContentRefIds(
+      snapshot,
+      workspaceId,
+      principal.userId,
+      expected.map((ref) => ref.id)
     )
-      denyRetainedExport()
+    for (const ref of expected) {
+      if (ref.messageId && !provedMessages.has(ref.messageId)) denyRetainedExport()
+      const row = byId.get(ref.id)
+      if (
+        !row ||
+        row.revision !== ref.revision ||
+        row.messageId !== ref.messageId ||
+        row.taskId !== ref.taskId
+      )
+        denyRetainedExport()
+      if (!visible.has(ref.id)) denyRetainedExport()
+    }
   }
 }
 

@@ -3,6 +3,7 @@ import {
   terminalThemeFromStyles,
   terminalFontFromStyles,
   createTerminalFontBinding,
+  observeTerminalTheme,
 } from '../src/terminal/theme-binding'
 
 test('terminal roles map all ANSI slots without retaining an unrelated palette', () => {
@@ -121,4 +122,46 @@ test('terminal retains the declared fallback when an optional font cannot load',
   await Promise.resolve()
   expect(committed).toEqual([{ fontFamily: 'JetBrains Mono, monospace', fontSize: 16 }])
   binding.dispose()
+})
+
+test('an ancestor restyle that leaves the terminal roles and font alone applies nothing', () => {
+  const values: Record<string, string> = { '--terminal-background': 'black' }
+  const font = { fontFamily: 'monospace', fontSize: '13px' }
+  let notify: (() => void) | undefined
+  const frames: (() => void)[] = []
+  const view = {
+    getComputedStyle: () => ({
+      getPropertyValue: (role: string) => values[role] ?? '',
+      ...font,
+    }),
+    MutationObserver: class {
+      constructor(callback: () => void) {
+        notify = callback
+      }
+      observe() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: (callback: () => void) => frames.push(callback),
+    cancelAnimationFrame: () => undefined,
+  }
+  const surface = { ownerDocument: { defaultView: view }, parentElement: null }
+  const applied: unknown[] = []
+  const stop = observeTerminalTheme(surface as unknown as HTMLElement, (theme) =>
+    applied.push(theme)
+  )
+  expect(applied).toHaveLength(1)
+  const flush = () => {
+    notify?.()
+    for (const frame of frames.splice(0)) frame()
+  }
+  flush()
+  flush()
+  expect(applied).toHaveLength(1)
+  values['--terminal-background'] = 'white'
+  flush()
+  expect(applied).toHaveLength(2)
+  font.fontSize = '15px'
+  flush()
+  expect(applied).toHaveLength(3)
+  stop()
 })

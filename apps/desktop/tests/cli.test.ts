@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -94,7 +95,9 @@ import {
 } from '../shell/src/cli/sign-in'
 import {
   cliDataDir,
+  acquireServeLock,
   decideRelaySession,
+  SERVE_LOCK_STALE_MS,
   readApprovedRelaySessions,
   readCliConfig,
   readRelayApprovals,
@@ -254,6 +257,91 @@ describe('CLI state', () => {
     expect(readRelayApprovals(dataDir).decisions).toEqual({})
     expect(decideRelaySession(dataDir, 'AAAA-BBBB', 'deny')).toBe(true)
     expect(readRelayApprovals(dataDir).decisions).toEqual({ 'AAAA-BBBB': 'deny' })
+  })
+})
+
+describe('one writer per relay approval file', () => {
+  const request = (code: string, requestedAt = 'then') => ({
+    label: 'Browser',
+    sessionFingerprint: code,
+    deviceFingerprint: 'CCCC',
+    requestedAt,
+  })
+
+  test("an operator's decision survives serve rewriting the waiting requests", () => {
+    const dataDir = scratch()
+    writeRelayApprovals(dataDir, { pending: [request('AAAA-BBBB')], decisions: {} })
+    // serve read the file for a second request...
+    const seen = readRelayApprovals(dataDir)
+    // ...the operator approves the first meanwhile...
+    expect(decideRelaySession(dataDir, 'AAAA-BBBB', 'approve')).toBe(true)
+    // ...and serve writes back what it read plus its new request.
+    writeRelayApprovals(dataDir, {
+      pending: [...seen.pending, request('DDDD-EEEE')],
+      decisions: seen.decisions,
+    })
+    expect(readRelayApprovals(dataDir).decisions).toEqual({ 'AAAA-BBBB': 'approve' })
+  })
+
+  test('a decision answers only the request it was made for', () => {
+    const dataDir = scratch()
+    writeRelayApprovals(dataDir, { pending: [request('AAAA-BBBB', 'first')], decisions: {} })
+    expect(decideRelaySession(dataDir, 'AAAA-BBBB', 'approve')).toBe(true)
+    // The request times out and the same session asks again: the old approval does not answer it.
+    writeRelayApprovals(dataDir, { pending: [request('AAAA-BBBB', 'second')], decisions: {} })
+    expect(readRelayApprovals(dataDir).decisions).toEqual({})
+  })
+})
+
+describe('the serve lock', () => {
+  test('lets one serve run per data directory and frees on release', () => {
+    const dataDir = scratch()
+    const first = acquireServeLock(dataDir)
+    expect('heldBy' in first).toBe(false)
+    // Another serve (another pid) holding it: shown by writing a live pid that is not ours.
+    const other = Bun.spawn(['sleep', '5'])
+    try {
+      writeFileSync(join(dataDir, 'cli', 'serve.lock'), `${other.pid}\n`)
+      expect(acquireServeLock(dataDir)).toEqual({ heldBy: other.pid })
+      // Not touched for longer than the stale window: a crashed serve whose pid was reused.
+      expect(
+        'heldBy' in acquireServeLock(dataDir, () => Date.now() + SERVE_LOCK_STALE_MS + 1)
+      ).toBe(false)
+    } finally {
+      other.kill()
+    }
+    // A dead pid's lock is taken over at once, and released only by its holder.
+    writeFileSync(join(dataDir, 'cli', 'serve.lock'), '999999999\n')
+    const taken = acquireServeLock(dataDir)
+    expect('heldBy' in taken).toBe(false)
+    if (!('heldBy' in taken)) taken.release()
+    expect(existsSync(join(dataDir, 'cli', 'serve.lock'))).toBe(false)
+  })
+
+  test('adea serve refuses to start while another serve holds the lock', async () => {
+    const dataDir = scratch()
+    const other = Bun.spawn(['sleep', '5'])
+    try {
+      mkdirSync(join(dataDir, 'cli'), { recursive: true })
+      writeFileSync(join(dataDir, 'cli', 'serve.lock'), `${other.pid}\n`)
+      const lines: string[] = []
+      const code = await runCli(['serve', '--secret-store', 'file'], {
+        out: (line) => lines.push(line),
+        err: (line) => lines.push(line),
+        readLine: async () => null,
+        readSecret: async () => null,
+        environment: { ADEA_DATA_DIR: dataDir, ADEA_CLOUD_ORIGIN: 'http://localhost:3000' },
+        entryDir: scratch(),
+        openStore: () => createInMemoryVaultKeyStore(),
+        serve: () => {
+          throw new Error('serve must not start')
+        },
+      })
+      expect(code).toBe(1)
+      expect(lines).toEqual([`adea serve is already running (pid ${other.pid})`])
+    } finally {
+      other.kill()
+    }
   })
 })
 
@@ -762,7 +850,9 @@ describe('adea serve', () => {
     const providerKey = 'sk-canary-provider-key-0123456789abcdef'
     const nodeRef = 'rnr_01JABCDEF0123456789ABCDEFJ'
     const sent: Array<{ url: string; headers: string; body: string }> = []
-    const cloud = (async (url: string, init?: RequestInit) => {
+    const cloud = (async (input: string | URL | Request, init?: RequestInit) => {
+      // The session refresh serve runs at start (its session is a day from expiry) passes a URL.
+      const url = input instanceof Request ? input.url : String(input)
       sent.push({
         url,
         headers: JSON.stringify(Object.fromEntries(new Headers(init?.headers).entries())),
@@ -844,6 +934,85 @@ describe('adea serve', () => {
       expect(everything).not.toContain(secret)
   })
 
+  test('refreshes a session older than 12 hours at start, not 12 hours after it', async () => {
+    const refreshed = {
+      credential: 'r'.repeat(43),
+      sessionId: SESSION.sessionId,
+      expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    }
+    const serveWith = async (session: typeof SESSION, store = createInMemoryVaultKeyStore()) => {
+      const refreshes: string[] = []
+      saveCliSession(store, session)
+      const logged: string[] = []
+      const handle = startServe({
+        dataDir: scratch(),
+        cloudOrigin: 'https://adea.example',
+        store,
+        bundle: undefined,
+        softwareVersion: CLI_VERSION,
+        log: (line) => logged.push(line),
+        fetchImpl: (async (input: string | URL | Request) => {
+          refreshes.push(String(input))
+          return Response.json(refreshed)
+        }) as unknown as typeof fetch,
+      })
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      await handle.stop()
+      return { refreshes, store, logged }
+    }
+    // A day from expiry: issued 29 days ago, long past the 12 hour refresh age.
+    const due = await serveWith(SESSION)
+    expect(due.refreshes).toEqual(['https://adea.example/api/auth/desktop/refresh'])
+    expect(liveCliSession(due.store)).toEqual(refreshed)
+    // Issued a moment ago: nothing to do.
+    const fresh = await serveWith({
+      ...SESSION,
+      expiresAt: new Date(Date.now() + 30 * 86_400_000 - 60_000).toISOString(),
+    })
+    expect(fresh.refreshes).toEqual([])
+
+    // The cloud rotated the credential but the store did not keep it: serve keeps the new one.
+    const forgetful = createInMemoryVaultKeyStore()
+    const set = forgetful.set.bind(forgetful)
+    let keep = true
+    forgetful.set = (service, account, value) => {
+      if (keep) set(service, account, value)
+    }
+    saveCliSession(forgetful, SESSION)
+    keep = false
+    const unsaved = await serveWith(SESSION, forgetful)
+    expect(unsaved.logged.some((line) => line.includes('did not keep the refreshed session'))).toBe(
+      true
+    )
+    await expect(
+      refreshCliSession({
+        cloudOrigin: 'https://adea.example',
+        store: forgetful,
+        broker: createCliSessionBroker('https://adea.example', (async () =>
+          Response.json(refreshed)) as unknown as typeof fetch),
+      })
+    ).rejects.toMatchObject({ name: 'CliSessionNotSavedError', session: refreshed })
+  })
+
+  test('a failing secret store is logged and retried, and never ends serve', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.get = () => {
+      throw new Error('secret-tool timed out')
+    }
+    const logged: string[] = []
+    const handle = startServe({
+      dataDir: scratch(),
+      cloudOrigin: 'https://adea.example',
+      store,
+      bundle: undefined,
+      softwareVersion: CLI_VERSION,
+      log: (line) => logged.push(line),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    await handle.stop()
+    expect(logged.some((line) => /failed: secret-tool timed out; retrying/.test(line))).toBe(true)
+  })
+
   test('says what the operator can do for each status', () => {
     expect(serveStatusLine('pairing_revoked')).toContain('revoked')
     expect(serveStatusLine('pairing_update_required')).toContain('update')
@@ -887,6 +1056,51 @@ test('CLI signal waiting resolves after rejected or synchronous serve shutdown',
   }
 })
 
+test('serve stops cleanly when its terminal closes (SIGHUP), as on SIGINT and SIGTERM', async () => {
+  const signals: string[] = []
+  const handlers: Array<() => void> = []
+  let stopCalls = 0
+  const waiting = waitForSignal(
+    {
+      reconcile: async () => 'idle' as const,
+      refreshSession: async () => 'signed_out',
+      stop: async () => {
+        stopCalls += 1
+        return true
+      },
+    },
+    (signal, listener) => {
+      signals.push(signal)
+      handlers.push(listener)
+    }
+  )
+  expect(signals).toEqual(
+    process.platform === 'win32' ? ['SIGINT', 'SIGTERM'] : ['SIGINT', 'SIGTERM', 'SIGHUP']
+  )
+  handlers.at(-1)!()
+  await waiting
+  expect(stopCalls).toBe(1)
+})
+
+test('a piped secret is its first line, read without waiting for the pipe to close', async () => {
+  const script = join(scratch(), 'read-secret.ts')
+  writeFileSync(
+    script,
+    `import { readSecretFromTerminal } from ${JSON.stringify(join(import.meta.dir, '../shell/src/cli/main.ts'))}\n` +
+      'console.log(JSON.stringify(await readSecretFromTerminal("key: ")))\nprocess.exit(0)\n'
+  )
+  const child = Bun.spawn([process.execPath, script], { stdin: 'pipe', stdout: 'pipe' })
+  child.stdin.write('sk-first-line\nnot this\n')
+  child.stdin.flush()
+  // The pipe stays open: a reader that waits for its end would hang here.
+  const answer = await Promise.race([
+    new Response(child.stdout).text(),
+    new Promise<string>((resolve) => setTimeout(() => resolve('timeout'), 5_000)),
+  ])
+  child.kill()
+  expect(answer.trim()).toBe('"sk-first-line"')
+})
+
 describe('adea commands', () => {
   function io(
     dataDir: string,
@@ -917,6 +1131,30 @@ describe('adea commands', () => {
     expect(terminal.stdout).toEqual([CLI_VERSION])
     expect(await runCli(['launch'], terminal)).toBe(2)
     expect(terminal.stderr[0]).toContain('unknown command')
+  })
+
+  test('refuses an option or a word the command does not take, instead of ignoring it', async () => {
+    expect(() => parseArguments(['serve', '-p', '4000'])).toThrow(/unknown option -p/)
+    expect(() => parseArguments(['status', '--json=yes'])).toThrow(/takes no value/)
+    expect(() => parseArguments(['status', '--'])).toThrow(/not an option/)
+    for (const argv of [
+      ['serve', '--prot', '4000'],
+      ['status', '--jsno'],
+      ['status', 'now'],
+      ['login', '--port', '4000'],
+      ['service', 'install', 'extra'],
+      ['update', '--json'],
+      ['sessions', 'approve', 'a', 'b'],
+    ]) {
+      const terminal = io(scratch())
+      expect(await runCli(argv, terminal)).toBe(2)
+      expect(terminal.stdout).toEqual([])
+      expect(terminal.stderr[0]).toMatch(/has no --|unexpected|unknown option/)
+    }
+    // --secret-store is everyone's, and --help still answers for any command.
+    const terminal = io(scratch())
+    expect(await runCli(['status', '--json', '--secret-store', 'file'], terminal)).toBe(0)
+    expect(await runCli(['serve', '--help'], terminal)).toBe(0)
   })
 
   test('login prints the authorize URL and keeps the session from the pasted link', async () => {

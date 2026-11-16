@@ -986,6 +986,7 @@ describe('desktop synced folder', () => {
       client: () => w.rawA(),
       intervalMs: 60_000,
       debounceMs: 20,
+      reconcileIntervalMs: 100,
       log: () => undefined,
     })
     const until = async (done: () => boolean) => {
@@ -998,13 +999,13 @@ describe('desktop synced folder', () => {
       await until(() => engine.status().state === 'synced')
       w.a.write('late.txt', 'already reconciled')
       await until(() => w.server.log.length === 1 && engine.status().state === 'synced')
-      await Bun.sleep(1_300)
+      await Bun.sleep(300)
       const requests = w.server.requests.length
       // Deliver the real callback seam late, after metadata already caused the sync.
       nativeEvent('change', 'late.txt')
       await Bun.sleep(100)
       expect(w.server.requests).toHaveLength(requests)
-      await Bun.sleep(1_100)
+      await Bun.sleep(250)
       expect(w.server.requests).toHaveLength(requests)
       // A hint for a genuinely new write still converges within the unchanged deadline.
       w.a.write('new.txt', 'not yet reconciled')
@@ -1030,6 +1031,7 @@ describe('desktop synced folder', () => {
         client: () => w.rawA(),
         intervalMs: 60_000,
         debounceMs: 20,
+        reconcileIntervalMs: 100,
         watch: nativeWatch,
         log: () => undefined,
       })
@@ -1045,13 +1047,13 @@ describe('desktop synced folder', () => {
         await until(() => w.server.log.length === 1)
         await until(() => engine.status().state === 'synced')
         // Let the observer incorporate the write already handled by an in-flight round.
-        await Bun.sleep(1_300)
+        await Bun.sleep(300)
         const requests = w.server.requests.length
-        await Bun.sleep(1_300)
+        await Bun.sleep(300)
         expect(w.server.requests).toHaveLength(requests)
         engine.stop()
         w.a.write('after-stop.txt', 'must remain local')
-        await Bun.sleep(1_300)
+        await Bun.sleep(300)
         expect(w.server.log).toHaveLength(1)
         expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
       } finally {

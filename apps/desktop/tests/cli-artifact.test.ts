@@ -65,7 +65,8 @@ describe('adea CLI artifact', () => {
     expect(manifest.name).toBe('adea')
     // A development build targets loopback and says so.
     expect(manifest.target).toEqual({ mode: 'local', cloudOrigin: 'http://localhost:3000' })
-    expect(Object.keys(manifest.files).toSorted()).toEqual(
+    const listed = Object.keys(manifest.files)
+    expect(listed.filter((path) => !path.startsWith('lib/chunks/')).toSorted()).toEqual(
       [
         'bin/adea',
         'lib/adea-desktop-target.json',
@@ -74,6 +75,12 @@ describe('adea CLI artifact', () => {
         'lib/pi-host/pi-host.js',
       ].toSorted()
     )
+    // The commands' modules are split out of the entry and listed like every other file.
+    const chunks = listed.filter((path) => path.startsWith('lib/chunks/'))
+    expect(chunks.length).toBeGreaterThan(1)
+    for (const chunk of chunks) expect(chunk).toMatch(/^lib\/chunks\/adea\.[\w.-]+\.js$/)
+    // The entry alone stays small: --help and status never parse the Pi device or the updater.
+    expect(manifest.files['lib/adea.js']!.bytes).toBeLessThan(64 * 1024)
     for (const [path, entry] of Object.entries(manifest.files))
       expect(
         createHash('sha256')

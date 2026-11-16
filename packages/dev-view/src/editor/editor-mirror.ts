@@ -400,6 +400,10 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
   const state = EditorState.create({
     doc: options.initialText,
     extensions: [
+      // Lines break at LF only: the document model keeps CRLF in its ledger and
+      // a bare CR is content, which CodeMirror's default splitting would turn
+      // into a new line and save as LF.
+      EditorState.lineSeparator.of('\n'),
       editorChromeTheme,
       editorSyntaxHighlighting,
       gitGutter,

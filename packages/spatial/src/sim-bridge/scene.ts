@@ -1,6 +1,6 @@
 import { boundedString, isPlainRecord, strictRecord } from './record'
 import type { OriginAllowlist } from './origin'
-import { SIM_BRIDGE_CHANNEL, SIM_BRIDGE_VERSION, type SimMessageEventLike } from './messages'
+import { SIM_BRIDGE_CHANNEL, SIM_BRIDGE_VERSION, type SimMessageEventLike } from './protocol'
 
 /**
  * The workspace scene channel of the Agent Sim bridge (M26, #24, #25, #489, #27). The host feeds
@@ -449,8 +449,31 @@ function defaultSchedule(run: () => void, ms: number): () => void {
   return () => clearTimeout(id)
 }
 
+/**
+ * Whether two entities carry the same fields, comparing `rect` and `at` by value. A field-wise
+ * compare instead of serializing both: it runs for every entity on every scene update, and it does
+ * not mistake the same fields in a different key order for a change.
+ */
 function sameEntity(a: SimSceneEntity, b: SimSceneEntity) {
-  return JSON.stringify(a) === JSON.stringify(b)
+  if (a === b) return true
+  const keys = Object.keys(a) as (keyof SimSceneEntity)[]
+  if (keys.length !== Object.keys(b).length) return false
+  for (const key of keys) {
+    const left = a[key]
+    const right = b[key]
+    if (left === right) continue
+    if (typeof left !== 'object' || typeof right !== 'object' || !left || !right) return false
+    if (!sameFields(left, right)) return false
+  }
+  return true
+}
+
+function sameFields(a: object, b: object) {
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  for (const key of keys)
+    if ((a as Record<string, unknown>)[key] !== (b as Record<string, unknown>)[key]) return false
+  return true
 }
 
 /**

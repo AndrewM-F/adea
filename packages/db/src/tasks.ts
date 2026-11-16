@@ -7,7 +7,7 @@ import type {
   TaskSummary,
   UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, asc, eq, inArray, not } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, not } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { attachTaskContentRef } from './content-refs'
@@ -494,8 +494,11 @@ export async function listTasksForUser(
         ...(options.includeArchived ? [] : [not(eq(tasks.lifecycleState, 'archived'))])
       )
     )
-    .orderBy(asc(tasks.createdAt), asc(tasks.id))
+    // The newest tasks: a board past the bound shows what was created last, not the oldest
+    // tasks forever. The page is returned oldest first, as before.
+    .orderBy(desc(tasks.createdAt), desc(tasks.id))
     .limit(limit)
+    .then((newest) => newest.toReversed())
   const reads = await readTaskSummaryReads(
     database,
     workspaceId,

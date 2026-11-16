@@ -66,9 +66,10 @@ export function createBridgeScript(options: {
     ].join(String.fromCharCode(31))
   }
 
-  function hmac(secret, message) {
-    return crypto.subtle
-      .importKey('raw', secret, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  // The channel's signing key, imported once per channel rather than once per request (each
+  // WebCrypto step is a round trip to the browser's crypto thread).
+  function hmac(open, message) {
+    return open.key
       .then(function (key) {
         return crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message))
       })
@@ -115,12 +116,21 @@ export function createBridgeScript(options: {
               'channel handshake refused: ' + ((reply.error && reply.error.code) || 'unknown')
             )
           }
-          return {
-            channelId: reply.channelId,
-            clientCredentialId: reply.clientCredentialId,
-            // The secret lives only in this closure.
-            secret: fromBase64Url(reply.clientSecret),
-          }
+          // The secret lives only in this closure, as a non-extractable key.
+          var key = crypto.subtle.importKey(
+            'raw',
+            fromBase64Url(reply.clientSecret),
+            { name: 'HMAC', hash: 'SHA-256' },
+            false,
+            ['sign']
+          )
+          return key.then(function () {
+            return {
+              channelId: reply.channelId,
+              clientCredentialId: reply.clientCredentialId,
+              key: key,
+            }
+          })
         })
     }
     return channel
@@ -134,7 +144,7 @@ export function createBridgeScript(options: {
       return sha256Hex(body)
         .then(function (bodySha256) {
           return hmac(
-            open.secret,
+            open,
             [PROOF_CONTEXT, open.channelId, open.clientCredentialId, nonce, timestamp, bodySha256]
               .join(PROOF_SEPARATOR)
           )
@@ -162,7 +172,7 @@ export function createBridgeScript(options: {
 
   function executeDev(command) {
     return ensureChannel().then(function (open) {
-      return hmac(open.secret, devProofMessage(open, command)).then(function (proof) {
+      return hmac(open, devProofMessage(open, command)).then(function (proof) {
         return signedRequest('/__adea/invoke', {
           cmd: 'dev.runtime.execute.v1',
           args: { command: command, proof: proof }
@@ -222,7 +232,7 @@ export function createBridgeScript(options: {
         String(request.nonce || ''),
         String(request.fromSequence || '')
       ].join(String.fromCharCode(31))
-      return hmac(open.secret, message).then(function (proof) {
+      return hmac(open, message).then(function (proof) {
         return {
           channelId: open.channelId,
           clientCredentialId: open.clientCredentialId,
@@ -239,6 +249,7 @@ export function createBridgeScript(options: {
   // are added to it with a signed request.
   var handlers = {}
   var mux = null
+  var listenPending = {}
   var subscriptionChain = Promise.resolve()
   var recoverTimer = null
   var recoverDelay = 1000
@@ -431,7 +442,16 @@ export function createBridgeScript(options: {
       var index = list.indexOf(entry)
       if (index !== -1) list.splice(index, 1)
     }
-    return sync(event).then(
+    var pending = listenPending[event]
+    if (!pending) {
+      pending = sync(event)
+      listenPending[event] = pending
+      pending.then(
+        function () { if (listenPending[event] === pending) delete listenPending[event] },
+        function () { if (listenPending[event] === pending) delete listenPending[event] }
+      )
+    }
+    return pending.then(
       function () {
         var disposed = false
         return function dispose() {

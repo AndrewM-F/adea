@@ -156,6 +156,8 @@ export function ArchiveShelf(props: {
                           open={pending() === item.id}
                           onOpenChange={(open) => {
                             if (open) props.onRequestDelete(item.id)
+                            // Escape is the dialog's Cancel; Keep and Delete settle it first.
+                            else if (pending() === item.id) props.onCancelDelete()
                           }}
                         >
                           <AlertDialogTrigger

@@ -670,6 +670,141 @@ describe('desktop stream relay backlog and disposal', () => {
   })
 })
 
+describe('shared relay subscription', () => {
+  test('concurrent streams share one event subscription and each gets only its own frames', async () => {
+    const grants = [1, 2, 3].map((n) => ({
+      ...makeGrant('read'),
+      grantId: `00000000-0000-4000-8000-00000000fe0${n}`,
+    }))
+    const fake = fakeShell(grants)
+    let listenCalls = 0
+    const bridge: DesktopShell = {
+      ...fake.bridge,
+      listen: (async (event, handler) => {
+        listenCalls += 1
+        return fake.bridge.listen(event, handler)
+      }) as DesktopShell['listen'],
+    }
+    const transport = createDesktopStreamTransport({ bridge })!
+    const received = grants.map(() => [] as DevStreamFrame[])
+    const sockets = grants.map((grant, index) =>
+      transport.connect(grant, {
+        onFrame: (frame) => received[index]!.push(frame),
+        onClose: () => {},
+      })
+    )
+    await Bun.sleep(0)
+    await Bun.sleep(0)
+    // One event source for all three, not one each.
+    expect(listenCalls).toBe(1)
+    expect(fake.listenerCount()).toBe(1)
+    for (const [index, grant] of grants.entries()) {
+      fake.publishRelayFrame(grant.grantId, {
+        type: 'data',
+        sequence: '0',
+        bytes: toBase64(new Uint8Array([index + 1])),
+      })
+    }
+    for (const [index, frames] of received.entries()) {
+      const data = frames.filter((frame) => frame.type === 'data')
+      expect(data).toHaveLength(1)
+      expect(data[0]!.type === 'data' && [...data[0]!.bytes]).toEqual([index + 1])
+    }
+    // The subscription outlives a closed stream while others still use it…
+    sockets[0]!.close(1000, 'done')
+    sockets[1]!.close(1000, 'done')
+    expect(fake.listenerCount()).toBe(1)
+    fake.publishRelayFrame(grants[0]!.grantId, {
+      type: 'data',
+      sequence: '1',
+      bytes: toBase64(new Uint8Array([9])),
+    })
+    expect(received[0]!.filter((frame) => frame.type === 'data')).toHaveLength(1)
+    // …and goes away with the last one; a later stream opens a fresh one.
+    sockets[2]!.close(1000, 'done')
+    expect(fake.listenerCount()).toBe(0)
+    const later = { ...makeGrant('read'), grantId: '00000000-0000-4000-8000-00000000fe09' }
+    grants.push(later)
+    transport.connect(later, { onFrame: () => {}, onClose: () => {} })
+    await Bun.sleep(0)
+    expect(listenCalls).toBe(2)
+    expect(fake.listenerCount()).toBe(1)
+  })
+
+  test('a refused subscription is not kept for the next stream', async () => {
+    const grant = makeGrant('read')
+    const grants = [grant]
+    const fake = fakeShell(grants)
+    let refuse = true
+    const bridge: DesktopShell = {
+      ...fake.bridge,
+      listen: (async (event, handler) => {
+        if (refuse) throw new Error('event channel refused')
+        return fake.bridge.listen(event, handler)
+      }) as DesktopShell['listen'],
+    }
+    const transport = createDesktopStreamTransport({ bridge })!
+    const errors: string[] = []
+    transport.connect(grant, {
+      onFrame: (frame) => {
+        if (frame.type === 'error') errors.push(frame.error.code)
+      },
+      onClose: () => {},
+    })
+    await Bun.sleep(0)
+    await Bun.sleep(0)
+    expect(errors).toEqual(['capability_unavailable'])
+    refuse = false
+    const next = { ...makeGrant('read'), grantId: '00000000-0000-4000-8000-00000000fe0a' }
+    grants.push(next)
+    transport.connect(next, { onFrame: () => {}, onClose: () => {} })
+    await Bun.sleep(0)
+    expect(fake.listenerCount()).toBe(1)
+  })
+})
+
+async function refusedWith(code: string) {
+  const grant = makeGrant('read')
+  const fake = fakeShell([grant])
+  const bridge: DesktopShell = {
+    ...fake.bridge,
+    invoke: (async (command, args) => {
+      if (command === 'desktop_file_stream_frame')
+        return { status: 'refused', code, message: 'refused' }
+      return fake.bridge.invoke(command, args)
+    }) as DesktopShell['invoke'],
+  }
+  const errors: DevStreamFrame[] = []
+  const socket = createDesktopStreamTransport({ bridge })!.connect(grant, {
+    onFrame: (frame) => {
+      if (frame.type === 'error') errors.push(frame)
+    },
+    onClose: () => {},
+  })
+  await Bun.sleep(0)
+  await Bun.sleep(0)
+  socket.send({ type: 'ack', throughSequence: '0', availableCreditBytes: 1 })
+  await Bun.sleep(5)
+  return errors[0]?.type === 'error' ? errors[0].error : undefined
+}
+
+describe('relay frame refusals', () => {
+  test('a frame refused because the relay session is gone is retryable', async () => {
+    expect(await refusedWith('not_found')).toMatchObject({
+      code: 'token_expired',
+      retryable: true,
+    })
+    expect(await refusedWith('token_expired')).toMatchObject({ retryable: true })
+  })
+
+  test('any other refusal still ends the stream', async () => {
+    expect(await refusedWith('identity_mismatch')).toMatchObject({
+      code: 'invalid_state',
+      retryable: false,
+    })
+  })
+})
+
 describe('desktop relay control frames', () => {
   test('preserves authenticated heartbeat and resync frames', () => {
     for (const frame of [

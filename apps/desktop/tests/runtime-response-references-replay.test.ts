@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -13,6 +13,11 @@ import {
   createSessionEventLog,
   type SessionEventInput,
 } from '../shell/src/dev-runtime/harness/events'
+import {
+  readSessionEventRecords,
+  sessionEventsFile,
+  writeSessionEventRecords,
+} from './support/session-event-journal'
 
 // Real durable log + canonical stream codec; no worker or harness is launched.
 const scope = {
@@ -74,7 +79,7 @@ describe('response references through durable append and replay', () => {
     const { dataDir } = create()
     const log = createSessionEventLog({ dataDir, scope, maxPerSession: 1 })
     log.append(input())
-    const file = join(dataDir, 'dev-runtime/harness/session-events.json')
+    const file = sessionEventsFile(dataDir)
     const before = readFileSync(file, 'utf8')
     const seen: RuntimeEvent[] = []
     log.subscribe('session-a', (event) => seen.push(event))
@@ -193,11 +198,11 @@ describe('response references through durable append and replay', () => {
   test('replay refuses tampered reference data without rewriting retained evidence', () => {
     const { dataDir, log } = create()
     log.append(input())
-    const file = join(dataDir, 'dev-runtime/harness/session-events.json')
-    const stored = JSON.parse(readFileSync(file, 'utf8'))
-    stored.records[0].payload.references.sources[0].url = 'file:///private'
-    const tampered = JSON.stringify(stored)
-    writeFileSync(file, tampered)
+    const stored = readSessionEventRecords(dataDir)
+    stored[0]!.payload.references.sources[0].url = 'file:///private'
+    writeSessionEventRecords(dataDir, stored)
+    const file = sessionEventsFile(dataDir)
+    const tampered = readFileSync(file, 'utf8')
     const reopened = createSessionEventLog({ dataDir, scope })
     expect(() => reopened.read('session-a')).toThrow()
     expect(readFileSync(file, 'utf8')).toBe(tampered)

@@ -1,4 +1,5 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { channelQueryKeys, messageKeyChannel } from '@adea-ai/data'
 import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createSignal, on, onCleanup } from 'solid-js'
 
@@ -89,8 +90,8 @@ export function createMachineConnection(options: {
   // transcripts and addressed turns read the same either way, so they are left alone.
   const refetchSealedMessages = (workspaceId: string) =>
     queryClient.invalidateQueries({
-      queryKey: ['workspaces', workspaceId, 'channels'],
-      predicate: (query) => query.queryKey[4] === 'messages',
+      queryKey: channelQueryKeys.all(workspaceId),
+      predicate: (query) => messageKeyChannel(query.queryKey) !== undefined,
     })
   // A slower connect for a workspace or machine the person has since left must not publish over
   // the newer one.

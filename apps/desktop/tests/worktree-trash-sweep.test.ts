@@ -21,6 +21,7 @@ import {
   deleteQuarantinedWorktree,
   isTrashEntryName,
   quarantineWorktree,
+  removeQuarantinedWorktree,
   restoreWorktreeFromTrash,
   WORKTREE_TRASH_DIR_NAME,
 } from '../shell/src/dev-runtime/worktrees/trash'
@@ -157,6 +158,47 @@ describe('quarantine rename', () => {
       expect(() =>
         deleteQuarantinedWorktree({ trashRoot: moved.trashRoot, entryName: '../../../etc' })
       ).toThrow()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('removing a quarantined worktree from a cleanup job', () => {
+  test('removes a dependency-sized tree without holding the event loop, and still proves identity', async () => {
+    const dir = scratch()
+    try {
+      const { repo, worktree, identity } = quarantinable(dir, 'feature')
+      for (let dependency = 0; dependency < 100; dependency += 1) {
+        const path = join(worktree, 'node_modules', `dep-${dependency}`)
+        mkdirSync(path, { recursive: true })
+        for (let file = 0; file < 40; file += 1) writeFileSync(join(path, `f${file}.js`), '')
+      }
+      const moved = quarantineWorktree({
+        worktreeId: 'wt-1',
+        worktreePath: worktree,
+        repoPath: repo,
+        expectedIdentity: { device: identity.device ?? '', inode: identity.inode ?? '' },
+      })
+      let ticks = 0
+      const ticker = setInterval(() => (ticks += 1), 1)
+      try {
+        const removal = removeQuarantinedWorktree({
+          trashRoot: moved.trashRoot,
+          entryName: moved.entryName,
+        })
+        // Before: rmSync over the whole tree, done before any timer could run.
+        expect(existsSync(moved.trashPath)).toBe(true)
+        expect((await removal).deleted).toBe(true)
+      } finally {
+        clearInterval(ticker)
+      }
+      expect(ticks).toBeGreaterThan(0)
+      expect(existsSync(moved.trashPath)).toBe(false)
+      expect(existsSync(join(moved.trashRoot, `${moved.entryName}.record.json`))).toBe(false)
+      await expect(
+        removeQuarantinedWorktree({ trashRoot: moved.trashRoot, entryName: '../../../etc' })
+      ).rejects.toThrow()
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

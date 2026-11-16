@@ -38,7 +38,7 @@ import {
   For,
   Show,
   createEffect,
-  createResource,
+  createMemo,
   createSignal,
   onCleanup,
   untrack,
@@ -46,7 +46,9 @@ import {
 } from 'solid-js'
 
 import './browser-pane.css'
+import { createShownResource } from '../shown-resource'
 import type { DevRuntimeService } from '../platform'
+import { createLatest } from '../polling'
 import {
   createDevUtilityFenceSource,
   devUtilityContextKey,
@@ -237,11 +239,11 @@ export function BrowserPane(props: BrowserPaneProps) {
     value: BrowserInspection
   }>()
   const [inspectionBusy, setInspectionBusy] = createSignal(false)
-  let latestInspectionRequest = 0
+  const inspectionRequest = createLatest()
   const [screenshotResult, setScreenshotResult] = createSignal<ScreenshotPaneResult>()
   const [screenshotError, setScreenshotError] = createSignal<DevError>()
   const [screenshotBusy, setScreenshotBusy] = createSignal(false)
-  let latestScreenshotRequest = 0
+  const screenshotRequest = createLatest()
   const latestViewportRequests = new Map<string, number>()
   const presetsInFlight = new Set<string>()
   let screenshotMounted = true
@@ -263,7 +265,9 @@ export function BrowserPane(props: BrowserPaneProps) {
   const [annotationError, setAnnotationError] = createSignal<DevError>()
   const [annotationBusy, setAnnotationBusy] = createSignal(false)
   const [annotationInteractionEpoch, setAnnotationInteractionEpoch] = createSignal(0)
-  let latestAnnotationRequest = 0
+  // Latest-wins guards (unmount retires them): a newer request, or a context
+  // change that clears the draft, drops an older reply.
+  const annotationRequestGuard = createLatest()
   let annotateButtonRef: HTMLButtonElement | undefined
 
   const liveRegion = (): AnnotationRectDraft | undefined => {
@@ -290,7 +294,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     })
 
   function clearAnnotationDraft(): void {
-    latestAnnotationRequest += 1
+    annotationRequestGuard.invalidate()
     setAnnotationInteractionEpoch((epoch) => epoch + 1)
     setAnnotationBusy(false)
     setDragPoints(undefined)
@@ -375,7 +379,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     )
       return
     const request = annotationRequest({ lane, target, draft })
-    const requestId = ++latestAnnotationRequest
+    const isLatestAnnotation = annotationRequestGuard.begin()
     setAnnotationBusy(true)
     setAnnotationError(undefined)
     executeDevUtilityCommand<BrowserAnnotation>(
@@ -385,7 +389,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       request.resource
     )
       .then((value) => {
-        if (requestId !== latestAnnotationRequest || !fence.isCurrent()) return
+        if (!isLatestAnnotation() || !fence.isCurrent()) return
         const currentLane = activeLane()
         const currentTarget = activePageTarget()
         if (
@@ -405,15 +409,11 @@ export function BrowserPane(props: BrowserPaneProps) {
         clearAnnotationDraft()
       })
       .catch((reply) => {
-        if (
-          requestId === latestAnnotationRequest &&
-          fence.isCurrent() &&
-          !isDevUtilityContextChanged(reply)
-        )
+        if (isLatestAnnotation() && fence.isCurrent() && !isDevUtilityContextChanged(reply))
           setAnnotationError(commandError(reply))
       })
       .finally(() => {
-        if (requestId === latestAnnotationRequest) setAnnotationBusy(false)
+        if (isLatestAnnotation()) setAnnotationBusy(false)
       })
   }
 
@@ -456,7 +456,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       ? devUtilityContextKey(current)
       : undefined
   }
-  const [lanes, { refetch: refetchLanes }] = createResource(
+  const [lanes, { refetch: refetchLanes }] = createShownResource(
     utilityContextKey,
     async (key): Promise<LanePage> => {
       const fence = captureSessionFence()
@@ -496,6 +496,14 @@ export function BrowserPane(props: BrowserPaneProps) {
       scoped[0]
     )
   }
+
+  // The live page and the cookie panel are keyed on the lane they serve. A re-read of the lanes
+  // (Take over, Release) hands back a new object for the same lane, which would remount both and
+  // attach the page's streams again; only a new lane or generation should.
+  const mountedLane = createMemo(() => activeLane(), undefined, {
+    equals: (previous, next) =>
+      previous?.id === next?.id && previous?.generation === next?.generation,
+  })
 
   const laneItems = () =>
     lanes()?.contextKey === utilityContextKey() ? (lanes()?.items ?? []) : []
@@ -537,12 +545,12 @@ export function BrowserPane(props: BrowserPaneProps) {
   }
 
   function invalidateInspection(): void {
-    latestInspectionRequest += 1
+    inspectionRequest.invalidate()
     setInspectionBusy(false)
     setInspectionResult(undefined)
   }
 
-  const [targets, { refetch: refetchTargets }] = createResource(
+  const [targets, { refetch: refetchTargets }] = createShownResource(
     () => {
       const key = utilityContextKey()
       const lane = activeLane()
@@ -578,7 +586,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     }
   )
 
-  const [ports] = createResource(utilityContextKey, async (key): Promise<PortsPage> => {
+  const [ports] = createShownResource(utilityContextKey, async (key): Promise<PortsPage> => {
     const fence = captureSessionFence()
     if (!key || !fence || devUtilityContextKey(fence.context) !== key)
       return { items: [] as PortRecord[] }
@@ -599,7 +607,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     }
   })
 
-  const [diagnostics, { refetch: refetchDiagnostics }] = createResource(
+  const [diagnostics, { refetch: refetchDiagnostics }] = createShownResource(
     () => {
       const key = utilityContextKey()
       const lane = activeLane()
@@ -716,7 +724,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     )
       return
 
-    const requestId = ++latestInspectionRequest
+    const isLatestInspection = inspectionRequest.begin()
     setInspectionBusy(true)
     setInspectionResult(undefined)
     setError(undefined)
@@ -732,7 +740,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       { kind: 'browser_lane', id: lane.id, generation: lane.generation }
     )
       .then((value) => {
-        if (requestId !== latestInspectionRequest || !fence.isCurrent()) return
+        if (!isLatestInspection() || !fence.isCurrent()) return
         const currentLane = activeLane()
         const currentTarget = activePageTarget()
         if (
@@ -750,15 +758,11 @@ export function BrowserPane(props: BrowserPaneProps) {
         })
       })
       .catch((reply) => {
-        if (
-          requestId === latestInspectionRequest &&
-          fence.isCurrent() &&
-          !isDevUtilityContextChanged(reply)
-        )
+        if (isLatestInspection() && fence.isCurrent() && !isDevUtilityContextChanged(reply))
           setError(commandError(reply))
       })
       .finally(() => {
-        if (requestId === latestInspectionRequest && fence.isCurrent()) setInspectionBusy(false)
+        if (isLatestInspection() && fence.isCurrent()) setInspectionBusy(false)
       })
   }
 
@@ -851,7 +855,7 @@ export function BrowserPane(props: BrowserPaneProps) {
     const currentScope = scope()
     if (!context.canCapture || !lane || !target || !currentScope || !screenshotMounted) return
 
-    const requestId = ++latestScreenshotRequest
+    const isLatestScreenshot = screenshotRequest.begin()
     setScreenshotBusy(true)
     setScreenshotError(undefined)
     const requestContextKey = screenshotContextKey(context)
@@ -859,7 +863,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       return (
         screenshotMounted &&
         fence.isCurrent() &&
-        requestId === latestScreenshotRequest &&
+        isLatestScreenshot() &&
         sameScreenshotContext(context, screenshotContext())
       )
     }
@@ -1060,7 +1064,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   }
 
   function clearScreenshotContext(): void {
-    latestScreenshotRequest += 1
+    screenshotRequest.invalidate()
     setScreenshotBusy(false)
     setScreenshotResult(undefined)
     setScreenshotError(undefined)
@@ -1082,8 +1086,6 @@ export function BrowserPane(props: BrowserPaneProps) {
 
   onCleanup(() => {
     screenshotMounted = false
-    latestScreenshotRequest += 1
-    latestAnnotationRequest += 1
   })
 
   // A lane that opens with nothing loaded puts the caret in the address field.
@@ -1736,7 +1738,7 @@ export function BrowserPane(props: BrowserPaneProps) {
             </Show>
           </div>
           <Show
-            when={activeLane()}
+            when={mountedLane()}
             keyed
             fallback={
               <div class="dev-browser__viewport" data-state="no-lane">
@@ -1808,29 +1810,31 @@ export function BrowserPane(props: BrowserPaneProps) {
         </Show>
       </Show>
 
-      <Show when={cookiesOpen() && activeLane()} keyed>
-        <CookieImportPanel
-          laneId={activeLane()!.id}
-          generation={activeLane()!.generation}
-          run={(operation, body, resource) => {
-            const fence = captureSessionFence()
-            const lane = activeLane()
-            if (
-              !fence ||
-              !fence.isCurrent() ||
-              !lane ||
-              lane.runtimeSessionId !== fence.context.runtimeSessionId ||
-              !sameDevUtilityScope(lane.scope, fence.context.scope) ||
-              (resource !== undefined &&
-                (resource.kind !== 'browser_lane' ||
-                  resource.id !== lane.id ||
-                  resource.generation !== lane.generation))
-            )
-              return Promise.reject(new DevUtilityContextChangedError())
-            return executeDevUtilityCommand(fence, operation, body, resource)
-          }}
-          onClose={() => setCookiesOpen(false)}
-        />
+      <Show when={cookiesOpen() && mountedLane()} keyed>
+        {(lane) => (
+          <CookieImportPanel
+            laneId={lane.id}
+            generation={lane.generation}
+            run={(operation, body, resource) => {
+              const fence = captureSessionFence()
+              const current = activeLane()
+              if (
+                !fence ||
+                !fence.isCurrent() ||
+                !current ||
+                current.runtimeSessionId !== fence.context.runtimeSessionId ||
+                !sameDevUtilityScope(current.scope, fence.context.scope) ||
+                (resource !== undefined &&
+                  (resource.kind !== 'browser_lane' ||
+                    resource.id !== current.id ||
+                    resource.generation !== current.generation))
+              )
+                return Promise.reject(new DevUtilityContextChangedError())
+              return executeDevUtilityCommand(fence, operation, body, resource)
+            }}
+            onClose={() => setCookiesOpen(false)}
+          />
+        )}
       </Show>
 
       <Show when={miniPreviewOpen()}>

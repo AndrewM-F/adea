@@ -220,7 +220,8 @@ export function parseKeyScan(output: string, host: string, port: number): HostKe
 async function runKeyScan(target: Pick<SshTarget, 'host' | 'port'>): Promise<string> {
   const child = Bun.spawn(
     ['ssh-keyscan', '-T', '10', '-p', String(target.port ?? 22), '--', target.host],
-    { stdout: 'pipe', stderr: 'pipe' }
+    // Nothing reads stderr: a pipe left unread could stall the child once it fills.
+    { stdout: 'pipe', stderr: 'ignore' }
   )
   const [stdout] = await Promise.all([new Response(child.stdout).text(), child.exited])
   return stdout
@@ -334,7 +335,7 @@ async function installAndAdd(
       '--json',
       ...(temporary ? ['--temp'] : []),
     ],
-    { env: { ...cli.env, HC_SESSION: ADEA_CORE_SESSION }, stdout: 'pipe', stderr: 'pipe' }
+    { env: { ...cli.env, HC_SESSION: ADEA_CORE_SESSION }, stdout: 'pipe', stderr: 'ignore' }
   )
   const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
   if (code === 0) return

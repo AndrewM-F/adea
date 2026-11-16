@@ -1324,15 +1324,147 @@ export async function listRecentLeadTurnsForChannel(
       )
       .orderBy(sql`${messages.sequence} desc`)
       .limit(limit)
-    const receipts = []
-    for (const { id } of recent)
-      receipts.push(
-        await withHistoricalLeadTurn(tx, workspaceId, id, principal, 'read', async (_tx, intent) =>
-          receipt(intent)
-        )
-      )
-    return receipts
+    // One set proof under the channel lock already held, instead of a savepoint per turn that
+    // locked the channel again. The first refused turn, in this order, still refuses the list.
+    const outcomes = await proveHistoricalLeadTurnReads(
+      tx,
+      workspaceId,
+      channelId,
+      principal,
+      recent.map(({ id }) => id),
+      access
+    )
+    return recent.map(({ id }) => {
+      const outcome = outcomes.get(id)!
+      if (!outcome.ok) throw outcome.error
+      return outcome.receipt
+    })
   })
+}
+
+export type HistoricalLeadTurnReadOutcome =
+  | Readonly<{ ok: true; receipt: ReturnType<typeof receipt> }>
+  | Readonly<{ error: Error; ok: false }>
+
+/**
+ * The set form of `withHistoricalLeadTurn(..., 'read', receipt)` for turns of one channel.
+ *
+ * Each turn passes the same checks in the same order, against reads made once for the whole set
+ * under one channel lock: the intent exists in the workspace and belongs to the channel, its pins
+ * match the locked authority (under the profile it was admitted with when a run was dispatched),
+ * a group reader may see its trigger, the trigger is live and sent by the intent's actor, and the
+ * trigger's reply and thread ancestry is visible. A refusal is the error the single read throws.
+ * The channel lock is taken here unless the caller already holds it as `access`.
+ */
+export async function proveHistoricalLeadTurnReads(
+  tx: AgentHqTransaction,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  intentIds: readonly string[],
+  lockedAccess?: HistoricalAccess
+): Promise<ReadonlyMap<string, HistoricalLeadTurnReadOutcome>> {
+  const outcomes = new Map<string, HistoricalLeadTurnReadOutcome>()
+  const ids = [...new Set(intentIds)]
+  if (ids.length === 0) return outcomes
+  const access =
+    lockedAccess ??
+    (await lockHistoricalChannel(tx, workspaceId, channelId, principal, 'read', null))
+  if (access.channel.id !== channelId) throw new Error('Lead turn unavailable')
+  const intents = new Map(
+    (
+      await tx
+        .select()
+        .from(leadTurnIntents)
+        .where(and(eq(leadTurnIntents.workspaceId, workspaceId), inArray(leadTurnIntents.id, ids)))
+    ).map((intent) => [intent.id, intent])
+  )
+  const scopedIds = [...intents.values()]
+    .filter((intent) => intent.channelId === channelId)
+    .map((intent) => intent.id)
+  const dispatched = new Set(
+    scopedIds.length
+      ? (
+          await tx
+            .select({
+              dispatchId: leadTurnRuntime.dispatchId,
+              intentId: leadTurnRuntime.intentId,
+              state: leadTurnRuntime.state,
+            })
+            .from(leadTurnRuntime)
+            .where(inArray(leadTurnRuntime.intentId, scopedIds))
+            .for('share')
+        )
+          .filter((row) => row.dispatchId !== null || row.state === 'dispatch_pending')
+          .map((row) => row.intentId)
+      : []
+  )
+  const messageIds = [...new Set(scopedIds.map((id) => intents.get(id)!.messageId))]
+  const groupVisibleTriggers =
+    'groupHistory' in access && messageIds.length
+      ? new Set(
+          (
+            await tx
+              .select({ id: messages.id })
+              .from(messages)
+              .where(
+                and(
+                  inArray(messages.id, messageIds),
+                  eq(messages.channelId, access.channel.id),
+                  isNull(messages.deletedAt),
+                  groupTriggerVisible(access.groupHistory)
+                )
+              )
+          ).map((row) => row.id)
+        )
+      : null
+  const triggers = new Map(
+    (messageIds.length
+      ? await tx
+          .select()
+          .from(messages)
+          .where(
+            and(
+              inArray(messages.id, messageIds),
+              eq(messages.workspaceId, workspaceId),
+              isNull(messages.deletedAt)
+            )
+          )
+          .for('share')
+      : []
+    ).map((message) => [message.id, message])
+  )
+  const [workspace] = await tx
+    .select({ id: workspaces.controlPlaneWorkspaceId })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+  // The ancestry gate is decided per message scope, as each single read decided it for its own.
+  const byScope = new Map<string, (typeof messages.$inferSelect)[]>()
+  for (const message of triggers.values()) {
+    const scope = `${message.workspaceId}:${message.channelId}`
+    byScope.set(scope, [...(byScope.get(scope) ?? []), message])
+  }
+  const ancestryVisible = new Set<string>()
+  for (const rows of byScope.values())
+    for (const row of await filterVisibleMessageRows(tx, rows)) ancestryVisible.add(row.id)
+
+  for (const id of ids) {
+    try {
+      const intent = intents.get(id)
+      if (!intent || intent.channelId !== channelId) throw new Error('Lead turn unavailable')
+      assertHistoricalIntent(intent, access, dispatched.has(intent.id) ? 'admitted' : 'current')
+      if (groupVisibleTriggers && !groupVisibleTriggers.has(intent.messageId))
+        throw new Error('Lead turn unavailable')
+      const message = triggers.get(intent.messageId)
+      if (!message || message.senderUserId !== intent.actorUserId || !workspace)
+        throw new Error('Lead turn unavailable')
+      if (!ancestryVisible.has(message.id)) throw new Error('Lead turn unavailable')
+      outcomes.set(id, { ok: true, receipt: receipt(intent) })
+    } catch (error) {
+      outcomes.set(id, { error: error as Error, ok: false })
+    }
+  }
+  return outcomes
 }
 
 export const MAX_RECENT_LEAD_TURNS = 20

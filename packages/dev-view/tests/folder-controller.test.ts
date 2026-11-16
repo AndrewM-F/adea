@@ -15,7 +15,7 @@ const SCOPE: Scope = {
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 
-type World = { notGit: boolean; failing: Set<string> }
+type World = { notGit: boolean; failing: Set<string>; slow?: Set<string> }
 
 function fakeRuntime(world: World) {
   const commands: DevCommand[] = []
@@ -26,6 +26,9 @@ function fakeRuntime(world: World) {
     },
     execute: async (command): Promise<DevReply> => {
       commands.push(command)
+      const target = (command.body as Record<string, unknown>).path
+      if (typeof target === 'string' && world.slow?.has(target))
+        await new Promise((resolve) => setTimeout(resolve, 30))
       const base = {
         schemaVersion: 1 as const,
         operation: command.operation,
@@ -42,12 +45,14 @@ function fakeRuntime(world: World) {
             items:
               body.path === 'src'
                 ? [{ name: 'main.ts', kind: 'file' }]
-                : [
-                    { name: 'README.md', kind: 'file' },
-                    { name: 'src', kind: 'directory' },
-                    { name: 'link', kind: 'symlink' },
-                    { name: 'docs', kind: 'directory' },
-                  ],
+                : body.path === 'docs'
+                  ? [{ name: 'guide.md', kind: 'file' }]
+                  : [
+                      { name: 'README.md', kind: 'file' },
+                      { name: 'src', kind: 'directory' },
+                      { name: 'link', kind: 'symlink' },
+                      { name: 'docs', kind: 'directory' },
+                    ],
           })
         case 'dev.machine.fileRead':
           return ok({ text: `contents of ${body.path}`, lines: 1 })
@@ -179,6 +184,22 @@ describe('an approved folder', () => {
       expect(controller.directory()).toBe('')
       expect(controller.preview()).toBeUndefined()
       expect(controller.entries()).toHaveLength(4)
+    })
+  })
+
+  test('of two quick moves, the folder or file opened last is the one shown', async () => {
+    await withController(world({ slow: new Set(['docs', 'README.md']) }), async (controller) => {
+      const toDocs = controller.open('docs', 'directory')
+      const toSrc = controller.open('src', 'directory')
+      await Promise.all([toDocs, toSrc])
+      expect(controller.directory()).toBe('src')
+      expect(controller.entries().map((entry) => entry.name)).toEqual(['main.ts'])
+      expect(controller.loading()).toBe(false)
+      await controller.up()
+      const readme = controller.open('README.md', 'file')
+      const change = controller.showChange('src/main.ts', false)
+      await Promise.all([readme, change])
+      expect(controller.preview()).toMatchObject({ kind: 'change', title: 'src/main.ts' })
     })
   })
 })

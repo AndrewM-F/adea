@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -12,6 +12,11 @@ import {
   createSessionEventLog,
   type SessionEventInput,
 } from '../shell/src/dev-runtime/harness/events'
+import {
+  readSessionEventRecords,
+  sessionEventsFile,
+  writeSessionEventRecords,
+} from './support/session-event-journal'
 
 const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
 const dirs: string[] = []
@@ -145,7 +150,7 @@ describe('source-visible summary admission and replay', () => {
     const { observe, options } = fixture()
     const log = createSessionEventLog({ ...options, maxPerSession: 1 })
     log.append(observe(message({ ...summary(), durationMs: 100 })))
-    const file = join(options.dataDir, 'dev-runtime/harness/session-events.json')
+    const file = sessionEventsFile(options.dataDir)
     const retained = readFileSync(file, 'utf8')
     let delivered = 0
     log.subscribe('session-1', () => delivered++)
@@ -223,11 +228,11 @@ describe('source-visible summary admission and replay', () => {
   test('replay refuses hidden or malformed retained summary bytes and preserves the file', () => {
     const { log, observe, options } = fixture()
     log.append(observe(message()))
-    const file = join(options.dataDir, 'dev-runtime/harness/session-events.json')
-    const record = JSON.parse(readFileSync(file, 'utf8'))
-    record.records[0].payload.visibility = 'hidden'
-    const raw = JSON.stringify(record)
-    writeFileSync(file, raw)
+    const records = readSessionEventRecords(options.dataDir)
+    records[0]!.payload.visibility = 'hidden'
+    writeSessionEventRecords(options.dataDir, records)
+    const file = sessionEventsFile(options.dataDir)
+    const raw = readFileSync(file, 'utf8')
     expect(() => createSessionEventLog(options).read('session-1')).toThrow()
     expect(readFileSync(file, 'utf8')).toBe(raw)
   })
@@ -259,14 +264,14 @@ describe('source-visible summary admission and replay', () => {
       log.append(
         observe(message({ ...payload, revision: 1, durationMs: 200 }, 'frame-1', { kind }))
       )
-      const file = join(options.dataDir, 'dev-runtime/harness/session-events.json')
-      const stored = JSON.parse(readFileSync(file, 'utf8'))
-      if (mutation === 'revision') stored.records[1].payload.revision = 0
-      if (mutation === 'duration') stored.records[1].payload.durationMs = 99
-      if (mutation === 'terminal') stored.records[0].payload.status = 'completed'
-      if (mutation === 'position') stored.records[1].payload.position = 1
-      const raw = JSON.stringify(stored)
-      writeFileSync(file, raw)
+      const stored = readSessionEventRecords(options.dataDir)
+      if (mutation === 'revision') stored[1]!.payload.revision = 0
+      if (mutation === 'duration') stored[1]!.payload.durationMs = 99
+      if (mutation === 'terminal') stored[0]!.payload.status = 'completed'
+      if (mutation === 'position') stored[1]!.payload.position = 1
+      writeSessionEventRecords(options.dataDir, stored)
+      const file = sessionEventsFile(options.dataDir)
+      const raw = readFileSync(file, 'utf8')
       expect(() => createSessionEventLog(options).read('session-1')).toThrow()
       expect(readFileSync(file, 'utf8')).toBe(raw)
     }

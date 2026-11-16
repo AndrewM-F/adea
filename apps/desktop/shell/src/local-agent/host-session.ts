@@ -28,21 +28,13 @@ import {
   PI_DEVICE_RELAY_TIMEOUT_MS,
 } from '../../../../../packages/types/src/pi-device-relay'
 import type { PiDeviceIdentity } from '../pi-device/identity'
+import { LOCAL_KEYRING_ISSUED_AT, LOCAL_KEYRING_REVISION } from '../pi-device/keyring-origin'
 import type { PiDevicePairing } from '../pi-device/pairing'
-
-/**
- * The keyring revision is fixed with its content, so every start signs the same bytes. It moves
- * only when the entries do: 1 listed the device alone, 2 adds the approver session.
- */
-const LOCAL_KEYRING_REVISION = 2
 
 /** How long the loopback host may take to accept the keyring. */
 export const LOCAL_HOST_KEYRING_TIMEOUT_MS = 5_000
 /** How long one envelope may take on loopback: the same bound the relay gives a remote one. */
 export const LOCAL_HOST_ENVELOPE_TIMEOUT_MS = PI_DEVICE_RELAY_TIMEOUT_MS
-
-/** The first keyring revision is fixed, so every start signs the same bytes. */
-const FIRST_REVISION_AT = '2026-01-01T00:00:00.000Z'
 
 /** The part of the running Pi host this session needs. */
 export type LocalHostTarget = Readonly<{
@@ -100,7 +92,12 @@ async function localApprover(target: LocalHostTarget) {
   return { signing, encryption }
 }
 
-/** The signed first keyring: this machine, as primary device, listing only itself. */
+/**
+ * The signed loopback keyring: this machine, as primary device, listing only its own keys. Its
+ * revision and issue time are fixed (keyring-origin.ts), so every start signs the same bytes, and
+ * they are ones the published keyring never signs, so the host never holds two different keyrings
+ * at one revision and a published one is always the newer.
+ */
 export async function signLocalKeyring(target: LocalHostTarget): Promise<
   Readonly<{
     keyring: AuthorizedSenderKeyring
@@ -122,7 +119,7 @@ export async function signLocalKeyring(target: LocalHostTarget): Promise<
       keyringVersion: 1,
       workspaceId: pairing.controlPlaneWorkspaceId,
       revision: LOCAL_KEYRING_REVISION,
-      issuedAt: FIRST_REVISION_AT,
+      issuedAt: LOCAL_KEYRING_ISSUED_AT,
       primaryDeviceId: pairing.relay.primaryDeviceId,
       primarySigningKeyId: primary.keyId,
       entries: [
@@ -134,7 +131,7 @@ export async function signLocalKeyring(target: LocalHostTarget): Promise<
           signingPublicKey: primary.publicKey,
           encryptionKeyId: encryption.keyId,
           encryptionPublicKey: encryption.publicKey,
-          approvedAt: FIRST_REVISION_AT,
+          approvedAt: LOCAL_KEYRING_ISSUED_AT,
         },
         {
           senderKeyId: approver.signing.keyId,
@@ -143,7 +140,7 @@ export async function signLocalKeyring(target: LocalHostTarget): Promise<
           signingPublicKey: approver.signing.publicKey,
           encryptionKeyId: approver.encryption.keyId,
           encryptionPublicKey: approver.encryption.publicKey,
-          approvedAt: FIRST_REVISION_AT,
+          approvedAt: LOCAL_KEYRING_ISSUED_AT,
         },
       ],
     },
@@ -181,8 +178,9 @@ export async function openLocalHostSession(
   } catch {
     throw new LocalHostError('LOCAL_HOST_DOWN')
   }
-  // 400: the host already holds a newer keyring from this same primary key; this machine's own
-  // entry is in it, which is all a self-addressed command needs.
+  // 400: the host already holds a newer keyring from this same primary key: the published one, or
+  // the loopback keyring of a release up to v0.124.1 (revision 2), which lists the same keys. This
+  // machine's own entry is in either, which is all a self-addressed command needs.
   if (!response.ok && response.status !== 400)
     throw new LocalHostError('LOCAL_HOST_KEYRING_REFUSED')
 

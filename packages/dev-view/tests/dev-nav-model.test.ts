@@ -569,3 +569,34 @@ describe('Dev NavTree builder: Worktrees switch (GitButler)', () => {
     expect(off.tree).toEqual(today.tree)
   })
 })
+
+describe('scale', () => {
+  test('a leaf reads only its own sessions’ runs, so a large register builds in linear time', () => {
+    const bindings: DevNavBinding[] = []
+    const worktrees: DevNavWorktreeRecord[] = []
+    const runs: DevNavInput['runs'][number][] = []
+    for (let project = 0; project < 50; project += 1) {
+      const id = `project-${project}`
+      const sessions: DevNavBinding['sessions'][number][] = []
+      for (let tree = 0; tree < 40; tree += 1) {
+        const worktreeId = `${id}-tree-${tree}`
+        worktrees.push(worktree(worktreeId, id, tree === 0 ? 'primary' : 'managed'))
+        for (let session = 0; session < 2; session += 1) {
+          const sessionId = `${worktreeId}-session-${session}`
+          sessions.push({ id: sessionId, title: sessionId, worktreeId, state: 'active' })
+          runs.push({ runtimeSessionId: sessionId, state: session === 0 ? 'working' : 'completed' })
+        }
+      }
+      bindings.push(binding(id, sessions))
+    }
+    const large = input({ bindings, worktrees, runs })
+    buildDevNavSource(large)
+    const started = performance.now()
+    const source = buildDevNavSource(large)
+    // 2,000 leaves and 4,000 runs: ~25 ms grouped, ~340 ms when every leaf scanned every run.
+    expect(performance.now() - started).toBeLessThan(150)
+    const leaves = activeProjects(source).flatMap((project) => project.leaves)
+    expect(leaves).toHaveLength(2_000)
+    expect(leaves.every((leaf) => leaf.status === 'running')).toBe(true)
+  })
+})

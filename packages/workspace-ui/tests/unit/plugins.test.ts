@@ -9,6 +9,7 @@ import {
   compiledBrandMarks,
   loadBrowsingCatalog,
   loadRegistryArtifacts,
+  MarketplaceCatalogError,
   mapRegistryCatalog,
   navigationCatalogIndexUrl,
   verifyRegistryArtifacts,
@@ -53,7 +54,9 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-async function fixtureArtifacts(options: { catalogIndexUrl?: string } = {}): Promise<{
+async function fixtureArtifacts(
+  options: { catalogIndexUrl?: string; agentPlugins?: Record<string, string> } = {}
+): Promise<{
   artifacts: RegistryArtifactBundle
   catalog: RegistryCatalog
 }> {
@@ -74,6 +77,7 @@ async function fixtureArtifacts(options: { catalogIndexUrl?: string } = {}): Pro
     requiredConnectors: ['gmail'],
     requiredCredentials: ['google.oauth'],
     resolvedCommitSha: 'a'.repeat(40),
+    ...(options.agentPlugins ? { agentPlugins: options.agentPlugins } : {}),
   }
   const plugin = {
     authors: ['OpenAI'],
@@ -335,6 +339,42 @@ describe('registry marketplace catalog', () => {
     )
     expect(after[0]?.installationStatus).toBe('pending-authorization')
     expect(filterWorkspacePlugins(after, 'yours', '').map(({ id }) => id)).toEqual([])
+  })
+
+  test('a release with Agent Plugins components fails closed without asking for an install plan', async () => {
+    // Control Plane never served an install plan to the cloud; the request only ever failed.
+    const fixture = await fixtureArtifacts({
+      agentPlugins: { packageDigest: `sha256:${'d'.repeat(64)}`, status: 'portable' },
+    })
+    const calls: string[] = []
+    const client = {
+      getMarketplaceCatalog: async () => ({
+        artifacts: fixture.artifacts,
+        catalogId: fixture.catalog.catalogId,
+        installations: [],
+        releaseId: fixture.catalog.catalogId,
+        state: 'ready' as const,
+      }),
+      requestMarketplaceInstallPlan: async () => {
+        calls.push('install-plan')
+        throw new Error('404')
+      },
+      requestMarketplaceInstall: async () => {
+        calls.push('install')
+        throw new Error('not reached')
+      },
+    } as unknown as AgentHqApiClient
+    const provider = createRegistryPluginsProvider({
+      client,
+      getWorkspaceId: () => 'workspace-1',
+      getUserId: () => 'user-1',
+      requestedHarness: 'codex',
+    })
+    await provider.list()
+    const refused = await provider.requestInstall('plugin:openai-official:gmail').catch((e) => e)
+    expect(refused).toBeInstanceOf(MarketplaceCatalogError)
+    expect((refused as MarketplaceCatalogError).state).toBe('unavailable')
+    expect(calls).toEqual([])
   })
 
   test('uninstalls the workspace installation through the Control Plane handle', async () => {
@@ -638,7 +678,7 @@ describe('registry marketplace catalog', () => {
     } finally {
       globalThis.fetch = previousFetch
       storage.restore()
-      setSystemTime(new Date())
+      setSystemTime()
     }
   })
 

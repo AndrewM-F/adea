@@ -52,6 +52,8 @@ describe('pure browser dependency boundaries', () => {
     '/node_modules/@adea-ai/contracts/dist/canonical-json.js',
     // The device-sync wire schemas the Synced section reads the encrypted log with (zod only).
     '/node_modules/@adea-ai/contracts/dist/device-sync.js',
+    // The digest and timestamp schemas device-sync.js imports (zod only).
+    '/node_modules/@adea-ai/contracts/dist/primitives.js',
   ])('retains permitted browser dependency %s', (path) =>
     expect(forbiddenClientModule(path)).toBe(false)
   )

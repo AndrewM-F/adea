@@ -22,7 +22,11 @@ export {
   type AuthErrorCode,
 } from './errors'
 export { createAuthEvent, type AuthEventName } from './observability'
-export { resolveAuthenticatedPrincipal, type AuthIdentityMapping } from './principal'
+export {
+  AuthPrincipalUnavailableError,
+  resolveAuthenticatedPrincipal,
+  type AuthIdentityMapping,
+} from './principal'
 export {
   normalizeProviderSession,
   type AuthProviderName,

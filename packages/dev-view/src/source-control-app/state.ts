@@ -12,10 +12,12 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { batch, createMemo, createSignal, onCleanup } from 'solid-js'
 import { devProjectDisplayName, type DevProjectNames } from '../platform'
+import { createPoll } from '../polling'
 
 import { errorText, type ScmClient } from './client'
 import { classifyPullRequest, needsViewer } from './model/inbox'
 import type { AppPreferences, AppStorage, PrTab, Selection } from './model/persistence'
+import { keepEqual } from './model/keep-equal'
 import { indexSessions, linkPullRequest } from './model/sessions'
 import { buildTree, type RepoStats, type TreeProject } from './model/tree'
 import {
@@ -184,7 +186,9 @@ export function createSourceControlState(options: {
   /** The viewer for a pull request, on its own provider. */
   const viewerFor = (pullRequestId: string) => viewer(providerOf(pullRequestId))
 
-  const tree = createMemo(() => {
+  // Kept structurally: a sync re-reads every repository one at a time, and
+  // each read used to hand the keyed sidebar all-new rows to rebuild.
+  const tree = createMemo<ReturnType<typeof buildTree>>((previous) => {
     const stats = new Map<string, RepoStats>()
     for (const [repoId, entry] of pulls())
       stats.set(repoId, {
@@ -197,7 +201,7 @@ export function createSourceControlState(options: {
     for (const [repoId, meta] of repoMeta())
       if (!stats.has(repoId) && meta.defaultBranchHead)
         stats.set(repoId, { ci: meta.defaultBranchHead.checks })
-    return buildTree(
+    const built = buildTree(
       projects().map((project) => ({
         id: project.id,
         name: devProjectDisplayName(project.id, options.projectNames?.()),
@@ -223,6 +227,7 @@ export function createSourceControlState(options: {
         ...(viewer('gitlab') ? { gitlab: viewer('gitlab')! } : {}),
       }
     )
+    return keepEqual(previous, built)
   })
 
   const activeProjects = createMemo(() => tree().owners.flatMap((owner) => owner.projects))
@@ -254,12 +259,24 @@ export function createSourceControlState(options: {
     activeProjects().find((row) => row.repoId === repoId) ??
     tree().archived.find((row) => row.repoId === repoId)
 
+  // One linked view per pull request object and session index: the inbox
+  // lists are keyed by object, so re-linking on every read remounted each row.
+  const linked = new WeakMap<
+    GitHubPullRequestSummary,
+    { sessions: ReadonlyMap<string, LinkedSession>; view: PullRequestView }
+  >()
+  const link = (pr: GitHubPullRequestSummary): PullRequestView => {
+    const sessions = sessionIndex()
+    const known = linked.get(pr)
+    if (known?.sessions === sessions) return known.view
+    const view = linkPullRequest(pr, sessions)
+    linked.set(pr, { sessions, view })
+    return view
+  }
+
   /** Linked views of a repository's open pull requests. */
   const openPulls = (repoId: string): readonly PullRequestView[] =>
-    (pulls().get(repoId)?.items ?? []).map((pr) => linkPullRequest(pr, sessionIndex()))
-
-  const link = (pr: GitHubPullRequestSummary): PullRequestView =>
-    linkPullRequest(pr, sessionIndex())
+    (pulls().get(repoId)?.items ?? []).map(link)
 
   /** Every open pull request across visible projects, for the shortcuts.
    *  Hidden repositories are a display preference and are excluded from the
@@ -303,7 +320,8 @@ export function createSourceControlState(options: {
       const next = new Map(current)
       if (summaries.status === 'fulfilled')
         next.set(repoId, {
-          items: summaries.value.items,
+          // An unchanged pull request keeps its object (and so its row).
+          items: keepEqual(current.get(repoId)?.items, summaries.value.items),
           more: Boolean(summaries.value.nextCursor),
           loadedAt: options.now(),
         })
@@ -330,23 +348,26 @@ export function createSourceControlState(options: {
     batch(() => {
       setProjects(projectList)
       setRepos(repoList)
-      setSessionIndex(
-        indexSessions(
-          worktrees.map((worktree) => ({
-            id: worktree.id,
-            ...(worktree.repoId ? { repoId: worktree.repoId } : {}),
-            ...(worktree.headRef ? { headRef: worktree.headRef } : {}),
-            ...(worktree.canonicalRoot ? { path: worktree.canonicalRoot } : {}),
-            archived: worktree.archived,
-          })),
-          sessions.map((session) => ({
-            id: session.id,
-            projectId: session.projectId,
-            worktreeId: session.worktreeId,
-            ...(session.displayName ? { displayName: session.displayName } : {}),
-            lifecycle: session.lifecycle,
-            archived: session.archived,
-          }))
+      setSessionIndex((current) =>
+        keepEqual(
+          current,
+          indexSessions(
+            worktrees.map((worktree) => ({
+              id: worktree.id,
+              ...(worktree.repoId ? { repoId: worktree.repoId } : {}),
+              ...(worktree.headRef ? { headRef: worktree.headRef } : {}),
+              ...(worktree.canonicalRoot ? { path: worktree.canonicalRoot } : {}),
+              archived: worktree.archived,
+            })),
+            sessions.map((session) => ({
+              id: session.id,
+              projectId: session.projectId,
+              worktreeId: session.worktreeId,
+              ...(session.displayName ? { displayName: session.displayName } : {}),
+              lifecycle: session.lifecycle,
+              archived: session.archived,
+            }))
+          )
         )
       )
       setCatalogError(undefined)
@@ -477,15 +498,16 @@ export function createSourceControlState(options: {
     if (last === undefined || options.now() - last > 10_000) void sync()
   }
 
+  /**
+   * Background sync and the relative-time clock. Both pause while the window
+   * is hidden (focus already re-syncs, and nobody reads the clock), and catch
+   * up once when it comes back.
+   */
   function startPolling(): void {
-    const timer = setInterval(() => void sync(), SYNC_INTERVAL_MS)
-    const clock = setInterval(() => setTick(options.now()), 15_000)
+    createPoll(sync, SYNC_INTERVAL_MS, { immediate: false })
+    createPoll(() => setTick(options.now()), 15_000, { immediate: false })
     window.addEventListener('focus', onFocus)
-    onCleanup(() => {
-      clearInterval(timer)
-      clearInterval(clock)
-      window.removeEventListener('focus', onFocus)
-    })
+    onCleanup(() => window.removeEventListener('focus', onFocus))
   }
 
   return {

@@ -179,6 +179,12 @@ describe('Dev sidebar runtime reads', () => {
     ])
   })
 
+  test('with no machines the roots and the scope’s terminals are not read', async () => {
+    const service = runtime(() => ({ items: [] }))
+    expect(await listDevLocations(service, scope)).toEqual([])
+    expect(service.commands.map((command) => command.operation)).toEqual(['dev.machine.list'])
+  })
+
   test('diff summaries are one batch of at most fifty distinct ids; none issues no call', async () => {
     const service = runtime((command) =>
       (command.body as { worktreeIds: string[] }).worktreeIds.map((worktreeId) => ({
@@ -325,5 +331,38 @@ describe('Dev sidebar runtime mutations', () => {
     await unbindProject(service, scope, 'p', 9)
     expect(service.commands[1]!.body).toEqual({ projectId: 'p', expectedVersion: 9 })
     expect(service.commands[1]!.resource).toEqual({ kind: 'project', id: 'p', generation: 9 })
+  })
+})
+
+describe('shared live worktree list', () => {
+  test('the sidebar and both panes reading at once share one paged read', async () => {
+    const { resolveWorktreeContext } = await import('../src/files/worktree-context')
+    const fake = runtime(() => ({
+      items: [
+        {
+          ...record,
+          generation: 3,
+          lifecycle: 'ready',
+          rootIdentity: { mtimeNs: '1', size: '2' },
+        },
+      ],
+    }))
+    const service = fake as unknown as Parameters<typeof resolveWorktreeContext>[0]
+    const [listed, files, sourceControl] = await Promise.all([
+      listDevWorktrees(fake, scope),
+      resolveWorktreeContext(service, scope, 'wt-1'),
+      resolveWorktreeContext(service, scope, 'wt-1'),
+    ])
+    expect(
+      fake.commands.filter((command) => command.operation === 'dev.worktree.list')
+    ).toHaveLength(1)
+    expect(listed?.map((item) => item.id)).toEqual(['wt-1'])
+    expect(files?.worktreeId).toBe('wt-1')
+    expect(sourceControl?.worktreeId).toBe('wt-1')
+    // Nothing is kept once the read settles: the next reader reads again.
+    await resolveWorktreeContext(service, scope, 'wt-1')
+    expect(
+      fake.commands.filter((command) => command.operation === 'dev.worktree.list')
+    ).toHaveLength(2)
   })
 })

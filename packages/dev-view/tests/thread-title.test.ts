@@ -89,3 +89,17 @@ describe('the title a conversation gets', () => {
     expect(conversationTitle('please', 'Aurora', 'tidy')).toBe('please')
   })
 })
+
+describe('typed titles of long prompts', () => {
+  test('read only the start of the prompt', () => {
+    // Every projection names each conversation again; a 64 KiB prompt used to be split
+    // into an array of every code point (about 0.85 ms) to keep the first 80.
+    const prompt = `${'🙂'.repeat(10)}${'word '.repeat(13_000)}`
+    const started = performance.now()
+    for (let index = 0; index < 200; index += 1) conversationTitle(prompt, 'Aurora', 'typed')
+    expect(performance.now() - started).toBeLessThan(25)
+    expect(conversationTitle(prompt, 'Aurora', 'typed')).toBe(
+      `${'🙂'.repeat(10)}${'word '.repeat(13)}word`
+    )
+  })
+})

@@ -15,6 +15,8 @@ const { createSignal } = await import('solid-js')
 const { FilesPane } = await import('../src/files/files-pane')
 const { SourceControlPane } = await import('../src/source-control/source-control-pane')
 const { resolveWorktreeContext } = await import('../src/files/worktree-context')
+const { createWorktreePaneContext } = await import('../src/files/worktree-pane-context')
+const { createRoot } = await import('solid-js')
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -288,6 +290,62 @@ describe('Files refresh', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(container.textContent).toContain('fresh-branch')
     expect(container.textContent).not.toContain('stale-branch')
+  })
+})
+
+describe('worktree pane context', () => {
+  test('push invalidations follow the scope the context was read under', async () => {
+    const otherScope = { ...scope, workspaceId: '00000000-0000-4000-8000-000000000009' }
+    const [currentScope, setCurrentScope] = createSignal(scope)
+    const { runtime } = fakeRuntime(() => [{ id: 'wt-a', lifecycle: 'ready' }])
+    const subscriptions: {
+      workspaceId: string
+      disposed: boolean
+      deliver: (event: unknown) => void
+    }[] = []
+    const scoped = {
+      ...runtime,
+      preferenceScope: currentScope,
+      events: () => ({
+        on: (_name: string, eventScope: typeof scope, deliver: (event: unknown) => void) => {
+          const subscription = { workspaceId: eventScope.workspaceId, disposed: false, deliver }
+          subscriptions.push(subscription)
+          return () => {
+            subscription.disposed = true
+          }
+        },
+      }),
+    } as unknown as DevRuntimeService
+    let invalidations = 0
+    let context!: ReturnType<typeof createWorktreePaneContext>
+    const dispose = createRoot((stop) => {
+      context = createWorktreePaneContext({
+        runtime: scoped,
+        worktreeId: () => 'wt-a',
+        reset: () => undefined,
+        load: async () => undefined,
+        onError: () => undefined,
+        onInvalidate: () => {
+          invalidations += 1
+        },
+      })
+      return stop
+    })
+    disposers.push(dispose)
+    await waitFor(() => context.worktree()?.worktreeId === 'wt-a', 'the context')
+    expect(subscriptions.map((entry) => entry.workspaceId)).toEqual([scope.workspaceId])
+    subscriptions[0]!.deliver({ worktreeId: 'wt-a', generation: 1, reason: 'tree_changed' })
+    expect(invalidations).toBe(1)
+
+    setCurrentScope(otherScope)
+    await context.refresh()
+    expect(subscriptions.map((entry) => entry.workspaceId)).toEqual([
+      scope.workspaceId,
+      otherScope.workspaceId,
+    ])
+    expect(subscriptions[0]!.disposed).toBe(true)
+    await context.refresh()
+    expect(subscriptions).toHaveLength(2)
   })
 })
 

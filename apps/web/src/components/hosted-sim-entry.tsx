@@ -1,4 +1,4 @@
-import { createResource, createSignal, Show, onCleanup, onMount } from 'solid-js'
+import { createMemo, createResource, createSignal, Show, onCleanup, onMount } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useWorkspaceState } from '@adea-ai/state'
 import {
@@ -12,6 +12,7 @@ import {
 import { Alert, AlertTitle, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { HostedAgentSim, type HostedSimFrame } from '@adea-ai/workspace-ui/hosted-agent-sim'
+import { useViewActive } from '@adea-ai/workspace-ui/view-active'
 import { commitSimCharacter, navigateSimDesigner } from '../lib/sim-route'
 
 /** App wiring only: Chat and Dev do not subscribe to this optional surface. */
@@ -30,10 +31,36 @@ export function HostedSimEntry(props: {
   const [frameReloadFailed, setFrameReloadFailed] = createSignal(false)
   const [fallbackClient] = createSignal(createApiClient())
   const client = () => props.client ?? fallbackClient()
-  const workspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
+  // A sim kept behind another view holds what it launched with: a workspace, scene or character
+  // chosen meanwhile relaunches it when the view shows again, not while it is hidden. A character
+  // saved while it shows is read by the next launch and never relaunches the frame that saved it.
+  const viewActive = useViewActive()
+  const whileShown = <T,>(read: () => T) =>
+    createMemo<T>((previous) => (viewActive() || previous === undefined ? read() : previous))
+  const workspaceId = whileShown(useWorkspaceState((state) => state.selectedWorkspaceId))
+  let wasActive = false
+  const shownCharacter = createMemo<string | undefined>((previous) => {
+    const shown = viewActive()
+    const next = shown && !wasActive ? props.character : previous
+    wasActive = shown
+    return next
+  })
+  const shownScene = whileShown(() => props.scene ?? 'home')
+  // One launch per scene and per character it was shown with.
+  const launch = createMemo(
+    () => ({ scene: shownScene(), character: shownCharacter() }),
+    undefined,
+    {
+      equals: (previous, next) =>
+        previous?.scene === next.scene && previous?.character === next.character,
+    }
+  )
   const [isOnline, setIsOnline] = createSignal(
     typeof navigator === 'undefined' || navigator.onLine !== false
   )
+  // Read through `.latest`: a re-check (back online, Try again) keeps the configuration shown
+  // instead of suspending the boundary around the sim, which took the whole surface out. Only the
+  // first read, with nothing to show, suspends.
   const [configuration, { refetch }] = createResource(
     () => isOnline() && client(),
     async (
@@ -47,8 +74,8 @@ export function HostedSimEntry(props: {
     }
   )
   const origin = () =>
-    canonicalBridgeOrigin(configuration()?.frameOrigin, {
-      allowLoopbackHttp: configuration()?.allowLoopbackHttp === true,
+    canonicalBridgeOrigin(configuration.latest?.frameOrigin, {
+      allowLoopbackHttp: configuration.latest?.allowLoopbackHttp === true,
     })
   let container: HTMLDivElement | undefined
   let frame: HostedSimFrame | undefined
@@ -61,7 +88,7 @@ export function HostedSimEntry(props: {
   const notice = () =>
     !isOnline()
       ? describeSimAvailability({ phase: 'offline', attempt: 0 })
-      : configuration()?.failed || frameReloadFailed()
+      : configuration.latest?.failed || frameReloadFailed()
         ? describeSimAvailability({
             phase: 'unavailable',
             reason: 'service_unavailable',
@@ -74,7 +101,7 @@ export function HostedSimEntry(props: {
     if (!active || !source) return
     const result = parseFrameMessage(event, {
       origins: createOriginAllowlist([active.origin], {
-        allowLoopbackHttp: configuration()?.allowLoopbackHttp === true,
+        allowLoopbackHttp: configuration.latest?.allowLoopbackHttp === true,
       }),
       frameWindow: source,
       bridgeId: active.bridgeId,
@@ -146,7 +173,7 @@ export function HostedSimEntry(props: {
                 onClick={() => {
                   setFrameGeneration(1)
                   setFrameReloadFailed(false)
-                  if (configuration()?.failed) void refetch()
+                  if (configuration.latest?.failed) void refetch()
                 }}
               >
                 Try again
@@ -158,14 +185,14 @@ export function HostedSimEntry(props: {
         <Show when={configuration.loading}>
           <p role="status">Checking Agent Sim…</p>
         </Show>
-        <Show when={configuration()}>
+        <Show when={configuration.latest}>
           <Show when={frameGeneration()} keyed>
             {(_generation) => (
-              <Show when={props.scene ?? 'home'} keyed>
-                {(scene) => (
+              <Show when={launch()} keyed>
+                {({ scene }) => (
                   <HostedAgentSim
                     frameOrigin={origin()}
-                    allowLoopbackHttp={configuration()?.allowLoopbackHttp === true}
+                    allowLoopbackHttp={configuration.latest?.allowLoopbackHttp === true}
                     workspaceId={workspaceId() ?? ''}
                     surface={props.surface ?? 'hq'}
                     platform={

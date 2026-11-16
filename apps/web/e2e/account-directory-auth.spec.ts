@@ -65,7 +65,7 @@ import { sealedMessage } from '../test/fixtures/sealed-body'
 // starts (scripts/e2e-setup.mjs).
 const databaseUrl =
   process.env.DATABASE_URL ??
-  'postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55432/agent_hq?sslmode=disable'
+  'postgresql://adea_local_app:adea_local_app@127.0.0.1:55432/adea?sslmode=disable'
 
 // The unauthenticated account answer is a constant: every fenced, anonymous,
 // or revoked request must be identical to it.

@@ -100,6 +100,86 @@ describe('source control app provider accounts', () => {
   })
 })
 
+const pull = (id: string, title: string) => ({
+  id,
+  repoId: 'repo-1',
+  number: Number(id.slice(-1)),
+  title,
+  state: 'open',
+  headRef: `branch-${id}`,
+  draft: false,
+  author: { login: 'dana', kind: 'user' },
+  crossRepository: false,
+  labels: [],
+  assignees: [],
+  requestedReviewers: [],
+  reviews: [],
+  mergeable: 'mergeable',
+  mergeState: 'clean',
+  checks: { state: 'success', passing: 1, failing: 0, running: 0, skipped: 0, total: 1 },
+  linkedIssues: [],
+})
+
+describe('a sync that changed nothing keeps every row', () => {
+  // Each sync re-reads every repository one at a time; the keyed sidebar and
+  // inbox lists compare rows by object, so fresh objects rebuilt every row.
+  const repo = {
+    id: 'repo-1',
+    remote: {
+      provider: 'github',
+      host: 'github.com',
+      ownerPath: 'octo',
+      displayUrl: 'github.com/octo/app',
+    },
+  }
+  function syncingClient(titles: () => readonly string[]) {
+    return {
+      account: async () => ACCOUNT,
+      projects: async () => [
+        { id: 'project-1', repoIds: ['repo-1'], lifecycle: 'ready', scope: {} },
+      ],
+      repos: async () => [structuredClone(repo)],
+      worktrees: async () => [
+        { id: 'worktree-1', repoId: 'repo-1', headRef: 'branch-pr-1', archived: false },
+      ],
+      sessions: async () => [
+        {
+          id: 'session-1',
+          projectId: 'project-1',
+          worktreeId: 'worktree-1',
+          lifecycle: 'ready',
+          archived: false,
+        },
+      ],
+      setRepoProviders: () => undefined,
+      summaries: async () => ({
+        items: titles().map((title, index) => pull(`pr-${index + 1}`, title)),
+      }),
+      repository: async () => ({ id: 'repo-1' }),
+    } as unknown as ScmClient
+  }
+
+  test('tree rows and linked pull requests keep their objects; a change replaces only its row', async () => {
+    let titles = ['First', 'Second']
+    const state = createState(syncingClient(() => titles))
+    await state.sync()
+    const tree = state.tree()
+    const [first, second] = state.openPulls('repo-1')
+    expect(first?.session?.runtimeSessionId).toBe('session-1')
+
+    await state.sync()
+    expect(state.tree()).toBe(tree)
+    expect(state.openPulls('repo-1')[0]).toBe(first!)
+    expect(state.openPulls('repo-1')[1]).toBe(second!)
+
+    titles = ['First', 'Second, renamed']
+    await state.sync()
+    expect(state.openPulls('repo-1')[0]).toBe(first!)
+    expect(state.openPulls('repo-1')[1]).not.toBe(second!)
+    expect(state.openPulls('repo-1')[1]?.title).toBe('Second, renamed')
+  })
+})
+
 const catalogRepo = (id: string) => ({
   id,
   remote: {

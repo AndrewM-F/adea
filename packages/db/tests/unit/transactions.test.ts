@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { PgDialect } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase, AgentHqTransaction } from '../../src/connection'
 import {
@@ -80,6 +81,33 @@ test('root snapshot and mutation callbacks retain the caller transaction and res
   ).rejects.toThrow('mutation refused')
 })
 
+test('a root snapshot turns JIT off ahead of the reader, and nested reads reuse it unasked', async () => {
+  const dialect = new PgDialect()
+  const statements: string[] = []
+  const tx = {
+    rollback: () => undefined,
+    // Like drizzle, a statement runs when it is first awaited, not when it is built.
+    execute: (query: unknown) => ({
+      // oxlint-disable-next-line unicorn/no-thenable -- the fake must be a lazy thenable, like drizzle's statements
+      then: (resolve: (rows: unknown) => unknown) => {
+        statements.push(dialect.sqlToQuery(query as never).sql.trim())
+        return Promise.resolve([{ isolationLevel: 'repeatable read' }]).then(resolve)
+      },
+    }),
+  } as unknown as AgentHqTransaction
+  const database = {
+    transaction: async (operation: (transaction: AgentHqTransaction) => Promise<unknown>) =>
+      operation(tx),
+  } as unknown as AgentHqDatabase
+  const result = await inReadSnapshot(database, async (snapshot) => {
+    statements.push('reader')
+    return inReadSnapshot(snapshot, async () => 'nested')
+  })
+  expect(result).toBe('nested')
+  // The setting is issued before the reader's first statement, and the nested read asks nothing.
+  expect(statements).toEqual(['set local jit = off', 'reader'])
+})
+
 test('missing, weak and uppercase isolation evidence has explicit outcomes', async () => {
   for (const rows of [[], [{}], [{ isolationLevel: 'read uncommitted' }]]) {
     const tx = {
@@ -108,8 +136,11 @@ function eventTransaction(
       const write = { table } as (typeof writes)[number]
       writes.push(write)
       return {
-        values: (values: Record<string, unknown>) => {
-          write.values = values
+        values: (given: Record<string, unknown> | Record<string, unknown>[]) => {
+          // Events and dispatches are written as batches; one event is a one-row batch.
+          const rows = Array.isArray(given) ? given : [given]
+          const values = rows.length === 1 ? rows[0]! : given
+          write.values = values as Record<string, unknown>
           if (table === workspaceEventDispatches) {
             if (options.dispatchFailure) return Promise.reject(new Error('dispatch failed'))
             return Promise.resolve()
@@ -124,7 +155,14 @@ function eventTransaction(
                 returning: async () => (options.allocation === false ? [] : [{ lastSequence: 7 }]),
               }
             },
-            returning: async () => (options.event === false ? [] : [{ id: 'event-1', occurredAt }]),
+            returning: async () =>
+              options.event === false
+                ? []
+                : rows.map((row, index) => ({
+                    id: `event-${index + 1}`,
+                    occurredAt,
+                    workspaceSequence: row.workspaceSequence,
+                  })),
           }
         },
       }

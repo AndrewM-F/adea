@@ -30,6 +30,7 @@ import { nowIso, newRecordId, sameScope, type DevScope } from '../authority'
 import { createDurableJsonStore } from '../host-store'
 import { WorktreeError } from './errors'
 import { identityOfPath, sameIdentity, type FileIdentityValue } from './identity'
+import { createSlicedYield } from '../sliced-yield'
 
 const TEMPLATE_MAX_FILES = 250_000
 const TEMPLATE_MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024
@@ -115,7 +116,11 @@ async function listTemplateFiles(
   const files: Array<{ relativePath: string; size: number; mtimeMs: number }> = []
   let entries = 0
   let totalBytes = 0
+  // The scan's iterator settles without giving timers a turn, and each entry is stat'ed here:
+  // a large tree is walked in slices so the shell keeps answering.
+  const breathe = createSlicedYield(() => performance.now())
   for await (const entry of glob.scan({ cwd: templateRoot, onlyFiles: true, dot: true })) {
+    await breathe()
     entries += 1
     if (entries > budgets.maxEntries) {
       throw new WorktreeError('limit_exceeded', 'template scan exceeded the entry budget')
@@ -356,7 +361,9 @@ export function createTemplateCache(options: { dataDir: string; clock?: () => Da
     // immutable by policy — not by the filesystem.
     const hasher = new Bun.CryptoHasher('sha256')
     hasher.update(JSON.stringify(files.map((file) => [file.relativePath, file.size])))
+    const breatheWhileHashing = createSlicedYield(() => performance.now())
     for (const file of files) {
+      await breatheWhileHashing()
       hasher.update(await hashFile(join(templateRoot, file.relativePath)))
     }
     const freshContentDigest = hasher.digest('hex')
@@ -369,7 +376,11 @@ export function createTemplateCache(options: { dataDir: string; clock?: () => Da
 
     let copied = 0
     const verifiedParents = new Map<string, { dev: number; ino: number }>()
+    // Up to 250,000 clones, each proven just before it is made: the event loop gets a turn
+    // between slices instead of waiting for the whole dependency tree.
+    const breathe = createSlicedYield(() => performance.now())
     for (const file of files) {
+      await breathe()
       const source = join(templateRoot, file.relativePath)
       const destination = join(destinationRoot, file.relativePath)
       const sourceStat = lstatSync(source, { throwIfNoEntry: false })

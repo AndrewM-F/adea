@@ -80,7 +80,14 @@ test('sidebar copy path announces success, failure, and fallback', async () => {
     await waitFor(
       () => root.querySelector('[aria-label="Worktree options for feature/demo"]') !== null
     )
-    const trigger = root.querySelector('[aria-label="Worktree options for feature/demo"]')!
+    // Until the row is used its menu is a placeholder; keyboard focus mounts the real trigger.
+    root.querySelector<HTMLElement>('[aria-label="Worktree options for feature/demo"]')!.focus()
+    const realTrigger = () =>
+      root.querySelector(
+        '[aria-label="Worktree options for feature/demo"]:not([data-row-action-placeholder])'
+      )
+    await waitFor(() => realTrigger() !== null)
+    const trigger = realTrigger()!
     trigger.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
     )

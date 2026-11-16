@@ -56,6 +56,11 @@ import type { HarnessDiscoverySource } from '../shell/src/dev-runtime/discovery/
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { commandFor, okValue } from './fixtures/dev-runtime-commands'
+import {
+  readSessionEventRecords,
+  sessionEventsFile,
+  writeSessionEventRecords,
+} from './support/session-event-journal'
 
 const SHELL_HOST = '127.0.0.1'
 const SHELL_PORT = 4787
@@ -609,14 +614,12 @@ describe('harness substrate behind the M10 gate', () => {
         await channel.execute(launchCommand(session, shell.managedPiStatus().installationId!))
       )
       const generation = session.generation + 1
-      const file = join(shell.dataDir, 'dev-runtime', 'harness', 'session-events.json')
-      const stored = JSON.parse(readFileSync(file, 'utf8'))
-      const retained = stored.records.find(
-        (record: { generation: number }) => record.generation === generation
-      )
+      const stored = readSessionEventRecords(shell.dataDir)
+      const retained = stored.find((record) => record.generation === generation)!
       retained.kind = 'usage.observed'
       retained.payload = { tokens: 123 }
-      writeFileSync(file, JSON.stringify(stored))
+      writeSessionEventRecords(shell.dataDir, stored)
+      const file = sessionEventsFile(shell.dataDir)
       const original = readFileSync(file, 'utf8')
       const status = () =>
         commandFor(
@@ -676,9 +679,7 @@ describe('harness substrate behind the M10 gate', () => {
       expect(() => shell.host().harness!.events.read(session.id, { generation })).toThrow(
         'recovery'
       )
-      expect(
-        JSON.parse(readFileSync(file, 'utf8')).records.slice(0, stored.records.length)
-      ).toEqual(stored.records)
+      expect(readSessionEventRecords(shell.dataDir).slice(0, stored.length)).toEqual(stored)
       const afterResume = readFileSync(file, 'utf8')
       expect(errorCode(await channel.execute(resume()))).toBe('stale_generation')
       expect(readFileSync(file, 'utf8')).toBe(afterResume)
@@ -792,14 +793,12 @@ describe('harness substrate behind the M10 gate', () => {
         await channel.execute(launchCommand(session, shell.managedPiStatus().installationId!))
       )
       const generation = session.generation + 1
-      const file = join(shell.dataDir, 'dev-runtime', 'harness', 'session-events.json')
-      const stored = JSON.parse(readFileSync(file, 'utf8'))
-      const retained = stored.records.find(
-        (record: { generation: number }) => record.generation === generation
-      )
+      const stored = readSessionEventRecords(shell.dataDir)
+      const retained = stored.find((record) => record.generation === generation)!
       retained.kind = 'usage.observed'
       retained.payload = { tokens: 123 }
-      writeFileSync(file, JSON.stringify(stored))
+      writeSessionEventRecords(shell.dataDir, stored)
+      const file = sessionEventsFile(shell.dataDir)
       const original = readFileSync(file, 'utf8')
       const status = () =>
         commandFor(
@@ -859,9 +858,7 @@ describe('harness substrate behind the M10 gate', () => {
       expect(() => shell.host().harness!.events.read(session.id, { generation })).toThrow(
         'recovery'
       )
-      expect(
-        JSON.parse(readFileSync(file, 'utf8')).records.slice(0, stored.records.length)
-      ).toEqual(stored.records)
+      expect(readSessionEventRecords(shell.dataDir).slice(0, stored.length)).toEqual(stored)
       const afterResume = readFileSync(file, 'utf8')
       expect(errorCode(await channel.execute(resume()))).toBe('stale_generation')
       expect(readFileSync(file, 'utf8')).toBe(afterResume)

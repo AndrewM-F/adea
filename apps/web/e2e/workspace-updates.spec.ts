@@ -190,6 +190,7 @@ test('the update dialog persists channels and refreshes offers after a channel c
     exact: true,
   })
   await expect(reopenedChannel).toHaveValue('pre-release')
+  // Adea publishes only daily and stable, so the round trip goes back to stable.
   await reopenedChannel.selectOption('stable')
   await expect(
     reopenedPreRelease.getByText('Version 9.9.9 is ready', { exact: true })

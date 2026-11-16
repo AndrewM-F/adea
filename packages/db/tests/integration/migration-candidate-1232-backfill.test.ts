@@ -286,14 +286,18 @@ async function executeScenario() {
   })
   const comparison = compareMigrationSnapshots({ after: after.document, before: before.document })
 
+  // Inventory the canonical chain before adding current-reader-only fixture tables.
+  const groupTables = await groupTableNames(connection)
+
   // The chain itself has no quarantine surface (recorded above and asserted below). The product read
   // path of this branch filters through app.legacy_audience_quarantine and selects the sealed body
-  // and body status, so install the live 0058, 0068 and 0070 now, after the chain captures, to read
+  // and body status, plus addressed-request metadata, so install 0058, 0067, 0068 and 0070 after the captures to read
   // through the real product path. The seeded members are clean. 0070 also moves child status lines
   // out of lead_child_publications, a table this chain predates and holds no rows of, so only its
   // column and constraint statements run here.
   for (const file of [
     '0058_legacy_audience_quarantine.sql',
+    '0067_tearful_vector.sql',
     '0068_sealed_message_body.sql',
     '0070_message_body_status.sql',
   ])
@@ -342,7 +346,7 @@ async function executeScenario() {
     groupAfterBackfill,
     groupAfterRepeat,
     groupComparison,
-    groupTables: await groupTableNames(connection),
+    groupTables,
     activeChannelId: activeId,
     archivedChannelId: archivedId,
     participantsBefore,

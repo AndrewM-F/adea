@@ -2172,6 +2172,123 @@ test('Chat does not fetch the board or the Task panel until Tasks opens', async 
   expect(fetched).toContain('task-detail')
 })
 
+test('switching between Agent view and Kanban keeps both built', async ({ page }) => {
+  await mockWorkspace(page)
+  await page.goto('/?view=agent')
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+  const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
+  const composer = page.getByRole('textbox', { name: 'Message' }).first()
+  await expect(composer).toBeVisible()
+  await composer.fill('Kept while the board shows')
+  // Tag the built nodes: a rebuilt sidebar or transcript would come back untagged.
+  await sidebar.evaluate((node) => Object.assign(node, { keptMark: true }))
+  await composer.evaluate((node) => Object.assign(node, { keptMark: true }))
+  await rail.getByRole('button', { name: 'Kanban', exact: true }).click()
+  const board = page.getByRole('region', { name: 'Task board', exact: true })
+  await expect(board).toBeVisible()
+  // The kept conversation side is out of sight and out of the accessibility tree.
+  await expect(sidebar).toHaveCount(0)
+  await expect(composer).toBeHidden()
+  await board.evaluate((node) => Object.assign(node, { keptMark: true }))
+  await rail.getByRole('button', { name: 'Agent view', exact: true }).click()
+  await expect(composer).toBeVisible()
+  await expect(composer).toHaveValue('Kept while the board shows')
+  expect(await sidebar.evaluate((node) => 'keptMark' in node)).toBe(true)
+  expect(await composer.evaluate((node) => 'keptMark' in node)).toBe(true)
+  await expect(board).toHaveCount(0)
+  await rail.getByRole('button', { name: 'Kanban', exact: true }).click()
+  await expect(board).toBeVisible()
+  expect(await board.evaluate((node) => 'keptMark' in node)).toBe(true)
+})
+
+test('Virtual view keeps its sidebar, scene and map while another view shows', async ({ page }) => {
+  await mockWorkspace(page)
+  await page.goto('/?view=agent')
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+  const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
+  const scene = page.locator('.workspace-scene-viewport')
+  const map = page.getByRole('region', { name: 'Workspace map' })
+  await expect(sidebar.getByRole('button', { name: 'Mark all read' })).toBeVisible()
+  await rail.getByRole('button', { name: 'Virtual view', exact: true }).click()
+  await expect(scene).toBeVisible()
+  await expect(map).toBeVisible()
+  await expect(sidebar).toHaveCount(1)
+  // Tag the built nodes: a rebuilt sidebar, scene or map would come back untagged.
+  for (const node of [sidebar, scene, map])
+    await node.evaluate((element) => Object.assign(element, { keptMark: true }))
+  await rail.getByRole('button', { name: 'Agent view', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Message' }).first()).toBeVisible()
+  // The kept view's sidebar, scene and map are out of sight and out of the accessibility tree.
+  await expect(scene).toHaveCount(1)
+  await expect(scene).toBeHidden()
+  await expect(map).toHaveCount(0)
+  await expect(sidebar).toHaveCount(1)
+  expect(await sidebar.evaluate((node) => 'keptMark' in node)).toBe(false)
+  await rail.getByRole('button', { name: 'Virtual view', exact: true }).click()
+  await expect(scene).toBeVisible()
+  for (const node of [sidebar, scene, map])
+    expect(await node.evaluate((element) => 'keptMark' in element)).toBe(true)
+})
+
+test('a kept view waits skipped rather than undisplayed, so showing it keeps its styles', async ({
+  page,
+}) => {
+  await mockWorkspace(page)
+  await page.goto('/?view=agent')
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+  const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
+  await expect(sidebar.getByRole('button', { name: 'Mark all read' })).toBeVisible()
+  // content-visibility: hidden keeps a hidden element's computed styles and layout, where
+  // display: none or leaving the document throws them away and restyles every row on return.
+  const kept = (selector: string) =>
+    page.locator(selector).evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect()
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+        return {
+          kept: node.hasAttribute('data-kept-hidden'),
+          contentVisibility: getComputedStyle(node).contentVisibility,
+          displayed: getComputedStyle(node).display !== 'none',
+          ariaHidden: node.getAttribute('aria-hidden'),
+          hit: Boolean(hit && node.contains(hit)),
+        }
+      })
+    )
+
+  await rail.getByRole('button', { name: 'Kanban', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Task board', exact: true })).toBeVisible()
+  const keptSidebar = await kept('.conventional-workspace > [data-conventional-sidebar]')
+  expect(keptSidebar).toEqual([
+    { kept: true, contentVisibility: 'hidden', displayed: true, ariaHidden: 'true', hit: false },
+  ])
+  await expect(sidebar).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveCount(0)
+
+  await rail.getByRole('button', { name: 'Virtual view', exact: true }).click()
+  await expect(page.locator('.workspace-scene-viewport')).toBeVisible()
+  const views = await kept('.workspace-view-keepalive')
+  expect(views.map(({ kept: hidden, contentVisibility }) => [hidden, contentVisibility])).toEqual([
+    [true, 'hidden'],
+    [false, 'visible'],
+  ])
+  expect(views[0]?.hit).toBe(false)
+  // Only the showing view's sidebar is a landmark.
+  await expect(sidebar).toHaveCount(1)
+
+  await rail.getByRole('button', { name: 'Agent view', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Message' }).first()).toBeVisible()
+  expect((await kept('.workspace-view-keepalive')).map(({ kept: hidden }) => hidden)).toEqual([
+    false,
+    true,
+  ])
+  expect(
+    (await kept('.conventional-workspace > [data-conventional-sidebar]')).map(
+      ({ kept: hidden, ariaHidden }) => [hidden, ariaHidden]
+    )
+  ).toEqual([[false, null]])
+  await expect(sidebar.getByRole('button', { name: 'Mark all read' })).toBeVisible()
+})
+
 test('a task link opens the lazy board and panel inside Chat while Kanban is off', async ({
   page,
 }) => {

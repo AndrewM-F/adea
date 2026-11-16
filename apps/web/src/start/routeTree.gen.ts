@@ -26,7 +26,6 @@ import { Route as RemoteChatIndexRouteImport } from './routes/_remote/chat/index
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiMarketplaceCatalogRouteImport } from './routes/api/marketplace/catalog'
 import { Route as ApiMarketplaceInstallRouteImport } from './routes/api/marketplace/install'
-import { Route as ApiMarketplaceInstallPlanRouteImport } from './routes/api/marketplace/install-plan'
 import { Route as ApiSimConfigRouteImport } from './routes/api/sim/config'
 import { Route as ApiSimLaunchRouteImport } from './routes/api/sim/launch'
 import { Route as ApiTelemetryScenePerformanceRouteImport } from './routes/api/telemetry/scene-performance'
@@ -224,12 +223,6 @@ const ApiMarketplaceInstallRoute = ApiMarketplaceInstallRouteImport.update({
   path: '/api/marketplace/install',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiMarketplaceInstallPlanRoute =
-  ApiMarketplaceInstallPlanRouteImport.update({
-    id: '/api/marketplace/install-plan',
-    path: '/api/marketplace/install-plan',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiSimConfigRoute = ApiSimConfigRouteImport.update({
   id: '/api/sim/config',
   path: '/api/sim/config',
@@ -916,7 +909,6 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/marketplace/catalog': typeof ApiMarketplaceCatalogRoute
   '/api/marketplace/install': typeof ApiMarketplaceInstallRoute
-  '/api/marketplace/install-plan': typeof ApiMarketplaceInstallPlanRoute
   '/api/sim/config': typeof ApiSimConfigRoute
   '/api/sim/launch': typeof ApiSimLaunchRoute
   '/api/telemetry/scene-performance': typeof ApiTelemetryScenePerformanceRoute
@@ -1047,7 +1039,6 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/marketplace/catalog': typeof ApiMarketplaceCatalogRoute
   '/api/marketplace/install': typeof ApiMarketplaceInstallRoute
-  '/api/marketplace/install-plan': typeof ApiMarketplaceInstallPlanRoute
   '/api/sim/config': typeof ApiSimConfigRoute
   '/api/sim/launch': typeof ApiSimLaunchRoute
   '/api/telemetry/scene-performance': typeof ApiTelemetryScenePerformanceRoute
@@ -1180,7 +1171,6 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/marketplace/catalog': typeof ApiMarketplaceCatalogRoute
   '/api/marketplace/install': typeof ApiMarketplaceInstallRoute
-  '/api/marketplace/install-plan': typeof ApiMarketplaceInstallPlanRoute
   '/api/sim/config': typeof ApiSimConfigRoute
   '/api/sim/launch': typeof ApiSimLaunchRoute
   '/api/telemetry/scene-performance': typeof ApiTelemetryScenePerformanceRoute
@@ -1313,7 +1303,6 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/marketplace/catalog'
     | '/api/marketplace/install'
-    | '/api/marketplace/install-plan'
     | '/api/sim/config'
     | '/api/sim/launch'
     | '/api/telemetry/scene-performance'
@@ -1444,7 +1433,6 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/marketplace/catalog'
     | '/api/marketplace/install'
-    | '/api/marketplace/install-plan'
     | '/api/sim/config'
     | '/api/sim/launch'
     | '/api/telemetry/scene-performance'
@@ -1576,7 +1564,6 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/marketplace/catalog'
     | '/api/marketplace/install'
-    | '/api/marketplace/install-plan'
     | '/api/sim/config'
     | '/api/sim/launch'
     | '/api/telemetry/scene-performance'
@@ -1704,7 +1691,6 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiMarketplaceCatalogRoute: typeof ApiMarketplaceCatalogRoute
   ApiMarketplaceInstallRoute: typeof ApiMarketplaceInstallRoute
-  ApiMarketplaceInstallPlanRoute: typeof ApiMarketplaceInstallPlanRoute
   ApiSimConfigRoute: typeof ApiSimConfigRoute
   ApiSimLaunchRoute: typeof ApiSimLaunchRoute
   ApiTelemetryScenePerformanceRoute: typeof ApiTelemetryScenePerformanceRoute
@@ -1879,13 +1865,6 @@ declare module '@tanstack/solid-router' {
       path: '/api/marketplace/install'
       fullPath: '/api/marketplace/install'
       preLoaderRoute: typeof ApiMarketplaceInstallRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/marketplace/install-plan': {
-      id: '/api/marketplace/install-plan'
-      path: '/api/marketplace/install-plan'
-      fullPath: '/api/marketplace/install-plan'
-      preLoaderRoute: typeof ApiMarketplaceInstallPlanRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/sim/config': {
@@ -3122,7 +3101,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiMarketplaceCatalogRoute: ApiMarketplaceCatalogRoute,
   ApiMarketplaceInstallRoute: ApiMarketplaceInstallRoute,
-  ApiMarketplaceInstallPlanRoute: ApiMarketplaceInstallPlanRoute,
   ApiSimConfigRoute: ApiSimConfigRoute,
   ApiSimLaunchRoute: ApiSimLaunchRoute,
   ApiTelemetryScenePerformanceRoute: ApiTelemetryScenePerformanceRoute,

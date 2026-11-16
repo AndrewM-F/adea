@@ -17,6 +17,7 @@ import {
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 
 import { DEVICE_LEAD_PROFILE_PIN } from '../../../../../packages/types/src/device-lead-profile'
+import { MAX_RELAY_INTENT_LIFETIME_MS } from '../../../../../packages/types/src/pi-device-relay'
 import type {
   AgentSummary,
   ChannelReadStateSummary,
@@ -93,8 +94,29 @@ export type LocalAgentOptions = Readonly<{
   fetchImpl?: typeof fetch
 }>
 
+// The methods the webview may call by name (packages/api-client local-agent.ts). Anything else,
+// an inherited Object member or a driver's own helper, is refused.
+const TURN_METHODS: ReadonlySet<string> = new Set([
+  'prepare',
+  'start',
+  'status',
+  'cancel',
+  'progress',
+  'childTarget',
+  'publishChildren',
+  'children',
+  'childCancel',
+])
+function callable(target: object, method: string): boolean {
+  return (
+    Object.hasOwn(target, method) &&
+    typeof (target as Record<string, unknown>)[method] === 'function'
+  )
+}
+
 const LOCAL_WORKSPACE = 'local'
-const INTENT_LIFETIME_MS = 30 * 60_000
+/** A turn's intent lives as long as any Adea sender may give one. */
+const INTENT_LIFETIME_MS = MAX_RELAY_INTENT_LIFETIME_MS
 const CKV = 1
 const MESSAGE_FIELDS = new Set(['body', 'prompt'])
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/
@@ -352,38 +374,34 @@ export function createLocalAgent(options: LocalAgentOptions) {
     workspaceId,
   })
 
-  const channelSummary = (workspaceId: string, channel: StoredChannel): ChannelSummary => ({
-    ...(channel.agentId ? { agentId: channel.agentId } : {}),
-    createdAt: channel.createdAt,
-    id: channel.id,
-    isPrimaryProjectChannel: store.projectChannelBinding(channel.id)?.primary ?? false,
-    ...(store.projectChannelBinding(channel.id)
-      ? { projectId: store.projectChannelBinding(channel.id)!.projectId }
-      : {}),
-    kind: channel.kind,
-    lifecycleState: channel.lifecycleState,
-    participants: [
-      { kind: 'user', userId: userId() },
-      ...(channel.agentId ? [{ kind: 'agent' as const, agentId: channel.agentId }] : []),
-    ],
-    sortOrder: channel.sortOrder,
-    title: channel.title,
-    updatedAt: channel.updatedAt,
-    version: channel.version,
-    visibility: channel.visibility,
-    workspaceId,
-  })
+  const channelSummary = (workspaceId: string, channel: StoredChannel): ChannelSummary => {
+    const binding = channel.kind === 'project' ? store.projectChannelBinding(channel.id) : undefined
+    return {
+      ...(channel.agentId ? { agentId: channel.agentId } : {}),
+      createdAt: channel.createdAt,
+      id: channel.id,
+      isPrimaryProjectChannel: binding?.primary ?? false,
+      ...(binding ? { projectId: binding.projectId } : {}),
+      kind: channel.kind,
+      lifecycleState: channel.lifecycleState,
+      participants: [
+        { kind: 'user', userId: userId() },
+        ...(channel.agentId ? [{ kind: 'agent' as const, agentId: channel.agentId }] : []),
+      ],
+      sortOrder: channel.sortOrder,
+      title: channel.title,
+      updatedAt: channel.updatedAt,
+      version: channel.version,
+      visibility: channel.visibility,
+      workspaceId,
+    }
+  }
 
   function readStateSummary(workspaceId: string, channel: StoredChannel): ChannelReadStateSummary {
     const state = store.readState(channel.id)
     const latest = store.latestSequence(channel.id)
-    const { messages } = store.listMessages(channel.id, {
-      afterSequence: state.lastReadSequence,
-      limit: 100,
-    })
-    const unread = messages.filter(
-      (message) => !message.deleted && message.sender.kind !== 'user'
-    ).length
+    // The first 100 top-level messages after the read mark, counted without decoding them.
+    const unread = store.unreadCount(channel.id, state.lastReadSequence, 100)
     return {
       channelId: channel.id,
       lastReadSequence: state.lastReadSequence,
@@ -690,48 +708,22 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const PROVIDER_KEYS_PATH = /^\/workspaces\/([^/]+)\/(provider-keys(?:\/.*)?)$/
   const DECISIONS_PATH = /^\/workspaces\/([^/]+)\/(decisions\/resolve)$/
 
-  /** A launch decision, resolved by this machine's own host for its owner; the cloud never sees it. */
-  async function launchDecision(request: LocalAgentRequest): Promise<LocalAgentResponse> {
-    const running = options.keyHost?.()
-    if (!running) return { handled: true, status: 503, body: { code: 'pi_device_unavailable' } }
-    const answer = await handlePiDeviceDecisionRequest(
-      new Request(`${LOCAL_PATH_BASE}/api/workspaces/${running.workspaceId}/decisions/resolve`, {
-        method: request.method.toUpperCase(),
-        headers: new Headers({ 'content-type': 'application/json', accept: 'application/json' }),
-        ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
-      }),
-      {
-        host: () => running,
-        // The shell's own bridge already authenticated this call as the machine's owner.
-        localOwner: true,
-        session: () => null,
-        cloud: () => Promise.reject(new Error('NO_CLOUD')),
-      }
-    )
-    if (!answer) return { handled: false }
-    const text = await answer.text()
-    let parsed: unknown = null
-    try {
-      parsed = text ? JSON.parse(text) : null
-    } catch {
-      parsed = null
-    }
-    return { handled: true, status: answer.status, body: parsed }
-  }
-
-  /** One provider key call, answered by this machine's own host for its owner. */
-  async function providerKeys(
+  /**
+   * One owner call answered by this machine's own host (a provider key, a launch decision); the
+   * cloud never sees it.
+   */
+  async function ownerHostRequest(
     request: LocalAgentRequest,
-    segments: readonly string[]
+    segments: readonly string[],
+    handle: typeof handlePiDeviceCredentialRequest | typeof handlePiDeviceDecisionRequest
   ): Promise<LocalAgentResponse> {
     const running = options.keyHost?.()
     if (!running) return { handled: true, status: 503, body: { code: 'pi_device_unavailable' } }
     const path = segments.map(encodeURIComponent).join('/')
-    const headers = new Headers({ 'content-type': 'application/json', accept: 'application/json' })
-    const answer = await handlePiDeviceCredentialRequest(
+    const answer = await handle(
       new Request(`${LOCAL_PATH_BASE}/api/workspaces/${running.workspaceId}/${path}`, {
         method: request.method.toUpperCase(),
-        headers,
+        headers: new Headers({ 'content-type': 'application/json', accept: 'application/json' }),
         ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
       }),
       {
@@ -770,8 +762,14 @@ export function createLocalAgent(options: LocalAgentOptions) {
     try {
       // Provider keys: the machine's owner manages the keys of the machine's own host, so this
       // needs no account and no cloud check. The key goes from the window to the host's vault.
-      if (head === 'provider-keys') return await providerKeys(request, segments)
-      if (head === 'decisions' && second === 'resolve') return await launchDecision(request)
+      if (head === 'provider-keys')
+        return await ownerHostRequest(request, segments, handlePiDeviceCredentialRequest)
+      if (head === 'decisions' && second === 'resolve')
+        return await ownerHostRequest(
+          request,
+          ['decisions', 'resolve'],
+          handlePiDeviceDecisionRequest
+        )
       let projectAccess: ProjectConversationAccess | undefined
       if (['channels', 'messages', 'read-state', 'search', 'lead-turns'].includes(head ?? '')) {
         const admitted = await options
@@ -1096,14 +1094,17 @@ export function createLocalAgent(options: LocalAgentOptions) {
           return ok(200, readStates(workspaceId, visible))
         if (segments.length === 1 && method === 'POST') {
           const stamp = iso()
-          for (const channel of channels())
-            store.saveReadState({
-              channelId: channel.id,
-              lastReadSequence: store.latestSequence(channel.id),
-              manuallyUnread: false,
-              readAt: stamp,
-              updatedAt: stamp,
-            })
+          const visibleChannels = channels()
+          store.transaction(() => {
+            for (const channel of visibleChannels)
+              store.saveReadState({
+                channelId: channel.id,
+                lastReadSequence: store.latestSequence(channel.id),
+                manuallyUnread: false,
+                readAt: stamp,
+                updatedAt: stamp,
+              })
+          })
           return ok(200, readStates(workspaceId, visible))
         }
         if (second === 'channels' && third && method === 'POST') {
@@ -1253,21 +1254,28 @@ export function createLocalAgent(options: LocalAgentOptions) {
   }
 
   // ---- the machine drivers --------------------------------------------------------------------
-  const models = new Map<string, Promise<ReturnType<typeof createRelayModelConnections>>>()
+  // Per host session: a host that restarted (or moved port) is a new session with a new `call`, and
+  // a client built on the old one would keep calling a dead host.
+  const models = new WeakMap<
+    LocalHostSession,
+    Map<string, ReturnType<typeof createRelayModelConnections>>
+  >()
   async function modelConnections(workspaceId: string) {
     const host = await session()
-    const key = `${workspaceId}\u0000${host.workspaceId}`
-    let client = models.get(key)
+    let clients = models.get(host)
+    if (!clients) {
+      clients = new Map()
+      models.set(host, clients)
+    }
+    let client = clients.get(workspaceId)
     if (!client) {
-      client = Promise.resolve(
-        createRelayModelConnections({
-          call: host.call,
-          workspaceId: host.workspaceId,
-          adeaWorkspaceId: workspaceId,
-          canManage: true,
-        })
-      )
-      models.set(key, client)
+      client = createRelayModelConnections({
+        call: host.call,
+        workspaceId: host.workspaceId,
+        adeaWorkspaceId: workspaceId,
+        canManage: true,
+      })
+      clients.set(workspaceId, client)
     }
     return client
   }
@@ -1277,6 +1285,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     if (area === 'turns') {
       // Nothing queues on this machine: a turn runs now or says why it cannot.
       if (method === 'queued') return false
+      if (!TURN_METHODS.has(method)) throw new Refusal(400, 'invalid_request')
       const driver = (await turns()) as unknown as Record<string, (...input: unknown[]) => unknown>
       if (typeof driver[method] !== 'function') throw new Refusal(400, 'invalid_request')
       // A child that finished joins the conversation before the lead's own answer where it can (the
@@ -1317,12 +1326,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
       return lead[method]!(...args)
     }
     const [workspaceId, ...rest] = args
-    if (typeof workspaceId !== 'string') throw new Refusal(400, 'invalid_request')
+    if (typeof workspaceId !== 'string' || method in Object.prototype)
+      throw new Refusal(400, 'invalid_request')
     const client = (await modelConnections(workspaceId)) as unknown as Record<
       string,
       (...input: unknown[]) => unknown
     >
-    if (typeof client[method] !== 'function') throw new Refusal(400, 'invalid_request')
+    if (!callable(client, method)) throw new Refusal(400, 'invalid_request')
     return client[method]!(workspaceId, ...rest)
   }
 

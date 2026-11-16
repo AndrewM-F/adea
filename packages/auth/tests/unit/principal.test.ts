@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { PrincipalRef } from '@adea-ai/types'
 
-import { resolveAuthenticatedPrincipal } from '../../src/principal'
+import { AuthPrincipalUnavailableError, resolveAuthenticatedPrincipal } from '../../src/principal'
 import type { AuthResult } from '../../src/session'
 
 const authenticated: AuthResult = {
@@ -38,12 +38,17 @@ describe('authenticated principal resolution', () => {
       await resolveAuthenticatedPrincipal(authenticated, mapping([user, otherUser]))
     ).toBeNull()
     expect(await resolveAuthenticatedPrincipal(authenticated, mapping([service]))).toBeNull()
-    expect(
-      await resolveAuthenticatedPrincipal(authenticated, {
-        async findUserPrincipals() {
-          throw new Error('provider details must not escape')
-        },
-      })
-    ).toBeNull()
+  })
+
+  test('a mapping store that fails is unavailable, not "no principal", and keeps its details', async () => {
+    const outage = new Error('provider details must not escape')
+    const error = await resolveAuthenticatedPrincipal(authenticated, {
+      async findUserPrincipals() {
+        throw outage
+      },
+    }).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(AuthPrincipalUnavailableError)
+    expect((error as Error).message).not.toContain('provider details')
+    expect((error as Error).cause).toBe(outage)
   })
 })

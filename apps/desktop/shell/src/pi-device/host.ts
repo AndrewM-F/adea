@@ -246,11 +246,32 @@ export const PI_HOST_SHUTDOWN_TIMEOUT_MS = 10_000
 const PREVIOUS_POLL_MS = 250
 
 /** True only when the file on disk is exactly the pinned bundle. */
+// Verified bundles by path, with the file identity they were hashed at. A reconcile checks the
+// bundle before it starts a host and the launch checks it again, every 30 s while pairing keeps
+// failing; the multi-megabyte hash runs on the event loop, so it is redone only when the file may
+// have changed. Any write or attribute change moves ctime, which no process can set back.
+const verifiedBundles = new Map<string, Readonly<{ identity: string; sha256: string }>>()
+
+function bundleFileIdentity(path: string): string {
+  const stat = statSync(path, { bigint: true })
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+}
+
 export function verifyPiHostBundle(bundle: PiHostBundle): boolean {
   if (!/^[0-9a-f]{64}$/.test(bundle.sha256)) return false
   try {
-    return createHash('sha256').update(readFileSync(bundle.path)).digest('hex') === bundle.sha256
+    const identity = bundleFileIdentity(bundle.path)
+    const known = verifiedBundles.get(bundle.path)
+    if (known?.identity === identity && known.sha256 === bundle.sha256) return true
+    const verified =
+      createHash('sha256').update(readFileSync(bundle.path)).digest('hex') === bundle.sha256
+    // Only a match is remembered, and only if the file did not change while it was read.
+    if (verified && bundleFileIdentity(bundle.path) === identity)
+      verifiedBundles.set(bundle.path, { identity, sha256: bundle.sha256 })
+    else verifiedBundles.delete(bundle.path)
+    return verified
   } catch {
+    verifiedBundles.delete(bundle.path)
     return false
   }
 }
@@ -405,7 +426,16 @@ export function piHostSecrets(
 }
 
 /** The part of a child process the supervisor uses. */
-export type PiHostProcess = Readonly<{ exited: Promise<number>; kill(): void; pid?: number }>
+export type PiHostProcess = Readonly<{
+  exited: Promise<number>
+  kill(): void
+  /** SIGKILL, for a host that did not exit within PI_HOST_SHUTDOWN_TIMEOUT_MS of kill(). */
+  forceKill?(): void
+  pid?: number
+}>
+
+/** How long a host that was sent SIGKILL gets to be reaped before its store counts as held. */
+const PI_HOST_FORCE_KILL_WAIT_MS = 2_000
 export type PiHostSpawn = (
   argv: string[],
   env: Record<string, string>,
@@ -553,8 +583,11 @@ export function parsePiHostSpendAlert(line: string): PiHostSpendAlert | null {
   return { at, spentMicrounits, heldMicrounits, capMicrounits, alertMicrounits }
 }
 
-/** Drains a stdout stream, handing each bounded complete line on; always reads to the end. */
-async function pumpLines(
+/**
+ * Drains a stdout stream, handing each bounded complete line on; always reads to the end. Lines
+ * are cut at newlines with indexOf, not built a character at a time (ten times the work).
+ */
+export async function pumpPiHostLines(
   stream: ReadableStream<Uint8Array>,
   onLine: (line: string) => void
 ): Promise<void> {
@@ -562,18 +595,19 @@ async function pumpLines(
   let pending = ''
   let overflow = false
   const take = (text: string) => {
-    for (const char of text) {
-      if (char === '\n') {
-        if (!overflow) onLine(pending)
-        pending = ''
-        overflow = false
-      } else if (!overflow) {
-        pending += char
-        if (pending.length > PI_HOST_MAX_LINE_BYTES) {
-          pending = ''
-          overflow = true
-        }
-      }
+    let start = 0
+    for (let end = text.indexOf('\n'); end !== -1; end = text.indexOf('\n', start)) {
+      if (!overflow && pending.length + end - start <= PI_HOST_MAX_LINE_BYTES)
+        onLine(pending + text.slice(start, end))
+      pending = ''
+      overflow = false
+      start = end + 1
+    }
+    if (overflow) return
+    pending += text.slice(start)
+    if (pending.length > PI_HOST_MAX_LINE_BYTES) {
+      pending = ''
+      overflow = true
     }
   }
   try {
@@ -598,9 +632,14 @@ function defaultSpawn(
   })
   child.stdin.write(stdin)
   void child.stdin.end()
-  if (onLine) void pumpLines(child.stdout as ReadableStream<Uint8Array>, onLine)
-  if (onErrorLine) void pumpLines(child.stderr as ReadableStream<Uint8Array>, onErrorLine)
-  return { exited: child.exited, kill: () => child.kill('SIGTERM'), pid: child.pid }
+  if (onLine) void pumpPiHostLines(child.stdout as ReadableStream<Uint8Array>, onLine)
+  if (onErrorLine) void pumpPiHostLines(child.stderr as ReadableStream<Uint8Array>, onErrorLine)
+  return {
+    exited: child.exited,
+    kill: () => child.kill('SIGTERM'),
+    forceKill: () => child.kill('SIGKILL'),
+    pid: child.pid,
+  }
 }
 
 /**
@@ -663,7 +702,10 @@ export function startPiHost(
     /** True only if the recorded process is proven absent; unknown is treated as still present. */
     processGone?: (pid: number) => boolean
     /** Mixed-version store inspection; throws and unsupported platforms remain unavailable. */
-    legacyHosts?: (dataDir: string, bundlePath: string) => LegacyStoreInspection
+    legacyHosts?: (
+      dataDir: string,
+      bundlePath: string
+    ) => LegacyStoreInspection | Promise<LegacyStoreInspection>
     /** Test seam: called after the shell's reservation is staged and before it is published. */
     beforeOwnerPublish?: PiHostOwnerPublishHook
   }>
@@ -785,8 +827,8 @@ export function startPiHost(
       if (stopped) return false
       // A recorded instance is recoverable only when the same independent store, parent and
       // bundle checks used for legacy orphans also identify this exact process and port.
-      const inspection = legacyInspection()
-      if (inspection.status !== 'holders') return false
+      const inspection = await legacyInspection()
+      if (stopped || inspection.status !== 'holders') return false
       const candidate = inspection.holders.find(
         (holder) => holder.pid === owner.pid && holder.ports.includes(owner.port)
       )
@@ -808,11 +850,16 @@ export function startPiHost(
   const findLegacy =
     input.legacyHosts ??
     ((dataDir: string, bundlePath: string) => findLegacyPiHostCandidates({ dataDir, bundlePath }))
-  const legacyInspection = (): LegacyStoreInspection => {
+  const inspectionFailed: LegacyStoreInspection = {
+    status: 'unavailable',
+    reason: 'store_inspection_failed',
+  }
+  const legacyInspection = (): LegacyStoreInspection | Promise<LegacyStoreInspection> => {
     try {
-      return findLegacy(input.dataDir, input.bundle.path)
+      const inspection = findLegacy(input.dataDir, input.bundle.path)
+      return inspection instanceof Promise ? inspection.catch(() => inspectionFailed) : inspection
     } catch {
-      return { status: 'unavailable', reason: 'store_inspection_failed' }
+      return inspectionFailed
     }
   }
   /**
@@ -853,7 +900,7 @@ export function startPiHost(
     if (remaining.length > 0) return false
     // Process exit is necessary but not sufficient: enumerate again immediately before launch.
     // This point-in-time rescan cannot prevent a legacy build opening the store afterwards.
-    return legacyInspection().status === 'clear'
+    return (await legacyInspection()).status === 'clear'
   }
   const holdOrRetry = () => {
     if (stopped) return
@@ -1029,6 +1076,15 @@ export function startPiHost(
   const inspectBeforeSpawn = () => {
     if (stopped) return
     const inspection = legacyInspection()
+    // A listing of the store's holders runs as a child process; wait for it off the event loop.
+    if (inspection instanceof Promise) {
+      void inspection.then(afterInspection, () => holdOrRetry())
+      return
+    }
+    afterInspection(inspection)
+  }
+  const afterInspection = (inspection: LegacyStoreInspection) => {
+    if (stopped) return
     if (inspection.status === 'clear') {
       spawnHost()
       return
@@ -1082,21 +1138,35 @@ export function startPiHost(
         // A failed signal never proves that the process or its store is free.
       }
       let timeout: unknown
-      stopPromise = Promise.race([
-        current.exited.then(
-          () => true,
-          () => false
-        ),
-        new Promise<boolean>((resolve) => {
-          timeout = setTimer(
-            () => resolve(false),
-            input.shutdownTimeoutMs ?? PI_HOST_SHUTDOWN_TIMEOUT_MS
-          )
-        }),
-      ]).finally(() => {
-        if (timeout !== undefined) clearTimer(timeout)
-        stopPromise = undefined
-      })
+      const exited = current.exited.then(
+        () => true,
+        () => false
+      )
+      const within = (ms: number) =>
+        Promise.race([
+          exited,
+          new Promise<boolean>((resolve) => {
+            timeout = setTimer(() => resolve(false), ms)
+          }),
+        ]).finally(() => {
+          if (timeout !== undefined) clearTimer(timeout)
+          timeout = undefined
+        })
+      stopPromise = within(input.shutdownTimeoutMs ?? PI_HOST_SHUTDOWN_TIMEOUT_MS)
+        .then((graceful) => {
+          if (graceful || !current.forceKill) return graceful
+          // A host that ignores SIGTERM would hold its store (and block every relaunch) until it
+          // happens to exit: it is killed, and its store is free once the kill is reaped.
+          try {
+            current.forceKill()
+          } catch {
+            return false
+          }
+          return within(PI_HOST_FORCE_KILL_WAIT_MS)
+        })
+        .finally(() => {
+          stopPromise = undefined
+        })
       return stopPromise
     },
     ready: () => ready && !stopped,
