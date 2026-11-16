@@ -69,7 +69,7 @@ describe('model and project pills', () => {
 
   test('who pays follows the chosen model, and the default when none is chosen', () => {
     expect(payerLabel(undefined)).toBe('Any payer')
-    expect(payerLabel('hq_managed')).toBe('Adea credits')
+    expect(payerLabel('hq_managed')).toBe('ADEA credits')
     expect(payerLabel('byo_api')).toBe('Your API key')
   })
 })
