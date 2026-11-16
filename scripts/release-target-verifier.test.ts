@@ -5,13 +5,14 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
   STOCK_CEF_HELPER_SHA256,
-  verifyReleasePayload,
+  verifyReleasePayload as verifyActualReleasePayload,
 } from '../apps/desktop/scripts/verify-release-payload.mjs'
+import { stageManagedPiBundle } from '../apps/desktop/scripts/stage-managed-pi.mjs'
 
 const RELEASE = '{"mode":"release","cloudOrigin":"https://octy.ink"}'
 const PATCHED_HELPER = 'main-frame-only helper'
@@ -22,6 +23,22 @@ const HOSTED_DEV = '{"mode":"hosted-dev","cloudOrigin":"https://octy.ink"}'
 
 type Platform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
 
+const managedPin = {
+  version: '1.5.2',
+  targets: Object.fromEntries(
+    ['darwin-arm64', 'linux-x64', 'windows-x64'].map((target) => [target, { sha256: sha256('pi') }])
+  ),
+}
+const managedFile = (platform: Platform) =>
+  `managed-pi-${managedPin.version}-${platform === 'macos-arm64' ? 'darwin-arm64' : platform}.${platform === 'windows-x64' ? 'zip' : 'tar.gz'}`
+function verifyReleasePayload(
+  platform: Platform,
+  path: string,
+  options: Record<string, unknown> = {}
+) {
+  return verifyActualReleasePayload(platform, path, { ...options, managedPiPin: managedPin })
+}
+
 function archive(
   directory: string,
   platform: Platform,
@@ -31,6 +48,7 @@ function archive(
     omitPaths?: string[]
     extra?: string
     replace?: Record<string, string>
+    duplicateManaged?: boolean
   } = {}
 ) {
   const mac = platform === 'macos-arm64'
@@ -48,7 +66,7 @@ function archive(
         }
       : {}),
     [`${resources}/app/update-helper.js`]: '//',
-    [`${resources}/app/managed-pi/managed-pi-0.1.42.archive`]: 'pi',
+    ...(windows ? {} : { [`${resources}/app/managed-pi/${managedFile(platform)}`]: 'pi' }),
     ...(mac
       ? {}
       : {
@@ -76,7 +94,17 @@ function archive(
     writeFileSync(join(stage, path), content)
   }
   const output = join(directory, `${platform}.tar.zst`)
-  const packed = spawnSync('tar', ['--zstd', '-cf', output, '-C', join(directory, 'stage'), top])
+  const packed = spawnSync('tar', [
+    '--zstd',
+    '-cf',
+    output,
+    '-C',
+    join(directory, 'stage'),
+    top,
+    ...(options.duplicateManaged
+      ? [`${top}/${resources}/app/managed-pi/${managedFile(platform)}`]
+      : []),
+  ])
   expect(packed.status).toBe(0)
   return output
 }
@@ -95,6 +123,49 @@ function withArchive<T>(
 }
 
 describe('verifyReleasePayload', () => {
+  test('stages no managed agent for an unsupported Windows target and accepts its release payload', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'adea-windows-managed-stage-'))
+    try {
+      const shellRoot = join(directory, 'shell')
+      const pinPath = join(shellRoot, 'src/dev-runtime/harness/managed-pi-pin.json')
+      mkdirSync(dirname(pinPath), { recursive: true })
+      writeFileSync(
+        pinPath,
+        JSON.stringify({
+          ...managedPin,
+          targets: { 'windows-x64': { sha256: sha256('pi'), url: 'https://example.test/pi.zip' } },
+        })
+      )
+      const stagedDir = join(shellRoot, 'build/managed-pi')
+      mkdirSync(stagedDir, { recursive: true })
+      writeFileSync(join(stagedDir, 'stale.zip'), 'stale')
+      let fetched = false
+      const staged = await stageManagedPiBundle({
+        shellRoot,
+        target: 'win32-x64',
+        fetchImpl: async () => {
+          fetched = true
+          return new Response('pi')
+        },
+      })
+      expect(staged).toBeNull()
+      expect(fetched).toBe(false)
+      expect(readdirSync(stagedDir)).toEqual([])
+      const payload = archive(directory, 'windows-x64')
+      expect(verifyReleasePayload('windows-x64', payload).cloudOrigin).toBe('https://octy.ink')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('rejects a Windows payload that contains a managed agent archive', () => {
+    withArchive(
+      'windows-x64',
+      { extra: `Resources/app/managed-pi/${managedFile('windows-x64')}` },
+      (path) => expect(() => verifyReleasePayload('windows-x64', path)).toThrow('unsupported')
+    )
+  })
+
   for (const platform of ['macos-arm64', 'linux-x64', 'windows-x64'] as const) {
     test(`passes a release-built ${platform} archive`, () => {
       const result = withArchive(platform, {}, (path) => verifyReleasePayload(platform, path))
@@ -119,13 +190,34 @@ describe('verifyReleasePayload', () => {
         ...(platform === 'windows-x64'
           ? ['app/herdr-core/conpty/conpty.dll', 'app/herdr-core/conpty/x64/OpenConsole.exe']
           : []),
-        'app/managed-pi/managed-pi-0.1.42.archive',
+        ...(platform === 'windows-x64' ? [] : [`app/managed-pi/${managedFile(platform)}`]),
       ])
         withArchive(platform, { omit }, (path) =>
           expect(() => verifyReleasePayload(platform, path)).toThrow('missing')
         )
     })
   }
+
+  test('rejects a different platform archive and altered pinned bytes', () => {
+    const own = `Contents/Resources/app/managed-pi/${managedFile('macos-arm64')}`
+    withArchive(
+      'macos-arm64',
+      {
+        omit: `app/managed-pi/${managedFile('macos-arm64')}`,
+        extra: `Contents/Resources/app/managed-pi/${managedFile('linux-x64')}`,
+      },
+      (path) => expect(() => verifyReleasePayload('macos-arm64', path)).toThrow('missing')
+    )
+    withArchive('macos-arm64', { replace: { [own]: 'tampered' } }, (path) =>
+      expect(() => verifyReleasePayload('macos-arm64', path)).toThrow('digest')
+    )
+  })
+
+  test('rejects duplicate managed archive entries', () => {
+    withArchive('macos-arm64', { duplicateManaged: true }, (path) =>
+      expect(() => verifyReleasePayload('macos-arm64', path)).toThrow('duplicate')
+    )
+  })
 
   test('requires the CEF framework in the macOS bundle', () => {
     const directory = mkdtempSync(join(tmpdir(), 'adea-release-payload-'))

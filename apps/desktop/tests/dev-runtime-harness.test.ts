@@ -51,11 +51,13 @@ import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runt
 import {
   createManagedPiDriver,
   MANAGED_PI_PINNED_VERSION,
+  MANAGED_PI_PINNED_ARCHIVE_SHA256,
 } from '../shell/src/dev-runtime/harness/managed-pi-driver'
 import type { HarnessDiscoverySource } from '../shell/src/dev-runtime/discovery/types'
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { commandFor, okValue } from './fixtures/dev-runtime-commands'
+import { pinnedManagedPiArchive } from './fixtures/managed-pi-release'
 import {
   readSessionEventRecords,
   sessionEventsFile,
@@ -83,8 +85,8 @@ const SESSION = {
   expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
 }
 
-/** The exact placeholder payload the pinned digest anchors (see the driver). */
-const PINNED_ARCHIVE = new TextEncoder().encode('adea-managed-pi-placeholder-archive-v1')
+const PINNED_ARCHIVE = await pinnedManagedPiArchive()
+const MANAGED_PI_EXECUTABLE = process.platform === 'win32' ? 'pi.exe' : 'pi'
 
 function fakeCloudVerifier(): DesktopIdentityVerifier {
   return {
@@ -381,13 +383,13 @@ describe('managed Pi driver (#31)', () => {
         state: 'ready',
         resolvedVersion: MANAGED_PI_PINNED_VERSION,
         driverId: 'managed-pi',
-        executableLabel: 'managed Pi 0.1.42',
+        executableLabel: `managed Pi ${MANAGED_PI_PINNED_VERSION}`,
       })
       expect(typeof installed.installationId).toBe('string')
       expect(String(installed.executableLabel)).toContain('managed Pi')
       // The install root holds the verified payload and its manifest only.
       const installDir = join(shell.dataDir, 'managed-pi-install', MANAGED_PI_PINNED_VERSION)
-      expect(existsSync(join(installDir, 'pi'))).toBe(true)
+      expect(existsSync(join(installDir, MANAGED_PI_EXECUTABLE))).toBe(true)
       expect(existsSync(join(installDir, 'manifest.json'))).toBe(true)
 
       // Idempotent re-install is cache-hit: no writes, same record.
@@ -395,7 +397,7 @@ describe('managed Pi driver (#31)', () => {
         await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
       )
       expect(again).toMatchObject({ state: 'ready', installationId: installed.installationId })
-      expect(existsSync(join(installDir, 'pi'))).toBe(true)
+      expect(existsSync(join(installDir, MANAGED_PI_EXECUTABLE))).toBe(true)
     } finally {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
@@ -484,7 +486,7 @@ describe('managed Pi driver (#31)', () => {
         resolvePinnedArchive: () => Promise.resolve(PINNED_ARCHIVE),
       })
       expect((await forced.ensureInstalled()).state).toBe('ready')
-      expect(existsSync(join(installDir, 'pi'))).toBe(true)
+      expect(existsSync(join(installDir, MANAGED_PI_EXECUTABLE))).toBe(true)
       // No staging or previous directories survive a successful swap.
       const entries = readdirSync(join(shell.dataDir, 'managed-pi-install'))
       expect(entries.filter((entry) => entry.startsWith('.'))).toEqual([])
@@ -1438,9 +1440,8 @@ describe('ACP lane (#32)', () => {
 })
 
 describe('harness digest anchors', () => {
-  test('the pinned archive digest matches the placeholder payload', () => {
+  test('the pinned archive digest matches the production pin', () => {
     const digest = createHash('sha256').update(PINNED_ARCHIVE).digest('hex')
-    // The driver refuses a mismatched archive before any write.
-    expect(digest).toHaveLength(64)
+    expect(digest).toBe(MANAGED_PI_PINNED_ARCHIVE_SHA256)
   })
 })

@@ -7,12 +7,15 @@
 // by dev-runtime-harness.test.ts; this file pins what makes the install work
 // on a clean desktop with no manual Pi step — and fail typed when it cannot.
 import { describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import type { Scope } from '../../../packages/types/src/dev-runtime'
+import { pinnedManagedPiArchive } from './fixtures/managed-pi-release'
+import { stageManagedPiBundle } from '../scripts/stage-managed-pi.mjs'
 import { createOwnerApprovalVerifier } from '../shell/src/dev-runtime/authority'
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
 import {
@@ -27,10 +30,13 @@ import {
   MANAGED_PI_ARCHIVE_MAX_BYTES,
   MANAGED_PI_MIN_RUNTIME_VERSION,
   MANAGED_PI_PINNED_ARCHIVE_SHA256,
+  MANAGED_PI_PINNED_EXECUTABLE_SHA256,
   MANAGED_PI_PINNED_ARCHIVE_URL,
   MANAGED_PI_PINNED_VERSION,
+  managedPiPlatformSupported,
   type ManagedPiDriverInput,
 } from '../shell/src/dev-runtime/harness/managed-pi-driver'
+
 import {
   MANAGED_PI_COMPONENT_ID,
   MANAGED_PI_INSTALL_LABEL,
@@ -40,15 +46,55 @@ import {
   resolvePackagedComponents,
 } from '../shell/scripts/packaged-install'
 
+test('managed Pi supports macOS and Linux but refuses Windows', () => {
+  expect(managedPiPlatformSupported('darwin')).toBe(true)
+  expect(managedPiPlatformSupported('linux')).toBe(true)
+  expect(managedPiPlatformSupported('win32')).toBe(false)
+})
+
 const SCOPE: Scope = {
   accountId: '00000000-0000-4000-8000-000000010001',
   workspaceId: '00000000-0000-4000-8000-000000010002',
   runtimeNodeId: '00000000-0000-4000-8000-000000010003',
 }
 
-/** The exact placeholder payload the pinned digest anchors (see the driver). */
-const PINNED_ARCHIVE = new TextEncoder().encode('adea-managed-pi-placeholder-archive-v1')
-const PINNED_ARCHIVE_FILE = `managed-pi-${MANAGED_PI_PINNED_VERSION}.archive`
+test('a Windows host refuses installation before probing or resolving an archive', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-managed-windows-'))
+  try {
+    const script = `
+      const { createManagedPiDriver } = await import(process.argv[1]);
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      let resolved = false;
+      const driver = createManagedPiDriver({ scope: JSON.parse(process.argv[2]), dataDir: process.argv[3],
+        probeHost: async () => ({ supported: true }),
+        resolvePinnedArchive: async () => { resolved = true; return new Uint8Array([1]); } });
+      try { await driver.ensureInstalled(); console.log(JSON.stringify({ accepted: true, resolved })); }
+      catch (error) { console.log(JSON.stringify({ code: error.code, resolved })); }
+    `
+    const child = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        script,
+        import.meta.resolve('../shell/src/dev-runtime/harness/managed-pi-driver'),
+        JSON.stringify(SCOPE),
+        dataDir,
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(child.status).toBe(0)
+    expect(JSON.parse(child.stdout.trim())).toEqual({
+      code: 'capability_unavailable',
+      resolved: false,
+    })
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
+
+const PINNED_ARCHIVE = await pinnedManagedPiArchive()
+const MANAGED_PI_EXECUTABLE = process.platform === 'win32' ? 'pi.exe' : 'pi'
+const PINNED_ARCHIVE_FILE = `managed-pi-${MANAGED_PI_PINNED_VERSION}-${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch}.${process.platform === 'win32' ? 'zip' : 'tar.gz'}`
 
 function tempDir(): string {
   return mkdtempSync(join(tmpdir(), 'adea-managed-pi-'))
@@ -163,7 +209,7 @@ function seedDriftedInstall(dataDir: string): string {
     MANAGED_PI_PINNED_VERSION
   )
   mkdirSync(installDir, { recursive: true, mode: 0o700 })
-  writeFileSync(join(installDir, 'pi'), 'drifted bytes', { mode: 0o700 })
+  writeFileSync(join(installDir, MANAGED_PI_EXECUTABLE), 'drifted bytes', { mode: 0o700 })
   writeFileSync(
     join(installDir, 'manifest.json'),
     JSON.stringify({ schemaVersion: 1, version: '0.1.41' })
@@ -196,7 +242,7 @@ describe('managed Pi production source chain (#31)', () => {
         PINNED_ARCHIVE_FILE
       )
       expect(existsSync(cacheFile)).toBe(true)
-      expect(new Uint8Array(readFileSync(cacheFile))).toEqual(PINNED_ARCHIVE)
+      expect(digestOf(readFileSync(cacheFile))).toBe(MANAGED_PI_PINNED_ARCHIVE_SHA256)
 
       // Second ensure: pure local hit — no network, no probing.
       const second = await driver.ensureInstalled()
@@ -305,16 +351,39 @@ describe('managed Pi typed failure matrix (#31)', () => {
     }
   }, 30_000)
 
-  test('a fetch that never settles inside the deadline is a typed timeout', async () => {
+  test('a request that ignores cancellation is bounded by the download deadline', async () => {
     const dataDir = tempDir()
-    const { fetch } = scriptedFetch(() => Promise.reject(new Error('aborted')))
-    // The driver's real deadline path (AbortController abort) surfaces the
-    // same way: the transport rejects while the request is outstanding. The
-    // scripted rejection exercises the shared typed-refusal branch.
-    const driver = createManagedPiDriver(driverInput({ dataDir, fetchImpl: fetch }))
+    const { fetch } = scriptedFetch(() => new Promise(() => {}))
+    const driver = createManagedPiDriver(
+      driverInput({ dataDir, fetchImpl: fetch, downloadTimeoutMs: 20 })
+    )
     try {
-      const error = (await driver.ensureInstalled().catch((caught: Error) => caught)) as Error
-      expect(error).toMatchObject({ code: 'unavailable', retryable: true })
+      const error = await driver.ensureInstalled().catch((caught: Error) => caught)
+      expect(error).toMatchObject({ code: 'timeout', retryable: true })
+      expect(driver.status()).toMatchObject({ state: 'failed', lastErrorCode: 'timeout' })
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  test('a stalled response body is cancelled and reported as a timeout', async () => {
+    const dataDir = tempDir()
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      pull: () => new Promise(() => {}),
+      cancel: () => {
+        cancelled = true
+      },
+    })
+    const { fetch } = scriptedFetch(() => Promise.resolve({ ok: true, status: 200, body: stream }))
+    const driver = createManagedPiDriver(
+      driverInput({ dataDir, fetchImpl: fetch, downloadTimeoutMs: 20 })
+    )
+    try {
+      const error = await driver.ensureInstalled().catch((caught: Error) => caught)
+      expect(error).toMatchObject({ code: 'timeout', retryable: true })
+      expect(cancelled).toBe(true)
+      expect(driver.status()).toMatchObject({ state: 'failed', lastErrorCode: 'timeout' })
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }
@@ -417,7 +486,9 @@ describe('managed Pi version drift (#31)', () => {
       })
       // The drifted artifact itself was replaced by verified pin bytes, and
       // the on-disk manifest declares the pin again.
-      expect(new Uint8Array(readFileSync(join(installDir, 'pi')))).toEqual(PINNED_ARCHIVE)
+      expect(digestOf(readFileSync(join(installDir, MANAGED_PI_EXECUTABLE)))).toBe(
+        MANAGED_PI_PINNED_EXECUTABLE_SHA256
+      )
       const manifest = JSON.parse(
         readFileSync(
           join(
@@ -468,7 +539,7 @@ describe('managed Pi version drift (#31)', () => {
         MANAGED_PI_PINNED_VERSION
       )
       mkdirSync(installDir, { recursive: true, mode: 0o700 })
-      writeFileSync(join(installDir, 'pi'), PINNED_ARCHIVE, { mode: 0o700 })
+      writeFileSync(join(installDir, MANAGED_PI_EXECUTABLE), PINNED_ARCHIVE, { mode: 0o700 })
       // No manifest.json: the record claims ready, the disk cannot prove it.
       const driver = createManagedPiDriver(
         driverInput({ dataDir, resolvePinnedArchive: () => Promise.resolve(PINNED_ARCHIVE) })
@@ -673,7 +744,7 @@ describe('managed Pi manifest component registration (#185 follow-up)', () => {
       expect(component).toMatchObject({
         installKind: 'managed-data-dir',
         version: MANAGED_PI_PINNED_VERSION,
-        digestSha256: expectedDigest(),
+        digestSha256: MANAGED_PI_PINNED_EXECUTABLE_SHA256,
         protocol: null,
         required: false,
         startupPhase: 1,
@@ -737,9 +808,9 @@ describe('managed Pi manifest component registration (#185 follow-up)', () => {
         ok: true,
         absent: false,
         digestMatchesPin: true,
-        digestSha256: expectedDigest(),
-        bytes: PINNED_ARCHIVE.byteLength,
+        digestSha256: MANAGED_PI_PINNED_EXECUTABLE_SHA256,
       })
+      if (resolution.ok && !resolution.absent) expect(resolution.bytes).toBeGreaterThan(0)
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }
@@ -780,7 +851,7 @@ describe('managed Pi manifest component registration (#185 follow-up)', () => {
     expect(spec.id).toBe(MANAGED_PI_COMPONENT_ID)
     expect(spec.installKind).toBe('managed-data-dir')
     expect(spec.version).toBe(MANAGED_PI_PINNED_VERSION)
-    expect(spec.digestSha256).toBe(expectedDigest())
+    expect(spec.digestSha256).toBe(MANAGED_PI_PINNED_EXECUTABLE_SHA256)
   })
 })
 
@@ -883,7 +954,9 @@ describe('install matrix (#185): partial install and failure atomicity', () => {
       rmSync(installRoot, { force: true })
       const retried = await driver.ensureInstalled()
       expect(retried).toMatchObject({ state: 'ready', resolvedVersion: MANAGED_PI_PINNED_VERSION })
-      expect(existsSync(join(installRoot, MANAGED_PI_PINNED_VERSION, 'pi'))).toBe(true)
+      expect(existsSync(join(installRoot, MANAGED_PI_PINNED_VERSION, MANAGED_PI_EXECUTABLE))).toBe(
+        true
+      )
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }
@@ -899,7 +972,7 @@ describe('install matrix (#185): partial install and failure atomicity', () => {
       expect(first.state).toBe('ready')
       // Block further installs (disk pressure again) and force a reinstall by
       // removing the ready marker's executable.
-      rmSync(join(installRoot, MANAGED_PI_PINNED_VERSION, 'pi'))
+      rmSync(join(installRoot, MANAGED_PI_PINNED_VERSION, MANAGED_PI_EXECUTABLE))
       const blocked = createManagedPiDriver(
         driverInput({
           dataDir,
@@ -924,16 +997,30 @@ describe('install matrix (#185): partial install and failure atomicity', () => {
 describe('the packaged app carries the pinned managed Pi archive', () => {
   const shellRoot = join(import.meta.dir, '..', 'shell')
 
-  test('the bundled resource is the pinned file and hashes to the pinned digest', () => {
-    // The Electrobun copy stage ships resources/managed-pi as
-    // Contents/Resources/app/managed-pi; a pin bump must bump this file too.
-    const bundled = join(shellRoot, 'resources', 'managed-pi', PINNED_ARCHIVE_FILE)
-    expect(existsSync(bundled)).toBe(true)
-    const digest = createHash('sha256').update(readFileSync(bundled)).digest('hex')
-    expect(digest).toBe(MANAGED_PI_PINNED_ARCHIVE_SHA256)
-    const config = readFileSync(join(shellRoot, 'electrobun.config.ts'), 'utf8')
-    expect(config).toContain("'resources/managed-pi': 'managed-pi'")
-  })
+  test('the bundle stage writes the verified pinned archive for the app copy step', async () => {
+    const root = tempDir()
+    try {
+      const pinDir = join(root, 'src/dev-runtime/harness')
+      mkdirSync(pinDir, { recursive: true })
+      writeFileSync(
+        join(pinDir, 'managed-pi-pin.json'),
+        readFileSync(join(shellRoot, 'src/dev-runtime/harness/managed-pi-pin.json'))
+      )
+      const bundled = await stageManagedPiBundle({
+        shellRoot: root,
+        fetchImpl: async (url: string) => {
+          expect(url).toBe(MANAGED_PI_PINNED_ARCHIVE_URL)
+          return new Response(PINNED_ARCHIVE)
+        },
+      })
+      expect(bundled).toBe(join(root, 'build/managed-pi', PINNED_ARCHIVE_FILE))
+      expect(digestOf(readFileSync(bundled!))).toBe(MANAGED_PI_PINNED_ARCHIVE_SHA256)
+      const config = readFileSync(join(shellRoot, 'electrobun.config.ts'), 'utf8')
+      expect(config).toContain("'build/managed-pi': 'managed-pi'")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 60_000)
 
   test('the bundled root resolves from the flat-file entry by walk-up', () => {
     const root = tempDir()

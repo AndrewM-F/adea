@@ -72,6 +72,20 @@
         "fileFilters": ["apps/desktop/shell/src/pi-device/pi-host-pin.json"],
         "executionMode": "branch"
       }
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["earendil-works/pi"],
+      "groupName": "managed Pi runtime",
+      "automerge": false,
+      "postUpgradeTasks": {
+        "commands": ["node apps/desktop/scripts/update-pin.mjs managed-pi"],
+        "fileFilters": [
+          "apps/desktop/shell/src/dev-runtime/harness/managed-pi-pin.json",
+          "apps/desktop/release-config.json"
+        ],
+        "executionMode": "branch"
+      }
     }
   ],
   "customManagers": [
@@ -92,6 +106,17 @@
       "packageNameTemplate": "adea-ai/ade/control-plane",
       "datasourceTemplate": "gitlab-tags",
       "extractVersionTemplate": "^workspace-v(?<version>\\d+\\.\\d+\\.\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Standalone managed Pi CLI; archive and resource hashes are refreshed together before review.",
+      "managerFilePatterns": [
+        "/^apps/desktop/shell/src/dev-runtime/harness/managed-pi-pin\\.json$/"
+      ],
+      "matchStrings": ["\"version\": \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "depNameTemplate": "earendil-works/pi",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>\\d+\\.\\d+\\.\\d+)$"
     }
   ],
   "customDatasources": {

@@ -64,7 +64,7 @@ export default {
       // it from Contents/Resources/app/managed-pi before trying the network,
       // so a fresh install works offline and without a release endpoint.
       // Bump this file with MANAGED_PI_PINNED_VERSION and its digest.
-      'resources/managed-pi': 'managed-pi',
+      'build/managed-pi': 'managed-pi',
       // ccusage's pinned version and lockfile (not the binary): the Usage app installs it into
       // the data folder with this app's Bun the first time the user turns Usage on
       // (src/ccusage/install.ts). Renovate bumps both files like any npm dependency.

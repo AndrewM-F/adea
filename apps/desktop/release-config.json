@@ -21,7 +21,11 @@
   },
   "offlineExpectedReads": [
     "https://adea.dev/releases/adea/channels/stable.json",
-    "https://releases.adea.ai/managed-pi/0.1.42/managed-pi-0.1.42.archive"
+    "https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-darwin-arm64.tar.gz",
+    "https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-darwin-x64.tar.gz",
+    "https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-linux-arm64.tar.gz",
+    "https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-linux-x64.tar.gz",
+    "https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-windows-x64.zip"
   ],
   "platforms": {
     "macos-arm64": ["Adea-{tag}-macos-arm64.dmg", "Adea-{tag}-macos-arm64.app.tar.zst"],

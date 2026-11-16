@@ -26,7 +26,7 @@ import {
 import type { ComponentCommand } from '../src/supervision/process-adapter'
 import { selectDevAppBundle } from './packaged-bundle-selection'
 import {
-  MANAGED_PI_PINNED_ARCHIVE_SHA256,
+  MANAGED_PI_PINNED_EXECUTABLE_SHA256,
   MANAGED_PI_PINNED_VERSION,
 } from '../src/dev-runtime/harness/managed-pi-driver'
 
@@ -43,7 +43,7 @@ export const MANAGED_PI_COMPONENT_ID = 'managed-pi'
  *  from the driver's default install root
  *  (`<dataDir>/dev-runtime/harness/managed-pi/<pinned version>/pi`); if the
  *  driver's install root is ever overridden, this label moves with it. */
-export const MANAGED_PI_INSTALL_LABEL = `dev-runtime/harness/managed-pi/${MANAGED_PI_PINNED_VERSION}/pi`
+export const MANAGED_PI_INSTALL_LABEL = `dev-runtime/harness/managed-pi/${MANAGED_PI_PINNED_VERSION}/${process.platform === 'win32' ? 'pi.exe' : 'pi'}`
 
 export type InstallResolution =
   | { ok: true; label: string; absolutePath: string; bytes: number; digestSha256: string }
@@ -174,7 +174,7 @@ export function resolveDataDirInstall(
  *  root, with the driver's pinned digest as the expected one. */
 export function resolveManagedPiInstall(dataDir: string): DataDirInstallResolution {
   return resolveDataDirInstall(dataDir, MANAGED_PI_INSTALL_LABEL, {
-    expectedDigest: MANAGED_PI_PINNED_ARCHIVE_SHA256,
+    expectedDigest: MANAGED_PI_PINNED_EXECUTABLE_SHA256,
   })
 }
 
@@ -235,12 +235,13 @@ export function managedPiComponentSpec(): ComponentSpec {
     id: MANAGED_PI_COMPONENT_ID,
     product: 'Managed Pi runtime (driver-installed at the pinned version)',
     version: MANAGED_PI_PINNED_VERSION,
-    platform: 'darwin',
-    arch: 'arm64',
-    // The driver's build-time pinned archive digest: the installed
-    // executable is the digest-verified archive bytes written verbatim, so
-    // the manifest's pin and the on-disk artifact are comparable.
-    digestSha256: MANAGED_PI_PINNED_ARCHIVE_SHA256,
+    platform:
+      process.platform === 'darwin' || process.platform === 'linux' || process.platform === 'win32'
+        ? process.platform
+        : 'universal',
+    arch: process.arch === 'arm64' || process.arch === 'x64' ? process.arch : 'universal',
+    // The executable has its own digest, distinct from its containing distribution archive.
+    digestSha256: MANAGED_PI_PINNED_EXECUTABLE_SHA256,
     signature: 'c2ln',
     compatibility: { minAppVersion: '0.1.0', maxAppVersion: '99.0.0' },
     installLocation: MANAGED_PI_INSTALL_LABEL,

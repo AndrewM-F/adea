@@ -4,6 +4,7 @@
 // what only Adea knows the bundle must carry.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tarEnv } from '@adea-ai/app-framework/desktop-build'
@@ -11,6 +12,12 @@ import { simPayloadOffenders } from '../../../scripts/check-desktop-sim-payload.
 import { assertReleaseTarget } from './verify-release-target.mjs'
 
 const PLATFORMS = ['macos-arm64', 'windows-x64', 'linux-x64']
+const MANAGED_PI_PIN = JSON.parse(
+  readFileSync(
+    new URL('../shell/src/dev-runtime/harness/managed-pi-pin.json', import.meta.url),
+    'utf8'
+  )
+)
 
 // The CEF render-process helpers (#1834). Stock Electrobun 2.0.5 helpers install
 // its native bridges in every frame, so a cross-origin iframe such as the hosted
@@ -33,11 +40,11 @@ const CEF_RUNTIME = { 'linux-x64': '/libcef.so', 'windows-x64': '/libcef.dll' }
 // Git for Windows supplies GNU tar, which otherwise treats a D: path as a remote host.
 const archiveEnv = tarEnv(process.env)
 
-function tar(args, encoding = 'utf8') {
+function tar(args, encoding = 'utf8', maxBuffer = 512 * 1024 * 1024) {
   const result = spawnSync('tar', ['--zstd', ...args], {
     env: archiveEnv,
     encoding,
-    maxBuffer: 512 * 1024 * 1024,
+    maxBuffer,
     timeout: 120_000,
   })
   if (result.error || result.status !== 0)
@@ -107,10 +114,36 @@ export function verifyReleasePayload(platform, archive, options = {}) {
   const missing = required.filter((path) => !listing.has(path))
   // The managed agent installs from the bundled pinned archive; without it a
   // fresh install falls back to a network fetch and fails offline.
-  const managedPi = `${resources}/app/managed-pi/managed-pi-`
-  if (!paths.some((path) => path.startsWith(managedPi) && path.endsWith('.archive')))
-    missing.push(`${managedPi}*.archive`)
+  const managedDirectory = `${resources}/app/managed-pi/`
+  if (
+    platform === 'windows-x64' &&
+    paths.some((path) => path.startsWith(managedDirectory) && path !== managedDirectory)
+  )
+    throw new Error('Windows managed Pi is unsupported; its payload must not contain an archive')
+  const pin = options.managedPiPin ?? MANAGED_PI_PIN
+  const target = platform === 'macos-arm64' ? 'darwin-arm64' : platform
+  const pinned = pin.targets[target]
+  const managedPi = `${managedDirectory}managed-pi-${pin.version}-${target}.tar.gz`
+  if (platform !== 'windows-x64') {
+    if (!/^\d+\.\d+\.\d+$/.test(pin.version) || !pinned || !/^[a-f0-9]{64}$/.test(pinned.sha256))
+      throw new Error(`No valid managed Pi pin for ${target}`)
+    if (!listing.has(managedPi)) missing.push(managedPi)
+  }
   if (missing.length) throw new Error(`The app archive is missing ${missing.join(', ')}`)
+  if (platform !== 'windows-x64') {
+    if (paths.filter((path) => path === managedPi).length !== 1)
+      throw new Error('The app archive has duplicate managed Pi entries')
+    const managedBytes = tar(
+      ['-xOf', archive, entries[paths.indexOf(managedPi)]],
+      'buffer',
+      128 * 1024 * 1024 + 1
+    )
+    if (
+      managedBytes.byteLength > 128 * 1024 * 1024 ||
+      createHash('sha256').update(managedBytes).digest('hex') !== pinned.sha256
+    )
+      throw new Error('The bundled managed Pi archive digest does not match its pin')
+  }
   const cefHelpers = assertMainFrameOnlyHelpers(
     platform,
     archive,
@@ -120,10 +153,10 @@ export function verifyReleasePayload(platform, archive, options = {}) {
   const offenders = simPayloadOffenders(paths)
   if (offenders.length) throw new Error(`Desktop contains Sim payload: ${offenders.join(', ')}`)
   // A locally built or hosted-dev client would talk to the wrong cloud.
-  const target = assertReleaseTarget(
+  const clientTarget = assertReleaseTarget(
     tar(['-xOf', archive, `${resources}/app/client/adea-desktop-target.json`])
   )
-  return { files: listing.size, cloudOrigin: target.cloudOrigin, cefHelpers }
+  return { files: listing.size, cloudOrigin: clientTarget.cloudOrigin, cefHelpers }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
