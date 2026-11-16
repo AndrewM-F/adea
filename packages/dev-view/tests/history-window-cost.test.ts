@@ -12,6 +12,7 @@ import {
 import { buildAllSessionsView } from '../src/history/all-sessions-model'
 import type { AllSessionsScan } from '../src/history/all-sessions-scan'
 import { buildHistoryTurns } from '../src/history/turns-model'
+import { cpuBoundMs } from '../../types/tests/support/cpu-time'
 
 const KINDS = [
   'turn.user_input',
@@ -39,11 +40,8 @@ function windowOf(session: string, count: number): RuntimeEvent[] {
   })) as RuntimeEvent[]
 }
 
-const elapsed = (run: () => unknown) => {
-  const started = performance.now()
-  run()
-  return performance.now() - started
-}
+// The cost of the work itself, not the time a loaded runner keeps the process waiting for a CPU.
+const elapsed = cpuBoundMs
 
 test('a preview is cut from the start of a long text, not from the whole text', () => {
   const long = 'word '.repeat(12_000)

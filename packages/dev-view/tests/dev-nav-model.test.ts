@@ -15,6 +15,7 @@ import {
   type DevNavWorktreeRecord,
 } from '../src/sidebar/dev-nav-model'
 import { stabilizeNavTree } from '@adea-ai/workspace-nav/model'
+import { startCpuBound } from '../../types/tests/support/cpu-time'
 
 const WORKSPACE = 'workspace-active'
 
@@ -591,10 +592,10 @@ describe('scale', () => {
     }
     const large = input({ bindings, worktrees, runs })
     buildDevNavSource(large)
-    const started = performance.now()
+    const stop = startCpuBound()
     const source = buildDevNavSource(large)
     // 2,000 leaves and 4,000 runs: ~25 ms grouped, ~340 ms when every leaf scanned every run.
-    expect(performance.now() - started).toBeLessThan(150)
+    expect(stop()).toBeLessThan(150)
     const leaves = activeProjects(source).flatMap((project) => project.leaves)
     expect(leaves).toHaveLength(2_000)
     expect(leaves.every((leaf) => leaf.status === 'running')).toBe(true)

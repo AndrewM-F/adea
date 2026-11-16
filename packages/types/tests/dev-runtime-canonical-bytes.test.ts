@@ -3,6 +3,7 @@
 import { expect, test } from 'bun:test'
 
 import { canonicalDevCommandJson } from '../src/dev-runtime'
+import { cpuBoundMs } from './support/cpu-time'
 
 const bytes = new Uint8Array(256 * 1024).map((_, index) => (index * 31) & 255)
 
@@ -18,11 +19,9 @@ test('a byte body encodes as u8: plus two lowercase hex digits per byte', () => 
 
 test('a 256 KiB byte body encodes in well under 20 ms', () => {
   for (let warm = 0; warm < 2; warm += 1) canonicalDevCommandJson(bytes)
+  // The cost of the encoding itself. Wall time read 24 ms on a busy two-CPU test slot (adea
+  // pipeline 3073366676) with the encoder unchanged.
   const times: number[] = []
-  for (let run = 0; run < 5; run += 1) {
-    const started = performance.now()
-    canonicalDevCommandJson(bytes)
-    times.push(performance.now() - started)
-  }
+  for (let run = 0; run < 5; run += 1) times.push(cpuBoundMs(() => canonicalDevCommandJson(bytes)))
   expect(times.toSorted((left, right) => left - right)[2]!).toBeLessThan(20)
 })

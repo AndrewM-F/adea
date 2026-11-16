@@ -7,6 +7,7 @@ import {
   layoutSceneGraph,
   type SceneWorkspaceSnapshot,
 } from '../src/scene-graph'
+import { cpuBoundMs } from '../../types/tests/support/cpu-time'
 
 /**
  * The scene's initial performance budget (M26.06, #27), measured on the pure graph, layout and
@@ -105,11 +106,8 @@ function workload(workspaceId: string, runningTurn = 'running'): SceneWorkspaceS
   }
 }
 
-const time = (run: () => void) => {
-  const start = performance.now()
-  run()
-  return performance.now() - start
-}
+// The cost of the work itself, not the time a loaded runner keeps the process waiting for a CPU.
+const time = cpuBoundMs
 /** The best of a few runs, so a single GC pause on a shared runner does not fail the budget. */
 const best = (runs: number, run: () => void) =>
   Math.min(...Array.from({ length: runs }, () => time(run)))

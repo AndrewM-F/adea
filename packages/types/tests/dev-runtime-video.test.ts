@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import * as runtime from '../src/dev-runtime'
 import * as video from '../src/dev-runtime-video'
+import { startCpuBound } from './support/cpu-time'
 
 test('video relay helpers have a narrow module and compatible runtime exports', () => {
   expect(video.assertDevStreamRelayEnvelope).toBe(runtime.assertDevStreamRelayEnvelope)
@@ -92,9 +93,9 @@ test('an 8 MiB frame is cut into relay chunks without building its base64 a char
     bytes,
   }
   video.encodeDevStreamVideoRelayChunks({ ...frame, bytes: bytes.subarray(0, 1024) })
-  const started = performance.now()
+  const stop = startCpuBound()
   const chunks = video.encodeDevStreamVideoRelayChunks(frame)
-  const elapsed = performance.now() - started
+  const elapsed = stop()
   expect(chunks).toHaveLength(128)
   // Before: about 950 ms in this container; after: about 10 ms.
   expect(elapsed).toBeLessThan(150)
