@@ -1327,3 +1327,43 @@
   height: 1.75rem;
   border-radius: 9999px;
 }
+
+/* Home › Customize › Image: scenes, Rotate, your image and Upload are one 16:9 tile size. Hover,
+   focus and the pick draw a ring on the tile's own rounded box instead of a fill behind it. */
+[data-home-picker] [data-home-tile] {
+  inline-size: 5rem;
+  block-size: auto;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--border);
+  transition: box-shadow 120ms ease-out;
+}
+
+[data-home-picker] [data-home-tile]:hover:not(:disabled) {
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--ring);
+}
+
+[data-home-picker] [data-home-tile][data-pressed],
+[data-home-picker] [data-home-tile][data-dragging] {
+  background: transparent;
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+/* After the pick, so Tab landing on the selected tile still shows where focus is. */
+[data-home-picker] [data-home-tile]:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--ring),
+    0 0 0 5px var(--primary-subtle);
+}
+
+[data-home-picker] [data-home-tile][data-pressed]:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--primary),
+    0 0 0 5px var(--primary-subtle);
+}

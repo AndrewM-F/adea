@@ -67,7 +67,9 @@ function ImageRow(props: {
 }) {
   const [dragging, setDragging] = createSignal(false)
   return (
-    <div class="flex flex-wrap items-start gap-2">
+    // Every tile is one 16:9 box, and hover, focus and the pick are a ring on that box
+    // (`[data-home-picker]` in conventional-workspace.css), never a fill behind it.
+    <div class="flex flex-wrap items-start gap-2" data-home-picker>
       <ToggleGroup
         variant="outline"
         aria-label="Image"
@@ -76,21 +78,31 @@ function ImageRow(props: {
       >
         <For each={homeCatalogFor(props.theme)}>
           {(entry) => (
-            <ToggleGroupItem value={entry.id} aria-label={entry.name} title={entry.name}>
-              <img alt="" src={entry.src} class="aspect-video w-20 rounded-sm object-cover" />
+            <ToggleGroupItem
+              value={entry.id}
+              aria-label={entry.name}
+              title={entry.name}
+              data-home-tile
+            >
+              <img alt="" src={entry.src} class="size-full object-cover" />
             </ToggleGroupItem>
           )}
         </For>
-        <ToggleGroupItem value={ROTATE} aria-label="Rotate" title="Rotate">
-          <span class="flex aspect-video w-20 flex-col items-center justify-center gap-0.5 rounded-sm bg-muted text-xs text-muted-foreground">
+        <ToggleGroupItem value={ROTATE} aria-label="Rotate" title="Rotate" data-home-tile>
+          <span class="flex size-full flex-col items-center justify-center gap-0.5 bg-muted text-xs text-muted-foreground">
             <RefreshCw class="size-4" aria-hidden="true" />
             Rotate
           </span>
         </ToggleGroupItem>
         <Show when={props.uploadUrl}>
           {(url) => (
-            <ToggleGroupItem value={UPLOAD} aria-label="Your image" title="Your image">
-              <img alt="" src={url()} class="aspect-video w-20 rounded-sm object-cover" />
+            <ToggleGroupItem
+              value={UPLOAD}
+              aria-label="Your image"
+              title="Your image"
+              data-home-tile
+            >
+              <img alt="" src={url()} class="size-full object-cover" />
             </ToggleGroupItem>
           )}
         </Show>
@@ -101,7 +113,7 @@ function ImageRow(props: {
         title={props.uploadUrl ? 'Replace your image' : 'Upload an image'}
         disabled={props.busy}
         data-dragging={dragging() ? '' : undefined}
-        class="aspect-video h-auto w-20"
+        data-home-tile
         onClick={() => props.onUpload()}
         onDragOver={(event: DragEvent) => {
           event.preventDefault()
@@ -115,9 +127,12 @@ function ImageRow(props: {
         }}
       >
         <span
-          class={cn('flex flex-col items-center gap-0.5 text-xs text-muted-foreground', {
-            'text-primary': dragging(),
-          })}
+          class={cn(
+            'flex size-full flex-col items-center justify-center gap-0.5 bg-muted text-xs text-muted-foreground',
+            {
+              'text-primary': dragging(),
+            }
+          )}
         >
           <ImageUp class="size-4" aria-hidden="true" />
           Upload

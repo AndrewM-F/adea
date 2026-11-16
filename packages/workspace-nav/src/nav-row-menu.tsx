@@ -6,7 +6,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
-import { EllipsisVertical } from 'lucide-solid'
+import { Ellipsis } from 'lucide-solid'
 import { For, onMount, Show, untrack } from 'solid-js'
 
 import type { NavMenuItem, NavMenuItemId } from './adapters'
@@ -30,7 +30,7 @@ type NavRowMenuProps = {
   onOpenChange?: (open: boolean) => void
 }
 
-/** A row's ⋮ menu, rendered from the adapter's menu data. */
+/** A row's ⋯ menu, rendered from the adapter's menu data. */
 export function NavRowMenu(props: NavRowMenuProps) {
   const rowActions = untrack(() => props.rowActions)
   if (!rowActions) return <RowMenu {...props} openOnMount={false} />
@@ -45,7 +45,7 @@ export function NavRowMenu(props: NavRowMenuProps) {
           tooltip={props.tooltips !== false}
           aria-label={props.label}
         >
-          <EllipsisVertical aria-hidden="true" />
+          <Ellipsis aria-hidden="true" />
         </RowActionPlaceholder>
       }
     >
@@ -72,7 +72,7 @@ function RowMenu(props: NavRowMenuProps & { openOnMount: boolean }) {
         aria-label={props.label}
         data-row-action="menu"
       >
-        <EllipsisVertical aria-hidden="true" />
+        <Ellipsis aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         hideArrow
