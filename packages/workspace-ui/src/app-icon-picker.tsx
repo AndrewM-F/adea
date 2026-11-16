@@ -7,8 +7,8 @@ import {
 } from '@adea-ai/app-ui/lib/app-icon'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import { createSignal, For, Show } from 'solid-js'
+import { notifyError, notifyWarning } from '@adea-ai/app-ui/lib/notify'
+import { For } from 'solid-js'
 
 /**
  * The Settings row for the Dock and desktop icon colourway (desktop only). It
@@ -24,11 +24,10 @@ export function AppIconSetting(props: {
   save(variant: AppIconVariant): Promise<boolean>
   apply(variant: AppIconVariant): Promise<boolean>
 }) {
-  const [outcome, setOutcome] = createSignal<'error' | 'idle' | 'not-applied'>('idle')
   let request = 0
+  // Outcomes are toasts, so the row keeps its height.
   const choose = async (variant: AppIconVariant) => {
     const current = ++request
-    setOutcome('idle')
     // The Dock follows the click at once; saving the pick does not hold it up.
     const [applied, persisted] = await Promise.all([
       props.apply(variant).catch(() => false),
@@ -36,44 +35,32 @@ export function AppIconSetting(props: {
     ])
     if (current !== request) return
     if (!persisted) {
-      setOutcome('error')
+      notifyError('Could not save the app icon.', { key: 'app-icon' })
       // The Dock shows what is saved, not a pick that did not stick.
       void props.apply(props.value).catch(() => false)
       return
     }
-    setOutcome(applied ? 'idle' : 'not-applied')
+    if (!applied) notifyWarning('Could not change the Dock icon.', { key: 'app-icon' })
   }
   return (
     <SettingsRow label="App icon">
-      <div class="flex flex-col gap-2">
-        <ToggleGroup
-          aria-label="App icon"
-          variant="outline"
-          value={props.value}
-          // Pressing the selected icon again would clear the group; an icon always stays chosen.
-          onChange={(value: string | null) => {
-            if (isAppIconVariant(value)) void choose(value)
-          }}
-        >
-          <For each={appIconVariants}>
-            {(variant) => (
-              <ToggleGroupItem value={variant} aria-label={appIconLabels[variant]} size="icon-2xl">
-                <img src={appIconSrc(variant)} alt="" class="size-10" />
-              </ToggleGroupItem>
-            )}
-          </For>
-        </ToggleGroup>
-        <Show when={outcome() === 'not-applied'}>
-          <Alert role="status">
-            <AlertDescription>Could not change the Dock icon.</AlertDescription>
-          </Alert>
-        </Show>
-        <Show when={outcome() === 'error'}>
-          <Alert variant="destructive" role="alert">
-            <AlertDescription>Could not save the app icon.</AlertDescription>
-          </Alert>
-        </Show>
-      </div>
+      <ToggleGroup
+        aria-label="App icon"
+        variant="outline"
+        value={props.value}
+        // Pressing the selected icon again would clear the group; an icon always stays chosen.
+        onChange={(value: string | null) => {
+          if (isAppIconVariant(value)) void choose(value)
+        }}
+      >
+        <For each={appIconVariants}>
+          {(variant) => (
+            <ToggleGroupItem value={variant} aria-label={appIconLabels[variant]} size="icon-2xl">
+              <img src={appIconSrc(variant)} alt="" class="size-10" />
+            </ToggleGroupItem>
+          )}
+        </For>
+      </ToggleGroup>
     </SettingsRow>
   )
 }

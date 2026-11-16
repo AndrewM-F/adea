@@ -329,6 +329,45 @@ describe('shared archive utility owner', () => {
     harness.dispose()
   })
 
+  test('publishes an archive page returned after the selected session changes', async () => {
+    const commands: DevCommand[] = []
+    const listStarted = operationStartedSignal()
+    let resolveList:
+      | ((value: Awaited<ReturnType<DevRuntimeService['execute']>>) => void)
+      | undefined
+    const harness = createHarness(
+      (command) =>
+        new Promise<Awaited<ReturnType<DevRuntimeService['execute']>>>((resolve) => {
+          commands.push(command)
+          resolveList = resolve
+          listStarted.notify()
+        })
+    )
+    harness.owner.setView('dev')
+    const pending = harness.owner.refreshArchiveShelf()
+    await listStarted.promise
+    // The first selection lands while the shelf loads, as it does when Dev view mounts. The
+    // shelf belongs to the scope, so its answer still counts.
+    harness.owner.selectDevSession({
+      scope: originalScope,
+      projectId: 'project-live',
+      runtimeSessionId: 'session-live',
+      sessionGeneration: 3,
+    })
+    resolveList?.({
+      schemaVersion: 1,
+      operation: 'dev.session.list',
+      requestId: commands[0]!.requestId,
+      ok: true,
+      value: { items: [archivedSession] },
+    } as never)
+
+    expect(await pending).toBe(true)
+    expect(harness.owner.archiveShelf().status).toBe('ready')
+    expect(harness.owner.archiveShelf().items.map((item) => item.id)).toEqual([archivedSession.id])
+    harness.dispose()
+  })
+
   test('does not publish an archive page returned after the active view changes', async () => {
     const commands: DevCommand[] = []
     const listStarted = operationStartedSignal()

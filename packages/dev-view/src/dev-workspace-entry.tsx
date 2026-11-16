@@ -26,6 +26,7 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
+import { notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   Columns2,
@@ -882,8 +883,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     selectedSession()
     setTerminalCloseOutcome(undefined)
   })
-  const recoveryMessage = () => recoveryNotice()
-
   createEffect(() => {
     // A defaulting mount (no requested IDs) is silent; recovery notices apply
     // only when a stored or deep-linked selection actually failed to resolve.
@@ -894,7 +893,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       // Latch the visible notice before the reporting effect below records
       // the corrected selection, so the banner cannot unmount in the same
       // tick it appeared.
-      if (!recoveryNotice()) setRecoveryNotice(RECOVERY_COPY[result.reason])
+      if (!recoveryNotice()) {
+        setRecoveryNotice(RECOVERY_COPY[result.reason])
+        // A toast, not a bar over the panes: the panes keep their place and the whole sentence
+        // shows at the toast's width. One per latched recovery.
+        notifyInfo(RECOVERY_COPY[result.reason], { key: 'dev-selection-recovery' })
+      }
       setAnnouncement(RECOVERY_COPY[result.reason])
     }
   })
@@ -2217,12 +2221,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         {(mount) => <Portal mount={mount()}>{sidebarToggleControl()}</Portal>}
       </Show>
 
-      <Show when={recoveryMessage()}>
-        <p class="dev-recovery-banner" role="status">
-          {recoveryMessage()}
-        </p>
-      </Show>
-
       <div class="dev-workspace__body">
         <DevWorkspaceSidebar
           runtime={props.runtime}
@@ -2251,6 +2249,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           footer={
             <ArchiveShelf
               state={utilityOwner.archiveShelf()}
+              onExpanded={(expanded) => {
+                // Opening the shelf is the moment to read it: a list that never finished (the
+                // runtime was still starting, or the scope moved) loads again here.
+                if (expanded && !fixtureMode() && utilityOwner.archiveShelf().status !== 'ready')
+                  void utilityOwner.refreshArchiveShelf()
+              }}
               handoffMessage={utilityOwner.archiveHandoffMessage()}
               onRestore={(id) => void restoreFromArchive(id)}
               onRequestDelete={utilityOwner.requestArchiveDelete}

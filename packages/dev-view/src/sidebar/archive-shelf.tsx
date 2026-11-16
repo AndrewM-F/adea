@@ -6,9 +6,9 @@
  * revision 283e136c0f902e965a535a7c9548c57c7504fed0. Modified for Solid and
  * the dependency-owned archive authority.
  */
+import { notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,7 +24,7 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { ScrollArea } from '@adea-ai/ui/components/ui/scroll-area'
 import { Archive } from 'lucide-solid'
-import { For, Show, createEffect, createSignal } from 'solid-js'
+import { For, Show, createEffect, createSignal, on } from 'solid-js'
 
 import { archiveTimeLabel, type ArchiveShelfState } from './archive-shelf-model'
 
@@ -67,6 +67,31 @@ export function ArchiveShelf(props: {
       }
     })
   })
+  // A failed load and a restore or delete outcome are toasts: the shelf is a narrow column at
+  // the foot of the sidebar, and a bar there pushed the list away and cut the message short.
+  createEffect(
+    on(
+      () => (props.state.status === 'error' ? (props.state.reason ?? 'provider error') : undefined),
+      (reason) => {
+        if (!reason) return
+        notifyError(
+          `Archived sessions could not be loaded (${reason}).` +
+            (props.state.items.length > 0 ? ' Previously loaded sessions remain available.' : ''),
+          { key: 'dev-archive-shelf' }
+        )
+      }
+    )
+  )
+  createEffect(
+    on(
+      () => props.handoffMessage,
+      (message) => {
+        if (!message) return
+        const notice = message.startsWith('Restore failed') ? notifyError : notifyInfo
+        notice(message, { key: 'dev-archive-shelf' })
+      }
+    )
+  )
   return (
     <section class="w-full">
       <ActionButton
@@ -114,22 +139,14 @@ export function ArchiveShelf(props: {
               </EmptyDescription>
             }
           >
-            <Show when={props.state.status === 'error'}>
-              <Alert variant="destructive" role="alert">
-                <AlertDescription>
-                  Archived sessions could not be loaded ({props.state.reason ?? 'provider error'}).
-                  {props.state.items.length > 0
-                    ? ' Previously loaded sessions remain available.'
-                    : ''}
-                </AlertDescription>
-              </Alert>
-            </Show>
             <Show
               when={props.state.items.length > 0}
               fallback={
-                <Show when={props.state.status === 'ready'}>
-                  <EmptyDescription>No archived sessions.</EmptyDescription>
-                </Show>
+                <EmptyDescription>
+                  {props.state.status === 'ready'
+                    ? 'No archived sessions.'
+                    : 'Archived sessions could not be loaded.'}
+                </EmptyDescription>
               }
             >
               <ul class="flex flex-col gap-1" aria-label="Archived sessions">
@@ -213,11 +230,6 @@ export function ArchiveShelf(props: {
                   }}
                 </For>
               </ul>
-            </Show>
-            <Show when={props.handoffMessage}>
-              <Alert role="note">
-                <AlertDescription>{props.handoffMessage}</AlertDescription>
-              </Alert>
             </Show>
           </Show>
         </ScrollArea>

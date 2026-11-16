@@ -4,7 +4,7 @@
 // runtime, its extra rows show only while it is on, and Windows keeps it on and locked. The DOM is
 // registered before the components load because Solid's browser build decides what it is when it
 // is imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { GitButlerState } from '@adea-ai/types/dev-runtime'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
@@ -17,6 +17,17 @@ import {
 import type { SourceControlGitButler } from '../../src/source-control-settings'
 
 GlobalRegistrator.register()
+
+// Action failures are toasts; record their titles instead of mounting a toaster.
+const toasts: string[] = []
+let toastId = 0
+const shown = (title: string) => {
+  toasts.push(title)
+  return ++toastId
+}
+mock.module('@adea-ai/ui/components/ui/toast', () => ({
+  toast: { error: shown, warning: shown, info: shown, success: shown, dismiss: () => undefined },
+}))
 
 const { render } = await import('solid-js/web')
 const { createSignal } = await import('solid-js')
@@ -182,7 +193,7 @@ describe('source control settings', () => {
     }
   })
 
-  test('a failed Open GitButler says so inline', async () => {
+  test('a failed Open GitButler says so in a toast', async () => {
     const { gitbutler } = fakeGitButler(installedState)
     gitbutler.openApp = async () => {
       throw new Error('GitButler could not be opened.')
@@ -190,10 +201,7 @@ describe('source control settings', () => {
     const { container } = panel(gitbutler)
     await waitFor(() => button(container, 'Open GitButler') !== undefined, 'Open GitButler')
     button(container, 'Open GitButler')!.click()
-    await waitFor(
-      () => text(container).includes('GitButler could not be opened.'),
-      'the open failure'
-    )
+    await waitFor(() => toasts.includes('GitButler could not be opened.'), 'the open failure')
   })
 
   test('a missing GitButler is recommended, installs with progress, and lands installed', async () => {

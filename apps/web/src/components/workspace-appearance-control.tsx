@@ -53,6 +53,16 @@ export function requestAppearancePanel(tab: AppearancePanelTab = 'global') {
   setOpenRequests((count) => count + 1)
 }
 
+/**
+ * Starts loading the panel's code before it is asked for. Settings calls this as it opens, so a
+ * hand-over from its Appearance, Terminal or Code link finds the panel ready inside the
+ * transition instead of letting the transition end and the panel slide in on its own after.
+ */
+export function prefetchAppearancePanel() {
+  void import('@adea-ai/app-framework/appearance-surface').catch(() => undefined)
+  void import('@adea-ai/workspace-ui/appearance-rows').catch(() => undefined)
+}
+
 /** The runtime the Terminal tab lists shells from. The workspace frame supplies it. */
 export function provideAppearanceRuntime(runtime: DevRuntimeService | undefined) {
   setPanelRuntime(() => runtime)
@@ -83,6 +93,8 @@ export function WorkspaceAppearanceControl() {
           tooltipIcon={<Palette aria-hidden="true" />}
           aria-label="Appearance settings"
           onClick={() => {
+            // The top bar's button always opens on Global; the Settings links name their tab.
+            setPanelTab('global')
             setOpen(true)
             setAccessed(true)
           }}
@@ -93,7 +105,10 @@ export function WorkspaceAppearanceControl() {
     >
       <AppearanceControl
         open={open()}
-        onOpen={() => setOpen(true)}
+        onOpen={() => {
+          setPanelTab('global')
+          setOpen(true)
+        }}
         onClose={() => setOpen(false)}
         tab={panelTab()}
         onTabChange={setPanelTab}

@@ -2,10 +2,24 @@
 // persisted: a failed save keeps its error, never asks the shell to change the icon, and never
 // reads as saved. The DOM is registered before the components load because Solid's browser build
 // decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
+
+// Outcomes are toasts; record them instead of mounting a toaster.
+const notices: { tone: string; title: string }[] = []
+const note = (tone: string) => (title: string) => {
+  notices.push({ tone, title })
+}
+mock.module('@adea-ai/app-ui/lib/notify', () => ({
+  notifyError: note('error'),
+  notifyWarning: note('warning'),
+  notifyInfo: note('info'),
+  notifySuccess: note('success'),
+  dismissNotice: () => undefined,
+  createNoticeToast: () => undefined,
+}))
 
 const { render } = await import('solid-js/web')
 const { AppIconSetting } = await import('../../src/app-icon-picker')
@@ -17,6 +31,7 @@ const disposers: Array<() => void> = []
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
+  notices.length = 0
 })
 
 afterAll(async () => {
@@ -61,10 +76,10 @@ function mount(options: { save(variant: Variant): Promise<boolean>; applied?: bo
 
 describe('app icon setting', () => {
   test('a failed save keeps its error and puts the Dock back on the saved icon', async () => {
-    const { container, applies, pick } = mount({ save: async () => false, applied: true })
+    const { applies, pick } = mount({ save: async () => false, applied: true })
     pick('violet')
-    await waitFor(() => container.querySelector('[role="alert"]') !== null, 'the save error')
-    expect(container.textContent).toContain('Could not save the app icon')
+    await waitFor(() => notices.length > 0, 'the save error')
+    expect(notices).toEqual([{ tone: 'error', title: 'Could not save the app icon.' }])
     expect(applies).toEqual(['violet', 'white'])
   })
 
@@ -75,18 +90,14 @@ describe('app icon setting', () => {
     expect(pending.applies).toEqual(['black'])
     save.resolve(true)
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(pending.container.textContent).not.toContain('Could not')
-    expect(pending.container.textContent).not.toContain('restart')
+    expect(notices).toEqual([])
   })
 
   test('says so when the shell cannot change the Dock icon', async () => {
     const kept = mount({ save: async () => true, applied: false })
     kept.pick('violet')
-    await waitFor(
-      () => (kept.container.textContent ?? '').includes('Could not change the Dock icon.'),
-      'the note'
-    )
+    await waitFor(() => notices.length > 0, 'the note')
+    expect(notices).toEqual([{ tone: 'warning', title: 'Could not change the Dock icon.' }])
     expect(kept.applies).toEqual(['violet'])
-    expect(kept.container.querySelector('[role="alert"]')).toBeNull()
   })
 })

@@ -367,6 +367,22 @@ function assertExpectedIdentity(absolute: string, expected: FileIdentity): void 
   }
 }
 
+/** Identity-only check for a read that hands a path to another app (`openExternal`). A
+ *  directory's mtime and size move whenever anything inside it changes, so pinning them made
+ *  Reveal in Finder fail on any busy worktree root. Nothing is written, so the object being the
+ *  same (device, inode, birth time) is the whole check. */
+function assertSameObject(absolute: string, expected: FileIdentity): void {
+  const stats = bigintLstat(absolute)
+  if (!stats) throw devError('not_found', 'path does not exist inside the worktree')
+  const current = fileIdentityOf(stats)
+  for (const key of ['device', 'inode', 'birthtimeNs'] as const) {
+    const pinned = expected[key]
+    if (pinned !== undefined && pinned !== current[key]) {
+      throw devError('file_changed', `file identity changed on disk (${key}); nothing was opened`)
+    }
+  }
+}
+
 function classifyKind(stats: Stats | BigStats): FileEntry['kind'] {
   if (stats.isSymbolicLink()) return 'symlink'
   if (stats.isDirectory()) return 'directory'
@@ -1772,7 +1788,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
       const absolute = resolveTargetPath(canonicalRoot, relativePath)
       proveContainment(canonicalRoot, absolute)
-      assertExpectedIdentity(absolute, body.expectedIdentity as FileIdentity)
+      assertSameObject(absolute, body.expectedIdentity as FileIdentity)
       const applicationId = typeof body.applicationId === 'string' ? body.applicationId : undefined
       const installed = (
         input.openApplications ??

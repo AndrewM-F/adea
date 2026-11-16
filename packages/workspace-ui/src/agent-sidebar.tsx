@@ -4,6 +4,7 @@ import type {
   ChannelSummary,
   WorkspaceSummary,
 } from '@adea-ai/types'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   DropdownMenu,
@@ -46,7 +47,6 @@ import {
   type JSX,
 } from 'solid-js'
 import { createMediaQuery } from '@adea-ai/app-framework/app-utilities'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { type ContextualSidebarRenderContext } from '@adea-ai/ui/components/layout/contextual-sidebar'
 import { useWorkspaceState, wideViewportAtLoad } from '@adea-ai/state'
 import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
@@ -539,6 +539,7 @@ export function AgentSidebar(props: Props) {
   })
   const [renaming, setRenaming] = createSignal<ChannelSummary | null>(null)
   const [actionError, setActionError] = createSignal<string | null>(null)
+  createNoticeToast(actionError, { key: 'agent-sidebar-action' })
 
   // The row highlight follows the open conversation only: it drops on the
   // Agents and Task board surfaces. Virtual owns its own room highlight.
@@ -627,13 +628,6 @@ export function AgentSidebar(props: Props) {
             })
           }
         />
-        <Show when={actionError()}>
-          {(message) => (
-            <Alert variant="destructive" class="mx-2 mb-2 w-auto">
-              <AlertDescription>{message()}</AlertDescription>
-            </Alert>
-          )}
-        </Show>
         <Show when={status()}>{status()}</Show>
         <ConversationsSection
           agents={props.agents}

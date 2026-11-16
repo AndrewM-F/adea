@@ -219,6 +219,17 @@ export function NavLeafTree(props: NavLeafTreeProps) {
         {/* A leaf with nothing to offer gets no empty menu trigger. */}
         <Show when={menuItems().length > 0}>
           <span class="workspace-nav-row-actions">
+            {/* More options is always the left-most action; the primary one sits to its right. */}
+            <NavRowMenu
+              label={menuLabel()}
+              items={menuItems()}
+              open={menuOpen()}
+              onOpenChange={setMenuOpen}
+              portalMount={props.portalMount}
+              tooltips={props.tooltips}
+              rowActions={actions}
+              onSelect={(id) => props.onLeafMenuAction?.(id, leaf, project)}
+            />
             <Show when={canArchive()}>
               <Show
                 when={actions.mounted()}
@@ -247,16 +258,6 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                 </ActionButton>
               </Show>
             </Show>
-            <NavRowMenu
-              label={menuLabel()}
-              items={menuItems()}
-              open={menuOpen()}
-              onOpenChange={setMenuOpen}
-              portalMount={props.portalMount}
-              tooltips={props.tooltips}
-              rowActions={actions}
-              onSelect={(id) => props.onLeafMenuAction?.(id, leaf, project)}
-            />
           </span>
         </Show>
       </>
@@ -372,9 +373,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                 </Show>
                 <PinMark pinned={group.project.pinned} />
                 <span class="workspace-nav-row-actions">
-                  <Show when={!group.project.machine && props.projectActions}>
-                    {(projectActions) => projectActions()(group.project, actions)}
-                  </Show>
+                  {/* More options first, then the row's own actions, then New session. */}
                   <Show when={menuItems().length > 0}>
                     <NavRowMenu
                       label={`${props.adapter.nouns.project} options for ${projectLabel().text}`}
@@ -386,6 +385,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                       rowActions={actions}
                       onSelect={(id) => props.onProjectMenuAction?.(id, group.project)}
                     />
+                  </Show>
+                  <Show when={!group.project.machine && props.projectActions}>
+                    {(projectActions) => projectActions()(group.project, actions)}
                   </Show>
                   {/* New session is always the row's right-most action. */}
                   <Show when={props.onCreateLeaf && !group.project.machine}>

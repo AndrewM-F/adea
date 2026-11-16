@@ -926,9 +926,9 @@ test('a deep link with a missing session recovers visibly and the URL converges'
     page,
     '/?view=dev&devE2e=preserved&sentinel=keep&devProject=fixture-tools&devSession=ghost-session'
   )
-  const banner = page.locator('.dev-recovery-banner')
-  await expect(banner).toBeVisible()
-  await expect(banner).toContainText('no longer available')
+  // The recovery is a toast: the panes keep their place under it.
+  const notice = page.getByRole('status').filter({ hasText: 'no longer available' }).first()
+  await expect(notice).toBeVisible()
   // The corrected selection is written back deterministically; the unknown
   // sentinel key survives every patch.
   await expect(page).toHaveURL(/devProject=fixture-tools/)
@@ -945,7 +945,9 @@ test('an archived deep link recovers to a live session without hiding the shelf'
     page,
     '/?view=dev&devE2e=preserved&devProject=fixture-tools&devSession=fixture-archived'
   )
-  await expect(page.locator('.dev-recovery-banner')).toContainText('archived')
+  await expect(
+    page.getByRole('status').filter({ hasText: 'That session is archived' }).first()
+  ).toBeVisible()
   await expect(page).toHaveURL(/devSession=fixture-tools-session/)
 })
 

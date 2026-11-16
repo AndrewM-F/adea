@@ -10,6 +10,8 @@
  */
 :root {
   --dev-terminal-font: var(--font-terminal, var(--font-code, var(--font-mono)));
+  /* The grid's size is the Terminal font's size, not the UI's caption size. */
+  --dev-terminal-font-size: var(--font-terminal-size, var(--font-code-size, var(--text-xs)));
 }
 
 .dev-terminal-pane {
@@ -88,7 +90,7 @@
   flex: 1;
   padding: 0;
   font-family: var(--dev-terminal-font);
-  font-size: var(--text-xs);
+  font-size: var(--dev-terminal-font-size);
 }
 
 .dev-terminal-surface:focus-visible {
@@ -100,7 +102,7 @@
 .dev-terminal-surface__output {
   margin: 0;
   font-family: var(--dev-terminal-font);
-  font-size: var(--text-xs);
+  font-size: var(--dev-terminal-font-size);
 }
 
 /* Search bar: pane-local overlay anchored over the surface, stacked on the

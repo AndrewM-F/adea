@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -1361,6 +1362,44 @@ describe('default-deny policy (#622)', () => {
     // The refusal names what is available instead of opening whatever the
     // platform happens to pick.
     expect(refused.error.message).toContain('vscode (Visual Studio Code)')
+  })
+
+  test('Reveal in Finder opens a folder whose contents changed since it was listed', async () => {
+    mkdirSync(join(roots!.root, 'reveal-target'), { recursive: true })
+    const opened: string[] = []
+    const { authority } = runtime({
+      openPath: async (absolute) => {
+        opened.push(absolute)
+        return { label: 'Finder' }
+      },
+    })
+    const channel = handshakeChannel(authority)
+    const listed = await identityOf(channel, authority, 'reveal-target')
+    // Anything written inside moves the folder's mtime (and on some file systems its size).
+    writeFileSync(join(roots!.root, 'reveal-target', 'new-file.ts'), 'export {}\n')
+    const reveal = () =>
+      execute(
+        channel,
+        authority,
+        makeCommand(
+          'dev.files.openExternal',
+          { expectedIdentity: listed, path: wsPath('reveal-target'), worktreeId: WORKTREE_ID },
+          filesResource()
+        )
+      )
+
+    const result = await reveal()
+    expect(result.ok).toBe(true)
+    expect(opened).toHaveLength(1)
+
+    // A different folder at the same path is still refused: nothing opens.
+    mkdirSync(join(roots!.root, 'reveal-target-other'))
+    rmSync(join(roots!.root, 'reveal-target'), { recursive: true })
+    renameSync(join(roots!.root, 'reveal-target-other'), join(roots!.root, 'reveal-target'))
+    const replaced = await reveal()
+    expect(replaced.ok).toBe(false)
+    if (!replaced.ok) expect(replaced.error.code).toBe('file_changed')
+    expect(opened).toHaveLength(1)
   })
 
   test('the handoff receives the position and the reply reports one only when it landed there', async () => {

@@ -44,6 +44,17 @@ export function appIconFile(iconsDir: string, variant: AppIconVariant): string {
 }
 
 /**
+ * The image the running app hands the Dock. `setApplicationIconImage` draws the image edge to
+ * edge in the tile, while a bundle's own icon sits on Apple's icon grid (the body is about 80%
+ * of the canvas). The full-bleed colourway PNG therefore showed larger than every other Dock
+ * icon after a pick, so the Dock gets the same art inset on that grid: a 512px canvas with a
+ * 412px body, 50px clear on each side.
+ */
+export function dockIconFile(iconsDir: string, variant: AppIconVariant): string {
+  return join(iconsDir, `dock-${variant}.png`)
+}
+
+/**
  * The native side of changing the Dock icon while the app runs. Electrobun
  * exposes `Utils.setDockIconVisible` but no setter for the icon image, so the
  * shell supplies its own (dock-icon-native.ts). Without one, or when it throws,
@@ -59,7 +70,7 @@ export function createAppIconApplier(options: {
   return async (variant) => {
     if (options.platform !== 'darwin' || !options.native) return false
     try {
-      await options.native(appIconFile(options.iconsDir, variant))
+      await options.native(dockIconFile(options.iconsDir, variant))
       return true
     } catch {
       return false

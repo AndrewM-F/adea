@@ -11,9 +11,9 @@
 
 /* Pane actions can mount into the global top bar, leaving main without its
    header row; the fixed 3rem track would then swallow the body (a 48px
-   workspace). With neither a header nor a recovery banner to fill row one,
-   collapse to a single full-height body row. */
-.dev-workspace:not(:has(.dev-toolbar, .dev-recovery-banner)) {
+   workspace). With no header to fill row one, collapse to a single full-height
+   body row. */
+.dev-workspace:not(:has(.dev-toolbar)) {
   grid-template-rows: minmax(0, 1fr);
 }
 
@@ -578,15 +578,6 @@
 }
 
 /* Session deep-link recovery: a visible, announced banner above the body. */
-.dev-recovery-banner {
-  margin: 0;
-  padding: 0.5rem 1.25rem;
-  border-block-end: 1px solid var(--border);
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-  background: var(--dev-surface-muted, transparent);
-}
-
 /* The utility content area carries no padding of its own, so anything the host
    drops straight into it pads itself: the loading and unavailable status lines
    (an Agents or History tab with no runtime yet is only that line) and the

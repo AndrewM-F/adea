@@ -1,3 +1,4 @@
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -15,13 +16,21 @@ import { Slider } from '@adea-ai/ui/components/ui/slider'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { ImageUp, RefreshCw, Trash2 } from 'lucide-solid'
-import { createSignal, For, Match, onCleanup, Show, Switch as Branch } from 'solid-js'
+import {
+  createEffect,
+  createSignal,
+  For,
+  Match,
+  on,
+  onCleanup,
+  Show,
+  Switch as Branch,
+} from 'solid-js'
 import { homeCatalogFor, type HomeTheme } from './home-catalog'
 import {
   defaultHomeSettings,
   HOME_COLORS,
   HOME_WIDGETS,
-  type HomeBackgroundMode,
   type HomeClock,
   type HomeColorId,
   type HomeRotation,
@@ -38,22 +47,31 @@ import {
 
 const ROTATE = 'rotate'
 
+const UPLOAD = 'upload'
+
 /**
- * The catalog row: one card per scene drawn for the current theme, then Rotate
- * (cycle through them) and a "More soon" placeholder, all the size of a thumbnail.
+ * The Image row: one card per scene drawn for the current theme, Rotate (cycle through them),
+ * the uploaded image once there is one, and Upload, all the size of a thumbnail. Upload opens
+ * the file picker and takes a dropped file.
  */
-function CatalogRow(props: {
+function ImageRow(props: {
   theme: HomeTheme
   rotating: boolean
+  uploaded: boolean
   catalogId: string
+  uploadUrl?: string
+  busy: boolean
   onPick: (id: string) => void
+  onUpload: () => void
+  onDrop: (file: File | undefined) => void
 }) {
+  const [dragging, setDragging] = createSignal(false)
   return (
     <div class="flex flex-wrap items-start gap-2">
       <ToggleGroup
         variant="outline"
-        aria-label="Catalog"
-        value={props.rotating ? ROTATE : props.catalogId}
+        aria-label="Image"
+        value={props.rotating ? ROTATE : props.uploaded ? UPLOAD : props.catalogId}
         onChange={(value: string | null) => value && props.onPick(value)}
       >
         <For each={homeCatalogFor(props.theme)}>
@@ -69,10 +87,42 @@ function CatalogRow(props: {
             Rotate
           </span>
         </ToggleGroupItem>
+        <Show when={props.uploadUrl}>
+          {(url) => (
+            <ToggleGroupItem value={UPLOAD} aria-label="Your image" title="Your image">
+              <img alt="" src={url()} class="aspect-video w-20 rounded-sm object-cover" />
+            </ToggleGroupItem>
+          )}
+        </Show>
       </ToggleGroup>
-      <span class="flex aspect-video w-20 items-center justify-center rounded-sm border border-dashed border-border text-xs text-muted-foreground">
-        More soon
-      </span>
+      <Button
+        variant="outline"
+        aria-label={props.uploadUrl ? 'Replace your image' : 'Upload an image'}
+        title={props.uploadUrl ? 'Replace your image' : 'Upload an image'}
+        disabled={props.busy}
+        data-dragging={dragging() ? '' : undefined}
+        class="aspect-video h-auto w-20"
+        onClick={() => props.onUpload()}
+        onDragOver={(event: DragEvent) => {
+          event.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event: DragEvent) => {
+          event.preventDefault()
+          setDragging(false)
+          props.onDrop(event.dataTransfer?.files[0])
+        }}
+      >
+        <span
+          class={cn('flex flex-col items-center gap-0.5 text-xs text-muted-foreground', {
+            'text-primary': dragging(),
+          })}
+        >
+          <ImageUp class="size-4" aria-hidden="true" />
+          Upload
+        </span>
+      </Button>
     </div>
   )
 }
@@ -86,11 +136,12 @@ export function HomeCustomizeSheet(props: {
   theme: HomeTheme
   onChange: (settings: HomeSettingsV1) => void
   hasUpload: boolean
+  /** The uploaded image's object URL, for its card in the Image row. */
+  uploadUrl?: string
   onUploaded: () => void
 }) {
   const set = (patch: Partial<HomeSettingsV1>) => props.onChange({ ...props.settings, ...patch })
   const [upload, setUpload] = createSignal<HomeUploadState>({ kind: 'idle' })
-  const [dragging, setDragging] = createSignal(false)
   const [input, setInput] = createSignal<HTMLInputElement>()
 
   const runner = createHomeUploadRunner({
@@ -112,17 +163,19 @@ export function HomeCustomizeSheet(props: {
     }
     void runner.start(file)
   }
+  // A refused or failed file is a toast: the sheet keeps its layout.
+  createEffect(
+    on(upload, (state) => {
+      if (state.kind === 'failed') notifyError(state.message, { key: 'home-background-upload' })
+    })
+  )
 
-  /** Rotation lives inside the Catalog tab; the stored mode stays 'rotate'. */
-  const tab = () => (props.settings.background === 'rotate' ? 'catalog' : props.settings.background)
+  /** Scenes, Rotate and the upload all live in the Image tab; the stored mode says which. */
+  const tab = () => (props.settings.background === 'color' ? 'color' : 'image')
 
   const progress = () => {
     const state = upload()
     return state.kind === 'converting' ? Math.round(state.progress * 100) : 0
-  }
-  const failure = () => {
-    const state = upload()
-    return state.kind === 'failed' ? state.message : undefined
   }
 
   return (
@@ -140,32 +193,60 @@ export function HomeCustomizeSheet(props: {
                 variant="outline"
                 aria-label="Background"
                 value={tab()}
-                onChange={(value: string | null) =>
-                  value && value !== tab() && set({ background: value as HomeBackgroundMode })
-                }
+                onChange={(value: string | null) => {
+                  if (!value || value === tab()) return
+                  set({ background: value === 'color' ? 'color' : 'catalog' })
+                }}
               >
-                <ToggleGroupItem value="catalog">Catalog</ToggleGroupItem>
+                <ToggleGroupItem value="image">Image</ToggleGroupItem>
                 <ToggleGroupItem value="color">Color</ToggleGroupItem>
-                <ToggleGroupItem value="upload">Upload</ToggleGroupItem>
               </ToggleGroup>
+              <Input
+                ref={setInput}
+                type="file"
+                class="sr-only"
+                tabIndex={-1}
+                aria-label="Background file"
+                accept={HOME_UPLOAD_ACCEPT}
+                onChange={(event: Event & { currentTarget: HTMLInputElement }) => {
+                  const file = event.currentTarget.files?.[0]
+                  event.currentTarget.value = ''
+                  convert(file)
+                }}
+              />
 
               <Branch>
-                <Match when={tab() === 'catalog'}>
-                  <CatalogRow
+                <Match when={tab() === 'image'}>
+                  <ImageRow
                     rotating={props.settings.background === 'rotate'}
+                    uploaded={props.settings.background === 'upload' && props.hasUpload}
                     theme={props.theme}
                     catalogId={props.settings.catalog[props.theme]}
+                    uploadUrl={props.hasUpload ? props.uploadUrl : undefined}
+                    busy={upload().kind === 'converting'}
+                    onUpload={() => input()?.click()}
+                    onDrop={convert}
                     onPick={(id) =>
                       set(
                         id === ROTATE
                           ? { background: 'rotate' }
-                          : {
-                              background: 'catalog',
-                              catalog: { ...props.settings.catalog, [props.theme]: id },
-                            }
+                          : id === UPLOAD
+                            ? { background: 'upload' }
+                            : {
+                                background: 'catalog',
+                                catalog: { ...props.settings.catalog, [props.theme]: id },
+                              }
                       )
                     }
                   />
+                  <Show when={upload().kind === 'converting'}>
+                    <div class="flex items-center gap-2" role="status">
+                      <Progress class="flex-1" aria-label="Converting" value={progress()} />
+                      <Button size="xs" variant="ghost" onClick={() => runner.cancel()}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </Show>
                   <Show when={props.settings.background === 'rotate'}>
                     <SettingsRow label="Change">
                       <ToggleGroup
@@ -183,6 +264,22 @@ export function HomeCustomizeSheet(props: {
                         <ToggleGroupItem value="launch">On launch</ToggleGroupItem>
                       </ToggleGroup>
                     </SettingsRow>
+                  </Show>
+                  <Show when={props.settings.background === 'upload' && props.hasUpload}>
+                    <div>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={async () => {
+                          await clearHomeUpload()
+                          set({ background: 'catalog' })
+                          props.onUploaded()
+                        }}
+                      >
+                        <Trash2 aria-hidden="true" />
+                        Remove
+                      </Button>
+                    </div>
                   </Show>
                 </Match>
                 <Match when={props.settings.background === 'color'}>
@@ -209,79 +306,6 @@ export function HomeCustomizeSheet(props: {
                       )}
                     </For>
                   </ToggleGroup>
-                </Match>
-                <Match when={props.settings.background === 'upload'}>
-                  <Input
-                    ref={setInput}
-                    type="file"
-                    class="sr-only"
-                    tabIndex={-1}
-                    aria-label="Background file"
-                    accept={HOME_UPLOAD_ACCEPT}
-                    onChange={(event: Event & { currentTarget: HTMLInputElement }) => {
-                      const file = event.currentTarget.files?.[0]
-                      event.currentTarget.value = ''
-                      convert(file)
-                    }}
-                  />
-                  <div
-                    class={cn(
-                      'flex h-24 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border text-muted-foreground',
-                      { 'border-primary bg-muted': dragging() }
-                    )}
-                    onDragOver={(event) => {
-                      event.preventDefault()
-                      setDragging(true)
-                    }}
-                    onDragLeave={() => setDragging(false)}
-                    onDrop={(event) => {
-                      event.preventDefault()
-                      setDragging(false)
-                      convert(event.dataTransfer?.files[0])
-                    }}
-                  >
-                    <ImageUp class="size-5" aria-hidden="true" />
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={upload().kind === 'converting'}
-                      onClick={() => input()?.click()}
-                    >
-                      {props.hasUpload ? 'Replace' : 'Choose file'}
-                    </Button>
-                  </div>
-                  <Branch>
-                    <Match when={upload().kind === 'converting'}>
-                      <div class="flex items-center gap-2" role="status">
-                        <Progress class="flex-1" aria-label="Converting" value={progress()} />
-                        <Button size="xs" variant="ghost" onClick={() => runner.cancel()}>
-                          Cancel
-                        </Button>
-                      </div>
-                    </Match>
-                    <Match when={failure()}>
-                      {(message) => (
-                        <p class="text-sm text-destructive" role="alert">
-                          {message()}
-                        </p>
-                      )}
-                    </Match>
-                    <Match when={props.hasUpload}>
-                      <div>
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          onClick={async () => {
-                            await clearHomeUpload()
-                            props.onUploaded()
-                          }}
-                        >
-                          <Trash2 aria-hidden="true" />
-                          Remove
-                        </Button>
-                      </div>
-                    </Match>
-                  </Branch>
                 </Match>
               </Branch>
             </SettingsSection>

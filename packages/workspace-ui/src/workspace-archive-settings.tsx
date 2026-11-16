@@ -1,8 +1,8 @@
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useArchiveWorkspaceMutation, useWorkspaceMembersQuery } from '@adea-ai/data'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, For, Show } from 'solid-js'
@@ -37,6 +37,7 @@ export function WorkspaceArchiveSettings(props: {
   const archive = useArchiveWorkspaceMutation(props.client)
   const [target, setTarget] = createSignal<ArchiveTarget | null>(null)
   const [error, setError] = createSignal<string | null>(null)
+  createNoticeToast(error, { key: 'workspace-archive' })
   // Read only while the confirmation is open, for the captured target, and read again each time it
   // opens: a cached list is not evidence of who is in the workspace now.
   const members = useWorkspaceMembersQuery(props.client, () => target()?.id, 0)
@@ -111,11 +112,6 @@ export function WorkspaceArchiveSettings(props: {
               </div>
             </>
           )}
-        </Show>
-        <Show when={error()}>
-          <Alert variant="destructive">
-            <AlertDescription>{error()}</AlertDescription>
-          </Alert>
         </Show>
       </div>
     </SettingsRow>

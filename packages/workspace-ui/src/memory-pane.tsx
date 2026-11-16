@@ -3,6 +3,7 @@
 // the per-workspace launch-injection switch. Every mutation goes through the
 // desktop store's trusted command family; without a desktop shell the pane
 // renders its typed unavailable state instead of fixture data.
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { WorkspaceMemoryEntry } from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
@@ -63,6 +64,7 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
   const [draftTouched, setDraftTouched] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [notice, setNotice] = createSignal<string | null>(null)
+  createNoticeToast(notice, { key: 'memory-pane' })
   const [editing, setEditing] = createSignal<{ id: string; text: string } | null>(null)
   let disposed = false
   let request = 0
@@ -225,11 +227,6 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
                 </div>
               </SettingsSection>
 
-              <Show when={notice()}>
-                <Alert variant="destructive">
-                  <AlertDescription>{notice()}</AlertDescription>
-                </Alert>
-              </Show>
               <Show when={view().unreadable > 0}>
                 <Alert role="status">
                   <AlertDescription>
