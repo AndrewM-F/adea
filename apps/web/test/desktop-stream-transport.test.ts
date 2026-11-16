@@ -727,3 +727,32 @@ test('signed terminal relay delivers controls and retires malformed or closed li
   expect(fake.listenerCount()).toBe(0)
   socket.close(1000, 'test complete')
 })
+
+test('input for a stream the relay no longer holds asks for a new attach instead of ending the pane', async () => {
+  const grant = makeGrant('write', 'terminal-bytes-v1')
+  const fake = fakeShell([grant])
+  const frames: DevStreamFrame[] = []
+  const socket = createDesktopStreamTransport({ bridge: fake.bridge })!.connect(grant, {
+    onFrame: (frame) => frames.push(frame),
+    onClose: () => {},
+  })
+  await Bun.sleep(0)
+  // The relay reclaimed the stream (its window ran out) while the pane sat idle.
+  await fake.bridge.invoke('desktop_file_stream_close', { streamId: grant.grantId })
+  socket.send({
+    type: 'input',
+    sequence: '0',
+    generation: grant.resource.generation,
+    bytes: new TextEncoder().encode('ls\n'),
+  })
+  await Bun.sleep(0)
+  await Bun.sleep(0)
+  expect(frames.at(-1)).toEqual({
+    type: 'error',
+    error: {
+      code: 'token_expired',
+      retryable: true,
+      message: 'the relay no longer holds this stream',
+    },
+  })
+})

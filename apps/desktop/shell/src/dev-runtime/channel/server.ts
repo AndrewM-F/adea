@@ -223,6 +223,19 @@ export function createChannelGateway(input: {
     }
   }
 
+  /**
+   * Whether a page on this channel still listens for an event. A page that predates the shared
+   * stream cannot be told apart by channel, so any such listener counts.
+   */
+  function isListening(event: string, channelId: string): boolean {
+    if (multiplexedStreams.get(channelId)?.events.has(event)) return true
+    const shared = new Set(multiplexedStreams.values())
+    for (const subscriber of eventSubscribers) {
+      if (subscriber.events.has(event) && !shared.has(subscriber)) return true
+    }
+    return false
+  }
+
   function registerStreamHandler(protocol: string, provider: StreamProvider): void {
     streamHandlers.set(protocol, provider)
   }
@@ -553,6 +566,7 @@ export function createChannelGateway(input: {
     handle,
     websockets,
     publish,
+    isListening,
     registerStreamHandler,
     unregisterStreamHandler,
     LEGACY_INVOKE_PROOF_CONTEXT,

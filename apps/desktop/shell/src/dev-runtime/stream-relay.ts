@@ -221,6 +221,12 @@ export function createFileStreamRelay(input: {
   providerFor: (protocol: string) => StreamProvider | undefined
   /** The gateway's signed event fan-out (SSE bridge subscribers). */
   publish: (event: string, payload: unknown) => void
+  /**
+   * Whether the page that bound a stream still listens for relay frames. A stream outlives its
+   * window while it does: a terminal stays attached for hours, and an idle one sends no frame the
+   * relay could count as life. Absent, every stream ends with its window.
+   */
+  listening?: (identity: ChannelIdentity) => boolean
   now?: () => number
 }): FileStreamRelay {
   const now = input.now ?? Date.now
@@ -280,7 +286,14 @@ export function createFileStreamRelay(input: {
   function sweepSessions(): void {
     const at = now()
     // Deleting the current entry during Map iteration is safe and intended.
-    for (const session of sessions.values()) if (session.expiresAt <= at) teardown(session, true)
+    for (const session of sessions.values()) {
+      if (session.expiresAt > at) continue
+      // Abandonment is what the sweep reclaims: a stream whose page is still there gets another
+      // window. Ending it closed every terminal a few minutes after it attached, and a key typed
+      // into one right then was answered with "no such stream", which the pane takes as final.
+      if (input.listening?.(session.identity)) session.expiresAt = at + STREAM_GRACE_MS
+      else teardown(session, true)
+    }
   }
 
   return {

@@ -1472,7 +1472,11 @@ describe('channel gateway', () => {
     )
     expect(stream.status).toBe(200)
     const reader = stream.body!.getReader()
+    expect(gateway.isListening('demo', identity.channelId)).toBe(false)
     expect((await signed('/__adea/events-subscribe', { event: 'demo' })).status).toBe(200)
+    // The stream relay asks this before it reclaims a stream: the page is still there.
+    expect(gateway.isListening('demo', identity.channelId)).toBe(true)
+    expect(gateway.isListening('demo', 'another-channel')).toBe(false)
     expect((await signed('/__adea/events-subscribe', { event: '' })).status).toBe(400)
     gateway.publish('demo', 1)
     expect(await readFrames(reader, 1)).toEqual([{ event: 'demo', payload: 1 }])
@@ -1482,7 +1486,11 @@ describe('channel gateway', () => {
     gateway.publish('demo', 2)
     gateway.publish('first', 3)
     expect(await readFrames(reader, 1)).toEqual([{ event: 'first', payload: 3 }])
+    expect(gateway.isListening('demo', identity.channelId)).toBe(false)
+    expect(gateway.isListening('first', identity.channelId)).toBe(true)
     await reader.cancel()
+    await Bun.sleep(5)
+    expect(gateway.isListening('first', identity.channelId)).toBe(false)
   })
 
   test('a subscription the shell refuses rejects instead of looking connected', async () => {

@@ -301,9 +301,16 @@ export function createDesktopStreamTransport(options: {
           clientCredentialId: bindIdentity?.clientCredentialId,
           streamId: grant.grantId,
           frame: framePayload,
-        })) as { status?: string } | undefined
+        })) as { status?: string; code?: string } | undefined
         if (result?.status === 'refused') {
-          fail(relayError('invalid_state', 'the relay refused a stream frame').error)
+          // A stream the relay no longer holds was not written to: the pane attaches again
+          // instead of ending. Any other refusal stays final.
+          const gone = result.code === 'not_found' || result.code === 'token_expired'
+          fail(
+            gone
+              ? relayError('token_expired', 'the relay no longer holds this stream').error
+              : relayError('invalid_state', 'the relay refused a stream frame').error
+          )
         }
       } catch {
         if (!settled) {
