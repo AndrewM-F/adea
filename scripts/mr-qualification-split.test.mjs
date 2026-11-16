@@ -10,6 +10,19 @@ const job = (name) => {
   return remaining.split(/\n(?=[^\s#])/)[0]
 }
 
+test('drafts and ready requests do not expose manual pipeline triggers', () => {
+  for (const name of ['draft-guard', 'update-from-main']) {
+    assert.match(job(name), /rules:\n    - when: never/)
+    assert.doesNotMatch(job(name), /when: manual/)
+  }
+  // The normal admission job remains automatic and the train still runs the real checks.
+  assert.match(job('mr-admission'), /CI_MERGE_REQUEST_EVENT_TYPE == "detached"/)
+  assert.doesNotMatch(job('mr-admission'), /when: manual/)
+  for (const name of ['static', 'build', 'secret-scan', 'commit-identity']) {
+    assert.match(job(name), /CI_MERGE_REQUEST_EVENT_TYPE.*merge_train/)
+  }
+})
+
 for (const name of [
   'unit',
   'integration',
