@@ -3,6 +3,7 @@
 // every agent session works in the main checkout on its own GitButler branch; with Worktrees on,
 // a session can get its own worktree folder. The switch is the `worktrees` workspace preference
 // ('auto' | 'on' | 'off'); 'auto' follows GitButler, and Windows always keeps worktrees on.
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { GitButlerClient } from '@adea-ai/dev-view/gitbutler'
 import {
@@ -87,6 +88,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
   const [loadFailed, setLoadFailed] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [actionError, setActionError] = createSignal<string | null>(null)
+  createNoticeToast(actionError, { key: 'source-control-action' })
   let disposed = false
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => {
@@ -327,13 +329,6 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
                   Try again
                 </Button>
               </AlertAction>
-            </Alert>
-          )}
-        </Show>
-        <Show when={actionError()}>
-          {(message) => (
-            <Alert variant="destructive" role="alert">
-              <AlertDescription>{message()}</AlertDescription>
             </Alert>
           )}
         </Show>

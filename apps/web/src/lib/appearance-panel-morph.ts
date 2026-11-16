@@ -62,6 +62,21 @@ function whenPresent(
   })
 }
 
+/** Ends the finite CSS animations on `element` and inside it, so they show their last frame. */
+export function finishEnterAnimations(element: Element) {
+  const animations =
+    typeof element.getAnimations === 'function' ? element.getAnimations({ subtree: true }) : []
+  for (const animation of animations) {
+    const end = animation.effect?.getComputedTiming().endTime
+    if (typeof end !== 'number' || !Number.isFinite(end)) continue
+    try {
+      animation.finish()
+    } catch {
+      // An animation that cannot finish (removed mid-way) keeps running; nothing else to do.
+    }
+  }
+}
+
 /** Whether the hand-over can animate here. */
 export function canMorphAppearancePanel(
   target: Pick<Window, 'matchMedia'> & { document: Document }
@@ -96,6 +111,10 @@ export function morphSettingsIntoAppearancePanel(handOver: () => void): void {
     root.removeAttribute(MORPH_ATTRIBUTE)
     from.style.removeProperty('view-transition-name')
     panel?.style.removeProperty('view-transition-name')
+    // Dropping the attribute gives the panel back its own enter animation, and a CSS animation
+    // that returns from `none` starts over: the panel, already in place, slid in from the end
+    // edge a second time. It has arrived, so its enter motion ends where it is.
+    if (panel) finishEnterAnimations(panel)
   }
   try {
     const transition = (document as TransitionDocument).startViewTransition!(async () => {

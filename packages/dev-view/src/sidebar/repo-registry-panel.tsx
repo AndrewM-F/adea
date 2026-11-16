@@ -46,7 +46,7 @@ import {
   decodeRepoInspection,
   decodeRootBookmark,
 } from '@adea-ai/types/dev-runtime-registry-dto'
-import { For, Show, createSignal, onMount } from 'solid-js'
+import { For, Show, createEffect, createSignal, on, onMount } from 'solid-js'
 
 import { buildDevCommand } from '../browser/command'
 import { devProjectDisplayName, type DevProjectNames } from '../platform'
@@ -78,6 +78,7 @@ import {
   type RepoRegistryRow,
   type RepoRegistryState,
 } from './repo-registry-model'
+import { dismissNotice, notifyError, notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge, type BadgeProps } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -124,6 +125,13 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
   const [bookmarks, setBookmarks] = createSignal<readonly RootBookmark[]>([])
   const [credentials, setCredentials] = createSignal<readonly CredentialRef[]>([])
   const [notice, setNotice] = createSignal<Notice>()
+  createEffect(
+    on(notice, (shown) => {
+      if (!shown) return dismissNotice('repo-registry')
+      const notify = shown.tone === 'alert' ? notifyError : notifyInfo
+      notify(shown.text, { key: 'repo-registry' })
+    })
+  )
   const [adoptPickerRepo, setAdoptPickerRepo] = createSignal('')
   const [adoptBookmarkId, setAdoptBookmarkId] = createSignal('')
   const [authorizePickerRepo, setAuthorizePickerRepo] = createSignal('')
@@ -372,16 +380,6 @@ export function RepoRegistryPanel(props: RepoRegistryPanelProps) {
       </CollapsibleTrigger>
       <CollapsibleContent>
         <div class="flex flex-col gap-2 pt-2">
-          <Show when={notice()}>
-            {(shown) => (
-              <Alert
-                variant={shown().tone === 'alert' ? 'destructive' : 'default'}
-                role={shown().tone === 'alert' ? 'alert' : 'status'}
-              >
-                <AlertDescription>{shown().text}</AlertDescription>
-              </Alert>
-            )}
-          </Show>
           <Show
             when={state().status === 'ready' || state().status === 'error'}
             fallback={

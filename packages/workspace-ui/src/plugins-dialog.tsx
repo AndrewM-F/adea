@@ -748,9 +748,16 @@ export function PluginsDialog(props: {
           ) : value === 'skills' ? (
             <Show when={props.skills}>
               {(skills) => (
-                <Suspense fallback={<p role="status">Loading skills…</p>}>
-                  <Show when={skills().installed}>{(read) => <SkillsPane read={read()} />}</Show>
-                </Suspense>
+                // The tab's own scroller, as Navigation has: the dialog clips, so a long skill
+                // list had no way to scroll.
+                <div
+                  class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-5 pt-3.5 pb-5"
+                  data-slot="plugins-skills-scroller"
+                >
+                  <Suspense fallback={<p role="status">Loading skills…</p>}>
+                    <Show when={skills().installed}>{(read) => <SkillsPane read={read()} />}</Show>
+                  </Suspense>
+                </div>
               )}
             </Show>
           ) : undefined

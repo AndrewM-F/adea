@@ -1,7 +1,7 @@
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useArchivedProjectsQuery, useRestoreProjectMutation } from '@adea-ai/data'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, For, Show } from 'solid-js'
@@ -27,6 +27,7 @@ export function WorkspaceArchivedProjectsSettings(props: {
   const [target, setTarget] = createSignal<RestoreTarget | null>(null)
   const [status, setStatus] = createSignal('')
   const [error, setError] = createSignal<string | null>(null)
+  createNoticeToast(error, { key: 'archived-projects' })
   const rows = () => archived.data ?? []
 
   function openConfirmation(project: RestoreTarget) {
@@ -149,11 +150,6 @@ export function WorkspaceArchivedProjectsSettings(props: {
           <p role="status" aria-label="Archived projects status">
             {status()}
           </p>
-        </Show>
-        <Show when={error()}>
-          <Alert variant="destructive">
-            <AlertDescription>{error()}</AlertDescription>
-          </Alert>
         </Show>
       </div>
     </SettingsRow>

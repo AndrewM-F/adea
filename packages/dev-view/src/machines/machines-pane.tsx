@@ -10,6 +10,7 @@ import type {
   MachineGitStatus,
   MachineRoot,
 } from '@adea-ai/types/dev-runtime'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
@@ -103,6 +104,7 @@ export function MachinesPane(props: {
   onRemoveRoot: (rootId: string) => void
   onCheckGit: (rootId: string) => void
 }) {
+  createNoticeToast(() => props.actionError, { key: 'machines-action' })
   const [adding, setAdding] = createSignal(false)
   const [rootFor, setRootFor] = createSignal<string | undefined>()
   const rootsOf = (machine: string) => props.roots.filter((root) => root.machine === machine)
@@ -125,11 +127,6 @@ export function MachinesPane(props: {
       <Show when={props.readError}>
         <p role="status" class="text-xs">
           {props.readError}
-        </p>
-      </Show>
-      <Show when={props.actionError}>
-        <p role="alert" class="text-xs">
-          {props.actionError}
         </p>
       </Show>
 

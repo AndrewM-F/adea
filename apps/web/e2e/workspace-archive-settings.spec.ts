@@ -205,7 +205,9 @@ test('a transient failure shows a retry message, and a double click archives onc
   const errors = await openArchiveHarness(page, { 'data-archive-mode': 'error' })
   await archiveButton(page).click()
   await archiveButton(page).dblclick()
-  await expect(page.getByRole('alert')).toContainText('Workspace could not be archived. Try again.')
+  await expect(
+    page.getByText('Workspace could not be archived. Try again.', { exact: true })
+  ).toBeVisible()
   // The second click landed on the pending button: one request reached the server, not two.
   await expect(root(page)).toHaveAttribute('data-archive-calls', '1')
   await root(page).evaluate((element) => element.setAttribute('data-archive-mode', 'ok'))

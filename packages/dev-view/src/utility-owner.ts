@@ -378,7 +378,22 @@ export function createSharedDevUtilityOwner(
     },
     () => contextEpoch() + scopeTransitionRevision
   )
-  const archiveFences = createDevUtilityFenceSource(context)
+  /*
+   * The archive shelf is the scope's, not the selected session's: picking or settling a session
+   * while the list is in flight must not throw the answer away. A fence over the full utility
+   * context did exactly that on mount, when the first selection lands while the shelf loads,
+   * and the shelf stayed on "Loading archived sessions…" for good. Its fences read the view, the
+   * runtime and the scope alone, and its epoch moves only with the view.
+   */
+  let archiveViewEpoch = 0
+  const archiveContext = createDevUtilityContext(
+    () => {
+      runtimeSettled()
+      return { view: disposed ? 'workspace' : view(), runtime, scope: observeRuntimeScope() }
+    },
+    () => archiveViewEpoch + scopeTransitionRevision
+  )
+  const archiveFences = createDevUtilityFenceSource(archiveContext)
 
   const visibleArchiveState = (): ArchiveShelfState => {
     const currentScopeIdentity = archiveScopeIdentity(runtime.preferenceScope?.())
@@ -394,7 +409,7 @@ export function createSharedDevUtilityOwner(
 
   const refreshArchiveShelf = async (): Promise<boolean> => {
     const requestedView = view()
-    const requestedContextEpoch = contextEpoch()
+    const requestedContextEpoch = archiveViewEpoch
     if (disposed || requestedView !== 'dev') return false
     if (fixtureArchiveActive && requestedView === 'dev') return true
     // Fence any authority that already exists before the runtime readiness
@@ -408,10 +423,10 @@ export function createSharedDevUtilityOwner(
     } catch {
       // The unavailable state below is the user's recovery affordance.
     }
-    if (disposed || view() !== requestedView || contextEpoch() !== requestedContextEpoch)
+    if (disposed || view() !== requestedView || archiveViewEpoch !== requestedContextEpoch)
       return false
     let fence = initialFence
-    const current = context()
+    const current = archiveContext()
     if (
       initialFence
         ? scopeTransitionRevision !== initialScopeRevision
@@ -475,7 +490,7 @@ export function createSharedDevUtilityOwner(
     setArchiveHandoff(undefined)
     const isOwnerCurrent = () =>
       !disposed &&
-      contextEpoch() === requestedContextEpoch &&
+      archiveViewEpoch === requestedContextEpoch &&
       requestRevision === archiveRequestRevision
     try {
       const { listArchivedSessions } = await import('./utility-archive-operations')
@@ -493,7 +508,7 @@ export function createSharedDevUtilityOwner(
 
   const restoreArchivedSession = async (runtimeSessionId: string): Promise<boolean> => {
     const requestedView = view()
-    const requestedContextEpoch = contextEpoch()
+    const requestedContextEpoch = archiveViewEpoch
     if (disposed || requestedView !== 'dev') return false
     setArchiveHandoff(undefined)
     if (fixtureArchiveActive) {
@@ -520,7 +535,7 @@ export function createSharedDevUtilityOwner(
       return false
     }
     const isOwnerCurrent = () =>
-      !disposed && view() === requestedView && contextEpoch() === requestedContextEpoch
+      !disposed && view() === requestedView && archiveViewEpoch === requestedContextEpoch
     try {
       const { restoreArchivedSession: restoreArchiveOperation } =
         await import('./utility-archive-operations')
@@ -969,6 +984,7 @@ export function createSharedDevUtilityOwner(
     context,
     setView(nextView) {
       if (disposed || view() === nextView) return
+      archiveViewEpoch += 1
       batch(() => {
         setContextEpoch((epoch) => epoch + 1)
         setViewState(nextView)

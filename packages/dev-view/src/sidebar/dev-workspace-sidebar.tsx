@@ -20,12 +20,12 @@
  * and offers the New worktree popover (also on ⌘⇧N). Adding the first git repository offers the
  * GitButler consent card (loaded on demand) when GitButler is missing.
  */
+import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { displayBranch } from '../branch-name'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Kbd, KbdGroup, platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
@@ -392,7 +392,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     { equals: sameDiffCounts }
   )
   const visible = createPageVisible()
-  const [actionError, setActionError] = createSignal<string>()
   const [dialog, setDialog] = createSignal<DialogState>()
   const [pendingLeafId, setPendingLeafId] = createSignal<string>()
   const [diffTick, setDiffTick] = createSignal(0)
@@ -775,15 +774,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   // A later copy or failure supersedes an earlier copy's outcome.
   const copyOutcome = createLatest()
+  // A failed row action is a toast: an error line inside the sidebar wrapped and pushed the tree
+  // down, and a long runtime message never fit its width.
   const fail = (text: string) => {
     copyOutcome.invalidate()
-    setActionError(text)
+    notifyError(text, { key: 'dev-sidebar-action' })
     props.announce(text)
   }
 
   const copyText = (text: string, label: string) => {
     const current = copyOutcome.begin()
-    setActionError(undefined)
     void writeClipboardText(text).then(
       () => {
         if (current()) props.announce(`${label} copied.`)
@@ -804,7 +804,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       fail('Dev Runtime isn’t ready yet.')
       return
     }
-    setActionError(undefined)
     await run(await loadActions(), scope)
   }
 
@@ -860,7 +859,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       else if (id === 'archive') {
         // Archiving only takes the session off the list, and the archive shelf restores it, so
         // it needs no confirmation.
-        setActionError(undefined)
         void archiveSessions([session], label).then((error) => {
           if (error) fail(error)
           else updateMarks((current) => clearDevNavUnread(current, [leaf.id]))
@@ -877,7 +875,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   /** The project row's ⋯ and right-click menu. */
   const projectRowAction = (id: NavMenuItemId, project: NavProject) => {
-    setActionError(undefined)
     if (id === 'pin' || id === 'unpin') {
       updateMarks((current) => setDevNavMark(current, 'pinnedProjects', project.id, id === 'pin'))
       props.announce(`${project.name} ${id === 'pin' ? 'pinned' : 'unpinned'}.`)
@@ -961,7 +958,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   const projectAction = (id: NavMenuItemId, project: NavProject) => {
-    setActionError(undefined)
     if (id === 'share') props.host?.onShareProject?.(project.id)
     else if (id === 'archive' || id === 'delete')
       setDialog({
@@ -999,7 +995,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   const createLeaf = (project: NavProject) => {
-    setActionError(undefined)
     const next = newWorktreeFor(project)
     if (!next) {
       // A session runs in a checkout, so a project needs a repository first.
@@ -1085,7 +1080,6 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   const openWorktreePopover = (anchor: 'row' | 'project', project: NavProject | undefined) => {
-    setActionError(undefined)
     if (!project) {
       fail('Add a project with a git repository first.')
       return
@@ -1225,17 +1219,14 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   const openNewProject = () => {
     if (!production()) return
-    setActionError(undefined)
     setDialog({ kind: 'new-project' })
   }
 
   const openProjectSettings = (project: NavProject) => {
-    setActionError(undefined)
     setDialog({ kind: 'project-settings', projectId: project.id, name: project.name })
   }
 
   const selectLeaf = (leaf: NavLeaf, project: NavProject, closeSheet: () => void) => {
-    setActionError(undefined)
     // A folder on a machine opens its own terminals; it has no session and no worktree record.
     const location = source().locationTargets.get(leaf.id)
     if (location) {
@@ -1478,20 +1469,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 }}
                 portalMount={context.mobile ? context.portalMount() : undefined}
                 tooltips={!context.mobile}
-                quickActions={
-                  props.status || actionError() ? (
-                    <>
-                      {props.status}
-                      <Show when={actionError()}>
-                        {(text) => (
-                          <Alert variant="destructive">
-                            <AlertDescription>{text()}</AlertDescription>
-                          </Alert>
-                        )}
-                      </Show>
-                    </>
-                  ) : undefined
-                }
+                quickActions={props.status}
               />
             )
           }}

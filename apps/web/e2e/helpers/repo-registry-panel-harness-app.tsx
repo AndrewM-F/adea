@@ -1,5 +1,6 @@
 import './harness.css'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
+import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { render } from 'solid-js/web'
 import { createSignal, onMount } from 'solid-js'
 
@@ -152,6 +153,7 @@ function Harness() {
       <output data-testid="ready">{ready() ? 'ready' : 'mounting'}</output>
       <output data-testid="operations">{JSON.stringify(operations())}</output>
       <output data-testid="announcement">{announcement()}</output>
+      <Toaster position="bottom-right" />
     </main>
   )
 }

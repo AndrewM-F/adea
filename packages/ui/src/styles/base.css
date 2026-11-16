@@ -33,6 +33,14 @@
   pointer-events: none !important;
 }
 
+/* A popper mounts at the viewport's top-left corner and moves to its anchor once floating-ui
+   has measured, which writes the `transform`. A menu opened from a right-click (or any popper
+   whose first measure is slow) showed for a frame or more up there: a second, stray menu.
+   Until it is placed it is transparent: still focusable, so the menu takes focus as it opens. */
+[data-popper-positioner]:not([style*='transform']) {
+  opacity: 0;
+}
+
 /* Alert copy reads beside its icon, wherever a centred dialog hosts the alert
    (the shared About dialog centres its identity block around the mark). The
    alert is a grid whose glyph column stays on the start edge, so an inherited

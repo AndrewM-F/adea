@@ -166,7 +166,7 @@ test('the rail puts Home first and clears the active view while Home is open', a
   expect(opened).toBe(1)
 })
 
-test('Customize offers Catalog, Color and Upload, with Rotate as a card in the catalog row', async () => {
+test('Customize offers Image and Color, with Rotate and Upload as cards in the image row', async () => {
   const { HomeCustomizeSheet } = await import('../../src/home-customize')
   const { createSignal } = await import('solid-js')
   const changes: string[] = []
@@ -190,11 +190,12 @@ test('Customize offers Catalog, Color and Upload, with Rotate as a card in the c
   await settle()
   const background = document.querySelector('[aria-label="Background"]')!
   expect([...background.querySelectorAll('button')].map((b) => b.textContent?.trim())).toEqual([
-    'Catalog',
+    'Image',
     'Color',
-    'Upload',
   ])
-  expect(text()).toContain('More soon')
+  // Upload is a card beside the scenes, not a tab of its own.
+  expect(text()).not.toContain('More soon')
+  expect(button('Upload an image')).toBeDefined()
   expect(document.querySelector('[aria-label="Change"]')).toBeNull()
   button('Rotate')!.click()
   await settle()
@@ -206,6 +207,32 @@ test('Customize offers Catalog, Color and Upload, with Rotate as a card in the c
   expect(document.querySelector('[aria-label="Change"]')).toBeNull()
   expect(button('Moonlit harbor')).toBeDefined()
   expect(button('Koi garden')).toBeUndefined()
+})
+
+test('an uploaded image is a card in the image row, and Upload replaces it', async () => {
+  const { HomeCustomizeSheet } = await import('../../src/home-customize')
+  let latest = defaultHomeSettings
+  dispose = render(
+    () => (
+      <HomeCustomizeSheet
+        open
+        onOpenChange={() => {}}
+        settings={defaultHomeSettings}
+        theme="dark"
+        onChange={(next) => (latest = next)}
+        hasUpload
+        uploadUrl="blob:home-upload"
+        onUploaded={() => {}}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  expect(button('Your image')!.querySelector('img')!.getAttribute('src')).toBe('blob:home-upload')
+  expect(button('Replace your image')).toBeDefined()
+  button('Your image')!.click()
+  await settle()
+  expect(latest.background).toBe('upload')
 })
 
 test('Customize offers the light scenes in light theme and keeps the dark pick', async () => {

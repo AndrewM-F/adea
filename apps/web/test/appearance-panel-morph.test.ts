@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import {
   canMorphAppearancePanel,
+  finishEnterAnimations,
   morphSettingsIntoAppearancePanel,
 } from '../src/lib/appearance-panel-morph'
 
@@ -23,4 +24,21 @@ test('with no Settings dialog on screen the hand-over still happens, exactly onc
   let handed = 0
   morphSettingsIntoAppearancePanel(() => handed++)
   expect(handed).toBe(1)
+})
+
+test('the panel’s restarted enter motion ends where the panel already is', () => {
+  const finished: string[] = []
+  const animation = (name: string, endTime: number) => ({
+    effect: { getComputedTiming: () => ({ endTime }) },
+    finish: () => finished.push(name),
+  })
+  const panel = {
+    getAnimations: (options?: { subtree?: boolean }) => {
+      expect(options).toEqual({ subtree: true })
+      return [animation('slide-in', 200), animation('spinner', Number.POSITIVE_INFINITY)]
+    },
+  } as unknown as Element
+  finishEnterAnimations(panel)
+  // A looping spinner inside the panel is left alone: it has no last frame.
+  expect(finished).toEqual(['slide-in'])
 })

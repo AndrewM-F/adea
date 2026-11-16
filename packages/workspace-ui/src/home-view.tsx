@@ -1403,6 +1403,7 @@ export function HomeView(props: HomeViewProps) {
             theme={theme()}
             onChange={update}
             hasUpload={Boolean(uploadUrl())}
+            uploadUrl={uploadUrl()}
             onUploaded={() => void loadUpload()}
           />
         </Suspense>

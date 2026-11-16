@@ -5,11 +5,11 @@
  * answers with the stored document, which is what the view shows next.
  * Only settings something reads today are offered here.
  */
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import type { ResourcePreferencesInput } from '@adea-ai/types/dev-runtime'
 import { ChevronLeft, X } from 'lucide-solid'
 import { createSignal, For, Show } from 'solid-js'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { FormField, NumberField } from '@adea-ai/ui/components/ui/field'
@@ -34,6 +34,7 @@ export function ResourceSettings(props: {
   onBack(): void
 }) {
   const prefs = () => props.preferences
+  createNoticeToast(() => props.error, { key: 'resource-settings' })
   const [newProtected, setNewProtected] = createSignal('')
   const update = (patch: Partial<ResourcePreferencesInput>) =>
     props.onChange({ ...prefs(), ...patch })
@@ -71,13 +72,6 @@ export function ResourceSettings(props: {
         <p class="dev-resources__note">
           This runtime cannot store resource settings; defaults apply.
         </p>
-      </Show>
-      <Show when={props.error}>
-        {(message) => (
-          <Alert variant="destructive">
-            <AlertDescription>{message()}</AlertDescription>
-          </Alert>
-        )}
       </Show>
 
       <section class="dev-resources__settings-group" aria-label="What to show">

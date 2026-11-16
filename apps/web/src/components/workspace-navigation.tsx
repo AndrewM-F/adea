@@ -47,6 +47,7 @@ import {
   SettingsSection as SettingsGroup,
 } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -86,6 +87,7 @@ import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspac
 import { localProfile } from '@adea-ai/workspace-ui/local-profile'
 import {
   provideAppearanceRuntime,
+  prefetchAppearancePanel,
   requestAppearancePanel,
   type AppearancePanelTab,
 } from './workspace-appearance-control'
@@ -907,9 +909,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   if (!props.utilityOwner) onCleanup(() => utilityOwner.dispose())
   const [updatesOpener, setUpdatesOpener] = createSignal<HTMLButtonElement>()
   const [feedbackError, setFeedbackError] = createSignal('')
+  createNoticeToast(feedbackError, { key: 'workspace-feedback' })
   // Send Feedback opens GitLab's prefilled issue form. The browser gives no
   // success signal (noopener returns null even on success), so only a thrown
-  // error surfaces the banner below. On the desktop shell window.open cannot
+  // error surfaces a toast. On the desktop shell window.open cannot
   // leave the CEF webview, so the link hands off to the system browser
   // through the shell's external-link command.
   const openFeedback = (opener: HTMLButtonElement | undefined) => {
@@ -1393,6 +1396,14 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // param, and then lose to the restored selection of another workspace.
   const persistenceReady = useWorkspacePersistence()
   const persistenceStatus = useWorkspacePersistenceStatus()
+  // A storage problem stays on screen until it clears: the toast is kept, not timed.
+  createNoticeToast(
+    () => {
+      const problem = persistenceStatus().problem
+      return problem ? workspacePersistenceProblemMessage(problem) : undefined
+    },
+    { key: 'workspace-persistence', tone: 'warning', persistent: true }
+  )
   createEffect(() => {
     if (!persistenceReady()) return
     const requestedWorkspace = currentSearch().workspace
@@ -2131,6 +2142,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   createEffect(() => provideAppearanceRuntime(props.services.devRuntime))
   createEffect(() => {
     if (!settingsOpen()) return
+    // Settings can hand over to the panel at any moment: have its code ready by then.
+    prefetchAppearancePanel()
     // The tab list selects on pointer down, before any click: taking the press itself keeps the
     // section's stand-in row from flashing ahead of the hand-over. A click with no press before
     // it is the keyboard (Enter or Space on the focused tab).
@@ -2405,13 +2418,6 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       actions={topBar.actions}
       content={
         <>
-          <Show when={persistenceStatus().problem}>
-            {(problem) => (
-              <Alert variant="destructive" role="status">
-                <AlertDescription>{workspacePersistenceProblemMessage(problem())}</AlertDescription>
-              </Alert>
-            )}
-          </Show>
           <Show when={Object.keys(persistenceStatus().conflicts).length > 0}>
             <Alert role="status">
               <AlertDescription>
@@ -2471,15 +2477,6 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             class="workspace-frame__surface"
             aria-busy={switchingWorkspaceId() ? true : undefined}
           >
-            <Show when={feedbackError()}>
-              {(message) => (
-                <div class="workspace-feedback-error">
-                  <Alert variant="destructive" role="alert">
-                    <AlertDescription>{message()}</AlertDescription>
-                  </Alert>
-                </div>
-              )}
-            </Show>
             <Show when={switchingWorkspaceId()}>
               <p class="workspace-switching" role="status">
                 Switching workspace…

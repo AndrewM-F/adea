@@ -146,7 +146,7 @@ test('a refused removal surfaces a typed notice and keeps the row', async ({ pag
     .click()
   await expect(adopted).toContainText('ready')
   await expect(
-    page.getByRole('alert').filter({ hasText: 'The repository changed. Reloaded; try again.' })
+    page.getByText('The repository changed. Reloaded; try again.', { exact: true })
   ).toBeVisible()
   await expect(page.locator(ADOPTED)).toBeVisible()
 })

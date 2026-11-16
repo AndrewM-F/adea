@@ -3,12 +3,23 @@
 // button. A refused repository command said "The view reloaded — try again" without reloading,
 // so every retry bound the same stale version and was refused again. The DOM is registered before the components load because Solid's browser build decides
 // what it is when imported.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
+
+// Outcomes are toasts; record their titles instead of mounting a toaster.
+const toasts: string[] = []
+let toastId = 0
+const shown = (title: string) => {
+  toasts.push(title)
+  return ++toastId
+}
+mock.module('@adea-ai/ui/components/ui/toast', () => ({
+  toast: { error: shown, warning: shown, info: shown, success: shown, dismiss: () => undefined },
+}))
 
 const { render } = await import('solid-js/web')
 const { RepoRegistryPanel } = await import('../src/sidebar/repo-registry-panel')
@@ -120,7 +131,7 @@ describe('Repository registry panel', () => {
         ?.click()
     clickRefresh()
     for (let tick = 0; tick < 5; tick += 1) await settle()
-    expect(container.textContent).toContain('the repository moved on')
+    expect(toasts.join('\n')).toContain('the repository moved on')
     clickRefresh()
     for (let tick = 0; tick < 5; tick += 1) await settle()
     expect(refreshes).toEqual([1, 2])

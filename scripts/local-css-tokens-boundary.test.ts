@@ -41,7 +41,10 @@ function violations(file: string): Violation[] {
       found.push({ file: relative(root, file), line: index + 1, rule, value })
     if (
       property === 'font-size' &&
-      !/^(var\(--text-|inherit$|100%$|1em$|[\d.]+em$)/.test(value) &&
+      // The terminal grid follows the person's Terminal font size (a published appearance token).
+      !/^(var\(--text-|var\(--dev-terminal-font-size\)$|inherit$|100%$|1em$|[\d.]+em$)/.test(
+        value
+      ) &&
       !displayType.test(value) &&
       !(file.endsWith('apps/web/src/start/globals.css') && value === '16px')
     ) {
