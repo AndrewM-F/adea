@@ -3,6 +3,7 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 import { projectTranscriptEvents } from '../src/chat/presentation'
 import { buildChatTurns, type ChatTurnEntry, type ChatTurnResult } from '../src/chat/model/turns'
+import { cpuBoundMs, startCpuBound } from '../../types/tests/support/cpu-time'
 
 let sequence = 0
 function activity(
@@ -297,12 +298,10 @@ describe('structured results', () => {
         chunk(`k${index}`, index + 1, `\u001b[32mok\u001b[0m line ${index} ${'x'.repeat(40)}\n`)
       )
     const items = projectTranscriptEvents(events)
-    const started = performance.now()
+    const stopCold = startCpuBound()
     const { turns } = buildChatTurns(items)
-    const cold = performance.now() - started
-    const again = performance.now()
-    buildChatTurns(items)
-    const warm = performance.now() - again
+    const cold = stopCold()
+    const warm = cpuBoundMs(() => buildChatTurns(items))
     const [entry] = results(turns[0]!.entries)
     expect(results(turns[0]!.entries)).toHaveLength(1)
     expect(entry!.eventIds).toHaveLength(600)

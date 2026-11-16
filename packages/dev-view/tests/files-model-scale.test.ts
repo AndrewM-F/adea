@@ -21,6 +21,7 @@ import { describe, expect, test } from 'bun:test'
 import type { FileTreeNode } from '../src/files/files-model'
 import { RowGeometry, rowWindow } from '../src/files/row-window'
 import { visibleRows } from '../src/files/files-model'
+import { startCpuBound } from '../../types/tests/support/cpu-time'
 
 const WIDE = 100_000
 
@@ -58,9 +59,9 @@ function deepTree(depth: number): FileTreeNode {
 describe('files model at scale', () => {
   test('flattens a directory with 100,000 children', () => {
     const root = wideTree()
-    const started = performance.now()
+    const stop = startCpuBound()
     const rows = visibleRows([root], new Set([root.relativePath]))
-    const elapsed = performance.now() - started
+    const elapsed = stop()
     // The directory row itself, plus one row per child.
     expect(rows).toHaveLength(WIDE + 1)
     expect(rows[0]?.node.relativePath).toBe('node_modules')

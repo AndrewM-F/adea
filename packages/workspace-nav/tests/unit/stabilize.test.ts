@@ -9,6 +9,7 @@ import {
   type NavTree,
   type NavWorkspace,
 } from '../../src/model'
+import { startCpuBound } from '../../../types/tests/support/cpu-time'
 
 const ACTIVE = 'workspace-active'
 
@@ -159,10 +160,10 @@ describe('stabilizeNavTree', () => {
     let equal = first
     let partial = first
     for (let run = 0; run < 5; run += 1) {
-      const started = performance.now()
+      const stop = startCpuBound()
       equal = stabilizeNavTree(first, rebuilt)
       partial = stabilizeNavTree(first, changed)
-      elapsed = Math.min(elapsed, performance.now() - started)
+      elapsed = Math.min(elapsed, stop())
     }
     expect(equal).toBe(first)
     expect(projectsOf(partial)[0]).toBe(projectsOf(first)[0])

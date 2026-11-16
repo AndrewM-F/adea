@@ -4,6 +4,7 @@ import { encodeCbor } from '@adea-ai/types/dev-runtime'
 
 import { openRuntimeEventStream } from '../src/chat/model/event-stream'
 import type { DevRuntimeService } from '../src/platform'
+import { startCpuBound } from '../../types/tests/support/cpu-time'
 
 const delta = (seq: number) =>
   ({
@@ -60,9 +61,9 @@ test('a full transcript window takes a streamed frame without rescanning it', as
   )
   observer.onFrame({ type: 'opened', generation: 1, nextSequence: '1' } as DevStreamFrame)
   for (const frame of frames.slice(0, 2_000)) observer.onFrame(frame)
-  const started = performance.now()
+  const stop = startCpuBound()
   for (const frame of frames.slice(2_000)) observer.onFrame(frame)
-  const elapsed = performance.now() - started
+  const elapsed = stop()
   expect(acks).toBe(6_000)
   expect(stream.state().events.at(-1)?.seq).toBe('6000')
   expect(elapsed).toBeLessThan(700)

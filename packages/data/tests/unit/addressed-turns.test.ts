@@ -20,6 +20,7 @@ import {
   replayAddressedTurns,
   type AddressedTurnReplay,
 } from '../../src/addressed-turns'
+import { startCpuBound } from '../../../types/tests/support/cpu-time'
 
 const homeA = 'aaaaaaaa-0000-4000-8000-00000000000a'
 const homeB = 'bbbbbbbb-0000-4000-8000-00000000000b'
@@ -128,9 +129,9 @@ describe('foldAddressedTurns', () => {
       causalId: `turn:bulk-${index}`,
       createdAt: new Date(Date.UTC(2026, 9, 15) + index).toISOString(),
     }))
-    const started = performance.now()
+    const stop = startCpuBound()
     expect(foldAddressedTurns([], replay)).toHaveLength(20_000)
-    expect(performance.now() - started).toBeLessThan(500)
+    expect(stop()).toBeLessThan(500)
   })
 
   test('a duplicate request, a retried response and a replay of the same turn are one row', () => {
