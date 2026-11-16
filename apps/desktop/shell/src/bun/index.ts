@@ -83,7 +83,7 @@ import {
   type RunNotificationPublisher,
 } from '../notifications/harness-run-notifications'
 import { readNotificationPreferences } from '../notifications/notification-preferences'
-import { createFileStreamRelay } from '../dev-runtime/stream-relay'
+import { createFileStreamRelay, FILE_STREAM_RELAY_EVENT } from '../dev-runtime/stream-relay'
 import { createOwnerApprovalVerifier } from '../dev-runtime/authority'
 import {
   loadPackagedManifestForEntry,
@@ -786,6 +786,8 @@ const fileStreamRelay = createFileStreamRelay({
   authority,
   providerFor: (protocol) => hostStreamProviders.get(protocol),
   publish: (event, payload) => gateway.publish(event, payload),
+  listening: (channelIdentity) =>
+    gateway.isListening(FILE_STREAM_RELAY_EVENT, channelIdentity.channelId),
 })
 
 /** Relay commands present the channel identity the bridge holds (public
