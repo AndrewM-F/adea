@@ -53,6 +53,7 @@ const ZSH_HOOKS = sh`
  builtin unset ADEA_SHELL_KEY_FILE
  if [[ -n "$_adea_key" ]]; then
   typeset -gi _adea_n=0 _adea_running=0
+  typeset -g _adea_mode="$ADEA_PROMPT_MODE"
   _adea_emit() { (( ++_adea_n )); builtin printf '\e]6973;%s;%d;%s;%s\a' "$_adea_key" $_adea_n "$1" "\${2//[[:cntrl:]]/ }"; }
   _adea_branch() { command git symbolic-ref --short -q HEAD 2>/dev/null || command git rev-parse --short -q HEAD 2>/dev/null; }
   _adea_node() {
@@ -62,7 +63,11 @@ const ZSH_HOOKS = sh`
   }
   _adea_precmd() {
    local s=$?
-   if (( _adea_running )); then _adea_emit D $s; _adea_running=0; fi
+   if (( _adea_running )); then
+    _adea_emit D $s; _adea_running=0
+    # ADEA view: one blank row after the output, the space between two command blocks.
+    [[ "$_adea_mode" == adea ]] && builtin printf '\n'
+   fi
    _adea_emit P "$PWD"
    _adea_emit G "$(_adea_branch)"
    _adea_node
@@ -124,7 +129,10 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
   _adea_precmd() {
    local s=$?
    _adea_ready=0
-   if [[ $_adea_running == 1 ]]; then _adea_emit D "$s"; _adea_running=0; fi
+   if [[ $_adea_running == 1 ]]; then
+    _adea_emit D "$s"; _adea_running=0
+    [[ "$_adea_mode" == adea ]] && builtin printf '\n'
+   fi
    _adea_emit P "$PWD"
    _adea_emit G "$(_adea_branch)"
    _adea_node
@@ -192,6 +200,7 @@ set -e ADEA_SHELL_KEY_FILE
 if test -n "$__adea_key"
     set -g __adea_n 0
     set -g __adea_running 0
+    set -g __adea_mode "$ADEA_PROMPT_MODE"
     function __adea_emit
         set -g __adea_n (math $__adea_n + 1)
         set -l payload (string replace -ra '[[:cntrl:]]' ' ' -- "$argv[2]")
@@ -201,6 +210,9 @@ if test -n "$__adea_key"
         set -l s $status
         set -g __adea_running 0
         __adea_emit D $s
+        if test "$__adea_mode" = adea
+            printf '\n'
+        end
     end
     function __adea_preexec --on-event fish_preexec
         set -g __adea_running 1
@@ -351,6 +363,19 @@ const MAX_PAYLOAD = 2048
 
 export type VerifiedShellEvent = Readonly<{ kind: ShellEventKind; payload: string }>
 
+/**
+ * The working directory relative to the worktree root, for the renderer's Files tree: '.' is the
+ * root, '' is outside it. The host writes this event itself after each verified P; a shell can
+ * never send one (W is not a wrapper event kind).
+ */
+export function worktreeRelativeCwd(cwd: string, root: string): string {
+  const base = root.length > 1 ? root.replace(/\/+$/, '') : root
+  if (cwd === base || cwd === `${base}/`) return '.'
+  if (!cwd.startsWith(`${base}/`)) return ''
+  const relative = cwd.slice(base.length + 1).replace(/\/+$/, '')
+  return relative.split('/').some((segment) => segment === '..' || segment === '') ? '' : relative
+}
+
 const textDecoder = new TextDecoder('utf-8', { fatal: false })
 const textEncoder = new TextEncoder()
 
@@ -360,7 +385,9 @@ function sanitize(text: string): string {
 }
 
 /** The sequence the renderer receives for one verified event. */
-export function encodeVerifiedEvent(event: VerifiedShellEvent): Uint8Array {
+export function encodeVerifiedEvent(
+  event: VerifiedShellEvent | Readonly<{ kind: 'W'; payload: string }>
+): Uint8Array {
   return textEncoder.encode(`\x1b]6974;${event.kind};${sanitize(event.payload)}\x07`)
 }
 
@@ -378,7 +405,9 @@ function keysMatch(expected: string, actual: string): boolean {
 export function createShellEventFilter(
   key: string | null,
   /** Called with each verified event, in stream order. */
-  onEvent?: (event: VerifiedShellEvent) => void
+  onEvent?: (event: VerifiedShellEvent) => void,
+  /** The terminal's worktree root: each verified P is followed by a W event relative to it. */
+  worktreeRoot?: string
 ): {
   filter(bytes: Uint8Array): Uint8Array
   /** Bytes still held while a sequence may be ours. */
@@ -406,7 +435,16 @@ export function createShellEventFilter(
     lastCounter = counter
     const event = { kind: kind as ShellEventKind, payload }
     onEvent?.(event)
-    return encodeVerifiedEvent(event)
+    const encoded = encodeVerifiedEvent(event)
+    if (event.kind !== 'P' || worktreeRoot === undefined || !payload.startsWith('/')) return encoded
+    const relative = encodeVerifiedEvent({
+      kind: 'W',
+      payload: worktreeRelativeCwd(payload, worktreeRoot),
+    })
+    const both = new Uint8Array(encoded.length + relative.length)
+    both.set(encoded)
+    both.set(relative, encoded.length)
+    return both
   }
 
   return {

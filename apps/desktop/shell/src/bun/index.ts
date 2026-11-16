@@ -922,10 +922,19 @@ function composeHost(scope = identity.currentScope()): {
               dns.resolve4(hostname).catch(() => [] as string[]),
               dns.resolve6(hostname).catch(() => [] as string[]),
             ])
-            return [
-              ...a.map((address) => ({ address, family: 4 as const })),
-              ...aaaa.map((address) => ({ address, family: 6 as const })),
-            ]
+            if (a.length > 0 || aaaa.length > 0)
+              return [
+                ...a.map((address) => ({ address, family: 4 as const })),
+                ...aaaa.map((address) => ({ address, family: 6 as const })),
+              ]
+            // The DNS servers in resolv.conf can answer nothing (a VPN's resolver) while the
+            // system resolver, the one the browser connects with, still resolves the name.
+            const looked = await dns.lookup(hostname, { all: true })
+            return looked.flatMap((entry) =>
+              entry.family === 4 || entry.family === 6
+                ? [{ address: entry.address, family: entry.family as 4 | 6 }]
+                : []
+            )
           } catch {
             return []
           }

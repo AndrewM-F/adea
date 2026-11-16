@@ -67,6 +67,8 @@ export type RuntimeTerminalPaneProps = Readonly<{
   onEnded?: (terminalId: string) => void
   /** Starts a new terminal in this pane, in place of one that has exited. */
   onReplace?: () => void
+  /** See `TerminalPaneProps.onWorktreeCwd`. */
+  onWorktreeCwd?: (relativePath: string | undefined) => void
   /** See `TerminalPaneProps.initialCommand`. */
   initialCommand?: string
   onInitialCommandSent?: () => void
@@ -152,6 +154,20 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
     mounted = false
   })
   /**
+   * A command asked for while the stream was closed (the launch menu's agent): it is typed once
+   * the pane has attached again.
+   */
+  const [heldCommand, setHeldCommand] = createSignal<string>()
+  /**
+   * Attaches the pane to its terminal again with a fresh stream. The stream can close while the
+   * terminal still runs (a dropped host stream); without this the pane read "closed" for good.
+   */
+  const reattach = (command?: string) => {
+    if (command !== undefined) setHeldCommand(command)
+    readyIdentity = undefined
+    setRetrySequence((sequence) => sequence + 1)
+  }
+  /**
    * The stream of the terminal on show closed. When that is because its process exited, the pane
    * keeps the last output on screen and is reported as ended, so a new terminal takes it. The
    * check waits a tick: the stream also closes as this pane is taken down.
@@ -176,6 +192,8 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
           // The record can still read as running or stopping right after the stream closes.
           else if (attempt < ENDED_RECHECK_MS.length)
             setTimeout(() => checkEnded(terminal, attempt + 1), ENDED_RECHECK_MS[attempt])
+          // Still running after every re-read: the stream closed, not the terminal.
+          else if (result.status === 'ready') reattach()
         })
         .catch(() => undefined)
     })
@@ -361,13 +379,20 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             }
             onNewTerminal={props.canManage === true ? props.onNewTerminal : undefined}
             onConnectionClosed={() => checkEnded(ready().terminal)}
+            onReattach={reattach}
+            {...(props.onWorktreeCwd ? { onWorktreeCwd: props.onWorktreeCwd } : {})}
             openExternal={props.openExternal}
-            {...(props.initialCommand !== undefined
+            {...(heldCommand() !== undefined
               ? {
-                  initialCommand: props.initialCommand,
-                  onInitialCommandSent: props.onInitialCommandSent,
+                  initialCommand: heldCommand(),
+                  onInitialCommandSent: () => setHeldCommand(undefined),
                 }
-              : {})}
+              : props.initialCommand !== undefined
+                ? {
+                    initialCommand: props.initialCommand,
+                    onInitialCommandSent: props.onInitialCommandSent,
+                  }
+                : {})}
           />
         </Suspense>
       )}

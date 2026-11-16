@@ -1796,12 +1796,27 @@ export type BrowserAnnotation = Readonly<{
   createdAt: string
 }>
 
+/** The element the browser picker points at: what the person can copy or send to a terminal. */
+export type BrowserInspectedElement = Readonly<{
+  tag: string
+  elementId?: string
+  classes: readonly string[]
+  /** A CSS selector that finds this element (ids first, then classes and position). */
+  selector: string
+  /** The element's outer HTML, cut at 8 KiB. */
+  html: string
+  /** Its visible text, cut at 2 KiB. */
+  text: string
+}>
+
 export type BrowserInspection = Readonly<{
   targetId: string
   nodeId?: string
   role?: string
   name?: string
   bounds?: Readonly<{ x: number; y: number; width: number; height: number }>
+  /** Set when the inspection named a point on the page (the picker). */
+  element?: BrowserInspectedElement
   observedAt: string
 }>
 
@@ -2876,7 +2891,12 @@ function namedType(name: string, value: unknown, path: string): unknown {
   }
   if (name === 'BrowserInspection') {
     const item = record(value, path)
-    exactKeys(item, ['targetId', 'observedAt'], ['nodeId', 'role', 'name', 'bounds'], path)
+    exactKeys(
+      item,
+      ['targetId', 'observedAt'],
+      ['nodeId', 'role', 'name', 'bounds', 'element'],
+      path
+    )
     stringValue(item.targetId, `${path}.targetId`, 1)
     if (item.nodeId !== undefined) stringValue(item.nodeId, `${path}.nodeId`, 1, 256)
     if (item.role !== undefined) stringValue(item.role, `${path}.role`, 1, 128)
@@ -2886,6 +2906,26 @@ function namedType(name: string, value: unknown, path: string): unknown {
       exactKeys(bounds, ['x', 'y', 'width', 'height'], [], `${path}.bounds`)
       for (const key of ['x', 'y', 'width', 'height'] as const)
         finiteNumber(bounds[key], `${path}.bounds.${key}`)
+    }
+    if (item.element !== undefined) {
+      const element = record(item.element, `${path}.element`)
+      exactKeys(
+        element,
+        ['tag', 'classes', 'selector', 'html', 'text'],
+        ['elementId'],
+        `${path}.element`
+      )
+      stringValue(element.tag, `${path}.element.tag`, 1, 64)
+      if (element.elementId !== undefined)
+        stringValue(element.elementId, `${path}.element.elementId`, 1, 256)
+      if (!Array.isArray(element.classes) || element.classes.length > 16)
+        fail(`${path}.element.classes`, 'expected at most 16 class names')
+      element.classes.forEach((entry: unknown, index: number) =>
+        stringValue(entry, `${path}.element.classes[${index}]`, 1, 128)
+      )
+      stringValue(element.selector, `${path}.element.selector`, 1, 1024)
+      stringValue(element.html, `${path}.element.html`, 0, 8192)
+      stringValue(element.text, `${path}.element.text`, 0, 2048)
     }
     timestamp(item.observedAt, `${path}.observedAt`)
     return value

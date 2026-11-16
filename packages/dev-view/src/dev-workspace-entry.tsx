@@ -30,6 +30,7 @@ import { notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   Columns2,
+  Rows2,
   FolderTree,
   MessageSquareText,
   TerminalSquare,
@@ -1123,6 +1124,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
   /** A command to run in a terminal as it opens: the agent picked for a new tab. */
   const [initialCommands, setInitialCommands] = createSignal<ReadonlyMap<string, string>>(new Map())
+  /**
+   * Each terminal pane's working directory relative to its worktree root, as its shell last
+   * reported it. The Files tree follows the focused terminal's, so a `cd` reveals that folder.
+   */
+  const [terminalFolders, setTerminalFolders] = createSignal<
+    ReadonlyMap<string, string | undefined>
+  >(new Map())
+  const focusedTerminalFolder = () => terminalFolders().get(layout().focusedLeafId)
   const canManageTerminal = () => capabilities().get('dev.terminal.manage')?.granted === true
   /**
    * Ends the split terminals a layout change left with no pane and no way to reopen one. Until
@@ -1922,6 +1931,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     onNewTerminal={() => newTerminalFromShortcut()}
                     onEnded={noteTerminalEnded}
                     onReplace={() => void startTerminal('device-default', leaf.id)}
+                    onWorktreeCwd={(relativePath) =>
+                      setTerminalFolders((folders) =>
+                        folders.get(leaf.id) === relativePath && folders.has(leaf.id)
+                          ? folders
+                          : new Map(folders).set(leaf.id, relativePath)
+                      )
+                    }
                     openExternal={props.openExternalUrl ? openTerminalLink : undefined}
                     {...(current.terminalId !== undefined &&
                     initialCommands().has(current.terminalId)
@@ -2013,11 +2029,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     )
   }
 
-  /**
-   * Splits the focused pane. Without a direction the split picks the side that fits; Split right
-   * and Split down name theirs.
-   */
-  const splitFocusedPane = (direction?: 'row' | 'column') => {
+  /** Splits the focused pane to the side the button or chord names (Split right, Split down). */
+  const splitFocusedPane = (direction: 'row' | 'column') => {
     if (chatShown()) return
     if (splitPaneDisabled(countLeaves(layout().center), selectedProject())) {
       if (selectedProject()) setAnnouncement('Close a pane to split again.')
@@ -2051,9 +2064,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         },
         splitId: `dev-split-${suffix}`,
       }
-      return direction
-        ? splitPane(state, state.focusedLeafId, { ...input, direction })
-        : splitPaneFitting(state, state.focusedLeafId, input, centerWidth())
+      return splitPane(state, state.focusedLeafId, { ...input, direction })
     })
   }
   const closeLeaf = (leafId: string): string => {
@@ -2114,16 +2125,30 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       </Show>
       {/* Splitting, closing and reopening panes are terminal-view tools; chat has no panes. */}
       <Show when={!chatShown()}>
+        {/* Each button names its side: the split never guesses from the pane's width. */}
         <ActionButton
           type="button"
           variant="ghost"
           size="icon-sm"
-          tooltip="Split pane"
-          aria-label="Split pane"
+          tooltip="Split right"
+          aria-label="Split right"
+          data-split="row"
           disabled={splitPaneDisabled(countLeaves(layout().center), selectedProject())}
-          onClick={() => splitFocusedPane()}
+          onClick={() => splitFocusedPane('row')}
         >
           <Columns2 aria-hidden="true" />
+        </ActionButton>
+        <ActionButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tooltip="Split down"
+          aria-label="Split down"
+          data-split="column"
+          disabled={splitPaneDisabled(countLeaves(layout().center), selectedProject())}
+          onClick={() => splitFocusedPane('column')}
+        >
+          <Rows2 aria-hidden="true" />
         </ActionButton>
         <ActionButton
           type="button"
@@ -2293,6 +2318,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             location={selectedLocation()}
             scope={activeScope()}
             openPath={openEditorPathFor(selectedSessionWorktreeId())}
+            followFolder={focusedTerminalFolder()}
             externalOpen={props.externalOpen}
             capabilityOf={capabilityOf}
             onShow={showPane}
@@ -2533,6 +2559,8 @@ function FileSourceControlSlot(props: {
    * worktree — the Files tree marks that row as selected.
    */
   openPath: string | undefined
+  /** The focused terminal's folder in the worktree: the Files tree reveals it after a `cd`. */
+  followFolder: string | undefined
   externalOpen: FilesExternalOpen | undefined
   capabilityOf(pane: DevUtilityPane): { granted: boolean; reason?: string } | undefined
   onShow(pane: DevUtilityPane): void
@@ -2588,6 +2616,7 @@ function FileSourceControlSlot(props: {
           runtime={props.runtime}
           worktreeId={props.sessionWorktreeId}
           openPath={props.openPath}
+          followFolder={props.followFolder}
           externalOpen={props.externalOpen}
           onOpenFile={props.onOpenFile}
           recentPaths={props.recentPaths}

@@ -204,7 +204,7 @@ async function expectDevToolbarHost(page: Page, width: number) {
   const host = page.locator('.workspace-topbar__view-actions')
   await expect(host).toBeVisible()
   await expect(devLeftUtilityToggle(page)).toBeVisible()
-  await expect(devToolbarControl(page, 'Split pane')).toBeVisible()
+  await expect(devToolbarControl(page, 'Split right')).toBeVisible()
   await expect(devToolbarControl(page, 'Reopen closed pane')).toBeVisible()
   // Close-all is a wide-shell convenience: below the shared 48rem breakpoint
   // the top bar has no room for a fourth pane action, and the per-pane close
@@ -342,7 +342,7 @@ test('the developer utilities sit beside Dev only; Agent and Virtual show Thread
 async function expectDevTopbarBoundary(page: Page, width: number) {
   const navigation = page.locator('[data-slot="shell-top-bar-leading"]')
   const divider = page.locator('[data-slot="shell-top-bar-divider"]')
-  const actionGroup = devToolbarControl(page, 'Split pane').locator('..').locator('..')
+  const actionGroup = devToolbarControl(page, 'Split right').locator('..').locator('..')
   const rightUtilityToggle = devSidebarControl(page, 'Expand utility sidebar')
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   const rail = page.locator('[data-slot="shell-rail"]')
@@ -548,8 +548,8 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
 
   await expect(page.locator('[data-pane-id]')).toHaveCount(1)
   await expect(page.getByRole('region', { name: 'editor pane' })).toHaveCount(0)
-  const splitPane = page.getByRole('button', { name: 'Split pane', exact: true })
-  await expectPointerHitsButton(page, splitPane, 'Split pane')
+  const splitPane = page.getByRole('button', { name: 'Split right', exact: true })
+  await expectPointerHitsButton(page, splitPane, 'Split right')
   await splitPane.click()
   // Splitting retains the focused pane's kind (docs/specs/dev-runtime.md), so
   // splitting the lone terminal yields a second terminal, not an editor.
@@ -566,7 +566,7 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await expect(separator).toHaveAttribute('aria-valuenow', '55')
   await expect(separator).toBeFocused()
 
-  await page.getByRole('button', { name: 'Split pane' }).click()
+  await page.getByRole('button', { name: 'Split right' }).click()
   await expect(page.getByRole('separator', { name: 'Resize workspace panes' })).toHaveCount(2)
   // The balanced automatic split recomputes ratios (docs/specs/dev-runtime.md),
   // so the parked 55% row gives way to equal shares; the resize below proves a
@@ -676,7 +676,7 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await page.getByRole('button', { name: 'Agent view' }).click()
   await expect(page).toHaveURL(/view=agent/)
   await expect(page).toHaveURL(/sentinel=keep/)
-  await expect(page.getByRole('button', { name: 'Split pane', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Split right', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Collapse left utility sidebar' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Dev view' }).click()
   await expect(page).toHaveURL(/view=dev/)
@@ -750,8 +750,8 @@ test('center panes move by keyboard while keeping one primary session', async ({
 
   const panes = page.locator('[data-pane-id]')
   await expect(panes).toHaveCount(1, { timeout: 30_000 })
-  const splitPane = page.getByRole('button', { name: 'Split pane', exact: true })
-  await expectPointerHitsButton(page, splitPane, 'Split pane')
+  const splitPane = page.getByRole('button', { name: 'Split right', exact: true })
+  await expectPointerHitsButton(page, splitPane, 'Split right')
   await splitPane.click()
   await expect(panes).toHaveCount(2)
   await expect(panes.first()).toHaveAttribute('data-pane-id', 'dev-terminal')
@@ -776,7 +776,7 @@ test('the active pane resize handle keeps resizing after its layout callback upd
 
   const panes = page.locator('[data-pane-id]')
   await expect(panes).toHaveCount(1)
-  await page.getByRole('button', { name: 'Split pane', exact: true }).click()
+  await page.getByRole('button', { name: 'Split right', exact: true }).click()
 
   const separator = page.getByRole('separator', { name: 'Resize workspace panes' })
   await expect(separator).toHaveCount(1)
@@ -803,8 +803,8 @@ test('the Dev shell restores the session layout document after a reload', async 
   await openDevView(page, '/?view=dev&devE2e=preserved')
 
   await expect(page.locator('[data-pane-id]')).toHaveCount(1)
-  const splitPane = page.getByRole('button', { name: 'Split pane', exact: true })
-  await expectPointerHitsButton(page, splitPane, 'Split pane')
+  const splitPane = page.getByRole('button', { name: 'Split right', exact: true })
+  await expectPointerHitsButton(page, splitPane, 'Split right')
   await splitPane.click()
   const separator = page.getByRole('separator', { name: 'Resize workspace panes' })
   await expect(separator).not.toHaveAttribute('aria-disabled', 'true')
@@ -1126,12 +1126,12 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   await expect(
     page.locator('[data-slot="side-rail-tip"]').filter({ hasText: 'Browser' })
   ).toBeVisible()
-  // Right utility panes seed the 336px step; existing saved widths still win. With the left
+  // Right utility panes seed twice the files width (480px); existing saved widths still win. With the left
   // pane open as well the right one gives way, down to its 240px floor.
   await expect
     .poll(async () => {
       const width = (await rightUtilities.boundingBox())?.width ?? 0
-      return width >= 240 && width <= 336
+      return width >= 240 && width <= 480
     })
     .toBe(true)
   const rightBorderHandle = page.getByRole('separator', { name: 'Resize right utility pane' })
@@ -1259,7 +1259,7 @@ test('the right utility pane resizes freely past its old 600px cap', async ({ pa
   await openDevView(page, '/?view=dev&devE2e=preserved')
   await devSidebarControl(page, 'Expand utility sidebar').click()
   await expect(rightUtilities).toBeVisible()
-  await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(336)
+  await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(480)
 
   const separator = page.getByRole('separator', { name: 'Resize right utility pane' })
   const bounds = await separator.boundingBox()
@@ -1271,8 +1271,8 @@ test('the right utility pane resizes freely past its old 600px cap', async ({ pa
   await page.mouse.move(x - 400, y, { steps: 8 })
   await page.mouse.move(x - 700, y, { steps: 8 })
   await page.mouse.up()
-  // Any width, not a step: 336 + 700.
-  await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(1036)
+  // Any width, not a step: 480 + 700.
+  await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(1180)
   expect((await centre.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(96)
 })
 

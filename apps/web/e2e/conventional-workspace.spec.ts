@@ -4675,7 +4675,7 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
   const closeAll = paneMount.locator('button[data-close-all]')
   const paneActions = [
     paneMount.getByRole('button', { name: /^(Expand|Collapse) left utility sidebar$/ }),
-    paneMount.getByRole('button', { name: 'Split pane', exact: true }),
+    paneMount.getByRole('button', { name: 'Split right', exact: true }),
     paneMount.getByRole('button', { name: 'Reopen closed pane', exact: true }),
   ]
   // This is the actual Dev mount contract, not a generic set of visible buttons.

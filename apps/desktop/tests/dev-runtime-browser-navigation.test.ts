@@ -440,7 +440,9 @@ describe('page-started navigation (links and forms in the live view)', () => {
     const first = gate!()
     expect(await first.admitHop('http://public.test/')).toMatchObject({ allowed: true })
     expect(await first.admitHop('http://public.test/next')).toMatchObject({ allowed: true })
-    // Within one page navigation a revisit is still a redirect loop.
+    // Within one page navigation a bounce back (A -> B -> A) is allowed once; a third visit of the
+    // same URL is a redirect loop.
+    expect(await first.admitHop('http://public.test/')).toMatchObject({ allowed: true })
     expect(await first.admitHop('http://public.test/')).toMatchObject({
       allowed: false,
       code: 'navigation_blocked',

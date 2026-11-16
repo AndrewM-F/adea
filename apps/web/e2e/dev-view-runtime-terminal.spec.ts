@@ -144,7 +144,7 @@ test('split pane opens a new terminal beside the focused one, never an empty pan
   await expect(
     page.locator('[data-pane-id="dev-terminal"] .dev-terminal-pane-status')
   ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
-  const splitButton = page.getByRole('button', { name: 'Split pane', exact: true })
+  const splitButton = page.getByRole('button', { name: 'Split right', exact: true })
   await splitButton.click()
   await expect(page.locator('[data-pane-id]')).toHaveCount(2)
   await splitButton.click()
@@ -165,7 +165,7 @@ test('restoring a split-node focus repairs it before the next user split', async
   await expect(page.locator('[data-pane-id="explicit-terminal"]')).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('[data-pane-id="primary-terminal"]')).toBeVisible()
   await expect(page.locator('[data-pane-id]')).toHaveCount(2)
-  await page.getByRole('button', { name: 'Split pane', exact: true }).click()
+  await page.getByRole('button', { name: 'Split right', exact: true }).click()
   await expect(page.locator('[data-pane-id]')).toHaveCount(3)
   await expect(page.locator('[data-pane-id="explicit-terminal"]')).toBeVisible()
   await expect(page.locator('[data-pane-id="primary-terminal"]')).toBeVisible()
@@ -184,7 +184,7 @@ test('reopening a closed terminal pane reattaches the same live terminal in this
   )
   await expect(originalTerminal.locator('.xterm-rows')).toContainText('selected terminal 33333333')
 
-  await page.getByRole('button', { name: 'Split pane', exact: true }).click()
+  await page.getByRole('button', { name: 'Split right', exact: true }).click()
   await expect(page.locator('[data-pane-id]')).toHaveCount(2)
   await originalPane.getByRole('button', { name: 'Close terminal pane' }).click()
   await expect(originalPane).toHaveCount(0)
@@ -403,7 +403,7 @@ test('with tabs on, a new terminal opens in its own tab and each tab keeps its p
   await expect(page.getByRole('button', { name: /^Close tab/ })).toHaveCount(0)
 
   // A split stays in the tab.
-  await page.getByRole('button', { name: 'Split pane', exact: true }).click()
+  await page.getByRole('button', { name: 'Split right', exact: true }).click()
   await expect(page.locator('[data-pane-id]')).toHaveCount(2)
   await expect(tabs).toHaveCount(1)
 

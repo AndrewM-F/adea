@@ -47,8 +47,8 @@ const canonicalUtilitySides: Readonly<Record<DevUtilityPane, 'left' | 'right'>> 
 }
 /** Left panes (files/source control) open at their narrowest step, 240. */
 const defaultLeftUtilitySize = 240
-/** Right panes (browser/devices/agents/history) open at the 336 step; the layout clamps them. */
-const defaultRightUtilitySize = 336
+/** Right panes (browser/devices/agents/history) open at twice the files sidebar; the layout clamps them. */
+const defaultRightUtilitySize = defaultLeftUtilitySize * 2
 /**
  * Earlier defaults that builds wrote into stored documents on first run, so a
  * stored width equal to one is indistinguishable from "never resized". Decode
@@ -57,12 +57,12 @@ const defaultRightUtilitySize = 336
  * alone) stays verbatim. Tolerant by design: a person who deliberately snapped
  * to an old default also resolves to the new one, because the two states
  * cannot be told apart on disk.
- * - right 512: the v0.83.0 default.
+ * - right 512: the v0.83.0 default; right 336: the default before it became twice the files width.
  * - left 336, then 288: the defaults before the files sidebar opened at its narrowest step.
  */
 const legacyDefaultUtilitySize: Readonly<Record<'left' | 'right', readonly number[]>> = {
   left: [336, 288],
-  right: [512],
+  right: [512, 336],
 }
 const currentDefaultUtilitySize = {
   left: defaultLeftUtilitySize,

@@ -743,8 +743,10 @@ export function registerTerminalRuntime(
           throughSequence: (state.nextSequence === 0n ? 0n : state.nextSequence - 1n).toString(),
         })
       } catch {
+        // The terminal still runs: 'expired' lets the renderer attach again, where 'normal' would
+        // tell it the terminal ended and leave its pane reading "closed".
         stopReadSession(state, {
-          close: { code: 'normal', reason: 'terminal read stream is no longer writable' },
+          close: { code: 'expired', reason: 'terminal read stream is no longer writable' },
         })
       }
     }, TERMINAL_LIMITS.heartbeatIntervalMs)
@@ -789,7 +791,9 @@ export function registerTerminalRuntime(
       (event) => {
         if (event.kind === 'P' && event.payload.startsWith('/'))
           terminalCwds.set(terminalId, event.payload)
-      }
+      },
+      // The terminal starts in its worktree's root, so the Files tree can follow `cd`.
+      entry.core.cwd
     )
     session.onClose = () => {
       if (readSessions.get(grant.grantId) !== state) return
@@ -833,7 +837,9 @@ export function registerTerminalRuntime(
           const exited = close.reason === 'exited' || close.reason === 'killed'
           stopReadSession(state, {
             close: {
-              code: 'normal',
+              // Only an exit ends the terminal for the renderer. Any other close of Core's stream
+              // (a dropped connection, a lost viewer) is retryable, so the pane attaches again.
+              code: exited ? 'normal' : 'expired',
               reason: exited ? 'terminal exited' : `terminal stream closed: ${close.reason}`,
             },
             ...(close.reason === 'disconnected'

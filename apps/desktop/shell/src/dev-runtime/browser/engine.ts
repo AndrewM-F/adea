@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import {
   BROWSER_VIDEO_FRAME_BYTES_MAX,
   decodeCbor,
+  type BrowserInspectedElement,
   type DevStreamFrame,
 } from '../../../../../../packages/types/src/dev-runtime'
 import type { StreamProvider } from '../channel/server'
@@ -280,6 +281,127 @@ function assertSafeSelector(selector: string): string {
 
 function isUnavailableBoxModelError(error: unknown): boolean {
   return error instanceof Error && error.message.includes('Could not compute box model')
+}
+
+/**
+ * Describes one element for the picker. A constant function, called on the node the DOM domain
+ * found, in an isolated world: the page's own scripts cannot stand in for these reads.
+ */
+const DESCRIBE_ELEMENT = `function () {
+  const element = this.nodeType === 1 ? this : this.parentElement;
+  if (!element) return null;
+  const escape = (value) => (globalThis.CSS && CSS.escape ? CSS.escape(value) : value);
+  const step = (node) => {
+    if (node.id) return '#' + escape(node.id);
+    let part = node.tagName.toLowerCase();
+    for (const name of Array.from(node.classList).slice(0, 3)) part += '.' + escape(name);
+    const parent = node.parentElement;
+    if (parent) {
+      const same = Array.from(parent.children).filter((child) => child.tagName === node.tagName);
+      if (same.length > 1) part += ':nth-of-type(' + (same.indexOf(node) + 1) + ')';
+    }
+    return part;
+  };
+  const parts = [];
+  for (let node = element; node && node.nodeType === 1 && parts.length < 6; node = node.parentElement) {
+    parts.unshift(step(node));
+    if (node.id || node.tagName === 'BODY') break;
+  }
+  const rect = element.getBoundingClientRect();
+  const text = (element.innerText || element.textContent || '').trim();
+  return {
+    tag: element.tagName.toLowerCase(),
+    elementId: element.id || '',
+    classes: Array.from(element.classList).slice(0, 16).map((name) => name.slice(0, 128)),
+    selector: parts.join(' > ').slice(0, 1024),
+    html: element.outerHTML.slice(0, 8192),
+    text: text.slice(0, 2048),
+    role: (element.getAttribute('role') || element.tagName.toLowerCase()).slice(0, 128),
+    name: (element.getAttribute('aria-label') || text).slice(0, 2048),
+    bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+  };
+}`
+
+type DescribedElement = {
+  tag: string
+  elementId: string
+  classes: string[]
+  selector: string
+  html: string
+  text: string
+  role: string
+  name: string
+  bounds: { x: number; y: number; width: number; height: number }
+}
+
+async function inspectPoint(
+  view: BrowserWebView,
+  laneId: string,
+  rootFrameId: string | undefined,
+  point: { x: number; y: number }
+): Promise<
+  Readonly<{
+    nodeId?: string
+    role?: string
+    name?: string
+    bounds?: { x: number; y: number; width: number; height: number }
+    element?: BrowserInspectedElement
+  }>
+> {
+  await view.cdp('DOM.getDocument', { depth: 0 })
+  const located = await view.cdp<{ backendNodeId?: number; nodeId?: number }>(
+    'DOM.getNodeForLocation',
+    { x: point.x, y: point.y, includeUserAgentShadowDOM: false, ignorePointerEventsNone: true }
+  )
+  if (typeof located.backendNodeId !== 'number') return {}
+  let executionContextId: number | undefined
+  if (rootFrameId) {
+    const world = await view.cdp<{ executionContextId?: number }>('Page.createIsolatedWorld', {
+      frameId: rootFrameId,
+      worldName: `adea-picker-${laneId}`,
+      grantUniveralAccess: false,
+    })
+    executionContextId = world.executionContextId
+  }
+  const resolved = await view.cdp<{ object?: { objectId?: string } }>('DOM.resolveNode', {
+    backendNodeId: located.backendNodeId,
+    ...(typeof executionContextId === 'number' ? { executionContextId } : {}),
+  })
+  const objectId = resolved.object?.objectId
+  if (!objectId) return {}
+  try {
+    const described = await view.cdp<{ result?: { value?: DescribedElement | null } }>(
+      'Runtime.callFunctionOn',
+      { objectId, functionDeclaration: DESCRIBE_ELEMENT, returnByValue: true }
+    )
+    const value = described.result?.value
+    if (!value || typeof value.tag !== 'string') return {}
+    const isNumber = (n: unknown) => typeof n === 'number' && Number.isFinite(n)
+    const bounds =
+      value.bounds &&
+      isNumber(value.bounds.x) &&
+      isNumber(value.bounds.y) &&
+      isNumber(value.bounds.width) &&
+      isNumber(value.bounds.height)
+        ? value.bounds
+        : undefined
+    return {
+      nodeId: String(located.nodeId ?? located.backendNodeId),
+      ...(value.role ? { role: value.role } : {}),
+      name: value.name ?? '',
+      ...(bounds ? { bounds } : {}),
+      element: {
+        tag: value.tag.slice(0, 64),
+        ...(value.elementId ? { elementId: value.elementId.slice(0, 256) } : {}),
+        classes: Array.isArray(value.classes) ? value.classes.slice(0, 16) : [],
+        selector: value.selector,
+        html: value.html,
+        text: value.text,
+      },
+    }
+  } finally {
+    await view.cdp('Runtime.releaseObject', { objectId }).catch(() => undefined)
+  }
 }
 
 async function inspectFrame(
@@ -591,7 +713,14 @@ export function createBunWebViewLaneEngine(
       }
       return
     }
-    const navigation = state.navigation ?? pageNavigationFor(state, requestId, record)
+    // A frame inside the page loading its document is not the page's navigation: it gets a gate of
+    // its own, so an iframe that revisits a URL or is refused never fails (or blocks) the page.
+    const subframe =
+      state.rootFrameId !== undefined &&
+      typeof record.frameId === 'string' &&
+      record.frameId !== state.rootFrameId
+    const navigation =
+      (subframe ? undefined : state.navigation) ?? pageNavigationFor(state, requestId, record)
     if (!navigation) {
       try {
         await state.view.cdp('Fetch.failRequest', { requestId, errorReason: 'Aborted' })
@@ -812,6 +941,10 @@ export function createBunWebViewLaneEngine(
     async inspect(lane, input) {
       requireCdpLane(lane)
       const state = await stateFor(lane)
+      if (input.point) {
+        if (input.targetId !== state.targetId) return {}
+        return inspectPoint(state.view, lane.id, state.rootFrameId, input.point)
+      }
       const selector = assertSafeSelector(input.selector ?? 'body')
       const frame = [...state.frames.values()].find(
         (candidate) => frameTargetId(lane.id, candidate.id) === input.targetId

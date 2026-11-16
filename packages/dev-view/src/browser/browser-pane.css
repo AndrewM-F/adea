@@ -352,3 +352,56 @@
   flex-direction: column;
   gap: 0.25rem;
 }
+
+/* Element picker: a crosshair over the page and an outline on the element under the pointer. */
+.dev-browser__viewport[data-picking] .dev-browser__page {
+  cursor: crosshair;
+}
+
+.dev-browser__pick-outline {
+  position: absolute;
+  inset-block-start: var(--pick-top, 0);
+  inset-inline-start: var(--pick-left, 0);
+  width: var(--pick-width, 0);
+  height: var(--pick-height, 0);
+  z-index: 2;
+  box-sizing: border-box;
+  border: 2px solid var(--primary);
+  border-radius: 2px;
+  background: var(--primary-subtle);
+  pointer-events: none;
+}
+
+.dev-browser__pick-label {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline-start: -2px;
+  max-width: 16rem;
+  overflow: hidden;
+  padding: 0 0.25rem;
+  border-radius: 2px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-family: var(--font-code, var(--font-mono));
+  font-size: var(--text-xs);
+  line-height: 1.25rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-browser__picked {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  min-width: 0;
+}
+
+.dev-browser__picked-name {
+  overflow: hidden;
+  color: var(--foreground);
+  font-family: var(--font-code, var(--font-mono));
+  font-size: var(--text-code);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

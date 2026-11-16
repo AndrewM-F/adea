@@ -89,7 +89,7 @@
     "dev.browser.inspect": {
       "capabilities": ["dev.browser.read"],
       "resource": "browser_lane:required",
-      "body": "{ browserLaneId: string; expectedGeneration: integer; targetId: string; selector?: string }",
+      "body": "{ browserLaneId: string; expectedGeneration: integer; targetId: string; selector?: string; point?: { x: number; y: number } }",
       "reply": "BrowserInspection"
     },
     "dev.browser.laneClose": {

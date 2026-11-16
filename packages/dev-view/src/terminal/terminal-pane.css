@@ -284,12 +284,26 @@
   gap: 0.375rem;
 }
 
+/* The left group (the agent or launch menu first) always shows whole, however narrow the pane.
+   The right group takes what is left and scrolls sideways when its chips do not fit. */
 .dev-terminal-agent-toolbar-side[data-side='left'] {
-  overflow: hidden;
+  flex: none;
 }
 
 .dev-terminal-agent-toolbar-side[data-side='right'] {
-  flex: none;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.dev-terminal-agent-toolbar-side[data-side='right']::-webkit-scrollbar {
+  display: none;
+}
+
+/* Right-aligned while it fits; once it overflows, scrolling starts from its first chip. */
+.dev-terminal-agent-toolbar-side[data-side='right'] > :first-child {
+  margin-inline-start: auto;
 }
 
 .dev-terminal-agent-mark {
@@ -328,6 +342,54 @@
   font-family: var(--dev-terminal-font);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dev-terminal-chip--expanding {
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+}
+
+.dev-terminal-chip--expanding > button {
+  max-width: 24rem;
+  border-radius: 999px;
+  font-family: var(--dev-terminal-font);
+  font-size: var(--text-xs);
+}
+
+.dev-terminal-chip--expanding svg {
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.dev-terminal-chip-short,
+.dev-terminal-chip-full {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dev-terminal-chip-full {
+  display: none;
+}
+
+/* Hover or focus widens the chip to the whole path or branch name. */
+.dev-terminal-chip--expanding:is(:hover, :focus-within) .dev-terminal-chip-short {
+  display: none;
+}
+
+.dev-terminal-chip--expanding:is(:hover, :focus-within) .dev-terminal-chip-full {
+  display: inline;
+}
+
+.dev-terminal-chip--expanding:is(:hover, :focus-within) > button {
+  max-width: none;
+}
+
+/* A branch name longer than "gitbutler/workspace" ends in an ellipsis until hovered. */
+.dev-terminal-chip--expanding[data-chip='branch'] .dev-terminal-chip-short {
+  max-width: 19ch;
 }
 
 .dev-terminal-chip svg {

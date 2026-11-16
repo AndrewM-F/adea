@@ -249,7 +249,7 @@ for (const window of MAC_WINDOWS) {
 
       // A second pane, with both utility sidebars open: every control is on screen and each
       // terminal keeps a width a person can read.
-      await page.getByRole('button', { name: 'Split pane' }).click()
+      await page.getByRole('button', { name: 'Split right' }).click()
       await page.getByRole('button', { name: 'New terminal' }).click()
       await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
       await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
