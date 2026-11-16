@@ -25,6 +25,8 @@ const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
 // target and inventory boundaries are synthetic and cannot reach real resources.
 function exercise(options: {
   port?: string
+  packageFiles?: string[]
+  callerAuthUrl?: string
   runningBefore?: boolean
   failStart?: boolean
   explicit?: boolean
@@ -56,6 +58,7 @@ function exercise(options: {
     const options = ${JSON.stringify(options)}
     const calls = []
     const databaseEnvironments = []
+    const suiteAdminUrls = []
     const receipts = []
     const claims = []
     const sharedClaims = []
@@ -82,6 +85,7 @@ function exercise(options: {
           ...(options.explicit ? { DATABASE_URL: 'synthetic', DATABASE_URL_UNPOOLED: 'synthetic', DATABASE_MIGRATION_URL: 'synthetic' } : {}),
           ...(options.port !== undefined ? { ADEA_POSTGRES_PORT: options.port } : {}),
           ...(options.mode !== undefined ? { ADEA_INTEGRATION_RESOURCE_MODE: options.mode } : {}),
+          ...(options.callerAuthUrl !== undefined ? { AUTH_POSTGRES_TEST_URL: options.callerAuthUrl } : {}),
           ADEA_INTEGRATION_LEASE_DIR: '/synthetic/leases',
           ADEA_INTEGRATION_RUN_ID: 'synthetic-run',
         },
@@ -126,6 +130,7 @@ function exercise(options: {
         return { status: 0, stdout: '' }
       } }),
       './integration-test-child.mjs': stub({ async runIntegrationTest(command, args, configuration) {
+        suiteAdminUrls.push([configuration?.env?.AUTH_POSTGRES_TEST_URL ?? null, configuration?.env?.SCOPED_MIGRATION_TEST_ADMIN_URL ?? null])
         if (configuration?.env?.DATABASE_URL) databaseEnvironments.push(Object.fromEntries(
           ['DATABASE_URL', 'DATABASE_URL_UNPOOLED', 'DATABASE_MIGRATION_URL'].map(name => [name, configuration.env[name]])
         ))
@@ -146,7 +151,7 @@ function exercise(options: {
       }),
       './integration-inventory.mjs': stub({
         parseIntegrationShard() {}, discoverIntegrationInventory() { return {} },
-        planIntegrationRun() { return { packageFiles: [], routeFiles: [] } },
+        planIntegrationRun() { return { packageFiles: options.packageFiles ?? [], routeFiles: [] } },
       }),
       './capture-provisioning.mjs': stub({
         captureProvisioningDatabaseUrlVariable: 'SYNTHETIC_UNUSED',
@@ -429,7 +434,7 @@ function exercise(options: {
     let failure
     try { await runner.evaluate() } catch (error) { failure = error.message === '__exited__' ? undefined : error.message }
     for (const listener of [...(listeners.get('exit') ?? [])]) listener(failure ? 1 : 0)
-    console.log(JSON.stringify({ claims, sharedClaims, created, failure, calls, errors, databaseEnvironments, logs, receipts }))
+    console.log(JSON.stringify({ claims, sharedClaims, created, failure, calls, errors, databaseEnvironments, suiteAdminUrls, logs, receipts }))
   `
   const result = spawnSync(
     nodePath,
@@ -446,6 +451,7 @@ function exercise(options: {
     claims: { mode: string; label: string }[]
     sharedClaims: { resourceKey: string; runId: string; label: string }[]
     databaseEnvironments: Record<string, string>[]
+    suiteAdminUrls: [string | null, string | null][]
     created: boolean
     failure: string
     calls: string[][]
@@ -1373,6 +1379,57 @@ test('configured local port preserves partial-start cleanup and its primary erro
     'up -d --wait --wait-timeout 30 postgres failed with exit code 1'
   )
   expect(removals(result.calls)).toHaveLength(2)
+})
+
+test('the suites that manage their own roles get the admin URL of the instance the lane owns', () => {
+  // Without it the PostgreSQL-backed auth suites and the scoped-migration suite skip themselves:
+  // 48 tests ran in no CI job (adea pipeline 3073478303).
+  const owned = exercise({ port: '49981', success: true })
+  expect(owned.failure).toBeUndefined()
+  const admin = 'postgresql://adea_local_admin:adea_local_admin@127.0.0.1:49981/adea'
+  expect(owned.suiteAdminUrls.length).toBeGreaterThan(0)
+  expect(owned.suiteAdminUrls.every(([auth, scoped]) => auth === admin && scoped === admin)).toBe(
+    true
+  )
+  // A caller's explicit target is not an instance this lane owns, so it is never handed over.
+  const explicit = exercise({ explicit: true, success: true })
+  expect(explicit.failure).toBeUndefined()
+  expect(explicit.suiteAdminUrls.length).toBeGreaterThan(0)
+  expect(explicit.suiteAdminUrls.every(([auth, scoped]) => auth === null && scoped === null)).toBe(
+    true
+  )
+})
+
+test('the TLS-only suite is left to its proof only when the lane supplied the URL itself', () => {
+  const backupRestore = 'packages/auth/tests/integration/schema-backup-restore.test.ts'
+  const other = 'packages/auth/tests/integration/schema-init-postgres.test.ts'
+  const filesOf = (result: ReturnType<typeof exercise>) =>
+    result.calls
+      .filter((call) => call[0] === 'bun' && call.includes('test'))
+      .flatMap((call) => call.filter((argument) => argument.endsWith('.test.ts')))
+      .map((file) => file.slice(file.indexOf('packages/')))
+  // The lane's own instance has no TLS: the suite is not run, and the lane says who runs it.
+  const owned = exercise({ port: '49981', success: true, packageFiles: [backupRestore, other] })
+  expect(owned.failure).toBeUndefined()
+  expect(filesOf(owned)).toEqual([other])
+  expect(
+    owned.logs.some((line) => line.includes(`${backupRestore} is run by the disposable`))
+  ).toBe(true)
+  // A caller who set the URL chose the instance, so their value is kept and the suite runs.
+  const callerUrl = 'postgresql://caller:secret@127.0.0.1:6000/postgres?sslmode=verify-full'
+  const caller = exercise({
+    port: '49981',
+    success: true,
+    packageFiles: [backupRestore, other],
+    callerAuthUrl: callerUrl,
+  })
+  expect(caller.failure).toBeUndefined()
+  expect(filesOf(caller)).toEqual([backupRestore, other])
+  expect(caller.suiteAdminUrls.every(([auth]) => auth === callerUrl)).toBe(true)
+  expect(caller.logs.some((line) => line.includes('is run by the disposable'))).toBe(false)
+  // An explicit target hands nothing over, and the suite is left to skip itself as before.
+  const explicit = exercise({ explicit: true, success: true, packageFiles: [backupRestore, other] })
+  expect(filesOf(explicit)).toEqual([backupRestore, other])
 })
 
 test('explicit target is independent of an unused malformed Compose port', () => {

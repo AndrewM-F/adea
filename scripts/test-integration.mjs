@@ -52,6 +52,19 @@ import { proveSelfHostedAuthLifecycle } from './self-hosted-auth-lifecycle.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
+/** Suites that need a TLS instance and are run, with skips refused, by the disposable PostgreSQL proof. */
+const TLS_PROOF_OWNED_SUITES = ['packages/auth/tests/integration/schema-backup-restore.test.ts']
+
+/**
+ * A URL without `sslmode=disable`. The suites that take the lane's admin URL accept a TLS mode or
+ * none, and with none the client falls back to what the instance offers.
+ */
+function withoutDisabledTls(value) {
+  return value
+    .replace(/([?&])sslmode=disable(&|$)/u, (_match, lead, tail) => (tail ? lead : ''))
+    .replace(/[?&]$/u, '')
+}
+
 /** Docker's answer when a network is not there. */
 const ABSENT_NETWORK = /no such network|not found/iu
 
@@ -613,6 +626,41 @@ try {
       `the self-hosted auth lifecycle was proven against the ${serviceAdminUrl ? "job's service" : 'local'} instance`
     )
   }
+  // The PostgreSQL-backed auth suites and the scoped-migration suite create and drop their own
+  // roles, schemas and databases, so they need an administrative URL on a loopback instance this
+  // lane alone owns, and they skip themselves without one. They skipped in every CI job (48 tests
+  // in adea pipeline 3073478303). The same rule as the lifecycle proof above applies: the Compose
+  // instance or the job's own service qualifies, an explicit target does not. A value the caller
+  // already set is left alone.
+  const ownedAdminUrl =
+    usesExplicitDatabase && !serviceAdminUrl
+      ? undefined
+      : withoutDisabledTls(serviceAdminUrl ?? localAuthDatabaseUrl)
+  // The backup-and-restore suite connects its application driver with `sslmode=require`, and this
+  // lane's instance has no TLS. The disposable PostgreSQL proof owns that suite: it runs it on its
+  // certificate-verified instance and refuses a run that skipped (proveBackupRestore in
+  // scripts/disposable-postgres-ci.ts). Here it would now fail instead of skip, so it is left to
+  // that proof rather than run without the TLS it asserts.
+  const leftToTlsProof = new Set()
+  if (ownedAdminUrl) {
+    environment.AUTH_POSTGRES_TEST_URL ??= ownedAdminUrl
+    environment.SCOPED_MIGRATION_TEST_ADMIN_URL ??= ownedAdminUrl
+    // Only when the URL is this lane's own. A caller who set AUTH_POSTGRES_TEST_URL chose the
+    // instance, which may have TLS, so the suite runs against it.
+    if (environment.AUTH_POSTGRES_TEST_URL === ownedAdminUrl) {
+      for (const suite of plan.packageFiles) {
+        if (!TLS_PROOF_OWNED_SUITES.includes(suite)) continue
+        leftToTlsProof.add(suite)
+        console.log(
+          `${suite} is run by the disposable PostgreSQL proof, which has TLS; not run here`
+        )
+      }
+    }
+  } else {
+    console.warn(
+      'the PostgreSQL-backed auth and scoped-migration suites will skip: this run uses an explicit target and owns no loopback instance'
+    )
+  }
   // Test-only provisioning for the capture proofs, independent of DATABASE_URL
   // (see startCaptureProvisioning). Without docker the proofs skip cleanly;
   // with docker a failed provisioning fails the lane instead of silently
@@ -648,7 +696,9 @@ try {
       '--timeout',
       String(timeoutMs),
       ...junitArgs('packages'),
-      ...plan.packageFiles.map((file) => resolve(root, file)),
+      ...plan.packageFiles
+        .filter((file) => !leftToTlsProof.has(file))
+        .map((file) => resolve(root, file)),
     ],
     environment
   )
