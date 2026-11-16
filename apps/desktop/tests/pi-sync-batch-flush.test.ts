@@ -4,18 +4,23 @@
 // fails or a step cut short saves none of its files, and the next round writes them again.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import {
   mkdirSync,
   mkdtempSync,
+  openSync,
+  closeSync,
   readdirSync,
   realpathSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,6 +31,7 @@ import {
   type PiSyncClient,
 } from '../shell/src/pi-device/sync/engine'
 import { SYNC_TEMP_PREFIX } from '../shell/src/pi-device/sync/paths'
+import { createFolderWrites, scanFolder } from '../shell/src/pi-device/sync/folder'
 import { readPiSyncState } from '../shell/src/pi-device/sync/state'
 
 const directories: string[] = []
@@ -34,6 +40,106 @@ afterEach(() => {
 })
 
 const sha = (bytes: Uint8Array) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`
+
+test('a conditional removal keeps a file edited before the batch flushes', async () => {
+  const { root } = device()
+  writeFileSync(join(root, 'file.txt'), 'old')
+  const writes = createFolderWrites(root)
+  const metadata = writes.stat('file.txt')!.metadata
+  writes.remove('file.txt', metadata)
+  writeFileSync(join(root, 'file.txt'), 'new local edit')
+  await writes.flush()
+  expect(readFileSync(join(root, 'file.txt'), 'utf8')).toBe('new local edit')
+  expect(writes.skippedRemovals.has('file.txt')).toBe(true)
+})
+
+test('checkpoint removal retains recoverable bytes when an external writer races the final check', async () => {
+  const { root } = device()
+  const path = join(root, 'file.txt')
+  writeFileSync(path, 'old')
+  const writes = createFolderWrites(root)
+  writes.remove('file.txt', writes.stat('file.txt')!.metadata)
+  const originalRename = fs.renameSync
+  const hook = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    const child = spawnSync(process.execPath, [
+      '-e',
+      'require("node:fs").writeFileSync(process.argv[1], "new external edit")',
+      path,
+    ])
+    expect(child.status).toBe(0)
+    return originalRename(from, to)
+  })
+  try {
+    await writes.flush()
+  } finally {
+    hook.mockRestore()
+  }
+  const recovery = join(root, '.adea-sync-recovery')
+  const entries = readdirSync(recovery)
+  expect(entries).toHaveLength(1)
+  expect(readFileSync(join(recovery, entries[0]!, 'content', 'file.txt'), 'utf8')).toBe(
+    'new external edit'
+  )
+  expect(readFileSync(path, 'utf8')).toBe('new external edit')
+  expect(writes.skippedRemovals.has('file.txt')).toBe(true)
+  expect(readFileSync(join(recovery, entries[0]!, 'original-path.json'), 'utf8')).toBe(
+    JSON.stringify({ path: 'file.txt' })
+  )
+})
+
+test('recovery retains writes through a descriptor opened before removal', async () => {
+  const { root } = device()
+  const path = join(root, 'file.txt')
+  writeFileSync(path, 'old')
+  const fd = openSync(path, 'r+')
+  try {
+    const writes = createFolderWrites(root)
+    writes.remove('file.txt', writes.stat('file.txt')!.metadata)
+    await writes.flush()
+    writeSync(fd, Buffer.from('new'), 0, 3, 0)
+    const recovery = join(root, '.adea-sync-recovery')
+    const [entry] = readdirSync(recovery)
+    expect(readFileSync(join(recovery, entry!, 'content', 'file.txt'), 'utf8')).toBe('new')
+    expect((await scanFolder(root)).size).toBe(0)
+  } finally {
+    closeSync(fd)
+  }
+})
+
+test('checkpoint recovery refuses a symlinked recovery directory without removing the file', async () => {
+  const { root } = device()
+  const path = join(root, 'file.txt')
+  writeFileSync(path, 'original')
+  symlinkSync(root, join(root, '.adea-sync-recovery'))
+  const writes = createFolderWrites(root)
+  writes.remove('file.txt', writes.stat('file.txt')!.metadata)
+  await expect(writes.flush()).rejects.toThrow('Invalid sync recovery directory')
+  expect(readFileSync(path, 'utf8')).toBe('original')
+})
+
+test('a crash after moving a checkpoint deletion leaves its recovery entry readable', async () => {
+  const { root } = device()
+  const path = join(root, 'file.txt')
+  writeFileSync(path, 'original')
+  const writes = createFolderWrites(root)
+  writes.remove('file.txt', writes.stat('file.txt')!.metadata)
+  const originalRename = fs.renameSync
+  const hook = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    originalRename(from, to)
+    throw new Error('simulated crash')
+  })
+  try {
+    await expect(writes.flush()).rejects.toThrow('simulated crash')
+  } finally {
+    hook.mockRestore()
+  }
+  const recovery = join(root, '.adea-sync-recovery')
+  const [entry] = readdirSync(recovery)
+  expect(readFileSync(join(recovery, entry!, 'content', 'file.txt'), 'utf8')).toBe('original')
+  expect(JSON.parse(readFileSync(join(recovery, entry!, 'original-path.json'), 'utf8'))).toEqual({
+    path: 'file.txt',
+  })
+})
 
 /** An in-memory sync log and object store, with what another device already wrote into it. */
 function remoteLog(files: Record<string, string>) {

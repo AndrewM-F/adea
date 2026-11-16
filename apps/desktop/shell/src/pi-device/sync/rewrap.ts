@@ -18,7 +18,11 @@ import {
   type SyncNamespace,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
-import type { createDeviceSync, OpenedSyncEntry } from '@adea-ai/api-client/device-sync'
+import type {
+  createDeviceSync,
+  DeviceSyncBase,
+  OpenedSyncEntry,
+} from '@adea-ai/api-client/device-sync'
 import { codeOf } from './engine'
 import { createPiSyncStateWriter } from './state'
 
@@ -160,10 +164,21 @@ export function createPiSyncRewrapper(
   }
 
   return {
-    /** Entries the folder engine pulled after `from`; kept when they continue the view. */
-    observe(entries: readonly OpenedSyncEntry[], from: number, to: number) {
+    /**
+     * Entries the folder engine pulled after `from`; kept when they continue the view. A pull that
+     * adopted a checkpoint resets the view to its heads at `base.throughSeq`, then folds the tail.
+     */
+    observe(entries: readonly OpenedSyncEntry[], from: number, to: number, base?: DeviceSyncBase) {
       const state = current()
       seen = Math.max(seen ?? 0, to)
+      if (base) {
+        state.items = {}
+        fold(state, base.heads)
+        state.cursor = to
+        fold(state, entries)
+        save()
+        return
+      }
       if (state.cursor !== from || to <= from) return
       fold(state, entries)
       state.cursor = to
@@ -179,6 +194,10 @@ export function createPiSyncRewrapper(
         const state = current()
         if (seen === undefined || state.cursor < seen) {
           const pulled = await sync.pull(state.cursor)
+          if (pulled.base) {
+            state.items = {}
+            fold(state, pulled.base.heads)
+          }
           fold(state, pulled.entries)
           state.cursor = pulled.cursor
           save()

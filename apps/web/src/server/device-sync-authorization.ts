@@ -8,7 +8,9 @@ import {
   DeviceSyncError,
   MAX_SYNC_BATCH,
   MAX_SYNC_ENTRY_BYTES,
+  SyncAckRequestSchema,
   SyncAppendRequestSchema,
+  SyncCheckpointRegisterRequestSchema,
   SyncDownloadRequestSchema,
   SyncLogRequestSchema,
   SyncObjectRequestSchema,
@@ -39,7 +41,7 @@ export type SyncAction = Readonly<{
   body: Parser
 }>
 
-/** `usage` takes no parameters: its body is exactly `{}`. */
+/** `usage` and `checkpoint` take no parameters: their body is exactly `{}`. */
 const EMPTY: Parser = {
   parse: (value: unknown) => {
     if (
@@ -103,7 +105,43 @@ export const SYNC_ACTIONS: Readonly<Record<string, SyncAction>> = Object.freeze(
     scope: 'device-sync:read',
     body: EMPTY,
   },
+  // Log compaction (sync-compaction design 2.3). A Control Plane deployed before these routes
+  // answers them as unknown; clients treat that as "no checkpoints yet" (see device-sync.ts).
+  checkpoint: {
+    operation: ControlApiOperations.readDeviceSyncCheckpoint.operation,
+    controlPlanePath: ControlApiOperations.readDeviceSyncCheckpoint.path,
+    kind: 'read',
+    scope: 'device-sync:read',
+    body: EMPTY,
+  },
+  register: {
+    operation: ControlApiOperations.registerDeviceSyncCheckpoint.operation,
+    controlPlanePath: ControlApiOperations.registerDeviceSyncCheckpoint.path,
+    kind: 'command',
+    scope: 'device-sync:write',
+    body: SyncCheckpointRegisterRequestSchema,
+  },
+  ack: {
+    operation: ControlApiOperations.acknowledgeDeviceSyncLog.operation,
+    controlPlanePath: ControlApiOperations.acknowledgeDeviceSyncLog.path,
+    kind: 'command',
+    scope: 'device-sync:write',
+    body: SyncAckRequestSchema,
+  },
 })
+
+/**
+ * Whether `log/read` names the verified caller as `readerKeyId`, so the Control Plane records it as
+ * an active reader (sync-compaction design 2.3). A Control Plane deployed before compaction (CP
+ * !84) parses the read strictly and refuses the field, which would fail every pull, so this stays
+ * off until the deployment says so with `DEVICE_SYNC_READER_KEY_ID=enabled`. `log/checkpoint` and
+ * `log/ack` always name the reader: only a Control Plane that has those routes receives them.
+ */
+export function syncReaderKeyIdOnLog(
+  environment: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  return environment.DEVICE_SYNC_READER_KEY_ID?.trim() === 'enabled'
+}
 
 /** A full append batch of the largest sealed entries, with room for JSON framing. */
 export const MAX_SYNC_REQUEST_BYTES = MAX_SYNC_BATCH * (MAX_SYNC_ENTRY_BYTES * 2) + 4_096
@@ -124,6 +162,8 @@ export async function authorizeSyncRequest(input: {
   readonly workspaceId: string
   readonly principalId: string
   readonly now: Date
+  /** Name the caller as `readerKeyId` on `log/read` too (`syncReaderKeyIdOnLog`); off by default. */
+  readonly readerKeyIdOnLog?: boolean
 }): Promise<
   SyncRefusal | Readonly<{ author: AuthorizedSenderKey; payload: Record<string, unknown> }>
 > {
@@ -172,9 +212,24 @@ export async function authorizeSyncRequest(input: {
   } catch {
     return { status: 400, code: 'SYNC_REQUEST_INVALID' }
   }
-  if (input.action.operation === ControlApiOperations.uploadDeviceSyncObject.operation)
+  const operation = input.action.operation
+  if (operation === ControlApiOperations.uploadDeviceSyncObject.operation)
     return { author, payload: { ...parsed, authorKeyId: author.senderKeyId } }
-  if (input.action.operation === ControlApiOperations.appendDeviceSyncLog.operation) {
+  if (operation === ControlApiOperations.registerDeviceSyncCheckpoint.operation) {
+    // Only the pinned primary writes checkpoints; the Control Plane cannot check that itself, since
+    // it does not hold the keyring. The keyring was verified against the pinned primary above.
+    if (author.senderKeyId !== keyring.primarySigningKeyId)
+      return { status: 403, code: 'SYNC_AUTHOR_NOT_PRIMARY' }
+    return { author, payload: { ...parsed, authorKeyId: author.senderKeyId } }
+  }
+  if (
+    operation === ControlApiOperations.readDeviceSyncCheckpoint.operation ||
+    operation === ControlApiOperations.acknowledgeDeviceSyncLog.operation ||
+    (input.readerKeyIdOnLog === true &&
+      operation === ControlApiOperations.readDeviceSyncLog.operation)
+  )
+    return { author, payload: { ...parsed, readerKeyId: author.senderKeyId } }
+  if (operation === ControlApiOperations.appendDeviceSyncLog.operation) {
     const entries = parsed.entries as ReadonlyArray<Readonly<{ authorKeyId: string }>>
     // The signer names itself as each entry's author; readers check the entry signature too.
     if (entries.some((entry) => entry.authorKeyId !== author.senderKeyId))

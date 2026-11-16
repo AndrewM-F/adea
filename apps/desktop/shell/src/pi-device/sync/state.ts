@@ -43,6 +43,8 @@ export type SyncedItem = {
   /** This device's losing versions it already turned into their own item. */
   resolved?: string[]
   deletedAt?: string
+  /** A checkpoint-deleted local file still awaiting its durable removal. */
+  pendingCheckpointDelete?: boolean
 }
 
 export type PiSyncState = {

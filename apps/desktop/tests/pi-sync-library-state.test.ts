@@ -215,8 +215,10 @@ describe('the desktop library across launches', () => {
       (text: string) => text.replace('"sit_', '"sIt_'),
       (text: string) => text.slice(0, text.length / 2),
       () => '',
-      // A state kept before reads refused other keys' rewraps (version 1) may hold one.
-      (text: string) => text.replace('"version":2', '"version":1'),
+      // A state kept before reads refused other keys' rewraps (version 1) may hold one, and one
+      // kept before checkpoints (version 2) cannot say which entries a snapshot vouched for.
+      (text: string) => text.replace('"version":3', '"version":1'),
+      (text: string) => text.replace('"version":3', '"version":2'),
     ]) {
       const w = world()
       seed(w)

@@ -183,7 +183,9 @@ async function syncedLibraryFor(input: {
     },
     contentKeys: () => input.session.contentKeys(),
   })
-  return createSyncedLibrary(createIndexedSyncedSource({ sync, log: index.log }), {
+  // Only an index that keeps its cursor across reloads acknowledges what it read.
+  const acknowledge = Boolean(globalThis.indexedDB)
+  return createSyncedLibrary(createIndexedSyncedSource({ sync, log: index.log, acknowledge }), {
     authors: async () => {
       const current = await input.session.approval()
       if (current.state !== 'approved') return {}

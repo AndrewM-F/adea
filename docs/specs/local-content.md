@@ -419,6 +419,37 @@ retry under its new binding. Retained ciphertext alone grants no later access.
 
 ## Encrypted synced-folder change detection
 
+The primary device may register encrypted sync checkpoints only when
+`ADEA_SYNC_CHECKPOINTS=on` and `ADEA_SYNC_CHECKPOINT_READER_VERSION` names the
+first released version known to adopt them. Versions through 0.139.0 predate
+the reader. Every unrevoked device must report a valid version at or above the
+configured version; missing, malformed, or older versions close the gate. The
+gate is checked again before a pending checkpoint is appended or registered,
+including after a restart. A device acknowledges a checkpoint or log cursor
+only after its state is durably saved. Leave the reader version unset until a
+release containing the reader has shipped.
+The version check is not an atomic enrollment fence: rollout must prevent
+older readers from being paired while checkpoint writing is enabled.
+Sync-object downloads reject a declared size beyond the protocol maximum and
+stop reading if the body exceeds its declared size. A checkpoint part's
+declared sealed size must also match its signed plaintext size before the
+object store is contacted.
+Checkpoint adoption records pending local removals with the advanced cursor, so
+a restart completes them before the next pull. A file edited before recovery or
+before its removal batch flushes is retained as a local edit and sent again.
+Conditional checkpoint removal keeps a local recovery copy instead of unlinking
+the file. Each removal is moved into `.adea-sync-recovery/<id>/content/` under
+the synced folder, with its original relative path in `original-path.json`.
+The directory is excluded from sync and automatic temporary-file cleanup. Its
+copies remain until the user manually removes them; they consume local space and
+may contain sensitive plaintext. The recovery record is flushed before the move,
+and the directories are flushed where the platform supports it. A raced edit is
+retained; when a changed identity, size or modification time is observed and
+its original name is free, it is also linked back for the next sync.
+An editor holding an open descriptor can keep writing to the recovery copy even
+after the move. Directory flushes remain best effort on filesystems that do not
+support them; this is not a power-loss guarantee on those filesystems.
+
 The durable sync outbox counts a replayed change once only after its replacement
 row exists. A replay marker without that row means replay preparation stopped;
 the original stays visible as pending or refused until recovery queues the

@@ -6,8 +6,7 @@ import {
   type RuntimeEvent,
   type RuntimeQuestionAnswer,
 } from '@adea-ai/types/dev-runtime-wire'
-import { MAX_RELAY_INTENT_LIFETIME_MS } from '@adea-ai/types/pi-device-relay'
-import { MAX_RELAY_CLOCK_SKEW_MS } from '@adea-ai/runtime-gateway-protocol/device-relay'
+import { relayIntentWindow } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import type {
   createRelayDeviceCall,
   createRelayQueuedDeviceCall,
@@ -333,19 +332,17 @@ const INTENT_PATH = '/v1/relay/lead-intents'
 const QUEUED_PREPARE_MIN_MS = 60_000
 
 /**
- * Refuses, before anything is sent, an intent the machine would refuse for its age: one whose
- * `expiresAt` passed more than the relay's clock skew ago (`RELAY_INTENT_EXPIRED`, which a machine
- * also answers, as 410), or one that lies further ahead than any sender gives an intent
- * (`RELAY_INTENT_INVALID`). The skew is allowed on both sides, as the machine allows it, so a
- * session whose clock runs a little ahead never refuses what the machine would still take.
+ * Refuses, before anything is sent, an intent past the protocol's age window: one whose
+ * `expiresAt` has passed (`RELAY_INTENT_EXPIRED`, which a machine also answers, as 410), or one
+ * that lies further ahead than any sender gives an intent, `MAX_RELAY_INTENT_LIFETIME_MS`
+ * (`RELAY_INTENT_INVALID`). The window is the protocol's own `relayIntentWindow`; a sender checks
+ * its own intents with no clock skew (CP's rule), so the machine, which allows the skew, never
+ * sees an intent this session already holds to be expired.
  */
 export function assertRelayIntentLive(intent: Pick<RelayLeadIntent, 'expiresAt'>, nowMs: number) {
-  const expiresAt = Date.parse(intent.expiresAt)
-  if (!Number.isFinite(expiresAt)) throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
-  if (expiresAt + MAX_RELAY_CLOCK_SKEW_MS <= nowMs)
-    throw new RelayLeadError('RELAY_INTENT_EXPIRED', 0)
-  if (expiresAt > nowMs + MAX_RELAY_INTENT_LIFETIME_MS + MAX_RELAY_CLOCK_SKEW_MS)
-    throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
+  const window = relayIntentWindow({ expiresAt: intent.expiresAt, now: new Date(nowMs), skewMs: 0 })
+  if (window === 'expired') throw new RelayLeadError('RELAY_INTENT_EXPIRED', 0)
+  if (window === 'invalid') throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
 }
 
 /** A refusal for the intent's age, from this session's own check or from the machine. */

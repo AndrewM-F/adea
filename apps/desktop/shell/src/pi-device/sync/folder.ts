@@ -2,7 +2,17 @@
 // without a reader ever seeing half a file. Links are never followed in either direction, so neither a local link nor a
 // remote path can make the engine read or write anything outside the folder.
 import { createHash, randomBytes } from 'node:crypto'
-import { lstatSync, mkdirSync, readFileSync, rmSync, statSync, type BigIntStats } from 'node:fs'
+import {
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  type BigIntStats,
+} from 'node:fs'
 import {
   lstat,
   open,
@@ -12,7 +22,7 @@ import {
   rm,
   utimes,
 } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { isIgnoredName, resolveInRoot, syncPathSegments, SYNC_TEMP_PREFIX } from './paths'
 
@@ -193,7 +203,8 @@ export type FolderWrites = ReturnType<typeof createFolderWrites>
  */
 export function createFolderWrites(root: string) {
   const pending = new Map<string, PendingWrite>()
-  const removals = new Set<string>()
+  const removals = new Map<string, string | undefined>()
+  const skippedRemovals = new Set<string>()
   // Files already in place that the step adopts as written: flushed with the batch, not renamed.
   const kept = new Set<string>()
 
@@ -261,12 +272,15 @@ export function createFolderWrites(root: string) {
     },
 
     /** Removes the file at `path` when the batch is flushed, after every rename. */
-    remove(path: string): void {
+    remove(path: string, expectedMetadata?: string): void {
       resolveInRoot(root, path)
       discardPending(path)
       kept.delete(path)
-      removals.add(path)
+      removals.set(path, expectedMetadata)
     },
+
+    /** Conditional removals whose file changed before the flush reached them. */
+    skippedRemovals,
 
     stat,
 
@@ -325,9 +339,73 @@ export function createFolderWrites(root: string) {
       await eachBounded([...directories], syncDirectory)
       if (removals.size > 0) {
         const changed = new Set<string>()
-        for (const path of removals) {
+        for (const [path, expectedMetadata] of removals) {
           const target = resolveInRoot(root, path)
-          rmSync(target, { force: true })
+          const current = expectedMetadata === undefined ? undefined : statFile(root, path)
+          if (
+            expectedMetadata !== undefined &&
+            (!current || current.metadata !== expectedMetadata)
+          ) {
+            skippedRemovals.add(path)
+            removals.delete(path)
+            continue
+          }
+          if (expectedMetadata === undefined) {
+            rmSync(target, { force: true })
+          } else {
+            // Keep the inode at a discoverable recovery path, even if an editor still has it open.
+            // A rename moves whichever inode is actually at the path at that instant.
+            const recoveryRoot = join(root, '.adea-sync-recovery')
+            try {
+              mkdirSync(recoveryRoot, { mode: 0o700 })
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+            }
+            if (!lstatSync(recoveryRoot).isDirectory())
+              throw new Error('Invalid sync recovery directory')
+            const entry = join(recoveryRoot, randomBytes(16).toString('hex'))
+            const content = join(entry, 'content')
+            mkdirSync(entry, { mode: 0o700 })
+            mkdirSync(content, { mode: 0o700 })
+            const manifest = join(entry, 'original-path.json')
+            writeFileSync(manifest, JSON.stringify({ path }), { mode: 0o600, flag: 'wx' })
+            await syncFile(manifest)
+            await syncDirectory(content)
+            await syncDirectory(entry)
+            await syncDirectory(recoveryRoot)
+            await syncDirectory(root)
+            const saved = join(content, basename(target))
+            try {
+              renameSync(target, saved)
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+              skippedRemovals.add(path)
+              removals.delete(path)
+              continue
+            }
+            await syncDirectory(content)
+            await syncDirectory(dirname(target))
+            const savedStat = lstatSync(saved, { bigint: true })
+            if (!savedStat.isFile())
+              throw new Error('Checkpoint recovery entry is not a regular file')
+            const savedHandle = await open(saved, 'r')
+            try {
+              await savedHandle.sync()
+            } finally {
+              await savedHandle.close()
+            }
+            const moved = syncFileMetadata(savedStat).split(':').slice(0, 5).join(':')
+            if (moved !== expectedMetadata.split(':').slice(0, 5).join(':')) {
+              // Relink a raced edit if the original name is still vacant. The recovery link is
+              // retained, including for writers that keep an older descriptor open.
+              try {
+                linkSync(saved, target)
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+              }
+              skippedRemovals.add(path)
+            }
+          }
           removals.delete(path)
           changed.add(dirname(target))
         }

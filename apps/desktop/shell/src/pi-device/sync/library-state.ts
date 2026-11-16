@@ -31,8 +31,9 @@ const FORMAT = 'adea.pi-sync-library'
 /**
  * 2: reads refuse a rewrap from any key but the primary, so a state kept by an earlier version (which
  * may hold one) is read from the start again.
+ * 3: `vouched`, the entries an adopted checkpoint's snapshot gave (sync-compaction design 2.6).
  */
-const VERSION = 2
+const VERSION = 3
 /** Pulls that land close together are kept with one write. */
 const SAVE_DELAY_MS = 2_000
 /** Waits this many times as long as the last save took before the next one. */
@@ -74,6 +75,11 @@ type Body = {
   /** When each author last wrote (wall-clock ms), over every entry read. */
   lastWrite: Record<string, number>
   rejected: RejectedSyncEntry[]
+  /**
+   * Entries (by id) a primary-signed checkpoint snapshot gave rather than the log: their authors
+   * were checked by the primary, not against a keyring here, and may since have left it.
+   */
+  vouched: string[]
   /** The opened entries that still fold, each item's in log order. */
   entries: OpenedSyncEntry[]
 }
@@ -150,6 +156,8 @@ function parse(text: string): Body {
         typeof entry.entryId === 'string' &&
         typeof entry.code === 'string'
     ) ||
+    !Array.isArray(body.vouched) ||
+    !body.vouched.every((entryId: unknown) => typeof entryId === 'string') ||
     !Array.isArray(body.entries)
   )
     throw new SetAside('STATE_INVALID')
@@ -201,6 +209,7 @@ export function createPiSyncLibrarySource(
   let authors = new Map<string, string | null>()
   let lastWrite = new Map<string, number>()
   let rejected: RejectedSyncEntry[] = []
+  let vouched = new Set<string>()
   let primarySigningKeyId: string | undefined
   let keyringRevision = 0
   // Set once what is held may no longer be what a full read gives (a revocation changed under it,
@@ -217,6 +226,7 @@ export function createPiSyncLibrarySource(
     authors = new Map()
     lastWrite = new Map()
     rejected = []
+    vouched = new Set()
     primarySigningKeyId = undefined
     keyringRevision = 0
   }
@@ -238,9 +248,17 @@ export function createPiSyncLibrarySource(
     if (body.rejected.length > 0 && keyring.revision !== body.keyringRevision)
       throw new SetAside('STATE_STALE')
     const current = new Map(keyring.entries.map((entry) => [entry.senderKeyId, entry]))
+    const keptVouched = new Set(body.vouched)
+    const fromSnapshot = new Set(
+      body.entries
+        .filter((entry) => keptVouched.has(entry.entryId))
+        .map((entry) => entry.authorKeyId)
+    )
     const used = new Set([
-      ...body.entries.map((entry) => entry.authorKeyId),
-      ...Object.keys(body.lastWrite),
+      ...body.entries
+        .filter((entry) => !keptVouched.has(entry.entryId))
+        .map((entry) => entry.authorKeyId),
+      ...Object.keys(body.lastWrite).filter((keyId) => !fromSnapshot.has(keyId)),
     ])
     for (const keyId of used) {
       const author = current.get(keyId)
@@ -290,6 +308,7 @@ export function createPiSyncLibrarySource(
   function keptBody(): Body {
     for (const itemId of touched) items.set(itemId, compactSyncedEntries(items.get(itemId)!))
     touched.clear()
+    const entries = [...items.values()].flat()
     return {
       format: FORMAT,
       version: VERSION,
@@ -302,7 +321,8 @@ export function createPiSyncLibrarySource(
       authors: Object.fromEntries(authors),
       lastWrite: Object.fromEntries(lastWrite),
       rejected,
-      entries: [...items.values()].flat(),
+      vouched: entries.flatMap((entry) => (vouched.has(entry.entryId) ? [entry.entryId] : [])),
+      entries,
     }
   }
 
@@ -363,6 +383,7 @@ export function createPiSyncLibrarySource(
       authors = new Map(Object.entries(kept.authors))
       lastWrite = new Map(Object.entries(kept.lastWrite))
       rejected = kept.rejected
+      vouched = new Set(kept.vouched)
       primarySigningKeyId = kept.primarySigningKeyId
       keyringRevision = kept.keyringRevision
       return {
@@ -378,6 +399,26 @@ export function createPiSyncLibrarySource(
     async pull(afterSeq) {
       const pulled = await sync.pull(afterSeq)
       const keyring = lastKeyring
+      // An adopted checkpoint replaces everything held: its heads, then the tail after it.
+      if (pulled.base) {
+        reset()
+        unkeepable = false
+        const base = pulled.base
+        for (const head of base.heads) {
+          const list = items.get(head.itemId)
+          if (list) list.push(head)
+          else items.set(head.itemId, [head])
+          touched.add(head.itemId)
+          vouched.add(head.entryId)
+          if ((lastWrite.get(head.authorKeyId) ?? -1) < head.hlc.wallMs)
+            lastWrite.set(head.authorKeyId, head.hlc.wallMs)
+        }
+        ckvs.add(base.checkpoint.ckv)
+        cursor = base.throughSeq
+        apply(pulled, keyring)
+        scheduleSave()
+        return pulled
+      }
       // A read from past what is held leaves a gap: nothing more is kept this run.
       if (afterSeq > cursor) unkeepable = true
       // A read that overlaps what is held (two refreshes at once) adds only what is past it.

@@ -187,8 +187,8 @@ test('an intent too old or too far ahead to admit is refused before anything is 
       resume: async () => null,
     } as never,
   })
-  // Expired longer ago than the relay's clock skew allows.
-  for (const expiresAt of [at(-5 * 60_000), at(-60 * 60_000)]) {
+  // Expired: a sender checks its own intents with no clock skew (CP's relayIntentWindow rule).
+  for (const expiresAt of [at(0), at(-1), at(-5 * 60_000), at(-60 * 60_000)]) {
     await expect(lead.deliverIntent(intent(expiresAt))).rejects.toMatchObject({
       code: 'RELAY_INTENT_EXPIRED',
     })
@@ -196,8 +196,8 @@ test('an intent too old or too far ahead to admit is refused before anything is 
       code: 'RELAY_INTENT_EXPIRED',
     })
   }
-  // Further ahead than any sender gives an intent (30 min), beyond the skew.
-  await expect(lead.deliverIntent(intent(at(35 * 60_000 + 1)))).rejects.toMatchObject({
+  // Further ahead than any sender gives an intent (30 min).
+  await expect(lead.deliverIntent(intent(at(30 * 60_000 + 1)))).rejects.toMatchObject({
     code: 'RELAY_INTENT_INVALID',
   })
   await expect(lead.deliverIntent(intent('not a time'))).rejects.toMatchObject({
@@ -205,9 +205,9 @@ test('an intent too old or too far ahead to admit is refused before anything is 
   })
   expect(device.seen).toEqual([])
   expect(queued).toEqual([])
-  // Inside the skew, and at the far bound, it is sent as before.
-  await lead.deliverIntent(intent(at(-5 * 60_000 + 1)))
-  await lead.deliverIntent(intent(at(35 * 60_000)))
+  // Live by a millisecond, and at the far bound, it is sent as before.
+  await lead.deliverIntent(intent(at(1)))
+  await lead.deliverIntent(intent(at(30 * 60_000)))
   expect(device.seen).toHaveLength(2)
 })
 

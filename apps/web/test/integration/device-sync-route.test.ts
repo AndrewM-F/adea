@@ -135,13 +135,16 @@ async function send(
     answer?: (path: string) => Response
     /** The rate budget's answer; within budget by default. */
     limited?: Readonly<{ retryAfterSeconds?: number }>
+    /** The session key signs unless this says the machine (the primary) does. */
+    signer?: 'machine' | 'session'
+    environment?: Readonly<Record<string, string>>
   }
 ) {
   const workspaceId = options.workspaceId ?? ADEA_WORKSPACE
   const path = `/api/v1/workspaces/${workspaceId}/sync/${options.action}`
   const body = new TextEncoder().encode(JSON.stringify(options.payload))
   const header = await signSyncRequest({
-    key: setup.session,
+    key: options.signer === 'machine' ? setup.machine : setup.session,
     method: 'POST',
     path,
     body,
@@ -163,7 +166,10 @@ async function send(
         primaryDeviceId: DEVICE,
         primarySigningPublicKey: setup.machine.publicKey,
       }),
-      hop: { environment: setup.environment, fetch: cp.fetchImpl },
+      hop: {
+        environment: { ...setup.environment, ...options.environment },
+        fetch: cp.fetchImpl,
+      },
     }
   )
   return { response, forwarded: cp.forwarded }
@@ -189,6 +195,7 @@ async function captured(body: () => Promise<void>): Promise<string> {
 }
 
 const upload = { objectId: OBJECT, size: 600, ciphertextSha256: SHA }
+const emptyPage = () => Response.json({ data: { entries: [], headSeq: 0 } })
 
 describe('device sync route', () => {
   test('forwards the checked body under the scoped credential and returns the answer', async () => {
@@ -345,5 +352,132 @@ describe('device sync route', () => {
     expect(response.headers.get('retry-after')).toBe('17')
     expect(await response.json()).toEqual({ code: 'SYNC_RATE_LIMITED' })
     expect(forwarded).toEqual([])
+  })
+
+  test('checkpoint and ack name the verified reader; log/read names it only when enabled', async () => {
+    const setup = await world()
+    const keyring = await setup.keyring(2)
+    const checkpoint = await send(setup, {
+      action: 'checkpoint',
+      payload: {},
+      keyring,
+      answer: () =>
+        Response.json({ data: { checkpoint: null, previous: null, floorSeq: 0, headSeq: 4 } }),
+    })
+    expect(checkpoint.response.status).toBe(200)
+    expect(checkpoint.forwarded[0]!.path).toBe('/v1/device-sync/log/checkpoint')
+    expect(checkpoint.forwarded[0]!.body.parameters).toEqual({ readerKeyId: setup.session.keyId })
+    const ack = await send(setup, {
+      action: 'ack',
+      payload: { appliedSeq: 4 },
+      keyring,
+      answer: () => Response.json({ data: { appliedSeq: 4 } }),
+    })
+    expect(ack.response.status).toBe(200)
+    expect(ack.forwarded[0]!.path).toBe('/v1/device-sync/log/ack')
+    expect(ack.forwarded[0]!.body.payload).toEqual({
+      appliedSeq: 4,
+      readerKeyId: setup.session.keyId,
+    })
+    // Off by default: a Control Plane from before compaction refuses the field on log/read.
+    const read = await send(setup, {
+      action: 'log',
+      payload: { afterSeq: 0 },
+      keyring,
+      answer: emptyPage,
+    })
+    expect(read.response.status).toBe(200)
+    expect(read.forwarded[0]!.body.parameters).toEqual({ afterSeq: 0 })
+    const named = await send(setup, {
+      action: 'log',
+      payload: { afterSeq: 0 },
+      keyring,
+      answer: emptyPage,
+      environment: { DEVICE_SYNC_READER_KEY_ID: 'enabled' },
+    })
+    expect(named.forwarded[0]!.body.parameters).toEqual({
+      afterSeq: 0,
+      readerKeyId: setup.session.keyId,
+    })
+  })
+
+  test('only the primary registers a checkpoint; anyone else gets 403 unforwarded', async () => {
+    const setup = await world()
+    const keyring = await setup.keyring(2)
+    const payload = { entryId: `sen_${'e'.repeat(32)}`, throughSeq: 4, prevEntryId: null }
+    const refused = await send(setup, { action: 'register', payload, keyring })
+    expect(refused.response.status).toBe(403)
+    expect(await refused.response.json()).toEqual({ code: 'SYNC_AUTHOR_NOT_PRIMARY' })
+    expect(refused.forwarded).toEqual([])
+    const registered = await send(setup, {
+      action: 'register',
+      payload,
+      keyring,
+      signer: 'machine',
+      answer: () => Response.json({ data: { ...payload, seq: 5 } }),
+    })
+    expect(registered.response.status).toBe(200)
+    expect(registered.forwarded[0]!.path).toBe('/v1/device-sync/log/checkpoint/register')
+    expect(registered.forwarded[0]!.body.payload).toEqual({
+      ...payload,
+      authorKeyId: setup.machine.keyId,
+    })
+  })
+
+  test('a Control Plane without the compaction routes answers them as unavailable', async () => {
+    const setup = await world()
+    const keyring = await setup.keyring(2)
+    // A Control Plane from before compaction (CP !84) has no such route: answered by the
+    // framework without the request's identity, or as a correlated not-found. Either way the
+    // client sees 503 CONTROL_PLANE_UNAVAILABLE, and a worker from before these actions answers
+    // 404; clients read both as "no checkpoints here" (device-sync.ts).
+    const unknownRoute = await send(setup, {
+      action: 'ack',
+      payload: { appliedSeq: 1 },
+      keyring,
+      answer: () => Response.json({ statusCode: 404, message: 'Cannot POST' }, { status: 404 }),
+    })
+    const notFound = await send(setup, {
+      action: 'checkpoint',
+      payload: {},
+      keyring,
+      answer: () =>
+        Response.json(
+          {
+            error: {
+              class: 'not_found',
+              code: 'NOT_FOUND',
+              message: 'no route',
+              retryable: false,
+              source: 'policy',
+            },
+          },
+          { status: 404 }
+        ),
+    })
+    for (const { response } of [unknownRoute, notFound]) {
+      expect(response.status).toBe(503)
+      expect(await response.json()).toEqual({ code: 'CONTROL_PLANE_UNAVAILABLE' })
+    }
+  })
+
+  test('the compaction actions draw from the same budget as every other call', async () => {
+    const setup = await world()
+    const keyring = await setup.keyring(2)
+    for (const [action, payload] of [
+      ['checkpoint', {}],
+      ['register', { entryId: `sen_${'e'.repeat(32)}`, throughSeq: 1, prevEntryId: null }],
+      ['ack', { appliedSeq: 1 }],
+    ] as const) {
+      const { response, forwarded } = await send(setup, {
+        action,
+        payload,
+        keyring,
+        signer: 'machine',
+        limited: { retryAfterSeconds: 5 },
+      })
+      expect(response.status).toBe(429)
+      expect(forwarded).toEqual([])
+    }
   })
 })

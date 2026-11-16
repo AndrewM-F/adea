@@ -44,6 +44,18 @@ export function callControlPlaneOperation(
       return client.readDeviceSyncUsage(
         ControlApiOperations.readDeviceSyncUsage.requestSchema.parse(body)
       )
+    case ControlApiOperations.readDeviceSyncCheckpoint.path:
+      return client.readDeviceSyncCheckpoint(
+        ControlApiOperations.readDeviceSyncCheckpoint.requestSchema.parse(body)
+      )
+    case ControlApiOperations.registerDeviceSyncCheckpoint.path:
+      return client.registerDeviceSyncCheckpoint(
+        ControlApiOperations.registerDeviceSyncCheckpoint.requestSchema.parse(body)
+      )
+    case ControlApiOperations.acknowledgeDeviceSyncLog.path:
+      return client.acknowledgeDeviceSyncLog(
+        ControlApiOperations.acknowledgeDeviceSyncLog.requestSchema.parse(body)
+      )
     default:
       throw new Error('Unsupported Control Plane operation')
   }

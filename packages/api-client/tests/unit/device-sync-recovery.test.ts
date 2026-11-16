@@ -194,6 +194,22 @@ describe('GAP: a device that missed rotations (today, #1932 head)', () => {
     ])
     const state = primary.fold(pulled.entries).get(itemId)!.current!
     expect(await primary.getObject(state)).toEqual(canaryBody)
+    // The fold applies the protocol's rule too (`foldSyncItems` with the primary): an opened
+    // rewrap from another key that reached it some other way (a kept state) changes nothing.
+    const forged = {
+      entryVersion: 1 as const,
+      entryId: newSyncEntryId(),
+      kind: 'rewrap' as const,
+      namespace: 'files' as const,
+      itemId,
+      hlc: { wallMs: Date.parse('2027-01-02T00:00:00.000Z'), counter: 0, node: w.laptop.keyId },
+      objectId: put.objectId,
+      dataKey: bogus,
+      authorKeyId: w.laptop.keyId,
+    }
+    expect(primary.fold([...pulled.entries, forged]).get(itemId)!.current!.dataKey).toEqual(
+      state.dataKey
+    )
     // The primary's own rewrap still applies.
     const own = await primary.rewrap('files', itemId, {
       objectId: put.objectId,
