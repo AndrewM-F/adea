@@ -18,6 +18,8 @@ export type ShellEvent =
   | { kind: 'P'; cwd: string }
   | { kind: 'G'; branch: string }
   | { kind: 'N'; version: string }
+  /** The host's own event: the working directory relative to the worktree root, after each P. */
+  | { kind: 'W'; relativePath: string | undefined }
 
 /** Parses the body of one OSC 6974 sequence (`<kind>;<payload>`). */
 export function parseShellEvent(data: string): ShellEvent | null {
@@ -43,6 +45,13 @@ export function parseShellEvent(data: string): ShellEvent | null {
       return { kind, branch: payload.trim() }
     case 'N':
       return { kind, version: payload.trim() }
+    case 'W':
+      // '' is outside the worktree, '.' its root, anything else a relative path.
+      if (payload === '') return { kind, relativePath: undefined }
+      if (payload === '.') return { kind, relativePath: '' }
+      return payload.startsWith('/') || payload.split('/').includes('..')
+        ? null
+        : { kind, relativePath: payload }
     default:
       return null
   }
@@ -188,7 +197,12 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
     })
     if (!decoration) return
     block.decoration = decoration
+    // ADEA view's wrapper leaves one blank row after each finished block. The frame sits half a row
+    // higher, so that row splits into space under the last block's output and above this command.
+    const padded = shell?.promptMode === 'adea' && index > 0 && blocks[index - 1]?.state === 'done'
     decoration.onRender((element) => {
+      const rowPx = Number.parseFloat(element.style.height) / height
+      element.style.translate = padded && rowPx > 0 ? `0 ${-(rowPx / 2)}px` : ''
       element.classList.add('dev-terminal-block-frame')
       element.dataset.state = block.state
       element.dataset.exit =
@@ -232,6 +246,8 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
           return false
         case 'N':
           nodeVersion = /^v?\d+\.\d+/.test(event.version) ? event.version : undefined
+          return false
+        case 'W':
           return false
         case 'A': {
           const last = blocks.at(-1)
@@ -368,4 +384,12 @@ export function displayPath(path: string, home?: string): string {
   const match = /^\/(?:Users|home)\/[^/]+/.exec(path)
   if (match) return `~${path.slice(match[0].length)}`
   return path
+}
+
+/** The last segment of a path, the folder the shell is in ('~' for home, '/' for the root). */
+export function folderName(path: string): string {
+  const shown = displayPath(path)
+  if (shown === '~' || shown === '/') return shown
+  const trimmed = shown.replace(/\/+$/, '')
+  return trimmed.slice(trimmed.lastIndexOf('/') + 1) || shown
 }

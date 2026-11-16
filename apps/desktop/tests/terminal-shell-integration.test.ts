@@ -19,6 +19,7 @@ import {
   createShellEventFilter,
   createShellIntegration,
   encodeVerifiedEvent,
+  worktreeRelativeCwd,
   wrapperFiles,
 } from '../shell/src/dev-runtime/terminal/shell-integration'
 import { completePath } from '../shell/src/dev-runtime/terminal/path-completion'
@@ -110,6 +111,32 @@ describe('shell event filter', () => {
     const out = text(filter.filter(bytes(`before${event(1, 'C', 'ls -la; echo hi')}after\x1b[0m`)))
     expect(out).toBe('before\x1b]6974;C;ls -la; echo hi\x07after\x1b[0m')
     expect(seen).toEqual(['C:ls -la; echo hi'])
+  })
+
+  test('each verified P is followed by a host W event relative to the worktree root', () => {
+    const filter = createShellEventFilter(key, undefined, '/repo')
+    expect(text(filter.filter(bytes(event(1, 'P', '/repo/src/app'))))).toBe(
+      '\x1b]6974;P;/repo/src/app\x07\x1b]6974;W;src/app\x07'
+    )
+    expect(text(filter.filter(bytes(event(2, 'P', '/repo'))))).toBe(
+      '\x1b]6974;P;/repo\x07\x1b]6974;W;.\x07'
+    )
+    expect(text(filter.filter(bytes(event(3, 'P', '/elsewhere'))))).toBe(
+      '\x1b]6974;P;/elsewhere\x07\x1b]6974;W;\x07'
+    )
+    // A shell can never send W itself.
+    expect(text(filter.filter(bytes(event(4, 'W', 'src'))))).toBe('')
+    // Without a root nothing is added.
+    const plain = createShellEventFilter(key)
+    expect(text(plain.filter(bytes(event(1, 'P', '/repo/src'))))).toBe('\x1b]6974;P;/repo/src\x07')
+  })
+
+  test('worktree-relative folders never leave the root', () => {
+    expect(worktreeRelativeCwd('/repo', '/repo/')).toBe('.')
+    expect(worktreeRelativeCwd('/repo/a/b/', '/repo')).toBe('a/b')
+    expect(worktreeRelativeCwd('/repository', '/repo')).toBe('')
+    expect(worktreeRelativeCwd('/repo/../etc', '/repo')).toBe('')
+    expect(worktreeRelativeCwd('/repo//x', '/repo')).toBe('')
   })
 
   test('a wrong key, a replayed counter or an unknown kind is dropped', () => {

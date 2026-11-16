@@ -104,6 +104,8 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { statusDotVariants } from '@adea-ai/ui/components/ui/status-chip'
 import { Text } from '@adea-ai/ui/components/ui/typography'
+import { toast } from '@adea-ai/ui/components/ui/toast'
+import { dispatchInsertText, findInsertTextReceiver } from '../insert-text'
 
 export type BrowserPaneProps = {
   context: DevUtilityContextReader
@@ -140,6 +142,15 @@ type ScreenshotPaneResult = {
   contextKey: string
   runtime: DevRuntimeService
 }
+async function copyPicked(text: string, what: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success(`Copied ${what}`)
+  } catch {
+    toast.error(`Could not copy the ${what}`)
+  }
+}
+
 type AppliedResponsiveViewport = Readonly<{
   laneId: string
   generation: number
@@ -215,8 +226,19 @@ export function BrowserPane(props: BrowserPaneProps) {
   const [activeLaneId, setActiveLaneId] = createSignal<string | undefined>(undefined)
   /** The developer tool open under the URL bar; none keeps the whole pane for the page. */
   const [devTool, setDevTool] = createSignal<DevTool>()
-  const toggleDevTool = (tool: DevTool) =>
-    setDevTool((current) => (current === tool ? undefined : tool))
+  /** Bumped when the page should take the pane's whole size again (Responsive closed). */
+  const [refitKey, setRefitKey] = createSignal(0)
+  /** The element picker: hovering the page outlines elements, a click picks one. */
+  const [picking, setPicking] = createSignal(false)
+  const toggleDevTool = (tool: DevTool) => {
+    const current = devTool()
+    const next = current === tool ? undefined : tool
+    setDevTool(next)
+    // Inspect opens straight into picking; leaving it stops.
+    setPicking(next === 'inspect')
+    // Closing Responsive hands the page back the pane's full width.
+    if (current === 'viewport' && next !== 'viewport') resetResponsiveViewport()
+  }
   const [paneError, writeError] = createSignal<DevError | undefined>(undefined)
   let errorRevision = 0
   function setError(value: DevError | undefined): void {
@@ -898,6 +920,63 @@ export function BrowserPane(props: BrowserPaneProps) {
       })
   }
 
+  /** Drops the active lane's preset; the viewport refits to the pane's own size. */
+  function resetResponsiveViewport(): void {
+    const lane = activeLane()
+    if (lane) {
+      latestViewportRequests.set(lane.id, (latestViewportRequests.get(lane.id) ?? 0) + 1)
+      presetsInFlight.delete(lane.id)
+      setAppliedViewports((current) => {
+        if (!current.has(lane.id)) return current
+        const next = new Map(current)
+        next.delete(lane.id)
+        return next
+      })
+    }
+    setRefitKey((key) => key + 1)
+  }
+
+  /** The element under a point of the page, for the picker; undefined when it cannot be read. */
+  function inspectAtPoint(
+    point: Readonly<{ x: number; y: number }>
+  ): Promise<BrowserInspection | undefined> {
+    const lane = activeLane()
+    const target = activePageTarget()
+    const fence = captureSessionFence()
+    if (!fence || !lane || !target) return Promise.resolve(undefined)
+    return executeDevUtilityCommand<BrowserInspection>(
+      fence,
+      'dev.browser.inspect',
+      {
+        browserLaneId: lane.id,
+        expectedGeneration: lane.generation,
+        targetId: target.id,
+        point: { x: point.x, y: point.y },
+      },
+      { kind: 'browser_lane', id: lane.id, generation: lane.generation }
+    ).catch(() => undefined)
+  }
+
+  const [picked, setPicked] = createSignal<BrowserInspection>()
+
+  /** Types the picked element into the terminal or chat in front of the person. */
+  function sendPickedToTerminal(inspection: BrowserInspection): void {
+    const element = inspection.element
+    if (!element) return
+    const center = document.getElementById('dev-center')
+    const focused = center?.querySelector('[data-pane-id][data-focused]')
+    const receiver = center ? findInsertTextReceiver(center, [focused]) : undefined
+    const page = currentUrl()
+    const text = [
+      `${page ? `${page} ` : ''}element \`${element.selector}\``,
+      element.html.length > 0 ? element.html.slice(0, 2000) : undefined,
+    ]
+      .filter(Boolean)
+      .join('\n')
+    if (receiver && dispatchInsertText(receiver, `${text}\n`)) toast.success('Sent to the terminal')
+    else toast.error('Open a terminal to send the element to')
+  }
+
   function adjustResponsiveZoom(direction: -1 | 1): void {
     const current = viewportForActiveLane()
     const nextScale = Math.round(((current?.zoomScale ?? 1) + direction * 0.1) * 10) / 10
@@ -1575,6 +1654,86 @@ export function BrowserPane(props: BrowserPaneProps) {
 
             <Show when={devTool() === 'inspect'}>
               <BrowserSectionLabel>Inspect</BrowserSectionLabel>
+              <div class="dev-browser__actions" data-picker="">
+                <Button
+                  type="button"
+                  variant={picking() ? 'secondary' : 'outline'}
+                  size="sm"
+                  aria-pressed={picking()}
+                  disabled={!activeLane() || !activePageTarget()}
+                  onClick={() => setPicking((on) => !on)}
+                >
+                  <Crosshair aria-hidden="true" />
+                  {picking() ? 'Click an element on the page' : 'Select an element'}
+                </Button>
+              </div>
+              <Show when={picked()?.element ? picked() : undefined}>
+                {(inspection) => (
+                  <div
+                    class="dev-browser__picked"
+                    role="status"
+                    aria-label="Selected element"
+                    data-picked-element=""
+                  >
+                    <code class="dev-browser__picked-name">
+                      {inspection().element!.tag}
+                      {inspection().element!.elementId ? `#${inspection().element!.elementId}` : ''}
+                      {inspection()
+                        .element!.classes.map((name) => `.${name}`)
+                        .join('')}
+                    </code>
+                    <span class="dev-browser__row-meta">{inspection().element!.selector}</span>
+                    <div class="dev-browser__actions">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => sendPickedToTerminal(inspection())}
+                      >
+                        Send to terminal
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void copyPicked(inspection().element!.selector, 'selector')}
+                      >
+                        Copy selector
+                      </Button>
+                      <Show when={inspection().element!.elementId}>
+                        {(id) => (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void copyPicked(id(), 'ID')}
+                          >
+                            Copy ID
+                          </Button>
+                        )}
+                      </Show>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void copyPicked(inspection().element!.html, 'HTML')}
+                      >
+                        Copy HTML
+                      </Button>
+                      <Show when={inspection().element!.text}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void copyPicked(inspection().element!.text, 'text')}
+                        >
+                          Copy text
+                        </Button>
+                      </Show>
+                    </div>
+                  </div>
+                )}
+              </Show>
               <form class="dev-browser__inspect" onSubmit={inspectSelector}>
                 <Label for="dev-browser-inspection-selector">CSS selector</Label>
                 <Input
@@ -1591,9 +1750,6 @@ export function BrowserPane(props: BrowserPaneProps) {
                     invalidateInspection()
                   }}
                 />
-                <p class="dev-browser__row-meta">
-                  Queries the active page by selector; this does not pick from the preview.
-                </p>
                 <Button
                   type="submit"
                   variant="outline"
@@ -1782,6 +1938,19 @@ export function BrowserPane(props: BrowserPaneProps) {
                   })
                 }}
                 fitViewport={(size) => fitLaneViewport(lane, size)}
+                refitKey={refitKey()}
+                picker={
+                  picking()
+                    ? {
+                        inspectAt: inspectAtPoint,
+                        onPick: (inspection) => {
+                          setPicked(inspection)
+                          setPicking(false)
+                        },
+                        onCancel: () => setPicking(false),
+                      }
+                    : undefined
+                }
                 blank={() => (
                   <div class="dev-browser__blank">
                     <span>Enter a URL above to open a page.</span>

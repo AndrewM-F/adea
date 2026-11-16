@@ -4,8 +4,8 @@
  * clicks, wheel scrolls and keys go back to the lane over its input stream (`dev.browser.input`).
  * The lane's viewport follows the pane's size, so the page is laid out for the space it has.
  */
-import type { BrowserLane } from '@adea-ai/types/dev-runtime'
-import { Show, createEffect, createSignal, onCleanup, type JSX } from 'solid-js'
+import type { BrowserInspection, BrowserLane } from '@adea-ai/types/dev-runtime'
+import { Show, createEffect, createSignal, on, onCleanup, type JSX } from 'solid-js'
 
 import { Button } from '@adea-ai/ui/components/ui/button'
 import type { DevStreamTransport } from '../platform'
@@ -56,6 +56,17 @@ export function BrowserViewport(props: {
   fitViewport?: (size: Readonly<{ width: number; height: number }>) => void
   /** Shown over an empty page, such as the dev servers to open. */
   blank?: () => JSX.Element
+  /** Each change refits the page to the pane's size, even when the pane did not resize. */
+  refitKey?: number
+  /**
+   * The element picker, while it is on: hovering the page outlines the element under the
+   * pointer, a click picks it instead of clicking the page, and Escape stops.
+   */
+  picker?: Readonly<{
+    inspectAt: (point: Readonly<{ x: number; y: number }>) => Promise<BrowserInspection | undefined>
+    onPick: (inspection: BrowserInspection) => void
+    onCancel: () => void
+  }>
 }) {
   let canvas: HTMLCanvasElement | undefined
   let frameBox: HTMLDivElement | undefined
@@ -169,6 +180,76 @@ export function BrowserViewport(props: {
     })
   })
 
+  // Responsive closed: the page takes the pane's size again, though the pane kept its size.
+  createEffect(
+    on(
+      () => props.refitKey,
+      (key) => {
+        const fit = props.fitViewport
+        if (key === undefined || key === 0 || !fit || !frameBox) return
+        const rect = frameBox.getBoundingClientRect()
+        if (rect.width < 40 || rect.height < 40) return
+        fit({
+          width: Math.max(1, Math.min(4096, Math.round(rect.width))),
+          height: Math.max(1, Math.min(4096, Math.round(rect.height))),
+        })
+      },
+      { defer: true }
+    )
+  )
+
+  // ── Element picker ──────────────────────────────────────────────────────────
+  const [hovered, setHovered] = createSignal<BrowserInspection>()
+  let pickerBusy = false
+  let pickerPoint: Readonly<{ x: number; y: number }> | undefined
+  /** One inspect at a time; the newest pointer position is read when the last one answers. */
+  const inspectHover = () => {
+    const picker = props.picker
+    const point = pickerPoint
+    if (!picker || !point || pickerBusy) return
+    pickerBusy = true
+    pickerPoint = undefined
+    void picker
+      .inspectAt(point)
+      .then((inspection) => {
+        if (props.picker) setHovered(inspection?.element ? inspection : undefined)
+      })
+      .finally(() => {
+        pickerBusy = false
+        if (pickerPoint) inspectHover()
+      })
+  }
+  createEffect(() => {
+    if (!props.picker) {
+      setHovered(undefined)
+      pickerPoint = undefined
+      return
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      props.picker?.onCancel()
+    }
+    window.addEventListener('keydown', onKey, true)
+    onCleanup(() => window.removeEventListener('keydown', onKey, true))
+  })
+  /** The hovered element's box in the viewport's own pixels. */
+  const highlight = () => {
+    const bounds = hovered()?.bounds
+    const size = frameSize()
+    if (!bounds || !size || !canvas || !frameBox) return undefined
+    const rect = canvas.getBoundingClientRect()
+    const box = frameBox.getBoundingClientRect()
+    const scaleX = rect.width / size.width
+    const scaleY = rect.height / size.height
+    return {
+      left: `${rect.left - box.left + bounds.x * scaleX}px`,
+      top: `${rect.top - box.top + bounds.y * scaleY}px`,
+      width: `${Math.max(1, bounds.width * scaleX)}px`,
+      height: `${Math.max(1, bounds.height * scaleY)}px`,
+    }
+  }
+
   /** Pane pixels to page CSS pixels: the frame is drawn scaled to fit the pane. */
   const pagePoint = (event: MouseEvent) => {
     const size = frameSize()
@@ -182,7 +263,12 @@ export function BrowserViewport(props: {
   }
 
   return (
-    <div class="dev-browser__viewport" ref={(element) => (frameBox = element)} data-state={state()}>
+    <div
+      class="dev-browser__viewport"
+      ref={(element) => (frameBox = element)}
+      data-state={state()}
+      data-picking={props.picker ? '' : undefined}
+    >
       <canvas
         ref={(element) => (canvas = element)}
         class="dev-browser__page"
@@ -192,8 +278,27 @@ export function BrowserViewport(props: {
         aria-roledescription="live page"
         hidden={state() !== 'live'}
         onMouseDown={(event) => event.currentTarget.focus()}
+        onMouseMove={(event) => {
+          if (!props.picker) return
+          const point = pagePoint(event)
+          if (!point) return
+          pickerPoint = point
+          inspectHover()
+        }}
+        onMouseLeave={() => {
+          if (props.picker) setHovered(undefined)
+        }}
         onClick={(event) => {
           const point = pagePoint(event)
+          const picker = props.picker
+          if (picker) {
+            // Picking reads the element under the click, never clicks the page.
+            if (!point) return
+            void picker.inspectAt(point).then((inspection) => {
+              if (inspection?.element) picker.onPick(inspection)
+            })
+            return
+          }
           if (point) send({ kind: 'click', ...point })
         }}
         onWheel={(event) => {
@@ -211,6 +316,28 @@ export function BrowserViewport(props: {
           }
         }}
       />
+      <Show when={props.picker && highlight()}>
+        {(box) => (
+          <div
+            class="dev-browser__pick-outline"
+            ref={(element) =>
+              createEffect(() => {
+                const current = box()
+                element.style.setProperty('--pick-left', current.left)
+                element.style.setProperty('--pick-top', current.top)
+                element.style.setProperty('--pick-width', current.width)
+                element.style.setProperty('--pick-height', current.height)
+              })
+            }
+            aria-hidden="true"
+          >
+            <span class="dev-browser__pick-label">
+              {hovered()?.element?.tag}
+              {hovered()?.element?.elementId ? `#${hovered()!.element!.elementId}` : ''}
+            </span>
+          </div>
+        )}
+      </Show>
       <Show when={state() !== 'live'}>
         <div class="dev-browser__viewport-state" role="status">
           <Show when={state() === 'connecting'}>

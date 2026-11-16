@@ -187,6 +187,18 @@ export type TerminalPaneProps = {
    */
   initialCommand?: string
   onInitialCommandSent?: () => void
+  /**
+   * Attaches the pane to its terminal again with a fresh stream, typing `command` once it opens.
+   * Absent where the pane cannot attach again (the fixture terminal).
+   */
+  onReattach?: (command?: string) => void
+  /** The shell's working directory, each time it reports one (after every `cd`). */
+  onCwd?: (cwd: string) => void
+  /**
+   * The working directory relative to the terminal's worktree root, as the host computed it (''
+   * is the root); undefined when the shell is outside the worktree.
+   */
+  onWorktreeCwd?: (relativePath: string | undefined) => void
   onClose?: () => void
 }
 
@@ -199,6 +211,14 @@ const view = () => toolbarPreferences().view
 const appearance = () => toolbarPreferences().appearance
 /** How long a surface size must hold before the PTY is told about it. */
 const PTY_RESIZE_SETTLE_MS = 100
+
+/** The connection state as the pane says it, when it says it at all (only while not open). */
+const CONNECTION_LABELS: Readonly<Record<string, string>> = {
+  idle: 'Connecting…',
+  connecting: 'Connecting…',
+  reconnecting: 'Reconnecting…',
+  closed: 'Disconnected. Reconnecting…',
+}
 
 export function TerminalPane(props: TerminalPaneProps) {
   const [surface, setSurface] = createSignal<HTMLDivElement | null>(null)
@@ -283,6 +303,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       : 'Running. Keys go to the program.'
   }
   const atPrompt = () => gridBlocks() && !altScreen() && currentBlock()?.state === 'prompt'
+  /** ADEA view at an idle prompt: typing belongs to the command input, not the grid. */
+  const promptTakesInput = () => atPrompt() && showCommandInput() && !inputBusy()
   const runningAgent = createMemo(() => {
     if (props.agentProgram) return cliAgentNamed(props.agentProgram)
     const block = currentBlock()
@@ -433,6 +455,16 @@ export function TerminalPane(props: TerminalPaneProps) {
         ?.closest('.dev-terminal-pane')
         ?.contains(document?.activeElement ?? null) ??
         false)
+    if (event.kind === 'P' || event.kind === 'G' || event.kind === 'N') {
+      blockTracker.apply(event)
+      setBlockVersion((version) => version + 1)
+      if (event.kind === 'P') props.onCwd?.(event.cwd)
+      return true
+    }
+    if (event.kind === 'W') {
+      props.onWorktreeCwd?.(event.relativePath)
+      return true
+    }
     if (blockTracker.apply(event) || event.kind === 'S') {
       blockTracker.decorate(selectedBlock())
       setBlockVersion((version) => version + 1)
@@ -614,6 +646,13 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   /** Starts an agent in this terminal: its command typed at the prompt, as the person would. */
   function launchHarness(harness: LaunchableHarness): void {
+    // A closed stream takes no input: attach again and type the command once it opens, rather
+    // than queue it behind a stream that never reopens.
+    if (connection() === 'closed' && props.onReattach) {
+      setAnnouncement(`Reconnecting to start ${harness.name}`)
+      props.onReattach(harness.command)
+      return
+    }
     if (transport.write(ENCODER.encode(`${harness.command}\r`))) {
       setHintedAgent({ id: harness.id, name: harness.name })
       setInputDraft('')
@@ -790,6 +829,13 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   /** "Add to agent" and a row dropped from Files: a short single-line mention, pasted as typed. */
   function insertFromWorkspace(text: string): void {
+    // Wherever the ADEA command input takes typing, the text lands there. This holds before the
+    // shell reports its first prompt too (a reattached pane whose replay carried no prompt mark).
+    if (showCommandInput() && !inputBusy() && commandInputElement) {
+      setInputDraft((draft) => draft + text)
+      commandInputElement.focus()
+      return
+    }
     terminal.paste(text)
     terminal.focus()
   }
@@ -980,6 +1026,24 @@ export function TerminalPane(props: TerminalPaneProps) {
       blockTracker.dispose()
     })
     element.addEventListener('mousemove', onSurfaceMouseMove)
+    // ADEA view: at the prompt the grid takes no typing. The command input above the toolbar is
+    // the only input, so focus that lands on the grid's blank prompt line moves there. A drag that
+    // selects text keeps the grid focused so the selection can be copied.
+    let pointerDown = false
+    const toCommandInput = () => {
+      if (!promptTakesInput() || terminal.hasSelection()) return
+      queueMicrotask(() => commandInputElement?.focus())
+    }
+    element.addEventListener('pointerdown', () => {
+      pointerDown = true
+    })
+    element.addEventListener('pointerup', () => {
+      pointerDown = false
+      toCommandInput()
+    })
+    terminal.textarea?.addEventListener('focus', () => {
+      if (!pointerDown) toCommandInput()
+    })
     // Moving onto the block's own actions keeps them open.
     element.addEventListener('mouseleave', (event) => {
       const next = event.relatedTarget
@@ -1081,6 +1145,19 @@ export function TerminalPane(props: TerminalPaneProps) {
   }
 
   const searchPresent = createMemo(() => searchPresentation(search()))
+  // The tracker is not reactive: each read names the block version, which every shell event bumps.
+  const toolbarCwd = createMemo(() => {
+    blockVersion()
+    return blockTracker.latestCwd() ?? cwd()?.cwd
+  })
+  const toolbarBranch = createMemo(() => {
+    blockVersion()
+    return blockTracker.latestBranch()
+  })
+  const toolbarNodeVersion = createMemo(() => {
+    blockVersion()
+    return blockTracker.nodeVersion()
+  })
 
   return (
     <section
@@ -1123,7 +1200,7 @@ export function TerminalPane(props: TerminalPaneProps) {
           data-state={connection()}
           data-error={connectionError()?.code}
         >
-          {connectionError()?.message ?? connection()}
+          {connectionError()?.message ?? CONNECTION_LABELS[connection()] ?? ''}
         </span>
         <Show when={stickyBlock()}>
           {(block) => (
@@ -1284,9 +1361,9 @@ export function TerminalPane(props: TerminalPaneProps) {
           {...(currentBlock()?.state === 'running' && currentBlock()?.startedAt !== undefined
             ? { startedAt: currentBlock()!.startedAt! }
             : {})}
-          cwd={blockTracker.latestCwd() ?? cwd()?.cwd}
-          branch={blockTracker.latestBranch()}
-          nodeVersion={blockTracker.nodeVersion()}
+          cwd={toolbarCwd()}
+          branch={toolbarBranch()}
+          nodeVersion={toolbarNodeVersion()}
           onCompose={sendToAgent}
           onInterrupt={interruptTerminal}
           onInsert={insertFromToolbar}

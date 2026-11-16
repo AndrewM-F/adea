@@ -20,6 +20,7 @@ import {
   type StatusTone,
 } from '@adea-ai/ui/components/ui/status-chip'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 import {
   CircleStop,
   Copy,
@@ -60,7 +61,7 @@ import type { CliAgent } from './agents'
 import { LaunchMenu, type TerminalLaunchOptions } from './toolbar-menus'
 import { isImeComposing } from './pane-keys'
 import { agentToolbarSide, toolbarPreferences, type AgentToolbarItem } from './toolbar-preferences'
-import { displayPath, formatDuration, type BlockSnapshot } from './command-blocks'
+import { displayPath, folderName, formatDuration, type BlockSnapshot } from './command-blocks'
 
 /** Where Settings opens on the terminal section. */
 const TERMINAL_SETTINGS_HASH = '#settings/terminal'
@@ -440,6 +441,50 @@ export function shellQuote(path: string): string {
   return /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`
 }
 
+async function copyChip(text: string, what: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success(`Copied ${what}`)
+  } catch {
+    toast.error(`Could not copy the ${what}`)
+  }
+}
+
+/**
+ * A toolbar chip that shows a short form and, on hover or focus, widens to the full text. A click
+ * copies the full text.
+ */
+function ExpandingChip(props: {
+  chip: 'cwd' | 'branch'
+  icon: JSX.Element
+  short: string
+  full: string
+  /** What a click copies; the full text when absent. */
+  copy?: string
+  what: string
+}): JSX.Element {
+  return (
+    <span
+      class="dev-terminal-chip--expanding"
+      data-chip={props.chip}
+      data-truncated={props.short !== props.full ? '' : undefined}
+    >
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        aria-label={`${props.full}. Copy ${props.what}`}
+        title={`Copy ${props.what}`}
+        onClick={() => void copyChip(props.copy ?? props.full, props.what)}
+      >
+        {props.icon}
+        <span class="dev-terminal-chip-short">{props.short}</span>
+        <span class="dev-terminal-chip-full">{props.full}</span>
+      </Button>
+    </span>
+  )
+}
+
 export type AgentToolbarProps = {
   /** The CLI agent running in the terminal, when one is. */
   agent?: CliAgent
@@ -601,10 +646,14 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
         return (
           <Show when={props.cwd}>
             {(cwd) => (
-              <span class="dev-terminal-chip" data-chip="cwd" title={cwd()}>
-                <Folder aria-hidden="true" />
-                {displayPath(cwd())}
-              </span>
+              <ExpandingChip
+                chip="cwd"
+                icon={<Folder aria-hidden="true" />}
+                short={folderName(cwd())}
+                full={displayPath(cwd())}
+                copy={cwd()}
+                what="path"
+              />
             )}
           </Show>
         )
@@ -612,10 +661,13 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
         return (
           <Show when={props.branch}>
             {(branch) => (
-              <span class="dev-terminal-chip" data-chip="branch">
-                <GitBranch aria-hidden="true" />
-                {branch()}
-              </span>
+              <ExpandingChip
+                chip="branch"
+                icon={<GitBranch aria-hidden="true" />}
+                short={branch()}
+                full={branch()}
+                what="branch name"
+              />
             )}
           </Show>
         )

@@ -28,6 +28,7 @@ import {
   blockMarkdown,
   createBlockTracker,
   displayPath,
+  folderName,
   formatDuration,
   parseShellEvent,
 } from '../src/terminal/command-blocks'
@@ -102,7 +103,11 @@ function fakeTerminal(lines: string[]) {
     disposed: boolean
     element: HTMLElementLike
   }> = []
-  type HTMLElementLike = { classList: { add(): void }; dataset: Record<string, string> }
+  type HTMLElementLike = {
+    classList: { add(): void }
+    dataset: Record<string, string>
+    style: { height: string; translate: string }
+  }
   const terminal = {
     cols: 80,
     get buffer() {
@@ -128,7 +133,12 @@ function fakeTerminal(lines: string[]) {
       return marker
     },
     registerDecoration: (options: { marker: FakeMarker; height: number }) => {
-      const element: HTMLElementLike = { classList: { add() {} }, dataset: {} }
+      // xterm sizes a decoration's element to its rows: 18px a row here.
+      const element: HTMLElementLike = {
+        classList: { add() {} },
+        dataset: {},
+        style: { height: `${options.height * 18}px`, translate: '' },
+      }
       const decoration = {
         line: options.marker.line,
         height: options.height,
@@ -185,6 +195,38 @@ describe('block tracker', () => {
     expect(frame.element.dataset.exit).toBe('ok')
   })
 
+  test('in ADEA prompt mode a block after a finished one sits half a row higher', () => {
+    const fake = fakeTerminal(['ls', 'a.txt', '', 'pwd', '/x', '', ''])
+    const tracker = createBlockTracker(fake.terminal)
+    tracker.apply({ kind: 'S', shell: 'zsh', promptMode: 'adea' })
+    fake.moveTo(0)
+    tracker.apply({ kind: 'A' })
+    fake.moveTo(1)
+    tracker.apply({ kind: 'C', command: 'ls' })
+    fake.moveTo(2)
+    tracker.apply({ kind: 'D', exitCode: 0 })
+    // The wrapper's blank row is line 2; the next prompt starts on line 3.
+    fake.moveTo(3)
+    tracker.apply({ kind: 'A' })
+    const [first, second] = fake.live()
+    expect(first!.element.style.translate).toBe('')
+    expect(second!.element.style.translate).toBe('0 -9px')
+  })
+
+  test('shell prompt mode keeps every frame on its rows', () => {
+    const fake = fakeTerminal(['ls', 'a.txt', 'pwd', ''])
+    const tracker = createBlockTracker(fake.terminal)
+    tracker.apply({ kind: 'S', shell: 'zsh', promptMode: 'shell' })
+    fake.moveTo(0)
+    tracker.apply({ kind: 'A' })
+    fake.moveTo(1)
+    tracker.apply({ kind: 'C', command: 'ls' })
+    fake.moveTo(2)
+    tracker.apply({ kind: 'D', exitCode: 0 })
+    tracker.apply({ kind: 'A' })
+    expect(fake.live().map((frame) => frame.element.style.translate)).toEqual(['', ''])
+  })
+
   test('an empty Enter replaces the prompt block; wrapped lines join', () => {
     const fake = fakeTerminal(['', '', 'cat x', 'long line', '~continued', ''])
     const tracker = createBlockTracker(fake.terminal)
@@ -223,6 +265,19 @@ describe('shell events and formatting', () => {
     expect(parseShellEvent('A;')).toEqual({ kind: 'A' })
     expect(parseShellEvent('Q;')).toBeNull()
     expect(parseShellEvent('N;v24.22.2')).toEqual({ kind: 'N', version: 'v24.22.2' })
+    // The host's worktree-relative folder: '.' is the root, '' outside the worktree.
+    expect(parseShellEvent('W;.')).toEqual({ kind: 'W', relativePath: '' })
+    expect(parseShellEvent('W;')).toEqual({ kind: 'W', relativePath: undefined })
+    expect(parseShellEvent('W;src/app')).toEqual({ kind: 'W', relativePath: 'src/app' })
+    expect(parseShellEvent('W;/abs')).toBeNull()
+    expect(parseShellEvent('W;../up')).toBeNull()
+  })
+
+  test('the folder chip names the last folder of the path', () => {
+    expect(folderName('/Users/me/src/app')).toBe('app')
+    expect(folderName('/Users/me')).toBe('~')
+    expect(folderName('/')).toBe('/')
+    expect(folderName('/opt/x/')).toBe('x')
   })
 
   test('markdown share, durations and paths', () => {

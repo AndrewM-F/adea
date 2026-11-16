@@ -115,6 +115,11 @@ export type FilesPaneProps = Readonly<{
    * the editor leaf.
    */
   openPath?: string
+  /**
+   * A folder to reveal and expand, worktree-relative ('' is the root): the focused terminal's
+   * working directory, so the tree follows a `cd`.
+   */
+  followFolder?: string
   /** Raised when the user opens a file; the central editor leaf consumes it. */
   onOpenFile?: (file: FilesOpenRequest) => void
   /** Files opened recently in this worktree, newest first: quick open lists them first. */
@@ -1408,6 +1413,27 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       () => [props.openPath, worktree()] as const,
       ([openPath, context]) => {
         if (openPath !== undefined && context !== undefined) void revealPath(openPath)
+      }
+    )
+  )
+
+  // Follow the focused terminal's `cd`: its folder opens and scrolls into view.
+  createEffect(
+    on(
+      () => [props.followFolder, worktree()] as const,
+      ([folder, context]) => {
+        if (folder === undefined || context === undefined) return
+        if (folder === '') return
+        void revealPath(folder).then(async () => {
+          if (!listed.has(folder)) {
+            try {
+              await loadDirectory(context, folder)
+            } catch {
+              return
+            }
+          }
+          if (!expanded().has(folder)) setExpanded((current) => new Set(current).add(folder))
+        })
       }
     )
   )

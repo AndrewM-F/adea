@@ -10,6 +10,7 @@
 // `capability_unavailable` instead of pretending success.
 import type {
   BrowserAnnotation,
+  BrowserInspectedElement,
   DevCommand,
   DevErrorCode,
   DevStreamGrant,
@@ -118,16 +119,20 @@ export type LaneEngine = Readonly<{
     lane: BrowserLaneRecord,
     input: Readonly<{ targetId?: string; format: 'png' | 'jpeg' | 'webp'; quality?: number }>
   ): Promise<Readonly<{ bytes: Uint8Array; width: number; height: number }>>
-  /** Reads a DOM element description for the picker/inspect flow. */
+  /**
+   * Reads a DOM element description for the picker/inspect flow: the element a selector matches,
+   * or the one under a point of the page (the interactive picker).
+   */
   inspect(
     lane: BrowserLaneRecord,
-    input: Readonly<{ targetId: string; selector?: string }>
+    input: Readonly<{ targetId: string; selector?: string; point?: { x: number; y: number } }>
   ): Promise<
     Readonly<{
       nodeId?: string
       role?: string
       name?: string
       bounds?: { x: number; y: number; width: number; height: number }
+      element?: BrowserInspectedElement
     }>
   >
   /**
@@ -250,6 +255,26 @@ function refused(
   return { allowed: false, code, reason }
 }
 
+/** The picker's page point, in CSS pixels of the page's viewport; absent unless both are finite. */
+function inspectPoint(value: unknown): { x: number; y: number } | undefined {
+  if (value === undefined) return undefined
+  const point = value as { x?: unknown; y?: unknown } | null
+  if (
+    point === null ||
+    typeof point !== 'object' ||
+    typeof point.x !== 'number' ||
+    typeof point.y !== 'number' ||
+    !Number.isFinite(point.x) ||
+    !Number.isFinite(point.y) ||
+    point.x < 0 ||
+    point.y < 0 ||
+    point.x > 16_384 ||
+    point.y > 16_384
+  )
+    throw new DevCommandProviderError('invalid_state', 'body.point must be page coordinates')
+  return { x: Math.round(point.x), y: Math.round(point.y) }
+}
+
 function requireString(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.length === 0)
     throw new DevCommandProviderError('invalid_state', `body.${field} is required`)
@@ -320,7 +345,7 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
    * Per-lane ledger for one navigation: the URLs this provider's gate
    * admitted, in order, and whether the engine already re-checked the
    * initial hop once (a real engine's interception layer sees the initial
-   * request too; a SECOND sight of any admitted URL is a loop).
+   * request too; a THIRD sight of any admitted URL is a loop).
    */
   const navigationLedger = new Map<string, { urls: string[]; initialRegated: boolean }>()
   /** The last URL a lane actually navigated to (the provider-admitted one). */
@@ -359,17 +384,18 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
     }
     const normalized = parsed.href
     // The engine may re-gate the initial URL exactly once (its interception
-    // layer observes the first request like any other). Any other revisit of
-    // an admitted URL is a redirect loop.
+    // layer observes the first request like any other).
     if (ledger.urls.length === 1 && ledger.urls[0] === normalized && !ledger.initialRegated) {
       ledger.initialRegated = true
       return revalidateTail(laneId, targetUrl, parsed, report)
     }
-    if (ledger.urls.includes(normalized))
+    // A revisit alone is not a loop: sites bounce through a cookie or consent step and back
+    // (A -> B -> A), and Chromium can show the gate one hop twice. A URL seen a third time is.
+    if (ledger.urls.filter((url) => url === normalized).length >= 2)
       return refused(
         laneId,
         'navigation_blocked',
-        'redirect loop: target hop was already visited',
+        `redirect loop: ${parsed.protocol}//${parsed.host}${parsed.pathname} was already visited twice`,
         report
       )
     const resolved = await resolveFor(parsed)
@@ -694,10 +720,12 @@ export function createBrowserProviders(input: BrowserProvidersInput) {
       assertGeneration(lane, expectedGeneration(command))
       const req = body(command)
       const targetId = requireString(req.targetId, 'targetId')
+      const point = inspectPoint(req.point)
       const inspection = engine
         ? await engine.inspect(lane, {
             targetId,
             selector: typeof req.selector === 'string' ? req.selector : undefined,
+            ...(point ? { point } : {}),
           })
         : unavailableEngine()
       return { ...inspection, targetId, observedAt: new Date().toISOString() }

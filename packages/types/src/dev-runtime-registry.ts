@@ -86,7 +86,7 @@ export const devOperationDefinitions = {
     stream: { protocol: 'browser-frames-v1', direction: 'write' },
   },
   'dev.browser.inspect': {
-    body: '{ browserLaneId: string; expectedGeneration: integer; targetId: string; selector?: string }',
+    body: '{ browserLaneId: string; expectedGeneration: integer; targetId: string; selector?: string; point?: { x: number; y: number } }',
     capabilities: ['dev.browser.read'],
     reply: 'BrowserInspection',
     resource: { kind: 'browser_lane', idField: 'browserLaneId' },
