@@ -695,12 +695,18 @@ export function DevSessionChat(
                   // model-backed, lead cancellation runs the canonical
                   // lead-turn cancel path, and handoff requests run the
                   // canonical admission path.
-                  handoff={{
-                    leadTurn: leadSupply().turn,
-                    leadAgent: leadSupply().agent,
-                    leadChannelId: leadSupply().channelId,
-                    childObservations: childObservations(),
-                  }}
+                  // Only while the workspace lead coordinates this session: a direct session
+                  // has no handoff to show, so the chat is just its transcript and composer.
+                  handoff={
+                    leadSupply().turn
+                      ? {
+                          leadTurn: leadSupply().turn,
+                          leadAgent: leadSupply().agent,
+                          leadChannelId: leadSupply().channelId,
+                          childObservations: childObservations(),
+                        }
+                      : undefined
+                  }
                   {...launchProps()}
                   onOpenChild={leadSupply().turn ? openChild : undefined}
                   childOpening={remoteOpening()}
