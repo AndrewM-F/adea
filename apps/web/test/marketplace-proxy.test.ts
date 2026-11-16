@@ -4,8 +4,10 @@ import { createHash } from 'node:crypto'
 import {
   catalogIfNoneMatch,
   inboundCorrelation,
-  marketplaceCatalogPage,
+  marketplaceInstallationsPage,
+  marketplaceKnownCatalogId,
   proxyMarketplaceCatalog,
+  proxyMarketplaceInstallations,
   MAX_REINSTALL_GENERATIONS,
   proxyMarketplaceInstall,
   proxyMarketplaceInstallationGet,
@@ -256,22 +258,118 @@ describe('marketplace Control Plane proxy', () => {
     expect(unchanged.status).toBe(304)
     expect(unchanged.headers.get('etag')).toBe(tag)
     expect(unchanged.headers.get('x-request-id')).toBe('edge-req-304')
+    expect(unchanged.headers.get('cache-control')).toBe('private, no-cache')
     expect(unchanged.body).toBeNull()
     expect(sent).toEqual([null, tag])
   })
 
-  test('never copies an upstream content-encoding onto the decoded body', async () => {
+  test('never copies an upstream content-encoding onto a decoded body', async () => {
     await configureSigning()
     globalThis.fetch = (async () =>
       new Response('{"data":{}}', {
         headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' },
       })) as typeof fetch
+    // Outside Workers `fetch` hands back the decoded body.
     const response = await proxyMarketplaceCatalog(
       { userId: 'user-1', workspaceId: 'workspace-1' },
       {},
       mapped
     )
     expect(response.headers.get('content-encoding')).toBeNull()
+    expect(await response.text()).toBe('{"data":{}}')
+  })
+
+  test('on Workers, keeps the gzip encoding, ETag and Vary with the unread body', async () => {
+    await configureSigning()
+    const gzip = Bun.gzipSync(new TextEncoder().encode('{"data":{}}'))
+    const upstream = new Response(gzip, {
+      headers: {
+        'content-type': 'application/json',
+        'content-encoding': 'gzip',
+        etag: 'W/"a.b"',
+        vary: 'accept-encoding',
+      },
+    })
+    globalThis.fetch = (async () => upstream) as typeof fetch
+    const response = await proxyMarketplaceCatalog(
+      { userId: 'user-1', workspaceId: 'workspace-1' },
+      {},
+      { ...mapped, forwardsContentEncoding: true }
+    )
+    expect(response.headers.get('content-encoding')).toBe('gzip')
+    expect(response.headers.get('etag')).toBe('W/"a.b"')
+    expect(response.headers.get('vary')).toBe('accept-encoding')
+    expect(response.headers.get('cache-control')).toBe('private, no-cache')
+    // The body is the upstream's own bytes, still matching the header.
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(gzip)
+  })
+
+  test('sends the catalog the caller holds, and accepts only a catalog id', async () => {
+    await configureSigning()
+    const known = `catalog:${'a'.repeat(64)}`
+    const requests: { parameters: Record<string, unknown> }[] = []
+    globalThis.fetch = (async (_input, init) => {
+      requests.push(JSON.parse(String(init?.body)))
+      return Response.json({ data: { catalogId: known, releaseId: known, state: 'ready' } })
+    }) as typeof fetch
+    await proxyMarketplaceCatalog(
+      { userId: 'user-1', workspaceId: 'workspace-1', knownCatalogId: known },
+      {},
+      mapped
+    )
+    expect(requests[0]?.parameters).toEqual({
+      knownCatalogId: known,
+      workspaceIdentity: { userId: 'user-1', workspaceId: SCOPE },
+    })
+    expect(marketplaceKnownCatalogId({})).toBeUndefined()
+    expect(marketplaceKnownCatalogId({ knownCatalogId: known })).toBe(known)
+    for (const invalid of ['catalog:abc', `catalog:${'A'.repeat(64)}`, 7, null])
+      expect(marketplaceKnownCatalogId({ knownCatalogId: invalid })).toBeNull()
+  })
+
+  test('lists installations without the catalog, and keeps a missing read a 404', async () => {
+    await configureSigning()
+    const sent: { url: string; body: Record<string, unknown>; scope: string }[] = []
+    let missing = false
+    globalThis.fetch = (async (input, init) => {
+      const jwt = String(new Headers(init?.headers).get('Authorization')).split('.')[1]!
+      sent.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body)),
+        scope: JSON.parse(Buffer.from(jwt, 'base64url').toString()).scopes.join(' '),
+      })
+      if (missing) return Response.json({ error: { code: 'NOT_FOUND' } }, { status: 404 })
+      return Response.json({
+        data: { installations: [{ pluginId: 'p' }], installationsPage: { nextCursor: 'cur_abcd' } },
+      })
+    }) as typeof fetch
+    const response = await proxyMarketplaceInstallations(
+      { userId: 'user-1', workspaceId: 'workspace-1', cursor: 'cur_wxyz', limit: 50 },
+      {},
+      mapped
+    )
+    expect(await response.json()).toEqual({
+      installations: [{ pluginId: 'p' }],
+      installationsPage: { nextCursor: 'cur_abcd' },
+    })
+    expect(sent[0]).toMatchObject({
+      url: 'https://control-plane.example/v1/marketplace/installations/list',
+      scope: 'marketplace:read',
+      body: {
+        operation: 'marketplace.installation.list',
+        parameters: {
+          cursor: 'cur_wxyz',
+          limit: 50,
+          workspaceIdentity: { userId: 'user-1', workspaceId: SCOPE },
+        },
+        workspaceId: SCOPE,
+      },
+    })
+    // A Control Plane before this read answers 404; the client then pages the catalog.
+    missing = true
+    await expect(
+      proxyMarketplaceInstallations({ userId: 'user-1', workspaceId: 'workspace-1' }, {}, mapped)
+    ).rejects.toMatchObject({ code: 'MARKETPLACE_REQUEST_REJECTED', status: 404 })
   })
 
   test('forwards only well-formed entity tags', () => {
@@ -614,8 +712,8 @@ describe('marketplace catalog installation paging', () => {
   })
 
   test('accepts only Control Plane cursors and limits from 1 to 100', () => {
-    expect(marketplaceCatalogPage({ workspaceId: 'w' })).toEqual({})
-    expect(marketplaceCatalogPage({ cursor: 'cur_abcd', limit: 100 })).toEqual({
+    expect(marketplaceInstallationsPage({ workspaceId: 'w' })).toEqual({})
+    expect(marketplaceInstallationsPage({ cursor: 'cur_abcd', limit: 100 })).toEqual({
       cursor: 'cur_abcd',
       limit: 100,
     })
@@ -629,6 +727,6 @@ describe('marketplace catalog installation paging', () => {
       { cursor: `cur_${'a'.repeat(509)}` },
       { cursor: 7 },
     ])
-      expect(marketplaceCatalogPage(invalid)).toBeNull()
+      expect(marketplaceInstallationsPage(invalid)).toBeNull()
   })
 })

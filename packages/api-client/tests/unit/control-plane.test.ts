@@ -68,24 +68,6 @@ describe('Workspace Skills and provider keys API client', () => {
       },
     })
     const key = 'idempotency-key-0001'
-    await client.listWorkspaceSkills('workspace 1')
-    await client.listWorkspaceAgentProfiles('workspace 1', 'cur_next')
-    await client.publishWorkspaceSkill('workspace 1', {
-      content: { instructions: 'x' },
-      displayName: 'Release notes',
-      idempotencyKey: key,
-      manifest: { semanticVersion: '1.0.0' },
-    })
-    await client.changeWorkspaceCatalogLifecycle(
-      'workspace 1',
-      { action: 'deprecate', id: 'skl_1', kind: 'skill' },
-      { idempotencyKey: key, reason: 'Replaced' }
-    )
-    await client.changeWorkspaceCatalogLifecycle(
-      'workspace 1',
-      { action: 'revoke', id: 'prf_1', kind: 'profile' },
-      { idempotencyKey: key, reason: 'Retired' }
-    )
     await client.listProviderKeys('workspace 1')
     await client.createProviderKey('workspace 1', {
       connectorRef: 'openai:default',
@@ -106,18 +88,13 @@ describe('Workspace Skills and provider keys API client', () => {
         new URL(request.url).pathname + new URL(request.url).search,
       ])
     ).toEqual([
-      ['GET', '/api/workspaces/workspace%201/skills'],
-      ['GET', '/api/workspaces/workspace%201/skills/profiles?cursor=cur_next'],
-      ['POST', '/api/workspaces/workspace%201/skills'],
-      ['POST', '/api/workspaces/workspace%201/skills/skl_1/deprecate'],
-      ['POST', '/api/workspaces/workspace%201/skills/profiles/prf_1/revoke'],
       ['GET', '/api/workspaces/workspace%201/provider-keys'],
       ['POST', '/api/workspaces/workspace%201/provider-keys'],
       ['POST', '/api/workspaces/workspace%201/provider-keys/crd_1/rotate'],
       ['POST', '/api/workspaces/workspace%201/provider-keys/crd_1/revoke'],
     ])
     for (const request of requests) expect(request.url).not.toContain('secret-value-canary')
-    expect(await requests[6]!.json()).toMatchObject({ secret: 'secret-value-canary' })
-    expect(requests[6]!.headers.get('content-type')).toBe('application/json')
+    expect(await requests[1]!.json()).toMatchObject({ secret: 'secret-value-canary' })
+    expect(requests[1]!.headers.get('content-type')).toBe('application/json')
   })
 })

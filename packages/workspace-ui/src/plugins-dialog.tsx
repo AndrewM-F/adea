@@ -9,7 +9,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@adea-ai/ui/components/ui/alert-dialog'
-import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -70,7 +69,7 @@ import {
   type WorkspacePluginFilter,
 } from './plugins'
 
-type PluginTab = 'marketplace' | 'navigation' | 'skills' | 'yours'
+type PluginTab = 'marketplace' | 'navigation' | 'yours' | 'skills'
 
 function toCatalogEntry(plugin: WorkspacePlugin): CatalogBrowserEntry<WorkspacePlugin> {
   return {
@@ -496,11 +495,7 @@ export function PluginsDialog(props: {
   open: boolean
   provider?: WorkspacePluginsProvider
   navigation?: AppLibraryNavigation
-  /**
-   * The Skills tab: the skills installed on this device (`installed`, no account needed) and,
-   * for a signed-in workspace, the ones its Control Plane catalog holds.
-   */
-  skills?: { client?: AgentHqApiClient; workspaceId: string; installed?: InstalledSkillsReader }
+  skills?: { installed?: InstalledSkillsReader }
 }) {
   const [plugins, setPlugins] = createSignal<readonly WorkspacePlugin[]>([])
   const [loadedIdentity, setLoadedIdentity] = createSignal<string>()
@@ -564,7 +559,9 @@ export function PluginsDialog(props: {
   const tabs = (): readonly CatalogBrowserTab[] => [
     { id: 'marketplace', label: 'Discover' },
     { id: 'yours', label: 'Installed' },
-    ...(props.skills ? [{ id: 'skills', label: 'Skills', kind: 'supplemental' as const }] : []),
+    ...(props.skills?.installed
+      ? [{ id: 'skills', label: 'Skills', kind: 'supplemental' as const }]
+      : []),
     ...(props.navigation
       ? [
           {
@@ -752,11 +749,7 @@ export function PluginsDialog(props: {
             <Show when={props.skills}>
               {(skills) => (
                 <Suspense fallback={<p role="status">Loading skills…</p>}>
-                  <SkillsPane
-                    client={skills().client}
-                    workspaceId={skills().workspaceId}
-                    installed={skills().installed}
-                  />
+                  <Show when={skills().installed}>{(read) => <SkillsPane read={read()} />}</Show>
                 </Suspense>
               )}
             </Show>

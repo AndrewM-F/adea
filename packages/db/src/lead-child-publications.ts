@@ -1,3 +1,4 @@
+import { leadPublicationRefusals } from './schema/lead-publication-refusals'
 import { and, eq } from 'drizzle-orm'
 import {
   isRetainedChildFailureCode,
@@ -99,6 +100,18 @@ export function publishLeadChildTerminal(
           row.runtimeSessionId !== binding.runtimeSessionId
         )
           throw new Error('CHILD_PUBLICATION_WITHHELD')
+
+        // The runtime row and canonical channel locks serialize this with refusal retention.
+        const [refused] = await publicationTx
+          .select({ id: leadPublicationRefusals.intentId })
+          .from(leadPublicationRefusals)
+          .where(
+            and(
+              eq(leadPublicationRefusals.intentId, admitted.id),
+              eq(leadPublicationRefusals.subject, evidence.delegationId)
+            )
+          )
+        if (refused) throw new Error('PUBLICATION_WITHHELD')
         // A sealed conclusion belongs to this turn's prompt, as its answer does.
         if (evidence.sealedConclusion && evidence.sealedConclusion.messageId !== admitted.messageId)
           throw new Error('CHILD_PUBLICATION_WITHHELD')

@@ -2,10 +2,9 @@
  * Work that must finish after the response without holding it up.
  *
  * The Worker entry captures the runtime's `waitUntil` (from
- * `cloudflare:workers`), so the isolate stays alive until the task settles.
- * Outside the Worker (Bun tests, scripts) nothing is captured and the task
- * simply runs detached. A task never rejects into the caller: failures are
- * the task's own to log.
+ * `cloudflare:workers`), so the isolate stays alive until the work settles.
+ * Outside the Worker (Bun tests, scripts) nothing is captured and the work
+ * simply runs detached.
  *
  * No `server-only` marker: Bun-run unit tests import this module directly,
  * and the compiled client-boundary guard keeps `src/server` out of browsers.

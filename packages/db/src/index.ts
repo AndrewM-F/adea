@@ -633,3 +633,8 @@ export {
   withdrawSimAccess,
   type SimAllowlistScope,
 } from './sim-allowlist'
+
+export {
+  retainLeadPublicationRefusal,
+  readLeadPublicationRefusals,
+} from './lead-publication-refusals'

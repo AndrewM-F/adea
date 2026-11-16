@@ -59,9 +59,6 @@ import type {
   ApiArchivedWorkspacesResponse,
   ApiArtifactCreateInput,
   ApiArtifactResponse,
-  ApiCatalogLifecycleInput,
-  ApiCatalogLifecycleResponse,
-  ApiCatalogListResponse,
   ApiChannelResponse,
   ApiClientOptions,
   ApiContentRefCreateInput,
@@ -74,8 +71,6 @@ import type {
   ApiGroupSelection,
   ApiGroupSharingScope,
   ApiGroupStandingResponse,
-  ApiMarketplaceCatalogPage,
-  ApiMarketplaceCatalogResponse,
   ApiMarketplaceInstallInput,
   ApiMarketplaceInstallResponse,
   ApiMarketplaceInstallationResponse,
@@ -99,8 +94,6 @@ import type {
   ApiProviderKeyRotateInput,
   ApiProviderKeysResponse,
   ApiReadStateResponse,
-  ApiSkillPublishInput,
-  ApiSkillPublishResponse,
   ApiTaskCommand,
   ApiTaskCreateInput,
   ApiTaskResponse,
@@ -192,7 +185,8 @@ function machineObserves(turn: ApiLeadTurnStatus) {
   if (turn.state === 'dispatch_pending') return true
   if (!turn.dispatchId) return false
   return (
-    !SETTLED_LEAD_STATES.has(turn.state) || (turn.state === 'completed' && !turn.publishedMessageId)
+    !SETTLED_LEAD_STATES.has(turn.state) ||
+    (turn.state === 'completed' && !turn.publishedMessageId && !turn.publicationRefusal)
   )
 }
 
@@ -369,28 +363,6 @@ export class AgentHqApiClient {
     )
   }
 
-  async getMarketplaceCatalog(
-    workspaceId: string,
-    page: ApiMarketplaceCatalogPage = {}
-  ): Promise<ApiMarketplaceCatalogResponse> {
-    // Streaming proxies forward the Control Plane envelope verbatim, so the
-    // payload can arrive wrapped in `data` instead of unwrapped.
-    const parsed: unknown = await this.request<unknown>('/marketplace/catalog', {
-      body: JSON.stringify({ ...page, workspaceId }),
-      headers: { 'Content-Type': 'application/json' },
-      method: 'POST',
-    })
-    if (
-      parsed !== null &&
-      typeof parsed === 'object' &&
-      'data' in parsed &&
-      parsed.data !== undefined
-    ) {
-      return parsed.data as ApiMarketplaceCatalogResponse
-    }
-    return parsed as ApiMarketplaceCatalogResponse
-  }
-
   async requestMarketplaceInstall(
     workspaceId: string,
     input: ApiMarketplaceInstallInput
@@ -534,41 +506,6 @@ export class AgentHqApiClient {
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/runtime-nodes/${encodeURIComponent(runtimeNodeId)}/connections${query}`,
       { signal }
-    )
-  }
-
-  /** Workspace Skills in the Control Plane catalog (ADR 0013). */
-  async listWorkspaceSkills(workspaceId: string, cursor?: string): Promise<ApiCatalogListResponse> {
-    return this.request(controlPlanePath(workspaceId, 'skills', cursor))
-  }
-
-  async listWorkspaceAgentProfiles(
-    workspaceId: string,
-    cursor?: string
-  ): Promise<ApiCatalogListResponse> {
-    return this.request(controlPlanePath(workspaceId, 'skills/profiles', cursor))
-  }
-
-  async publishWorkspaceSkill(
-    workspaceId: string,
-    input: ApiSkillPublishInput
-  ): Promise<ApiSkillPublishResponse> {
-    return this.postJson(controlPlanePath(workspaceId, 'skills'), input)
-  }
-
-  /** Deprecate or revoke a workspace-owned skill or agent profile. */
-  async changeWorkspaceCatalogLifecycle(
-    workspaceId: string,
-    target: Readonly<{ kind: 'profile' | 'skill'; id: string; action: 'deprecate' | 'revoke' }>,
-    input: ApiCatalogLifecycleInput
-  ): Promise<ApiCatalogLifecycleResponse> {
-    const collection = target.kind === 'profile' ? 'skills/profiles' : 'skills'
-    return this.postJson(
-      controlPlanePath(
-        workspaceId,
-        `${collection}/${encodeURIComponent(target.id)}/${target.action}`
-      ),
-      input
     )
   }
 
@@ -2061,8 +1998,8 @@ export class AgentHqApiClient {
   }
 }
 
-function controlPlanePath(workspaceId: string, path: string, cursor?: string) {
-  return `/workspaces/${encodeURIComponent(workspaceId)}/${path}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`
+function controlPlanePath(workspaceId: string, path: string) {
+  return `/workspaces/${encodeURIComponent(workspaceId)}/${path}`
 }
 
 export function createApiClient(options?: ApiClientOptions): AgentHqApiClient {

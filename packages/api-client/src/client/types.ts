@@ -387,7 +387,8 @@ export type ApiMarketplaceCatalogResponse = Readonly<{
   catalogId: string
   releaseId: string
   state: 'ready' | 'stale'
-  artifacts: Readonly<{
+  /** Absent when the read named this snapshot as already known (`knownCatalogId`). */
+  artifacts?: Readonly<{
     'catalog.v1.json': string
     'catalog-latest.v1.json': string
     'catalog-summary.v1.json': string
@@ -414,9 +415,6 @@ export type ApiMarketplaceCatalogResponse = Readonly<{
   /** Present while more installations remain; pass `nextCursor` back as `cursor`. */
   installationsPage?: Readonly<{ nextCursor?: string }>
 }>
-
-/** One page of a catalog read's installations (at most 100 each). */
-export type ApiMarketplaceCatalogPage = Readonly<{ cursor?: string; limit?: number }>
 
 export type ApiMarketplaceInstallInput = Readonly<{
   pluginId: string
@@ -479,67 +477,6 @@ export type ApiMarketplaceUninstallResponse = Readonly<{
 export type ApiDesktopSessionCredential = Readonly<{
   credential: string
   sessionId: string
-}>
-
-/**
- * Workspace catalog (ADR 0013): Skills and agent profiles visible to the
- * workspace through the Control Plane. `owner: 'system'` items are read-only.
- */
-export type ApiCatalogLifecycle = 'deprecated' | 'draft' | 'published' | 'revoked' | 'superseded'
-
-export type ApiCatalogVersion = Readonly<{
-  versionId: string
-  /** Semantic version for a skill; the integer version for a profile. */
-  version: string
-  revision: number
-  lifecycle: ApiCatalogLifecycle
-  contentDigest: string
-  createdAt: string
-  reason?: string
-}>
-
-export type ApiCatalogItem = Readonly<{
-  id: string
-  kind: 'profile' | 'skill'
-  displayName: string
-  owner: 'system' | 'workspace'
-  readOnly: boolean
-  createdAt: string
-  latestVersion?: ApiCatalogVersion
-}>
-
-export type ApiCatalogListResponse = Readonly<{
-  /** Whether the caller may publish, deprecate and revoke (owner/admin). */
-  canManage: boolean
-  items: readonly ApiCatalogItem[]
-  nextCursor?: string
-}>
-
-export type ApiCatalogLifecycleInput = Readonly<{
-  idempotencyKey: string
-  reason: string
-  /** Both or neither: target one version at a revision instead of every version. */
-  versionId?: string
-  expectedRevision?: number
-}>
-
-export type ApiCatalogLifecycleResponse = Readonly<{
-  item: ApiCatalogItem
-  changed: readonly ApiCatalogVersion[]
-}>
-
-export type ApiSkillPublishInput = Readonly<{
-  idempotencyKey: string
-  /** Omitted to create a new skill; set to publish a new version of one. */
-  skillId?: string
-  displayName: string
-  manifest: Readonly<Record<string, unknown>>
-  content: Readonly<Record<string, unknown>>
-}>
-
-export type ApiSkillPublishResponse = Readonly<{
-  item: ApiCatalogItem
-  version: ApiCatalogVersion
 }>
 
 /**

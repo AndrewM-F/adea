@@ -259,13 +259,16 @@ describe('workspace event stream: request-scoped client lifecycle', () => {
     let appended = false
     ctl.behavior.poll = async (after) =>
       appended && after < 7 ? [{ workspaceSequence: 7 }] : ([] as unknown[])
-    ctl.behavior.authorize = async (call) => ({ allowed: call < 2 })
+    // A busy runner may reach reauthorization before its first poll. Keep membership
+    // until the event has actually been delivered and marked, then end the stream.
+    ctl.behavior.authorize = async () => ({ allowed: opsOn('mark') === 0 })
     appended = true
     const stream = await connect(workspaceId)
     await stream.done
 
     expect(stream.text()).toContain('workspace.withheld')
     expect(stream.text()).toContain('"workspaceSequence":7')
+    expect(stream.text()).toContain('"reason":"membership-revoked"')
     expect(opsOn('mark')).toBe(1)
     expect(closes()).toEqual([1])
   })

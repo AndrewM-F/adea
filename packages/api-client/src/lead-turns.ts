@@ -91,6 +91,20 @@ export type ApiLeadTurnStatus = Readonly<{
   observedAt?: string
   cancelRequestedAt?: string
   publishedMessageId?: string
+  /** An attested, retained final refusal of this turn's publication. */
+  childPublicationRefusals?: readonly Readonly<{
+    delegationId: string
+    code: 'PI_CHILD_PUBLICATION_REFUSED'
+    reasonCode: string
+    refusalId: string
+    refusedAt?: string
+  }>[]
+  publicationRefusal?: Readonly<{
+    code: 'PI_LEAD_PUBLICATION_REFUSED'
+    reasonCode: string
+    refusalId: string
+    refusedAt?: string
+  }>
 }>
 /**
  * Where a turn's prepare waits when its machine is offline, as this browser keeps it: queued until

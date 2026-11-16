@@ -66,54 +66,32 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   - `projectIds: [<mapped prj_>]`, or `[]` for workspace routes;
   - only the scopes the route needs.
 
-  | Call                                   | Scopes                     | `projectIds` |
-  | -------------------------------------- | -------------------------- | ------------ |
-  | Marketplace catalog, installation get  | `marketplace:read`         | `[]`         |
-  | Marketplace install                    | `marketplace:install`      | `[]`         |
-  | Marketplace installation uninstall     | `marketplace:uninstall`    | `[]`         |
-  | Project-state initialization           | `project-state:initialize` | `[<prj_>]`   |
-  | Workspace skills and profiles: list    | `catalog:read`             | `[]`         |
-  | Exact Agent profile/version inspection | `catalog:read`             | `[]`         |
-  | Agent profile approval/resolution      | `profile:resolve`          | `[]`         |
-  | Workspace skill publish                | `catalog:publish`          | `[]`         |
-  | Skill/profile deprecate, revoke        | `catalog:manage`           | `[]`         |
+  | Call                                        | Scopes                     | `projectIds` |
+  | ------------------------------------------- | -------------------------- | ------------ |
+  | Marketplace catalog, installation get, list | `marketplace:read`         | `[]`         |
+  | Marketplace install                         | `marketplace:install`      | `[]`         |
+  | Marketplace installation uninstall          | `marketplace:uninstall`    | `[]`         |
+  | Project-state initialization                | `project-state:initialize` | `[<prj_>]`   |
 
   The Control Plane trusted keys (`CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS`)
   carry only `keyId` and `publicKey`; they do not restrict scopes. Each route
   checks the scopes the signed claims carry, so adding a scope here needs no
   Control Plane configuration change.
 
-- **Project state.** Creating an Adea project initializes revision 0 of its
-  Control Plane project state (`POST /v1/project-states/initialize`) so cloud
-  executions for the project can validate
-  (`apps/web/src/server/control-plane-project-state.ts`). It runs after the
-  project row commits and after the response, through the Worker's
-  `waitUntil`, in its own request scope and with a five-second timeout, so it
-  never fails or delays project creation. The envelope names the mapped
-  `wsp_` and `prj_`, the payload is `{}` with the SHA-256 of `{}` as its
-  hash, and the idempotency key is `project-state-init:<prj_>`, fixed per
-  project, so every retry replays the original. A `200` and
-  `409 PROJECT_STATE_ALREADY_INITIALIZED` both count as initialized; any other
-  outcome logs one `control_plane.project_state.initialize_failed` line
-  (project id, status, Control Plane error code; never the credential) and is
-  swallowed. `ensureControlPlaneProjectState` is the lazy path: a future
-  project-scoped Control Plane call awaits it first, so a project whose
-  initialization failed, or that predates this change, is initialized on
-  first use. No project-scoped call exists yet.
-
-- **Workspace Skills.** The catalog routes (Workspace settings › Skills)
-  speak contract major 4 (`/v1/catalog/{skills,profiles}/*`) and, like every
-  Control Plane route, run only under a signed credential for the caller's
-  own mapped workspace. Any member may read; publish, deprecate and revoke
-  need `workspace.update` (owners and admins). Proxy failures log one
-  `control_plane.admin.failed` line with the operation, status, a sanitized
-  code and the request id — never a body. The hosted Control Plane composes
-  no workspace catalog or profile resolver, so these routes, Agent profile
-  pin admission and the per-read Agent profile availability check answer
-  `503 CONTROL_PLANE_UNAVAILABLE` (or `unavailable`) without a round trip
-  unless the deployment sets `CONTROL_PLANE_WORKSPACE_CATALOG=enabled` for a
-  Control Plane that serves them. The device lead pin never needs the
-  catalog.
+- **Project state.** After a project is created, Adea attempts to initialize its mapped
+  Control Plane project state without delaying the response. The request uses a fixed per-project
+  idempotency key, a scoped credential, and a five-second timeout. Deployments that do not compose
+  the initialization service cannot complete this step; failures are logged without credentials
+  and do not fail project creation. The lazy initialization path remains available for a future
+  project-scoped call.
+- **Local-only Control Plane routes.** The hosted Control Plane does not
+  mount the workspace catalog (`/v1/catalog/*`), profile resolution
+  (`/v1/profiles/resolve`) or the
+  credential vault (`/v1/credentials/*`); it answers `404 NOT_FOUND`. Only a
+  Local Control Plane (pi-host) serves them, so Adea web calls none of them.
+  The only Agent profile pin Adea admits is the built-in device lead pin,
+  which the user's own Pi host publishes; any other pin is refused with
+  `503 CONTROL_PLANE_UNAVAILABLE` and reads as `unavailable`.
 - **Provider keys never reach a hosted Control Plane.** Model provider API
   keys (Workspace settings › Connections › Providers) live only in the
   vault of the Pi host on the workspace's machine. No Adea web route accepts
@@ -143,12 +121,9 @@ build has recorded hashes, not a GitHub OIDC provenance attestation.
   `wsp_`. Each workspace therefore has its own installations and idempotency
   namespace. The Control Plane keys installs by (workspace, key).
 - **No fallback.** There is no static-token path. A deployment without
-  `CONTROL_PLANE_SIGNING_KEY` has no Control Plane credential: marketplace
-  and Skills requests fail closed with
-  `503 CONTROL_PLANE_UNAVAILABLE` without calling the Control Plane, and
-  project-state initialization is skipped with a
-  `control_plane.project_state.initialize_skipped` debug line (the lazy path
-  initializes the project once a key is bound). If the key is set but the key
+  `CONTROL_PLANE_SIGNING_KEY` has no Control Plane credential: marketplace,
+  discovery and device sync requests fail closed with
+  `503 CONTROL_PLANE_UNAVAILABLE` without calling the Control Plane. If the key is set but the key
   id, issuer, key format or workspace mapping is invalid, requests fail
   closed the same way. `CONTROL_PLANE_SERVICE_TOKEN` and
   `CONTROL_PLANE_SCOPE_WORKSPACE_ID` are no longer read.

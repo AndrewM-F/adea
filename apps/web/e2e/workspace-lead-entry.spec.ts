@@ -49,6 +49,8 @@ type MountOptions = {
   nonMember?: boolean
   /** The Work lead already exists on the device profile. */
   availableLead?: boolean
+  /** The existing Work lead's pin instead of the device profile. */
+  leadProfile?: Readonly<{ id: string; version: string }>
 }
 type LeadState = {
   /** Work workspace lead (the primary fixture). */
@@ -92,7 +94,14 @@ function leadFor(workspaceId: string): Lead {
 async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadState> {
   const holds: Partial<Record<Hold, Promise<void>>> = {}
   const state: LeadState = {
-    lead: options.availableLead ? leadFor(workspace.id) : null,
+    lead: options.availableLead
+      ? {
+          ...leadFor(workspace.id),
+          ...(options.leadProfile
+            ? { profile: { ...options.leadProfile, state: 'available' } }
+            : {}),
+        }
+      : null,
     postsFail: 0,
     posts: 0,
     gets: 0,
@@ -132,40 +141,13 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
     if (/^\/api\/.*\/model-connections(\/|$)/.test(new URL(request.url()).pathname))
       state.modelConnectionRequests.push(request.url())
   })
-  // The Profile dropdown offers the workspace's approved profiles (a Control Plane route).
-  await page.route('**/api/workspaces/*/skills/profiles', (route) =>
-    route.fulfill({
-      contentType: 'application/json',
-      json: {
-        canManage: true,
-        items: [
-          {
-            createdAt: '2026-10-01T00:00:00.000Z',
-            displayName: 'Lead approved',
-            id: 'prf_lead_approved',
-            kind: 'profile',
-            latestVersion: {
-              contentDigest: 'sha256:lead-approved',
-              createdAt: '2026-10-01T00:00:00.000Z',
-              lifecycle: 'published',
-              revision: 1,
-              version: '1',
-              versionId: 'pfv_lead_v1',
-            },
-            owner: 'workspace',
-            readOnly: false,
-          },
-        ],
-      },
-    })
-  )
   await page.route('**/api/v1/workspaces/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
     const method = request.method()
     const profileRoute = /\/workspaces\/workspace-e2e\/agents\/([^/]+)\/profile$/.exec(url.pathname)
     if (profileRoute && method === 'POST') {
-      // The roster's Customize save: the named agent's profile becomes approved.
+      // The roster's Customize save: the named agent takes the chosen profile.
       const body = (request.postDataJSON?.() ?? {}) as { profileId: string; profileVersion: string }
       state.profileSaves += 1
       state.profileSaveAgentId = profileRoute[1]!
@@ -394,13 +376,16 @@ test('refreshing agent models in workspace settings reloads the lead status', as
   expect(state.posts).toBe(1)
 })
 
-test('an auto-provisioned lead reaches Customize, and its profile save updates the mounted status without a reload', async ({
+test('a lead left on a profile no machine runs switches back to Octy in Customize, and the save updates the mounted status without a reload', async ({
   page,
 }) => {
-  const state = await mountShell(page)
+  // A pin from before the workspace catalog was withdrawn: no machine runs it.
+  const state = await mountShell(page, {
+    availableLead: true,
+    leadProfile: { id: 'prf_lead_approved', version: 'pfv_lead_v1' },
+  })
   await openAgents(page)
-  await expect.poll(() => state.posts, { timeout: 30_000 }).toBe(1)
-  // The provisioned lead is a roster row, so Customize reaches the same agent.
+  // The lead is a roster row, so Customize reaches the same agent.
   const leadCard = page
     .getByRole('article')
     .filter({ has: page.getByRole('heading', { name: 'Workspace lead', exact: true }) })
@@ -408,6 +393,11 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
   // Only the lead carries the badge; the ordinary Agent does not.
   await expect(leadCard.getByText('Lead', { exact: true })).toBeVisible()
   await expect(page.getByRole('article').getByText('Lead', { exact: true })).toHaveCount(1)
+  await openAgentModels(page)
+  await expect(leadState(page)).toHaveAttribute('data-state', 'profile_not_on_device', {
+    timeout: 30_000,
+  })
+  await closeSettings(page)
 
   // Same-document marker: a reload would clear it.
   await page.evaluate(() => {
@@ -416,20 +406,24 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
   await leadCard.getByRole('button', { name: /^Customize / }).click()
   const form = page.locator('form.conventional-agent-customization')
   await form.getByRole('button', { name: 'Profile' }).click()
-  await page.getByRole('option', { name: /^Lead approved/ }).click()
+  await page.getByRole('option', { name: /^Octy/ }).click()
   await form.getByRole('button', { name: 'Save changes' }).click()
 
-  // The roster refetch and the status both settle on the saved profile, which no machine runs.
+  // The roster refetch and the status both settle on the device profile.
   await expect.poll(() => state.profileSaves).toBe(1)
   expect(state.profileSaveAgentId).toBe(state.lead?.id)
-  await expect(page.getByText('prf_lead_approved').first()).toBeVisible({ timeout: 30_000 })
+  expect(state.lead?.profile).toMatchObject({
+    id: DEVICE_LEAD_PROFILE_PIN.profileId,
+    version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+  })
+  await expect(leadCard.getByText('Octy · default').first()).toBeVisible({ timeout: 30_000 })
   await openAgentModels(page)
-  await expect(leadState(page)).toHaveAttribute('data-state', 'profile_not_on_device', {
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
     timeout: 30_000,
   })
   await closeSettings(page)
-  // Setup stayed idempotent and the document was never reloaded.
-  expect(state.posts).toBe(1)
+  // The lead already existed, so nothing was provisioned, and the document was never reloaded.
+  expect(state.posts).toBe(0)
   expect(
     await page.evaluate(() => (window as unknown as { journeyDocument?: string }).journeyDocument)
   ).toBe('same')

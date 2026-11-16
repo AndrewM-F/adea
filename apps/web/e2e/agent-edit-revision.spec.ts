@@ -10,6 +10,7 @@
 // 3. After a conflict, a refetch resumes from the revision the server reports rather
 //    than the revision the stale window opened, and the whole save lands.
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
 const workspace = {
@@ -131,10 +132,6 @@ async function mountAgentEdits(page: Page, fixture: Partial<Fixture> = {}): Prom
   )
 
   // Registered last, so it wins the route match; each branch keeps its own step.
-  // The catalog is a Control Plane route, outside the v1 API prefix.
-  await page.route('**/api/workspaces/*/skills/profiles', (route) =>
-    route.fulfill({ contentType: 'application/json', json: profileCatalog })
-  )
   await page.route('**/api/v1/workspaces/**', async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -197,29 +194,6 @@ async function mountAgentEdits(page: Page, fixture: Partial<Fixture> = {}): Prom
   return state
 }
 
-/** The workspace's approved profiles: the Profile dropdown offers each by name. */
-const profileCatalog = {
-  canManage: false,
-  items: [
-    {
-      createdAt: '2026-08-30T00:00:00.000Z',
-      displayName: 'Research v2',
-      id: 'profile-research',
-      kind: 'profile',
-      latestVersion: {
-        contentDigest: 'sha256:research-2',
-        createdAt: '2026-08-30T00:00:00.000Z',
-        lifecycle: 'published',
-        revision: 1,
-        version: '2',
-        versionId: 'pfv_01JABCDEF0123456789ABCDEFG',
-      },
-      owner: 'workspace',
-      readOnly: false,
-    },
-  ],
-}
-
 /** Picks a profile by name in the Customize form's Profile dropdown. */
 async function chooseProfile(page: Page, form: Locator, name: string) {
   await form.getByRole('button', { name: 'Profile' }).click()
@@ -266,7 +240,7 @@ test('a partial multi-step save keeps its completed step and reports the conflic
   const form = await openCustomization(page)
   await form.getByLabel('Name').fill('Renamed before placement')
   await form.getByLabel('Project').selectOption('project-product')
-  await chooseProfile(page, form, 'Research v2')
+  await chooseProfile(page, form, 'Octy')
   await form.getByRole('button', { name: 'Save changes' }).click()
 
   await expect(page.getByText(conflictNotice)).toBeVisible()
@@ -311,7 +285,7 @@ test('after a conflict a refetch resumes from the server revision and saves end 
   await expect(form.getByLabel('Name')).toHaveValue('Renamed elsewhere')
   await form.getByLabel('Name').fill('Renamed after refetch')
   await form.getByLabel('Project').selectOption('project-product')
-  await chooseProfile(page, form, 'Research v2')
+  await chooseProfile(page, form, 'Octy')
   await form.getByRole('button', { name: 'Save changes' }).click()
 
   // The save closes: every step was accepted from the refetched revision.
@@ -327,7 +301,8 @@ test('after a conflict a refetch resumes from the server revision and saves end 
   // The profile pin keeps its own revision, opened from the same refetched snapshot.
   expect(resubmitted[2]?.body).toMatchObject({
     expectedRevision: 0,
-    profileVersion: 'pfv_01JABCDEF0123456789ABCDEFG',
+    profileId: DEVICE_LEAD_PROFILE_PIN.profileId,
+    profileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion,
   })
   expect(fixture.server.agent).toMatchObject({ name: 'Renamed after refetch', revision: 3 })
 })

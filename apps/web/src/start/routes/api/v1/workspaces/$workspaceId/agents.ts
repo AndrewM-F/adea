@@ -6,11 +6,7 @@ import { applicationDatabase } from '../../../../../../server/database'
 import { isAgentProfilePin } from '../../../../../../server/agent-profile-request'
 import { admitAgentProfilePin } from '../../../../../../server/agent-profile-pin'
 import { withAgentProfileAvailability } from '../../../../../../server/agent-profile-availability'
-import {
-  adminCorrelation,
-  ControlPlaneProxyError,
-} from '../../../../../../server/control-plane-client'
-import { controlPlaneScopeResolver } from '../../../../../../server/control-plane-scope'
+import { ControlPlaneProxyError } from '../../../../../../server/control-plane-client'
 import {
   guardDesktopWorkspaceRequest,
   handleDesktopWorkspacePreflight,
@@ -33,11 +29,8 @@ async function get(request: Request, { params }: Context) {
   if (!(await authorizeWorkspace(resolution.principal, 'workspace.read', workspaceId)).allowed)
     return workspaceUnavailableResponse(request)
   return workspaceJsonResponse(
-    await withAgentProfileAvailability(
-      await listAgentsForUser(applicationDatabase(), workspaceId, resolution.principal),
-      adminCorrelation(request),
-      { resolveControlPlaneScope: controlPlaneScopeResolver(workspaceId) },
-      request.signal
+    withAgentProfileAvailability(
+      await listAgentsForUser(applicationDatabase(), workspaceId, resolution.principal)
     ),
     resolution,
     request,
@@ -84,9 +77,7 @@ async function post(request: Request, { params }: Context) {
   )
     return workspaceInvalidRequestResponse(request)
   try {
-    await admitAgentProfilePin(input, adminCorrelation(request), {
-      resolveControlPlaneScope: controlPlaneScopeResolver(workspaceId),
-    })
+    admitAgentProfilePin(input)
     const payload: ApiAgentResponse = {
       agent: await createAgent(applicationDatabase(), workspaceId, resolution.principal, input),
     }

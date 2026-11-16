@@ -9,7 +9,13 @@ import {
   sealAuthenticatedRelayResult,
   signAuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
-import { attestedLeadAnswers, relayedLeadCall } from '../src/server/lead-turn-relay'
+import {
+  attestedLeadAnswers,
+  LeadPublicationRefusal,
+  publicationRefusalMatches,
+  publicationRefusalFromAnswer,
+  relayedLeadCall,
+} from '../src/server/lead-turn-relay'
 import { LeadRuntimeRefusal } from '../src/server/lead-runtime-refusal'
 
 const workspaceId = `wsp_${'0'.repeat(26)}`
@@ -119,6 +125,131 @@ const check = (input: Partial<Parameters<typeof attestedLeadAnswers>[0]> & { ans
     ...input,
   })
 
+test('a refusal id binds the exact workspace, dispatch, preparation and child', () => {
+  const subject = {
+    workspaceId,
+    dispatchId: `dispatch_${'a'.repeat(32)}`,
+    preparationRef: `prep_${'b'.repeat(32)}`,
+  }
+  const lead = {
+    code: 'PI_LEAD_PUBLICATION_REFUSED' as const,
+    refusalId: 'sha256:abcc1f2ff62e8d01d83fc4995986abff063849c076b3aced9c1fa7e66db646b2',
+  }
+  const child = {
+    code: 'PI_CHILD_PUBLICATION_REFUSED' as const,
+    refusalId: 'sha256:65b0c8e23693ce74d48d5f23efa542bae075c75d8100c6affed109befc598f7c',
+  }
+  const delegationId = `dlg_${'0'.repeat(26)}`
+  expect(publicationRefusalMatches(lead, subject)).toBe(true)
+  expect(publicationRefusalMatches(child, { ...subject, delegationId })).toBe(true)
+  expect(
+    publicationRefusalMatches(lead, { ...subject, workspaceId: `wsp_${'1'.repeat(26)}` })
+  ).toBe(false)
+  expect(
+    publicationRefusalMatches(lead, { ...subject, dispatchId: `dispatch_${'c'.repeat(32)}` })
+  ).toBe(false)
+  expect(
+    publicationRefusalMatches(lead, { ...subject, preparationRef: `prep_${'c'.repeat(32)}` })
+  ).toBe(false)
+  expect(
+    publicationRefusalMatches(child, { ...subject, delegationId: `dlg_${'1'.repeat(26)}` })
+  ).toBe(false)
+  expect(publicationRefusalMatches(child, subject)).toBe(false)
+  expect(publicationRefusalMatches(lead, { ...subject, delegationId })).toBe(false)
+})
+
+test('a signed refusal replayed for another dispatch fails the subject match', async () => {
+  const w = await world()
+  const operation = 'pi-durable.lead.publication.current'
+  const signed = await w.answer(operation, {
+    status: 409,
+    body: {
+      error: {
+        code: 'PI_LEAD_PUBLICATION_REFUSED',
+        class: 'conflict',
+        retryable: false,
+        details: {
+          reasonCode: 'RUN_NOT_COMPLETED',
+          diagnostics: {
+            refusalId: 'sha256:abcc1f2ff62e8d01d83fc4995986abff063849c076b3aced9c1fa7e66db646b2',
+          },
+        },
+      },
+    },
+  })
+  const attested = await check({ answers: [signed], keyring: w.keyring, primary: w.primary })
+  const refusal = publicationRefusalFromAnswer(operation, attested!.answers.get(operation)!)!
+  const subject = {
+    workspaceId,
+    dispatchId: `dispatch_${'a'.repeat(32)}`,
+    preparationRef: `prep_${'b'.repeat(32)}`,
+  }
+  expect(publicationRefusalMatches(refusal, subject)).toBe(true)
+  expect(
+    publicationRefusalMatches(refusal, { ...subject, dispatchId: `dispatch_${'c'.repeat(32)}` })
+  ).toBe(false)
+})
+
+test('only attested final publication refusals retain bounded lead and child diagnostics', async () => {
+  const w = await world()
+  const refusalId = `sha256:${'a'.repeat(64)}`
+  for (const [operation, code, method] of [
+    [
+      'pi-durable.lead.publication.current',
+      'PI_LEAD_PUBLICATION_REFUSED',
+      'getPiDurableLeadPublication',
+    ],
+    [
+      'pi-durable.child.publication.current',
+      'PI_CHILD_PUBLICATION_REFUSED',
+      'getPiDurableChildPublication',
+    ],
+  ] as const) {
+    const reply = await w.answer(operation, {
+      status: 409,
+      body: {
+        error: {
+          code,
+          class: 'conflict',
+          retryable: false,
+          details: {
+            reasonCode: 'RUN_NOT_COMPLETED',
+            diagnostics: { refusalId, refusedAt: issuedAt },
+          },
+        },
+      },
+    })
+    const attested = await check({ answers: [reply], keyring: w.keyring, primary: w.primary })
+    expect(publicationRefusalFromAnswer(operation, attested!.answers.get(operation)!)).toEqual({
+      code,
+      reasonCode: 'RUN_NOT_COMPLETED',
+      refusalId,
+      refusedAt: issuedAt,
+    })
+    const call = relayedLeadCall(attested!.answers)
+    await expect(call(method, operation, {}, 'execution:read')).rejects.toBeInstanceOf(
+      LeadPublicationRefusal
+    )
+    expect(
+      publicationRefusalFromAnswer(operation, { status: 503, body: { error: { code } } })
+    ).toBeUndefined()
+    await expect(
+      relayedLeadCall(new Map([[operation, { status: 503, body: { error: { code } } }]]))(
+        method,
+        operation,
+        {},
+        'execution:read'
+      )
+    ).rejects.toThrow('RUNTIME_UNAVAILABLE')
+    expect(
+      publicationRefusalFromAnswer(operation, {
+        status: 409,
+        body: { error: { code, details: { reasonCode: 'bad', diagnostics: { refusalId } } } },
+      })
+    ).toBeUndefined()
+  }
+})
+
 test('Adea records only answers the workspace machine signed, recently, with the presented text', async () => {
   const w = await world()
   const status = await w.answer('pi-durable.lead.status', {
@@ -127,6 +258,10 @@ test('Adea records only answers the workspace machine signed, recently, with the
   })
   const answers = await check({ answers: [status], keyring: w.keyring, primary: w.primary })
   expect(answers?.deviceId).toBe(deviceId)
+  expect(answers?.evidence.get('pi-durable.lead.status')).toEqual({
+    result: status.result,
+    plaintext: status.plaintext,
+  })
   expect(answers?.answers.get('pi-durable.lead.status')).toEqual({
     status: 200,
     body: { data: { ok: 1 } },
@@ -200,6 +335,68 @@ test('a relayed refusal keeps only the agreed readiness reason', async () => {
   ).rejects.toThrow('RUNTIME_UNAVAILABLE')
 })
 
+test('retained refusal proof excludes unsigned envelope extras and rejects extra plaintext', async () => {
+  const w = await world()
+  const operation = 'pi-durable.lead.publication.current'
+  const reply = {
+    status: 409,
+    body: {
+      contractVersion: { major: 3, minor: 0 },
+      requestId: `req_${'0'.repeat(26)}`,
+      correlation: { traceId: `trc_${'0'.repeat(26)}` },
+      meta: { requestId: 'req-1', correlationId: 'req-1' },
+      error: {
+        code: 'PI_LEAD_PUBLICATION_REFUSED',
+        class: 'conflict',
+        retryable: false,
+        source: 'workflow',
+        message: 'Lead publication was refused for good',
+        details: {
+          reasonCode: 'RUN_NOT_COMPLETED',
+          diagnostics: { refusalId: `sha256:${'a'.repeat(64)}`, refusedAt: issuedAt },
+        },
+      },
+    },
+  }
+  const signed = await w.answer(operation, reply)
+  const decorated = { ...signed, result: { ...signed.result, extra: 'private-data' } }
+  expect(
+    await check({ answers: [decorated], keyring: w.keyring, primary: w.primary })
+  ).toBeUndefined()
+  const accepted = await check({ answers: [signed], keyring: w.keyring, primary: w.primary })
+  expect(accepted?.evidence.has(operation)).toBe(true)
+  const unsafe = await w.answer(operation, { ...reply, extra: 'private-data' })
+  const rejected = await check({ answers: [unsafe], keyring: w.keyring, primary: w.primary })
+  expect(rejected?.answers.has(operation)).toBe(true)
+  expect(rejected?.evidence.has(operation)).toBe(false)
+  const unsafeDetails = await w.answer(operation, {
+    ...reply,
+    body: {
+      ...reply.body,
+      error: {
+        ...reply.body.error,
+        details: { ...reply.body.error.details, extra: 'private-data' },
+      },
+    },
+  })
+  const rejectedDetails = await check({
+    answers: [unsafeDetails],
+    keyring: w.keyring,
+    primary: w.primary,
+  })
+  expect(rejectedDetails?.evidence.has(operation)).toBe(false)
+  const unsafeMessage = await w.answer(operation, {
+    ...reply,
+    body: { ...reply.body, error: { ...reply.body.error, message: 'private-data' } },
+  })
+  const rejectedMessage = await check({
+    answers: [unsafeMessage],
+    keyring: w.keyring,
+    primary: w.primary,
+  })
+  expect(rejectedMessage?.evidence.has(operation)).toBe(false)
+})
+
 test('answers about several children are kept per child and given to the call about that child', async () => {
   const w = await world()
   const first = `dlg_${'A'.repeat(26)}`
@@ -233,6 +430,38 @@ test('answers about several children are kept per child and given to the call ab
   expect(
     await check({ answers: [mislabeled], keyring: w.keyring, primary: w.primary })
   ).toBeUndefined()
+})
+
+test('only a refusal consumed by the requested child call is eligible for retention', async () => {
+  const first = `dlg_${'A'.repeat(26)}`
+  const extra = `dlg_${'B'.repeat(26)}`
+  const operation = 'pi-durable.child.publication.current'
+  const answer = {
+    status: 409,
+    body: {
+      error: {
+        code: 'PI_CHILD_PUBLICATION_REFUSED',
+        class: 'conflict',
+        retryable: false,
+        details: {
+          reasonCode: 'RUN_NOT_COMPLETED',
+          diagnostics: { refusalId: `sha256:${'a'.repeat(64)}` },
+        },
+      },
+    },
+  }
+  const consumed = new Set<string>()
+  const call = relayedLeadCall(
+    new Map([
+      [`${operation}#${first}`, answer],
+      [`${operation}#${extra}`, answer],
+    ]),
+    (key) => consumed.add(key)
+  )
+  await expect(
+    call('getPiDurableChildPublication', operation, { delegationId: first }, 'execution:read')
+  ).rejects.toBeInstanceOf(LeadPublicationRefusal)
+  expect([...consumed]).toEqual([`${operation}#${first}`])
 })
 
 test('one step carries one machine: answers from a second machine never mix in', async () => {

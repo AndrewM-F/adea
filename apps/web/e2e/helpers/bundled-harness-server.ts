@@ -63,26 +63,12 @@ const contentTypes: Record<string, string> = {
   '.woff2': 'font/woff2',
 }
 
-// @tailwindcss/postcss caches each stylesheet's compiler and scanner per process, keyed by file,
-// and an unchanged stylesheet only takes the classes new since its last scan: a second harness
-// build in the same Playwright worker got a stylesheet missing the classes the first one saw.
-// A comment unique to each build changes the stylesheet's input, which makes Tailwind rebuild it
-// in full.
+// Tailwind caches compilers per process by input path and the literal base option. Give each build
+// a distinct spelling of the same directory so its scanner emits the complete stylesheet again.
 let buildCount = 0
-function freshTailwindBuild(): Plugin {
-  const stamp = `/* adea harness build ${process.pid}-${++buildCount} */\n`
-  return {
-    name: 'adea-harness-fresh-tailwind',
-    enforce: 'pre',
-    transform(code, id) {
-      if (!id.split('?')[0]!.endsWith('.css') || !code.includes('tailwindcss')) return null
-      return { code: code + '\n' + stamp, map: null }
-    },
-  }
-}
 
 // The app's client compile, as apps/web/vite.config.ts applies it to the browser environment.
-function appConfig(root: string): InlineConfig {
+function appConfig(root: string, tailwindBase: string): InlineConfig {
   const betterAuthBrowserEnv: Plugin = {
     name: 'adea-better-auth-browser-env',
     enforce: 'pre',
@@ -95,7 +81,7 @@ function appConfig(root: string): InlineConfig {
   return {
     envPrefix: [],
     plugins: [...solidPlugins(), betterAuthBrowserEnv],
-    css: { postcss: { plugins: [tailwindcss()] } },
+    css: { postcss: { plugins: [tailwindcss({ base: tailwindBase, optimize: false })] } },
     resolve: {
       dedupe: ['solid-js'],
       alias: [
@@ -137,14 +123,14 @@ export async function buildHarnesses(
   }))
   try {
     const compile: InlineConfig = options.app
-      ? appConfig(root)
+      ? appConfig(root, process.cwd() + '/.'.repeat(++buildCount))
       : {
           plugins: [solid()],
           resolve: { dedupe: ['solid-js'], conditions: ['solid', 'browser', 'development'] },
         }
     await build({
       ...compile,
-      plugins: [freshTailwindBuild(), ...(compile.plugins ?? [])],
+      plugins: compile.plugins,
       configFile: false,
       root,
       cacheDir,

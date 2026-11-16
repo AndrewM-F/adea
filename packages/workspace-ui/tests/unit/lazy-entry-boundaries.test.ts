@@ -61,7 +61,7 @@ function staticClosure(entry: string): Set<string> {
   return seen
 }
 
-const catalogPanes = ['skills-pane', 'providers-pane']
+const catalogPanes = ['providers-pane']
 const hostPanes = ['runtime-nodes-pane', 'lead-model-pane']
 const leadChat = ['lead-turn-controls', 'lead-model-request']
 const entries = ['lead-chat', 'control-plane-catalog', 'control-plane-hosts']

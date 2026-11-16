@@ -1,30 +1,46 @@
 import type { ApiAgentProfileInput, ApiAgentResponse } from '@adea-ai/api-client'
-import type { AgentSummary, UserPrincipalRef } from '@adea-ai/types'
-import type { AdminRouteDependencies } from './control-plane-admin-routes'
-import { ControlPlaneProxyError, adminCorrelation } from './control-plane-client'
+import type { AgentSummary, UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
+import { ControlPlaneProxyError } from './control-plane-client'
 import { admitAgentProfilePin } from './agent-profile-pin'
 import { parseAgentProfileChange } from './agent-profile-request'
+import type { WorkspacePrincipalResolution } from './workspace-principal'
 
-type Dependencies = AdminRouteDependencies &
-  Readonly<{
-    read(
-      workspaceId: string,
-      agentId: string,
-      principal: UserPrincipalRef
-    ): Promise<AgentSummary | null>
-    persist(
-      workspaceId: string,
-      agentId: string,
-      principal: UserPrincipalRef,
-      input: ApiAgentProfileInput
-    ): Promise<AgentSummary>
-  }>
+type AgentProfileRouteDependencies = Readonly<{
+  /** Desktop-origin guard; a rejection response short-circuits the route. */
+  guard(request: Request): Response | null | undefined
+  resolvePrincipal(request: Request): Promise<WorkspacePrincipalResolution | null>
+  authorize(
+    principal: UserPrincipalRef,
+    permission: WorkspacePermission,
+    workspaceId: string
+  ): Promise<boolean>
+  json(
+    payload: unknown,
+    resolution: WorkspacePrincipalResolution,
+    request: Request,
+    init?: ResponseInit
+  ): Response
+  unavailable(request: Request, status?: number): Response
+  invalid(request: Request): Response
+  failure(request: Request, code: string, message: string, status: number): Response
+  read(
+    workspaceId: string,
+    agentId: string,
+    principal: UserPrincipalRef
+  ): Promise<AgentSummary | null>
+  persist(
+    workspaceId: string,
+    agentId: string,
+    principal: UserPrincipalRef,
+    input: ApiAgentProfileInput
+  ): Promise<AgentSummary>
+}>
 
 export async function handleAgentProfileChange(
   request: Request,
   workspaceId: string,
   agentId: string,
-  dependencies: Dependencies
+  dependencies: AgentProfileRouteDependencies
 ): Promise<Response> {
   const refused = dependencies.guard(request)
   if (refused) return refused
@@ -54,7 +70,7 @@ export async function handleAgentProfileChange(
       409
     )
   try {
-    await admitAgentProfilePin(input, adminCorrelation(request), dependencies.hop(workspaceId))
+    admitAgentProfilePin(input)
     const payload: ApiAgentResponse = {
       agent: await dependencies.persist(workspaceId, agentId, resolution.principal, input),
     }

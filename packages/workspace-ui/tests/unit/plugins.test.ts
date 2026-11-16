@@ -27,11 +27,7 @@ import type { RegistryArtifactBundle, RegistryCatalog } from '../../src/marketpl
 
 const refusingProvider = (status: number) =>
   createRegistryPluginsProvider({
-    client: {
-      getMarketplaceCatalog: async () => {
-        throw Object.assign(new Error('Workspace unavailable'), { status })
-      },
-    } as unknown as AgentHqApiClient,
+    client: marketplaceClient({ catalog: () => new Response('', { status }) }),
     getWorkspaceId: () => 'local-workspace',
     getUserId: () => null,
   })
@@ -46,6 +42,46 @@ function pagedInstallation(n: number) {
   }
 }
 
+type MarketplaceRoute = (
+  body: Record<string, unknown>,
+  headers: Headers
+) => unknown | Promise<unknown>
+
+/**
+ * A client whose marketplace reads answer from `routes`; the reads go over `syncTransport`. A route
+ * answer that is a Response is sent as it is, anything else as JSON. Installations default to none.
+ */
+function marketplaceClient(
+  routes: Readonly<{ catalog: MarketplaceRoute; installations?: MarketplaceRoute }>,
+  methods: Readonly<Record<string, unknown>> = {}
+): AgentHqApiClient {
+  const answer = async (route: MarketplaceRoute, init: RequestInit | undefined) => {
+    const value = await route(JSON.parse(String(init?.body)), new Headers(init?.headers))
+    return value instanceof Response ? value : Response.json(value)
+  }
+  return {
+    ...methods,
+    syncTransport: () => ({
+      authHeaders: () => ({}),
+      baseUrl: '/api',
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url === '/api/marketplace/catalog') return answer(routes.catalog, init)
+        if (url === '/api/marketplace/installations/list')
+          return answer(routes.installations ?? (() => ({ installations: [] })), init)
+        return new Response(null, { status: 404 })
+      }) as typeof fetch,
+    }),
+  } as unknown as AgentHqApiClient
+}
+
+async function waitFor(condition: () => boolean) {
+  for (let tries = 0; !condition(); tries += 1) {
+    if (tries > 200) throw new Error('condition not met')
+    await new Promise((resolve) => setTimeout(resolve, 1))
+  }
+}
+
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void
   const promise = new Promise<T>((complete) => {
@@ -54,9 +90,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-async function fixtureArtifacts(
-  options: { catalogIndexUrl?: string; agentPlugins?: Record<string, string> } = {}
-): Promise<{
+async function fixtureArtifacts(options: { agentPlugins?: Record<string, string> } = {}): Promise<{
   artifacts: RegistryArtifactBundle
   catalog: RegistryCatalog
 }> {
@@ -120,7 +154,6 @@ async function fixtureArtifacts(
     categories: ['productivity'],
     catalogId,
     schemaVersion: 1,
-    ...(options.catalogIndexUrl === undefined ? {} : { catalogIndexUrl: options.catalogIndexUrl }),
   })
   const compatibilityText = JSON.stringify({ catalogId, plugins: [], schemaVersion: 1 })
   const lockText = JSON.stringify({ catalogId, schemaVersion: 1, sources: [] })
@@ -137,7 +170,6 @@ async function fixtureArtifacts(
   const integrityText = JSON.stringify({ catalogId, files: integrityFiles, schemaVersion: 1 })
   return {
     artifacts: {
-      'catalog-latest.v1.json': catalogText,
       'catalog-summary.v1.json': summaryText,
       'catalog.v1.json': catalogText,
       'categories.v1.json': categoriesText,
@@ -177,7 +209,7 @@ describe('registry marketplace catalog', () => {
     expect(verified.releaseId).toBe(fixture.catalog.catalogId)
   })
 
-  test('rejects a tampered artifact and a non-identical latest pointer', async () => {
+  test('rejects a tampered artifact', async () => {
     const fixture = await fixtureArtifacts()
     await expect(
       verifyRegistryArtifacts({
@@ -185,9 +217,6 @@ describe('registry marketplace catalog', () => {
         'catalog.v1.json': `${fixture.artifacts['catalog.v1.json']}\n`,
       })
     ).rejects.toThrow('digest mismatch')
-    await expect(
-      verifyRegistryArtifacts({ ...fixture.artifacts, 'catalog-latest.v1.json': '{}' })
-    ).rejects.toThrow('byte-identical')
   })
 
   test('accepts a release that also publishes consumer shards and brand marks', async () => {
@@ -297,25 +326,28 @@ describe('registry marketplace catalog', () => {
   test('loads the registry through the provider and submits the exact release request', async () => {
     const fixture = await fixtureArtifacts()
     const requests: unknown[] = []
-    const client = {
-      getMarketplaceCatalog: async () => ({
-        artifacts: fixture.artifacts,
-        catalogId: fixture.catalog.catalogId,
-        installations: [],
-        releaseId: fixture.catalog.catalogId,
-        state: 'ready' as const,
-      }),
-      requestMarketplaceInstall: async (_workspaceId: string, input: unknown) => {
-        requests.push(input)
-        return {
-          canonicalContentDigest: `sha256:${'b'.repeat(64)}`,
-          installationId: 'installation-1',
-          message: 'pending authorization',
-          releaseId: `release:${'c'.repeat(64)}`,
-          state: 'pending-authorization' as const,
-        }
+    const client = marketplaceClient(
+      {
+        catalog: () => ({
+          artifacts: fixture.artifacts,
+          catalogId: fixture.catalog.catalogId,
+          releaseId: fixture.catalog.catalogId,
+          state: 'ready' as const,
+        }),
       },
-    } as unknown as AgentHqApiClient
+      {
+        requestMarketplaceInstall: async (_workspaceId: string, input: unknown) => {
+          requests.push(input)
+          return {
+            canonicalContentDigest: `sha256:${'b'.repeat(64)}`,
+            installationId: 'installation-1',
+            message: 'pending authorization',
+            releaseId: `release:${'c'.repeat(64)}`,
+            state: 'pending-authorization' as const,
+          }
+        },
+      }
+    )
     const provider = createRegistryPluginsProvider({
       client,
       getWorkspaceId: () => 'workspace-1',
@@ -347,23 +379,26 @@ describe('registry marketplace catalog', () => {
       agentPlugins: { packageDigest: `sha256:${'d'.repeat(64)}`, status: 'portable' },
     })
     const calls: string[] = []
-    const client = {
-      getMarketplaceCatalog: async () => ({
-        artifacts: fixture.artifacts,
-        catalogId: fixture.catalog.catalogId,
-        installations: [],
-        releaseId: fixture.catalog.catalogId,
-        state: 'ready' as const,
-      }),
-      requestMarketplaceInstallPlan: async () => {
-        calls.push('install-plan')
-        throw new Error('404')
+    const client = marketplaceClient(
+      {
+        catalog: () => ({
+          artifacts: fixture.artifacts,
+          catalogId: fixture.catalog.catalogId,
+          releaseId: fixture.catalog.catalogId,
+          state: 'ready' as const,
+        }),
       },
-      requestMarketplaceInstall: async () => {
-        calls.push('install')
-        throw new Error('not reached')
-      },
-    } as unknown as AgentHqApiClient
+      {
+        requestMarketplaceInstallPlan: async () => {
+          calls.push('install-plan')
+          throw new Error('404')
+        },
+        requestMarketplaceInstall: async () => {
+          calls.push('install')
+          throw new Error('not reached')
+        },
+      }
+    )
     const provider = createRegistryPluginsProvider({
       client,
       getWorkspaceId: () => 'workspace-1',
@@ -390,22 +425,26 @@ describe('registry marketplace catalog', () => {
     }
     const uninstalls: [string, string][] = []
     let reported: string = installation.installationId
-    const client = {
-      getMarketplaceCatalog: async () => ({
-        artifacts: fixture.artifacts,
-        catalogId: fixture.catalog.catalogId,
-        installations: [installation],
-        releaseId: fixture.catalog.catalogId,
-        state: 'ready' as const,
-      }),
-      uninstallMarketplaceInstallation: async (workspaceId: string, installationId: string) => {
-        uninstalls.push([workspaceId, installationId])
-        return {
-          installation: { ...installation, installationId: reported, state: 'uninstalled' },
-          replayed: false,
-        }
+    const client = marketplaceClient(
+      {
+        catalog: () => ({
+          artifacts: fixture.artifacts,
+          catalogId: fixture.catalog.catalogId,
+          releaseId: fixture.catalog.catalogId,
+          state: 'ready' as const,
+        }),
+        installations: () => ({ installations: [installation] }),
       },
-    } as unknown as AgentHqApiClient
+      {
+        uninstallMarketplaceInstallation: async (workspaceId: string, installationId: string) => {
+          uninstalls.push([workspaceId, installationId])
+          return {
+            installation: { ...installation, installationId: reported, state: 'uninstalled' },
+            replayed: false,
+          }
+        },
+      }
+    )
     const provider = createRegistryPluginsProvider({
       client,
       getWorkspaceId: () => 'workspace-1',
@@ -452,20 +491,22 @@ describe('registry marketplace catalog', () => {
     const storage = installInMemoryStorage()
     let principal = 'user-a'
     const reads: Array<ReturnType<typeof deferred<{ principal: string }>>> = []
-    const client = {
-      getMarketplaceCatalog: async () => {
+    const client = marketplaceClient({
+      catalog: () => ({
+        artifacts: fixture.artifacts,
+        catalogId: fixture.catalog.catalogId,
+        releaseId: fixture.catalog.catalogId,
+        state: 'ready' as const,
+      }),
+      installations: async () => {
         const pending = deferred<{ principal: string }>()
         reads.push(pending)
         const scope = await pending.promise
         return {
-          artifacts: fixture.artifacts,
-          catalogId: fixture.catalog.catalogId,
           installations: [installation(scope.principal === 'user-a' ? 'install-a' : 'install-b')],
-          releaseId: fixture.catalog.catalogId,
-          state: 'ready' as const,
         }
       },
-    } as unknown as AgentHqApiClient
+    })
     const provider = createRegistryPluginsProvider({
       client,
       getWorkspaceId: () => 'workspace-1',
@@ -474,10 +515,10 @@ describe('registry marketplace catalog', () => {
 
     try {
       const userAList = provider.list()
-      expect(reads).toHaveLength(1)
+      await waitFor(() => reads.length === 1)
       principal = 'user-b'
       const userBList = provider.list()
-      expect(reads).toHaveLength(2)
+      await waitFor(() => reads.length === 2)
 
       reads[1]!.resolve({ principal: 'user-b' })
       const userBPlugins = await userBList
@@ -501,8 +542,8 @@ describe('registry marketplace catalog', () => {
   })
 
   test('follows the installation cursor until the Control Plane reports no next page', async () => {
-    // The Control Plane lists at most 100 installations per catalog read; a
-    // workspace with more must page or the App Library loses the rest.
+    // The Control Plane lists at most 100 installations per read; a workspace
+    // with more must page or the App Library loses the rest.
     const fixture = await fixtureArtifacts()
     const installation = pagedInstallation
     const pages: Record<string, { installations: unknown[]; next?: string }> = {
@@ -510,21 +551,27 @@ describe('registry marketplace catalog', () => {
       cur_cGFnZTI: { installations: [installation(3), installation(4)], next: 'cur_cGFnZTM' },
       cur_cGFnZTM: { installations: [installation(5)] },
     }
+    const catalogReads: unknown[] = []
     const calls: unknown[] = []
-    const client = {
-      getMarketplaceCatalog: async (workspaceId: string, page?: { cursor?: string }) => {
-        calls.push([workspaceId, page])
-        const { installations, next } = pages[page?.cursor ?? 'first']!
+    const client = marketplaceClient({
+      catalog: (body) => {
+        catalogReads.push(body)
         return {
           artifacts: fixture.artifacts,
           catalogId: fixture.catalog.catalogId,
-          installations,
-          installationsPage: next === undefined ? {} : { nextCursor: next },
           releaseId: fixture.catalog.catalogId,
           state: 'ready' as const,
         }
       },
-    } as unknown as AgentHqApiClient
+      installations: (body) => {
+        calls.push(body)
+        const { installations, next } = pages[(body.cursor as string | undefined) ?? 'first']!
+        return {
+          installations,
+          installationsPage: next === undefined ? {} : { nextCursor: next },
+        }
+      },
+    })
 
     const loaded = await loadRegistryArtifacts(client, 'workspace-1')
 
@@ -535,29 +582,61 @@ describe('registry marketplace catalog', () => {
       'ins_4',
       'ins_5',
     ])
+    // The catalog is read once; every installations page has its own read.
+    expect(catalogReads).toEqual([{ workspaceId: 'workspace-1' }])
     expect(calls).toEqual([
-      ['workspace-1', undefined],
-      ['workspace-1', { cursor: 'cur_cGFnZTI' }],
-      ['workspace-1', { cursor: 'cur_cGFnZTM' }],
+      { workspaceId: 'workspace-1' },
+      { cursor: 'cur_cGFnZTI', workspaceId: 'workspace-1' },
+      { cursor: 'cur_cGFnZTM', workspaceId: 'workspace-1' },
     ])
+  })
+
+  test('pages installations on the catalog read while installations/list is missing', async () => {
+    // A Control Plane on contract 4 before installations/list answers it 404.
+    const fixture = await fixtureArtifacts()
+    const calls: unknown[] = []
+    const client = marketplaceClient({
+      catalog: (body) => {
+        calls.push(body)
+        const later = body.cursor === 'cur_cGFnZTI'
+        return {
+          artifacts: { ...fixture.artifacts, 'catalog-latest.v1.json': '{}' },
+          catalogId: fixture.catalog.catalogId,
+          installations: later ? [pagedInstallation(2)] : [pagedInstallation(1)],
+          installationsPage: later ? {} : { nextCursor: 'cur_cGFnZTI' },
+          releaseId: fixture.catalog.catalogId,
+          state: 'ready' as const,
+        }
+      },
+      installations: () => Response.json({ code: 'MARKETPLACE_REQUEST_REJECTED' }, { status: 404 }),
+    })
+
+    const loaded = await loadRegistryArtifacts(client, 'workspace-1')
+
+    expect(loaded.installations.map((entry) => entry.installationId)).toEqual(['ins_1', 'ins_2'])
+    expect(calls).toEqual([
+      { workspaceId: 'workspace-1' },
+      { cursor: 'cur_cGFnZTI', workspaceId: 'workspace-1' },
+    ])
+    // The latest pointer that contract 4 still sends is neither verified nor kept.
+    expect(Object.keys(loaded.artifacts)).not.toContain('catalog-latest.v1.json')
   })
 
   test('fails closed when the installation cursor repeats instead of truncating', async () => {
     const fixture = await fixtureArtifacts()
     let reads = 0
-    const client = {
-      getMarketplaceCatalog: async () => {
+    const client = marketplaceClient({
+      catalog: () => ({
+        artifacts: fixture.artifacts,
+        catalogId: fixture.catalog.catalogId,
+        releaseId: fixture.catalog.catalogId,
+        state: 'ready' as const,
+      }),
+      installations: () => {
         reads += 1
-        return {
-          artifacts: fixture.artifacts,
-          catalogId: fixture.catalog.catalogId,
-          installations: [],
-          installationsPage: { nextCursor: 'cur_c3R1Y2s' },
-          releaseId: fixture.catalog.catalogId,
-          state: 'ready' as const,
-        }
+        return { installations: [], installationsPage: { nextCursor: 'cur_c3R1Y2s' } }
       },
-    } as unknown as AgentHqApiClient
+    })
 
     await expect(loadRegistryArtifacts(client, 'workspace-1')).rejects.toMatchObject({
       state: 'unavailable',
@@ -616,67 +695,82 @@ describe('registry marketplace catalog', () => {
     }
   })
 
-  test('skips the full read when the published index reports the identity already held', async () => {
-    // A catalog release is immutable and a new one only appears under a new
-    // catalogId, so the index — a megabyte or so — answers "was anything
-    // published?" without re-reading tens of megabytes every refresh.
-    const indexUrl = 'https://cdn.example/catalog-index.json'
-    const fixture = await fixtureArtifacts({ catalogIndexUrl: indexUrl })
+  test('names the verified catalog on later reads and keeps it while it is current', async () => {
+    // A catalog release is immutable, so once one is verified the next read
+    // names it: the answer carries no artifacts (or is a 304), and only the
+    // installations are read again.
+    const fixture = await fixtureArtifacts()
     const catalogId = fixture.catalog.catalogId
     const storage = installInMemoryStorage()
-    const previousFetch = globalThis.fetch
     try {
-      let reads = 0
-      let probes = 0
-      const client = {
-        getMarketplaceCatalog: async () => {
-          reads += 1
-          return {
-            artifacts: fixture.artifacts,
-            catalogId,
-            installations: [],
-            releaseId: catalogId,
-            state: 'ready',
-          }
+      const catalogReads: Array<{ body: Record<string, unknown>; etag: string | null }> = []
+      let installationReads = 0
+      let answer: 'full' | 'known' | 'not-modified' | 'other' = 'full'
+      const client = marketplaceClient({
+        catalog: (body, headers) => {
+          catalogReads.push({ body, etag: headers.get('if-none-match') })
+          if (answer === 'not-modified')
+            return new Response(null, { headers: { etag: 'W/"known"' }, status: 304 })
+          if (answer === 'known')
+            return Response.json(
+              { catalogId, releaseId: catalogId, state: 'stale' },
+              { headers: { etag: 'W/"known"' } }
+            )
+          if (answer === 'other')
+            return { catalogId: `catalog:${'9'.repeat(64)}`, releaseId: catalogId, state: 'ready' }
+          return Response.json(
+            { artifacts: fixture.artifacts, catalogId, releaseId: catalogId, state: 'ready' },
+            { headers: { etag: 'W/"full"' } }
+          )
         },
-      } as unknown as AgentHqApiClient
+        installations: () => {
+          installationReads += 1
+          return { installations: installationReads > 1 ? [pagedInstallation(1)] : [] }
+        },
+      })
+
+      const first = await loadRegistryArtifacts(client, 'workspace-1')
+      expect(first.etag).toBe('W/"full"')
+      expect(catalogReads[0]).toEqual({ body: { workspaceId: 'workspace-1' }, etag: null })
+
+      answer = 'known'
+      const known = await loadRegistryArtifacts(client, 'workspace-1', first)
+      expect(catalogReads[1]).toEqual({
+        body: { knownCatalogId: catalogId, workspaceId: 'workspace-1' },
+        etag: 'W/"full"',
+      })
+      expect(known.catalog).toBe(first.catalog)
+      expect(known.state).toBe('stale')
+      expect(known.etag).toBe('W/"known"')
+      expect(known.installations.map((entry) => entry.installationId)).toEqual(['ins_1'])
+
+      answer = 'not-modified'
+      const unchanged = await loadRegistryArtifacts(client, 'workspace-1', known)
+      expect(catalogReads[2]?.etag).toBe('W/"known"')
+      expect(unchanged.catalog).toBe(first.catalog)
+      expect(installationReads).toBe(3)
+
+      // An answer without artifacts for a catalog it did not name is refused.
+      answer = 'other'
+      await expect(loadRegistryArtifacts(client, 'workspace-1', first)).rejects.toMatchObject({
+        state: 'verification-failure',
+      })
+
+      // The provider names the catalog it holds once its cache is due a refresh.
+      answer = 'full'
       const provider = createRegistryPluginsProvider({
         client,
         getWorkspaceId: () => 'workspace-1',
         getUserId: () => 'user-1',
       })
       await provider.list()
-      expect(reads).toBe(1)
-
-      // Nothing was published: the index still reports the identity in hand.
-      globalThis.fetch = (async (input: RequestInfo | URL) => {
-        const url = String(input)
-        if (url === indexUrl) probes += 1
-        return new Response(JSON.stringify({ catalogId }), {
-          headers: { 'content-type': 'application/json' },
-        })
-      }) as unknown as typeof fetch
+      const before = catalogReads.length
+      answer = 'known'
       setSystemTime(new Date(Date.now() + 16 * 60 * 1000))
       await provider.list()
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      expect(probes).toBeGreaterThan(0)
-      expect(reads).toBe(1)
-
-      // Something was published: the full read happens again.
-      globalThis.fetch = (async () => {
-        probes += 1
-        return new Response(JSON.stringify({ catalogId: `catalog:${'9'.repeat(64)}` }), {
-          headers: { 'content-type': 'application/json' },
-        })
-      }) as unknown as typeof fetch
-      setSystemTime(new Date(Date.now() + 32 * 60 * 1000))
-      await provider.list()
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      // One read for the changed catalog, and only one: a stale call renders
-      // from the snapshot and lets its single scheduled refresh do the reading.
-      expect(reads).toBe(2)
+      await waitFor(() => catalogReads.length === before + 1)
+      expect(catalogReads.at(-1)?.body.knownCatalogId).toBe(catalogId)
     } finally {
-      globalThis.fetch = previousFetch
       storage.restore()
       setSystemTime()
     }

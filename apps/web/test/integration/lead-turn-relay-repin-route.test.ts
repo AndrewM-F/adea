@@ -58,6 +58,12 @@ mock.module('../../src/server/lead-turn-relay', () => ({
         { status: answer.status, body: answer.body },
       ])
     ),
+    evidence: new Map(
+      (input.answers as { operation: string }[]).map((answer) => [
+        answer.operation,
+        { result: { fixtureAttested: true }, plaintext: 'fixture' },
+      ])
+    ),
   }),
 }))
 
@@ -143,7 +149,14 @@ describe.skipIf(!url)(
         runtimeSessionId: `ses_${token}`,
       }
       // The run is prepared, dispatched and running on the machine under the admitted pin.
-      await prepareLeadTurnRuntime(connection.db, workspace.id, pin.intentId, owner.principal, pin)
+      await prepareLeadTurnRuntime(
+        connection.db,
+        workspace.id,
+        pin.intentId,
+        owner.principal,
+        pin,
+        `rnr_${'2'.repeat(26)}`
+      )
       await markLeadTurnDispatchPending(
         connection.db,
         workspace.id,
@@ -294,6 +307,46 @@ describe.skipIf(!url)(
       expect((await f.handover(waiting.leadTurn.intentId)).status).toBe(404)
       const started = await f.record(waiting.leadTurn.intentId, 'dispatch', [])
       expect(started.status).not.toBe(200)
+    })
+
+    test('an attested final refusal survives a status retry without publishing an answer', async () => {
+      const f = await fixture()
+      const query = {
+        schemaVersion: 'pi-publication-refusal-query/v1',
+        kind: 'lead',
+        workspaceId: f.pin.workspaceId,
+        principalId: 'svc_pi-relay',
+        dispatchId: f.binding.dispatchId,
+        preparationRef: f.pin.preparationRef,
+        delegationId: null,
+      }
+      const canonical = `{${Object.keys(query)
+        .toSorted()
+        .map((key) => `${JSON.stringify(key)}:${JSON.stringify(query[key as keyof typeof query])}`)
+        .join(',')}}`
+      const refusalId = `sha256:${createHash('sha256').update(canonical).digest('hex')}`
+      const refusal = {
+        operation: 'pi-durable.lead.publication.current',
+        status: 409,
+        body: {
+          error: {
+            code: 'PI_LEAD_PUBLICATION_REFUSED',
+            class: 'conflict',
+            retryable: false,
+            details: { reasonCode: 'RESULT_NOT_PUBLISHABLE', diagnostics: { refusalId } },
+          },
+        },
+      }
+      const first = await f.record(f.pin.intentId, 'status', [f.status('completed'), refusal])
+      expect(first.status).toBe(200)
+      expect(first.body.leadTurn).toMatchObject({
+        reasonCode: 'PUBLICATION_WITHHELD',
+        publicationRefusal: { refusalId },
+      })
+      expect(first.body.leadTurn.publishedMessageId).toBeUndefined()
+      const retry = await f.record(f.pin.intentId, 'status', [f.status('completed')])
+      expect(retry.status).toBe(200)
+      expect(retry.body.leadTurn).toMatchObject({ publicationRefusal: { refusalId } })
     })
   }
 )

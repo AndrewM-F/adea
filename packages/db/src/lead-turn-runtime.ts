@@ -1,3 +1,4 @@
+import { leadPublicationRefusals } from './schema/lead-publication-refusals'
 import { createHash } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type {
@@ -737,6 +738,18 @@ export async function publishLeadTurnResult(
               .for('update')
             if (!row || row.state !== 'completed') throw new Error('PUBLICATION_WITHHELD')
             assertBinding(row, binding)
+            // The runtime row and canonical channel locks serialize this with refusal retention.
+            const [refused] = await publicationTx
+              .select({ id: leadPublicationRefusals.intentId })
+              .from(leadPublicationRefusals)
+              .where(
+                and(
+                  eq(leadPublicationRefusals.intentId, admitted.id),
+                  eq(leadPublicationRefusals.subject, 'lead')
+                )
+              )
+            if (refused) throw new Error('PUBLICATION_WITHHELD')
+
             // A fenced admission never publishes, even for a completed result. The share lock serialises this check
             // against a concurrent fence on the same admission, and it runs before the grant is consulted.
             await assertLeadTurnNotFenced(publicationTx, admitted.id, 'share')

@@ -707,7 +707,7 @@ const KEY_SECRET_CANARY = 'canary-provider-key-0b7e'
 async function openControlPlaneHarness(
   page: Page,
   mode: 'scoped' | 'unavailable',
-  section: 'providers' | 'skills',
+  section: 'providers',
   options: { connections?: boolean; modelSeed?: 'registered' } = {}
 ): Promise<Error[]> {
   const path = '/__workspace-settings'
@@ -719,23 +719,16 @@ async function openControlPlaneHarness(
       body: '<html><body><div id="harness-root"></div></body></html>',
     })
   )
-  await page.goto(`${path}#settings/workspace-${section === 'skills' ? 'providers' : section}`)
+  await page.goto(`${path}#settings/workspace-${section}`)
   await page.locator('#harness-root').evaluate(
-    (element, [value, skills, connections, seed]) => {
+    (element, [value, connections, seed]) => {
       element.setAttribute('data-control-plane', value!)
       // The provider fixture's starting machine state (see control-plane-settings-fixture.ts).
       if (seed) element.setAttribute('data-model-seed', seed)
-      // Skills lives in the Plugins dialog, not in a Settings section.
-      if (skills) element.setAttribute('data-plugins-skills', '')
       // The desktop's workspace connections service, which runs harness sign-ins.
       if (connections) element.setAttribute('data-connections', '')
     },
-    [
-      mode,
-      section === 'skills' ? 'skills' : '',
-      options.connections ? 'yes' : '',
-      options.modelSeed ?? '',
-    ] as const
+    [mode, options.connections ? 'yes' : '', options.modelSeed ?? ''] as const
   )
   await page.evaluate(
     async (url) => {
@@ -746,51 +739,11 @@ async function openControlPlaneHarness(
   return errors
 }
 
-/** The Skills tab of the Plugins dialog, where a workspace's skills are managed. */
-async function openSkillsTab(page: Page) {
-  const dialog = page.getByRole('dialog', { name: 'Plugins', exact: true })
-  await dialog.getByRole('tab', { name: 'Skills', exact: true }).click()
-  return dialog
-}
-
 async function recordedRequests(page: Page) {
   return JSON.parse(
     (await page.locator('#harness-root').getAttribute('data-requests')) ?? '[]'
   ) as Array<{ method: string; path: string; body: Record<string, unknown> | null }>
 }
-
-test('Skills lists workspace and read-only system skills and deprecates after confirmation', async ({
-  page,
-}) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'skills')
-  const panel = await openSkillsTab(page)
-  await expect(panel.getByText('Release notes')).toBeVisible()
-  await expect(panel.getByText('This workspace · 1.0.0 · revision 2')).toBeVisible()
-  await expect(panel.getByText('Code review')).toBeVisible()
-  await expect(panel.getByText('Read-only', { exact: true })).toHaveCount(1)
-  // System items offer no lifecycle actions.
-  await expect(panel.getByRole('button', { name: 'Deprecate Code review' })).toHaveCount(0)
-  await expect(panel.getByRole('button', { name: 'Revoke Code review' })).toHaveCount(0)
-  await expect(
-    panel.getByText('No agent profiles are visible to this workspace yet.')
-  ).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'Reload skills' })).toBeVisible()
-
-  await panel.getByRole('button', { name: 'Deprecate Release notes' }).click()
-  const confirm = page.getByRole('alertdialog')
-  await expect(confirm).toContainText('Deprecate Release notes?')
-  await confirm.getByRole('textbox', { name: 'Reason' }).fill('Replaced by 2.0.0')
-  await confirm.getByRole('button', { name: 'Deprecate', exact: true }).click()
-  await expect(
-    panel.getByRole('status').filter({ hasText: 'Release notes deprecated.' })
-  ).toBeVisible()
-  await expect(panel.getByText('Deprecated', { exact: true })).toBeVisible()
-  const deprecation = (await recordedRequests(page)).find(({ path }) => path.endsWith('/deprecate'))
-  expect(deprecation?.method).toBe('POST')
-  expect(deprecation?.body).toMatchObject({ reason: 'Replaced by 2.0.0' })
-  expect(String(deprecation?.body?.idempotencyKey)).toMatch(/^adea-/u)
-  expect(errors).toEqual([])
-})
 
 test('Providers replaces and removes a key, then adds one picked from the list with a write-only key', async ({
   page,
@@ -1215,13 +1168,6 @@ test('outside the desktop app providers say they stay on the workspace machine',
   expect(errors).toEqual([])
 })
 
-test('an unconfigured deployment explains why Skills are unavailable', async ({ page }) => {
-  const errors = await openControlPlaneHarness(page, 'unavailable', 'skills')
-  const skills = await openSkillsTab(page)
-  await expect(skills.getByText('Control Plane unavailable. Try later.')).toHaveCount(2)
-  expect(errors).toEqual([])
-})
-
 // Token values arrive as `#rrggbb`; computed colors as `rgb(r, g, b)`.
 // Normalize both to an [r, g, b] tuple before comparing.
 function parseColor(value: string): number[] {
@@ -1274,43 +1220,6 @@ test('settings notes keep the shared palette and sized marks', async ({ page }) 
   expect(noteIconWidth).toBeGreaterThan(0)
   expect(noteIconWidth).toBeLessThan(24)
   expect(Number.parseFloat(probe.noteIconHeight!)).toBeCloseTo(noteIconWidth, 1)
-})
-
-test('publish form textareas honor their rows contract', async ({ page }) => {
-  const errors = await openControlPlaneHarness(page, 'scoped', 'skills')
-  const panel = await openSkillsTab(page)
-  await expect(panel.getByRole('button', { name: 'Publish a skill…' })).toBeVisible()
-  await panel.getByRole('button', { name: 'Publish a skill…' }).click()
-  const manifestLocator = panel.locator('#skills-publish-manifest')
-  await expect(manifestLocator).toBeVisible()
-  const probe = await page.evaluate(() => {
-    const manifest = document.querySelector<HTMLTextAreaElement>('#skills-publish-manifest')
-    const content = document.querySelector<HTMLTextAreaElement>('#skills-publish-content')
-    return {
-      manifest: manifest
-        ? {
-            fieldSizing: getComputedStyle(manifest).fieldSizing,
-            rows: manifest.getAttribute('rows'),
-            height: getComputedStyle(manifest).height,
-          }
-        : null,
-      content: content
-        ? {
-            fieldSizing: getComputedStyle(content).fieldSizing,
-            rows: content.getAttribute('rows'),
-            height: getComputedStyle(content).height,
-          }
-        : null,
-    }
-  })
-  // The shared Textarea sizes to its content by default; a caller that passes
-  // `rows` contracts for that many visible lines, so the composition pins the
-  // fixed sizing the rows attribute needs to win.
-  expect(probe.manifest).toMatchObject({ fieldSizing: 'fixed', rows: '8' })
-  expect(probe.content).toMatchObject({ fieldSizing: 'fixed', rows: '5' })
-  expect(Number.parseFloat(probe.manifest!.height)).toBeGreaterThan(140)
-  expect(Number.parseFloat(probe.content!.height)).toBeGreaterThan(90)
-  expect(errors).toEqual([])
 })
 
 test('opening another workspace settings section resets its panel scroll position', async ({

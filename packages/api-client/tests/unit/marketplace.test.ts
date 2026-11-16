@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { AgentHqApiClient } from '../../src'
+import { AgentHqApiClient, readMarketplaceCatalog } from '../../src'
 
 describe('Marketplace API client', () => {
   test('uses same-origin marketplace routes and sends exact install pins', async () => {
@@ -27,7 +27,7 @@ describe('Marketplace API client', () => {
         )
       },
     })
-    await client.getMarketplaceCatalog('workspace-1')
+    await readMarketplaceCatalog(client, 'workspace-1')
     await client.requestMarketplaceInstall('workspace-1', {
       canonicalContentDigest: `sha256:${'a'.repeat(64)}`,
       idempotencyKey: 'marketplace-install-1',
@@ -94,34 +94,5 @@ describe('Marketplace API client', () => {
         installationId: installation.installationId,
         workspaceId: 'workspace-1',
       })
-  })
-
-  test('sends the installation page cursor and limit with the catalog read', async () => {
-    const bodies: unknown[] = []
-    const client = new AgentHqApiClient({
-      baseUrl: '/api',
-      fetchImpl: async (_input, init) => {
-        bodies.push(JSON.parse(String(init?.body)))
-        return Response.json({
-          data: {
-            catalogId: 'catalog:test',
-            installations: [],
-            installationsPage: { nextCursor: 'cur_bmV4dA' },
-          },
-        })
-      },
-    })
-
-    await client.getMarketplaceCatalog('workspace-1')
-    const page = await client.getMarketplaceCatalog('workspace-1', {
-      cursor: 'cur_Zmlyc3Q',
-      limit: 50,
-    })
-
-    expect(bodies).toEqual([
-      { workspaceId: 'workspace-1' },
-      { cursor: 'cur_Zmlyc3Q', limit: 50, workspaceId: 'workspace-1' },
-    ])
-    expect(page.installationsPage?.nextCursor).toBe('cur_bmV4dA')
   })
 })

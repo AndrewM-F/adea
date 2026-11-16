@@ -538,3 +538,74 @@ test('a machine that already holds a turn for the message reads as that state, w
     expect(server.recorded).toEqual([])
   }
 })
+
+test('reloaded final lead refusal does not request publication again', async () => {
+  const server = adea()
+  let reads = 0
+  const lead = {
+    status: async () => ({
+      data: { state: 'completed' },
+      answer: answer('pi-durable.lead.status'),
+    }),
+    leadPublication: async () => {
+      reads++
+      throw new Error('must not poll retained refusal')
+    },
+  }
+  const relay = createRelayLeadTurn({ workspaceId, request: server.request, lead } as Parameters<
+    typeof createRelayLeadTurn
+  >[0])
+  const current = {
+    ...base,
+    state: 'completed' as const,
+    dispatchId: 'dispatch',
+    preparationRef: 'prep',
+    publicationRefusal: {
+      code: 'PI_LEAD_PUBLICATION_REFUSED' as const,
+      reasonCode: 'RESULT_NOT_PUBLISHABLE',
+      refusalId: `sha256:${'a'.repeat(64)}`,
+    },
+  }
+  await relay.status(intentId, current)
+  await relay.status(intentId, structuredClone(current))
+  expect(reads).toBe(0)
+  expect(server.recorded).toHaveLength(2)
+})
+
+test('child refusal retained after reload skips only that child publication', async () => {
+  const server = adea()
+  const reads: string[] = []
+  const lead = {
+    children: async () => ({
+      data: {
+        children: ['first', 'second'].map((delegationId) => ({
+          delegationId,
+          outcome: { publication: { status: 'published' } },
+        })),
+      },
+      answer: answer('pi-durable.lead.children'),
+    }),
+    childPublication: async (_dispatch: string, _prep: string, id: string) => {
+      reads.push(id)
+      return { data: {}, answer: answer('pi-durable.child.publication.current') }
+    },
+  }
+  const relay = createRelayLeadTurn({ workspaceId, request: server.request, lead } as Parameters<
+    typeof createRelayLeadTurn
+  >[0])
+  const current = {
+    ...base,
+    dispatchId: 'dispatch',
+    preparationRef: 'prep',
+    childPublicationRefusals: [
+      {
+        delegationId: 'first',
+        code: 'PI_CHILD_PUBLICATION_REFUSED' as const,
+        reasonCode: 'RESULT_NOT_PUBLISHABLE',
+        refusalId: `sha256:${'a'.repeat(64)}`,
+      },
+    ],
+  }
+  await relay.publishChildren(intentId, structuredClone(current))
+  expect(reads).toEqual(['second'])
+})

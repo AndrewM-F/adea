@@ -1,92 +1,15 @@
-/** Resolve an explicit immutable pin; the Control Plane owns policy and Skill resolution. */
-import type { ProfileResolutionResponse, WorkspaceAgentProfileGetResponse } from '@adea-ai/sdk'
+/** Admit an explicit immutable pin for an Agent write. */
 import { isDeviceLeadProfilePin } from '@adea-ai/types'
-import {
-  ControlPlaneProxyError,
-  postControlPlane,
-  readEnvelope,
-  scopedAdminCredential,
-  type AdminCorrelation,
-  type ControlPlaneHopDependencies,
-} from './control-plane-client'
+import { ControlPlaneProxyError } from './control-plane-client'
 
 /**
- * Admit a pin for an Agent write. The built-in device lead pin is published by the
- * user's own Pi host, not the hosted catalog, so it is admitted without a round trip.
- * Every other pin is resolved against the hosted catalog exactly as before.
+ * The built-in device lead pin is published by the user's own Pi host, so it is admitted without
+ * a round trip. The workspace profile catalog and profile resolution are served only by a Local
+ * Control Plane, never the hosted one, so every other pin is refused.
  */
-export async function admitAgentProfilePin(
-  input: Readonly<{ profileId: string; profileVersion: string }>,
-  correlation: AdminCorrelation,
-  dependencies: ControlPlaneHopDependencies
-): Promise<void> {
+export function admitAgentProfilePin(
+  input: Readonly<{ profileId: string; profileVersion: string }>
+): void {
   if (isDeviceLeadProfilePin(input)) return
-  await resolveAgentProfilePin(input, correlation, dependencies)
-}
-
-export async function resolveAgentProfilePin(
-  input: Readonly<{ profileId: string; profileVersion: string }>,
-  correlation: AdminCorrelation,
-  dependencies: ControlPlaneHopDependencies
-) {
-  const now = dependencies.now?.() ?? Date.now()
-  const parameters = { profileId: input.profileId, profileVersionId: input.profileVersion }
-  const credential = await scopedAdminCredential(['catalog:read'], dependencies)
-  const catalog = (await postControlPlane(
-    credential,
-    '/v1/catalog/profiles/get',
-    readEnvelope(credential, correlation, 'catalog.profile.get', parameters, now),
-    dependencies,
-    'catalog.profile.get'
-  )) as WorkspaceAgentProfileGetResponse['data']
-  const version = catalog.version
-  if (
-    catalog.profile.profileId !== input.profileId ||
-    (catalog.profile.ownership.scope === 'workspace' &&
-      catalog.profile.ownership.workspaceId !== credential.workspaceId) ||
-    !version ||
-    version.profileId !== input.profileId ||
-    version.profileVersionId !== input.profileVersion
-  )
-    throw new ControlPlaneProxyError(
-      'AGENT_PROFILE_MISSING',
-      'Select an available profile version',
-      409
-    )
-  if (version.lifecycle !== 'published')
-    throw new ControlPlaneProxyError(
-      `AGENT_PROFILE_${version.lifecycle.toUpperCase()}`,
-      'Select a published, approved profile version',
-      409
-    )
-  const resolutionCredential = await scopedAdminCredential(['profile:resolve'], dependencies)
-  const resolved = (await postControlPlane(
-    resolutionCredential,
-    '/v1/profiles/resolve',
-    readEnvelope(resolutionCredential, correlation, 'profile.resolve', parameters, now),
-    dependencies,
-    'profile.resolve'
-  )) as ProfileResolutionResponse['data']
-  if (
-    resolved.profile.profileId !== input.profileId ||
-    resolved.profile.profileVersionId !== input.profileVersion ||
-    resolved.profile.contentDigest !== version.contentDigest ||
-    resolved.profile.revision !== version.revision ||
-    resolved.profile.version !== version.version ||
-    resolved.profile.schemaVersion !== version.schemaVersion
-  )
-    throw new ControlPlaneProxyError(
-      'AGENT_PROFILE_CHANGED',
-      'Refresh the profile catalog and retry',
-      409
-    )
-  // Never return or persist the profile definition or compose its Skills in Adea.
-  return {
-    profileId: input.profileId,
-    profileVersion: input.profileVersion,
-    contentDigest: resolved.profile.contentDigest,
-    catalogRevision: resolved.profile.revision,
-    schemaVersion: resolved.profile.schemaVersion,
-    skillVersionIds: resolved.skillVersionIds,
-  }
+  throw new ControlPlaneProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is unavailable')
 }

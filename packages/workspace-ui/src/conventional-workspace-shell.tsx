@@ -577,8 +577,6 @@ export function ConventionalWorkspaceShell(props: {
                       />
                     </Suspense>
                     <AgentRoster
-                      client={controller.client}
-                      workspaceId={controller.workspaceId!}
                       agents={controller.agents}
                       busy={controller.createAgentBusy || controller.agentBusy}
                       onArchive={controller.agentActions.archive}

@@ -83,10 +83,7 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
     throw new Error('Project creation failed')
   }
   const payload: ApiProjectResponse = { project: outcome.value }
-  // ADR 0013: initialize the project's Control Plane state once the row has
-  // committed, after the response and in its own request scope (its own
-  // database connection), so a slow or failing Control Plane never fails
-  // or delays project creation.
+  // Preserve the project-state contract without delaying or failing project creation.
   const projectId = payload.project.id
   runAfterResponse(() =>
     withRequestScope(() =>

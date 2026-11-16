@@ -16,40 +16,6 @@ export function callControlPlaneOperation(
       return client.listRuntimeConnections(
         ControlApiOperations.listRuntimeConnections.requestSchema.parse(body)
       )
-    case ControlApiOperations.getWorkspaceProfile.path:
-      return client.getWorkspaceProfile(
-        ControlApiOperations.getWorkspaceProfile.requestSchema.parse(body)
-      )
-    case ControlApiOperations.resolveProfile.path:
-      return client.resolveProfile(ControlApiOperations.resolveProfile.requestSchema.parse(body))
-    case ControlApiOperations.listWorkspaceSkills.path:
-      return client.listWorkspaceSkills(
-        ControlApiOperations.listWorkspaceSkills.requestSchema.parse(body)
-      )
-    case ControlApiOperations.listWorkspaceProfiles.path:
-      return client.listWorkspaceProfiles(
-        ControlApiOperations.listWorkspaceProfiles.requestSchema.parse(body)
-      )
-    case ControlApiOperations.publishWorkspaceSkill.path:
-      return client.publishWorkspaceSkill(
-        ControlApiOperations.publishWorkspaceSkill.requestSchema.parse(body)
-      )
-    case ControlApiOperations.deprecateWorkspaceSkill.path:
-      return client.deprecateWorkspaceSkill(
-        ControlApiOperations.deprecateWorkspaceSkill.requestSchema.parse(body)
-      )
-    case ControlApiOperations.revokeWorkspaceSkill.path:
-      return client.revokeWorkspaceSkill(
-        ControlApiOperations.revokeWorkspaceSkill.requestSchema.parse(body)
-      )
-    case ControlApiOperations.deprecateWorkspaceProfile.path:
-      return client.deprecateWorkspaceProfile(
-        ControlApiOperations.deprecateWorkspaceProfile.requestSchema.parse(body)
-      )
-    case ControlApiOperations.revokeWorkspaceProfile.path:
-      return client.revokeWorkspaceProfile(
-        ControlApiOperations.revokeWorkspaceProfile.requestSchema.parse(body)
-      )
     case ControlApiOperations.uploadDeviceSyncObject.path:
       return client.uploadDeviceSyncObject(
         ControlApiOperations.uploadDeviceSyncObject.requestSchema.parse(body)

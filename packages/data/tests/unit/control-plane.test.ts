@@ -17,12 +17,8 @@ function recordingClient() {
       return {}
     }
   const api = {
-    changeWorkspaceCatalogLifecycle: record('lifecycle'),
     createProviderKey: record('create'),
     listProviderKeys: record('connections'),
-    listWorkspaceAgentProfiles: record('profiles'),
-    listWorkspaceSkills: record('skills'),
-    publishWorkspaceSkill: record('publish'),
     revokeProviderKey: record('revoke'),
     rotateProviderKey: record('rotate'),
   } as unknown as AgentHqApiClient
@@ -41,59 +37,24 @@ function recordingQueryClient() {
 describe('control plane query contracts', () => {
   test('keys sit under the workspace prefix so leaving a workspace releases them', async () => {
     const { api, calls } = recordingClient()
-    expect(controlPlaneQueryKeys.skills('w')).toEqual([
-      'workspaces',
-      'w',
-      'control-plane',
-      'skills',
-    ])
-    expect(controlPlaneQueryKeys.agentProfiles('w')).toEqual([
-      'workspaces',
-      'w',
-      'control-plane',
-      'agent-profiles',
-    ])
     expect(controlPlaneQueryKeys.providerKeys('w')).toEqual([
       'workspaces',
       'w',
       'control-plane',
       'provider-keys',
     ])
-    expect(controlPlaneQueryOptions.skills(api, undefined).enabled).toBe(false)
+    expect(controlPlaneQueryOptions.providerKeys(api, undefined).enabled).toBe(false)
     expect(controlPlaneQueryOptions.providerKeys(api, 'w', false).enabled).toBe(false)
     // A refusal (unconfigured deployment, missing route) is a state, not a retry loop.
-    expect(controlPlaneQueryOptions.skills(api, 'w').retry).toBe(false)
-    await controlPlaneQueryOptions.skills(api, 'w').queryFn()
-    await controlPlaneQueryOptions.agentProfiles(api, 'w').queryFn()
+    expect(controlPlaneQueryOptions.providerKeys(api, 'w').retry).toBe(false)
     await controlPlaneQueryOptions.providerKeys(api, 'w').queryFn()
-    expect(calls).toEqual([
-      ['skills', 'w'],
-      ['profiles', 'w'],
-      ['connections', 'w'],
-    ])
+    expect(calls).toEqual([['connections', 'w']])
   })
 
   test('mutations mint idempotency keys and refresh only the list they change', async () => {
     const { api, calls } = recordingClient()
     const { invalidated, queryClient } = recordingQueryClient()
 
-    const lifecycle = controlPlaneMutationOptions.changeCatalogLifecycle(api, queryClient, 'w')
-    const deprecate = {
-      action: 'deprecate',
-      id: 'prf_1',
-      input: { reason: 'Retired' },
-      kind: 'profile',
-    } as const
-    await lifecycle.mutationFn(deprecate)
-    await lifecycle.onSuccess(undefined, deprecate)
-    const publish = controlPlaneMutationOptions.publishSkill(api, queryClient, 'w')
-    await publish.mutationFn({
-      content: { instructions: 'x' },
-      displayName: 'x',
-      idempotencyKey: 'caller-supplied-key-1',
-      manifest: { semanticVersion: '1.0.0' },
-    })
-    await publish.onSuccess()
     const create = controlPlaneMutationOptions.createProviderKey(api, queryClient, 'w')
     await create.mutationFn({
       connectorRef: 'openai:default',
@@ -111,27 +72,18 @@ describe('control plane query contracts', () => {
     await revoke.onSuccess()
 
     expect(calls[0]).toEqual([
-      'lifecycle',
-      'w',
-      { action: 'deprecate', id: 'prf_1', kind: 'profile' },
-      { idempotencyKey: expect.stringMatching(/^adea-[0-9a-f-]{36}$/u), reason: 'Retired' },
-    ])
-    expect(calls[1]?.[2]).toMatchObject({ idempotencyKey: 'caller-supplied-key-1' })
-    expect(calls[2]).toEqual([
       'create',
       'w',
       {
         connectorRef: 'openai:default',
-        idempotencyKey: expect.stringMatching(/^adea-/u),
+        idempotencyKey: expect.stringMatching(/^adea-[0-9a-f-]{36}$/u),
         provider: 'openai',
         secret: 's3cr3t-value',
       },
     ])
-    expect(calls[3]?.slice(0, 3)).toEqual(['rotate', 'w', 'crd_1'])
-    expect(calls[4]).toEqual(['revoke', 'w', 'crd_1', { idempotencyKey: expect.any(String) }])
+    expect(calls[1]?.slice(0, 3)).toEqual(['rotate', 'w', 'crd_1'])
+    expect(calls[2]).toEqual(['revoke', 'w', 'crd_1', { idempotencyKey: expect.any(String) }])
     expect(invalidated).toEqual([
-      controlPlaneQueryKeys.agentProfiles('w'),
-      controlPlaneQueryKeys.skills('w'),
       controlPlaneQueryKeys.providerKeys('w'),
       controlPlaneQueryKeys.providerKeys('w'),
     ])

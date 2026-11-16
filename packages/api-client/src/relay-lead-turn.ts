@@ -287,7 +287,12 @@ export function createRelayLeadTurn(options: {
           return reply
         },
       ])
-      if (completed && current.preparationRef && !current.publishedMessageId) {
+      if (
+        completed &&
+        current.preparationRef &&
+        !current.publishedMessageId &&
+        !current.publicationRefusal
+      ) {
         const preparationRef = current.preparationRef
         answers.push(
           ...(await answered([() => options.lead.leadPublication(dispatchId, preparationRef)]))
@@ -371,7 +376,9 @@ export function createRelayLeadTurn(options: {
       )
       if (published.length > MAX_PUBLISHED_CHILDREN)
         throw new RelayLeadError('RELAY_LEAD_TOO_MANY_CHILDREN', 0)
-      for (const delegationId of published)
+      for (const delegationId of published.filter(
+        (id) => !current.childPublicationRefusals?.some((refusal) => refusal.delegationId === id)
+      ))
         answers.push(
           ...(await answered([
             () => options.lead.childPublication(dispatchId, preparationRef, delegationId),

@@ -1,7 +1,4 @@
 import type { AgentSummary, ProjectSummary } from '@adea-ai/types'
-import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { settledData, useQuery } from '@adea-ai/data'
-import { controlPlaneQueryOptions } from '@adea-ai/data/control-plane'
 import { Bot, MessageCircle, Pencil, Plus, Upload } from 'lucide-solid'
 import { createMemo, createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
 
@@ -72,9 +69,6 @@ export type AgentCustomizationInput = Readonly<{
 }>
 
 type Props = Readonly<{
-  /** Reads the workspace's approved profiles for the Profile dropdown. */
-  client: AgentHqApiClient
-  workspaceId: string
   agents: readonly AgentSummary[]
   busy: boolean
   onCreate: (
@@ -295,14 +289,6 @@ export function AgentRoster(props: Props) {
   const projectById = createMemo(
     () => new Map(props.projects.map((project) => [project.id, project]))
   )
-  const profileCatalog = useQuery(() =>
-    controlPlaneQueryOptions.agentProfiles(
-      props.client,
-      props.workspaceId,
-      creating() || editingAgent() !== null
-    )
-  )
-  const catalogItems = () => settledData(profileCatalog)?.items
   // Keyed by agent id: an agents refetch updates cards in place instead of
   // remounting the grid on every new object identity.
   const agentRows = keyedRows(
@@ -343,7 +329,7 @@ export function AgentRoster(props: Props) {
         open={creating()}
         busy={props.busy}
         error={error()}
-        profiles={agentProfileOptions(catalogItems())}
+        profiles={agentProfileOptions()}
         onCancel={() => setCreating(false)}
         onSubmit={async (input) => {
           setError(null)
@@ -361,7 +347,7 @@ export function AgentRoster(props: Props) {
             agent={agent}
             busy={props.busy}
             error={error()}
-            profiles={agentProfileOptions(catalogItems(), agent.profile)}
+            profiles={agentProfileOptions(agent.profile)}
             onArchive={async (target) => {
               setError(null)
               try {

@@ -98,7 +98,7 @@ function openConversationCache() {
     taskQueryKeys.list(workspaceId),
     agentQueryKeys.list(workspaceId),
     artifactQueryKeys.list(workspaceId),
-    controlPlaneQueryKeys.agentProfiles(workspaceId),
+    controlPlaneQueryKeys.providerKeys(workspaceId),
   ]
   const fetched: string[] = []
   const unsubscribes: Array<() => void> = []
@@ -197,7 +197,7 @@ test('one incoming message refetches only the open conversation, the list and re
       .toSorted()
   )
   // The other channel's transcript and turns, Projects, Tasks, Agents,
-  // Artifacts and the Control Plane catalog are untouched.
+  // Artifacts and the Control Plane provider keys are untouched.
   expect(cache.invalidated()).not.toContain(
     JSON.stringify(messageQueryKeys.page(workspaceId, otherChannel, { tail: true }))
   )
@@ -262,11 +262,11 @@ test('a cursorless connect refreshes lists read before it, once, and keeps the p
   })
   await settle()
   // Every observed, event-covered list predates the connect; the Control
-  // Plane catalog has no event coverage and keeps its own staleness.
+  // Plane provider keys have no event coverage and keep their own staleness.
   expect(cache.fetched).toContain(JSON.stringify(channelQueryKeys.list(workspaceId)))
   expect(cache.fetched).toContain(JSON.stringify(taskQueryKeys.list(workspaceId)))
   expect(cache.fetched).not.toContain(
-    JSON.stringify(controlPlaneQueryKeys.agentProfiles(workspaceId))
+    JSON.stringify(controlPlaneQueryKeys.providerKeys(workspaceId))
   )
   expect(subscription.appliedSequence()).toBe(9)
   const before = cache.fetched.length
@@ -357,10 +357,10 @@ test('a gap leaves subtrees no event describes to their own staleness', async ()
     JSON.stringify(messageQueryKeys.page(workspaceId, otherChannel, { tail: true }))
   )
   expect(cache.fetched).not.toContain(
-    JSON.stringify(controlPlaneQueryKeys.agentProfiles(workspaceId))
+    JSON.stringify(controlPlaneQueryKeys.providerKeys(workspaceId))
   )
   expect(cache.invalidated()).not.toContain(
-    JSON.stringify(controlPlaneQueryKeys.agentProfiles(workspaceId))
+    JSON.stringify(controlPlaneQueryKeys.providerKeys(workspaceId))
   )
   cache.stop()
 })

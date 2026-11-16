@@ -228,7 +228,7 @@
           "command": [
             "bash",
             "-c",
-            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/control-plane-discovery.test.ts test/control-plane-sdk.test.ts test/control-plane-credential.test.ts test/control-plane-events.test.ts test/control-plane-project-state.test.ts test/control-plane-admin.test.ts"
+            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/control-plane-discovery.test.ts test/control-plane-sdk.test.ts test/control-plane-credential.test.ts test/control-plane-events.test.ts test/control-plane-project-state.test.ts"
           ]
         },
         {

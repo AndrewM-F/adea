@@ -2,6 +2,7 @@ import type { AgentHqDatabase } from '@adea-ai/db'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
   getLatestLeadTurnForChannel,
+  readLeadPublicationRefusals,
   listRecentLeadTurnsForChannel,
   getLatestLeadTurnForTarget,
   resolveLeadTurnAuthority,
@@ -157,12 +158,56 @@ export function createLeadTurnProduct(
       return undefined
     }
   }
+  const withRefusals = async (
+    snapshot: ApiLeadTurnStatus | null,
+    scope: { workspaceId: string; intentId: string; userId: string }
+  ): Promise<ApiLeadTurnStatus | null> => {
+    if (!snapshot) return snapshot
+    const rows = await readLeadPublicationRefusals(
+      database,
+      scope.workspaceId,
+      scope.intentId,
+      principal(scope)
+    )
+    const lead = rows.find(
+      (row) => row.subject === 'lead' && row.code === 'PI_LEAD_PUBLICATION_REFUSED'
+    )
+    const children = rows.filter(
+      (row) => row.subject !== 'lead' && row.code === 'PI_CHILD_PUBLICATION_REFUSED'
+    )
+    return {
+      ...snapshot,
+      ...(lead
+        ? {
+            reasonCode: 'PUBLICATION_WITHHELD' as const,
+            publicationRefusal: {
+              code: 'PI_LEAD_PUBLICATION_REFUSED' as const,
+              reasonCode: lead.reasonCode,
+              refusalId: lead.refusalId,
+              ...(lead.refusedAt ? { refusedAt: lead.refusedAt } : {}),
+            },
+          }
+        : {}),
+      ...(children.length
+        ? {
+            childPublicationRefusals: children.map((row) => ({
+              delegationId: row.subject,
+              code: 'PI_CHILD_PUBLICATION_REFUSED' as const,
+              reasonCode: row.reasonCode,
+              refusalId: row.refusalId,
+              ...(row.refusedAt ? { refusedAt: row.refusedAt } : {}),
+            })),
+          }
+        : {}),
+    }
+  }
   const withObservedTarget = async (
     snapshot: ApiLeadTurnStatus | null,
     workspaceId: string,
     intentId: string,
     userId: string
   ): Promise<ApiLeadTurnStatus | null> => {
+    snapshot = await withRefusals(snapshot, { workspaceId, intentId, userId })
     if (!snapshot) return snapshot
     const observedTarget = await readObservedTarget(workspaceId, intentId, userId)
     if (!observedTarget) return snapshot
@@ -170,6 +215,13 @@ export function createLeadTurnProduct(
   }
   return {
     ...service,
+    status: async (scope: { workspaceId: string; intentId: string; userId: string }) => {
+      const retained = await withRefusals(await service.snapshot(scope), scope)
+      if (retained?.publicationRefusal) return retained
+      return withRefusals(await service.status(scope), scope)
+    },
+    snapshot: async (scope: { workspaceId: string; intentId: string; userId: string }) =>
+      withRefusals(await service.snapshot(scope), scope),
     /** Explicit reconciler: retained CP terminal evidence is independently delivered to Adea. */
     async publishChildren(scope: { workspaceId: string; intentId: string; userId: string }) {
       const adapter = dependencies.adapter
@@ -178,6 +230,15 @@ export function createLeadTurnProduct(
       const childPublicationCurrent = adapter.childPublicationCurrent
       let after: { acceptedAt: string; delegationId: string } | undefined
       let published = 0
+      const refusals = await readLeadPublicationRefusals(
+        database,
+        scope.workspaceId,
+        scope.intentId,
+        principal(scope)
+      )
+      const refusedChildren = new Set(
+        refusals.filter((row) => row.subject !== 'lead').map((row) => row.subject)
+      )
       let totalChildren: number | undefined
       const seen = new Set<string>()
       for (;;) {
@@ -210,7 +271,12 @@ export function createLeadTurnProduct(
         for (const child of page.children) {
           if (seen.has(child.delegationId)) throw new Error('CHILD_PUBLICATION_CHANGED')
           seen.add(child.delegationId)
-          if (!child.outcome || child.outcome.publication.status !== 'published') continue
+          if (
+            refusedChildren.has(child.delegationId) ||
+            !child.outcome ||
+            child.outcome.publication.status !== 'published'
+          )
+            continue
           const authority = await resolveLeadTurnAuthority(
             database,
             scope.workspaceId,
