@@ -504,12 +504,12 @@ test('renders the canonical conversation surface: transcript rows, live status, 
   const errors = trackPageErrors(page)
   await openChatFixture(page, 'conversation')
 
-  // The header names the canonical runtime session and its generation, and
-  // the transcript stream is announced as a live region.
+  // The header names the conversation and its stream state, with no runtime details, and the
+  // transcript stream is announced as a live region.
   const chat = page.locator('[data-dev-chat]')
   await expect(chat).toBeVisible()
   await expect(page.locator('[data-chat-title]')).toHaveText('Deployment plan review')
-  await expect(page.locator('[data-chat-subtitle]')).toContainText('generation 3')
+  await expect(page.locator('[data-chat-subtitle]')).toHaveCount(0)
   await expect(page.locator('[data-chat-status]')).toContainText('Live')
   await expect(page.getByLabel('Conversation transcript')).toHaveAttribute('aria-live', 'polite')
 

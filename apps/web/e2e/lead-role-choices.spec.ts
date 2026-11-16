@@ -22,19 +22,25 @@ test.afterAll(async () => {
 
 type PickerLabel = 'Lead model' | 'Model for delegated agents' | 'Who pays'
 
-/** The composer-bar dropdown for a role; its name is "<label>: <current pick>". */
+/**
+ * The composer-bar control for a role. The model roles are the shared ModelSelector, a group named
+ * for the role whose trigger reads "Model: <current pick>"; Who pays is a pill named "Who pays: <pick>".
+ */
 const picker = (page: Page, label: PickerLabel) =>
-  // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp - pattern built from a repo constant, anchored; not attacker input
-  page.getByRole('button', { name: new RegExp(`^${label}: `) })
+  label === 'Who pays'
+    ? page.getByRole('button', { name: /^Who pays: / })
+    : page.getByRole('group', { name: label, exact: true }).getByRole('button')
 
-/** One model row in an open picker menu, by its model name. */
-const option = (page: Page, model: string) =>
-  page.getByRole('menuitemradio').filter({ has: page.getByText(model, { exact: true }) })
+/** One row in an open picker, by its name: a searchable model list, or the payer menu. */
+const option = (page: Page, name: string) =>
+  page
+    .locator('[role="option"], [role="menuitemradio"]')
+    .filter({ has: page.getByText(name, { exact: true }) })
 
-async function pick(page: Page, label: PickerLabel, model: string) {
+async function pick(page: Page, label: PickerLabel, name: string) {
   await picker(page, label).click()
-  await option(page, model).click()
-  await expect(page.getByRole('menu')).toHaveCount(0)
+  await option(page, name).click()
+  await expect(option(page, name)).toHaveCount(0)
 }
 
 // Scripted HTTP tests real chooser/composer/client transport, independently of CP execution.
@@ -82,9 +88,9 @@ test('child-only override stays separate and audience invalidation resets choice
   )
   await expect(page.getByLabel('Selection resolutions')).toHaveText('1')
   await page.getByRole('button', { name: 'Invalidate audience', exact: true }).click()
-  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: Lead: default')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Workspace default')
   await expect(picker(page, 'Model for delegated agents')).toHaveAccessibleName(
-    'Model for delegated agents: Agents: default'
+    'Model: Workspace default'
   )
   await expect(page.getByRole('textbox')).toHaveValue('Unsent lead question')
 })
@@ -119,7 +125,7 @@ test('client replacement refetches choices and a late old-client response cannot
   await expect(page.getByText('Existing history')).toBeVisible()
   await expect(page.getByLabel('Old lists')).not.toHaveText('0')
   await pick(page, 'Lead model', 'model-old')
-  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: model-old')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: model-old')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Old resolves')).toHaveText('1')
   await expect(page.locator('[data-message-id="optimistic-message"]')).toBeVisible()
@@ -146,57 +152,39 @@ test('the workspace default sends no model picks and choosing it drops an earlie
   page,
 }) => {
   await page.goto(url)
-  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: Lead: default')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Workspace default')
   await pick(page, 'Lead model', 'model-a')
-  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: model-a')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: model-a')
   await pick(page, 'Lead model', 'Workspace default')
-  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: Lead: default')
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Workspace default')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved choices')).toHaveText('null')
   await expect(page.getByLabel('Selection resolutions')).toHaveText('0')
 })
 
-test('the lead menu orders models by Cost, Balanced or Latency and says why', async ({ page }) => {
+test("the lead model list is searchable, ranked, and says each model's price and speed", async ({
+  page,
+}) => {
   await page.goto(`${url}?priced`)
-  const order = () =>
-    page
-      .getByRole('menuitemradio')
-      .filter({ hasText: /^model-/ })
-      .evaluateAll((rows) => rows.map((row) => row.querySelector('.font-medium')?.textContent))
-  const orderBy = (label: string) =>
-    page.getByRole('menuitemradio').filter({ has: page.getByText(label, { exact: true }) })
-  await picker(page, 'Lead model').focus()
-  await page.keyboard.press('ArrowDown')
-  // Wait for the menu's deferred autofocus before issuing navigation keys.
-  await expect(option(page, 'Workspace default')).toBeFocused()
-  // Compact rows expose price and speed on keyboard focus, without pointer hover.
-  await expect(orderBy('Balanced')).toHaveAttribute('aria-checked', 'true')
-  await expect.poll(order).toEqual(['model-b', 'model-a'])
-  await page.keyboard.press('Home')
-  await expect(option(page, 'Workspace default')).toBeFocused()
-  await page.keyboard.press('ArrowDown')
-  await expect(option(page, 'model-b')).toBeFocused()
-  await expect(page.getByRole('tooltip')).toHaveText(
+  await picker(page, 'Lead model').click()
+  const search = page.getByPlaceholder('Search models')
+  await expect(search).toBeFocused()
+  const rows = page.getByRole('option').filter({ hasText: /^model-/ })
+  // Ranked by the stored order preference (Balanced unless changed).
+  await expect(rows.first()).toContainText('model-b')
+  await expect(option(page, 'model-b')).toContainText(
     '$0.25 per 1M tokens · about 600 ms (measured here)'
   )
-  await expect(option(page, 'model-b')).toHaveAccessibleDescription(
-    '$0.25 per 1M tokens · about 600 ms (measured here)'
-  )
-  await page.keyboard.press('ArrowDown')
-  await expect(option(page, 'model-a')).toBeFocused()
-  await expect(page.getByRole('tooltip')).toHaveText(
+  await expect(option(page, 'model-a')).toContainText(
     '$3.50 per 1M tokens · about 4.0 s (estimated)'
   )
-  for (const label of ['Cost', 'Latency']) {
-    await orderBy(label).click()
-    await picker(page, 'Lead model').click()
-    await expect(orderBy(label)).toHaveAttribute('aria-checked', 'true')
-    await expect.poll(order).toEqual(['model-b', 'model-a'])
-  }
+  await search.fill('no such model')
+  await expect(rows).toHaveCount(0)
+  await expect(page.getByText('No model matches.')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(picker(page, 'Lead model')).toBeFocused()
-  // Ordering never picks for the person: nothing is requested until one is chosen.
-  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Lead model: Lead: default')
+  // Searching never picks for the person: nothing is requested until one is chosen.
+  await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Workspace default')
 })
 
 test('who pays lists the payers the machine offers, and the pick goes with the message', async ({

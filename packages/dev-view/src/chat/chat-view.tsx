@@ -50,7 +50,6 @@ import { latestUsageFigures, type ChatUsageFigures, type ChatUsageModel } from '
 import { latestCommandSuggestions, type ChatCommandSuggestion } from './model/available-commands'
 import { keepEqual } from '../source-control-app/model/keep-equal'
 import { Suggestion, Suggestions } from '@adea-ai/ui/components/composites/suggestion'
-import { statusLabel } from './presentation'
 import './chat.css'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -618,12 +617,6 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       header={
         <ChatHeader
           title={<span data-chat-title="">{props.conversation.title}</span>}
-          subtitle={
-            <span data-chat-subtitle="">
-              Runtime session · generation {props.conversation.generation} ·{' '}
-              {statusLabel(props.conversation.status)}
-            </span>
-          }
           status={
             <StatusChip
               data-chat-status=""

@@ -40,7 +40,6 @@ import {
   MessageDayDivider,
   ThreadPanel as SharedThreadPanel,
 } from '@adea-ai/ui/components/conversation'
-import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { leadRequestedChoicesKey } from './request-id'
@@ -108,7 +107,7 @@ import type { GroupAddressing } from './group-addressing'
 import type { PrivateContentResolver, TranscriptionProvider } from './platform'
 import { AgentStatusBadge } from './agent-status'
 import { agentAvatarSrc } from './agent-avatars'
-import { ConversationAvatar } from './conversation-avatar'
+import { ConversationPeople, CURRENT_USER_ID, type ConversationPerson } from './conversation-people'
 import { useViewActive } from './view-active'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
@@ -193,14 +192,6 @@ const dayFormatter = new Intl.DateTimeFormat(undefined, {
   year: 'numeric',
 })
 
-type ConversationPerson = Readonly<{
-  active: boolean
-  id: string
-  label: string
-  kind: 'agent' | 'user'
-  avatarRef?: string
-}>
-
 function peopleForConversation(
   channel: ChannelSummary,
   agents: readonly AgentSummary[],
@@ -221,7 +212,7 @@ function peopleForConversation(
   }
   const activeAgentId = directAgent?.id ?? participantIds.values().next().value
   const people: ConversationPerson[] = [
-    { active: false, id: 'current-user', kind: 'user', label: 'You' },
+    { active: false, id: CURRENT_USER_ID, kind: 'user', label: 'You' },
   ]
   for (const agent of agents) {
     if (!participantIds.has(agent.id)) continue
@@ -948,21 +939,26 @@ export function ConversationSurface(props: {
             </>
           }
           header={
-            <header class="border-border bg-card border-b px-5 pt-2.5 pb-2">
-              <div class="flex min-h-16 items-center gap-3">
-                {props.headerLeading}
-                <div class="min-w-0 flex-1">
-                  <Text variant="overline" as="p">
-                    {channel().kind === 'project'
-                      ? 'Project conversation'
-                      : channel().kind === 'direct_agent'
-                        ? 'Direct Conversation'
-                        : 'Group conversation'}
-                  </Text>
-                  <Heading as="h1" size="section" data-conversation-title>
-                    {directAgent() ? directAgent()!.name : channel().title}
-                  </Heading>
+            <header class="border-border bg-card border-b px-5 py-1.5">
+              <div class="grid min-h-11 grid-cols-3 items-center gap-3">
+                <div class="flex min-w-0 items-center gap-3">
+                  {props.headerLeading}
+                  <div class="min-w-0">
+                    <Text variant="overline" as="p">
+                      {channel().kind === 'project'
+                        ? 'Project conversation'
+                        : channel().kind === 'direct_agent'
+                          ? 'Direct Conversation'
+                          : 'Group conversation'}
+                    </Text>
+                    <Heading as="h1" size="section" data-conversation-title>
+                      {directAgent() ? directAgent()!.name : channel().title}
+                    </Heading>
+                  </div>
                 </div>
+                <Show when={!(isActiveGroup() && addressing())} fallback={<span />}>
+                  <ConversationPeople people={conversationPeopleRows()} />
+                </Show>
                 <div class="flex items-center justify-end gap-1">
                   <Show when={directAgent()}>
                     {(agent) => <AgentStatusBadge agent={agent()} />}
@@ -1020,42 +1016,7 @@ export function ConversationSurface(props: {
                   </Show>
                 </div>
               </div>
-              <Show
-                when={isActiveGroup() ? addressing() : undefined}
-                fallback={
-                  <nav
-                    class="min-w-0 overflow-hidden pt-0.5"
-                    aria-label="People in this conversation"
-                  >
-                    <ul class="flex justify-center gap-2.5 pt-0.5 pb-1">
-                      <For each={conversationPeopleRows()}>
-                        {({ item: person }) => (
-                          <li
-                            class="relative grid size-9 shrink-0 place-items-center"
-                            aria-label={person().label}
-                            title={person().label}
-                          >
-                            <span
-                              class={cn('block rounded-full', {
-                                'ring-primary ring-offset-card ring-2 ring-offset-2':
-                                  person().active,
-                              })}
-                            >
-                              <ConversationAvatar
-                                kind={person().kind}
-                                avatarRef={person().avatarRef}
-                              />
-                            </span>
-                            <Show when={person().active}>
-                              <span class="border-card bg-primary absolute right-0.5 bottom-0 size-2.5 rounded-full border-2" />
-                            </Show>
-                          </li>
-                        )}
-                      </For>
-                    </ul>
-                  </nav>
-                }
-              >
+              <Show when={isActiveGroup() ? addressing() : undefined}>
                 {(value) => <GroupRoster addressing={value()} />}
               </Show>
               <Show when={addingPeople() && canAddPeople()}>

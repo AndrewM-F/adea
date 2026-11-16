@@ -58,6 +58,7 @@ import {
 } from './addressed-turn-model'
 import { agentAvatarSrc } from './agent-avatars'
 import { ConversationAvatar } from './conversation-avatar'
+import { localProfile } from './local-profile'
 import type {
   GroupAudienceContext,
   GroupGrantActions,
@@ -90,7 +91,7 @@ function groupHumans(
   const named = (name: string) =>
     people.filter(({ member }) => member?.displayName?.trim() === name).length
   return people.map(({ member, userId }) => {
-    if (userId === currentUserId) return { key: userId, label: 'You' }
+    if (userId === currentUserId) return { key: userId, label: 'You', self: true }
     const name = member?.displayName?.trim()
     if (!member || !name) return { key: userId, label: `Member ${shortId(userId)}` }
     if (named(name) < 2) return { key: userId, label: name }
@@ -141,7 +142,7 @@ export type GroupAddressing = Readonly<{
   /** The read failed and nothing is held for this conversation yet. */
   failed: Accessor<boolean>
   /** The group's people as the server holds them, named from the workspace's member list. */
-  humans: Accessor<readonly Readonly<{ key: string; label: string }>[]>
+  humans: Accessor<readonly Readonly<{ key: string; label: string; self?: boolean }>[]>
   intents: Accessor<readonly AddressingIntent[]>
   loaded: Accessor<boolean>
   mode: Accessor<AddressingMode>
@@ -443,46 +444,58 @@ export function GroupAddressingController(props: {
 export function GroupRoster(props: { addressing: GroupAddressing }) {
   const [managing, setManaging] = createSignal(false)
   return (
-    <nav class="min-w-0 pt-0.5" aria-label="People in this conversation">
-      <ul class="flex flex-wrap justify-center gap-x-4 gap-y-2 pt-0.5 pb-1">
+    <nav
+      class="flex min-w-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 pb-1"
+      aria-label="People in this conversation"
+    >
+      {/* Everyone as one overlapping avatar group (shadcn AvatarGroup); names are in the tooltips. */}
+      <ul class="flex items-center -space-x-2" data-avatar-group="">
         <For each={props.addressing.humans()}>
           {(human) => (
-            <li class="flex items-center gap-2" aria-label={human.label} data-group-human="">
-              <ConversationAvatar kind="user" />
-              <Text variant="label">{human.label}</Text>
+            <li
+              class="ring-card rounded-full ring-2"
+              aria-label={human.label}
+              title={human.label}
+              data-group-human=""
+            >
+              <ConversationAvatar
+                kind="user"
+                avatarRef={human.self ? localProfile().photo || undefined : undefined}
+              />
+              <span class="sr-only">{human.label}</span>
             </li>
           )}
         </For>
         <For each={props.addressing.roster()}>
-          {(agent) => (
-            <li class="flex items-center gap-2" aria-label={agent.label}>
-              <ConversationAvatar
-                kind="agent"
-                avatarRef={props.addressing.agentAvatar(agent.agentId)}
-              />
-              <span class="flex min-w-0 items-baseline gap-2">
-                <Text variant="label">{agent.name ?? `Agent ${agent.agentId.slice(0, 8)}`}</Text>
-                <span class="truncate">
-                  <Text variant="micro" tone="muted">
-                    {agent.workspaceLabel}
-                  </Text>
+          {(agent) => {
+            const name = () => agent.name ?? `Agent ${agent.agentId.slice(0, 8)}`
+            return (
+              <li
+                class="ring-card rounded-full ring-2"
+                aria-label={agent.label}
+                title={`${name()} · ${agent.workspaceLabel}`}
+              >
+                <ConversationAvatar
+                  kind="agent"
+                  avatarRef={props.addressing.agentAvatar(agent.agentId)}
+                />
+                <span class="sr-only">
+                  {name()} {agent.workspaceLabel}
                 </span>
-              </span>
-            </li>
-          )}
+              </li>
+            )
+          }}
         </For>
       </ul>
-      <p class="flex flex-wrap justify-center gap-x-4 pb-1">
-        <Text variant="caption" tone="muted">
-          Audience: {props.addressing.audience()}
-        </Text>
-        <Text variant="caption" tone="muted" data-addressing-mode={props.addressing.mode().kind}>
-          Next message: {props.addressing.mode().label}
-        </Text>
-        <Button size="xs" variant="outline" onClick={() => setManaging(true)}>
-          Manage group
-        </Button>
-      </p>
+      <Text variant="caption" tone="muted">
+        Audience: {props.addressing.audience()}
+      </Text>
+      <Text variant="caption" tone="muted" data-addressing-mode={props.addressing.mode().kind}>
+        Next message: {props.addressing.mode().label}
+      </Text>
+      <Button size="xs" variant="outline" onClick={() => setManaging(true)}>
+        Manage group
+      </Button>
       <Show when={managing()}>
         <Suspense fallback={null}>
           <GroupManageDialog

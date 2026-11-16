@@ -6,7 +6,6 @@ import {
   useWorkspaceModelDefaultsQuery,
 } from '@adea-ai/data/model-connections'
 import { providerName } from '@adea-ai/types/model-providers'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   DropdownMenu,
@@ -15,19 +14,13 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuSeparator,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { DropdownMenuTrigger } from '@adea-ai/ui/components/ui/dropdown-menu'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@adea-ai/ui/components/ui/tooltip'
-import { ChevronDown, CreditCard, RefreshCw, Sparkles, Users } from 'lucide-solid'
+import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
+import { ChevronDown, CreditCard } from 'lucide-solid'
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
-import { readCostLatencyPreference, writeCostLatencyPreference } from './cost-latency-preference'
-import {
-  COST_LATENCY_PREFERENCES,
-  modelCostLatencyHint,
-  rankSelectableModels,
-  type CostLatencyPreference,
-} from './lead-model-ranking'
+import { readCostLatencyPreference } from './cost-latency-preference'
+import { modelCostLatencyHint, rankSelectableModels } from './lead-model-ranking'
 import {
   projectModelReadiness,
   projectRoleModel,
@@ -36,7 +29,6 @@ import {
 } from './lead-model-state'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
-import { executionTargetLabel } from './workspace-lead-presentation'
 
 type Role = 'lead' | 'child'
 const DEFAULT = 'default'
@@ -91,15 +83,9 @@ function LeadTurnModelChoicesForClient(props: {
   const { inventory, currentInventory, defaultModel } = useLeadModelInventory(props)
   // How the menus are ordered. It only sorts models the machine already reported as ready; the
   // pick, the workspace defaults and what is admitted do not change with it.
-  const [preference, setPreferenceSignal] = createSignal<CostLatencyPreference>(
-    readCostLatencyPreference()
-  )
-  const setPreference = (next: CostLatencyPreference) => {
-    setPreferenceSignal(next)
-    writeCostLatencyPreference(next)
-  }
+  const preference = readCostLatencyPreference()
   const models = createMemo(() =>
-    rankSelectableModels(projectSelectableModels(currentInventory()), preference())
+    rankSelectableModels(projectSelectableModels(currentInventory()), preference)
   )
   /** Models listed on an active connection that are not ready: shown disabled with their remedy. */
   const unready = createMemo(() =>
@@ -120,7 +106,6 @@ function LeadTurnModelChoicesForClient(props: {
           }))
       )
   )
-  const target = () => executionTargetLabel(currentInventory()?.target ?? null)
   const pick = (role: Role, id: string) => {
     const next = { ...props.choices }
     if (id === DEFAULT) delete next[role]
@@ -137,12 +122,6 @@ function LeadTurnModelChoicesForClient(props: {
     if (chosen) return models().find((item) => choiceId(item.choice) === choiceId(chosen)) ?? null
     return defaultModel(role)
   }
-  const triggerText = (role: Role) => {
-    const chosen = props.choices[role]
-    if (role === 'lead')
-      return chosen?.providerModel ?? effective('lead')?.choice.providerModel ?? 'Lead: default'
-    return chosen ? `Agents: ${chosen.providerModel}` : 'Agents: default'
-  }
   /** The payers the machine's inventory offers: each funding source with a ready model. */
   const payers = createMemo(() => payerOptions(models()))
   const pickPayer = (value: string) => {
@@ -156,93 +135,46 @@ function LeadTurnModelChoicesForClient(props: {
   // A group's lead runs its own models, so only the 1:1 lead's model can be checked against the payer.
   const conflict = () =>
     props.payerOnly ? null : payerConflict(props.choices.payer, effective('lead'))
-  const refresh = (
-    <div class="border-border text-muted-foreground mt-1 flex items-center justify-between gap-2 border-t px-2 pt-1.5 text-xs">
-      <span class="truncate">{target() ?? 'Execution target not set'}</span>
-      <ActionButton
-        variant="ghost"
-        size="icon-2xs"
-        aria-label="Refresh models"
-        tooltip="Refresh models"
-        disabled={inventory.isFetching}
-        onClick={() => void inventory.refetch()}
-      >
-        <RefreshCw aria-hidden="true" />
-      </ActionButton>
-    </div>
-  )
-  const modelMenu = (role: Role) => (
-    <>
-      <DropdownMenuRadioGroup
+  /**
+   * The role's menu as the shared ModelSelector (the chat composer's picker): one searchable,
+   * scrolling list. The lead runs on Pi Durable, so there is no harness to choose, only a model.
+   */
+  const modelOptions = (role: Role): ModelOption[] => [
+    {
+      id: DEFAULT,
+      label: 'Workspace default',
+      provider: 'Workspace',
+      description: defaultModel(role)?.choice.providerModel ?? 'Set in workspace settings',
+    },
+    ...models().map((model) => ({
+      id: choiceId(model.choice),
+      label: model.choice.providerModel,
+      provider: providerName(model.provider),
+      description: modelCostLatencyHint(model.costLatency) ?? model.accountRef,
+    })),
+    ...unready().map((model) => ({
+      id: `unready:${model.id}`,
+      label: model.name,
+      provider: 'Not ready',
+      disabledReason: model.reason,
+    })),
+  ]
+  const modelPicker = (role: Role) => (
+    <span
+      class="flex min-w-0 items-center"
+      title={role === 'lead' ? 'Lead model' : 'Model for delegated agents'}
+    >
+      <ModelSelector
+        label={role === 'lead' ? 'Lead model' : 'Model for delegated agents'}
+        models={modelOptions(role)}
         value={props.choices[role] ? choiceId(props.choices[role]!) : DEFAULT}
-        onChange={(id: unknown) => typeof id === 'string' && pick(role, id)}
-      >
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>
-            {role === 'lead' ? 'Lead model' : 'Model for delegated agents'}
-          </DropdownMenuLabel>
-          <DropdownMenuRadioItem closeOnSelect value={DEFAULT}>
-            <OptionText
-              name="Workspace default"
-              detail={defaultModel(role)?.choice.providerModel ?? 'Set in workspace settings'}
-            />
-          </DropdownMenuRadioItem>
-          <For each={models()}>
-            {(model) => (
-              <Tooltip disabled={!modelCostLatencyHint(model.costLatency)}>
-                <TooltipTrigger
-                  as={DropdownMenuRadioItem}
-                  closeOnSelect
-                  value={choiceId(model.choice)}
-                >
-                  <OptionText
-                    name={model.choice.providerModel}
-                    detail={`${providerName(model.provider)} · ${model.accountRef}`}
-                  />
-                </TooltipTrigger>
-                <Show when={modelCostLatencyHint(model.costLatency)}>
-                  {(hint) => <TooltipContent>{hint()}</TooltipContent>}
-                </Show>
-              </Tooltip>
-            )}
-          </For>
-          <For each={unready()}>
-            {(model) => (
-              <DropdownMenuRadioItem closeOnSelect value={`unready:${model.id}`} disabled>
-                <OptionText name={model.name} detail={model.reason} />
-              </DropdownMenuRadioItem>
-            )}
-          </For>
-        </DropdownMenuGroup>
-      </DropdownMenuRadioGroup>
-      <Show when={!models().length}>
-        <p role="status" class="text-muted-foreground px-2 py-1.5 text-xs">
-          {inventory.isFetching ? 'Checking models…' : 'No ready models right now.'}
-        </p>
-      </Show>
-      <Show when={role === 'lead' && models().some((model) => model.costLatency)}>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup
-          value={preference()}
-          onChange={(value: unknown) => {
-            const next = COST_LATENCY_PREFERENCES.find((option) => option.value === value)
-            if (next) setPreference(next.value)
-          }}
-        >
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>Order by</DropdownMenuLabel>
-            <For each={COST_LATENCY_PREFERENCES}>
-              {(option) => (
-                <DropdownMenuRadioItem closeOnSelect value={option.value}>
-                  <OptionText name={option.label} detail={option.hint} />
-                </DropdownMenuRadioItem>
-              )}
-            </For>
-          </DropdownMenuGroup>
-        </DropdownMenuRadioGroup>
-      </Show>
-      {refresh}
-    </>
+        searchThreshold={0}
+        onChange={(id) => pick(role, id)}
+        {...(!models().length && inventory.isFetching
+          ? { disabledReason: 'Checking models…' }
+          : {})}
+      />
+    </span>
   )
   return (
     <div
@@ -251,22 +183,8 @@ function LeadTurnModelChoicesForClient(props: {
       class="flex min-w-0 items-center gap-0.5"
     >
       <Show when={!props.payerOnly}>
-        <ComposerPicker
-          label="Lead model"
-          text={triggerText('lead')}
-          icon={<Sparkles aria-hidden="true" />}
-          active={Boolean(props.choices.lead)}
-        >
-          {modelMenu('lead')}
-        </ComposerPicker>
-        <ComposerPicker
-          label="Model for delegated agents"
-          text={triggerText('child')}
-          icon={<Users aria-hidden="true" />}
-          active={Boolean(props.choices.child)}
-        >
-          {modelMenu('child')}
-        </ComposerPicker>
+        {modelPicker('lead')}
+        {modelPicker('child')}
       </Show>
       <ComposerPicker
         label="Who pays"
