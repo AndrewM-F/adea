@@ -332,3 +332,234 @@ export function markerBadge(marker: ModificationMarker | undefined): string {
   if (marker.unstaged !== '.') return marker.unstaged
   return ''
 }
+
+/** The children a directory listing reports, keyed by name, for one level. */
+function levelOf(
+  nodes: readonly FileTreeNode[],
+  dirPath: string
+): readonly FileTreeNode[] | undefined {
+  if (dirPath === '') return nodes
+  let level: readonly FileTreeNode[] = nodes
+  let pathSoFar = ''
+  for (const segment of dirPath.split('/')) {
+    pathSoFar = pathSoFar === '' ? segment : `${pathSoFar}/${segment}`
+    const node = level.find((candidate) => candidate.relativePath === pathSoFar)
+    if (!node) return undefined
+    level = node.children
+  }
+  return level
+}
+
+/**
+ * Replace one directory's children with a complete fresh listing of it (`dirPath` '' is the
+ * root). Unlike `mergeListing`, entries that are gone are dropped. A folder that is still there
+ * keeps the children already loaded under it, so expanded folders stay expanded. Returns the
+ * same tree when nothing changed, so a watcher pass over an unchanged worktree re-renders
+ * nothing.
+ */
+export function replaceDirectoryListing(
+  nodes: readonly FileTreeNode[],
+  dirPath: string,
+  entries: readonly FileEntry[]
+): readonly FileTreeNode[] {
+  const previous = levelOf(nodes, dirPath)
+  if (previous === undefined) return mergeListing(nodes, entries)
+  const prefix = dirPath === '' ? '' : `${dirPath}/`
+  const byPath = new Map(previous.map((node) => [node.relativePath, node]))
+  const fresh: FileTreeNode[] = []
+  for (const entry of entries) {
+    const relativePath = entry.path.relativePath
+    if (!relativePath.startsWith(prefix)) continue
+    const name = relativePath.slice(prefix.length)
+    if (name.length === 0 || name.includes('/')) continue
+    const kept = byPath.get(relativePath)
+    if (kept && kept.kind === entry.kind && sameIdentity(kept.identity, entry.identity)) {
+      fresh.push(kept)
+      continue
+    }
+    fresh.push({
+      name,
+      relativePath,
+      kind: entry.kind,
+      identity: entry.identity,
+      // A folder's own identity moves whenever a child changes; its loaded children stay.
+      children: kept && kept.kind === entry.kind ? kept.children : [],
+    })
+  }
+  const sorted = sortLevel(fresh)
+  if (sorted.length === previous.length && sorted.every((node, at) => node === previous[at]))
+    return nodes
+  return withLevel(nodes, dirPath, sorted)
+}
+
+function sameIdentity(
+  left: FileEntry['identity'] | undefined,
+  right: FileEntry['identity'] | undefined
+): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  return (
+    left.mtimeNs === right.mtimeNs &&
+    left.size === right.size &&
+    left.inode === right.inode &&
+    left.device === right.device
+  )
+}
+
+function sortLevel(level: readonly FileTreeNode[]): FileTreeNode[] {
+  return level.toSorted((left, right) => {
+    const leftDir = left.kind === 'directory' ? 0 : 1
+    const rightDir = right.kind === 'directory' ? 0 : 1
+    if (leftDir !== rightDir) return leftDir - rightDir
+    return left.name.localeCompare(right.name)
+  })
+}
+
+/** Copy-on-write: a new tree whose `dirPath` level is `level`. */
+function withLevel(
+  nodes: readonly FileTreeNode[],
+  dirPath: string,
+  level: readonly FileTreeNode[]
+): readonly FileTreeNode[] {
+  if (dirPath === '') return level
+  const segments = dirPath.split('/')
+  const rebuild = (current: readonly FileTreeNode[], depth: number): readonly FileTreeNode[] => {
+    const pathSoFar = segments.slice(0, depth + 1).join('/')
+    return current.map((node) =>
+      node.relativePath !== pathSoFar
+        ? node
+        : {
+            ...node,
+            children: depth === segments.length - 1 ? level : rebuild(node.children, depth + 1),
+          }
+    )
+  }
+  return rebuild(nodes, 0)
+}
+
+/** Every directory path and file path in the tree, by path, for O(1) lookups. */
+export function indexNodes(nodes: readonly FileTreeNode[]): ReadonlyMap<string, FileTreeNode> {
+  const index = new Map<string, FileTreeNode>()
+  const walk = (level: readonly FileTreeNode[]) => {
+    for (const node of level) {
+      index.set(node.relativePath, node)
+      if (node.children.length > 0) walk(node.children)
+    }
+  }
+  walk(nodes)
+  return index
+}
+
+/** The folders that hold `relativePath`, outermost first (`a/b/c.ts` → `a`, `a/b`). */
+export function ancestorsOf(relativePath: string): readonly string[] {
+  const segments = relativePath.split('/')
+  const ancestors: string[] = []
+  for (let end = 1; end < segments.length; end += 1)
+    ancestors.push(segments.slice(0, end).join('/'))
+  return ancestors
+}
+
+/** The folder a new entry goes into when `selected` is the focused row: the row itself when it
+ *  is a folder, else the folder that holds it; '' is the worktree root. */
+export function createTargetFolder(selected: FileTreeNode | undefined): string {
+  if (!selected) return ''
+  if (selected.kind === 'directory') return selected.relativePath
+  const end = selected.relativePath.lastIndexOf('/')
+  return end === -1 ? '' : selected.relativePath.slice(0, end)
+}
+
+/** Why a typed name cannot name a file or folder, or undefined when it can. Dotfiles are fine. */
+export function entryNameProblem(name: string): string | undefined {
+  if (name.length === 0) return 'Name a file or folder'
+  if (name.includes('/') || name.includes('\\')) return 'Names cannot contain / or \\'
+  if (name === '.' || name === '..') return 'Pick another name'
+  if (name === '.git') return '.git is reserved'
+  return undefined
+}
+
+/** A git change, as the tree tints a file name with it. */
+export type GitTint = 'conflict' | 'deleted' | 'modified' | 'added' | 'renamed' | 'untracked'
+
+/** The tint one status pair earns. Staged and unstaged both count; a conflict outranks all. */
+export function markerTint(marker: ModificationMarker | undefined): GitTint | undefined {
+  if (!marker) return undefined
+  if (marker.untracked) return 'untracked'
+  const codes = `${marker.staged}${marker.unstaged}`
+  if (codes.includes('U')) return 'conflict'
+  if (codes.includes('D')) return 'deleted'
+  if (codes.includes('M') || codes.includes('T')) return 'modified'
+  if (codes.includes('R') || codes.includes('C')) return 'renamed'
+  if (codes.includes('A')) return 'added'
+  return undefined
+}
+
+const TINT_RANK: Readonly<Record<GitTint, number>> = {
+  conflict: 6,
+  modified: 5,
+  deleted: 4,
+  renamed: 3,
+  added: 2,
+  untracked: 1,
+}
+
+/**
+ * Tints for every changed file and, rolled up, for every folder that holds one, so a collapsed
+ * folder still shows where the changes are (the convention Zed and Terax share). A folder takes
+ * the strongest tint below it.
+ */
+export function tintMap(
+  markers: ReadonlyMap<string, ModificationMarker>
+): ReadonlyMap<string, GitTint> {
+  const tints = new Map<string, GitTint>()
+  for (const [path, marker] of markers) {
+    const tint = markerTint(marker)
+    if (!tint) continue
+    tints.set(path, tint)
+    for (const folder of ancestorsOf(path)) {
+      const existing = tints.get(folder)
+      if (!existing || TINT_RANK[tint] > TINT_RANK[existing]) tints.set(folder, tint)
+    }
+  }
+  return tints
+}
+
+/** A quick-open query split into the path part and an optional `:line[:column]` suffix. */
+export type QuickOpenQuery = Readonly<{ text: string; line?: number; column?: number }>
+
+/** `src/app.ts:42` opens at line 42 and `app:42:7` at line 42, column 7, as in Zed. */
+export function parseQuickOpenQuery(raw: string): QuickOpenQuery {
+  const trimmed = raw.trim()
+  const match = /^(.*?):(\d+)(?::(\d+))?$/.exec(trimmed)
+  if (!match || match[1] === undefined || match[1].length === 0) return { text: trimmed }
+  const line = Number(match[2])
+  const column = match[3] === undefined ? undefined : Number(match[3])
+  return {
+    text: match[1],
+    ...(line > 0 ? { line } : {}),
+    ...(column !== undefined && column > 0 ? { column } : {}),
+  }
+}
+
+/**
+ * Quick-open results: files opened recently come first (most recent first) when they match,
+ * then the ranked matches, without repeats, capped at `limit`. An empty query lists the recent
+ * files alone, as Zed's file finder does.
+ */
+export function withRecentFirst(
+  ranked: readonly string[],
+  recent: readonly string[],
+  query: string,
+  limit = 20
+): readonly string[] {
+  const recentMatches =
+    query.length === 0 ? recent : recent.filter((path) => fuzzyQuickOpen([path], query).length > 0)
+  const seen = new Set<string>()
+  const merged: string[] = []
+  for (const path of [...recentMatches, ...ranked]) {
+    if (seen.has(path)) continue
+    seen.add(path)
+    merged.push(path)
+    if (merged.length >= limit) break
+  }
+  return merged
+}

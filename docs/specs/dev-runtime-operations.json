@@ -372,6 +372,12 @@
       "body": "{ worktreeId: string; path: WorkspacePath; expectedIdentity: FileIdentity; confirmationId: string }",
       "reply": "MutationPlan"
     },
+    "dev.files.find": {
+      "capabilities": ["dev.files.read"],
+      "resource": "workspace_root:required(worktreeId+generation+RootIdentity)",
+      "body": "{ worktreeId: string; query: string(1..1024); limit?: integer(1..200) }",
+      "reply": "Page<WorkspacePath>"
+    },
     "dev.files.list": {
       "capabilities": ["dev.files.read"],
       "resource": "workspace_root:required(worktreeId+generation+RootIdentity)",

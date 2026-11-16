@@ -34,6 +34,8 @@ export type DevShortcutActions = {
   focusNeighborTab(step: 1 | -1): boolean
   /** Shows the tab at `index` (0-based). Returns false while tabs are off or there is no such tab. */
   focusTabAt(index: number): boolean
+  /** Shows the Files pane and opens its quick-open box. */
+  quickOpen(): void
 }
 
 export const isMacPlatform = () =>
@@ -80,7 +82,11 @@ export function isDevChordInTerminal(
   if (!terminalYieldsChord(event, mac)) return false
   const chord = matchingShortcut(event, 'dev')
   // The tab chords are the program's own keys again while tabs are off.
-  return chord !== undefined && (!chord.id.startsWith('dev.tab-') || devTabsEnabled())
+  return (
+    chord !== undefined &&
+    chord.id !== 'dev.quick-open' &&
+    (!chord.id.startsWith('dev.tab-') || devTabsEnabled())
+  )
 }
 
 export function isEditableTarget(target: EventTarget | null): boolean {
@@ -97,6 +103,9 @@ export type DevShortcut = Readonly<{
   id: string
   test(event: KeyboardEvent): boolean
   run(event: KeyboardEvent): void
+  /** Also fires from the code editor (contenteditable), though never from a text field or the
+   *  terminal's input, where Ctrl+P is the shell's own key. */
+  fromEditor?: boolean
 }>
 
 function bind(id: string, action: () => void): DevShortcut {
@@ -119,6 +128,13 @@ function tab(id: string, action: () => boolean): DevShortcut {
       if (action()) event.preventDefault()
     },
   }
+}
+
+/** A text field: the one place a shortcut that works from the code editor still stays out of. */
+function isTextField(target: EventTarget | null): boolean {
+  const element = target as { tagName?: unknown } | null
+  const tag = element && typeof element.tagName === 'string' ? element.tagName.toLowerCase() : ''
+  return tag === 'input' || tag === 'textarea' || tag === 'select'
 }
 
 export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[] {
@@ -161,6 +177,15 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
         actions.newWorktree()
       },
     },
+    {
+      id: 'dev.quick-open',
+      test: (event) => matchShortcut(event, 'dev.quick-open'),
+      run: (event) => {
+        event.preventDefault()
+        actions.quickOpen()
+      },
+      fromEditor: true,
+    },
     move('dev.pane-move-right', 1, 'row'),
     move('dev.pane-move-left', -1, 'row'),
     move('dev.pane-move-down', 1, 'column'),
@@ -182,20 +207,28 @@ export function createDevKeyboardController(options: {
     const keyEvent = event as KeyboardEvent
     if (keyEvent.repeat) return
     let fromField = false
-    if (isTerminalTarget(keyEvent.target)) {
+    let fromEditor = false
+    const fromTerminal = isTerminalTarget(keyEvent.target)
+    if (fromTerminal) {
       if (!terminalYieldsChord(keyEvent, options.mac)) return
     } else if (isEditableTarget(keyEvent.target)) {
-      // A text field keeps its own keys. On a Mac a Cmd chord types nothing, so the two that open
-      // a terminal still work from one (the Browser pane's address field, a search box): pressed
-      // there they did nothing at all, which read as the shortcut being dead.
-      if (!(options.mac ?? isMacPlatform()) || keyEvent.metaKey !== true) return
-      fromField = true
-    }
-    // On a Mac a bare Ctrl+letter is a shell key (Ctrl+W, Ctrl+D, Ctrl+T), never the Cmd chord,
-    // also when focus sits on a pane outside its terminal.
-    else if (isBareControlOnMac(keyEvent, options.mac)) return
+      const element = keyEvent.target as { closest?: (selector: string) => unknown } | null
+      if (!isTextField(keyEvent.target) && element?.closest?.('.cm-editor')) {
+        fromEditor = true
+      } else {
+        if (!(options.mac ?? isMacPlatform()) || keyEvent.metaKey !== true) return
+        fromField = true
+      }
+    } else if (isBareControlOnMac(keyEvent, options.mac)) return
     const shortcut = shortcuts.find((candidate) => candidate.test(keyEvent))
-    if (shortcut && (!fromField || FIELD_CHORDS.has(shortcut.id))) shortcut.run(keyEvent)
+    if (
+      shortcut &&
+      (!fromTerminal || shortcut.id !== 'dev.quick-open') &&
+      (!fromField || FIELD_CHORDS.has(shortcut.id)) &&
+      (!fromEditor || shortcut.fromEditor === true)
+    ) {
+      shortcut.run(keyEvent)
+    }
   }
   options.target.addEventListener('keydown', handler)
   return {

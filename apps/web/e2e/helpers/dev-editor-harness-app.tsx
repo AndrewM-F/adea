@@ -27,12 +27,23 @@ const rootIdentity = {
   size: '4096',
 }
 const observedAt = '2026-01-02T03:04:05.000Z'
-const relativePath = 'notes.txt'
+// `?file=` opens another fixture, for the previews (Markdown, CSV). `?split=1` opens the file in
+// two editors, as two panes do; `?git=1` reports its second line as added since the index.
+const search = new URLSearchParams(location.search)
+const relativePath = search.get('file') ?? 'notes.txt'
+const split = search.get('split') === '1'
+const git = search.get('git') === '1'
+const FIXTURES: Readonly<Record<string, string>> = {
+  'README.md': '# Fixture title\n\nSome **bold** words.\n',
+  'rows.csv': 'name,count\n"Ada, L.",3\nGrace,5\n',
+}
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 let serial = 1
-let text = `${'a long line that only fits the editor when it wraps '.repeat(12)}\nsecond line\n`
+let text =
+  FIXTURES[relativePath] ??
+  `${'a long line that only fits the editor when it wraps '.repeat(12)}\nsecond line\n`
 const writes: string[] = []
 
 function identity(): FileIdentity {
@@ -98,6 +109,20 @@ const runtime: DevRuntimeService = {
         writes.push(text)
         return ok(command, { entry: { identity: identity() } })
       }
+      case 'dev.git.diff':
+        if (!git) throw new Error('Not a git worktree')
+        return ok(command, {
+          items: [
+            {
+              path: { worktreeId, rootIdentity, relativePath },
+              oldStart: 2,
+              oldLines: 0,
+              newStart: 2,
+              newLines: 1,
+              lines: [{ kind: 'add', text: 'second line' }],
+            },
+          ],
+        })
       default:
         throw new Error(`Unexpected editor operation: ${command.operation}`)
     }
@@ -119,14 +144,27 @@ const root = document.getElementById('harness-root')
 if (!root) throw new Error('Editor harness root is missing')
 render(
   () => (
-    <div class="h-120 w-160">
-      <CodeEditor
-        runtime={runtime}
-        worktree={{ worktreeId, generation, rootIdentity }}
-        relativePath={relativePath}
-        identity={identity()}
-        onClose={() => undefined}
-      />
+    <div class="flex h-120 w-320">
+      <div class="h-120 w-160">
+        <CodeEditor
+          runtime={runtime}
+          worktree={{ worktreeId, generation, rootIdentity }}
+          relativePath={relativePath}
+          identity={identity()}
+          onClose={() => undefined}
+        />
+      </div>
+      {split ? (
+        <div class="h-120 w-160">
+          <CodeEditor
+            runtime={runtime}
+            worktree={{ worktreeId, generation, rootIdentity }}
+            relativePath={relativePath}
+            identity={identity()}
+            onClose={() => undefined}
+          />
+        </div>
+      ) : null}
     </div>
   ),
   root

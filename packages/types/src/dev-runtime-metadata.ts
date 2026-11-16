@@ -119,6 +119,7 @@ export const devOperationMetadata = {
   'dev.files.delete': { capabilities: capabilities13, resource: resource5 },
   'dev.files.deleteTreeCommit': { capabilities: capabilities13, resource: resource5 },
   'dev.files.deleteTreePlan': { capabilities: capabilities13, resource: resource5 },
+  'dev.files.find': { capabilities: capabilities14, resource: resource5 },
   'dev.files.list': { capabilities: capabilities14, resource: resource5 },
   'dev.files.openExternal': { capabilities: capabilities14, resource: resource5 },
   'dev.files.read': { capabilities: capabilities14, resource: resource5 },

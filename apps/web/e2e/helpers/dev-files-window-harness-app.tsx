@@ -64,12 +64,15 @@ type OpenedFile = Readonly<{
   relativePath: string
   identity: FileEntry['identity']
   rootIdentity: FileIdentity
+  side?: boolean
 }>
 
 const listPageCalls: ListPageCall[] = []
 // What the host's "Open externally" asked the runtime to open, in order.
 const externalOpens: Array<Readonly<{ relativePath: string; applicationId?: string }>> = []
 let openedFile: OpenedFile | undefined
+// Every open the pane asked for, in order.
+const openRequests: OpenedFile[] = []
 // The open file's path mirrors the workspace entry's activeEditorFile so the
 // tree's selected-row affordance can be exercised deterministically.
 const [openPath, setOpenPath] = createSignal<string | undefined>(undefined)
@@ -199,6 +202,7 @@ render(
         : {})}
       onOpenFile={(file) => {
         openedFile = file
+        openRequests.push(file)
         setOpenPath(file.relativePath)
       }}
     />
@@ -211,6 +215,7 @@ window.devFilesWindowHarness = {
     entryCount,
     listPageCalls: listPageCalls.map((call) => ({ ...call })),
     openedFile,
+    openRequests: [...openRequests],
     externalOpens: externalOpens.map((call) => ({ ...call })),
   }),
 }
@@ -222,6 +227,7 @@ declare global {
         entryCount: number
         listPageCalls: readonly ListPageCall[]
         openedFile?: OpenedFile
+        openRequests: readonly OpenedFile[]
         externalOpens: readonly Readonly<{ relativePath: string; applicationId?: string }>[]
       }>
     }

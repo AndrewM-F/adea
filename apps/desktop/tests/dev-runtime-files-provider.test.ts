@@ -77,6 +77,7 @@ function runtime(
     lifecycle?: string
     resolve?: (id: string) => boolean
     protectedRoots?: readonly string[]
+    rgPath?: string
     openPath?: (
       absolutePath: string,
       target?: Readonly<{ applicationId?: string; column?: number; line?: number }>
@@ -106,7 +107,7 @@ function runtime(
         lifecycle: options.lifecycle ?? 'ready',
       }
     },
-    rgPath: () => 'rg',
+    rgPath: () => options.rgPath ?? 'rg',
   })
   return { authority, registered }
 }
@@ -272,6 +273,7 @@ describe('files/search provider', () => {
         'dev.files.delete',
         'dev.files.deleteTreeCommit',
         'dev.files.deleteTreePlan',
+        'dev.files.find',
         'dev.files.list',
         'dev.files.openExternal',
         'dev.files.read',
@@ -283,12 +285,12 @@ describe('files/search provider', () => {
         'dev.files.write',
       ].toSorted()
     )
-    expect(registered.registeredCommands).toBe(16)
+    expect(registered.registeredCommands).toBe(17)
 
     const gateway = runtimeWithGateway()
     expect(gateway.registered.commands).toContain('dev.files.readStream')
     expect(gateway.registered.commands).toContain('dev.files.writeStream')
-    expect(gateway.registered.registeredCommands).toBe(18)
+    expect(gateway.registered.registeredCommands).toBe(19)
     expect(gateway.streamProtocols).toEqual(['file-bytes-v1'])
   })
 
@@ -858,6 +860,61 @@ describe('files/search provider', () => {
     expect(deleted.ok).toBe(true)
     if (deleted.ok) expect(deleted.value.state).toBe('deleted')
     expect(existsSync(join(fixtureRoot(), 'renamed.txt'))).toBe(false)
+  })
+
+  test('find ranks file paths across the whole worktree for quick open', async () => {
+    mkdirSync(join(fixtureRoot(), 'deep', 'nested'), { recursive: true })
+    writeFileSync(join(fixtureRoot(), 'deep', 'nested', 'quick-target.ts'), 'x\n')
+    writeFileSync(join(fixtureRoot(), 'quick-other.md'), 'y\n')
+    writeFileSync(join(fixtureRoot(), '.env.local'), 'z\n')
+    const { authority } = runtime()
+    const channel = handshakeChannel(authority)
+    let rgPresent = false
+    try {
+      rgPresent =
+        Bun.spawnSync(['rg', '--version'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0
+    } catch {
+      rgPresent = false
+    }
+    const found = await execute(
+      channel,
+      authority,
+      makeCommand(
+        'dev.files.find',
+        { worktreeId: WORKTREE_ID, query: 'qtarget', limit: 10 },
+        filesResource()
+      )
+    )
+    if (!rgPresent) {
+      expect(found.ok).toBe(false)
+      if (!found.ok) expect(found.error.code).toBe('capability_unavailable')
+      return
+    }
+    expect(found.ok).toBe(true)
+    if (!found.ok) return
+    // A file three folders down is found without listing any folder first.
+    expect(found.value.items[0]?.relativePath).toBe('deep/nested/quick-target.ts')
+    expect(found.value.items[0]?.rootIdentity.device).toBe(rootIdentityPinned().device)
+    const dotfile = await execute(
+      channel,
+      authority,
+      makeCommand('dev.files.find', { worktreeId: WORKTREE_ID, query: 'envlocal' }, filesResource())
+    )
+    expect(dotfile.ok).toBe(true)
+    if (dotfile.ok)
+      expect(dotfile.value.items.map((item) => item.relativePath)).toContain('.env.local')
+  })
+
+  test('quick open reports an unavailable capability when ripgrep is missing', async () => {
+    const { authority } = runtime({ rgPath: join(outsideBin(), 'definitely-not-rg') })
+    const channel = handshakeChannel(authority)
+    const result = await execute(
+      channel,
+      authority,
+      makeCommand('dev.files.find', { worktreeId: WORKTREE_ID, query: 'anything' }, filesResource())
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error.code).toBe('capability_unavailable')
   })
 
   test('search streams matches when rg exists and degrades typed when it does not', async () => {

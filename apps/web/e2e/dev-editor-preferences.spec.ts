@@ -134,3 +134,77 @@ test('keeps typing made while a save is running as an edit', async ({ page }) =>
   await expect.poll(async () => (await report(page)).writes.length).toBe(2)
   expect((await report(page)).text).toContain('first second')
 })
+
+async function mountPreview(page: Page, file: string, extra = '') {
+  await page.route('**' + PATH + '**', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Editor</title></head><body><div id="harness-root"></div></body></html>',
+    })
+  )
+  await page.goto(`${PATH}?file=${encodeURIComponent(file)}${extra}`)
+  await page.addScriptTag({
+    type: 'module',
+    content: `import '/@fs${resolve(process.cwd(), 'apps/web/e2e/helpers/dev-editor-harness-app.tsx')}'`,
+  })
+  return page.getByRole('region', { name: `Editor: ${file}` })
+}
+
+test('Markdown opens on its preview, and edits in the source show in the preview', async ({
+  page,
+}) => {
+  const editor = await mountPreview(page, 'README.md')
+  const preview = editor.getByLabel('Preview: README.md')
+  await expect(preview.getByText('Fixture title')).toBeVisible()
+  await expect(editor.locator('.cm-content')).toBeHidden()
+
+  await editor.getByRole('button', { name: 'Source' }).click()
+  await expect(preview).toBeHidden()
+  await typeAtEnd(page, editor, 'Added line')
+  await editor.getByRole('button', { name: 'Preview' }).click()
+  await expect(editor.getByLabel('Preview: README.md').getByText('Added line')).toBeVisible()
+})
+
+test('CSV opens as a table with quoted fields kept whole', async ({ page }) => {
+  const editor = await mountPreview(page, 'rows.csv')
+  const table = editor.getByRole('table')
+  await expect(table.getByRole('columnheader', { name: 'count' })).toBeVisible()
+  await expect(table.getByRole('cell', { name: 'Ada, L.' })).toBeVisible()
+})
+
+test('one file in two panes is one document: edits show in both, and one save cleans both', async ({
+  page,
+}) => {
+  await mountPreview(page, 'notes.txt', '&split=1')
+  const editors = page.getByRole('region', { name: 'Editor: notes.txt' })
+  await expect(editors).toHaveCount(2)
+  const [left, right] = [editors.nth(0), editors.nth(1)]
+  await expect(right.locator('.cm-content')).toBeVisible()
+  await left.locator('.cm-line').nth(1).click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' typed here')
+  await expect(right.locator('.cm-content')).toContainText('second line typed here')
+  await expect(left.getByText('edited')).toBeVisible()
+  await expect(right.getByText('edited')).toBeVisible()
+
+  await page.keyboard.press('ControlOrMeta+s')
+  await expect.poll(async () => (await report(page)).writes.length).toBe(1)
+  await expect(left.getByText('edited')).toHaveCount(0)
+  await expect(right.getByText('edited')).toHaveCount(0)
+
+  // Undo in the other pane does not reach edits it did not make.
+  await right.locator('.cm-line').first().click()
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(right.locator('.cm-content')).toContainText('second line typed here')
+})
+
+test('the git gutter marks lines added and changed since the index', async ({ page }) => {
+  await mountPreview(page, 'notes.txt', '&git=1')
+  const editor = page.getByRole('region', { name: 'Editor: notes.txt' })
+  await expect(editor.locator('.cm-git-change--added')).toHaveCount(1)
+  await expect(editor.locator('.cm-git-change--modified')).toHaveCount(0)
+  await editor.locator('.cm-line').first().click()
+  await page.keyboard.press('Home')
+  await page.keyboard.type('x')
+  await expect(editor.locator('.cm-git-change--modified')).toHaveCount(1)
+})

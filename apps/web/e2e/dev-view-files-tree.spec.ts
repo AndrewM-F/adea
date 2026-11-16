@@ -59,7 +59,8 @@ async function mountFilesTree(
 type FilesWindowHarness = Window & {
   devFilesWindowHarness: {
     report(): Readonly<{
-      openedFile?: Readonly<{ relativePath: string }>
+      openedFile?: Readonly<{ relativePath: string; side?: boolean }>
+      openRequests: readonly Readonly<{ relativePath: string; side?: boolean }>[]
       externalOpens: readonly Readonly<{ relativePath: string; applicationId?: string }>[]
     }>
   }
@@ -72,7 +73,7 @@ test('Files tree enters by Tab, supports tree navigation, and opens through its 
   const root = tree.locator('[data-tree-id="src"]')
   const file = tree.locator('[data-tree-id="src/entry.ts"]')
 
-  await pane.getByRole('button', { name: 'New file' }).focus()
+  await pane.getByRole('button', { name: 'Refresh files' }).focus()
   await page.keyboard.press('Tab')
   await expect(root).toBeFocused()
   await page.keyboard.press('ArrowRight')
@@ -227,24 +228,62 @@ test('Files tree reveals offscreen focus with measured rows at narrow width and 
   await expect.poll(() => tree.locator('[role="treeitem"][tabindex="0"]').count()).toBe(1)
 })
 
-test('Files rows offer Open externally only when the host provides it, and name the chosen editor', async ({
+test('Files row menus offer Open externally only when the host provides it, and name the chosen editor', async ({
   page,
 }) => {
-  // The web host has no such action, so no row carries the button.
+  // The web host has no such action, so no row menu carries it.
   const web = await mountFilesTree(page, { rows: 20 })
-  await expect(web.pane.getByRole('button', { name: /externally/ })).toHaveCount(0)
+  await web.tree.locator('[data-tree-id="file-0002.txt"]').hover()
+  await web.pane.getByRole('button', { name: 'More actions for file-0002.txt' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Copy path' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /^Open (in|with) / })).toHaveCount(0)
+  await page.keyboard.press('Escape')
 
   await page.unrouteAll()
   const { pane, tree } = await mountFilesTree(page, { rows: 20, external: true })
   const report = () =>
     page.evaluate(() => (window as FilesWindowHarness).devFilesWindowHarness.report().externalOpens)
 
-  // A file type with a chosen editor opens in it...
+  // A file type with a chosen editor opens in it, from the row's More menu...
   await tree.locator('[data-tree-id="file-0002.txt"]').hover()
-  const open = pane.getByRole('button', { name: 'Open file-0002.txt externally' })
-  await open.click()
+  await pane.getByRole('button', { name: 'More actions for file-0002.txt' }).click()
+  await page.getByRole('menuitem', { name: 'Open in Zed' }).click()
   await expect.poll(report).toEqual([{ relativePath: 'file-0002.txt', applicationId: 'zed' }])
+  await expect(page.getByRole('menu')).toHaveCount(0)
 
-  // ...and a directory has no such action.
-  await expect(pane.getByRole('button', { name: 'Open src externally' })).toHaveCount(0)
+  // ...and from the right-click menu, which lists the same actions...
+  await tree.locator('[data-tree-id="file-0003.txt"]').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Open in Zed' }).click()
+  await expect.poll(report).toEqual([
+    { relativePath: 'file-0002.txt', applicationId: 'zed' },
+    { relativePath: 'file-0003.txt', applicationId: 'zed' },
+  ])
+
+  // ...while a directory has no such action.
+  await tree.locator('[data-tree-id="src"]').click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: /^Open / })).toHaveCount(0)
+})
+
+test('Files row menus open a file to the side, in a new editor pane', async ({ page }) => {
+  const { pane, tree } = await mountFilesTree(page, { rows: 20 })
+  await tree.locator('[data-tree-id="file-0002.txt"]').hover()
+  await pane.getByRole('button', { name: 'More actions for file-0002.txt' }).click()
+  await page.getByRole('menuitem', { name: 'Open to the side' }).click()
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as FilesWindowHarness).devFilesWindowHarness
+          .report()
+          .openRequests.map((opened) => ({ relativePath: opened.relativePath, side: opened.side }))
+      )
+    )
+    .toEqual([{ relativePath: 'file-0002.txt', side: true }])
+
+  await expect(page.getByRole('menu')).toHaveCount(0)
+
+  // A folder opens nothing to the side.
+  await tree.locator('[data-tree-id="src"]').click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Open to the side' })).toHaveCount(0)
 })

@@ -41,10 +41,13 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  getOwner,
   lazy,
   onCleanup,
   onMount,
+  runWithOwner,
   untrack,
+  type Accessor,
   type JSX,
 } from 'solid-js'
 import { Portal } from 'solid-js/web'
@@ -123,8 +126,32 @@ import {
   type DevNavBinding,
   type DevNavLocationTarget,
 } from './sidebar/dev-nav-model'
-import type { FilesExternalOpen } from './files/files-pane'
+import type { FilesExternalOpen, FilesOpenRequest } from './files/files-pane'
+import {
+  activateEditorTab,
+  closeEditorTab,
+  openEditorTab,
+  pinEditorTab,
+  rememberRecentFile,
+  setEditorTabDirty,
+} from './editor/editor-tabs'
+import {
+  EMPTY_EDITOR_PANES,
+  activeEditorPaneTab,
+  dropEditorPane,
+  editorPaneTabs,
+  firstUnsaved,
+  focusEditorPane,
+  pruneEditorPanes,
+  splitEditorPane,
+  targetEditorLeaf,
+  unsavedOnlyIn,
+  updateEditorPane,
+  type EditorPanesState,
+} from './editor/editor-panes'
+import type { EditorTabsState } from './editor/editor-tabs'
 import { DevWorkspaceSidebar, type DevWorkspaceNavHost } from './sidebar/dev-workspace-sidebar'
+import { agentPathMention, dispatchInsertText, findInsertTextReceiver } from './insert-text'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
@@ -356,8 +383,8 @@ const SourceControlPane = lazy(() =>
     default: module.SourceControlPane,
   }))
 )
-const CodeEditor = lazy(() =>
-  import('./editor/code-editor').then((module) => ({ default: module.CodeEditor }))
+const EditorDeck = lazy(() =>
+  import('./editor/editor-deck').then((module) => ({ default: module.EditorDeck }))
 )
 const LocationFilesPane = lazy(() =>
   import('./locations/folder-panel').then((module) => ({ default: module.LocationFilesPane }))
@@ -473,26 +500,30 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const fixtureTerminalObservations = import.meta.env.DEV
     ? createFixtureTerminalObservations()
     : undefined
-  // #399: the file the central editor leaf shows. Open files are session-local
-  // leaves in the split model — selecting a file focuses (or creates) the
-  // editor leaf beside the active terminal; it never builds a tab forest.
-  const [activeEditorFile, setActiveEditorFile] = createSignal<
-    | {
-        worktreeId: string
-        generation: number
-        rootIdentity: { device?: string; inode?: string; mtimeNs: string; size: string }
-        relativePath: string
-        identity: {
-          device?: string
-          inode?: string
-          birthtimeNs?: string
-          mtimeNs: string
-          size: string
-          contentSha256?: string
-        }
-      }
-    | undefined
-  >(undefined)
+  // #399: the files the central editor leaf shows, as one line of tabs. Selecting a file
+  // focuses (or creates) the one editor leaf beside the active terminal and opens the file there
+  // in the preview tab; editing or opening it again keeps it (see editor/editor-tabs.ts).
+  // Every editor pane keeps its own tabs (Zed); plain opens land in the one last focused.
+  const [editorPanes, setEditorPanes] = createSignal<EditorPanesState>(EMPTY_EDITOR_PANES)
+  const activeEditorFile = () => activeEditorPaneTab(editorPanes())?.file
+  // One memo per editor leaf, made once under the workspace's owner, so a leaf re-renders only
+  // when it gains its first tab or loses its last.
+  const workspaceOwner = getOwner()
+  const editorPaneOpenMemos = new Map<string, Accessor<boolean>>()
+  const editorPaneOpen = (leafId: string): boolean => {
+    let open = editorPaneOpenMemos.get(leafId)
+    if (!open) {
+      open = runWithOwner(workspaceOwner, () =>
+        createMemo(() => editorPaneTabs(editorPanes(), leafId).tabs.length > 0)
+      )!
+      editorPaneOpenMemos.set(leafId, open)
+    }
+    return open()
+  }
+  // Files opened recently, newest first, per worktree: quick open lists them first.
+  const [recentFiles, setRecentFiles] = createSignal<ReadonlyMap<string, readonly string[]>>(
+    new Map()
+  )
   const [projection, setProjection] = createSignal<DevWorkspaceProjection | undefined>()
   // Production renders the authoritative flat projection with host-supplied
   // names; fixture mode renders the readonly E2E input as given.
@@ -788,6 +819,19 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
   )
   const chatShown = () => chatTarget() !== undefined
+
+  /** Files' "Add to agent": mentions the path in the chat in front, else the focused terminal. */
+  function addPathToAgent(relativePath: string): boolean {
+    const center = document.getElementById('dev-center')
+    if (!center) return false
+    const chat = chatShown() ? center.querySelector('[data-dev-center-chat]') : undefined
+    const focusedId = layout().focusedLeafId
+    const focused = [...center.querySelectorAll<HTMLElement>('[data-pane-id]')].find(
+      (element) => element.dataset.paneId === focusedId
+    )
+    const receiver = findInsertTextReceiver(center, [chat, focused])
+    return receiver ? dispatchInsertText(receiver, agentPathMention(relativePath)) : false
+  }
   const flipSessionSurface = () => {
     const sessionId = selectedSession()
     if (!sessionId) return
@@ -973,6 +1017,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * A terminal tab starts on the empty pane a new terminal fills.
    */
   const openTab = (pane: 'terminal' | 'editor' = 'terminal'): string | undefined => {
+    if (
+      firstUnsaved(
+        editorPanes(),
+        listLeaves(layout().center).map((leaf) => leaf.id)
+      )
+    ) {
+      setAnnouncement('Save or discard the open changes first')
+      return undefined
+    }
     if (tabSet().tabs.length >= MAX_DEV_TABS) {
       setAnnouncement('Close a tab to open another.')
       return undefined
@@ -985,6 +1038,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     return id
   }
   const showTab = (id: string): boolean => {
+    if (
+      firstUnsaved(
+        editorPanes(),
+        listLeaves(layout().center).map((leaf) => leaf.id)
+      )
+    ) {
+      setAnnouncement('Save or discard the open changes first')
+      return false
+    }
     const change = selectTab(tabSet(), id, liveTabLayout())
     if (!change) return false
     endUndoneTerminals()
@@ -1004,6 +1066,20 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         : createLayoutState<PaneLeaf>(result.closed)
       : undefined
     if (closed) {
+      const leaves = listLeaves(closed.center)
+      const unsaved = firstUnsaved(
+        editorPanes(),
+        leaves.map((leaf) => leaf.id)
+      )
+      if (unsaved) {
+        if (id !== tabSet().activeId && !showTab(id)) return
+        setEditorPanes((state) =>
+          updateEditorPane(state, unsaved.leafId, (tabs) => activateEditorTab(tabs, unsaved.key))
+        )
+        updateLayout((state) => focusPane(state, unsaved.leafId))
+        setAnnouncement('Save or discard the open changes first')
+        return
+      }
       // The session's primary terminal ends under the last-pane rule.
       let state = closed
       for (const leaf of listLeaves(closed.center)) {
@@ -1412,25 +1488,27 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       (only.resourceId === undefined && !selectedSessionRecord()?.terminalId)
     )
   }
+  // The Files pane's quick-open box, once the pane is on screen. Cmd/Ctrl+P before that shows the
+  // pane and opens the box as soon as it registers.
+  let openQuickOpen: (() => void) | undefined
+  let quickOpenPending = false
+  const registerQuickOpen = (open: () => void) => {
+    openQuickOpen = open
+    if (quickOpenPending) {
+      quickOpenPending = false
+      queueMicrotask(open)
+    }
+    return () => {
+      if (openQuickOpen === open) openQuickOpen = undefined
+    }
+  }
   const showPane = (pane: DevUtilityPane) => {
     utilityOwner.showUtilityPane(pane, selectedCanonicalBinding() ?? null)
   }
-  /** #399: selecting a file opens an editor beside the focused pane. Keep
-   *  one editor leaf; later file selections replace its content. */
-  const openFileInEditorLeaf = (file: {
-    worktreeId: string
-    generation: number
-    rootIdentity: { device?: string; inode?: string; mtimeNs: string; size: string }
-    relativePath: string
-    identity: {
-      device?: string
-      inode?: string
-      birthtimeNs?: string
-      mtimeNs: string
-      size: string
-      contentSha256?: string
-    }
-  }) => {
+  /** #399: selecting a file opens it in the editor leaf beside the focused pane. One editor
+   *  leaf holds every open file as a tab; a plain open lands in the preview tab. */
+  const openFileInEditorLeaf = (request: FilesOpenRequest) => {
+    const { pin, line, column, side, ...file } = request
     // The editor is a pane, and chat covers the panes: opening a file shows them again, or the
     // editor would open out of sight. The terminals underneath were never unmounted.
     const sessionId = selectedSession()
@@ -1438,11 +1516,37 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       setSessionSurface(sessionId, 'terminal')
       setAnnouncement('Session shown as terminal')
     }
-    setActiveEditorFile(file)
-    const existing = listLeaves(layout().center).find((leaf) => leaf.pane === 'editor')
-    if (existing) {
-      updateLayout((state) => focusPane(state, existing.id))
-      focusPaneElement(existing.id)
+    // A file opened to the side is kept, so the next plain open does not replace it.
+    const tabOptions = {
+      ...(pin !== undefined || side === true ? { pin: pin === true || side === true } : {}),
+      ...(line !== undefined ? { line } : {}),
+      ...(column !== undefined ? { column } : {}),
+    }
+    setRecentFiles((current) => {
+      const next = new Map(current)
+      next.set(
+        file.worktreeId,
+        rememberRecentFile(current.get(file.worktreeId) ?? [], file.relativePath)
+      )
+      return next
+    })
+    // A plain open (a click or arrow-and-Enter in the tree) leaves the keyboard in the tree, so
+    // the next file is one keypress away; keeping a file or jumping to a line moves into it.
+    const moveFocus = pin === true || side === true || line !== undefined
+    const editorLeafIds = listLeaves(layout().center)
+      .filter((leaf) => leaf.pane === 'editor')
+      .map((leaf) => leaf.id)
+    const target = targetEditorLeaf(editorPanes(), layout().focusedLeafId, editorLeafIds)
+    const canSplit = !splitPaneDisabled(countLeaves(layout().center), selectedProject())
+    if (target !== undefined && (side !== true || !canSplit)) {
+      setEditorPanes((state) =>
+        focusEditorPane(
+          updateEditorPane(state, target, (tabs) => openEditorTab(tabs, file, tabOptions)),
+          target
+        )
+      )
+      updateLayout((state) => focusPane(state, target))
+      if (moveFocus) focusPaneElement(target)
       return
     }
     // With tabs on a file opens in a tab of its own: the tab that already holds the editor, or
@@ -1454,6 +1558,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       if (editorTab && showTab(editorTab.id)) {
         const leaf = listLeaves(layout().center).find((candidate) => candidate.pane === 'editor')
         if (leaf) {
+          setEditorPanes((state) =>
+            focusEditorPane(
+              updateEditorPane(state, leaf.id, (tabs) => openEditorTab(tabs, file, tabOptions)),
+              leaf.id
+            )
+          )
           updateLayout((state) => focusPane(state, leaf.id))
           focusPaneElement(leaf.id)
         }
@@ -1461,21 +1571,53 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       }
       const leafId = openTab('editor')
       if (leafId) {
+        setEditorPanes((state) =>
+          focusEditorPane(
+            updateEditorPane(state, leafId, (tabs) => openEditorTab(tabs, file, tabOptions)),
+            leafId
+          )
+        )
         focusPaneElement(leafId)
         return
       }
     }
     const suffix = ++nextPaneId
+    const leafId = `dev-editor-${suffix}`
+    setEditorPanes((state) =>
+      focusEditorPane(
+        updateEditorPane(state, leafId, (tabs) => openEditorTab(tabs, file, tabOptions)),
+        leafId
+      )
+    )
+    // To the side splits beside the editor it came from; the first editor splits off the focus.
+    const anchor = target ?? layout().focusedLeafId
     updateLayout((state) =>
-      splitPane(state, state.focusedLeafId, {
+      splitPane(state, anchor, {
         direction: 'row',
         placement: 'after',
-        leaf: { kind: 'leaf', id: `dev-editor-${suffix}`, pane: 'editor' },
+        leaf: { kind: 'leaf', id: leafId, pane: 'editor' },
         splitId: `dev-split-${suffix}`,
       })
     )
-    focusPaneElement(`dev-editor-${suffix}`)
+    if (moveFocus) focusPaneElement(leafId)
   }
+  // The editor pane the person moves into takes the next plain open; closed panes drop their tabs.
+  createEffect(() => {
+    const focusedId = layout().focusedLeafId
+    const editorLeafIds = listLeaves(layout().center)
+      .filter((leaf) => leaf.pane === 'editor')
+      .map((leaf) => leaf.id)
+    const retainedLeafIds = [...editorLeafIds]
+    for (const tab of tabSet().tabs) {
+      if (tab.center) {
+        retainedLeafIds.push(...listLeaves(tab.center).map((leaf) => leaf.id))
+      }
+    }
+    setEditorPanes((state) => {
+      const live = pruneEditorPanes(state, retainedLeafIds)
+      return editorLeafIds.includes(focusedId) ? focusEditorPane(live, focusedId) : live
+    })
+  })
   /** The open editor file's path, when it belongs to the given worktree —
    *  the Files tree marks that row with the shared selected affordance. */
   const openEditorPathFor = (worktreeId: string | undefined): string | undefined => {
@@ -1637,6 +1779,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           if (id === undefined) return false
           showTab(id)
           return true
+        },
+        quickOpen: () => {
+          showPane('files')
+          if (openQuickOpen) openQuickOpen()
+          else quickOpenPending = true
         },
       },
     })
@@ -1888,6 +2035,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       return
     }
     const suffix = ++nextPaneId
+    if (focusedLeaf?.pane === 'editor')
+      setEditorPanes((state) => splitEditorPane(state, focusedLeaf.id, `dev-pane-${suffix}`))
     updateLayout((state) => {
       const focused = listLeaves(state.center).find((leaf) => leaf.id === state.focusedLeafId)
       if (!focused) return state
@@ -1916,6 +2065,17 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
     const stateBefore = layout()
     const closedLeaf = listLeaves(stateBefore.center).find((leaf) => leaf.id === leafId)
+    if (closedLeaf?.pane === 'editor') {
+      const unsaved = unsavedOnlyIn(editorPanes(), leafId)
+      if (unsaved) {
+        setEditorPanes((state) =>
+          updateEditorPane(state, leafId, (tabs) => activateEditorTab(tabs, unsaved.key))
+        )
+        setAnnouncement('Save or discard the open changes first')
+        return leafId
+      }
+      setEditorPanes((state) => dropEditorPane(state, leafId))
+    }
     let nextFocusId = stateBefore.focusedLeafId
     updateLayout((state) => {
       const next = closePane(state, leafId, () => `dev-placeholder-${++nextPaneId}`)
@@ -1975,6 +2135,21 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           aria-label="Close all panes"
           disabled={countLeaves(layout().center) <= 1}
           onClick={() => {
+            const leaves = listLeaves(layout().center)
+            const unsaved = firstUnsaved(
+              editorPanes(),
+              leaves.map((leaf) => leaf.id)
+            )
+            if (unsaved) {
+              setEditorPanes((state) =>
+                updateEditorPane(state, unsaved.leafId, (tabs) =>
+                  activateEditorTab(tabs, unsaved.key)
+                )
+              )
+              updateLayout((state) => focusPane(state, unsaved.leafId))
+              setAnnouncement('Save or discard the open changes first')
+              return
+            }
             let nextFocusId = layout().focusedLeafId
             const closes: Array<{ before: DevLayoutState; closedLeaf: PaneLeaf }> = []
             updateLayout((state) => {
@@ -1991,7 +2166,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             // The final close empties the center onto the placeholder; the same
             // last-leaf terminate decision applies to it as to a single close.
             for (const close of closes) maybeTerminateClosedTerminal(close.before, close.closedLeaf)
-            setActiveEditorFile(undefined)
+            setEditorPanes((state) =>
+              leaves.reduce((next, leaf) => dropEditorPane(next, leaf.id), state)
+            )
             focusPaneElement(nextFocusId)
             setAnnouncement('All panes closed')
           }}
@@ -2123,6 +2300,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             onCollapse={() => collapseSide('left')}
             onResize={setPaneSize}
             onOpenFile={openFileInEditorLeaf}
+            recentPaths={recentFiles().get(selectedSessionWorktreeId() ?? '') ?? []}
+            registerQuickOpen={registerQuickOpen}
+            onAddToAgent={addPathToAgent}
           />
         </Show>
         <section
@@ -2208,25 +2388,27 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
 
                           return renderRuntimeTerminalLeaf(leaf)
                         }}
-                        renderEditorLeaf={() => {
-                          const file = activeEditorFile()
-                          if (!file) return undefined
+                        renderEditorLeaf={(leaf) => {
+                          // Only "is anything open here" re-runs this; the deck follows its tabs
+                          // itself, so a tab change never re-mounts the open editors.
+                          if (!editorPaneOpen(leaf.id)) return undefined
                           const scope = props.runtime.preferenceScope?.()
                           if (!scope) return undefined
+                          const update = (change: (tabs: EditorTabsState) => EditorTabsState) =>
+                            setEditorPanes((state) => updateEditorPane(state, leaf.id, change))
                           return (
                             <Suspense
                               fallback={<p class="dev-pane-state__line">Loading editor…</p>}
                             >
-                              <CodeEditor
+                              <EditorDeck
                                 runtime={props.runtime}
-                                worktree={{
-                                  worktreeId: file.worktreeId,
-                                  generation: file.generation,
-                                  rootIdentity: file.rootIdentity,
-                                }}
-                                relativePath={file.relativePath}
-                                identity={file.identity}
-                                onClose={() => setActiveEditorFile(undefined)}
+                                state={editorPaneTabs(editorPanes(), leaf.id)}
+                                onActivate={(key) => update((tabs) => activateEditorTab(tabs, key))}
+                                onPin={(key) => update((tabs) => pinEditorTab(tabs, key))}
+                                onClose={(key) => update((tabs) => closeEditorTab(tabs, key))}
+                                onDirtyChange={(key, dirty) =>
+                                  update((tabs) => setEditorTabDirty(tabs, key, dirty))
+                                }
                               />
                             </Suspense>
                           )
@@ -2355,20 +2537,11 @@ function FileSourceControlSlot(props: {
   externalOpen: FilesExternalOpen | undefined
   capabilityOf(pane: DevUtilityPane): { granted: boolean; reason?: string } | undefined
   onShow(pane: DevUtilityPane): void
-  onOpenFile(file: {
-    worktreeId: string
-    generation: number
-    rootIdentity: { device?: string; inode?: string; mtimeNs: string; size: string }
-    relativePath: string
-    identity: {
-      device?: string
-      inode?: string
-      birthtimeNs?: string
-      mtimeNs: string
-      size: string
-      contentSha256?: string
-    }
-  }): void
+  onOpenFile(file: FilesOpenRequest): void
+  /** Files opened recently in the session's worktree, newest first. */
+  recentPaths: readonly string[]
+  registerQuickOpen(open: () => void): () => void
+  onAddToAgent(relativePath: string): boolean
   onCollapse(): void
   onResize(pane: DevUtilityPane, size: number): void
 }) {
@@ -2418,6 +2591,9 @@ function FileSourceControlSlot(props: {
           openPath={props.openPath}
           externalOpen={props.externalOpen}
           onOpenFile={props.onOpenFile}
+          recentPaths={props.recentPaths}
+          registerQuickOpen={props.registerQuickOpen}
+          onAddToAgent={props.onAddToAgent}
         />
       ) : (
         <PaneProviderState

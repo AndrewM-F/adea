@@ -8,7 +8,7 @@
 import type { FileEntry, FileIdentity } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { RefreshCw, Save } from 'lucide-solid'
-import { For, Show, onCleanup, onMount, createSignal, type JSX } from 'solid-js'
+import { For, Show, createEffect, onCleanup, onMount, createSignal, type JSX } from 'solid-js'
 
 import { createAutosave, type AutosaveController } from './editor-autosave'
 import {
@@ -40,6 +40,16 @@ import '../files/files-pane.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { FileTypeIcon } from '../file-icons/file-icon'
+import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
+import {
+  isMediaPreview,
+  previewKindFor,
+  previewMimeType,
+  type TextPreviewKind,
+} from './file-preview'
+import { FilePreview } from './file-preview-view'
+import { joinDocument, type DocumentMembership, type DocumentPeer } from './editor-sync'
+import { baseTextFromHunks, type GutterHunk } from './git-gutter'
 
 export type CodeEditorProps = Readonly<{
   runtime: DevRuntimeService
@@ -47,15 +57,23 @@ export type CodeEditorProps = Readonly<{
   relativePath: string
   /** The identity the file had when it was opened (the first CAS pin). */
   identity: FileIdentity
-  onClose(): void
+  /** Shows a close button; the tabbed editor closes from its tab instead. */
+  onClose?(): void
+  /** Reports unsaved edits, so the tab can mark them and pin itself. */
+  onDirtyChange?(dirty: boolean): void
+  /** Moves the cursor here once the file is ready; a new `serial` moves it again. */
+  reveal?: Readonly<{ line: number; column: number; serial: number }> | undefined
 }>
 
 type MirrorHandle = {
   getText(): string
+  applyRemoteChanges(changes: import('@codemirror/state').ChangeSet): void
+  setGitBase(text: string | undefined): void
   setEditable(editable: boolean): void
   setLineWrapping(wrapping: boolean): void
   setLineNumbers(shown: boolean): void
   setHighlightActiveLine(highlighted: boolean): void
+  revealLine(line: number, column: number): void
   destroy(): void
 }
 
@@ -92,6 +110,36 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   const [notice, setNotice] = createSignal<string | undefined>()
   const [status, setStatus] = createSignal<'loading' | 'ready' | 'failed'>('loading')
   const [previewText, setPreviewText] = createSignal<string | undefined>()
+  // Images and PDFs show as themselves; Markdown, tables and SVG open on their preview and switch
+  // to the editable source (T3 Code's file viewer).
+  const previewKind = previewKindFor(props.relativePath)
+  const textPreview = (): TextPreviewKind | undefined =>
+    previewKind && !isMediaPreview(previewKind) ? previewKind : undefined
+  const [mediaUrl, setMediaUrl] = createSignal<string | undefined>()
+  const [view, setView] = createSignal<'preview' | 'source'>('preview')
+  // Bumped on every edit, so an open preview re-reads the text it shows.
+  const [textVersion, setTextVersion] = createSignal(0)
+  const showingPreview = () => textPreview() !== undefined && view() === 'preview'
+  const previewSource = () => {
+    void textVersion()
+    return mirror()?.getText() ?? document()?.text ?? ''
+  }
+
+  // The same file open in another pane is the same document (editor-sync.ts).
+  const documentKey = `${props.worktree.worktreeId}\u0000${props.relativePath}`
+  let membership: DocumentMembership<FileIdentity> | undefined
+  const peer: DocumentPeer<FileIdentity> = {
+    text: () => mirror()?.getText(),
+    applyChanges: (changes) => mirror()?.applyRemoteChanges(changes),
+    baselineChanged: (baseline) => {
+      if (baseline.kind === 'reloaded') {
+        void reload({ broadcast: false })
+        return
+      }
+      setCas((current) => editorCasAfterSave(current, { kind: 'saved' }, baseline.identity))
+      setDirty(mirror()?.getText() !== baseline.text)
+    },
+  }
 
   // Autosave follows the Settings choice live; it never writes a file with nothing to save, one in
   // a conflict (that needs the person's choice), or one that is read-only.
@@ -116,7 +164,29 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
 
   onCleanup(() => {
     autosave.dispose()
+    membership?.leave()
     mirror()?.destroy()
+    revokeMedia()
+  })
+
+  function revokeMedia(): void {
+    const url = mediaUrl()
+    if (url) URL.revokeObjectURL(url)
+    setMediaUrl(undefined)
+  }
+
+  createEffect(() => props.onDirtyChange?.(dirty()))
+
+  // A search hit opens at its line; opening the same hit again moves there again.
+  let revealedSerial: number | undefined
+  createEffect(() => {
+    const handle = mirror()
+    const reveal = props.reveal
+    if (!handle || !reveal || reveal.serial === revealedSerial) return
+    revealedSerial = reveal.serial
+    // A line only means something in the source.
+    setView('source')
+    handle.revealLine(reveal.line, reveal.column)
   })
 
   async function readWindow(): Promise<FileReadReply> {
@@ -146,7 +216,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     return scope
   }
 
-  async function load(): Promise<void> {
+  /** `fromPeer`: start from the text another pane already holds for this file. */
+  async function load(fromPeer = true): Promise<void> {
     try {
       setStatus('loading')
       const streamSized = Number(props.identity.size) > CONTROL_INLINE_MAX
@@ -157,6 +228,22 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       // (Re)loading pins the disk identity and clears any conflict — the
       // Reload resolution's model transition; local edits are dropped here.
       setCas(editorCasAfterReload(read.entry.identity))
+      if (isMediaPreview(previewKind)) {
+        revokeMedia()
+        if (!read.eof) {
+          setReadOnlyReason('too large to preview here')
+          setStatus('ready')
+          return
+        }
+        const bytes = new Uint8Array(read.bytes.byteLength)
+        bytes.set(read.bytes)
+        setMediaUrl(
+          URL.createObjectURL(new Blob([bytes], { type: previewMimeType(props.relativePath) }))
+        )
+        setReadOnlyReason(undefined)
+        setStatus('ready')
+        return
+      }
       const readiness = editingReadiness(read)
       if (!readiness.editable) {
         setReadOnlyReason(readiness.reason)
@@ -172,25 +259,66 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       const container = surfaceElement
       if (!container) return
       container.innerHTML = ''
+      membership?.leave()
+      membership = joinDocument(documentKey, peer)
+      const sharedText = fromPeer ? membership.existing()?.text() : undefined
+      const shared = membership
       const handle = createMirror({
         parent: container,
-        initialText: parsed.text,
+        initialText: sharedText ?? parsed.text,
         editable: true,
-        onDocChanged: (edited) => {
+        onDocChanged: (edited, local) => {
           setDirty(edited)
-          autosave.edited()
+          setTextVersion((version) => version + 1)
+          // Only the pane typed in saves on its own; the other follows its save.
+          if (local) autosave.edited()
         },
+        onLocalChanges: (changes) => shared.changed(changes),
         onSave: () => void save(),
         lineWrapping: editorPreferences().wordWrap,
         lineNumbers: editorPreferences().lineNumbers,
         highlightActiveLine: editorPreferences().highlightActiveLine,
         onBlur: () => autosave.blurred(),
+        restoreKey: documentKey,
         filename: props.relativePath,
       })
       setMirror(handle)
+      if (sharedText !== undefined && sharedText !== parsed.text) setDirty(true)
+      void loadGitBase(handle, parsed.text)
     } catch (reply) {
       setNotice(describeError(reply))
       setStatus('failed')
+    }
+  }
+
+  /**
+   * The change gutter's base: the file's index text, rebuilt from its unstaged hunks over the text
+   * just read. Outside a repository, or when the diff fails, the gutter stays empty.
+   */
+  async function loadGitBase(handle: MirrorHandle, diskText: string): Promise<void> {
+    const scope = props.runtime.preferenceScope?.()
+    if (!scope) return
+    try {
+      const page = await executeOperation<{ items: readonly GutterHunk[] }>(
+        props.runtime,
+        scope,
+        'dev.git.diff',
+        {
+          worktreeId: props.worktree.worktreeId,
+          mode: 'worktree',
+          path: {
+            worktreeId: props.worktree.worktreeId,
+            rootIdentity: props.worktree.rootIdentity,
+            relativePath: props.relativePath,
+          },
+          limit: 2000,
+        },
+        { kind: 'worktree', id: props.worktree.worktreeId, generation: props.worktree.generation }
+      )
+      if (mirror() !== handle) return
+      handle.setGitBase(baseTextFromHunks(diskText, page.items))
+    } catch {
+      // No repository, or no git access: no gutter.
     }
   }
 
@@ -258,6 +386,7 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       // Typing during the write leaves the file edited: only a still-matching text is clean.
       setDirty(mirror()?.getText() !== text)
       setNotice(undefined)
+      membership?.baseline({ kind: 'saved', text, identity: savedIdentity })
     } catch (reply) {
       const decision = classifySaveReply(reply)
       setCas((current) => editorCasAfterSave(current, decision))
@@ -382,12 +511,20 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     }
   }
 
-  async function reload(): Promise<void> {
+  /** Drops local edits and reads the file again, in every pane that shows it. */
+  async function reload(options: Readonly<{ broadcast?: boolean }> = {}): Promise<void> {
     mirror()?.destroy()
     setMirror(undefined)
     setDirty(false)
     setNotice(undefined)
-    await load()
+    await load(false)
+    const handle = mirror()
+    if (options.broadcast !== false && handle)
+      membership?.baseline({
+        kind: 'reloaded',
+        text: handle.getText(),
+        identity: cas().pinnedIdentity,
+      })
   }
 
   let surfaceElement: HTMLDivElement | undefined
@@ -397,23 +534,36 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
       <div class="dev-editor__banner">
         <FileTypeIcon path={props.relativePath} class="dev-files__icon" />
         <span class="dev-files__name">{props.relativePath}</span>
-        <Show when={dirty()}>
+        <Show when={dirty() && !props.onDirtyChange}>
           <span class="dev-files__badge">edited</span>
         </Show>
         <Show when={readOnlyReason()}>
           <span class="dev-terminal-muted">read-only — {readOnlyReason()}</span>
         </Show>
-        <ActionButton
-          type="button"
-          variant="outline"
-          size="icon-sm"
-          tooltip="Save file"
-          aria-label="Save file"
-          disabled={!dirty() || !!readOnlyReason()}
-          onClick={() => void save()}
-        >
-          <Save aria-hidden="true" />
-        </ActionButton>
+        <Show when={textPreview()}>
+          <ToggleGroup
+            size="sm"
+            aria-label="View"
+            value={view()}
+            onChange={(value: string | null) => value && setView(value as 'preview' | 'source')}
+          >
+            <ToggleGroupItem value="preview">Preview</ToggleGroupItem>
+            <ToggleGroupItem value="source">Source</ToggleGroupItem>
+          </ToggleGroup>
+        </Show>
+        <Show when={!isMediaPreview(previewKind)}>
+          <ActionButton
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            tooltip="Save file"
+            aria-label="Save file"
+            disabled={!dirty() || !!readOnlyReason()}
+            onClick={() => void save()}
+          >
+            <Save aria-hidden="true" />
+          </ActionButton>
+        </Show>
         <ActionButton
           type="button"
           variant="outline"
@@ -424,16 +574,20 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         >
           <RefreshCw aria-hidden="true" />
         </ActionButton>
-        <ActionButton
-          type="button"
-          variant="outline"
-          size="icon-sm"
-          tooltip="Close editor"
-          aria-label="Close editor"
-          onClick={props.onClose}
-        >
-          ✕
-        </ActionButton>
+        <Show when={props.onClose}>
+          {(close) => (
+            <ActionButton
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              tooltip="Close editor"
+              aria-label="Close editor"
+              onClick={() => close()()}
+            >
+              ✕
+            </ActionButton>
+          )}
+        </Show>
       </div>
       <Show when={cas().conflict}>
         <div class="dev-editor__banner dev-editor__banner--conflict" role="alert">
@@ -476,8 +630,18 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
           </p>
         </Show>
       </Show>
+      <Show when={mediaUrl() ?? (showingPreview() && mirror() ? true : undefined)}>
+        <FilePreview
+          kind={previewKind!}
+          relativePath={props.relativePath}
+          url={mediaUrl()}
+          text={previewSource()}
+        />
+      </Show>
       <div
-        class={cn('dev-editor__surface', { 'dev-editor__surface--hidden': !mirror() })}
+        class={cn('dev-editor__surface', {
+          'dev-editor__surface--hidden': !mirror() || showingPreview(),
+        })}
         ref={(element) => (surfaceElement = element)}
       />
     </section>

@@ -1351,8 +1351,16 @@ archive:    archived → restoring → restored
 ```
 
 Lease expiry/suspect, process `unknown`, and port `stale` grant no destructive
-authority. Pane state is ephemeral and never alters resource ownership. Closing
-a pane records its leaf in a window-local reopen stack; reopening restores that
+authority. Pane state is ephemeral and never alters resource ownership.
+Dirty editor tabs and editor panes require explicit close confirmation even when
+another pane lists the same file: copied tab metadata does not prove that the
+other editor has loaded the unsaved document. This conservative guard may also
+ask for confirmation when the second editor is already loaded. Closing
+or switching workspace tabs also preserves dirty editor contents: while an
+editor in the current tab has unsaved changes, opening or switching workspace
+tabs is refused until those changes are saved or discarded. Closing a workspace
+tab checks the editor panes in that tab before removing them. Closing a pane
+records its leaf in a window-local reopen stack; reopening restores that
 pane's layout and binding while the stack exists. This stack is not persisted,
 and reopening after a reload or session change is not promised. Closing or
 reopening a terminal pane only disposes or recreates its local renderer and

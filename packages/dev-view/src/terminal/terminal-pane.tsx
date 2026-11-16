@@ -91,6 +91,7 @@ import {
 import { observeTerminalTheme, createTerminalFontBinding } from './theme-binding'
 import { withTerminalSelectionPreserved } from './selection-preserver'
 import './terminal-pane.css'
+import { AGENT_PATH_DRAG_TYPE, listenInsertText } from '../insert-text'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -785,6 +786,12 @@ export function TerminalPane(props: TerminalPaneProps) {
     terminal.paste(text)
   }
 
+  /** "Add to agent" and a row dropped from Files: a short single-line mention, pasted as typed. */
+  function insertFromWorkspace(text: string): void {
+    terminal.paste(text)
+    terminal.focus()
+  }
+
   function confirmSurfacePaste(): void {
     const text = surfacePaste()
     setSurfacePaste(undefined)
@@ -1083,6 +1090,8 @@ export function TerminalPane(props: TerminalPaneProps) {
       data-renderer={policy.snapshot().active}
       data-worktree-id={props.worktreeId}
       data-attach-from={props.fromSequence}
+      data-insert-text=""
+      ref={(element) => onCleanup(listenInsertText(element, insertFromWorkspace))}
       onKeyDown={onSectionKeyDown}
       data-terminal-view={view()}
       data-block-density={appearance().blockDensity}
@@ -1092,6 +1101,15 @@ export function TerminalPane(props: TerminalPaneProps) {
       data-copy-state={clipboardPresent().label}
       data-integration={integrationPresent().status}
       data-cwd-source={cwd()?.source}
+      onDragOver={(event) => {
+        if (event.dataTransfer?.types.includes(AGENT_PATH_DRAG_TYPE)) event.preventDefault()
+      }}
+      onDrop={(event) => {
+        const text = event.dataTransfer?.getData(AGENT_PATH_DRAG_TYPE)
+        if (!text) return
+        event.preventDefault()
+        insertFromWorkspace(text)
+      }}
     >
       <div class="dev-terminal-surface-anchor">
         <div class="dev-terminal-surface" data-terminal-surface="" ref={setSurface} />

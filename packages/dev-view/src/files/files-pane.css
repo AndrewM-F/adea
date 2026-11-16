@@ -42,6 +42,14 @@
   padding: 0.25rem 0.5rem;
 }
 
+/* The right-click region around the tree: it takes the tree's place in the pane's column. */
+[data-files-tree-menu] {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
 .dev-files__tree,
 [data-files-tree] {
   min-height: 0;
@@ -436,6 +444,53 @@
   outline: none;
 }
 
+/* File previews (image, PDF, Markdown, table, SVG) take the editor surface's place. */
+.dev-preview {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.dev-preview[data-preview-kind='image'],
+.dev-preview[data-preview-kind='svg'] {
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  /* A checkerboard, so transparent pixels read as transparent. */
+  background-image: conic-gradient(
+    var(--muted) 25%,
+    transparent 0 50%,
+    var(--muted) 0 75%,
+    transparent 0
+  );
+  background-size: 1rem 1rem;
+}
+
+.dev-preview__image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.dev-preview__pdf {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  border: 0;
+}
+
+.dev-preview__doc {
+  max-width: 48rem;
+  padding: 1rem 1.5rem;
+  font-size: var(--text-sm);
+}
+
+.dev-preview[data-preview-kind='table'] {
+  font-size: var(--text-xs);
+}
+
 /* Content search results (#399 residue): the host-side search had no surface. */
 .dev-files__search {
   display: flex;
@@ -488,4 +543,139 @@
 .dev-files__search-more {
   padding: 0.25rem 0.5rem;
   color: var(--muted-foreground);
+}
+
+/* Editor tabs: one line of open files over the editor. The preview tab (opened by a single
+   click, replaced by the next one) is italic; a dot in the close slot marks unsaved edits. */
+
+.dev-editor-tab {
+  display: flex;
+  max-width: 14rem;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.dev-editor-tab[data-preview] .dev-files__name {
+  font-style: italic;
+}
+
+/* Unsaved edits: the close button shows a dot until hovered or focused. */
+.dev-editor-tab [data-tab-close] {
+  position: relative;
+  opacity: 0.7;
+}
+
+.dev-editor-tab[data-dirty] [data-tab-close]:not(:hover, :focus-visible) svg {
+  visibility: hidden;
+}
+
+.dev-editor-tab[data-dirty] [data-tab-close]:not(:hover, :focus-visible)::after {
+  position: absolute;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: currentColor;
+  content: '';
+}
+
+.dev-editor-tab:not([data-dirty], :hover, :has([data-selected])) [data-tab-close] {
+  opacity: 0;
+}
+
+/* Git changes tint the file name instead of a status letter (Zed and Terax). A folder takes the
+   strongest change below it, so a collapsed folder still shows where the changes are. */
+[data-git-tint='modified'] .dev-files__name {
+  color: var(--warning);
+}
+
+[data-git-tint='added'] .dev-files__name,
+[data-git-tint='untracked'] .dev-files__name {
+  color: var(--success);
+}
+
+[data-git-tint='renamed'] .dev-files__name {
+  color: var(--info, var(--primary));
+}
+
+[data-git-tint='deleted'] .dev-files__name,
+[data-git-tint='conflict'] .dev-files__name {
+  color: var(--destructive);
+}
+
+[data-git-tint='deleted'] .dev-files__name {
+  text-decoration: line-through;
+}
+
+/* The inline-create row lines up with the tree's own rows: 6px, 12px a level, past the chevron. */
+.dev-files__pending[data-depth='0'] {
+  padding-inline-start: 26px;
+}
+
+.dev-files__pending[data-depth='1'] {
+  padding-inline-start: 38px;
+}
+
+.dev-files__pending[data-depth='2'] {
+  padding-inline-start: 50px;
+}
+
+.dev-files__pending[data-depth='3'] {
+  padding-inline-start: 62px;
+}
+
+.dev-files__pending[data-depth='4'] {
+  padding-inline-start: 74px;
+}
+
+.dev-files__pending[data-depth='5'] {
+  padding-inline-start: 86px;
+}
+
+.dev-files__pending[data-depth='6'] {
+  padding-inline-start: 98px;
+}
+
+.dev-files__pending[data-depth='7'] {
+  padding-inline-start: 110px;
+}
+
+.dev-files__pending[data-depth='8'] {
+  padding-inline-start: 122px;
+}
+
+.dev-files__pending[data-depth='9'] {
+  padding-inline-start: 134px;
+}
+
+.dev-files__pending[data-depth='10'] {
+  padding-inline-start: 146px;
+}
+
+.dev-files__pending[data-depth='11'] {
+  padding-inline-start: 158px;
+}
+
+.dev-files__pending[data-depth='12'] {
+  padding-inline-start: 170px;
+}
+
+.dev-files__pending[data-depth='13'] {
+  padding-inline-start: 182px;
+}
+
+.dev-files__pending[data-depth='14'] {
+  padding-inline-start: 194px;
+}
+
+.dev-files__pending[data-depth='15'] {
+  padding-inline-start: 206px;
+}
+
+.dev-files__pending {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 1.5rem;
+  padding-inline-end: 0.5rem;
 }
