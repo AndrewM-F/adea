@@ -707,6 +707,7 @@ function KeyRow(props: {
                 type="button"
                 size="sm"
                 aria-label={`Set up ${name()} models`}
+                data-provider-setup={props.connection.credentialId}
                 disabled={props.busy}
                 onClick={() => props.onSetUp(props.connection)}
               >

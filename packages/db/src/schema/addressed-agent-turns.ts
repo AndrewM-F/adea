@@ -143,7 +143,16 @@ export const groupAddressRequests = appSchema.table('group_address_requests', {
   outcomes: jsonb('outcomes')
     .$type<
       readonly (
-        | { agentId: string; status: 'pending' | 'not_lead' | 'admitted'; turnId: string }
+        | {
+            agentId: string
+            status: 'pending' | 'not_lead' | 'admitted'
+            turnId: string
+            /**
+             * The payer the sender picked for the request ("Who pays"), kept on every claimed
+             * recipient so a retried admission after a reload carries the same constraint.
+             */
+            requestedFundingSource?: 'byo_api' | 'external_subscription' | 'hq_managed'
+          }
         | { agentId: string; status: 'unavailable' }
       )[]
     >()

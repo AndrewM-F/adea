@@ -300,12 +300,13 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
      */
     startAgentTopic: async (
       agentId: string,
-      topic: Readonly<{ requestId: string; title: string }>
+      topic: Readonly<{ requestId: string; title: string; projectId?: string }>
     ) => {
       const authority = selectionAuthority()
       const result = await createDirectTopic.mutateAsync({
         agentId,
         idempotencyKey: topic.requestId,
+        ...(topic.projectId ? { projectId: topic.projectId } : {}),
         title: topic.title,
       })
       if (!currentSelectionAuthority(authority)) return undefined

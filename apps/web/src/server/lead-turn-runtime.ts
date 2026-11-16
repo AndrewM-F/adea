@@ -12,6 +12,7 @@ import type {
   LeadTurnRuntimeState,
   LeadTurnReasonCode,
 } from '@adea-ai/api-client'
+import type { ApiModelFundingSource } from '@adea-ai/api-client/model-connections'
 import {
   leadTurnChildrenQuery,
   projectLeadTurnChildCancel,
@@ -40,6 +41,8 @@ export type LeadRuntimeAuthority = Readonly<{
   }>
   /** Exact requested lead choice from the immutable intent; null or absent means workspace default. */
   requestedLeadSelection?: Readonly<{ selectionRef: string; selectionRevision: number }> | null
+  /** Exact payer kind asked for on the immutable intent; null or absent leaves it to the selection. */
+  requestedFundingSource?: ApiModelFundingSource | null
 }>
 export type LeadRuntimeBinding = Readonly<{
   schemaVersion: 'pi-lead-dispatch/v1'
@@ -60,6 +63,8 @@ export type LeadPreparedSelection = Readonly<{
   expiresAt: string
   /** Absent when the control plane predates the disclosure; shown as not disclosed. */
   childAllowance?: ApiLeadChildAllowance
+  /** The funding source the preparation's payer disclosure names; never stored as authority. */
+  fundingSource?: ApiModelFundingSource
 }>
 export type LeadRuntimeObservation = LeadRuntimeBinding &
   Readonly<{
@@ -272,6 +277,18 @@ function requestedLeadMatches(
       requested.selectionRevision === value.selectionRevision)
   )
 }
+export const REQUESTED_PAYER_MISMATCH = 'REQUESTED_PAYER_MISMATCH'
+/**
+ * A requested payer is exact: a preparation must disclose that funding source. One that names no
+ * source, or another, is refused; the runtime never picks a different payer for the person.
+ */
+export function requestedPayerMatches(
+  authority: Pick<LeadRuntimeAuthority, 'requestedFundingSource'>,
+  fundingSource: string | undefined
+) {
+  const requested = authority.requestedFundingSource
+  return !requested || requested === fundingSource
+}
 function prepared(value: LeadPreparedSelection, authority: LeadRuntimeAuthority, now: Date) {
   if (
     value.intentId !== authority.intentId ||
@@ -386,7 +403,9 @@ export function createLeadTurnRuntime(
           ? 'RUNTIME_RESPONSE_INVALID'
           : error instanceof Error && error.message === REQUESTED_MODEL_MISMATCH
             ? 'REQUESTED_MODEL_MISMATCH'
-            : 'RUNTIME_UNAVAILABLE',
+            : error instanceof Error && error.message === REQUESTED_PAYER_MISMATCH
+              ? 'REQUESTED_PAYER_MISMATCH'
+              : 'RUNTIME_UNAVAILABLE',
         held
       )
     }
@@ -403,7 +422,11 @@ export function createLeadTurnRuntime(
           const selected = prepared(await adapter.prepare!(authority), authority, now())
           // Refuse before any preparation is stored: the runtime may not substitute another model.
           if (!requestedLeadMatches(authority, selected)) throw new Error(REQUESTED_MODEL_MISMATCH)
-          await store.prepare(scope, selected)
+          // Nor another payer: the disclosed funding must be the one the person asked for.
+          if (!requestedPayerMatches(authority, selected.fundingSource))
+            throw new Error(REQUESTED_PAYER_MISMATCH)
+          const { fundingSource: _disclosed, ...pin } = selected
+          await store.prepare(scope, pin)
         },
         held
       )

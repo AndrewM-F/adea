@@ -4,8 +4,10 @@ import type { UserPrincipalRef } from '@adea-ai/types'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
+  parseRequestedPayer,
   parseRequestedRoleModelSelections,
   sameRequestedRoleModelSelections,
+  type RequestedPayer,
   type RequestedRoleModelSelections,
 } from './lead-model-selections'
 import {
@@ -24,6 +26,7 @@ import {
   type GroupHistoryAccess,
 } from './group-participation-store'
 import { filterVisibleMessageRows } from './message-visibility'
+import { canReadProject, canWriteProject, resolveProjectAccessScope } from './project-access'
 import {
   agents,
   channelParticipants,
@@ -51,6 +54,8 @@ type Input = Omit<
   | 'replyToMessageId'
 > & { handoffTarget?: HandoffTarget } & {
   requestedModelSelections?: RequestedRoleModelSelections
+  /** The payer the person picked before the turn; prepare refuses any other disclosed funding. */
+  requestedPayer?: RequestedPayer
 }
 
 /** Trusted wall time for lead boundaries; tests inject a deterministic clock. */
@@ -129,6 +134,17 @@ async function lockAuthority(
     )
     .for('update')
   if (!channel || channel.taskId) throw new Error('Lead turn unavailable')
+  // A conversation filed in a project (a topic, or a group made from one) follows that project's
+  // visibility like every read and post of it: hidden reads as missing, read-only cannot act.
+  if (channel.projectId) {
+    const scope = await resolveProjectAccessScope(tx, workspaceId, principal.userId)
+    if (
+      !scope ||
+      !canReadProject(scope, channel.projectId) ||
+      (requireAudienceMemberships && !canWriteProject(scope, channel.projectId))
+    )
+      throw new Error('Lead turn unavailable')
+  }
   // Trusted time is read AFTER the channel lock above, so a grant expiring
   // while this transaction waited still denies here.
   const now = clock()
@@ -319,6 +335,7 @@ export async function createLeadTurn(
     'idempotencyKey',
     'mentions',
     'requestedModelSelections',
+    'requestedPayer',
   ])
   if (
     Object.keys(input).some((key) => !allowed.has(key)) ||
@@ -329,9 +346,11 @@ export async function createLeadTurn(
   if (input.handoffTarget !== undefined && options.hostMediated !== true)
     throw new Error('Lead turn target requires host mediation')
   const requestedModelSelections = parseRequestedRoleModelSelections(input.requestedModelSelections)
+  const requestedFundingSource = parseRequestedPayer(input.requestedPayer)?.fundingSource ?? null
   const handoffTarget = parseHandoffTarget(input.handoffTarget)
   const {
     requestedModelSelections: _requested,
+    requestedPayer: _requestedPayer,
     handoffTarget: _handoffTarget,
     ...messageInput
   } = input
@@ -380,7 +399,7 @@ export async function createLeadTurn(
       // never reaches a successor created under another key.
       if (keyed?.intent) {
         assertPinned(keyed.intent, authority)
-        assertSameModelSelections(keyed.intent, requestedModelSelections)
+        assertSameModelSelections(keyed.intent, requestedModelSelections, requestedFundingSource)
         return {
           message: await requireIntentMessage(tx, workspaceId, keyed.intent),
           leadTurn: receipt(keyed.intent),
@@ -415,7 +434,7 @@ export async function createLeadTurn(
         if (retained.handoffTargetTaskId !== handoffTarget.taskId)
           throw new Error('Lead turn target mismatch')
         if (!(await runtimeSettled(tx, retained.id))) {
-          assertSameModelSelections(retained, requestedModelSelections)
+          assertSameModelSelections(retained, requestedModelSelections, requestedFundingSource)
           return {
             message: await requireIntentMessage(tx, workspaceId, retained),
             leadTurn: receipt(retained),
@@ -442,13 +461,7 @@ export async function createLeadTurn(
       .where(eq(leadTurnIntents.messageId, message.id))
     if (existing) {
       assertPinned(existing, authority)
-      if (
-        !sameRequestedRoleModelSelections(
-          existing.requestedModelSelections ?? undefined,
-          requestedModelSelections
-        )
-      )
-        throw new Error('Lead turn model selection conflict')
+      assertSameModelSelections(existing, requestedModelSelections, requestedFundingSource)
       // Final freshness covers the replay path too: the awaited intent
       // select above may have waited on locks until after a grant lapsed.
       await assertGroupLeadFreshness(tx, workspaceId, channelId, principal, authority, clock)
@@ -462,6 +475,7 @@ export async function createLeadTurn(
         id,
         dispatchKey: `lead-turn:${id}`,
         requestedModelSelections: requestedModelSelections ?? null,
+        requestedFundingSource,
         ...(handoffTarget
           ? {
               handoffTargetSessionId: handoffTarget.runtimeSessionId,
@@ -521,13 +535,17 @@ async function runtimeSettled(tx: AgentHqTransaction, intentId: string): Promise
   return runtime?.state === 'completed' || runtime?.state === 'failed'
 }
 
-/** Explicit choices are identity too: a changed selection must hit the same conflict the
+/** Explicit choices are identity too: a changed selection or payer must hit the same conflict the
  *  message-idempotency path reports, never a silent return of the old receipt. */
 function assertSameModelSelections(
   intent: Intent,
-  requested: RequestedRoleModelSelections | undefined
+  requested: RequestedRoleModelSelections | undefined,
+  requestedFundingSource: string | null = null
 ) {
-  if (!sameRequestedRoleModelSelections(intent.requestedModelSelections ?? undefined, requested))
+  if (
+    !sameRequestedRoleModelSelections(intent.requestedModelSelections ?? undefined, requested) ||
+    intent.requestedFundingSource !== requestedFundingSource
+  )
     throw new Error('Lead turn model selection conflict')
 }
 
@@ -855,6 +873,11 @@ export async function admitAddressedLeadTurn(
     expectedAgentId: string
     requestedModelSelections?: RequestedRoleModelSelections
     /**
+     * The payer the addresser picked, with the same meaning as on a direct lead turn: stored on the
+     * intent, part of its retry identity, and enforced at prepare and the confirmed start.
+     */
+    requestedPayer?: RequestedPayer
+    /**
      * Coordinator claim this admission serves. When provided, the claim
      * row locks FIRST in this same transaction and must be live
      * (`claimed`/`dispatching`); it flips to `dispatching` and binds the
@@ -869,6 +892,7 @@ export async function admitAddressedLeadTurn(
   options: Readonly<{ clock?: () => string }> = {}
 ): Promise<{ leadTurn: ReturnType<typeof receipt>; triggerMessageId: string }> {
   const requestedModelSelections = parseRequestedRoleModelSelections(input.requestedModelSelections)
+  const requestedFundingSource = parseRequestedPayer(input.requestedPayer)?.fundingSource ?? null
   const clock = options.clock ?? liveLeadClock
   return database.transaction(async (tx) => {
     // Canonical lock order: CHANNEL before claims, everywhere. The human
@@ -958,13 +982,7 @@ export async function admitAddressedLeadTurn(
       .where(eq(leadTurnIntents.messageId, trigger.id))
     if (existing) {
       assertPinned(existing, authority)
-      if (
-        !sameRequestedRoleModelSelections(
-          existing.requestedModelSelections ?? undefined,
-          requestedModelSelections
-        )
-      )
-        throw new Error('Lead turn model selection conflict')
+      assertSameModelSelections(existing, requestedModelSelections, requestedFundingSource)
       if (input.claim) {
         // Replay binds exactly like insert (gap a): without this, a
         // recovery claim would return an executable intent while leaving
@@ -993,6 +1011,7 @@ export async function admitAddressedLeadTurn(
         id,
         dispatchKey: `lead-turn:${id}`,
         requestedModelSelections: requestedModelSelections ?? null,
+        requestedFundingSource,
         messageId: trigger.id,
         workspaceId,
         channelId,
@@ -1004,6 +1023,9 @@ export async function admitAddressedLeadTurn(
       (await tx.select().from(leadTurnIntents).where(eq(leadTurnIntents.messageId, trigger.id)))[0]
     if (!intent) throw new Error('Lead turn unavailable')
     assertPinned(intent, authority)
+    // A concurrent first admission won the insert: it must have asked for the same choices.
+    if (!inserted)
+      assertSameModelSelections(intent, requestedModelSelections, requestedFundingSource)
     if (input.claim) {
       // Bound on BOTH paths: a replayed intent binds exactly like a fresh
       // one, so a recovery claim never returns an executable intent while

@@ -646,6 +646,15 @@ describe('portable workspace export contract', () => {
     expect(issuesOf(leadInProject).some((issue) => issue.code === 'invariant')).toBe(true)
   })
 
+  test('a group may be filed in a project but never binds an Agent', () => {
+    const groupInProject = clone(fixture())
+    groupInProject.content.channels[1]!.projectId = projectId
+    const groupWithAgent = clone(fixture())
+    groupWithAgent.content.channels[1]!.agentId = agentId
+    expect(validatePortableWorkspaceExport(groupInProject).ok).toBe(true)
+    expect(issuesOf(groupWithAgent).some((issue) => issue.code === 'invariant')).toBe(true)
+  })
+
   test('rejects duplicated records and self-dependent tasks', () => {
     const duplicateUser = clone(fixture())
     duplicateUser.content.users.push({ displayName: 'Again', userId: ownerId })

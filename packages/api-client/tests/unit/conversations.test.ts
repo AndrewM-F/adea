@@ -41,6 +41,35 @@ describe('conversation API client', () => {
       title: 'Direct conversation',
     })
   })
+  test('adds people to a direct conversation with a versioned selection on its participants', async () => {
+    const requests: Request[] = []
+    const client = new AgentHqApiClient({
+      baseUrl: '/api',
+      fetchImpl: async (input, init) => {
+        requests.push(new Request(`https://test${input}`, init))
+        return Response.json({ channel: { id: 'topic-1', kind: 'group' } })
+      },
+    })
+    const result = await client.convertToGroup(
+      'workspace/1',
+      'topic/1',
+      { agents: [{ agentId: 'agent-2', workspaceId: 'workspace/1' }], humans: ['user-2'] },
+      4
+    )
+    expect(result.channel).toMatchObject({ id: 'topic-1', kind: 'group' })
+    const [request] = requests
+    expect(request?.method).toBe('POST')
+    expect(new URL(request!.url).pathname).toBe(
+      '/api/v1/workspaces/workspace%2F1/channels/topic%2F1/participants'
+    )
+    expect(request?.headers.get('if-match')).toBe('4')
+    expect(await request!.json()).toEqual({
+      selection: {
+        agents: [{ agentId: 'agent-2', workspaceId: 'workspace/1' }],
+        humans: ['user-2'],
+      },
+    })
+  })
   test('uses versioned Channel and Message routes with conflict and retry metadata', async () => {
     const requests: Request[] = []
     const client = new AgentHqApiClient({

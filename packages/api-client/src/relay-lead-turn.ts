@@ -26,6 +26,20 @@ import {
 import { isRecord } from './record.js'
 
 type LeadClient = ReturnType<typeof createRelayLeadClient>
+
+/**
+ * What Adea hands a session for one admitted turn: the intent the machine takes, the admission
+ * instant, and the Adea project the conversation is filed in, if any. Adea keeps the project beside
+ * the intent, since it cannot read which host the machine runs: the session's lead client adds it to
+ * the intent as `conversationProjectId` only for a machine that advertises
+ * `features.leadIntentConversationProject`, and never as the intent's `projectId`, which the Pi
+ * host reads as a Control Plane scope.
+ */
+type RelayLeadHandover = Readonly<{
+  intent: RelayLeadIntent
+  admittedAt: string
+  conversationProjectId?: string
+}>
 /** Adea delivers every child of a turn from one page; a larger turn is refused there. */
 const CHILD_PUBLICATION_PAGE = { limit: 256 } as const
 /** Each published child takes one answer, beside the page, within Adea's limit of 16. */
@@ -128,10 +142,7 @@ export function createRelayLeadTurn(options: {
   }
 
   const relayIntent = (intentId: string) =>
-    options.request<{ intent: RelayLeadIntent; admittedAt: string }>(
-      `${turn(intentId)}/relay-intent`,
-      { method: 'GET' }
-    )
+    options.request<RelayLeadHandover>(`${turn(intentId)}/relay-intent`, { method: 'GET' })
 
   /** Adea's record of the turn, with where its prepare waits on the machine. */
   async function waiting(intentId: string, machineQueue: ApiLeadTurnMachineQueue) {
@@ -147,18 +158,22 @@ export function createRelayLeadTurn(options: {
    */
   async function prepareOn(
     intentId: string,
-    handover: Readonly<{ intent: RelayLeadIntent; admittedAt: string }>
+    handover: RelayLeadHandover
   ): Promise<ApiLeadTurnResponse> {
     onDevice(handover.intent)
     try {
-      await options.lead.deliverIntent(handover.intent)
+      await options.lead.deliverIntent(handover.intent, handover.conversationProjectId)
     } catch (error) {
       // Too old to send, by this session's clock or the machine's: the turn can no longer prepare.
       if (isRelayIntentExpired(error)) return waiting(intentId, { state: 'expired' })
       if (!offline(error)) throw messageConflict(error) ?? error
       let queued: RelayQueuedPrepare
       try {
-        queued = await options.lead.queuePrepare(handover.intent, handover.admittedAt)
+        queued = await options.lead.queuePrepare(
+          handover.intent,
+          handover.admittedAt,
+          handover.conversationProjectId
+        )
       } catch (queueError) {
         if (isRelayIntentExpired(queueError)) return waiting(intentId, { state: 'expired' })
         throw messageConflict(queueError) ?? queueError

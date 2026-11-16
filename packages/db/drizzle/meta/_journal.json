@@ -568,6 +568,20 @@
       "when": 1794539318760,
       "tag": "0080_adea_e2ee_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1794539319760,
+      "tag": "0081_lead_turn_requested_payer",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1794539320760,
+      "tag": "0082_direct_topic_project",
+      "breakpoints": true
     }
   ]
 }

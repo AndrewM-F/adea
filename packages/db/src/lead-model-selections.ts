@@ -50,3 +50,24 @@ export function sameRequestedRoleModelSelections(left: unknown, right: unknown):
     JSON.stringify(parseRequestedRoleModelSelections(right))
   )
 }
+
+/** Who pays a lead turn, by funding source: one of the kinds a model connection declares. */
+export const REQUESTED_FUNDING_SOURCES = ['byo_api', 'external_subscription', 'hq_managed'] as const
+export type RequestedFundingSource = (typeof REQUESTED_FUNDING_SOURCES)[number]
+/** The payer a person asked for before the turn, as the strict `{ fundingSource }` transport. */
+export type RequestedPayer = Readonly<{ fundingSource: RequestedFundingSource }>
+
+/**
+ * A requested payer is a constraint, never authority: prepare refuses a preparation whose disclosed
+ * funding differs, and the person still confirms the exact payer before the turn starts.
+ */
+export function parseRequestedPayer(value: unknown): RequestedPayer | undefined {
+  if (value === undefined) return undefined
+  if (
+    !record(value) ||
+    Object.keys(value).join(',') !== 'fundingSource' ||
+    !REQUESTED_FUNDING_SOURCES.includes(value.fundingSource as RequestedFundingSource)
+  )
+    throw new Error('Invalid requested payer')
+  return Object.freeze({ fundingSource: value.fundingSource as RequestedFundingSource })
+}

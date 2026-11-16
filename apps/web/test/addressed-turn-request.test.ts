@@ -19,7 +19,7 @@ const turnError = (reason: string) =>
   })
 
 describe('addressed turn body', () => {
-  test('accepts exactly the four fields and defaults the parent to none', () => {
+  test('accepts its fields and defaults the parent to none', () => {
     expect(parseAddressedTurnBody(valid)).toEqual({ ...valid, parentTurnId: null })
     expect(parseAddressedTurnBody({ ...valid, parentTurnId: ID_B })).toMatchObject({
       parentTurnId: ID_B,
@@ -38,6 +38,24 @@ describe('addressed turn body', () => {
       { unknown: 1 },
     ])
       expect(parseAddressedTurnBody({ ...valid, ...extra })).toBeNull()
+  })
+
+  test('takes a payer pick in the same strict shape as a direct lead turn', () => {
+    for (const fundingSource of ['byo_api', 'external_subscription', 'hq_managed'])
+      expect(parseAddressedTurnBody({ ...valid, requestedPayer: { fundingSource } })).toEqual({
+        ...valid,
+        parentTurnId: null,
+        requestedPayer: { fundingSource },
+      })
+    for (const requestedPayer of [
+      { fundingSource: 'card' },
+      { fundingSource: 'byo_api', ownerRef: 'caller-owner' },
+      {},
+      'byo_api',
+      null,
+      [],
+    ])
+      expect(parseAddressedTurnBody({ ...valid, requestedPayer })).toBeNull()
   })
 
   test('refuses malformed ids and revisions', () => {

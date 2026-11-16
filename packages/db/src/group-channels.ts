@@ -74,7 +74,8 @@ import { addressedAgentTurns, groupAddressRequests } from './schema/addressed-ag
 import { publishLeadTurnResult } from './lead-turn-runtime'
 import { GroupPublicationHoldError } from './lead-turn-runtime'
 import type { LeadTurnRuntimeBinding } from './lead-turn-runtime'
-import type { RequestedRoleModelSelections } from './lead-model-selections'
+import { parseRequestedPayer } from './lead-model-selections'
+import type { RequestedPayer, RequestedRoleModelSelections } from './lead-model-selections'
 import { createMessageInGroupFence, getMessageForUser, listMessagesForUser } from './conversations'
 import { evaluateGroupGrantWindow, validateGroupCreation } from './group-participation-policy'
 import {
@@ -150,6 +151,7 @@ function summarizeGroupChannel(
     kind: row.kind,
     lifecycleState: row.lifecycleState,
     participants: Object.freeze(ordered),
+    ...(row.projectId ? { projectId: row.projectId } : {}),
     sortOrder: row.sortOrder,
     title: row.title,
     updatedAt: row.updatedAt.toISOString(),
@@ -396,7 +398,12 @@ export type GroupChannelDirectPostInput = Readonly<{
   executionRef?: string
   externalSessionRef?: string
   idempotencyKey: string
-  groupAddressRequest?: Readonly<{ schemaVersion: 'group-address/v1'; agentIds: readonly string[] }>
+  groupAddressRequest?: Readonly<{
+    schemaVersion: 'group-address/v1'
+    agentIds: readonly string[]
+    /** "Who pays" for the group lead's turn this request admits; retained with the request. */
+    requestedPayer?: RequestedPayer
+  }>
   mentions?: readonly ConversationParticipantRef[]
   replyToMessageId?: string
   taskId?: string
@@ -413,6 +420,8 @@ export type GroupChannelLeadPostInput = Readonly<{
   mentions?: readonly ConversationParticipantRef[]
   /** Explicit lead/child choices, forwarded exactly as the caller stated them. */
   requestedModelSelections?: RequestedRoleModelSelections
+  /** The payer the person picked, with the same meaning as on a direct lead turn. */
+  requestedPayer?: RequestedPayer
 }>
 
 export type GroupChannelPostInput =
@@ -557,6 +566,12 @@ export async function postGroupChannelMessageInTransaction<T extends GroupChanne
     )
       throw new Error('Message body invalid')
   }
+  let addressPayer: RequestedPayer | undefined
+  try {
+    addressPayer = parseRequestedPayer(addressRequest?.requestedPayer)
+  } catch {
+    throw new Error('Message body invalid')
+  }
   const posted = await createMessageInGroupFence(transaction, workspaceId, channelId, principal, {
     ...direct,
     sender,
@@ -577,7 +592,12 @@ export async function postGroupChannelMessageInTransaction<T extends GroupChanne
   if (isNewInput) await supersedeAddressedTurns(transaction, workspaceId, channelId, principal)
   if (addressRequest && isNewInput) {
     const outcomes: (
-      | { agentId: string; status: 'pending'; turnId: string }
+      | {
+          agentId: string
+          status: 'pending'
+          turnId: string
+          requestedFundingSource?: RequestedPayer['fundingSource']
+        }
       | { agentId: string; status: 'unavailable' }
     )[] = []
     const retainedBindings = new Map<string, { grantId: string | null; revision: number | null }>()
@@ -609,7 +629,12 @@ export async function postGroupChannelMessageInTransaction<T extends GroupChanne
           grantId: claimed.turn.authGrantId,
           revision: claimed.turn.authRevision,
         })
-        outcomes.push({ agentId, status: 'pending', turnId: claimed.turn.id })
+        outcomes.push({
+          agentId,
+          status: 'pending',
+          turnId: claimed.turn.id,
+          ...(addressPayer ? { requestedFundingSource: addressPayer.fundingSource } : {}),
+        })
       } catch (error) {
         if (
           !(error instanceof AddressedTurnError) ||

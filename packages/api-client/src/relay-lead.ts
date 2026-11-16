@@ -50,7 +50,17 @@ export type RelayLeadIntent = Readonly<{
   intentId: string
   /** The Control Plane workspace the machine serves. */
   workspaceId: string
+  /**
+   * Always null. The Pi host reads this as a Control Plane execution scope, not the Adea project a
+   * conversation is filed in; that one is `conversationProjectId`.
+   */
   projectId: null
+  /**
+   * The Adea project the conversation is filed in. Adea's handover never puts it here: the session
+   * adds it on delivery, and only to a machine that advertises
+   * `features.leadIntentConversationProject` (see `createRelayLeadClient`'s `deliverIntent`).
+   */
+  conversationProjectId?: string
   messageRef: string
   authorityRevision: number
   principalRef: string
@@ -440,7 +450,72 @@ export type RelayControlOptions = Readonly<{
   /** The Control Plane workspace the machine serves. */
   workspaceId: string
   now?: () => number
+  /**
+   * The revision of the keyring this session last sealed under, if the caller tracks it. The
+   * machine's `GET /v1/device` read is kept until it changes; without it, for the client's life.
+   */
+  keyringRevision?: () => number | undefined
 }>
+
+/** What a machine accepts beyond the base relay protocol, as its `GET /v1/device` reports it. */
+export type RelayDeviceFeatures = Readonly<{
+  /** A `pi-lead-intent/v1` intent may carry `conversationProjectId`. */
+  leadIntentConversationProject: boolean
+}>
+
+/** A machine's answer to `GET /v1/device`, inside a sealed envelope. */
+export type RelayDeviceInfo = Readonly<{
+  deviceId: string
+  workspaceId: string
+  keyringRevision: number
+  features: RelayDeviceFeatures
+}>
+
+/**
+ * The features in a `GET /v1/device` answer. Only a flag that is exactly `true` counts: an absent
+ * or malformed `features`, or flag, reads as unsupported, as every host before them answered.
+ */
+export function relayDeviceFeatures(body: unknown): RelayDeviceFeatures {
+  const features = isRecord(body) ? body.features : undefined
+  return {
+    leadIntentConversationProject:
+      isRecord(features) && features.leadIntentConversationProject === true,
+  }
+}
+
+/** Reads a `GET /v1/device` answer; one without its device, workspace and revision is refused. */
+export function relayDeviceInfo(body: unknown): RelayDeviceInfo {
+  if (
+    !isRecord(body) ||
+    typeof body.deviceId !== 'string' ||
+    typeof body.workspaceId !== 'string' ||
+    !Number.isSafeInteger(body.keyringRevision)
+  )
+    throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
+  return {
+    deviceId: body.deviceId,
+    workspaceId: body.workspaceId,
+    keyringRevision: body.keyringRevision as number,
+    features: relayDeviceFeatures(body),
+  }
+}
+
+/** The shape the Pi host accepts for `conversationProjectId`. */
+const CONVERSATION_PROJECT_ID = /^[A-Za-z0-9._:-]{1,128}$/
+/** How many intents' delivery decisions a lead client remembers. */
+const INTENT_DECISIONS_KEPT = 256
+
+/** The conversation project as the host would take it, or null when there is none to send. */
+const sendableProject = (conversationProjectId: string | undefined) =>
+  conversationProjectId !== undefined && CONVERSATION_PROJECT_ID.test(conversationProjectId)
+    ? conversationProjectId
+    : null
+
+/** The intent as it goes to the machine: with this conversation project, or without one. */
+function shaped(intent: RelayLeadIntent, conversationProjectId: string | null) {
+  const { conversationProjectId: _ignored, ...rest } = intent
+  return conversationProjectId === null ? rest : { ...rest, conversationProjectId }
+}
 
 /** One Control Plane envelope, ready to seal: what the machine must echo in its answer. */
 type ControlRequest = Readonly<{
@@ -1030,23 +1105,126 @@ export function createRelayLeadClient(
       `lead-prepare:${intentId}`,
       issuedAt
     )
+
+  /** The machine's `GET /v1/device` read, kept with the keyring revision it was read under. */
+  let deviceRead: { revision: number | undefined; info: Promise<RelayDeviceInfo> } | undefined
+  function device(): Promise<RelayDeviceInfo> {
+    const revision = options.keyringRevision?.()
+    if (deviceRead && deviceRead.revision === revision) return deviceRead.info
+    const readDevice = async () => {
+      const reply = await options.call({ method: 'GET', path: '/v1/device' })
+      const { data } = controlAnswer(
+        { path: '/v1/device', operation: 'relay.device', body: {}, traceId: '' },
+        reply
+      )
+      const info = relayDeviceInfo(data)
+      // The read itself may have sealed under a newer keyring; keep it under that one.
+      entry.revision = options.keyringRevision?.()
+      return info
+    }
+    const entry: NonNullable<typeof deviceRead> = { revision, info: readDevice() }
+    deviceRead = entry
+    // A failed read is never kept: the next delivery asks again.
+    entry.info.catch(() => {
+      if (deviceRead === entry) deviceRead = undefined
+    })
+    return entry.info
+  }
+
+  /**
+   * The conversation project each intent was first sent with, or null when it was sent without
+   * one. A repeated delivery sends the same shape, since the machine refuses a changed intent.
+   */
+  const intentDecisions = new Map<string, string | null>()
+  function decided(intentId: string, conversationProjectId: string | null) {
+    intentDecisions.delete(intentId)
+    intentDecisions.set(intentId, conversationProjectId)
+    if (intentDecisions.size > INTENT_DECISIONS_KEPT)
+      intentDecisions.delete(intentDecisions.keys().next().value!)
+    return conversationProjectId
+  }
+  /** Whether the machine takes `conversationProjectId`; a read that fails counts as no. */
+  async function takesConversationProject(mayRead: boolean) {
+    if (!mayRead && !deviceRead) return false
+    return device().then(
+      (info) => info.features.leadIntentConversationProject,
+      () => false
+    )
+  }
+  /**
+   * The project this intent goes to the machine with: the one decided at its first delivery, or,
+   * the first time, the conversation's project when the machine advertises
+   * `features.leadIntentConversationProject`, and none otherwise. `mayRead` false decides from a
+   * kept read only, for a machine that is offline.
+   */
+  async function conversationProjectFor(
+    intentId: string,
+    conversationProjectId: string | undefined,
+    mayRead: boolean
+  ) {
+    const kept = intentDecisions.get(intentId)
+    if (kept !== undefined) return kept
+    const wanted = sendableProject(conversationProjectId)
+    return decided(
+      intentId,
+      wanted !== null && (await takesConversationProject(mayRead)) ? wanted : null
+    )
+  }
+
   return {
-    /** Hands the machine this turn's intent. Repeating the same intent is accepted. */
-    async deliverIntent(intent: RelayLeadIntent): Promise<void> {
+    /** What the machine reports about itself, read once per keyring revision. */
+    device,
+    /**
+     * Hands the machine this turn's intent, with the conversation's project when the machine
+     * advertises it takes one. Repeating the same intent is accepted, and sends the same shape.
+     */
+    async deliverIntent(intent: RelayLeadIntent, conversationProjectId?: string): Promise<void> {
       if (intent.workspaceId !== options.workspaceId)
         throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
       assertRelayIntentLive(intent, now())
-      const { data } = await post(INTENT_PATH, 'relay.lead-intent', { intent })
-      if (data.intentId !== intent.intentId)
-        throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
+      const sent = await conversationProjectFor(intent.intentId, conversationProjectId, true)
+      const deliver = async (project: string | null) => {
+        const { data } = await post(INTENT_PATH, 'relay.lead-intent', {
+          intent: shaped(intent, project),
+        })
+        if (data.intentId !== intent.intentId)
+          throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
+      }
+      try {
+        await deliver(sent)
+      } catch (error) {
+        // The machine already holds this intent in the other shape, from a delivery this client
+        // no longer remembers (a queued one before a reload): repeat that shape, never a new one.
+        const wanted = sendableProject(conversationProjectId)
+        const other =
+          sent !== null
+            ? null
+            : wanted !== null && (await takesConversationProject(false))
+              ? wanted
+              : undefined
+        if (
+          !(error instanceof RelayLeadError) ||
+          error.code !== 'RELAY_INTENT_CONFLICT' ||
+          other === undefined
+        )
+          throw error
+        await deliver(other)
+        decided(intent.intentId, other)
+      }
     },
     prepare: prepareCommand,
     /**
      * Hands an offline machine this turn's intent and its prepare as queued commands, sealed like
      * any other, in that order: the machine runs them when it reconnects, up to the intent's own
-     * expiry. Both are kept in this browser, so the answer is still collected after a reload.
+     * expiry. Both are kept in this browser, so the answer is still collected after a reload. The
+     * intent keeps the shape its first delivery chose; never delivered, it carries the project only
+     * when an earlier read of this machine advertised it.
      */
-    async queuePrepare(intent: RelayLeadIntent, issuedAt: string): Promise<RelayQueuedPrepare> {
+    async queuePrepare(
+      intent: RelayLeadIntent,
+      issuedAt: string,
+      conversationProjectId?: string
+    ): Promise<RelayQueuedPrepare> {
       if (!options.queued) throw new RelayLeadError('RELAY_DEVICE_OFFLINE', 409)
       if (intent.workspaceId !== options.workspaceId)
         throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
@@ -1058,7 +1236,12 @@ export function createRelayLeadClient(
         path: INTENT_PATH,
         operation: 'relay.lead-intent',
         traceId: '',
-        body: { intent },
+        body: {
+          intent: shaped(
+            intent,
+            await conversationProjectFor(intent.intentId, conversationProjectId, false)
+          ),
+        },
       }
       const delivered = await options.queued.call(
         { method: 'POST', path: INTENT_PATH, body: handover.body },

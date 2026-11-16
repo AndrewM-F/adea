@@ -26,6 +26,8 @@ import { verifyRegistryArtifacts } from '../../../packages/workspace-ui/src/mark
 import { approveBrowser } from './helpers/approved-browser'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
+const modifierKey = (page: Page) =>
+  page.evaluate(() => (/Mac|iPhone|iPad|iPod/i.test(navigator.platform) ? '⌘' : 'Ctrl'))
 const workspace = {
   accent: null,
   id: 'workspace-e2e',
@@ -788,6 +790,7 @@ async function mockConnectedWorkspace(page: Page) {
         agentId?: string
         kind: string
         mode?: string
+        projectId?: string
         title: string
       }
       if (body.kind === 'direct_agent' && body.mode === 'new_topic') {
@@ -800,6 +803,7 @@ async function mockConnectedWorkspace(page: Page) {
           kind: 'direct_agent' as const,
           lifecycleState: 'active' as const,
           participants: [user, { agentId: body.agentId!, kind: 'agent' as const }],
+          ...(body.projectId ? { projectId: body.projectId } : {}),
           sortOrder: mutableChannels.length,
           title: body.title,
           updatedAt: timestamp,
@@ -966,7 +970,7 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
   const describedBy = await composer.getAttribute('aria-describedby')
   expect(describedBy).toBeTruthy()
   await expect(page.locator(`#${describedBy}`)).toContainText(
-    'Enter to send · Shift+Enter newline · Ctrl+Shift+M focus'
+    `Enter to send · Shift+Enter newline · ${await modifierKey(page)}+Shift+M focus`
   )
   await expect(composer).toHaveAttribute('id', 'composer-channel-product')
   await expect(page.getByRole('button', { name: 'Start dictation' })).toBeDisabled()
@@ -1110,7 +1114,7 @@ test('keeps the project draft and attachments after a failed send, then clears o
   await expect(page.getByLabel('Selected attachments')).toHaveCount(0)
 })
 
-test('sends with Ctrl+Enter once chosen in Settings, and Enter then writes a new line', async ({
+test('sends with the modifier and Enter once chosen in Settings, and Enter then writes a new line', async ({
   page,
 }) => {
   await mockWorkspace(page)
@@ -1122,14 +1126,23 @@ test('sends with Ctrl+Enter once chosen in Settings, and Enter then writes a new
   })
   const settings = page.getByRole('dialog', { name: 'Settings' })
   await expect(settings).toBeVisible()
-  await settings.getByRole('combobox', { name: 'Send messages with' }).selectOption('mod-enter')
+  const modifier = await modifierKey(page)
+  await settings
+    .getByRole('group', { name: 'Send messages with' })
+    .getByRole('button', {
+      name: `${modifier}+Enter`,
+      exact: true,
+    })
+    .click()
   await page.keyboard.press('Escape')
   await expect(settings).toBeHidden()
   await openProjectConversation(page, 'Product')
 
   const composer = page.getByRole('textbox', { name: 'Message' }).first()
   const describedBy = await composer.getAttribute('aria-describedby')
-  await expect(page.locator(`#${describedBy}`)).toContainText('Ctrl+Enter to send · Enter newline')
+  await expect(page.locator(`#${describedBy}`)).toContainText(
+    `${modifier}+Enter to send · Enter newline`
+  )
   await composer.click()
   await composer.type('first line')
   await composer.press('Enter')
@@ -1138,7 +1151,7 @@ test('sends with Ctrl+Enter once chosen in Settings, and Enter then writes a new
   expect(submissions).toHaveLength(0)
   await expect(composer).toHaveValue('first line\nsecond line')
 
-  await composer.press('Control+Enter')
+  await composer.press(modifier === '⌘' ? 'Meta+Enter' : 'Control+Enter')
   await expect.poll(() => submissions.length).toBe(1)
   expect(submissions[0]).toMatchObject({ bodyText: 'first line\nsecond line' })
   await expect(composer).toHaveValue('')
@@ -1147,7 +1160,13 @@ test('sends with Ctrl+Enter once chosen in Settings, and Enter then writes a new
   await page.evaluate(() => {
     window.location.hash = '#settings/input-notifications'
   })
-  await settings.getByRole('combobox', { name: 'Send messages with' }).selectOption('enter')
+  await settings
+    .getByRole('group', { name: 'Send messages with' })
+    .getByRole('button', {
+      name: 'Enter',
+      exact: true,
+    })
+    .click()
   await page.keyboard.press('Escape')
   await composer.fill('plain enter')
   await composer.press('Enter')
@@ -1172,7 +1191,7 @@ test('keeps thread reply metadata separate from the project draft', async ({ pag
   const threadDescribedBy = await threadComposer.getAttribute('aria-describedby')
   expect(threadDescribedBy).toBeTruthy()
   await expect(page.locator(`#${threadDescribedBy}`)).toContainText(
-    'Enter to send · Shift+Enter newline · Ctrl+Shift+M focus'
+    `Enter to send · Shift+Enter newline · ${await modifierKey(page)}+Shift+M focus`
   )
   // The reply strip names the thread the composer answers.
   await expect(page.getByText(/^Replying to /)).toBeVisible()
@@ -1515,6 +1534,43 @@ test('New conversation talks to the existing lead Agent and the first message cr
       .getByRole('button', { name: 'Workspace lead · Lead planning for the launch', exact: true })
   ).toHaveAttribute('data-active', '')
   expect(createdAgents).toEqual([])
+})
+
+test('New conversation can start in a project chosen from the project pill', async ({ page }) => {
+  await mockConnectedWorkspace(page)
+  const submissions = await captureMessageSubmissions(page)
+  const createdChannels: Record<string, unknown>[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === 'POST' && path.endsWith('/channels'))
+      createdChannels.push(request.postDataJSON() as Record<string, unknown>)
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'New conversation' }).click()
+  const main = page.locator('#workspace-main')
+  const pill = main.getByRole('button', { name: /^Project: / })
+  // No project by default; the workspace's active projects are offered.
+  await expect(pill).toHaveAccessibleName('Project: No project')
+  await pill.click()
+  await expect(page.getByRole('menuitemradio', { name: 'No project' })).toHaveAttribute(
+    'aria-checked',
+    'true'
+  )
+  await expect(page.getByRole('menuitemradio', { name: 'Support' })).toBeVisible()
+  await page.getByRole('menuitemradio', { name: 'Product' }).click()
+  await expect(pill).toHaveAccessibleName('Project: Product')
+  const composer = main.getByRole('textbox', { name: 'Message' })
+  await composer.fill('Plan the Product launch')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => createdChannels.length).toBe(1)
+  expect(createdChannels[0]).toMatchObject({
+    kind: 'direct_agent',
+    mode: 'new_topic',
+    projectId: 'project-product',
+    title: 'Plan the Product launch',
+  })
+  await expect.poll(() => submissions.length).toBe(1)
+  expect(submissions[0]).toMatchObject({ bodyText: 'Plan the Product launch', sealed: true })
 })
 
 test('the top-bar title slot names the open conversation without adding a row', async ({
@@ -2516,7 +2572,10 @@ test('supports narrow navigation, keyboard search, and dark mode', async ({ page
   ).toHaveAttribute('aria-expanded', 'true')
   await expect(navigation.getByRole('heading', { level: 1 })).toBeVisible()
   await expect(navigation.getByRole('region', { name: 'Conversations' })).toBeVisible()
-  await expect(page).toHaveScreenshot('workspace-narrow-light.png', { animations: 'disabled' })
+  // Capture the navigation sheet itself; the obscured workspace can finish loading underneath it.
+  await expect(page.getByRole('dialog')).toHaveScreenshot('workspace-narrow-light.png', {
+    animations: 'disabled',
+  })
   // The published sheet owns the close chrome next to the navigation aside.
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
   const contextualToggle = page.getByRole('button', { name: 'Expand contextual sidebar' })
@@ -5707,4 +5766,169 @@ test('workspace search distinguishes encoded punctuation from literal escape-lik
   await expect(second).toHaveAttribute('aria-selected', 'true')
   await expect(first).toHaveAttribute('aria-selected', 'false')
   expect(await input.getAttribute('aria-activedescendant')).toBe(await second.getAttribute('id'))
+})
+
+/**
+ * Routes that answer a direct conversation's "Add people or agents" save the way the server does:
+ * the same channel comes back as a group holding its members and the selection, and the channel
+ * list serves it from then on. Every POST body and its version header is recorded.
+ */
+async function mockAddPeople(
+  page: Page,
+  role: 'admin' | 'member',
+  options: { projectId?: string } = {}
+) {
+  // A conversation filed in a project keeps it when it becomes a group, as the server does.
+  const listed = channels.map((channel) =>
+    channel.id === 'channel-agent' && options.projectId
+      ? { ...channel, projectId: options.projectId }
+      : { ...channel }
+  ) as Record<string, unknown>[]
+  const saves: { body: unknown; ifMatch: string | undefined }[] = []
+  await page.route('**/api/v1/workspaces/*/members', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({
+          contentType: 'application/json',
+          json: {
+            members: [
+              { userId: user.userId, displayName: 'E2E Owner', role },
+              { userId: 'user-collaborator', displayName: 'Collaborator', role: 'member' },
+            ],
+          },
+        })
+      : route.fallback()
+  )
+  await page.route('**/api/v1/workspaces/*/channels', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ contentType: 'application/json', json: listed })
+      : route.fallback()
+  )
+  await page.route('**/api/v1/workspaces/*/channels/channel-agent/participants', async (route) => {
+    const body = route.request().postDataJSON() as { selection: { humans: string[] } }
+    saves.push({ body, ifMatch: route.request().headers()['if-match'] })
+    const index = listed.findIndex(({ id }) => id === 'channel-agent')
+    const { agentId: _agentId, ...rest } = listed[index]!
+    const group = {
+      ...rest,
+      kind: 'group',
+      participants: [
+        user,
+        agentPrincipal,
+        ...body.selection.humans
+          .filter((userId) => userId !== user.userId)
+          .map((userId) => ({ kind: 'user', userId })),
+      ],
+      version: 3,
+    }
+    listed[index] = group
+    await route.fulfill({ contentType: 'application/json', json: { channel: group } })
+  })
+  return saves
+}
+
+const addPeopleAction = (page: Page) =>
+  page
+    .locator('#workspace-main header')
+    .getByRole('button', { name: 'Add people or agents', exact: true })
+
+test('adding people to a direct conversation turns it into a group in place', async ({ page }) => {
+  let saves: Awaited<ReturnType<typeof mockAddPeople>> = []
+  await openDirectConversation(page, {
+    routes: async (target) => {
+      saves = await mockAddPeople(target, 'admin')
+    },
+  })
+  await expect(page.locator('#workspace-main').getByText('Direct Conversation')).toBeVisible()
+  await addPeopleAction(page).click()
+  const dialog = page.getByRole('dialog', { name: 'Add people or agents to Direct conversation' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('This conversation becomes a group.')
+  // The conversation's members are listed and kept; only people not in it are offered.
+  await expect(
+    dialog.getByRole('list', { name: 'Participants' }).getByRole('listitem')
+  ).toHaveCount(2)
+  await expect(dialog.getByRole('button', { name: /^Options for/ })).toHaveCount(0)
+  await dialog.locator('[data-audience-people]').getByText('Collaborator', { exact: true }).click()
+  await dialog.getByRole('button', { name: 'Add 1', exact: true }).click()
+
+  await expect(dialog).toBeHidden()
+  expect(saves).toHaveLength(1)
+  expect(saves[0]!.ifMatch).toBe('1')
+  expect(saves[0]!.body).toEqual({
+    selection: {
+      agents: [{ agentId: 'agent-research', workspaceId: workspace.id }],
+      humans: expect.arrayContaining([user.userId, 'user-collaborator']),
+    },
+  })
+  // Same conversation, same history, now shown as a group with its own Manage entry.
+  const main = page.locator('#workspace-main')
+  await expect(main.getByText('Group conversation', { exact: true })).toBeVisible()
+  await expect(directTranscript(page)).toContainText('Private planning with Research Agent.')
+  await expect(main.getByRole('button', { name: 'Manage group' })).toBeVisible()
+  await expect(addPeopleAction(page)).toHaveCount(0)
+  await expect(
+    workspaceNav(page).getByRole('button', { name: 'Direct conversation', exact: true })
+  ).toBeVisible()
+  await expect(
+    workspaceNav(page).getByRole('button', { name: 'Research Agent', exact: true })
+  ).toHaveCount(0)
+})
+
+test('a direct conversation filed in a project becomes a group that keeps the project', async ({
+  page,
+}) => {
+  let saves: Awaited<ReturnType<typeof mockAddPeople>> = []
+  await openDirectConversation(page, {
+    routes: async (target) => {
+      saves = await mockAddPeople(target, 'admin', { projectId: 'project-product' })
+    },
+  })
+  // The header offers adding people to a conversation in a project too.
+  await addPeopleAction(page).click()
+  const dialog = page.getByRole('dialog', { name: 'Add people or agents to Direct conversation' })
+  await dialog.locator('[data-audience-people]').getByText('Collaborator', { exact: true }).click()
+  await dialog.getByRole('button', { name: 'Add 1', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  expect(saves).toHaveLength(1)
+  // The save names only the selection; the project is the conversation's and stays with it.
+  expect(Object.keys(saves[0]!.body as object)).toEqual(['selection'])
+  await expect(
+    page.locator('#workspace-main').getByText('Group conversation', { exact: true })
+  ).toBeVisible()
+})
+
+test('a member who cannot manage groups cannot add people to a direct conversation', async ({
+  page,
+}) => {
+  let saves: Awaited<ReturnType<typeof mockAddPeople>> = []
+  await openDirectConversation(page, {
+    routes: async (target) => {
+      saves = await mockAddPeople(target, 'member')
+    },
+  })
+  await addPeopleAction(page).click()
+  const dialog = page.getByRole('dialog', { name: 'Add people or agents to Direct conversation' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('[data-member-picker]')).toHaveCount(0)
+  await expect(dialog.locator('[data-group-readonly]')).toHaveText(
+    'Only owners and admins can change members.'
+  )
+  await expect(dialog.getByRole('button', { name: /^Add \d+$/ })).toHaveCount(0)
+  await dialog
+    .locator('[data-group-manage="add"]')
+    .getByRole('button', { name: 'Close', exact: true })
+    .click()
+  await expect(dialog).toBeHidden()
+  expect(saves).toHaveLength(0)
+  await expect(page.locator('#workspace-main').getByText('Direct Conversation')).toBeVisible()
+})
+
+test('a group keeps its Manage entry and offers no add-people header action', async ({ page }) => {
+  await mockWorkspace(page)
+  await page.goto('/?view=agent')
+  await workspaceNav(page).getByRole('button', { name: 'Launch group', exact: true }).click()
+  await expect(
+    page.locator('#workspace-main').getByRole('button', { name: 'Manage group' })
+  ).toBeVisible()
+  await expect(addPeopleAction(page)).toHaveCount(0)
 })

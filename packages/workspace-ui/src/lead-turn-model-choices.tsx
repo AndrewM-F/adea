@@ -35,30 +35,31 @@ import {
   type SelectableModel,
 } from './lead-model-state'
 import type { LeadRequestedChoices } from './lead-model-request'
+import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { executionTargetLabel } from './workspace-lead-presentation'
 
 type Role = 'lead' | 'child'
 const DEFAULT = 'default'
+const ANY_PAYER = 'any'
 
 const choiceId = (choice: ApiModelChoice) => `${choice.connectionRef}\u0000${choice.providerModel}`
 
-const fundingLabels = {
-  byo_api: 'API key',
-  external_subscription: 'Subscription',
-  hq_managed: 'ADEA credits',
-} as const
-
 /**
  * The lead conversation's model controls, drawn as compact dropdowns in the composer bar: the lead
- * model, the model delegated agents use, and the account the lead runs on. A pick applies to the
- * next saved message only. It never changes workspace defaults or authorizes a model call: the
- * actual payer is shown for review before the lead starts.
+ * model, the model delegated agents use, and who pays. A pick applies to the next saved message
+ * only. It never changes workspace defaults or authorizes a model call: a payer pick is a request
+ * Adea enforces at prepare, and the exact payer is still shown for review before the lead starts.
  */
 export function LeadTurnModelChoices(props: {
   client: AgentHqApiClient
   workspaceId: string
   choices: LeadRequestedChoices
   onChange: (choices: LeadRequestedChoices) => void
+  /**
+   * Only the "Who pays" pill: a group composer, whose addressed lead turn takes a payer pick with
+   * the same meaning as a direct lead turn's, while its models are the group lead's own.
+   */
+  payerOnly?: boolean
 }) {
   return (
     <Show when={props.client} keyed>
@@ -85,6 +86,7 @@ function LeadTurnModelChoicesForClient(props: {
   workspaceId: string
   choices: LeadRequestedChoices
   onChange: (choices: LeadRequestedChoices) => void
+  payerOnly?: boolean
 }) {
   const { inventory, currentInventory, defaultModel } = useLeadModelInventory(props)
   // How the menus are ordered. It only sorts models the machine already reported as ready; the
@@ -141,24 +143,19 @@ function LeadTurnModelChoicesForClient(props: {
       return chosen?.providerModel ?? effective('lead')?.choice.providerModel ?? 'Lead: default'
     return chosen ? `Agents: ${chosen.providerModel}` : 'Agents: default'
   }
-  /** One row per connection with a ready model: the account the lead's model runs through. */
-  const accounts = createMemo(() => {
-    const seen = new Map<string, SelectableModel>()
-    for (const model of models())
-      if (!seen.has(model.choice.connectionRef)) seen.set(model.choice.connectionRef, model)
-    return [...seen.values()]
-  })
-  const pickAccount = (connectionRef: string) => {
-    const current = effective('lead')
-    if (current?.choice.connectionRef === connectionRef) return
-    const same = models().find(
-      (model) =>
-        model.choice.connectionRef === connectionRef &&
-        model.choice.providerModel === current?.choice.providerModel
-    )
-    const next = same ?? models().find((model) => model.choice.connectionRef === connectionRef)
-    if (next) props.onChange({ ...props.choices, lead: next.choice })
+  /** The payers the machine's inventory offers: each funding source with a ready model. */
+  const payers = createMemo(() => payerOptions(models()))
+  const pickPayer = (value: string) => {
+    const next = { ...props.choices }
+    const payer = payers().find((option) => option.fundingSource === value)
+    if (payer) next.payer = payer.fundingSource
+    else if (value === ANY_PAYER) delete next.payer
+    else return
+    props.onChange(next)
   }
+  // A group's lead runs its own models, so only the 1:1 lead's model can be checked against the payer.
+  const conflict = () =>
+    props.payerOnly ? null : payerConflict(props.choices.payer, effective('lead'))
   const refresh = (
     <div class="border-border text-muted-foreground mt-1 flex items-center justify-between gap-2 border-t px-2 pt-1.5 text-xs">
       <span class="truncate">{target() ?? 'Execution target not set'}</span>
@@ -250,56 +247,74 @@ function LeadTurnModelChoicesForClient(props: {
   return (
     <div
       role="group"
-      aria-label="Models for next lead turn"
+      aria-label={props.payerOnly ? 'Payer for the next lead turn' : 'Models for next lead turn'}
       class="flex min-w-0 items-center gap-0.5"
     >
-      <ComposerPicker
-        label="Lead model"
-        text={triggerText('lead')}
-        icon={<Sparkles aria-hidden="true" />}
-        active={Boolean(props.choices.lead)}
-      >
-        {modelMenu('lead')}
-      </ComposerPicker>
-      <ComposerPicker
-        label="Model for delegated agents"
-        text={triggerText('child')}
-        icon={<Users aria-hidden="true" />}
-        active={Boolean(props.choices.child)}
-      >
-        {modelMenu('child')}
-      </ComposerPicker>
+      <Show when={!props.payerOnly}>
+        <ComposerPicker
+          label="Lead model"
+          text={triggerText('lead')}
+          icon={<Sparkles aria-hidden="true" />}
+          active={Boolean(props.choices.lead)}
+        >
+          {modelMenu('lead')}
+        </ComposerPicker>
+        <ComposerPicker
+          label="Model for delegated agents"
+          text={triggerText('child')}
+          icon={<Users aria-hidden="true" />}
+          active={Boolean(props.choices.child)}
+        >
+          {modelMenu('child')}
+        </ComposerPicker>
+      </Show>
       <ComposerPicker
         label="Who pays"
-        text={effective('lead')?.accountRef ?? 'Workspace default'}
+        text={payerLabel(props.choices.payer)}
         icon={<CreditCard aria-hidden="true" />}
-        active={Boolean(props.choices.lead)}
+        active={Boolean(props.choices.payer)}
       >
         <DropdownMenuRadioGroup
-          value={effective('lead')?.choice.connectionRef ?? ''}
-          onChange={(ref: unknown) => typeof ref === 'string' && pickAccount(ref)}
+          value={props.choices.payer ?? ANY_PAYER}
+          onChange={(value: unknown) => typeof value === 'string' && pickPayer(value)}
         >
           <DropdownMenuGroup>
             <DropdownMenuLabel>Who pays</DropdownMenuLabel>
-            <For each={accounts()}>
-              {(model) => (
-                <DropdownMenuRadioItem closeOnSelect value={model.choice.connectionRef}>
-                  <OptionText
-                    name={model.accountRef}
-                    detail={`${providerName(model.provider)} · ${fundingLabels[model.fundingSource]}`}
-                  />
+            <DropdownMenuRadioItem closeOnSelect value={ANY_PAYER}>
+              <OptionText
+                name={payerLabel(undefined)}
+                detail={
+                  props.payerOnly
+                    ? 'Whoever pays for the group lead’s model'
+                    : 'Whoever pays for the lead model'
+                }
+              />
+            </DropdownMenuRadioItem>
+            <For each={payers()}>
+              {(payer) => (
+                <DropdownMenuRadioItem closeOnSelect value={payer.fundingSource}>
+                  <OptionText name={payer.label} detail={payer.detail} />
                 </DropdownMenuRadioItem>
               )}
             </For>
           </DropdownMenuGroup>
         </DropdownMenuRadioGroup>
-        <Show when={!accounts().length}>
+        <Show when={!payers().length}>
           <p role="status" class="text-muted-foreground px-2 py-1.5 text-xs">
-            No ready accounts right now.
+            {inventory.isFetching ? 'Checking payers…' : 'No ready payers right now.'}
           </p>
         </Show>
+        <Show when={conflict()}>
+          {(text) => (
+            <p role="status" class="text-warning px-2 py-1.5 text-xs" data-payer-conflict="">
+              {text()}
+            </p>
+          )}
+        </Show>
         <p class="border-border text-muted-foreground mt-1 border-t px-2 pt-1.5 text-xs">
-          Follows the lead model’s account. You review the payer before the lead starts.
+          {props.payerOnly
+            ? 'Adea holds the group lead’s turn to this payer. You still review the exact payer before it starts.'
+            : 'Adea holds the turn to this payer. You still review the exact payer before the lead starts.'}
         </p>
       </ComposerPicker>
     </div>
@@ -325,13 +340,23 @@ function LeadTurnReadyLineForClient(props: {
   choices: LeadRequestedChoices
 }) {
   const { currentInventory, defaultModel } = useLeadModelInventory(props)
-  const ready = () => {
+  const lead = () => {
     const chosen = props.choices.lead
-    if (!chosen) return Boolean(defaultModel('lead'))
-    return projectSelectableModels(currentInventory()).some(
-      (model) => choiceId(model.choice) === choiceId(chosen)
+    if (!chosen) return defaultModel('lead')
+    return (
+      projectSelectableModels(currentInventory()).find(
+        (model) => choiceId(model.choice) === choiceId(chosen)
+      ) ?? null
     )
   }
+  // A lead whose model is paid another way than the payer asked for would be refused at prepare.
+  const ready = () => Boolean(lead()) && !payerConflict(props.choices.payer, lead())
+  const line = () =>
+    `${ready() ? 'Lead ready' : 'Choose a lead model'} · ${
+      props.choices.payer
+        ? `${payerLabel(props.choices.payer)} pays, reviewed when you send`
+        : 'payer reviewed when you send'
+    }`
   return (
     <Show when={currentInventory()}>
       <p
@@ -342,9 +367,7 @@ function LeadTurnReadyLineForClient(props: {
           aria-hidden="true"
           class={`size-1.5 shrink-0 rounded-full ${ready() ? 'bg-success' : 'bg-warning'}`}
         />
-        {ready()
-          ? 'Lead ready · payer reviewed when you send'
-          : 'Choose a lead model · payer reviewed when you send'}
+        {line()}
       </p>
     </Show>
   )

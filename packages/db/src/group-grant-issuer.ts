@@ -46,7 +46,7 @@ import type {
   GroupCreationCandidate,
   UserPrincipalRef,
 } from '@adea-ai/types'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
@@ -66,7 +66,15 @@ import {
   loadGroupRoster,
   requireGroupManagementAuthority,
 } from './group-participation-store'
-import { agents, channels, groupAudienceGrants, groupEnlistmentGrants } from './schema'
+import {
+  agents,
+  channelParticipants,
+  channels,
+  groupAdmissions,
+  groupAudienceGrants,
+  groupEnlistmentGrants,
+} from './schema'
+import { appendWorkspaceEvent } from './transactions'
 
 export {
   NO_STORED_GROUP_GRANTS,
@@ -253,5 +261,214 @@ export async function setGroupChannelParticipantsFromSelection(
         roster: validation.roster,
       }
     )
+  })
+}
+
+export type DirectConversationToGroupInput = GroupSetFromSelectionInput
+
+/**
+ * Turn a direct conversation into a group in place: same channel id, same history. The people and
+ * the Agent already in the conversation become its founding members, admitted from the start of the
+ * history they could already read. Everyone the selection adds joins at the current frontier under a
+ * freshly issued grant, so earlier messages stay theirs to read only once a manager shares them.
+ * A conversation filed in a project keeps its project: the group is then readable only by members
+ * who can read that project, like every other project-linked conversation.
+ *
+ * One transaction, fenced by the version the caller saw. The caller must manage groups in this
+ * workspace (owner/admin) and be a person in the conversation; the founders cannot be dropped by
+ * the selection, and the selection must add someone. The roster write itself is the unchanged group
+ * path, which proves every member's standing.
+ */
+export async function convertDirectConversationToGroup(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  input: DirectConversationToGroupInput
+): Promise<{ channel: ChannelSummary; roster: readonly GroupAdmission[] }> {
+  return database.transaction(async (transaction) => {
+    await requireGroupManagementAuthority(transaction, workspaceId, principal)
+    const [channel] = await transaction
+      .select()
+      .from(channels)
+      .where(and(eq(channels.id, channelId), eq(channels.workspaceId, workspaceId)))
+      .limit(1)
+      .for('update')
+    if (!channel || channel.lifecycleState !== 'active') throw new Error('Channel unavailable')
+    const participantRows = await transaction
+      .select({
+        agentId: channelParticipants.agentId,
+        principalKind: channelParticipants.principalKind,
+        userId: channelParticipants.userId,
+      })
+      .from(channelParticipants)
+      .where(
+        and(
+          eq(channelParticipants.workspaceId, workspaceId),
+          eq(channelParticipants.channelId, channelId)
+        )
+      )
+    // A conversation the caller is not in reads as missing, whatever its kind.
+    if (
+      !participantRows.some(
+        (row) => row.principalKind === 'user' && row.userId === principal.userId
+      )
+    )
+      throw new Error('Channel unavailable')
+    // A group has no Agent binding. A conversation filed in a project stays in it: the group keeps
+    // the project, so it stays readable only by people who can read that project.
+    if (channel.kind !== 'direct_agent' || !channel.agentId)
+      throw new Error('Channel participant policy conflict')
+    if (channel.version !== input.expectedVersion) throw new Error('Channel version conflict')
+
+    const founderHumans = [
+      ...new Set(participantRows.flatMap((row) => (row.userId ? [row.userId] : []))),
+    ]
+    const founderAgentIds = [
+      ...new Set([
+        channel.agentId,
+        ...participantRows.flatMap((row) => (row.agentId ? [row.agentId] : [])),
+      ]),
+    ]
+    const agentHomes = await transaction
+      .select({ id: agents.id, workspaceId: agents.workspaceId })
+      .from(agents)
+      .where(inArray(agents.id, founderAgentIds))
+    const founders: GroupSelection = {
+      agents: agentHomes.map((agent) => ({ agentId: agent.id, workspaceId: agent.workspaceId })),
+      humans: founderHumans,
+    }
+    const founderKeys = new Set([
+      ...founders.humans.map((userId) => `user:${userId}`),
+      ...founders.agents.map(({ agentId }) => `agent:${agentId}`),
+    ])
+    const selection: GroupSelection = {
+      agents: [
+        ...founders.agents,
+        ...input.selection.agents.filter(({ agentId }) => !founderKeys.has(`agent:${agentId}`)),
+      ],
+      humans: [
+        ...founders.humans,
+        ...input.selection.humans.filter((userId) => !founderKeys.has(`user:${userId}`)),
+      ],
+    }
+    if (selection.humans.length + selection.agents.length === founderKeys.size)
+      throw new Error('Invalid group request')
+
+    // Found the group from the conversation's own members: they keep every message they could read.
+    const founding = issueGroupGrants({ groupId: channelId, now: input.now, selection: founders })
+    const foundingCandidates = groupCreationCandidatesFromGrants(workspaceId, founding)
+    const foundingValidation = validateGroupCreation({
+      candidates: foundingCandidates,
+      groupId: channelId,
+      now: input.now,
+      workspaceId,
+    })
+    if (!foundingValidation.ok) throw new GroupCreationError(foundingValidation.rejections)
+    if (founding.audienceGrants.length)
+      await transaction.insert(groupAudienceGrants).values(
+        founding.audienceGrants.map((grant) => ({
+          channelId,
+          expiresAt: grant.expiresAt,
+          grantId: grant.grantId,
+          issuedAt: grant.issuedAt,
+          revision: grant.revision,
+          revokedAt: grant.revokedAt,
+          userId: grant.participant.userId,
+          workspaceId,
+        }))
+      )
+    if (founding.enlistmentGrants.length)
+      await transaction.insert(groupEnlistmentGrants).values(
+        founding.enlistmentGrants.map((grant) => ({
+          agentId: grant.agent.agentId,
+          channelId,
+          expiresAt: grant.expiresAt,
+          grantId: grant.grantId,
+          issuedAt: grant.issuedAt,
+          revision: grant.revision,
+          revokedAt: grant.revokedAt,
+          workspaceId,
+        }))
+      )
+    await transaction.insert(groupAdmissions).values(
+      foundingValidation.roster.map((admission) => ({
+        agentId: admission.participant.kind === 'agent' ? admission.participant.agentId : null,
+        authGrantId: admission.authorization.grantId,
+        authGroupId: admission.authorization.groupId,
+        authRevision: admission.authorization.revision,
+        channelId,
+        joinedAt: admission.joinPoint.joinedAt,
+        joinedSequence: admission.joinPoint.joinedSequence,
+        principalKind: admission.participant.kind,
+        userId: admission.participant.kind === 'user' ? admission.participant.userId : null,
+        workspaceId,
+      }))
+    )
+    // The legacy default lane is keyed `direct-agent:<agentId>`. Once it is a group that key would
+    // still be claimed, so reopening the default lane would hit an idempotency conflict. Move the
+    // group onto its own key; it keeps its id and history, and a fresh default lane can open.
+    const idempotencyKey = channel.idempotencyKey.startsWith('direct-agent:')
+      ? `group-from-direct:${channelId}`
+      : channel.idempotencyKey
+    const [converted] = await transaction
+      .update(channels)
+      .set({
+        agentId: null,
+        idempotencyKey,
+        kind: 'group',
+        updatedAt: new Date(),
+        version: channel.version + 1,
+      })
+      .where(
+        and(
+          eq(channels.id, channelId),
+          eq(channels.workspaceId, workspaceId),
+          eq(channels.version, input.expectedVersion)
+        )
+      )
+      .returning({ version: channels.version })
+    if (!converted) throw new Error('Channel version conflict')
+
+    // Then add the selection through the ordinary group roster path.
+    const issued = issueGroupGrants({
+      groupId: channelId,
+      now: input.now,
+      roster: await loadGroupRoster(transaction, workspaceId, channelId),
+      selection,
+      stored: await loadStoredGroupGrants(transaction, workspaceId, channelId),
+    })
+    const candidates = groupCreationCandidatesFromGrants(workspaceId, issued)
+    const validation = validateGroupCreation({
+      candidates,
+      groupId: channelId,
+      now: input.now,
+      workspaceId,
+    })
+    if (!validation.ok) throw new GroupCreationError(validation.rejections)
+    const result = await setGroupChannelParticipantsInTransaction(
+      transaction,
+      workspaceId,
+      channelId,
+      principal,
+      { candidates, expectedVersion: converted.version, now: input.now, roster: validation.roster }
+    )
+    await appendWorkspaceEvent(transaction, {
+      eventType: 'channel.updated',
+      payload: {
+        actorUserId: principal.userId,
+        channelId,
+        kind: 'group',
+        previousKind: 'direct_agent',
+        ...(idempotencyKey === channel.idempotencyKey
+          ? {}
+          : { idempotencyKey, previousIdempotencyKey: channel.idempotencyKey }),
+        previousVisibility: channel.visibility,
+        version: result.channel.version,
+        visibility: result.channel.visibility,
+      },
+      workspaceId,
+    })
+    return result
   })
 }

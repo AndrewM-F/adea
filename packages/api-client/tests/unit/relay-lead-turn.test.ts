@@ -21,12 +21,17 @@ const base: ApiLeadTurnStatus = {
 }
 
 function adea(
-  pin: Readonly<{ profileId: string; profileVersion: string }> = DEVICE_LEAD_PROFILE_PIN
+  pin: Readonly<{ profileId: string; profileVersion: string }> = DEVICE_LEAD_PROFILE_PIN,
+  conversationProjectId?: string
 ) {
   const recorded: { path: string; answers: unknown }[] = []
   const request = async <T>(path: string, init: RequestInit): Promise<T> => {
     if (path.endsWith('/relay-intent'))
-      return { intent: { intentId, workspaceId: 'wsp', ...pin }, admittedAt } as T
+      return {
+        intent: { intentId, workspaceId: 'wsp', projectId: null, ...pin },
+        admittedAt,
+        ...(conversationProjectId ? { conversationProjectId } : {}),
+      } as T
     if (init.method === 'GET') return { leadTurn: base } as T
     recorded.push({ path, answers: JSON.parse(String(init.body)).answers })
     return { leadTurn: base } as T
@@ -419,6 +424,32 @@ test('a queued turn whose machine never came back reads as expired, with nothing
     state: 'expired',
   })
   expect(server.recorded).toEqual([])
+})
+
+test('a conversation’s project goes to the lead client beside the intent, which decides', async () => {
+  const conversationProjectId = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
+  const server = adea(DEVICE_LEAD_PROFILE_PIN, conversationProjectId)
+  const delivered: unknown[] = []
+  const turn = createRelayLeadTurn({
+    request: server.request,
+    workspaceId,
+    lead: {
+      collectPrepare: async () => null,
+      deliverIntent: async (...input: unknown[]) => {
+        delivered.push(input)
+      },
+      prepare: async () => ({ data: {}, answer: answer('pi-durable.lead.prepare') }),
+    } as never,
+  })
+  await turn.prepare(intentId)
+  // Adea's intent itself never names the project; the lead client adds it for a machine that
+  // advertises it.
+  expect(delivered).toEqual([
+    [
+      { intentId, workspaceId: 'wsp', projectId: null, ...DEVICE_LEAD_PROFILE_PIN },
+      conversationProjectId,
+    ],
+  ])
 })
 
 test('an intent refused as expired, here or by the machine, reads as expired with nothing recorded', async () => {

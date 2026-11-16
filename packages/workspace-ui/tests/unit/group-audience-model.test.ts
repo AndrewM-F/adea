@@ -24,6 +24,8 @@ import {
   runGroupSave,
   StaleSaveError,
   toggleSelection,
+  addPeopleDescription,
+  groupAudienceCopy,
 } from '../../src/group-audience-model'
 
 const acme = '11111111-0000-4000-8000-0000000000a1'
@@ -424,5 +426,14 @@ describe('manage dialog wording', () => {
   test('an Agent code is the first four characters of its id', () => {
     expect(agentCode(ariaGlobex)).toBe('5555')
     expect(agentCode('9e2b0000-0000-4000-8000-000000000000')).toBe('9e2b')
+  })
+})
+
+describe('adding people to a direct conversation', () => {
+  test('a conversation in a project says it stays there as a group', () => {
+    expect(addPeopleDescription({})).toBe(groupAudienceCopy.becomesGroup)
+    expect(addPeopleDescription({ projectId: 'project' })).toBe(
+      groupAudienceCopy.becomesGroupInProject
+    )
   })
 })

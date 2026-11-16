@@ -1,0 +1,135 @@
+// "Add people or agents" on a direct conversation: the group picker in its add mode. A manager drafts
+// additions only (the conversation's members stay), and a save sends the whole roster as a selection
+// at the version seen and reports what the server now holds. A read-only member cannot add anyone.
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { render } = await import('solid-js/web')
+const { GroupManageDialog } = await import('../../src/group-audience')
+const { groupAudienceCopy } = await import('../../src/group-audience-model')
+
+const WORKSPACE = '00000000-0000-4000-8000-000000000001'
+const ME = '00000000-0000-4000-8000-0000000000a1'
+const PEER = '00000000-0000-4000-8000-0000000000a2'
+const LEAD = '00000000-0000-4000-8000-0000000000b1'
+const HELPER = '00000000-0000-4000-8000-0000000000b2'
+
+const agent = (id: string, name: string) =>
+  ({ id, lifecycleState: 'active', name, workspaceId: WORKSPACE }) as never
+const member = (userId: string, displayName: string, role: string) =>
+  ({ displayName, role, userId }) as never
+
+const channel = {
+  agentId: LEAD,
+  createdAt: '2026-11-01T00:00:00.000Z',
+  id: '00000000-0000-4000-8000-0000000000c1',
+  isPrimaryProjectChannel: false,
+  kind: 'direct_agent',
+  lifecycleState: 'active',
+  participants: [
+    { agentId: LEAD, kind: 'agent' },
+    { kind: 'user', userId: ME },
+  ],
+  sortOrder: 0,
+  title: 'Launch plan',
+  updatedAt: '2026-11-01T00:00:00.000Z',
+  version: 2,
+  visibility: 'participants',
+  workspaceId: WORKSPACE,
+} as never
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  dispose = undefined
+  document.body.innerHTML = ''
+})
+afterAll(() => GlobalRegistrator.unregister())
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+function mount(role: 'admin' | 'member', onSave: (request: unknown) => Promise<unknown>) {
+  const saved: unknown[] = []
+  dispose = render(
+    () => (
+      <GroupManageDialog
+        audience={{
+          agents: [agent(LEAD, 'Octy'), agent(HELPER, 'Helper')],
+          currentUserId: ME,
+          members: [member(ME, 'Me', role), member(PEER, 'Pat', 'member')],
+          workspaceId: WORKSPACE,
+          workspaces: [{ id: WORKSPACE, name: 'Acme' } as never],
+        }}
+        channel={channel}
+        mode="add"
+        onClose={() => {}}
+        onSave={onSave as never}
+        onSaved={(value) => saved.push(value)}
+        open
+      />
+    ),
+    document.body
+  )
+  return saved
+}
+
+const checkboxFor = (key: string) =>
+  document.querySelector<HTMLElement>(
+    `[data-choice-key="${key}"] [role="checkbox"], [data-choice-key="${key}"] input`
+  )
+
+describe('adding people to a direct conversation', () => {
+  test('titles the dialog for adding and offers only people and Agents not already in it', async () => {
+    mount('admin', async () => channel)
+    await settle()
+    expect(document.body.textContent).toContain(groupAudienceCopy.addTitle)
+    expect(document.body.textContent).toContain(groupAudienceCopy.becomesGroup)
+    expect(document.querySelector('[data-group-manage="add"]')).not.toBeNull()
+    expect(document.querySelector(`[data-choice-key="user:${PEER}"]`)).not.toBeNull()
+    expect(document.querySelector(`[data-choice-key="agent:${HELPER}"]`)).not.toBeNull()
+    expect(document.querySelector(`[data-choice-key="agent:${LEAD}"]`)).toBeNull()
+    // Current members are listed but cannot be removed from here.
+    expect(document.querySelectorAll('[data-roster-state="current"]')).toHaveLength(2)
+    expect(document.querySelector('[aria-label^="Options for"]')).toBeNull()
+  })
+
+  test('saves the whole roster as a selection at the version seen and reports the group', async () => {
+    const requests: unknown[] = []
+    const group = { ...(channel as object), kind: 'group', version: 4 }
+    const saved = mount('admin', async (request) => {
+      requests.push(request)
+      return group
+    })
+    await settle()
+    checkboxFor(`user:${PEER}`)!.click()
+    await settle()
+    const add = [...document.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Add 1'
+    )
+    expect(add).toBeDefined()
+    add!.click()
+    await settle()
+    await settle()
+    expect(requests).toEqual([
+      {
+        expectedVersion: 2,
+        selection: {
+          agents: [{ agentId: LEAD, workspaceId: WORKSPACE }],
+          humans: expect.arrayContaining([ME, PEER]),
+        },
+      },
+    ])
+    expect(saved).toEqual([group])
+  })
+
+  test('a member who cannot manage groups sees the conversation read-only', async () => {
+    mount('member', async () => channel)
+    await settle()
+    expect(document.querySelector('[data-member-picker]')).toBeNull()
+    expect(document.querySelector('[data-group-readonly]')?.textContent).toContain(
+      groupAudienceCopy.manageNeedsAuthority
+    )
+  })
+})

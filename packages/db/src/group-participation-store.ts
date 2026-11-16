@@ -1008,10 +1008,12 @@ export async function resolveGroupLeadAgent(
 
 /**
  * Group isolation: a group decision runs only against a participants-scoped
- * group channel with no project or Agent binding, in the owning workspace.
- * Anything else is answered like a missing channel, so group authority can
- * never leak into workspace tool authority and private direct chats never
- * become group content.
+ * group channel with no Agent binding, in the owning workspace. Anything else
+ * is answered like a missing channel, so group authority can never leak into
+ * workspace tool authority and private direct chats never become group
+ * content. A group may be filed in a project: that only narrows who can read
+ * it (the project's visibility, enforced by `requireChannelAccess` and the
+ * listing queries), it never widens group authority.
  */
 export function assertGroupChannelGate(gate: GroupChannelGate): void {
   const { channel, workspaceId } = gate
@@ -1019,7 +1021,6 @@ export function assertGroupChannelGate(gate: GroupChannelGate): void {
     channel.workspaceId !== workspaceId ||
     channel.kind !== 'group' ||
     channel.visibility !== 'participants' ||
-    channel.projectId !== undefined ||
     channel.agentId !== undefined
   )
     throw new Error('Channel unavailable')

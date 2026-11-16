@@ -1362,9 +1362,13 @@ export class AgentHqApiClient {
     return this.createChannel(workspaceId, { ...input, kind: 'group' })
   }
 
+  /**
+   * Starts a new topic with an Agent. `projectId` places it in one of the workspace's active
+   * projects; without it the topic starts outside any project.
+   */
   async createDirectAgentTopic(
     workspaceId: string,
-    input: Readonly<{ agentId: string; idempotencyKey: string; title: string }>
+    input: Readonly<{ agentId: string; idempotencyKey: string; projectId?: string; title: string }>
   ): Promise<ApiChannelResponse> {
     return this.createChannel(workspaceId, { ...input, kind: 'direct_agent', mode: 'new_topic' })
   }
@@ -1411,6 +1415,28 @@ export class AgentHqApiClient {
    * client never sends a grant, and a group refuses unqualified participants.
    */
   async setGroupSelection(
+    workspaceId: string,
+    channelId: string,
+    selection: ApiGroupSelection,
+    expectedVersion: number
+  ): Promise<ApiChannelResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/participants`,
+      {
+        body: JSON.stringify({ selection }),
+        headers: { 'Content-Type': 'application/json', 'If-Match': String(expectedVersion) },
+        method: 'POST',
+      }
+    )
+  }
+
+  /**
+   * Add people or Agents to a direct conversation, which turns it into a group in place: the same
+   * channel and history. Its current members keep everything they could read; the selection joins
+   * from now on. `selection` names whoever should be added (the current members may be included).
+   * Requires group-management authority and the version the caller saw.
+   */
+  async convertToGroup(
     workspaceId: string,
     channelId: string,
     selection: ApiGroupSelection,

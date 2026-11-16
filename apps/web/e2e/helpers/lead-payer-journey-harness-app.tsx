@@ -49,6 +49,8 @@ function Harness() {
   const scenario = new URLSearchParams(location.search)
   const refusePrepare = scenario.get('refusePrepare')
   const fundingBlocked = scenario.get('fundingBlocked')
+  // The preparation disclosed another funding source than the payer picked for the turn.
+  const refusePayer = scenario.has('refusePayer')
   let changedPayer = false
   let holdFunding = false
   const pendingFunding: (() => void)[] = []
@@ -58,6 +60,10 @@ function Harness() {
   client.getLeadTurnProgress = async () => ({ leadTurn: turn, events: [], nextSequence: 0 })
   client.prepareLeadTurn = async () => {
     setPrepares((value) => value + 1)
+    if (refusePayer) {
+      turn = { ...turn, state: 'blocked', reasonCode: 'REQUESTED_PAYER_MISMATCH' }
+      return { leadTurn: turn }
+    }
     if (refusePrepare) {
       return {
         leadTurn: {

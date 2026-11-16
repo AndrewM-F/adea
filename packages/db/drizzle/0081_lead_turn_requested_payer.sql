@@ -1,0 +1,2 @@
+ALTER TABLE "app"."lead_turn_intents" ADD COLUMN "requested_funding_source" text;--> statement-breakpoint
+ALTER TABLE "app"."lead_turn_intents" ADD CONSTRAINT "lead_turn_intents_requested_funding_source_valid" CHECK ("app"."lead_turn_intents"."requested_funding_source" is null or "app"."lead_turn_intents"."requested_funding_source" in ('byo_api', 'external_subscription', 'hq_managed'));

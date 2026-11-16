@@ -24,6 +24,7 @@ type Scenario = {
   inventory: unknown
   defaults: unknown
   lead: unknown
+  providerKeys?: unknown[]
 }
 
 type Call = { op: string; input: Record<string, unknown> }
@@ -303,5 +304,85 @@ test('without a client the pane says model setup is unavailable in this view', a
     timeout: 30_000,
   })
   for (const label of ROLE_LABELS) await expect(defaultTrigger(page, label)).toBeDisabled()
+  expect(errors).toEqual([])
+})
+
+const providerKey = {
+  credentialId: 'crd_01JFIXTUREKEY0000000000000',
+  provider: 'fixture-provider',
+  connectorRef: 'fixture-provider',
+  status: 'active',
+  revision: 1,
+  createdAt: '2026-10-01T00:00:00.000Z',
+}
+
+test('a saved provider key without models says it was found, and Review leads to its setup', async ({
+  page,
+}) => {
+  const errors = await mount(page, scenario({ providerKeys: [providerKey] }))
+  const notice = page.getByText('fixture-provider key found. Review it to use its models.', {
+    exact: true,
+  })
+  await expect(notice).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Set up fixture-provider models' })).toBeFocused()
+  expect(errors).toEqual([])
+})
+
+test('a connected provider the machine lists without models asks for a refresh, which reads again', async ({
+  page,
+}) => {
+  const errors = await mount(
+    page,
+    scenario({ providerKeys: [providerKey], inventory: inventory([connection([])]) })
+  )
+  await expect(
+    page.getByText('fixture-provider connected. Refresh to pick its models.', { exact: true })
+  ).toBeVisible({ timeout: 30_000 })
+  const before = (await callsOf(page, 'listModelConnections')).length
+  await page.evaluate(() => {
+    const harness = (
+      window as unknown as {
+        leadModelPaneHarness: { state: { inventory: { connections: unknown[] } } }
+      }
+    ).leadModelPaneHarness
+    harness.state.inventory.connections = [
+      {
+        connectionRef: 'conn_fixture_0001',
+        revision: 1,
+        provider: 'fixture-provider',
+        accountRef: 'fixture-account',
+        authKind: 'api_key',
+        fundingSource: 'byo_api',
+        status: 'active',
+        models: [
+          {
+            providerModel: 'fixture-model',
+            readiness: { ready: true, reasonCode: 'READY', remedy: null },
+          },
+        ],
+      },
+    ]
+  })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect
+    .poll(async () => (await callsOf(page, 'listModelConnections')).length)
+    .toBeGreaterThan(before)
+  await expect(page.getByText(/Refresh to pick its models/)).toHaveCount(0)
+  await defaultTrigger(page, 'Lead').click()
+  await expect(page.getByRole('option', { name: /^fixture-model/ })).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('a provider whose models are set up raises no provider notice', async ({ page }) => {
+  const errors = await mount(
+    page,
+    scenario({ providerKeys: [providerKey], inventory: inventory([connection()]) })
+  )
+  await expect(page.getByRole('heading', { name: 'Agent models' })).toBeVisible({
+    timeout: 30_000,
+  })
+  await expect(defaultTrigger(page, 'Lead')).toContainText('Choose a model')
+  await expect(page.getByText(/key found|Refresh to pick/)).toHaveCount(0)
   expect(errors).toEqual([])
 })

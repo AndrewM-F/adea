@@ -113,3 +113,23 @@ test('a blocked payer read names its remedy and cannot start', async ({ page }) 
   await expect(page.getByLabel('Start requests')).toHaveText('0')
   await expect(page.getByLabel('Independent draft')).toHaveValue('Unsent independent draft')
 })
+
+test('a preparation on another payer than the one picked is refused: no payer to confirm, nothing started', async ({
+  page,
+}) => {
+  await page.goto(`${url}?refusePayer`)
+  await page.getByRole('button', { name: 'Review model and payer', exact: true }).click()
+  const notice = page.getByText(
+    'The payer you picked can’t pay for this turn. Nothing ran. Send again with another payer or model.',
+    { exact: true }
+  )
+  await expect(notice).toBeVisible()
+  await expect(page.getByLabel('Prepare requests')).toHaveText('1')
+  await expect(page.getByLabel('Current model and payer')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Confirm payer', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0)
+  await expect(page.getByLabel('Start requests')).toHaveText('0')
+  await page.getByRole('button', { name: 'Refresh status', exact: true }).click()
+  await expect(notice).toBeVisible()
+  await expect(page.getByLabel('Independent draft')).toHaveValue('Unsent independent draft')
+})

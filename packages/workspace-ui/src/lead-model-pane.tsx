@@ -1,6 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ApiModelChoice, ApiModelRole } from '@adea-ai/api-client/model-connections'
 import { settledData } from '@adea-ai/data'
+import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
 import {
   useModelConnectionsQuery,
   useWorkspaceModelDefaultsQuery,
@@ -21,6 +22,7 @@ import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { RefreshCw } from 'lucide-solid'
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 import { createClientRequestId } from './request-id'
+import { providerModelNotice } from './lead-model-notices'
 import { modelDefaultsChoices, projectModelReadiness, threadsFollowLead } from './lead-model-state'
 import { pinnedThreadsModel, pinThreadsModel } from './threads-model-pin'
 import { ModelPaneNotice, type ModelPaneNoticeTone } from './model-pane-notice'
@@ -107,6 +109,9 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   const connections = useModelConnectionsQuery(props.client, () => props.workspaceId)
   const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
   const save = useSetWorkspaceModelDefaultsMutation(props.client, () => props.workspaceId)
+  // The same provider keys the Providers pane lists (one shared query): a key saved on the machine
+  // whose models are not set up yet is named here, so the empty model rows explain themselves.
+  const keys = useProviderKeysQuery(props.client, () => props.workspaceId)
   const [saved, setSaved] = createSignal<string>()
   const [failed, setFailed] = createSignal<{
     role: ApiModelRole
@@ -337,6 +342,21 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         tone: 'info',
         text: `${providerName(revoked.provider)} disconnected. Pick another lead model.`,
       }
+    const pending = canManage()
+      ? providerModelNotice({
+          keys: settledData(keys)?.connections,
+          connections: inventory()?.connections,
+          defaults: configured()?.defaults,
+        })
+      : undefined
+    if (pending?.kind === 'key_found')
+      return {
+        tone: 'info',
+        text: pending.text,
+        action: { label: 'Review', onClick: () => reviewProviderKey(pending.credentialId) },
+      }
+    if (pending)
+      return { tone: 'info', text: pending.text, action: { label: 'Refresh', onClick: refresh } }
     if (!loading() && !canManage())
       return { tone: 'lock', text: 'Only admins can change connections.' }
     return undefined
@@ -413,6 +433,18 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       </div>
     </SettingsSection>
   )
+}
+
+/**
+ * Brings the key's row in the Providers pane (above this one in Connections) into view and focuses
+ * its Set up models, where the person reviews and finishes the setup.
+ */
+function reviewProviderKey(credentialId: string) {
+  const target = [...document.querySelectorAll<HTMLElement>('[data-provider-setup]')].find(
+    (element) => element.dataset.providerSetup === credentialId
+  )
+  target?.scrollIntoView({ block: 'center' })
+  target?.focus()
 }
 
 function ModelRows(props: { children: JSX.Element }) {

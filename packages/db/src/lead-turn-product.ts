@@ -10,6 +10,7 @@ import { isLeadTurnProductSelector } from './lead-turn-product-selectors'
 import { rollbackFenceEmission, type LeadTurnRollbackFenceEmission } from './lead-turn-rollback'
 import { leadTurnIntents } from './schema/lead-turns'
 import { agents } from './schema/agents'
+import { channels } from './schema/conversations'
 import { workspaces } from './schema/workspaces'
 
 /**
@@ -27,6 +28,12 @@ export type CurrentLeadTurnProduct = Readonly<{
   channelId: string
   channelVersion: number
   channelVisibility: 'workspace' | 'participants'
+  /**
+   * The Adea project the conversation is filed in, read under the channel lock the authority holds;
+   * null outside a project. Adea's own record of where the turn runs: the Pi host's `projectId` is a
+   * Control Plane execution scope and is not this (see `leadIntentEvidence`).
+   */
+  conversationProjectId: string | null
   audience: readonly string[]
   messageId: string
   messageVersion: number
@@ -87,9 +94,16 @@ export async function withCurrentLeadTurnProduct<T>(
           .from(agents)
           .where(eq(agents.id, intent.agentId))
           .limit(1)
+        // The channel row is locked by the authority, so its project cannot change under us.
+        const [channel] = await _locked
+          .select({ projectId: channels.projectId })
+          .from(channels)
+          .where(eq(channels.id, intent.channelId))
+          .limit(1)
         const sealedPrompt = leadSealedPrompt(message)
         if (
           !agent ||
+          !channel ||
           mappedWorkspaceId !== controlPlaneWorkspaceId ||
           message.channelId !== intent.channelId ||
           message.senderKind !== 'user' ||
@@ -117,6 +131,7 @@ export async function withCurrentLeadTurnProduct<T>(
             channelId: intent.channelId,
             channelVersion: intent.channelVersion,
             channelVisibility: intent.channelVisibility as 'workspace' | 'participants',
+            conversationProjectId: channel.projectId,
             audience: Object.freeze([...intent.audience]),
             messageId: message.id,
             messageVersion: message.version,

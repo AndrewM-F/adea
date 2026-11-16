@@ -97,6 +97,8 @@ const headless = process.env.PLAYWRIGHT_HEADLESS ? process.env.PLAYWRIGHT_HEADLE
 export default defineConfig({
   testDir: 'apps/web/e2e',
   testMatch: '**/*.spec.ts',
+  // Keep the existing platform baselines when the app and dev-server projects are named.
+  snapshotPathTemplate: '{testDir}/{testFilePath}-snapshots/{arg}{-platform}{ext}',
   // Runs after the managed webServer answers; see the helper for why. The e2e build needs no
   // warming, so a build run warms only its dev server, and only when it starts one.
   globalSetup:

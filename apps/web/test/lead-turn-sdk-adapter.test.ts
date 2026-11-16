@@ -311,7 +311,7 @@ test('prepare decodes actual SDK response data and retains only bound references
 })
 
 const digest = `sha256:${'c'.repeat(64)}`
-const preparedWith = (childAllowance?: unknown) => {
+const preparedWith = (childAllowance?: unknown, fundingSource?: unknown) => {
   const transport = {
     workspaceId: authority.controlPlaneWorkspaceId,
     async prepare() {
@@ -330,6 +330,7 @@ const preparedWith = (childAllowance?: unknown) => {
             selectionRef: selection.selectionRef,
             selectionRevision: selection.selectionRevision,
             expiresAt: selection.expiresAt,
+            ...(fundingSource === undefined ? {} : { fundingSource }),
           },
         },
       }
@@ -386,6 +387,15 @@ test('prepare projects the child allowance disclosure and keeps an absent one ab
   const absent = await preparedWith()
   expect(absent).toEqual(selection)
   expect('childAllowance' in absent).toBe(false)
+})
+
+test('prepare names the disclosed funding source only from the known vocabulary', async () => {
+  expect(await preparedWith(undefined, 'byo_api')).toEqual({
+    ...selection,
+    fundingSource: 'byo_api',
+  })
+  for (const unknown of ['provider-text', 7])
+    expect('fundingSource' in (await preparedWith(undefined, unknown))).toBe(false)
 })
 
 test('prepare fails closed on a malformed child allowance disclosure', async () => {

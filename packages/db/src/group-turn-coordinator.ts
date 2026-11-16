@@ -10,6 +10,7 @@ import {
 import { evaluateGroupGrantWindow } from './group-participation-policy'
 import type { GroupAdmission } from '@adea-ai/types'
 import { admitAddressedLeadTurn } from './lead-turns'
+import type { RequestedPayer } from './lead-model-selections'
 import { requestLeadTurnCancellation } from './lead-turn-runtime'
 import { addressedAgentTurns, type AddressedAgentTurn } from './schema/addressed-agent-turns'
 import { agents, channels, leadTurnRuntime, messages, workspaceMemberships } from './schema'
@@ -523,6 +524,8 @@ export async function dispatchAddressedTurn(
     now?: string
     budget?: AddressedTurnBudget
     barrier?: GroupTurnDispatchBarrier
+    /** The addresser's payer pick, stored on the minted intent like a direct lead turn's. */
+    requestedPayer?: RequestedPayer
   }> = {}
 ) {
   const claim = await claimAddressedTurn(database, workspaceId, principal, input, options)
@@ -549,6 +552,7 @@ export async function dispatchAddressedTurn(
     intent = await admitAddressedLeadTurn(database, workspaceId, input.channelId, principal, {
       claim: { id: claim.turn.id },
       expectedAgentId: input.agentId,
+      ...(options.requestedPayer ? { requestedPayer: options.requestedPayer } : {}),
       triggerMessageId: input.triggerMessageId,
     })
   } catch (error) {

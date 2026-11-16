@@ -254,6 +254,25 @@ describe('addressing queue', () => {
     expect(snapshots.some((intents) => intents.length === 2)).toBe(true)
   })
 
+  test('a payer pick rides on every request, unchanged across a retry', async () => {
+    const requests: unknown[] = []
+    let failures = 1
+    const queue = createAddressingQueue({
+      onChange: () => undefined,
+      send: async (request) => {
+        requests.push(request)
+        if (failures-- > 0) throw new TypeError('Failed to fetch')
+      },
+    })
+    const payer = { fundingSource: 'byo_api' } as const
+    await queue.enqueue([{ ...input('a'), requestedPayer: payer }])
+    await queue.retryTransient()
+    expect(requests).toEqual([
+      { ...input('a'), requestedPayer: payer },
+      { ...input('a'), requestedPayer: payer },
+    ])
+  })
+
   test('a transient failure is kept and retried with the identical request', async () => {
     const requests: string[] = []
     let failures = 1
@@ -348,5 +367,15 @@ describe('recipientsSubmissionContext', () => {
     })
     expect(second).not.toBe(first)
     expect(recipientsSubmissionContext([])).not.toBe(recipientsSubmissionContext([hostId]))
+  })
+
+  test('a changed payer is a changed submission; no payer keeps the earlier context', () => {
+    expect(recipientsSubmissionContext([hostId], 'byo_api')).not.toBe(
+      recipientsSubmissionContext([hostId])
+    )
+    expect(recipientsSubmissionContext([hostId], 'byo_api')).not.toBe(
+      recipientsSubmissionContext([hostId], 'hq_managed')
+    )
+    expect(recipientsSubmissionContext([hostId], undefined)).toBe(`addressed:${hostId}`)
   })
 })

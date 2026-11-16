@@ -1,3 +1,11 @@
+import type { ApiModelFundingSource } from './model-connections.js'
+
+/**
+ * The payer a person picked before the turn, by funding source. A constraint on prepare, never
+ * funding authority: a preparation whose disclosed funding differs is refused with
+ * `REQUESTED_PAYER_MISMATCH`, and the exact payer is still reviewed and confirmed before start.
+ */
+export type ApiRequestedPayer = Readonly<{ fundingSource: ApiModelFundingSource }>
 /** Requested immutable metadata refs; never accepted execution or funding authority. */
 export type ApiRequestedRoleModelSelections = Readonly<{
   lead?: Readonly<{ selectionRef: string; selectionRevision: number }>
@@ -31,6 +39,7 @@ export type LeadTurnReasonCode =
   | 'PUBLICATION_WITHHELD'
   | 'FUNDING_CONFIRMATION_REQUIRED'
   | 'REQUESTED_MODEL_MISMATCH'
+  | 'REQUESTED_PAYER_MISMATCH'
   | 'MODEL_NOT_READY'
 /** What the accepted lead plan holds back for child executions. Absent means not disclosed. */
 export type ApiLeadChildAllowance =

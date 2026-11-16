@@ -4,6 +4,11 @@ import { LeadRuntimeRefusal, leadReadinessReason } from './lead-runtime-refusal'
 import { createLeadTurnSdkAdapter } from './lead-turn-sdk-adapter'
 import { installedLeadSdkPort, type LeadSdkMethod, type LeadSdkPort } from './lead-turn-sdk-port'
 import type { LeadTurnProductDependencies } from './lead-turn-product'
+import {
+  REQUESTED_PAYER_MISMATCH,
+  requestedPayerMatches,
+  type LeadRuntimeAuthority,
+} from './lead-turn-runtime'
 
 /** One lead SDK call: an envelope's method, operation, parameters and the scope it needs. */
 export type LeadSdkCall = (
@@ -49,7 +54,8 @@ export function leadTurnDependencies(
     return response.data
   }
   async function funding(
-    prepared: Parameters<NonNullable<LeadTurnProductDependencies['authorizeConfirmedStart']>>[1]
+    prepared: Parameters<NonNullable<LeadTurnProductDependencies['authorizeConfirmedStart']>>[1],
+    authority: LeadRuntimeAuthority
   ) {
     const response = await invoke(
       'getModelSelectionFunding',
@@ -80,6 +86,14 @@ export function leadTurnDependencies(
       throw new Error('RUNTIME_UNAVAILABLE')
     for (const key of ['executionId', 'attemptId', 'selectionRef', 'selectionRevision'] as const)
       if (value[key] !== prepared[key]) throw new Error('RUNTIME_RESPONSE_INVALID')
+    // The payer rechecked at start must still be the one the person asked for.
+    if (
+      !requestedPayerMatches(
+        authority,
+        typeof value.fundingSource === 'string' ? value.fundingSource : undefined
+      )
+    )
+      throw new Error(REQUESTED_PAYER_MISMATCH)
   }
   const adapter = createLeadTurnSdkAdapter(
     {
@@ -230,7 +244,7 @@ export function leadTurnDependencies(
     async authorizeConfirmedStart(authority, prepared) {
       if (authority.controlPlaneWorkspaceId !== workspaceId || prepared.workspaceId !== workspaceId)
         throw new Error('RUNTIME_RESPONSE_INVALID')
-      await funding(prepared)
+      await funding(prepared, authority)
       // CP retains an immutable full payer confirmation per attempt; dispatch rechecks it before start/send.
       return prepared
     },

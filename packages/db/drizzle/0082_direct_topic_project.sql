@@ -1,0 +1,2 @@
+ALTER TABLE "app"."channels" DROP CONSTRAINT "channels_kind_association";--> statement-breakpoint
+ALTER TABLE "app"."channels" ADD CONSTRAINT "channels_kind_association" CHECK (("app"."channels"."kind" = 'project' and "app"."channels"."project_id" is not null and "app"."channels"."agent_id" is null) or ("app"."channels"."kind" = 'direct_agent' and "app"."channels"."agent_id" is not null) or ("app"."channels"."kind" = 'group' and "app"."channels"."agent_id" is null));

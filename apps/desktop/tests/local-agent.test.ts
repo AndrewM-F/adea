@@ -245,6 +245,101 @@ describe('the local agent routes', () => {
     expect(await local.invoke('turns', 'queued', [])).toBe(false)
   })
 
+  test('a lead turn keeps the payer picked for it, and refuses a malformed one or a topic in a project', async () => {
+    const local = agent()
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    const prompt = await local.content.seal('turn-p', 'prompt', 'pay with my key')
+    for (const requestedPayer of [{ fundingSource: 'card' }, { fundingSource: 'byo_api', x: 1 }]) {
+      const refused = await call(local, 'POST', `/channels/${channel.id}/messages`, {
+        messageId: 'turn-p',
+        bodySealed: prompt,
+        leadTurn: true,
+        requestedPayer,
+      })
+      expect(refused.status).toBe(400)
+    }
+    const posted = await call(local, 'POST', `/channels/${channel.id}/messages`, {
+      messageId: 'turn-p',
+      bodySealed: prompt,
+      leadTurn: true,
+      requestedPayer: { fundingSource: 'byo_api' },
+    })
+    expect(posted.status).toBe(201)
+    const topic = await call(local, 'POST', '/channels', {
+      kind: 'direct_agent',
+      agentId: lead.id,
+      mode: 'new_topic',
+      projectId: crypto.randomUUID(),
+      title: 'In a project',
+    })
+    expect(topic.status).toBe(400)
+    expect(topic.body.code).toBe('project_topic_unavailable')
+  })
+
+  test('a lead turn retried with the same key but a changed or omitted payer is a conflict', async () => {
+    const local = agent()
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    const prompt = await local.content.seal('turn-k', 'prompt', 'pay with my key')
+    const post = (requestedPayer?: { fundingSource: string }) =>
+      call(
+        local,
+        'POST',
+        `/channels/${channel.id}/messages`,
+        {
+          messageId: 'turn-k',
+          bodySealed: prompt,
+          leadTurn: true,
+          ...(requestedPayer ? { requestedPayer } : {}),
+        },
+        { 'idempotency-key': 'turn-key' }
+      )
+    const first = await post({ fundingSource: 'byo_api' })
+    expect(first.status).toBe(201)
+    const changed = await post({ fundingSource: 'hq_managed' })
+    expect(changed.status).toBe(409)
+    expect(changed.body).toEqual({ code: 'conversation_conflict' })
+    const omitted = await post()
+    expect(omitted.status).toBe(409)
+    expect(omitted.body).toEqual({ code: 'conversation_conflict' })
+    // A malformed payer is refused before the retained receipt is consulted.
+    const malformed = await post({ fundingSource: 'card' })
+    expect(malformed.status).toBe(400)
+    const same = await post({ fundingSource: 'byo_api' })
+    expect(same.status).toBe(200)
+    expect(same.body.leadTurn.intentId).toBe(first.body.leadTurn.intentId)
+  })
+
+  test('a lead turn first sent without a payer conflicts when retried with one', async () => {
+    const local = agent()
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    const prompt = await local.content.seal('turn-n', 'prompt', 'no payer')
+    const post = (requestedPayer?: { fundingSource: string }) =>
+      call(
+        local,
+        'POST',
+        `/channels/${channel.id}/messages`,
+        {
+          messageId: 'turn-n',
+          bodySealed: prompt,
+          leadTurn: true,
+          ...(requestedPayer ? { requestedPayer } : {}),
+        },
+        { 'idempotency-key': 'turn-none' }
+      )
+    expect((await post()).status).toBe(201)
+    expect((await post({ fundingSource: 'byo_api' })).status).toBe(409)
+    expect((await post()).status).toBe(200)
+  })
+
   test('the webview names only driver methods, never an inherited member or a helper', async () => {
     const local = agent()
     for (const [area, method, args] of [
@@ -313,6 +408,37 @@ describe('recording a lead turn from the host answers', () => {
     ) as any
     expect(next).toMatchObject({ availability: 'unavailable', reasonCode: 'MODEL_NOT_READY' })
     expect(next.readinessReason).toBe('no_model')
+  })
+
+  test('a preparation paid another way than the payer asked for is refused, not recorded', () => {
+    const prepared = (fundingSource?: string) =>
+      answer('pi-durable.lead.prepare', 200, {
+        data: {
+          executionId: 'e',
+          attemptId: 'a',
+          selectionRef: 's',
+          selectionRevision: 1,
+          preparationRef: 'p',
+          expiresAt: '2100-01-01T00:00:00.000Z',
+          funding: fundingSource ? { fundingSource } : {},
+        },
+      })
+    const effects = { now, publish: () => 'never', requestedFundingSource: 'byo_api' }
+    for (const other of ['hq_managed', undefined]) {
+      const refused = recordLeadStep('prepare', current, [prepared(other)] as never, effects) as any
+      expect(refused).toMatchObject({
+        state: 'blocked',
+        availability: 'unavailable',
+        reasonCode: 'REQUESTED_PAYER_MISMATCH',
+      })
+      expect(refused.preparationRef).toBeUndefined()
+    }
+    const kept = recordLeadStep('prepare', current, [prepared('byo_api')] as never, effects) as any
+    expect(kept).toMatchObject({
+      state: 'prepared',
+      availability: 'available',
+      preparationRef: 'p',
+    })
   })
 
   test('publishes a completed answer once', () => {

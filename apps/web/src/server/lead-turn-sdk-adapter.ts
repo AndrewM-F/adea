@@ -37,6 +37,7 @@ export function leadRequestedTarget(
 }
 
 type PublicationInput = Parameters<NonNullable<LeadRuntimeAdapter['assertPublicationCurrent']>>[0]
+const FUNDING_SOURCES = ['byo_api', 'external_subscription', 'hq_managed'] as const
 
 /** Candidate port wraps real versioned SDK methods; it adds no raw HTTP endpoint guesses. */
 export type LeadSdkCandidateTransport = Readonly<{
@@ -213,6 +214,10 @@ export function createLeadTurnSdkAdapter(
             )
               throw new Error('RUNTIME_RESPONSE_INVALID')
             const childAllowance = childAllowanceDisclosure(value.childAllowance)
+            // The disclosure's funding source, for an exact requested payer; any other value is
+            // left out, so a requested payer is then refused rather than assumed.
+            const disclosed = (value.funding as Record<string, unknown>).fundingSource
+            const fundingSource = FUNDING_SOURCES.find((source) => source === disclosed)
             return {
               workspaceId: transport.workspaceId,
               intentId: authority.intentId,
@@ -223,6 +228,7 @@ export function createLeadTurnSdkAdapter(
               preparationRef: value.preparationRef,
               expiresAt: value.expiresAt,
               ...(childAllowance ? { childAllowance } : {}),
+              ...(fundingSource ? { fundingSource } : {}),
             }
           },
         }

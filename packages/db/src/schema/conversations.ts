@@ -101,7 +101,7 @@ export const channels = appSchema.table(
     check('channels_latest_message_sequence_nonnegative', sql`${table.latestMessageSequence} >= 0`),
     check(
       'channels_kind_association',
-      sql`(${table.kind} = 'project' and ${table.projectId} is not null and ${table.agentId} is null) or (${table.kind} = 'direct_agent' and ${table.projectId} is null and ${table.agentId} is not null) or (${table.kind} = 'group' and ${table.projectId} is null and ${table.agentId} is null)`
+      sql`(${table.kind} = 'project' and ${table.projectId} is not null and ${table.agentId} is null) or (${table.kind} = 'direct_agent' and ${table.agentId} is not null) or (${table.kind} = 'group' and ${table.agentId} is null)`
     ),
     check(
       'channels_primary_project_only',

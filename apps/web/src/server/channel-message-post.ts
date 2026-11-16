@@ -5,6 +5,7 @@ import {
   createMessage,
   getChannelForUser,
   parseHandoffTarget,
+  parseRequestedPayer,
   parseRequestedRoleModelSelections,
   postGroupChannelMessage,
   readGroupAddressRequest,
@@ -67,8 +68,10 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
   if (handoffTarget !== undefined && !hostMediatedChannel)
     return workspaceInvalidRequestResponse(request)
   let requestedModelSelections
+  let requestedPayer
   try {
     requestedModelSelections = parseRequestedRoleModelSelections(body?.requestedModelSelections)
+    requestedPayer = parseRequestedPayer(body?.requestedPayer)
   } catch {
     return workspaceInvalidRequestResponse(request)
   }
@@ -91,14 +94,22 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
   const mentions = Array.isArray(body?.mentions)
     ? body.mentions.map(parseConversationParticipant)
     : []
-  let groupAddressRequest: { schemaVersion: 'group-address/v1'; agentIds: string[] } | undefined
+  let groupAddressRequest:
+    | {
+        schemaVersion: 'group-address/v1'
+        agentIds: string[]
+        requestedPayer?: NonNullable<ReturnType<typeof parseRequestedPayer>>
+      }
+    | undefined
   if (body?.groupAddressRequest !== undefined) {
     const input = body.groupAddressRequest
     if (!input || typeof input !== 'object' || Array.isArray(input))
       return workspaceInvalidRequestResponse(request)
     const candidate = input as Record<string, unknown>
     if (
-      Object.keys(candidate).some((key) => key !== 'schemaVersion' && key !== 'agentIds') ||
+      Object.keys(candidate).some(
+        (key) => key !== 'schemaVersion' && key !== 'agentIds' && key !== 'requestedPayer'
+      ) ||
       candidate.schemaVersion !== 'group-address/v1' ||
       !Array.isArray(candidate.agentIds) ||
       candidate.agentIds.length < 1 ||
@@ -107,9 +118,17 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
       new Set(candidate.agentIds.map((id) => id.toLowerCase())).size !== candidate.agentIds.length
     )
       return workspaceInvalidRequestResponse(request)
+    // "Who pays" for the group lead's turn: retained with the request so a retry keeps it.
+    let addressPayer
+    try {
+      addressPayer = parseRequestedPayer(candidate.requestedPayer)
+    } catch {
+      return workspaceInvalidRequestResponse(request)
+    }
     groupAddressRequest = {
       schemaVersion: 'group-address/v1',
       agentIds: candidate.agentIds.map((id) => id.toLowerCase()),
+      ...(addressPayer ? { requestedPayer: addressPayer } : {}),
     }
   }
   if (
@@ -148,6 +167,7 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
       // turn through. Dispatch and orchestration stay with the turn
       // coordinator; this fence only gates.
       if (leadTurnMode === 'lead') {
+        // A lead turn is not also an address request; addressing names its payer per turn.
         if (groupAddressRequest) return workspaceInvalidRequestResponse(request)
         const payload: ApiMessageResponse = await postGroupChannelMessage(
           applicationDatabase(),
@@ -165,9 +185,10 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
                 ? { id: body.messageId as string, bodySealed: body.bodySealed as SealedMessageBody }
                 : {}),
               idempotencyKey,
-              // SAME explicit lead/child choices as the non-group lead path:
+              // SAME explicit lead/child choices and payer as the non-group lead path:
               // parsed strictly above, forwarded verbatim, never defaulted.
               ...(requestedModelSelections ? { requestedModelSelections } : {}),
+              ...(requestedPayer ? { requestedPayer } : {}),
               mentions: mentions as never,
             },
             mode: 'lead',
@@ -241,6 +262,7 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
           ...(handoffTarget ? { handoffTarget } : {}),
           idempotencyKey,
           ...(requestedModelSelections ? { requestedModelSelections } : {}),
+          ...(requestedPayer ? { requestedPayer } : {}),
           mentions: mentions as never,
         },
         { hostMediated: hostMediatedChannel }

@@ -1,6 +1,7 @@
 import { ApiClientError } from '@adea-ai/api-client'
 import type {
   AgentSummary,
+  ChannelSummary,
   ConversationParticipantRef,
   GroupCreationRejectionReason,
   WorkspaceMemberRole,
@@ -22,6 +23,11 @@ import type {
 /** What the person is told, in one place, so the dialogs, the tests and the PR describe the same behavior. */
 export const groupAudienceCopy = {
   archived: 'Archived conversations can’t change members.',
+  addTitle: 'Add people or agents',
+  becomesGroup:
+    'This conversation becomes a group. Everyone here keeps its history; new members see messages from when they join.',
+  becomesGroupInProject:
+    'This conversation becomes a group and stays in its project: only people who can see the project can read it. Everyone here keeps its history; new members see messages from when they join.',
   joinPointHistory: 'New members see messages from when they join.',
   manageNeedsAuthority: 'Only owners and admins can change members.',
   removal:
@@ -592,4 +598,11 @@ export function foreignAgentSummaries(
       name: candidate.name,
       workspaceId: candidate.workspaceId,
     }))
+}
+
+/** The add dialog's description: a conversation in a project says it stays there. */
+export function addPeopleDescription(channel: Pick<ChannelSummary, 'projectId'>): string {
+  return channel.projectId
+    ? groupAudienceCopy.becomesGroupInProject
+    : groupAudienceCopy.becomesGroup
 }

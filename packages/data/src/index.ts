@@ -362,6 +362,18 @@ export const channelMutationOptions = {
     onMutate: () => conversationMutationContext(workspaceId),
     onSuccess: channelMutationSuccess(queryClient, workspaceId),
   }),
+  convertToGroup: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
+    mutationFn: (
+      input: Readonly<{
+        channelId: string
+        expectedVersion: number
+        selection: Parameters<AgentHqApiClient['convertToGroup']>[2]
+      }>
+    ) =>
+      client.convertToGroup(workspaceId, input.channelId, input.selection, input.expectedVersion),
+    onMutate: () => conversationMutationContext(workspaceId),
+    onSuccess: channelMutationSuccess(queryClient, workspaceId),
+  }),
   project: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (input: Parameters<AgentHqApiClient['createProjectChannel']>[1]) =>
       client.createProjectChannel(workspaceId, input),
@@ -1422,6 +1434,15 @@ export function useSetGroupSelectionMutation(
 ) {
   return useMutation(() =>
     channelMutationOptions.groupSelection(client, useQueryClient(), resolveAccessor(workspaceId))
+  )
+}
+/** Adds people or Agents to a direct conversation, turning it into a group with the same history. */
+export function useConvertToGroupMutation(
+  client: AgentHqApiClient,
+  workspaceId: MaybeAccessor<string>
+) {
+  return useMutation(() =>
+    channelMutationOptions.convertToGroup(client, useQueryClient(), resolveAccessor(workspaceId))
   )
 }
 export function useUpdateChannelMutation(

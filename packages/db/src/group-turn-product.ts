@@ -2,6 +2,7 @@ import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
 import type { AgentHqDatabase } from './connection'
+import { REQUESTED_FUNDING_SOURCES, type RequestedPayer } from './lead-model-selections'
 import { and, eq } from 'drizzle-orm'
 import { groupAddressRequests } from './schema/addressed-agent-turns'
 import {
@@ -114,14 +115,37 @@ function safeRequestOutcomes(value: unknown): typeof groupAddressRequests.$infer
     seen.add(item.agentId)
     if (item.status === 'unavailable' && Object.keys(item).length === 2)
       return { agentId: item.agentId, status: 'unavailable' as const }
+    const payer =
+      item.requestedFundingSource === undefined
+        ? undefined
+        : REQUESTED_FUNDING_SOURCES.find((source) => source === item.requestedFundingSource)
     if (
       (item.status === 'pending' || item.status === 'not_lead' || item.status === 'admitted') &&
       isCanonicalUuid(item.turnId) &&
-      Object.keys(item).length === 3
+      (item.requestedFundingSource === undefined || payer !== undefined) &&
+      Object.keys(item).length === (payer ? 4 : 3)
     )
-      return { agentId: item.agentId, status: item.status, turnId: item.turnId }
+      return {
+        agentId: item.agentId,
+        status: item.status,
+        turnId: item.turnId,
+        ...(payer ? { requestedFundingSource: payer } : {}),
+      }
     throw new Error('Message unavailable')
   })
+}
+
+/** The payer the sender picked for this recipient's admission, or null when none was picked. */
+function retainedRequestPayer(
+  outcomes: typeof groupAddressRequests.$inferSelect.outcomes,
+  agentId?: string
+): RequestedPayer | null {
+  for (const outcome of outcomes) {
+    if (agentId !== undefined && outcome.agentId !== agentId) continue
+    if ('requestedFundingSource' in outcome && outcome.requestedFundingSource)
+      return { fundingSource: outcome.requestedFundingSource }
+  }
+  return null
 }
 
 /** Record only an observed admission outcome for the original sender's exact retained claim. */
@@ -221,12 +245,19 @@ export async function readGroupAddressRequest(
         now: now(),
       })
       if (!admissionInForce(admission, channelId, now())) throw new Error('Message unavailable')
-      return request
-        ? {
-            schemaVersion: 'group-address/v1' as const,
-            outcomes: safeRequestOutcomes(request.outcomes),
-          }
-        : null
+      if (!request) return null
+      const outcomes = safeRequestOutcomes(request.outcomes)
+      const requestedPayer = retainedRequestPayer(outcomes)
+      return {
+        schemaVersion: 'group-address/v1' as const,
+        // The payer is the request's, not a recipient's: the receipt names it once.
+        outcomes: outcomes.map((outcome) =>
+          outcome.status === 'unavailable'
+            ? outcome
+            : { agentId: outcome.agentId, status: outcome.status, turnId: outcome.turnId }
+        ),
+        ...(requestedPayer ? { requestedPayer } : {}),
+      }
     },
     { isolationLevel: 'repeatable read' }
   )
@@ -296,6 +327,11 @@ export type AddressGroupTurnInput = Readonly<{
   agentId: string
   dispatchRevision: number
   parentTurnId?: string | null
+  /**
+   * Who the addresser asked to pay for the lead turn this admits. Same meaning as on a direct lead
+   * turn: stored on the intent, part of its retry identity, enforced at prepare and start.
+   */
+  requestedPayer?: RequestedPayer
 }>
 
 export type AddressGroupTurnResult = Readonly<{
@@ -342,6 +378,18 @@ export async function addressGroupTurn(
   if (request && request.actorUserId !== principal.userId)
     throw new AddressedTurnError('turn_trigger_forged')
   await requireRuntimeInvoke(database, workspaceId, channelId, input.triggerMessageId, principal)
+  // The sender's "Who pays" travels with the retained request, so an admission retried after a
+  // reload keeps it; a retry naming a different payer is the same conflict a direct lead turn reports.
+  const retainedPayer = request
+    ? retainedRequestPayer(safeRequestOutcomes(request.outcomes), input.agentId)
+    : null
+  if (
+    retainedPayer &&
+    input.requestedPayer &&
+    input.requestedPayer.fundingSource !== retainedPayer.fundingSource
+  )
+    throw new Error('Lead turn model selection conflict')
+  const requestedPayer = input.requestedPayer ?? retainedPayer ?? undefined
   if (
     input.dispatchRevision === 1 &&
     request?.outcomes.some(
@@ -371,6 +419,7 @@ export async function addressGroupTurn(
     await dispatchAddressedTurn(database, workspaceId, principal, claimInput, {
       ...coordinatorOptions,
       ...(options.barrier ? { barrier: options.barrier } : null),
+      ...(requestedPayer ? { requestedPayer } : null),
     })
   } catch (error) {
     if (error instanceof AddressedTurnError && error.reason === 'turn_not_lead') {

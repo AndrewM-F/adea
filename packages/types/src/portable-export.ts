@@ -1230,8 +1230,9 @@ function checkContent(
       channel.kind === 'project'
         ? channel.projectId !== null && channel.agentId === null
         : channel.kind === 'direct_agent'
-          ? channel.projectId === null && channel.agentId !== null
-          : true
+          ? channel.agentId !== null
+          : // A group has no Agent binding; it may be filed in a project.
+            channel.agentId === null
     if (!kindMatches) sink.add('invariant', base, 'channel kind does not match its links')
     if (channel.isPrimaryProjectChannel === true && channel.kind !== 'project')
       sink.add('invariant', base, 'only project channels are primary')

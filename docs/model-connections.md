@@ -104,6 +104,68 @@ funding has no retained cache window or automatic retry. Consumers must also
 check freshness and the exact current accepted binding before displaying payer
 data. A ready disclosure never confers execution or physical-send authority.
 
+## Requested payer
+
+A lead turn can ask for a payer before it runs. The composer's Who pays pill (in a lead
+conversation and in New conversation) lists the funding sources (`byo_api`,
+`external_subscription`, `hq_managed`) that the machine's model inventory reports with at least
+one ready model. Picking one sends `requestedPayer: { fundingSource }` with the lead admission. Adea
+keeps it on the immutable intent (`requested_funding_source`), so a retry with another payer is an
+idempotency conflict. The value is a constraint and never grants funding authority. The browser
+never infers a payer from an account.
+
+Prepare honours the request or refuses it. The preparation's own `model-funding-display/v1`
+disclosure must name that funding source. Any other source, or one the disclosure leaves out, is
+refused with `REQUESTED_PAYER_MISMATCH` before anything is stored. The funding recheck at
+explicit start applies the same rule, and so does the desktop's local record of a turn. The
+person still reviews and confirms the exact payer disclosure (`fundingOwner`, account, revision)
+before start, as described above. The machine's Pi host takes no payer input, so a requested
+payer that the selected model's connection cannot satisfy is refused and never substituted. The
+composer warns before sending when the picked lead model's connection declares another funding
+source.
+
+A group conversation's composer has the same Who pays pill, without the model pills (a group's lead
+runs its own models). The pick travels on each address request (`POST …/turns` with
+`requestedPayer`), and the lead turn that request admits stores it on its intent exactly as a direct
+lead turn does: a repeat of the same (message, Agent, revision) with another payer, or none, is a
+`409` conflict, and prepare and start refuse a mismatched disclosure. A group lead-mode message
+(`leadTurn: true`) takes `requestedPayer` too.
+
+## Conversation project and the Pi host
+
+A conversation can be filed in an Adea project: a new topic, and a group made from one, keep it.
+Adea records the project with the lead turn (`conversationProjectId` in the current lead product)
+and hands it to the session beside the intent (`conversationProjectId` in the `relay-intent`
+response). The `pi-lead-intent/v1` intent always keeps `projectId: null`. The Pi host reads that
+field as a Control Plane execution scope: a value would switch the turn to a project plan that the
+device's relay principal has no grant for.
+
+Hosts that advertise `features.leadIntentConversationProject: true` on `GET /v1/device` accept an
+optional `conversationProjectId` on the intent (1 to 128 characters from `[A-Za-z0-9._:-]`). They
+record it with the turn and report it back, and never read it as a scope. Earlier hosts answer
+`GET /v1/device` without `features` and refuse the field with `RELAY_INTENT_INVALID`. Adea cannot
+read which host a machine runs, because the relay is sealed end to end. The session that delivers
+the intent decides instead, in the api-client lead client (`createRelayLeadClient` in
+`packages/api-client/src/relay-lead.ts`):
+
+- The intent goes to the machine as the session's own sealed command. Adea neither signs nor
+  digests it, so the session can add the field. The host's product evidence digest covers whatever
+  intent it receives.
+- When the handover names a project of that shape, the client reads the machine's
+  `GET /v1/device` over the relay and adds `conversationProjectId` only when `features` has
+  `leadIntentConversationProject: true`. An absent or malformed `features`, a flag that is not
+  exactly `true`, or a read that fails all count as unsupported, and the field is left out. Without
+  a project, nothing is read and the field is left out.
+- The read is kept for the lead client's life (one per connected machine and session) and is read
+  again when the keyring revision the session seals under changes. A failed read is not kept.
+- The client remembers the shape each intent was first sent with and repeats it on every retry,
+  live or queued, because the host refuses a changed intent with `RELAY_INTENT_CONFLICT`. An intent
+  queued for an offline machine is sent without the project unless an earlier read of that machine
+  advertised it. If a re-delivery after a reload meets `RELAY_INTENT_CONFLICT`, the client repeats
+  it once in the other shape, adding the project only for a machine that advertises it.
+
+Adea's lead-turn records do not show the project the host reports back.
+
 ## Evidence
 
 Focused tests cover strict request boundaries, existing credential scopes, role

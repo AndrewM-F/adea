@@ -68,3 +68,21 @@ test('cancellation appears after a running observation and follows busy and term
   await expect(cancel).toHaveCount(0)
   await expect(page.getByLabel('Cancellation requests')).toHaveText('1')
 })
+
+test('a turn refused for its requested payer says nothing ran and offers no start', async ({
+  page,
+}) => {
+  await page.goto(`${url}?payerRefused`)
+  await page.getByRole('button', { name: 'Resolve running observation' }).click()
+  const surface = page.getByRole('region', { name: 'Workspace lead turn' })
+  await expect(
+    surface.getByText(
+      'The payer you picked can’t pay for this turn. Nothing ran. Send again with another payer or model.',
+      { exact: true }
+    )
+  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Request cancellation', exact: true })).toHaveCount(
+    0
+  )
+})

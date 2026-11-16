@@ -608,6 +608,9 @@ export function createLocalAgent(options: LocalAgentOptions) {
       answers,
       {
         now: iso,
+        ...(typeof turn.requested?.requestedFundingSource === 'string'
+          ? { requestedFundingSource: turn.requested.requestedFundingSource }
+          : {}),
         publish: (seal) => {
           const existing = store.messageByKey(turn.channelId, `answer:${intentId}`)
           if (existing) return existing.id
@@ -959,6 +962,9 @@ export function createLocalAgent(options: LocalAgentOptions) {
           if (group && !group.ok) return ok(group.status, group.body)
           if (!group && (input.kind !== 'direct_agent' || input.agentId !== leadAgentId()))
             return { handled: false }
+          // A topic in a project is Adea's: this machine's topics start outside any project.
+          if (!group && input.projectId !== undefined)
+            return ok(400, { code: 'project_topic_unavailable' })
           if (group && (typeof key !== 'string' || !key || key.length > 128))
             return ok(400, { code: 'invalid_request' })
           const channelKey = group ? `group:${key}` : key
@@ -1197,19 +1203,35 @@ export function createLocalAgent(options: LocalAgentOptions) {
   ): Promise<[number, unknown]> {
     const input = isRecord(request.body) ? request.body : {}
     const key = request.headers?.['idempotency-key'] ?? request.headers?.['Idempotency-Key'] ?? null
+    const leadTurn = input.leadTurn === true
+    // A payer picked before the turn: the strict `{ fundingSource }` shape, lead turns only.
+    let requestedFundingSource: string | undefined
+    if (input.requestedPayer !== undefined) {
+      const payer = input.requestedPayer
+      if (
+        !leadTurn ||
+        !isRecord(payer) ||
+        Object.keys(payer).join(',') !== 'fundingSource' ||
+        !['byo_api', 'external_subscription', 'hq_managed'].includes(String(payer.fundingSource))
+      )
+        return [400, { code: 'invalid_request' }]
+      requestedFundingSource = String(payer.fundingSource)
+    }
     if (key) {
       const existing = store.messageByKey(channel.id, key)
-      if (existing)
-        return [
-          200,
-          {
-            message: messageSummary(workspaceId, existing),
-            ...leadAdmission(store.leadTurnForMessage(existing.id)),
-          },
-        ]
+      if (existing) {
+        const retained = store.leadTurnForMessage(existing.id)
+        // The payer is part of a lead turn's identity, as on Adea: a retry with the same key and
+        // a changed or omitted payer is a conflict, never a silent return of the first receipt.
+        if (
+          retained &&
+          (retained.requested?.requestedFundingSource ?? null) !== (requestedFundingSource ?? null)
+        )
+          return [409, { code: 'conversation_conflict' }]
+        return [200, { message: messageSummary(workspaceId, existing), ...leadAdmission(retained) }]
+      }
     }
     const messageId = typeof input.messageId === 'string' ? input.messageId : undefined
-    const leadTurn = input.leadTurn === true
     if (!messageId || !SAFE_ID.test(messageId) || store.message(messageId))
       return [400, { code: 'invalid_request' }]
     if (!isSealedFor(input.bodySealed, messageId, leadTurn ? 'prompt' : 'body'))
@@ -1244,9 +1266,15 @@ export function createLocalAgent(options: LocalAgentOptions) {
         channelId: channel.id,
         messageId: message.id,
         status,
-        requested: isRecord(input.requestedModelSelections)
-          ? { requestedModelSelections: input.requestedModelSelections }
-          : null,
+        requested:
+          isRecord(input.requestedModelSelections) || requestedFundingSource
+            ? {
+                ...(isRecord(input.requestedModelSelections)
+                  ? { requestedModelSelections: input.requestedModelSelections }
+                  : {}),
+                ...(requestedFundingSource ? { requestedFundingSource } : {}),
+              }
+            : null,
         admittedAt: stamp,
       })
     }

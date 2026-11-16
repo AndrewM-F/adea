@@ -25,3 +25,14 @@ export function messageSubmissionOutcome(
   // Enter to post the same message again.
   return { clearDraft: stillCurrent && Boolean(response.message?.id) }
 }
+
+/**
+ * Whether a conversation's header offers "Add people or agents": an active direct conversation, in a
+ * project or not. Adding people turns it into a group in place, and a project-filed one keeps its
+ * project. The server decides whether the person may.
+ */
+export function canAddPeopleToConversation(
+  channel: Pick<ChannelSummary, 'kind' | 'lifecycleState'> | undefined
+): boolean {
+  return channel?.kind === 'direct_agent' && channel.lifecycleState === 'active'
+}

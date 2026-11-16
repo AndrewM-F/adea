@@ -90,6 +90,8 @@ type LeadAnswerSeal = Readonly<{ ckv: number; nonce: string; ciphertext: string 
 
 export type RecordEffects = Readonly<{
   now: () => string
+  /** The funding source the person asked to pay with; a preparation disclosing another is refused. */
+  requestedFundingSource?: string
   /** Stores the finished answer as a message in the turn's channel; returns its id. */
   publish(seal: LeadAnswerSeal): string
 }>
@@ -133,6 +135,15 @@ export function recordLeadStep(
           state: 'blocked',
           availability: 'unavailable',
           reasonCode: 'RUNTIME_RESPONSE_INVALID',
+        }
+      // The payer asked for is exact, as on the hosted record: nothing is prepared on another.
+      const disclosed = isRecord(data.funding) ? data.funding.fundingSource : undefined
+      if (effects.requestedFundingSource && disclosed !== effects.requestedFundingSource)
+        return {
+          ...current,
+          state: 'blocked',
+          availability: 'unavailable',
+          reasonCode: 'REQUESTED_PAYER_MISMATCH',
         }
       const expires = data.expiresAt ?? data.preparationExpiresAt
       return available({

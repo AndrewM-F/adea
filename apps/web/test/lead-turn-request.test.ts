@@ -18,6 +18,11 @@ describe('explicit lead-turn admission request', () => {
     expect(parseLeadTurnMode({ ...prompt, requestedModelSelections })).toBeNull()
     expect(parseLeadTurnMode({ leadTurn: true, ...prompt, requestedModelSelections })).toBe('lead')
   })
+  test('a requested payer requires explicit lead admission', () => {
+    const requestedPayer = { fundingSource: 'byo_api' }
+    expect(parseLeadTurnMode({ ...prompt, requestedPayer })).toBeNull()
+    expect(parseLeadTurnMode({ leadTurn: true, ...prompt, requestedPayer })).toBe('lead')
+  })
   test('only true opts in and only canonical message content is accepted', () => {
     expect(parseLeadTurnMode({ leadTurn: true, ...prompt, mentions: [], artifactIds: [] })).toBe(
       'lead'

@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/solid-router'
 import { withRequestScope } from '../../../../../../../../server/request-scope'
 import type { ApiChannelResponse } from '@adea-ai/api-client'
 import {
+  convertDirectConversationToGroup,
   getChannelForUser,
   setChannelParticipants,
   setGroupChannelParticipantsFromSelection,
@@ -71,6 +72,25 @@ async function post(
         { expectedVersion, now: new Date().toISOString(), selection }
       )
       const payload: ApiChannelResponse = { channel: replaced.channel }
+      return workspaceJsonResponse(payload, resolution, request)
+    }
+    if (existing.kind === 'direct_agent' && body.selection !== undefined) {
+      // Adding people or Agents to a direct conversation turns it into a group in place: the same
+      // channel and history, its current members founded, the selection admitted at the frontier.
+      // The same grant rules as a group roster apply; the transaction proves management authority,
+      // membership in the conversation, the version and every member's standing.
+      if (Object.keys(body).some((key) => key !== 'selection'))
+        return workspaceInvalidRequestResponse(request)
+      const selection = parseGroupSelection(body.selection)
+      if (!selection) return workspaceInvalidRequestResponse(request)
+      const converted = await convertDirectConversationToGroup(
+        applicationDatabase(),
+        workspaceId,
+        channelId,
+        resolution.principal,
+        { expectedVersion, now: new Date().toISOString(), selection }
+      )
+      const payload: ApiChannelResponse = { channel: converted.channel }
       return workspaceJsonResponse(payload, resolution, request)
     }
     if (

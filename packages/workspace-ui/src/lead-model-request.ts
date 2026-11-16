@@ -2,11 +2,20 @@ import type { ApiRequestedRoleModelSelections } from '@adea-ai/api-client'
 import type {
   AgentHqModelConnectionsClient,
   ApiModelChoice,
+  ApiModelFundingSource,
 } from '@adea-ai/api-client/model-connections'
 import { projectSelectableModels } from './lead-model-state'
 import { leadRequestedChoicesKey } from './request-id'
 
-export type LeadRequestedChoices = Readonly<{ lead?: ApiModelChoice; child?: ApiModelChoice }>
+/**
+ * The next lead turn's picks: its models, and the payer (funding source) it asks for. A payer is sent
+ * with the message as `requestedPayer`; Adea refuses a preparation disclosing any other funding.
+ */
+export type LeadRequestedChoices = Readonly<{
+  lead?: ApiModelChoice
+  child?: ApiModelChoice
+  payer?: ApiModelFundingSource
+}>
 
 /** Resolve at save, retain the same refs across an ambiguous message retry, never infer authority. */
 export function createLeadModelRequestResolver(client: AgentHqModelConnectionsClient) {

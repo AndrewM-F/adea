@@ -42,6 +42,7 @@ function Harness() {
   const [choices, setChoices] = createSignal<LeadRequestedChoices>({})
   const [draft, setDraft] = createSignal('Unsent lead question')
   const [saved, setSaved] = createSignal('')
+  const [savedPayer, setSavedPayer] = createSignal('')
   const [posts, setPosts] = createSignal(0)
   const [resolves, setResolves] = createSignal(0)
   const [starts, setStarts] = createSignal(0)
@@ -66,6 +67,8 @@ function Harness() {
   }
   // ?priced gives each model a price and speed, as a machine with a price table reports them.
   const priced = new URLSearchParams(location.search).has('priced')
+  // ?payers lists account b as paid with Adea credits, so two payers are on offer.
+  const payers = new URLSearchParams(location.search).has('payers')
   const costLatencyOf = (key: string) =>
     priced
       ? {
@@ -91,6 +94,7 @@ function Harness() {
       const payload = JSON.parse(String(init?.body))
       setPosts((value) => value + 1)
       setSaved(JSON.stringify(payload.requestedModelSelections ?? null))
+      setSavedPayer(JSON.stringify(payload.requestedPayer ?? null))
       admittedLeadSelectionRef = payload.requestedModelSelections?.lead?.selectionRef
       setSavedTurn(true)
       if (dropAcknowledgement) {
@@ -116,7 +120,7 @@ function Harness() {
         provider: 'scripted',
         accountRef: `account-${key}`,
         authKind: 'api_key',
-        fundingSource: 'byo_api',
+        fundingSource: payers && key === 'b' ? 'hq_managed' : 'byo_api',
         status: 'active',
         models: [
           {
@@ -267,6 +271,7 @@ function Harness() {
             ...submission,
             leadTurn: true,
             ...(requestedModelSelections ? { requestedModelSelections } : {}),
+            ...(choices().payer ? { requestedPayer: { fundingSource: choices().payer! } } : {}),
           })
           return { clearDraft: false }
         }}
@@ -283,6 +288,7 @@ function Harness() {
       <p aria-label="Lead starts">{starts()}</p>
       <p aria-label="Started selection ref">{startedSelectionRef()}</p>
       <p aria-label="Saved choices">{saved()}</p>
+      <p aria-label="Saved payer">{savedPayer()}</p>
       <p aria-label="Message posts">{posts()}</p>
       <p aria-label="Selection resolutions">{resolves()}</p>
     </>

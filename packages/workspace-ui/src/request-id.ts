@@ -22,8 +22,8 @@ export function createClientRequestId(source: RandomSource | undefined = globalT
 export function leadRequestedChoicesKey(
   choices: import('./lead-model-request').LeadRequestedChoices
 ) {
-  return JSON.stringify(
-    Object.fromEntries(
+  return JSON.stringify({
+    ...Object.fromEntries(
       (['lead', 'child'] as const)
         .filter((role) => choices[role])
         .map((role) => [
@@ -33,6 +33,7 @@ export function leadRequestedChoicesKey(
             providerModel: choices[role]!.providerModel,
           },
         ])
-    )
-  )
+    ),
+    ...(choices.payer ? { payer: choices.payer } : {}),
+  })
 }

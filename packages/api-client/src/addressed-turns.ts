@@ -1,3 +1,5 @@
+import type { ApiRequestedPayer } from './lead-turns.js'
+
 /** Participant-visible addressed Agent turn (adea-ai/adea#1179). Mirrors the product projection. */
 export type ApiAddressedTurnState =
   | 'claimed'
@@ -37,6 +39,11 @@ export type ApiAddressedTurnInput = Readonly<{
   agentId: string
   dispatchRevision: number
   parentTurnId?: string | null
+  /**
+   * Who the addresser asks to pay for the lead turn this admits, as on a direct lead turn: stored on
+   * the turn's intent and part of its retry identity, so a repeat with another payer is a conflict.
+   */
+  requestedPayer?: ApiRequestedPayer
   triggerMessageId: string
 }>
 

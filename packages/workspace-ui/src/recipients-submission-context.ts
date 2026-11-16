@@ -4,6 +4,7 @@
  * keeps its key only while the recipients are exactly the ones first sent. A changed choice is a changed
  * message: it gets a new key, as an edited body does.
  */
-export function recipientsSubmissionContext(agentIds: readonly string[]): string {
-  return `addressed:${agentIds.join(',')}`
+export function recipientsSubmissionContext(agentIds: readonly string[], payer?: string): string {
+  // The payer travels with the address requests; a changed payer is a changed send too.
+  return `addressed:${agentIds.join(',')}${payer ? `|payer:${payer}` : ''}`
 }

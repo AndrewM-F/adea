@@ -11,7 +11,7 @@ import { isSealedMessageBody } from '@adea-ai/types'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { bindAddressedTurnResponse } from './addressed-turn-response-binding'
 import { createRuntimeResultMessage } from './conversations'
-import { parseRequestedRoleModelSelections } from './lead-model-selections'
+import { parseRequestedPayer, parseRequestedRoleModelSelections } from './lead-model-selections'
 import { assertLeadTurnNotFenced } from './lead-turn-rollback'
 import { withAuthorizedLeadTurn, withHistoricalLeadTurn } from './lead-turns'
 import { decideGroupPublication } from './group-participation-policy'
@@ -155,6 +155,11 @@ export function resolveLeadTurnAuthority(
     // Absent means the workspace lead default; a present reference is the exact immutable choice.
     requestedLeadSelection:
       parseRequestedRoleModelSelections(intent.requestedModelSelections ?? undefined)?.lead ?? null,
+    // Absent means the selection's own funding; a present source is the exact payer kind asked for.
+    requestedFundingSource:
+      intent.requestedFundingSource === null
+        ? null
+        : parseRequestedPayer({ fundingSource: intent.requestedFundingSource })!.fundingSource,
   })
   return purpose === 'effect'
     ? withAuthorizedLeadTurn(

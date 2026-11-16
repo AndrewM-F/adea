@@ -21,6 +21,7 @@ import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 
 import { readCostLatencyPreference } from './cost-latency-preference'
 import type { LeadRequestedChoices } from './lead-model-request'
+import { payerConflict, payerLabel, payerOptions } from './lead-payer'
 import { rankSelectableModels } from './lead-model-ranking'
 import { projectSelectableModels } from './lead-model-state'
 import { MessageComposer, type ComposerSubmission } from './message-composer'
@@ -29,14 +30,18 @@ import {
   NEW_CONVERSATION_DRAFT,
   NEW_CONVERSATION_SUGGESTIONS,
   newConversationAgents,
-  payerLabel,
+  newConversationProjects,
 } from './new-conversation-model'
 import type { TranscriptionProvider } from './platform'
 
 const DEFAULT_MODEL = 'workspace-default'
+const ANY_PAYER = 'any'
+const NO_PROJECT = ''
 
 export type NewConversationStart = Readonly<{
   agentId: string
+  /** The active project the conversation starts in; absent starts it outside any project. */
+  projectId?: string
   requestedChoices: LeadRequestedChoices
   submission: ComposerSubmission
 }>
@@ -114,9 +119,27 @@ export function NewConversationSurface(props: {
   const chosenModel = createMemo(() =>
     models().find((model) => modelChoiceId(model.choice) === leadChoice())
   )
+  // Who pays: a funding source the machine lists with ready models, or none asked for. The pick
+  // is sent with the first message and enforced by Adea at prepare; nothing here decides a payer.
+  const [chosenPayer, setChosenPayer] = createSignal<string>(ANY_PAYER)
+  const payers = createMemo(() => payerOptions(models()))
+  const payer = () =>
+    isLead() ? payers().find((option) => option.fundingSource === chosenPayer()) : undefined
+  const conflict = () => payerConflict(payer()?.fundingSource, chosenModel())
+  // Where it starts: one of the workspace's active projects, or none. This machine's own
+  // workspaces keep their topics outside projects.
+  const projectChoices = createMemo(() =>
+    props.client.hasLocalAgent(props.workspaceId) ? [] : newConversationProjects(props.projects)
+  )
+  const [chosenProjectId, setChosenProjectId] = createSignal<string>(NO_PROJECT)
+  const project = () => projectChoices().find(({ id }) => id === chosenProjectId())
   const requestedChoices = (): LeadRequestedChoices => {
     const model = isLead() ? chosenModel() : undefined
-    return model ? { lead: model.choice } : {}
+    const fundingSource = payer()?.fundingSource
+    return {
+      ...(model ? { lead: model.choice } : {}),
+      ...(fundingSource ? { payer: fundingSource } : {}),
+    }
   }
   let textarea: HTMLTextAreaElement | undefined
 
@@ -150,13 +173,15 @@ export function NewConversationSurface(props: {
           draft={props.draft}
           onDraftChange={props.onDraftChange}
           placeholder={`Message ${name()}…`}
-          submissionContext={`${agent()?.id ?? ''}|${leadChoice()}`}
+          submissionContext={`${agent()?.id ?? ''}|${leadChoice()}|${payer()?.fundingSource ?? ''}|${project()?.id ?? ''}`}
           transcription={props.transcription}
           onSubmit={async (submission) => {
             const chosen = agent()
             if (!chosen) return { clearDraft: false }
+            const projectId = project()?.id
             await props.onStart({
               agentId: chosen.id,
+              ...(projectId ? { projectId } : {}),
               requestedChoices: requestedChoices(),
               submission,
             })
@@ -200,40 +225,75 @@ export function NewConversationSurface(props: {
                   onChange={setLeadChoice}
                 />
               </Show>
-              <ComposerPill label="Project" title="Project" value="No project">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>New conversations start outside a project</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup value="">
-                    <DropdownMenuRadioItem value="">No project</DropdownMenuRadioItem>
-                    <For each={props.projects}>
-                      {(project) => (
-                        <DropdownMenuRadioItem value={project.id} disabled>
-                          {project.name}
-                        </DropdownMenuRadioItem>
-                      )}
-                    </For>
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuGroup>
-              </ComposerPill>
+              <Show when={projectChoices().length}>
+                <ComposerPill
+                  label="Project"
+                  title="Project"
+                  value={project()?.name ?? 'No project'}
+                >
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>Start in a project</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup value={chosenProjectId()} onChange={setChosenProjectId}>
+                      <DropdownMenuRadioItem value={NO_PROJECT}>No project</DropdownMenuRadioItem>
+                      <For each={projectChoices()}>
+                        {(choice) => (
+                          <DropdownMenuRadioItem value={choice.id}>
+                            <span class="truncate">{choice.name}</span>
+                          </DropdownMenuRadioItem>
+                        )}
+                      </For>
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuGroup>
+                </ComposerPill>
+              </Show>
               <Show when={isLead()}>
                 <ComposerPill
                   label="Who pays"
                   title="Who pays"
-                  value={payerLabel(chosenModel()?.fundingSource)}
+                  value={payerLabel(payer()?.fundingSource)}
                 >
                   <DropdownMenuGroup>
                     <DropdownMenuLabel>Who pays</DropdownMenuLabel>
-                    <DropdownMenuRadioGroup value="current">
-                      <DropdownMenuRadioItem value="current" disabled>
+                    <DropdownMenuRadioGroup
+                      value={payer()?.fundingSource ?? ANY_PAYER}
+                      onChange={setChosenPayer}
+                    >
+                      <DropdownMenuRadioItem value={ANY_PAYER}>
                         <span class="flex min-w-0 flex-col">
-                          <span>{payerLabel(chosenModel()?.fundingSource)}</span>
-                          <span class="text-muted-foreground text-xs">
-                            Follows the lead model. You review the payer before a turn runs.
+                          <span>{payerLabel(undefined)}</span>
+                          <span class="text-muted-foreground truncate text-xs">
+                            Whoever pays for the lead model
                           </span>
                         </span>
                       </DropdownMenuRadioItem>
+                      <For each={payers()}>
+                        {(option) => (
+                          <DropdownMenuRadioItem value={option.fundingSource}>
+                            <span class="flex min-w-0 flex-col">
+                              <span>{option.label}</span>
+                              <span class="text-muted-foreground truncate text-xs">
+                                {option.detail}
+                              </span>
+                            </span>
+                          </DropdownMenuRadioItem>
+                        )}
+                      </For>
                     </DropdownMenuRadioGroup>
                   </DropdownMenuGroup>
+                  <Show when={conflict()}>
+                    {(text) => (
+                      <p
+                        role="status"
+                        class="text-warning px-2 py-1.5 text-xs"
+                        data-payer-conflict=""
+                      >
+                        {text()}
+                      </p>
+                    )}
+                  </Show>
+                  <p class="border-border text-muted-foreground mt-1 border-t px-2 pt-1.5 text-xs">
+                    Adea holds the turn to this payer. You review the exact payer before it runs.
+                  </p>
                 </ComposerPill>
               </Show>
             </>

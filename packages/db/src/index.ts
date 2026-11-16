@@ -298,11 +298,13 @@ export {
 } from './group-participation-policy'
 export {
   audienceGrantIdFor,
+  convertDirectConversationToGroup,
   createGroupChannelFromSelection,
   enlistmentGrantIdFor,
   issueGroupGrants,
   NO_STORED_GROUP_GRANTS,
   setGroupChannelParticipantsFromSelection,
+  type DirectConversationToGroupInput,
   type GroupCreateFromSelectionInput,
   type GroupSelection,
   type GroupSetFromSelectionInput,

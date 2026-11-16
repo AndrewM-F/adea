@@ -168,6 +168,7 @@ export type {
   ApiLeadChildAllowance,
   ApiLeadTurnStatus,
   ApiRequestedRoleModelSelections,
+  ApiRequestedPayer,
   ApiLeadTurnMachineQueue,
   ApiLeadTurnResponse,
   ApiChannelLeadTurnResponse,
@@ -199,6 +200,8 @@ export type ApiGroupAddressRequest = Readonly<{
     | Readonly<{ agentId: string; status: 'pending' | 'not_lead' | 'admitted'; turnId: string }>
     | Readonly<{ agentId: string; status: 'unavailable' }>
   )[]
+  /** "Who pays" the sender picked for the request; a retried admission must carry the same. */
+  requestedPayer?: import('../lead-turns').ApiRequestedPayer
 }>
 export type ApiMessagePage = Readonly<{
   messages: readonly OpenedMessage[]
@@ -218,10 +221,17 @@ export type ApiHandoffTargetRequest = Readonly<{
 export type ApiMessageCreateInput = Readonly<{
   /** Explicit workspace lead admission; direct sessions remain ordinary messages. */
   leadTurn?: true
-  groupAddressRequest?: Readonly<{ schemaVersion: 'group-address/v1'; agentIds: readonly string[] }>
+  groupAddressRequest?: Readonly<{
+    schemaVersion: 'group-address/v1'
+    agentIds: readonly string[]
+    /** "Who pays" for the group lead's turn; retained with the request for retries. */
+    requestedPayer?: import('../lead-turns').ApiRequestedPayer
+  }>
   /** Structured handoff target; prose never carries the binding. */
   handoffTarget?: ApiHandoffTargetRequest
   requestedModelSelections?: import('../lead-turns').ApiRequestedRoleModelSelections
+  /** With `leadTurn`: the payer picked before the turn; prepare refuses other disclosed funding. */
+  requestedPayer?: import('../lead-turns').ApiRequestedPayer
   artifactIds?: readonly string[]
   bodyContentRefId?: string
   bodyText?: string

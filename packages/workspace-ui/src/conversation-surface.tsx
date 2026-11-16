@@ -16,7 +16,7 @@ import {
   workspaceEventStreamStatus,
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
-import { Info, MailOpen, Search } from 'lucide-solid'
+import { Info, MailOpen, Search, UserPlus } from 'lucide-solid'
 import {
   batch,
   createEffect,
@@ -28,6 +28,7 @@ import {
   onCleanup,
   onMount,
   Show,
+  Suspense,
   untrack,
   type JSX,
 } from 'solid-js'
@@ -45,7 +46,11 @@ import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { leadRequestedChoicesKey } from './request-id'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { keyedRows } from './keyed-rows'
-import { isWorkspaceLeadConversation, messageSubmissionOutcome } from './lead-conversation-model'
+import {
+  canAddPeopleToConversation,
+  isWorkspaceLeadConversation,
+  messageSubmissionOutcome,
+} from './lead-conversation-model'
 import {
   MessageComposer,
   type ComposerSubmission,
@@ -91,6 +96,12 @@ const GroupRoster = lazy(() =>
 )
 const MessageTurns = lazy(() =>
   loadGroupAddressing().then((module) => ({ default: module.MessageTurns }))
+)
+// Adding people to a direct conversation loads its picker only once someone opens it.
+const DirectConversationAddPeople = lazy(() =>
+  import('./direct-conversation-add-people').then((module) => ({
+    default: module.DirectConversationAddPeople,
+  }))
 )
 import { recipientsSubmissionContext } from './recipients-submission-context'
 import type { GroupAddressing } from './group-addressing'
@@ -321,6 +332,13 @@ export function ConversationSurface(props: {
   const [addressing, setAddressing] = createSignal<GroupAddressing>()
   const isActiveGroup = () =>
     props.channel?.kind === 'group' && props.channel.lifecycleState === 'active'
+  // A direct conversation becomes a group by adding people or Agents to it, from its header. One
+  // filed in a project stays in it as a group.
+  const canAddPeople = () => canAddPeopleToConversation(props.channel)
+  const [addingPeople, setAddingPeople] = createSignal(false)
+  createEffect(() => {
+    if (!canAddPeople()) setAddingPeople(false)
+  })
   const [messages, setMessages] = createSignal<readonly OpenedMessage[]>([])
   // The cursor of the page before the oldest loaded message, while older history exists.
   const [olderBefore, setOlderBefore] = createSignal<number | undefined>()
@@ -651,6 +669,11 @@ export function ConversationSurface(props: {
           )
         : undefined
       if (!stillCurrent()) return { clearDraft: false }
+      // The payer picked before the turn goes with the admission; Adea enforces it at prepare. In a
+      // group it rides on the address request, which admits the group lead's turn.
+      const requestedPayer = useLead && choices.payer ? { fundingSource: choices.payer } : undefined
+      const groupPayer =
+        groupAddressing && choices.payer ? { fundingSource: choices.payer } : undefined
       const created = await createMessage.mutateAsync({
         ...submission,
         ...(isActiveGroup()
@@ -661,6 +684,8 @@ export function ConversationSurface(props: {
                     groupAddressRequest: {
                       schemaVersion: 'group-address/v1' as const,
                       agentIds: addressedAgentIds,
+                      // Retained with the request, so a retry after a reload keeps the payer.
+                      ...(groupPayer ? { requestedPayer: groupPayer } : {}),
                     },
                   }
                 : {}),
@@ -668,6 +693,7 @@ export function ConversationSurface(props: {
           : {}),
         ...(useLead ? { leadTurn: true as const } : {}),
         ...(requestedModelSelections ? { requestedModelSelections } : {}),
+        ...(requestedPayer ? { requestedPayer } : {}),
       })
       // The message is posted whether or not this view is still current, so its recipients are
       // addressed either way. Each request is keyed on (message, Agent, revision), so a repeat is safe.
@@ -690,7 +716,8 @@ export function ConversationSurface(props: {
           created.message.id,
           receipt.outcomes
             .filter((entry) => entry.status === 'pending')
-            .map((entry) => entry.agentId)
+            .map((entry) => entry.agentId),
+          groupPayer
         )
       if (!stillCurrent()) return { clearDraft: false }
       if (created.leadTurn)
@@ -864,7 +891,10 @@ export function ConversationSurface(props: {
                 onRetainedSettled={() => props.onSubmissionSettled?.(openChannelId())}
                 submissionContext={
                   isActiveGroup()
-                    ? recipientsSubmissionContext(addressing()?.recipients() ?? [])
+                    ? recipientsSubmissionContext(
+                        addressing()?.recipients() ?? [],
+                        requestedChoices().payer
+                      )
                     : isWorkspaceLeadConversation(channel(), directAgent())
                       ? leadRequestedChoicesKey(requestedChoices())
                       : undefined
@@ -873,19 +903,26 @@ export function ConversationSurface(props: {
                 controls={
                   <Show
                     when={
-                      isWorkspaceLeadConversation(channel(), directAgent())
+                      isWorkspaceLeadConversation(channel(), directAgent()) ||
+                      (isActiveGroup() && addressing()?.canRunLead() !== false)
                         ? props.client
                         : undefined
                     }
                     keyed
                   >
                     {(client) => (
-                      <LeadTurnModelChoices
-                        client={client}
-                        workspaceId={props.workspaceId}
-                        choices={requestedChoices()}
-                        onChange={setRequestedChoices}
-                      />
+                      // The pills load their machine inventory on their own; until it arrives the
+                      // conversation shows without them rather than waiting on the machine.
+                      <Suspense fallback={null}>
+                        <LeadTurnModelChoices
+                          client={client}
+                          workspaceId={props.workspaceId}
+                          choices={requestedChoices()}
+                          onChange={setRequestedChoices}
+                          // A group's addressed lead turn takes a payer pick; its models are its lead's.
+                          payerOnly={isActiveGroup()}
+                        />
+                      </Suspense>
                     )}
                   </Show>
                 }
@@ -943,6 +980,19 @@ export function ConversationSurface(props: {
                         <Search aria-hidden="true" />
                       </ActionButton>
                     )}
+                  </Show>
+                  <Show when={canAddPeople()}>
+                    <ActionButton
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Add people or agents"
+                      tooltip="Add people or agents"
+                      tooltipSide="top"
+                      data-conversation-add-people=""
+                      onClick={() => setAddingPeople(true)}
+                    >
+                      <UserPlus aria-hidden="true" />
+                    </ActionButton>
                   </Show>
                   <ActionButton
                     variant="ghost"
@@ -1007,6 +1057,18 @@ export function ConversationSurface(props: {
                 }
               >
                 {(value) => <GroupRoster addressing={value()} />}
+              </Show>
+              <Show when={addingPeople() && canAddPeople()}>
+                <Suspense fallback={null}>
+                  <DirectConversationAddPeople
+                    agents={props.agents}
+                    channel={channel()}
+                    client={props.client}
+                    currentUserId={props.currentUserId}
+                    onClose={() => setAddingPeople(false)}
+                    workspaceId={props.workspaceId}
+                  />
+                </Suspense>
               </Show>
             </header>
           }

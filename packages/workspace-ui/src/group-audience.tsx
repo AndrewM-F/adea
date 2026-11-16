@@ -38,6 +38,7 @@ import {
 } from 'solid-js'
 
 import {
+  addPeopleDescription,
   agentCode,
   applyDraft,
   audienceChoices,
@@ -365,18 +366,26 @@ function Footer(props: { children: JSX.Element; note: JSX.Element }) {
  * The manage dialog: the roster the server holds, the changes the person has drafted against it, and a
  * menu per member for their access. A change is saved against the version it was drafted on; if the
  * group moved under the draft the draft is kept and re-based, and the person reviews before saving.
+ *
+ * In `add` mode the same picker adds people or Agents to a direct conversation, which the save turns
+ * into a group: its current members are shown and kept, and only additions can be drafted.
  */
 export function GroupManageDialog(props: {
   audience: GroupAudienceContext
   channel: ChannelSummary
   /** Standing, revoke and share. Without it the dialog manages the roster only. */
   grants?: GroupGrantActions
+  /** `add`: add to a direct conversation, turning it into a group. Defaults to managing a group. */
+  mode?: 'add' | 'manage'
   onClose: () => void
   /** Called when the server reports a stale version, so the host re-reads the group. */
   onStale?: () => void
   onSave: (request: GroupRosterSaveRequest) => Promise<ChannelSummary>
+  /** Called with what the server now holds after a save succeeds. */
+  onSaved?: (channel: ChannelSummary) => void
   open: boolean
 }) {
+  const addMode = () => props.mode === 'add'
   const [draft, setDraft] = createSignal<RosterDraft>(emptyDraft)
   const [failure, setFailure] = createSignal<GroupFailure | null>(null)
   const [pending, setPending] = createSignal(false)
@@ -696,6 +705,7 @@ export function GroupManageDialog(props: {
     setReviewed(outcome.value.version)
     setRosterAtReview(outcome.value.participants)
     setSaved(true)
+    props.onSaved?.(outcome.value)
   }
 
   const adds = () =>
@@ -762,9 +772,21 @@ export function GroupManageDialog(props: {
       class="max-h-full overflow-y-auto"
       open={props.open}
       onClose={props.onClose}
-      title={hidden() ? 'Manage group' : props.channel.title}
-      aria-label={hidden() ? 'Manage group' : `Manage ${props.channel.title}`}
-      description={hidden() ? undefined : headline()}
+      title={
+        addMode() ? groupAudienceCopy.addTitle : hidden() ? 'Manage group' : props.channel.title
+      }
+      aria-label={
+        addMode()
+          ? hidden()
+            ? groupAudienceCopy.addTitle
+            : `${groupAudienceCopy.addTitle} to ${props.channel.title}`
+          : hidden()
+            ? 'Manage group'
+            : `Manage ${props.channel.title}`
+      }
+      description={
+        hidden() ? undefined : addMode() ? addPeopleDescription(props.channel) : headline()
+      }
     >
       <Show
         when={!hidden()}
@@ -774,7 +796,8 @@ export function GroupManageDialog(props: {
               <Lock aria-hidden="true" class="text-muted-foreground size-5" />
               <Text variant="body" tone="muted" role="alert" data-group-failure="unavailable">
                 {sameWorkspace()
-                  ? (failure()?.text ?? 'You no longer have access to this group.')
+                  ? (failure()?.text ??
+                    `You no longer have access to this ${addMode() ? 'conversation' : 'group'}.`)
                   : 'This group belongs to a different workspace, so nothing about it is shown.'}
               </Text>
             </div>
@@ -786,7 +809,11 @@ export function GroupManageDialog(props: {
           </div>
         }
       >
-        <div class="flex min-w-0 flex-col gap-3" aria-busy={pending()} data-group-manage="">
+        <div
+          class="flex min-w-0 flex-col gap-3"
+          aria-busy={pending()}
+          data-group-manage={addMode() ? 'add' : 'manage'}
+        >
           <Show when={stale()}>
             <div
               class="bg-primary-subtle flex flex-wrap items-center gap-2 rounded-md px-3 py-2"
@@ -855,7 +882,9 @@ export function GroupManageDialog(props: {
                         </Badge>
                       )}
                     </Show>
-                    <Show when={canChange() && row.tag !== 'adding' && !unavailable()}>
+                    <Show
+                      when={canChange() && row.tag !== 'adding' && !unavailable() && !addMode()}
+                    >
                       <Show when={confirmRevoke() === row.key} fallback={memberMenu(row)}>
                         <span class="flex shrink-0 gap-1.5" data-roster-actions="">
                           <Button

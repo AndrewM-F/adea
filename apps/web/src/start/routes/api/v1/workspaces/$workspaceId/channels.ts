@@ -91,7 +91,12 @@ async function post(request: Request, { params }: Context) {
       if (
         !isConversationUuid(body.agentId) ||
         (body.mode !== undefined && body.mode !== 'new_topic') ||
-        Object.keys(body).some((key) => !['kind', 'mode', 'agentId', 'title'].includes(key))
+        // Only a new topic takes a project, and only by id; the database checks it is active.
+        (body.projectId !== undefined &&
+          (body.mode !== 'new_topic' || !isConversationUuid(body.projectId))) ||
+        Object.keys(body).some(
+          (key) => !['kind', 'mode', 'agentId', 'projectId', 'title'].includes(key)
+        )
       )
         return workspaceInvalidRequestResponse(request)
       if (body.mode === 'new_topic') {
@@ -100,7 +105,11 @@ async function post(request: Request, { params }: Context) {
           workspaceId,
           body.agentId,
           resolution.principal,
-          { idempotencyKey, title: body.title }
+          {
+            idempotencyKey,
+            ...(isConversationUuid(body.projectId) ? { projectId: body.projectId } : {}),
+            title: body.title,
+          }
         )
       } else {
         if (idempotencyKey !== `direct-agent:${body.agentId}`)

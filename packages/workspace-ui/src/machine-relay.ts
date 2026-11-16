@@ -118,12 +118,16 @@ async function machineCall(input: {
 }) {
   const { createRelayDeviceCall, createRelayQueuedDeviceCall, indexedDbRelayQueuedStore } =
     await import('@adea-ai/api-client/relay-device-fetch')
+  // The revision of the keyring the last call sealed under, so a read of the machine is kept only
+  // while it lasts.
+  let keyringRevision: number | undefined
   const options = {
     session: input.session,
     // Each call uses the newest keyring this browser trusts, so a revocation applies at once.
     keyring: async () => {
       const current = await input.session.approval()
       if (current.state !== 'approved') throw new Error('RELAY_SESSION_NOT_APPROVED')
+      keyringRevision = current.keyring.revision
       return current.keyring
     },
     post: (path: string, envelope: unknown) => input.client.relayEnvelope(path, envelope),
@@ -138,6 +142,7 @@ async function machineCall(input: {
       respond: (path, init) => input.client.relayResponse(path, init),
       store: indexedDbRelayQueuedStore(input.workspaceId),
     }),
+    keyringRevision: () => keyringRevision,
   }
 }
 
@@ -302,7 +307,7 @@ export async function connectMachine(input: {
     onAdea()
     return { historyOpens: true, machines, choice, synced }
   }
-  const { call, queued } = calls
+  const { call, queued, keyringRevision } = calls
   input.client.useMachineModelConnections(
     input.workspaceId,
     createRelayModelConnections({
@@ -314,7 +319,9 @@ export async function connectMachine(input: {
   )
   // Octy prompts are sealed for the machine, and sealed messages and turn events open here.
   // A turn for an offline machine waits for it, queued; it never moves to another machine.
-  const lead = createRelayLeadClient({ call, queued, workspaceId, content })
+  // The lead client reads the machine's features once per keyring revision, and adds the
+  // conversation's project to an intent only for a machine that advertises it takes one.
+  const lead = createRelayLeadClient({ call, queued, workspaceId, content, keyringRevision })
   input.client.useMachineLeadTurns(
     input.workspaceId,
     createRelayLeadTurn({
