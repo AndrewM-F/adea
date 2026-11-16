@@ -130,6 +130,7 @@ htmlcov/
 .coverage*
 /.artifacts/
 test-results/
+junit-reports/
 # Electrobun/Hutch devkit cache and bundles
 .hutch/
 artifacts/

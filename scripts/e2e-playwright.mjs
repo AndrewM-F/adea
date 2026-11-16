@@ -249,7 +249,13 @@ if (total > 1) {
 }
 // Keep GitHub annotations and record each test's duration in the job log so
 // future shard assignments can be based on measured work, including retries.
-const reporterArgs = process.env.CI ? ['--reporter=github,list'] : []
+// ADEA_JUNIT_DIR (set by the CI job) adds a JUnit report per shard, so a fleet qualification run can
+// count the tests that really ran instead of trusting the job's exit status.
+const junitDir = process.env.ADEA_JUNIT_DIR
+const junitEnv = junitDir
+  ? { PLAYWRIGHT_JUNIT_OUTPUT_FILE: `${junitDir}/e2e-${index ?? 1}-of-${total ?? 1}.xml` }
+  : {}
+const reporterArgs = process.env.CI ? [`--reporter=github,list${junitDir ? ',junit' : ''}`] : []
 
 // The event-listener regression probe is one test in conventional-workspace.spec.ts. It runs once
 // (on shard 1 when sharded), in the same Playwright run as the slice, selected by its line so the
@@ -277,5 +283,5 @@ function run(command, args, env) {
 run(
   'playwright',
   ['test', '--config=playwright.config.ts', ...reporterArgs, ...selectedSpecs, ...probe],
-  { ...process.env, ADEA_E2E_SPECS: selectedSpecs.join('\n') }
+  { ...process.env, ...junitEnv, ADEA_E2E_SPECS: selectedSpecs.join('\n') }
 )

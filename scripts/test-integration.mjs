@@ -407,6 +407,20 @@ function run(command, args, environment, cwd = root) {
   }
 }
 
+/**
+ * ADEA_JUNIT_DIR (set by the CI job) writes one JUnit file per `bun test` run of this shard, so a
+ * fleet qualification run can count the tests that really ran instead of trusting the exit status.
+ */
+function junitArgs(suite) {
+  const directory = process.env.ADEA_JUNIT_DIR
+  if (!directory) return []
+  const slice = (process.env.ADEA_INTEGRATION_SHARD ?? '1/1').replace('/', '-of-')
+  return [
+    '--reporter=junit',
+    `--reporter-outfile=${resolve(root, directory, `integration-${suite}-${slice}.xml`)}`,
+  ]
+}
+
 async function runTest(command, args, environment, cwd = root) {
   const controller = new AbortController()
   activeTestAbort = controller
@@ -633,6 +647,7 @@ try {
       'test',
       '--timeout',
       String(timeoutMs),
+      ...junitArgs('packages'),
       ...plan.packageFiles.map((file) => resolve(root, file)),
     ],
     environment
@@ -666,6 +681,7 @@ try {
         '@adea-ai/ui/testing/solid-transform',
         '--timeout',
         String(timeoutMs),
+        ...junitArgs('routes'),
         ...plan.routeFiles.map((file) => resolve(root, file)),
       ],
       environment

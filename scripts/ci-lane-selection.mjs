@@ -93,7 +93,11 @@ function main() {
   if (!lanes[lane])
     throw new Error(`Usage: ci-lane-selection.mjs <${Object.keys(lanes).join('|')}>`)
   let selection = fullSelection(lane)
-  if (process.env['GITHUB_EVENT_NAME'] === 'pull_request') {
+  // A fleet qualification run (test-suite sets SHADOW_EXPECTED_SHA) qualifies one exact commit, not
+  // a change: every suite runs, whatever the pipeline source or the diff says.
+  if (process.env['SHADOW_EXPECTED_SHA']) {
+    console.warn(`Qualification run: change selection is off; running the full ${lane} lane.`)
+  } else if (process.env['GITHUB_EVENT_NAME'] === 'pull_request') {
     try {
       const event = JSON.parse(readFileSync(process.env['GITHUB_EVENT_PATH'], 'utf8'))
       selection = selectLane(

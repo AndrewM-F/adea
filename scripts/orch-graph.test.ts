@@ -72,6 +72,9 @@ const inputsOf = (name: string) => {
   return cache.input.filter((entry): entry is string => typeof entry === 'string')
 }
 
+const junit = (name: string) =>
+  '${ADEA_JUNIT_DIR:+--reporter=junit --reporter-outfile=$ADEA_JUNIT_DIR/unit-' + name + '.xml}'
+
 describe('orch task graph mirrors the package manifests', () => {
   test('unit requires package tests and uncached coverage after shared outputs are ready', () => {
     expect(tasks['orch:unit'].dependsOn).toEqual(['orch:test', 'orch:coverage'])
@@ -81,9 +84,18 @@ describe('orch task graph mirrors the package manifests', () => {
     expect(tasks['orch:auth:test']).toBeDefined()
     expect(tasks['orch:db:test']).toBeDefined()
     expect(tasks['orch:coverage']).toMatchObject({
-      command: 'bun run test:coverage',
+      command:
+        'bun run test:coverage ${ADEA_JUNIT_DIR:+--reporter=junit --reporter-outfile=$ADEA_JUNIT_DIR/unit-coverage.xml}',
       cache: false,
     })
+    // Every unit suite can write its own JUnit file; the expansion is empty unless ADEA_JUNIT_DIR is set.
+    expect(tasks['orch:desktop-watcher'].command).toEndWith(junit('desktop-watcher'))
+    expect(tasks['orch:desktop:test'].command).toContain(junit('desktop'))
+    const suites = tasks['orch:test'].dependsOn.filter((name: string) => name.endsWith(':test'))
+    expect(suites.length).toBeGreaterThan(5)
+    for (const name of suites) {
+      expect(tasks[name].command).toContain(junit(name.split(':')[1]))
+    }
     expect(tasks['orch:coverage'].dependsOn).toContain('orch:build')
     expect(tasks['orch:coverage'].dependsOn).toContain('orch:web:test')
     expect(tasks['orch:coverage'].dependsOn).toContain('orch:desktop-watcher')
@@ -139,7 +151,17 @@ describe('orch task graph mirrors the package manifests', () => {
             .map((dep) => task(dep, 'build'))
             .toSorted()
       const dependsOn = tasks[task(workspace, 'test')]!.dependsOn!
-      if (workspace.dir === 'apps/desktop') expected.push('orch:desktop-watcher')
+      if (workspace.dir === 'apps/desktop') {
+        expected.push('orch:desktop-watcher')
+        // Desktop tests import apps/web source, so they also wait for the web app's dependency builds.
+        const web = [...byName.values()].find((candidate) => candidate.dir === 'apps/web')!
+        for (const name of transitive(web.name)) {
+          const dep = byName.get(name)!
+          if (dep.scripts.build && !expected.includes(task(dep, 'build'))) {
+            expected.push(task(dep, 'build'))
+          }
+        }
+      }
       expect(
         dependsOn.filter((name) => name !== 'orch:toolchain').toSorted(),
         workspace.name
@@ -183,6 +205,8 @@ describe('orch task graph mirrors the package manifests', () => {
     }
     expect(tasks['orch:desktop:test']!.cache).toBe(false)
     expect(tasks['orch:desktop:test']!.dependsOn).toContain('orch:dev-view:build')
+    // Desktop tests import apps/web source, so the web app's dependency builds come first too.
+    expect(tasks['orch:desktop:test']!.dependsOn).toContain('orch:workspace-ui:build')
     expect(PACKAGE_RULES['apps/desktop']!.uncachedTest).toBe(true)
   })
 

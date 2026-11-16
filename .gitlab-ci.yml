@@ -1,6 +1,7 @@
 include:
   - project: adea-ai/misc/ci-templates
-    ref: v1
+    # Pinned by commit: test-suite's qualification verifier rejects a mutable include ref.
+    ref: ee1be6eacdcfcf902746a066e11a454ea464420f
     file:
       - templates/base.yml
       - templates/security.yml
@@ -71,6 +72,11 @@ unit:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
     - !reference [.adea-rules, skip-main-push]
+    # A qualification run reports on every suite: scripts/unit-qualification.mjs runs each one on
+    # its own and keeps going after a failure, where `vp run orch:unit` stops starting suites.
+    - if: $SHADOW_EXPECTED_SHA
+      variables:
+        LANE_SCRIPTS: test:unit:qualification
     - when: on_success
   cache: *adea-vp-task-cache
   variables:
@@ -82,11 +88,29 @@ unit:
     # hundreds of SQLite databases with synchronous=FULL; on the shared builds volume every fsync
     # crossed the Docker VM disk, which made I/O-bound tests 10-20x slower under load.
     ADEA_TMPFS_TMPDIR: '1'
+    # One JUnit file per suite (scripts/orch-graph.mjs), for fleet qualification. Absolute, because
+    # each suite runs in its own workspace folder.
+    ADEA_JUNIT_DIR: $CI_PROJECT_DIR/junit-reports
+  artifacts:
+    when: always
+    expire_in: 7 days
+    reports:
+      junit: junit-reports/*.xml
   # vp run starts up to 4 tasks at once by default. On a test slot with fewer CPUs that doubles up
   # the timing-sensitive suites, so cap it at the job's CPU quota (ADEA_CI_CPUS, from ci-templates)
   # when the templates provide it, and keep vp's default otherwise.
   before_script:
     - !reference [.adea-bun-test-lane, before_script]
+    - mkdir -p "$ADEA_JUNIT_DIR"
+    # A cached suite does not run and writes no report. A qualification run (test-suite sets
+    # SHADOW_EXPECTED_SHA) must run every suite, so it starts without the restored task cache.
+    - |
+      if [ -n "${SHADOW_EXPECTED_SHA:-}" ]; then
+        rm -rf node_modules/.vite/task-cache
+        echo "Qualification run: vp task cache cleared; every unit suite runs and reports."
+      else
+        echo "Regular run: unchanged unit suites may be served from the vp task cache."
+      fi
     - if [ -n "${ADEA_CI_CPUS:-}" ]; then export VP_RUN_CONCURRENCY_LIMIT="$ADEA_CI_CPUS"; fi
     - 'echo "vp run concurrency limit: ${VP_RUN_CONCURRENCY_LIMIT:-default (4)}"'
   # A failing test runs once; only a runner fault is retried (#242).
@@ -210,6 +234,12 @@ integration:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
     - !reference [.adea-rules, skip-main-push]
+    # A qualification run reports on every suite, so a failed unit job must not skip this one: the
+    # ordering on unit is dropped and only the build artifacts are needed.
+    - if: $SHADOW_EXPECTED_SHA
+      needs:
+        - job: build
+          optional: true
     - when: on_success
   services:
     - *adea-postgres-service
@@ -223,6 +253,13 @@ integration:
     MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL: postgresql://postgres:capture@127.0.0.1:5433/postgres?sslmode=disable
     INTEGRATION_SHARD_INDEX: $CI_NODE_INDEX
     INTEGRATION_TOTAL_SHARDS: '2'
+    # One JUnit file per bun test run (scripts/test-integration.mjs), for fleet qualification.
+    ADEA_JUNIT_DIR: $CI_PROJECT_DIR/junit-reports
+  artifacts:
+    when: always
+    expire_in: 7 days
+    reports:
+      junit: junit-reports/*.xml
   before_script:
     - !reference [.adea-linux, before_script]
     - !reference [.adea-tests-selection, script]
@@ -231,6 +268,7 @@ integration:
     - bun scripts/ci-postgres-service.mjs forward 5433 postgres-capture > "$TMPDIR/postgres-capture-forward.log" 2>&1 &
     - bun scripts/ci-postgres-service.mjs wait "$MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL"
   script:
+    - mkdir -p "$ADEA_JUNIT_DIR"
     - bun run test:integration
 
 # The app the E2E shards test, built once per pipeline (apps/web/start/build-e2e.mjs) instead of a
@@ -296,6 +334,12 @@ e2e:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
     - !reference [.adea-rules, skip-main-push]
+    # A qualification run reports on every suite, so a failed unit job must not skip this one.
+    - if: $SHADOW_EXPECTED_SHA
+      needs:
+        - job: build
+          optional: true
+        - job: e2e-build
     - when: on_success
   variables:
     ADEA_E2E_PREINSTALLED_BROWSERS: '1'
@@ -303,6 +347,8 @@ e2e:
     E2E_SERVER: build
     E2E_SHARD_INDEX: $CI_NODE_INDEX
     E2E_TOTAL_SHARDS: '4'
+    # One JUnit file per shard (scripts/e2e-playwright.mjs), for fleet qualification.
+    ADEA_JUNIT_DIR: $CI_PROJECT_DIR/junit-reports
     MISE_VERSION: v2026.11.5
     MISE_INSTALL_PATH: $CI_BUILDS_DIR/.playwright-tools/bin/mise
     MISE_DATA_DIR: $CI_BUILDS_DIR/.playwright-tools/mise
@@ -319,7 +365,13 @@ e2e:
     - bun install --frozen-lockfile
     - !reference [.adea-postgres-service, script]
   script:
+    - mkdir -p "$ADEA_JUNIT_DIR"
     - bun run test:e2e
+  artifacts:
+    when: always
+    expire_in: 7 days
+    reports:
+      junit: junit-reports/*.xml
 
 # The Agent Sim frame host: deployment helper tests, the generated qualification config, the hosted
 # Worker build and a Wrangler dry run. It needs no credential and deploys nothing; a real deploy is a
@@ -466,6 +518,12 @@ cloudflare-preview-guard:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       when: never
     - !reference [.adea-rules, skip-main-push]
+    # A qualification run reports on every suite, so a failed unit job must not skip the proofs, and
+    # they run whatever changed.
+    - if: $SHADOW_EXPECTED_SHA
+      needs:
+        - job: build
+          optional: true
     - changes:
         - .gitlab-ci.yml
         - package.json
@@ -621,6 +679,8 @@ mr-admission:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "detached"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE == "merged_result"
   script:
+    # This job sets its own empty before_script, so it carries the qualification guard itself.
+    - !reference [.adea-qualification-guard, script]
     - echo "Queue admission only; no code verification was performed. Static and build checks run on the merge train."
 
 # Security checks run on the integrated train commit, once per merge.

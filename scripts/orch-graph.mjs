@@ -206,6 +206,16 @@ const wholeDependency = (workspace) => [
 const taskName = (workspace, task) => `orch:${workspace.short}:${task}`
 const has = (workspace, script) => typeof workspace.scripts[script] === 'string'
 const run = (workspace, script) => `bun run --cwd ${workspace.dir} ${script}`
+/**
+ * Every workspace's `test` script is a `bun test` invocation, and `bun run` appends these arguments to it. With
+ * ADEA_JUNIT_DIR set (an absolute folder; the CI unit job sets it) each suite writes its own JUnit file, so a fleet
+ * qualification run can count the tests that really ran. Unset, the expansion is empty and nothing changes.
+ */
+const junit = (workspace) =>
+  '${ADEA_JUNIT_DIR:+--reporter=junit --reporter-outfile=$ADEA_JUNIT_DIR/unit-' +
+  workspace.short +
+  '.xml}'
+const runTests = (workspace) => `${run(workspace, 'test')} ${junit(workspace)}`
 
 /**
  * A task that only orders others: `vp` has no command-less tasks, so the command is a no-op that is never cached.
@@ -323,13 +333,23 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
         // once and can overlap with coverage.
         tasks['orch:desktop-watcher'] = {
           command:
-            'cd apps/desktop && bun test --timeout=${ADEA_TEST_TIMEOUT_MS:-5000} tests/git-status-watcher.test.ts',
+            'cd apps/desktop && bun test --timeout=${ADEA_TEST_TIMEOUT_MS:-5000} tests/git-status-watcher.test.ts ' +
+            junit({ short: 'desktop-watcher' }),
           dependsOn: ['orch:toolchain', ...selfBuild],
           cache: false,
         }
+        // Desktop tests import apps/web source (`../../web/src/lib/...`), which resolves the web app's
+        // own dependencies through their built `exports`. Without those builds a test file fails to
+        // load (`Cannot find module '@adea-ai/workspace-ui/preferences'`, adea job 18065227815), so
+        // the suite also waits for every build in the web app's dependency closure.
+        const web = workspaces.find((candidate) => candidate.dir === 'apps/web')
+        const webBuilds = web
+          ? buildsOf([...closure(byName, web)]).map((dep) => taskName(dep, 'build'))
+          : []
+        const desktopBuilds = [...new Set([...selfBuild, ...webBuilds])]
         tasks[name] = {
-          command: `${run(workspace, 'test')} --path-ignore-patterns="**/git-status-watcher.test.ts"`,
-          dependsOn: ['orch:toolchain', ...selfBuild, 'orch:desktop-watcher'],
+          command: `${runTests(workspace)} --path-ignore-patterns="**/git-status-watcher.test.ts"`,
+          dependsOn: ['orch:toolchain', ...desktopBuilds, 'orch:desktop-watcher'],
           cache: false,
         }
         all.test.push(name)
@@ -337,11 +357,11 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
       }
       tasks[name] = rule.uncachedTest
         ? {
-            command: run(workspace, 'test'),
+            command: runTests(workspace),
             dependsOn: ['orch:toolchain', ...selfBuild],
             cache: false,
           }
-        : cached(run(workspace, 'test'), selfBuild, {
+        : cached(runTests(workspace), selfBuild, {
             input: [
               ...own(workspace, { includeDist: true }),
               ...transitive.flatMap((dep) => wholeDependency(dep)),
@@ -350,7 +370,10 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
             ],
             // Vite Task passes a cached task only its declared and default variables. The test scripts read
             // ADEA_TEST_TIMEOUT_MS (CI sets 30s); it changes how long a test may run, not what a pass means.
-            rest: { untrackedEnv: ['ADEA_TEST_TIMEOUT_MS'] },
+            // A cached task sees only the environment it declares. ADEA_JUNIT_DIR must reach the suite or it
+            // writes no report (the first qualification proof run got one JUnit file out of 24 tasks). It is
+            // untracked: where the report goes does not change what the suite proves.
+            rest: { untrackedEnv: ['ADEA_TEST_TIMEOUT_MS', 'ADEA_JUNIT_DIR'] },
           })
       if (!rule.testedByCoverage) all.test.push(name)
     }
@@ -365,7 +388,7 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
     .filter((workspace) => has(workspace, 'test') && workspace.dir === 'apps/web')
     .map((workspace) => taskName(workspace, 'test'))
   tasks['orch:coverage'] = {
-    command: 'bun run test:coverage',
+    command: `bun run test:coverage ${junit({ short: 'coverage' })}`,
     dependsOn: [
       'orch:build',
       ...(tasks['orch:desktop-watcher'] ? ['orch:desktop-watcher'] : []),
