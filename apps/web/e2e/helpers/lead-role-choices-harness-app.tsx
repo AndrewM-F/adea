@@ -67,7 +67,7 @@ function Harness() {
   }
   // ?priced gives each model a price and speed, as a machine with a price table reports them.
   const priced = new URLSearchParams(location.search).has('priced')
-  // ?payers lists account b as paid with Adea credits, so two payers are on offer.
+  // ?payers lists account b as paid with ADEA credits, so two payers are on offer.
   const payers = new URLSearchParams(location.search).has('payers')
   const costLatencyOf = (key: string) =>
     priced

@@ -206,10 +206,10 @@ test('who pays lists the payers the machine offers, and the pick goes with the m
   await expect(picker(page, 'Who pays')).toHaveAccessibleName('Who pays: Any payer')
   await picker(page, 'Who pays').click()
   await expect(
-    page.getByRole('menuitemradio').filter({ hasText: /^(Any payer|Your API key|Adea credits)/ })
+    page.getByRole('menuitemradio').filter({ hasText: /^(Any payer|Your API key|ADEA credits)/ })
   ).toHaveCount(3)
   await expect(option(page, 'Your API key')).toContainText('scripted · account-a')
-  await expect(option(page, 'Adea credits')).toContainText('scripted · account-b')
+  await expect(option(page, 'ADEA credits')).toContainText('scripted · account-b')
   await option(page, 'Your API key').click()
   await expect(picker(page, 'Who pays')).toHaveAccessibleName('Who pays: Your API key')
   // A lead model paid another way is flagged before anything is sent: Adea would refuse it.
@@ -240,7 +240,7 @@ test('who pays lists the payers the machine offers, and the pick goes with the m
 
 test('choosing any payer again sends none', async ({ page }) => {
   await page.goto(`${url}?payers`)
-  await pick(page, 'Who pays', 'Adea credits')
+  await pick(page, 'Who pays', 'ADEA credits')
   await pick(page, 'Who pays', 'Any payer')
   await expect(picker(page, 'Who pays')).toHaveAccessibleName('Who pays: Any payer')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
