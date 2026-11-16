@@ -73,6 +73,26 @@ test('a settled, published turn is read from Adea alone', async () => {
   expect(calls).toEqual([`adea:GET ${intentId}`])
 })
 
+test('a retained final refusal stops publication reads after a client reload; an unresolved turn still retries', async () => {
+  const refused = adea({
+    intentId,
+    state: 'completed',
+    dispatchId: 'dsp',
+    publicationRefusal: {
+      code: 'PI_LEAD_PUBLICATION_REFUSED',
+      reasonCode: 'RESULT_NOT_PUBLISHABLE',
+      refusalId: `sha256:${'a'.repeat(64)}`,
+    },
+  })
+  refused.client.useMachineLeadTurns('one', machine(refused.calls))
+  await refused.client.getLeadTurnStatus('one', intentId)
+  expect(refused.calls).toEqual([`adea:GET ${intentId}`])
+  const pending = adea({ intentId, state: 'completed', dispatchId: 'dsp' })
+  pending.client.useMachineLeadTurns('one', machine(pending.calls))
+  await pending.client.getLeadTurnStatus('one', intentId)
+  expect(pending.calls).toEqual([`adea:GET ${intentId}`, 'machine:status:completed'])
+})
+
 test('an unprepared turn whose prepare waits queued for its machine is read there, after a reload too', async () => {
   const { calls, client } = adea({ intentId, state: 'blocked' })
   const turns = machine(calls)

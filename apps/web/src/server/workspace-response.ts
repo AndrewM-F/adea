@@ -72,6 +72,12 @@ export function workspaceStreamResponse(
 ) {
   const headers = new Headers(init?.headers)
   headers.set('content-type', upstream.headers.get('content-type') ?? 'application/json')
+  // The body is passed on unread, so the headers that describe its bytes and
+  // its revalidation travel with it.
+  for (const name of ['content-encoding', 'etag', 'vary']) {
+    const value = upstream.headers.get(name)
+    if (value && !headers.has(name)) headers.set(name, value)
+  }
   return withSessionHeaders(
     new Response(upstream.body, { status: upstream.status, headers }),
     resolution,

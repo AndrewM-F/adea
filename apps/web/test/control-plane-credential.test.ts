@@ -274,13 +274,13 @@ test('mutating credentials reserve external ownership before issuance; refused r
     },
   })
   await controlPlaneCredential(
-    { resolveScope, scopes: ['catalog:read'] },
+    { resolveScope, scopes: ['runtime:read'] },
     signingEnvironment(keys.pem),
     NOW
   )
   expect(reservations).toBe(0)
   await controlPlaneCredential(
-    { resolveScope, scopes: ['credential:write'] },
+    { resolveScope, scopes: ['marketplace:uninstall'] },
     signingEnvironment(keys.pem),
     NOW
   )
@@ -300,4 +300,25 @@ test('mutating credentials reserve external ownership before issuance; refused r
       NOW
     )
   ).rejects.toThrow('workspace cleanup pending')
+})
+
+test('project-state initialization reserves ownership before issuing a credential', async () => {
+  const keys = await keyPair()
+  let reservations = 0
+  const resolveScope = async () => ({
+    workspaceId: WORKSPACE,
+    projectId: PROJECT,
+    beforeMutation: async () => {
+      reservations += 1
+      throw new Error('workspace cleanup pending')
+    },
+  })
+  await expect(
+    controlPlaneCredential(
+      { resolveScope, scopes: ['project-state:initialize'] },
+      signingEnvironment(keys.pem),
+      NOW
+    )
+  ).rejects.toThrow('workspace cleanup pending')
+  expect(reservations).toBe(1)
 })

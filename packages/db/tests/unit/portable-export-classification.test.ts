@@ -51,6 +51,8 @@ const excluded: Readonly<Record<string, string>> = {
   // canonical message it committed. A portable export carries neither, so the
   // table stays excluded rather than travelling as payload.
   lead_child_publications: 'runtime_execution_state',
+  // Refusals bind a machine, dispatch, preparation and signed runtime evidence.
+  lead_publication_refusals: 'runtime_execution_state',
   lead_turn_intents: 'runtime_execution_state',
   lead_turn_runtime: 'runtime_execution_state',
   management_authority_consumptions: 'job_effect_approval_evidence',
@@ -126,5 +128,11 @@ describe('portable export coverage of the app schema', () => {
         .map((table) => getTableName(table))
     )
     expect(known.has('lead_child_publications')).toBe(true)
+  })
+
+  test('keeps machine-bound publication refusals out of the portable payload', () => {
+    expect(excluded.lead_publication_refusals).toBe('runtime_execution_state')
+    expect('lead_publication_refusals' in portable).toBe(false)
+    expect(tableNames).toContain('lead_publication_refusals')
   })
 })

@@ -31,7 +31,6 @@ import {
 } from '../../src/lib/desktop-platform-services'
 import { localContentAuthority } from '../../src/lib/desktop-local-content'
 import { desktopMacPermissionsService } from '../../src/lib/desktop-permissions'
-import { PluginsDialog } from '@adea-ai/workspace-ui/plugins-dialog'
 import { controlPlaneSettingsClient } from './control-plane-settings-fixture'
 
 let permissionRequests = 0
@@ -248,10 +247,7 @@ function Harness() {
   const missingDesktopBridge = document
     .querySelector('#harness-root')
     ?.hasAttribute('data-missing-desktop-bridge')
-  // Skills is managed in the Plugins dialog, which this fixture shows instead of Settings.
-  const [open, setOpen] = createSignal(
-    !document.querySelector('#harness-root')?.hasAttribute('data-plugins-skills')
-  )
+  const [open, setOpen] = createSignal(true)
   // The framework dialog renders Adea's sections; like the frame, the harness keeps the
   // selected section on the `#settings/<section>` link.
   const [section, setSection] = createSignal(
@@ -456,13 +452,6 @@ function Harness() {
       <Button id="resolve-permission-fixture" onClick={() => resolvePermission?.('granted')}>
         Resolve permission fixture
       </Button>
-      <Show when={document.querySelector('#harness-root')?.hasAttribute('data-plugins-skills')}>
-        <PluginsDialog
-          open
-          onClose={() => undefined}
-          skills={{ client: client(), workspaceId: workspace().id }}
-        />
-      </Show>
       <ApplicationSettings
         open={open()}
         onClose={closeSettings}

@@ -101,6 +101,24 @@ describe('workspace streamed responses', () => {
     expect(streamed.headers.get('access-control-expose-headers')).toBe('ETag')
   })
 
+  test('keeps the headers that describe the unread body: encoding, entity tag and Vary', () => {
+    const streamed = workspaceStreamResponse(
+      new Response(Bun.gzipSync(new TextEncoder().encode('{}')), {
+        headers: {
+          'content-type': 'application/json',
+          'content-encoding': 'gzip',
+          etag: 'W/"a.b"',
+          vary: 'accept-encoding',
+        },
+      }),
+      resolution,
+      desktopRequest()
+    )
+    expect(streamed.headers.get('content-encoding')).toBe('gzip')
+    expect(streamed.headers.get('etag')).toBe('W/"a.b"')
+    expect(streamed.headers.get('vary')).toBe('accept-encoding, Origin')
+  })
+
   test('preserves the upstream status so a rejected read still fails', async () => {
     const streamed = workspaceStreamResponse(
       new Response('{"code":"CONTROL_PLANE_UNAVAILABLE"}', {

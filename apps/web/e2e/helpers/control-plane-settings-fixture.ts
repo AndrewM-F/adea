@@ -16,12 +16,11 @@ function record(method: string, path: string, body: unknown) {
 }
 
 /**
- * An in-memory stand-in for Adea's workspace Skills routes and the desktop
- * app's provider key answers, for the settings harness. `scoped` serves a
- * workspace skill, a read-only system skill and the machine's provider keys;
- * `unavailable` answers the Skills routes the way a deployment without a
- * signing key does (`503 CONTROL_PLANE_UNAVAILABLE`) and provider keys the way
- * a page outside the desktop app does (no route, `404`). Each request's
+ * An in-memory stand-in for the desktop app's provider key answers, for the
+ * settings harness. `scoped` serves the machine's provider keys;
+ * `unavailable` answers provider keys the way a page outside the desktop app
+ * does (no route, `404`) and anything else the way a deployment without a
+ * signing key does (`503 CONTROL_PLANE_UNAVAILABLE`). Each request's
  * method, path and body are appended to `data-requests` on the harness root
  * so the spec can assert what left the page.
  */
@@ -29,46 +28,8 @@ export function controlPlaneSettingsClient(
   mode: 'scoped' | 'unavailable',
   workspaceId = 'workspace-settings-e2e'
 ): AgentHqApiClient {
-  let skillLifecycle = 'published'
   const machine = providerMachine()
   const connections = machine.keys
-  const skills = () => ({
-    canManage: true,
-    items: [
-      {
-        createdAt: '2026-10-06T12:00:00.000Z',
-        displayName: 'Release notes',
-        id: 'skl_01JABCDEF0123456789ABCDEFG',
-        kind: 'skill',
-        latestVersion: {
-          contentDigest: `sha256:${'c'.repeat(64)}`,
-          createdAt: '2026-10-06T12:00:00.000Z',
-          lifecycle: skillLifecycle,
-          revision: skillLifecycle === 'published' ? 2 : 3,
-          version: '1.0.0',
-          versionId: 'skv_01JABCDEF0123456789ABCDEFG',
-        },
-        owner: 'workspace',
-        readOnly: false,
-      },
-      {
-        createdAt: '2026-10-06T12:00:00.000Z',
-        displayName: 'Code review',
-        id: 'skl_01JABCDEF0123456789ABCDEFH',
-        kind: 'skill',
-        latestVersion: {
-          contentDigest: `sha256:${'d'.repeat(64)}`,
-          createdAt: '2026-10-06T12:00:00.000Z',
-          lifecycle: 'published',
-          revision: 1,
-          version: '2.1.0',
-          versionId: 'skv_01JABCDEF0123456789ABCDEFH',
-        },
-        owner: 'system',
-        readOnly: true,
-      },
-    ],
-  })
   const client = createApiClient({
     baseUrl: '/api',
     fetchImpl: async (input, init) => {
@@ -100,12 +61,6 @@ export function controlPlaneSettingsClient(
       const runtimeInventory = await runtimeInventoryFixtureResponse(url, init?.signal ?? undefined)
       if (runtimeInventory) return runtimeInventory
       const path = url.pathname.replace(/^\/api\/workspaces\/[^/]+\//u, '')
-      if (path === 'skills' && method === 'GET') return Response.json(skills())
-      if (path === 'skills/profiles') return Response.json({ canManage: true, items: [] })
-      if (path.endsWith('/deprecate')) {
-        skillLifecycle = 'deprecated'
-        return Response.json({ changed: [], item: skills().items[0] })
-      }
       if (path === 'provider-keys' && method === 'GET')
         return Response.json({ canManage: true, connections })
       if (path === 'provider-keys' && method === 'POST') {

@@ -29,11 +29,7 @@ const KEY_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u
 const SCOPE_PATTERN = /^[a-z][a-z0-9.-]*:[a-z][a-z0-9.-]*$/u
 
 export type ControlPlaneServiceScope =
-  | 'catalog:manage'
-  | 'catalog:publish'
-  | 'catalog:read'
   | 'credential:read'
-  | 'credential:write'
   | 'device-sync:read'
   | 'device-sync:write'
   | 'execution:accept'
@@ -44,7 +40,6 @@ export type ControlPlaneServiceScope =
   | 'marketplace:uninstall'
   | 'project-state:initialize'
   | 'runtime:read'
-  | 'profile:resolve'
   | 'system:authenticate'
 
 export type ControlPlaneScopeIds = Readonly<{
@@ -122,14 +117,9 @@ export async function controlPlaneCredential(
   }
   if (
     request.scopes.some((requestedScope) =>
-      [
-        'catalog:manage',
-        'catalog:publish',
-        'credential:write',
-        'marketplace:install',
-        'marketplace:uninstall',
-        'project-state:initialize',
-      ].includes(requestedScope)
+      ['marketplace:install', 'marketplace:uninstall', 'project-state:initialize'].includes(
+        requestedScope
+      )
     )
   )
     await scope.beforeMutation?.()

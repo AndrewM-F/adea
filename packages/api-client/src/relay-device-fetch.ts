@@ -17,7 +17,12 @@ export class RelayDeviceError extends Error {
      * Retry with this, never by calling again, which seals a new command. It works until the
      * envelope expires.
      */
-    readonly resend?: () => Promise<RelayDeviceAnswer>
+    readonly resend?: () => Promise<RelayDeviceAnswer>,
+    /**
+     * For a rate-limited call, how long the relay asked it to wait. `resend` waits this long
+     * itself before it sends again.
+     */
+    readonly retryAfterMs?: number
   ) {
     super(code)
     this.name = 'RelayDeviceError'
@@ -39,6 +44,8 @@ export type RelayDeviceOptions = Readonly<{
   runtimeNodeId: string
   /** The machine's relay device id, as its keyring entry names it. */
   deviceId: string
+  /** Waits before a rate-limited call is sent again; a timer by default. */
+  sleep?: (ms: number) => Promise<void>
 }>
 
 /** The machine's answer, and what lets Adea attest it: its signed result and the opened plaintext. */
@@ -50,13 +57,71 @@ export type RelayDeviceAnswer = Readonly<{
 
 type DeviceRequest = Readonly<{ method: string; path: string; body?: unknown }>
 
-/** The relay code in an Adea refusal body, or the generic one. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * The relay code in a refusal body, or the generic one. Adea names it at the top level; the
+ * machine's relay routes name it in the error envelope (`error.code`).
+ */
 function relayCode(answered: unknown): string {
-  return answered !== null &&
-    typeof answered === 'object' &&
-    typeof (answered as { code?: unknown }).code === 'string'
-    ? (answered as { code: string }).code
+  if (!isRecord(answered)) return 'RELAY_UNAVAILABLE'
+  if (typeof answered.code === 'string') return answered.code
+  return isRecord(answered.error) && typeof answered.error.code === 'string'
+    ? answered.error.code
     : 'RELAY_UNAVAILABLE'
+}
+
+/** The relay's code for a call refused by its rate limit (HTTP 429). */
+const RELAY_RATE_LIMITED_CODE = 'RATE_LIMITED'
+/** The longest a relay call waits on its own for a rate limit before it returns the refusal. */
+export const RELAY_RATE_LIMIT_MAX_WAIT_MS = 10_000
+/** How often a rate-limited call is sent again on its own before the refusal is returned. */
+const RELAY_RATE_LIMIT_RETRIES = 2
+/** The first wait when the refusal names none; it doubles with each further attempt. */
+const RELAY_RATE_LIMIT_FIRST_WAIT_MS = 1_000
+
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/**
+ * How long a rate-limited answer asks the caller to wait, in milliseconds: its `Retry-After` header
+ * (seconds or an HTTP date), or else `error.details.retryAfterSeconds` in the body, which is all
+ * that survives when a machine's answer is forwarded without its headers. Undefined when neither
+ * names a wait.
+ */
+export function relayRetryAfterMs(
+  headers: Headers | undefined,
+  body: unknown,
+  now: number = Date.now()
+): number | undefined {
+  const header = headers?.get('retry-after')?.trim()
+  if (header) {
+    if (/^[0-9]+$/.test(header)) return Number(header) * 1_000
+    const at = Date.parse(header)
+    if (Number.isFinite(at)) return Math.max(0, at - now)
+  }
+  const details = isRecord(body) && isRecord(body.error) ? body.error.details : undefined
+  const seconds = isRecord(details) ? details.retryAfterSeconds : undefined
+  return typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0
+    ? Math.ceil(seconds * 1_000)
+    : undefined
+}
+
+/** Whether an answer is a rate-limit refusal. */
+function relayRateLimited(status: number, body: unknown): boolean {
+  return status === 429 || relayCode(body) === RELAY_RATE_LIMITED_CODE
+}
+
+/**
+ * How long to wait before attempt `attempt + 1` of a rate-limited call: never sooner than the
+ * refusal asks, and with doubling waits from one second when it names none.
+ */
+function relayRateLimitWaitMs(
+  headers: Headers | undefined,
+  body: unknown,
+  attempt: number
+): number {
+  return relayRetryAfterMs(headers, body) ?? RELAY_RATE_LIMIT_FIRST_WAIT_MS * 2 ** attempt
 }
 
 /** Seals one device request to the machine; the returned `open` accepts only its own answer. */
@@ -131,8 +196,10 @@ function envelopeRoute(options: RelayDeviceOptions) {
  */
 export function createRelayDeviceCall(options: RelayDeviceOptions) {
   const route = envelopeRoute(options)
+  const sleep = options.sleep ?? delay
   const send = async (
-    sealed: Awaited<ReturnType<typeof sealRequest>>
+    sealed: Awaited<ReturnType<typeof sealRequest>>,
+    attempt = 0
   ): Promise<RelayDeviceAnswer> => {
     const resend = () => send(sealed)
     let answer: Response
@@ -144,6 +211,22 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
     const answered: unknown = await answer.json().catch(() => null)
     if (answer.status !== 200) {
       const code = relayCode(answered)
+      // A rate limit is waited out, a bounded number of times and never sooner than it asks, with
+      // the same sealed envelope; a wait longer than the cap is the caller's to schedule.
+      if (relayRateLimited(answer.status, answered)) {
+        const waitMs = relayRateLimitWaitMs(answer.headers, answered, attempt)
+        if (attempt < RELAY_RATE_LIMIT_RETRIES && waitMs <= RELAY_RATE_LIMIT_MAX_WAIT_MS) {
+          await sleep(waitMs)
+          return send(sealed, attempt + 1)
+        }
+        // Timers clamp overflowing delays to a few milliseconds. For those waits the caller
+        // must handle the refusal rather than accidentally retrying before the limit.
+        const delayedResend =
+          Number.isFinite(waitMs) && waitMs <= 2_147_483_647
+            ? () => sleep(waitMs).then(resend)
+            : undefined
+        throw new RelayDeviceError(code, answer.status, delayedResend, waitMs)
+      }
       // A machine's own refusal of this command is final; anything else may be retried as is.
       const retriable = answer.status >= 500 || code === 'RELAY_DEVICE_OFFLINE'
       throw new RelayDeviceError(code, answer.status, retriable ? resend : undefined)
@@ -213,6 +296,7 @@ export type RelayQueuedOptions = Omit<RelayDeviceOptions, 'session'> &
  */
 export function createRelayQueuedDeviceCall(options: RelayQueuedOptions) {
   const route = `${envelopeRoute(options)}?queue=1`
+  const sleep = options.sleep ?? delay
   const queuedPath = (commandId: string) =>
     `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/relay/queued/${commandId}`
 
@@ -264,8 +348,27 @@ export function createRelayQueuedDeviceCall(options: RelayQueuedOptions) {
         RELAY_QUEUED_COMMAND_LIFETIME_MS
       )
       const sealed = await sealRequest(options, request, lifetimeMs)
-      const answer = await options.post(route, sealed.envelope)
-      const answered: unknown = await answer.json().catch(() => null)
+      let answer = await options.post(route, sealed.envelope)
+      let answered: unknown = await answer.json().catch(() => null)
+      // A rate limit is waited out as a plain call's is, with the same sealed envelope.
+      for (
+        let attempt = 0;
+        attempt < RELAY_RATE_LIMIT_RETRIES && relayRateLimited(answer.status, answered);
+        attempt += 1
+      ) {
+        const waitMs = relayRateLimitWaitMs(answer.headers, answered, attempt)
+        if (waitMs > RELAY_RATE_LIMIT_MAX_WAIT_MS) break
+        await sleep(waitMs)
+        answer = await options.post(route, sealed.envelope)
+        answered = await answer.json().catch(() => null)
+      }
+      if (relayRateLimited(answer.status, answered))
+        throw new RelayDeviceError(
+          relayCode(answered),
+          answer.status,
+          undefined,
+          relayRateLimitWaitMs(answer.headers, answered, RELAY_RATE_LIMIT_RETRIES)
+        )
       if (answer.status === 200)
         return { state: 'answered', answer: await openAnswer(sealed.open, answered, 200) }
       const kept = answered as { queued?: unknown; expiresAt?: unknown } | null

@@ -7,6 +7,8 @@ import { hkdfSync } from 'node:crypto'
 
 import {
   createRelayDeviceCall,
+  RELAY_RATE_LIMIT_MAX_WAIT_MS,
+  relayRetryAfterMs,
   type RelayDeviceOptions,
 } from '@adea-ai/api-client/relay-device-fetch'
 import { createRelayLeadClient } from '@adea-ai/api-client/relay-lead'
@@ -35,6 +37,8 @@ import type { PiDevicePairing } from '../pi-device/pairing'
 export const LOCAL_HOST_KEYRING_TIMEOUT_MS = 5_000
 /** How long one envelope may take on loopback: the same bound the relay gives a remote one. */
 export const LOCAL_HOST_ENVELOPE_TIMEOUT_MS = PI_DEVICE_RELAY_TIMEOUT_MS
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /** The part of the running Pi host this session needs. */
 export type LocalHostTarget = Readonly<{
@@ -160,23 +164,37 @@ export async function openLocalHostSession(
     fetchImpl?: typeof fetch
     now?: () => Date
     content?: Parameters<typeof createRelayLeadClient>[0]['content']
+    /** Waits out a rate-limited keyring PUT; a timer by default. */
+    sleep?: (ms: number) => Promise<void>
   }> = {}
 ): Promise<LocalHostSession> {
   const fetchImpl = options.fetchImpl ?? fetch
   const { pairing } = target
   const { keyring, primary, encryption, approver } = await signLocalKeyring(target)
 
-  let response: Response
-  try {
-    response = await fetchImpl(new URL(PI_DEVICE_RELAY_HOST_KEYRING_PATH, target.hostOrigin), {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(keyring),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(LOCAL_HOST_KEYRING_TIMEOUT_MS),
-    })
-  } catch {
-    throw new LocalHostError('LOCAL_HOST_DOWN')
+  const putKeyring = async () => {
+    try {
+      return await fetchImpl(new URL(PI_DEVICE_RELAY_HOST_KEYRING_PATH, target.hostOrigin), {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(keyring),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(LOCAL_HOST_KEYRING_TIMEOUT_MS),
+      })
+    } catch {
+      throw new LocalHostError('LOCAL_HOST_DOWN')
+    }
+  }
+  let response = await putKeyring()
+  // A rate-limited PUT is sent once more after the wait the host asks for, up to a cap; a longer
+  // wait, or a second refusal, is a refusal.
+  if (response.status === 429) {
+    const body: unknown = await response.json().catch(() => null)
+    const waitMs = relayRetryAfterMs(response.headers, body) ?? 1_000
+    if (waitMs <= RELAY_RATE_LIMIT_MAX_WAIT_MS) {
+      await (options.sleep ?? defaultSleep)(waitMs)
+      response = await putKeyring()
+    }
   }
   // 400: the host already holds a newer keyring from this same primary key: the published one, or
   // the loopback keyring of a release up to v0.124.1 (revision 2), which lists the same keys. This
@@ -218,6 +236,7 @@ export async function openLocalHostSession(
       workspaceId: pairing.controlPlaneWorkspaceId,
       runtimeNodeId: pairing.runtimeNodeRefId,
       deviceId: pairing.runtimeNodeRefId,
+      ...(options.sleep ? { sleep: options.sleep } : {}),
     } satisfies RelayDeviceOptions)
   const leadFor = (call: ReturnType<typeof createRelayDeviceCall>) =>
     createRelayLeadClient({

@@ -1,12 +1,14 @@
 import {
+  AuthenticatedRelayResultEnvelopeSchema,
   attestAuthenticatedRelayResult,
   decodeBase64Url,
   relaySigningKeyId,
   verifyAuthorizedSenderKeyring,
   type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
+import { createHash } from 'node:crypto'
 
-import { isRecord } from './control-plane-client'
+import { canonicalJson, isRecord } from './control-plane-client'
 import type { LeadSdkCall } from './lead-turn-composition'
 import { LeadRuntimeRefusal, leadRefusalReason } from './lead-runtime-refusal'
 import { parseLeadSdkResponse } from './lead-turn-sdk-port'
@@ -26,6 +28,144 @@ function answerKey(operation: string, delegationId: unknown) {
 /** One device answer a session relays: the Control Plane operation it answered, signed and sealed. */
 export type RelayLeadAnswer = Readonly<{ status: number; body: unknown }>
 
+/** Matches CP's refusal query digest against an independently authorized retained binding. */
+export function publicationRefusalMatches(
+  refusal: {
+    code: 'PI_LEAD_PUBLICATION_REFUSED' | 'PI_CHILD_PUBLICATION_REFUSED'
+    refusalId: string
+  },
+  subject: {
+    workspaceId: string
+    dispatchId: string
+    preparationRef: string
+    delegationId?: string
+  }
+) {
+  const child = refusal.code === 'PI_CHILD_PUBLICATION_REFUSED'
+  if (child !== (subject.delegationId !== undefined)) return false
+  const query = {
+    schemaVersion: 'pi-publication-refusal-query/v1',
+    kind: child ? 'child' : 'lead',
+    workspaceId: subject.workspaceId,
+    principalId: 'svc_pi-relay',
+    dispatchId: subject.dispatchId,
+    preparationRef: subject.preparationRef,
+    delegationId: subject.delegationId ?? null,
+  }
+  return (
+    refusal.refusalId ===
+    `sha256:${createHash('sha256').update(canonicalJson(query)).digest('hex')}`
+  )
+}
+
+/** Bounded diagnostics from an already attested machine publication refusal. */
+export function publicationRefusalFromAnswer(operation: string, answer: RelayLeadAnswer) {
+  const code: 'PI_LEAD_PUBLICATION_REFUSED' | 'PI_CHILD_PUBLICATION_REFUSED' | undefined =
+    operation === 'pi-durable.lead.publication.current'
+      ? 'PI_LEAD_PUBLICATION_REFUSED'
+      : operation === 'pi-durable.child.publication.current'
+        ? 'PI_CHILD_PUBLICATION_REFUSED'
+        : undefined
+  if (!code || answer.status !== 409 || !isRecord(answer.body) || !isRecord(answer.body.error))
+    return undefined
+  const error = answer.body.error
+  if (
+    error.code !== code ||
+    error.class !== 'conflict' ||
+    error.retryable !== false ||
+    !isRecord(error.details)
+  )
+    return undefined
+  const details = error.details
+  const diagnostics = details.diagnostics
+  if (
+    !isRecord(diagnostics) ||
+    typeof diagnostics.refusalId !== 'string' ||
+    !/^sha256:[a-f0-9]{64}$/.test(diagnostics.refusalId) ||
+    typeof details.reasonCode !== 'string' ||
+    !/^[A-Z][A-Z0-9_]{2,63}$/.test(details.reasonCode)
+  )
+    return undefined
+  const refusedAt = diagnostics.refusedAt
+  return {
+    code,
+    reasonCode: details.reasonCode,
+    refusalId: diagnostics.refusalId,
+    ...(typeof refusedAt === 'string' && Number.isFinite(Date.parse(refusedAt))
+      ? { refusedAt }
+      : {}),
+  }
+}
+
+const onlyKeys = (value: Record<string, unknown>, allowed: readonly string[]) =>
+  Object.keys(value).every((key) => allowed.includes(key))
+const contextId = (value: unknown) =>
+  typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value)
+
+/** Reject extra plaintext rather than retaining arbitrary device-provided data as proof. */
+function safeRefusalEvidence(operation: string, value: Record<string, unknown>) {
+  if (!onlyKeys(value, ['status', 'body']) || !isRecord(value.body)) return false
+  const body = value.body
+  if (!onlyKeys(body, ['error', 'contractVersion', 'requestId', 'correlation', 'meta']))
+    return false
+  if (
+    !isRecord(body.error) ||
+    !onlyKeys(body.error, ['code', 'class', 'message', 'retryable', 'source', 'details'])
+  )
+    return false
+  const expectedMessage =
+    operation === 'pi-durable.lead.publication.current'
+      ? 'Lead publication was refused for good'
+      : 'Child publication was refused for good'
+  if (body.error.message !== undefined && body.error.message !== expectedMessage) return false
+  if (body.error.source !== undefined && body.error.source !== 'workflow') return false
+  if (!isRecord(body.error.details) || !onlyKeys(body.error.details, ['reasonCode', 'diagnostics']))
+    return false
+  const diagnostics = body.error.details.diagnostics
+  if (!isRecord(diagnostics) || !onlyKeys(diagnostics, ['refusalId', 'refusedAt'])) return false
+  if (
+    diagnostics.refusedAt !== undefined &&
+    (typeof diagnostics.refusedAt !== 'string' ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(diagnostics.refusedAt) ||
+      !Number.isFinite(Date.parse(diagnostics.refusedAt)))
+  )
+    return false
+  if (
+    body.contractVersion !== undefined &&
+    (!isRecord(body.contractVersion) ||
+      !onlyKeys(body.contractVersion, ['major', 'minor']) ||
+      !Number.isSafeInteger(body.contractVersion.major) ||
+      !Number.isSafeInteger(body.contractVersion.minor))
+  )
+    return false
+  if (body.requestId !== undefined && !contextId(body.requestId)) return false
+  if (
+    body.correlation !== undefined &&
+    (!isRecord(body.correlation) ||
+      !onlyKeys(body.correlation, ['traceId', 'causationCommandId', 'parentEventId']) ||
+      !Object.values(body.correlation).every(contextId))
+  )
+    return false
+  if (
+    body.meta !== undefined &&
+    (!isRecord(body.meta) ||
+      !onlyKeys(body.meta, ['requestId', 'correlationId']) ||
+      !Object.values(body.meta).every(contextId))
+  )
+    return false
+  return (
+    publicationRefusalFromAnswer(operation, { status: Number(value.status), body }) !== undefined
+  )
+}
+
+/** An attested, final publication refusal, distinct from a retryable runtime outage. */
+export class LeadPublicationRefusal extends Error {
+  constructor(readonly refusal: NonNullable<ReturnType<typeof publicationRefusalFromAnswer>>) {
+    super('PUBLICATION_WITHHELD')
+    this.name = 'LeadPublicationRefusal'
+  }
+}
+
 /**
  * Checks the answers a session relays from its machine, and returns each by the Control Plane
  * operation it answers, and the child it is about when it names one, with the one machine that
@@ -44,7 +184,15 @@ export async function attestedLeadAnswers(input: {
   workspaceId: string
   now: Date
 }): Promise<
-  Readonly<{ deviceId: string; answers: ReadonlyMap<string, RelayLeadAnswer> }> | undefined
+  | Readonly<{
+      deviceId: string
+      answers: ReadonlyMap<string, RelayLeadAnswer>
+      evidence: ReadonlyMap<
+        string,
+        Readonly<{ result: Record<string, unknown>; plaintext: string }>
+      >
+    }>
+  | undefined
 > {
   if (
     !input.primary ||
@@ -68,6 +216,10 @@ export async function attestedLeadAnswers(input: {
     return undefined
   }
   const answers = new Map<string, RelayLeadAnswer>()
+  const evidence = new Map<
+    string,
+    Readonly<{ result: Record<string, unknown>; plaintext: string }>
+  >()
   let deviceId: string | undefined
   for (const candidate of input.answers) {
     if (
@@ -118,23 +270,40 @@ export async function attestedLeadAnswers(input: {
       answer.status > 599
     )
       return undefined
-    answers.set(answerKey(candidate.operation, candidate.delegationId), {
+    const key = answerKey(candidate.operation, candidate.delegationId)
+    answers.set(key, {
       status: answer.status,
       body: answer.body ?? null,
     })
+    const publicationOperation =
+      candidate.operation === 'pi-durable.lead.publication.current' ||
+      candidate.operation === 'pi-durable.child.publication.current'
+    if (!publicationOperation || safeRefusalEvidence(candidate.operation, answer))
+      evidence.set(key, {
+        result: AuthenticatedRelayResultEnvelopeSchema.parse(candidate.result),
+        plaintext: candidate.plaintext,
+      })
   }
-  return deviceId === undefined ? undefined : { deviceId, answers }
+  return deviceId === undefined ? undefined : { deviceId, answers, evidence }
 }
 
 /**
  * The lead runtime's calls, answered from attested device answers instead of a network hop. A
  * call with no answer is unavailable; a refusal keeps only the agreed readiness vocabulary.
  */
-export function relayedLeadCall(answers: ReadonlyMap<string, RelayLeadAnswer>): LeadSdkCall {
+export function relayedLeadCall(
+  answers: ReadonlyMap<string, RelayLeadAnswer>,
+  onPublicationRefusal?: (key: string) => void
+): LeadSdkCall {
   return async (method, operation, parameters) => {
     const answer = answers.get(answerKey(operation, parameters.delegationId))
     if (!answer) throw new Error('RUNTIME_UNAVAILABLE')
     if (answer.status < 200 || answer.status > 299) {
+      const publicationRefusal = publicationRefusalFromAnswer(operation, answer)
+      if (publicationRefusal) {
+        onPublicationRefusal?.(answerKey(operation, parameters.delegationId))
+        throw new LeadPublicationRefusal(publicationRefusal)
+      }
       const error = isRecord(answer.body) && isRecord(answer.body.error) ? answer.body.error : {}
       const reason = leadRefusalReason(
         {

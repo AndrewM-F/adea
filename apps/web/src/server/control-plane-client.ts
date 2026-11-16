@@ -1,7 +1,6 @@
 /**
- * The shared hop for workspace-scoped Control Plane metadata APIs
- * (ADR 0013): the workspace catalog (`/v1/catalog/*`), profile resolution
- * and runtime discovery. They speak contract major 4 and name
+ * The shared hop for workspace-scoped Control Plane APIs (ADR 0013):
+ * runtime discovery and device sync. They speak contract major 4 and name
  * exactly one envelope workspace, so a request may only ever run under a
  * per-request signed credential minted for the caller's own mapped `wsp_`.
  *
@@ -23,7 +22,7 @@ import {
   type ControlPlaneServiceScope,
 } from './control-plane-credential'
 
-/** Catalog administration and discovery use the pinned public SDK contract major 4. */
+/** Discovery and device sync use the pinned public SDK contract major 4. */
 const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 
 const CROCKFORD_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -59,7 +58,7 @@ export type ControlPlaneHopDependencies = Readonly<{
  * Mints `<prefix>_<ULID>` in the Control Plane identifier grammar: ten
  * characters of millisecond time, then 80 random bits.
  */
-export function mintOpaqueIdentifier(prefix: string, now: number = Date.now()): string {
+function mintOpaqueIdentifier(prefix: string, now: number = Date.now()): string {
   let time = Math.max(0, Math.floor(now))
   let timePart = ''
   for (let index = 0; index < 10; index += 1) {
@@ -95,39 +94,11 @@ export function adminCorrelation(request: Request | undefined, now = Date.now())
   }
 }
 
-/**
- * Scopes whose routes the hosted Control Plane does not serve: its managed
- * composition wires no workspace catalog or profile resolver, so every
- * `/v1/catalog/*` and `/v1/profiles/resolve` call answers 503. Only a Control
- * Plane that composes them (the local profile) can, and a deployment says so
- * with `CONTROL_PLANE_WORKSPACE_CATALOG=enabled`.
- */
-const WORKSPACE_CATALOG_SCOPES: ReadonlySet<ControlPlaneServiceScope> = new Set([
-  'catalog:manage',
-  'catalog:publish',
-  'catalog:read',
-  'profile:resolve',
-])
-
-/** Whether the configured Control Plane serves the workspace catalog and profile resolution. */
-function workspaceCatalogEnabled(
-  environment: Readonly<Record<string, string | undefined>> = process.env
-): boolean {
-  return environment.CONTROL_PLANE_WORKSPACE_CATALOG?.trim() === 'enabled'
-}
-
 /** The signed credential for one administration hop, or a refusal. */
 export async function scopedAdminCredential(
   scopes: readonly ControlPlaneServiceScope[],
   dependencies: ControlPlaneHopDependencies
 ): Promise<ControlPlaneCredential> {
-  // Refuse a hop the Control Plane can only answer with 503 before minting a
-  // credential or spending a round trip on it.
-  if (
-    scopes.some((scope) => WORKSPACE_CATALOG_SCOPES.has(scope)) &&
-    !workspaceCatalogEnabled(dependencies.environment ?? process.env)
-  )
-    throw new ControlPlaneProxyError('CONTROL_PLANE_UNAVAILABLE', 'Control Plane is unavailable')
   try {
     return await controlPlaneCredential(
       { resolveScope: dependencies.resolveControlPlaneScope, scopes },

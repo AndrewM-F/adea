@@ -45,6 +45,7 @@ import { Route as ApiAuthDesktopLogoutRouteImport } from './routes/api/auth/desk
 import { Route as ApiAuthDesktopRefreshRouteImport } from './routes/api/auth/desktop/refresh'
 import { Route as ApiAuthDesktopRevokeRouteImport } from './routes/api/auth/desktop/revoke'
 import { Route as ApiMarketplaceInstallationsGetRouteImport } from './routes/api/marketplace/installations/get'
+import { Route as ApiMarketplaceInstallationsListRouteImport } from './routes/api/marketplace/installations/list'
 import { Route as ApiMarketplaceInstallationsUninstallRouteImport } from './routes/api/marketplace/installations/uninstall'
 import { Route as ApiV1AccountAgentsRouteImport } from './routes/api/v1/account/agents'
 import { Route as ApiV1AccountConversationsRouteImport } from './routes/api/v1/account/conversations'
@@ -52,7 +53,6 @@ import { Route as ApiV1AccountSummaryRouteImport } from './routes/api/v1/account
 import { Route as ApiWorkspacesWorkspaceIdArchiveRouteImport } from './routes/api/workspaces/$workspaceId/archive'
 import { Route as ApiWorkspacesWorkspaceIdDeleteRouteImport } from './routes/api/workspaces/$workspaceId/delete'
 import { Route as ApiWorkspacesWorkspaceIdReopenRouteImport } from './routes/api/workspaces/$workspaceId/reopen'
-import { Route as ApiWorkspacesWorkspaceIdSkillsRouteImport } from './routes/api/workspaces/$workspaceId/skills'
 import { Route as ApiV1AccountAgentsAgentIdRouteImport } from './routes/api/v1/account/agents/$agentId'
 import { Route as ApiV1AccountConversationsConversationIdRouteImport } from './routes/api/v1/account/conversations/$conversationId'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents'
@@ -70,7 +70,6 @@ import { Route as ApiV1WorkspacesWorkspaceIdProjectsRouteImport } from './routes
 import { Route as ApiV1WorkspacesWorkspaceIdReadStateRouteImport } from './routes/api/v1/workspaces/$workspaceId/read-state'
 import { Route as ApiV1WorkspacesWorkspaceIdSearchRouteImport } from './routes/api/v1/workspaces/$workspaceId/search'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks'
-import { Route as ApiWorkspacesWorkspaceIdSkillsProfilesRouteImport } from './routes/api/workspaces/$workspaceId/skills/profiles'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsLeadRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/lead'
 import { Route as ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -86,8 +85,6 @@ import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRouteImport } from 
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
 import { Route as ApiV1WorkspacesWorkspaceIdSyncActionRouteImport } from './routes/api/v1/workspaces/$workspaceId/sync/$action'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId'
-import { Route as ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRouteImport } from './routes/api/workspaces/$workspaceId/skills/$skillId/deprecate'
-import { Route as ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRouteImport } from './routes/api/workspaces/$workspaceId/skills/$skillId/revoke'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdProjectRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/project'
@@ -132,8 +129,6 @@ import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdProjectRouteImport } from
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/queue'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/review'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId/start'
-import { Route as ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRouteImport } from './routes/api/workspaces/$workspaceId/skills/profiles/$profileId/deprecate'
-import { Route as ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRouteImport } from './routes/api/workspaces/$workspaceId/skills/profiles/$profileId/revoke'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step'
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersUserIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects/$projectId/members/$userId'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesRuntimeNodeIdRetentionCleanupReceiptsRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/retention/cleanup-receipts'
@@ -324,6 +319,12 @@ const ApiMarketplaceInstallationsGetRoute =
     path: '/api/marketplace/installations/get',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiMarketplaceInstallationsListRoute =
+  ApiMarketplaceInstallationsListRouteImport.update({
+    id: '/api/marketplace/installations/list',
+    path: '/api/marketplace/installations/list',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiMarketplaceInstallationsUninstallRoute =
   ApiMarketplaceInstallationsUninstallRouteImport.update({
     id: '/api/marketplace/installations/uninstall',
@@ -362,12 +363,6 @@ const ApiWorkspacesWorkspaceIdReopenRoute =
   ApiWorkspacesWorkspaceIdReopenRouteImport.update({
     id: '/reopen',
     path: '/reopen',
-    getParentRoute: () => ApiWorkspacesWorkspaceIdRoute,
-  } as any)
-const ApiWorkspacesWorkspaceIdSkillsRoute =
-  ApiWorkspacesWorkspaceIdSkillsRouteImport.update({
-    id: '/skills',
-    path: '/skills',
     getParentRoute: () => ApiWorkspacesWorkspaceIdRoute,
   } as any)
 const ApiV1AccountAgentsAgentIdRoute =
@@ -472,12 +467,6 @@ const ApiV1WorkspacesWorkspaceIdTasksRoute =
     path: '/api/v1/workspaces/$workspaceId/tasks',
     getParentRoute: () => rootRouteImport,
   } as any)
-const ApiWorkspacesWorkspaceIdSkillsProfilesRoute =
-  ApiWorkspacesWorkspaceIdSkillsProfilesRouteImport.update({
-    id: '/profiles',
-    path: '/profiles',
-    getParentRoute: () => ApiWorkspacesWorkspaceIdSkillsRoute,
-  } as any)
 const ApiV1WorkspacesWorkspaceIdAgentsAgentIdRoute =
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteImport.update({
     id: '/$agentId',
@@ -567,18 +556,6 @@ const ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute =
     id: '/$taskId',
     path: '/$taskId',
     getParentRoute: () => ApiV1WorkspacesWorkspaceIdTasksRoute,
-  } as any)
-const ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute =
-  ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRouteImport.update({
-    id: '/$skillId/deprecate',
-    path: '/$skillId/deprecate',
-    getParentRoute: () => ApiWorkspacesWorkspaceIdSkillsRoute,
-  } as any)
-const ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute =
-  ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRouteImport.update({
-    id: '/$skillId/revoke',
-    path: '/$skillId/revoke',
-    getParentRoute: () => ApiWorkspacesWorkspaceIdSkillsRoute,
   } as any)
 const ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute =
   ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRouteImport.update({
@@ -850,18 +827,6 @@ const ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRoute =
     path: '/start',
     getParentRoute: () => ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute,
   } as any)
-const ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute =
-  ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRouteImport.update({
-    id: '/$profileId/deprecate',
-    path: '/$profileId/deprecate',
-    getParentRoute: () => ApiWorkspacesWorkspaceIdSkillsProfilesRoute,
-  } as any)
-const ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute =
-  ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRouteImport.update({
-    id: '/$profileId/revoke',
-    path: '/$profileId/revoke',
-    getParentRoute: () => ApiWorkspacesWorkspaceIdSkillsProfilesRoute,
-  } as any)
 const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute =
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRouteImport.update({
     id: '/relay/$step',
@@ -929,6 +894,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/desktop/refresh': typeof ApiAuthDesktopRefreshRoute
   '/api/auth/desktop/revoke': typeof ApiAuthDesktopRevokeRoute
   '/api/marketplace/installations/get': typeof ApiMarketplaceInstallationsGetRoute
+  '/api/marketplace/installations/list': typeof ApiMarketplaceInstallationsListRoute
   '/api/marketplace/installations/uninstall': typeof ApiMarketplaceInstallationsUninstallRoute
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
@@ -936,7 +902,6 @@ export interface FileRoutesByFullPath {
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
-  '/api/workspaces/$workspaceId/skills': typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
   '/api/v1/workspaces/$workspaceId/agents': typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
@@ -954,7 +919,6 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/read-state': typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
   '/api/v1/workspaces/$workspaceId/search': typeof ApiV1WorkspacesWorkspaceIdSearchRoute
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
-  '/api/workspaces/$workspaceId/skills/profiles': typeof ApiWorkspacesWorkspaceIdSkillsProfilesRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/lead': typeof ApiV1WorkspacesWorkspaceIdAgentsLeadRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteWithChildren
@@ -969,8 +933,6 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
-  '/api/workspaces/$workspaceId/skills/$skillId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute
-  '/api/workspaces/$workspaceId/skills/$skillId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
@@ -1014,8 +976,6 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/review': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/start': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRoute
-  '/api/workspaces/$workspaceId/skills/profiles/$profileId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute
-  '/api/workspaces/$workspaceId/skills/profiles/$profileId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/relay/content-keys/': typeof ApiV1WorkspacesWorkspaceIdRelayContentKeysIndexRoute
   '/api/v1/workspaces/$workspaceId/relay/session-approvals/': typeof ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsIndexRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute
@@ -1059,6 +1019,7 @@ export interface FileRoutesByTo {
   '/api/auth/desktop/refresh': typeof ApiAuthDesktopRefreshRoute
   '/api/auth/desktop/revoke': typeof ApiAuthDesktopRevokeRoute
   '/api/marketplace/installations/get': typeof ApiMarketplaceInstallationsGetRoute
+  '/api/marketplace/installations/list': typeof ApiMarketplaceInstallationsListRoute
   '/api/marketplace/installations/uninstall': typeof ApiMarketplaceInstallationsUninstallRoute
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
@@ -1066,7 +1027,6 @@ export interface FileRoutesByTo {
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
-  '/api/workspaces/$workspaceId/skills': typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
   '/api/v1/workspaces/$workspaceId/agents': typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
@@ -1084,7 +1044,6 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/read-state': typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
   '/api/v1/workspaces/$workspaceId/search': typeof ApiV1WorkspacesWorkspaceIdSearchRoute
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
-  '/api/workspaces/$workspaceId/skills/profiles': typeof ApiWorkspacesWorkspaceIdSkillsProfilesRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/lead': typeof ApiV1WorkspacesWorkspaceIdAgentsLeadRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteWithChildren
@@ -1099,8 +1058,6 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
-  '/api/workspaces/$workspaceId/skills/$skillId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute
-  '/api/workspaces/$workspaceId/skills/$skillId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
@@ -1144,8 +1101,6 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/review': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/start': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRoute
-  '/api/workspaces/$workspaceId/skills/profiles/$profileId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute
-  '/api/workspaces/$workspaceId/skills/profiles/$profileId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/relay/content-keys': typeof ApiV1WorkspacesWorkspaceIdRelayContentKeysIndexRoute
   '/api/v1/workspaces/$workspaceId/relay/session-approvals': typeof ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsIndexRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute
@@ -1191,6 +1146,7 @@ export interface FileRoutesById {
   '/api/auth/desktop/refresh': typeof ApiAuthDesktopRefreshRoute
   '/api/auth/desktop/revoke': typeof ApiAuthDesktopRevokeRoute
   '/api/marketplace/installations/get': typeof ApiMarketplaceInstallationsGetRoute
+  '/api/marketplace/installations/list': typeof ApiMarketplaceInstallationsListRoute
   '/api/marketplace/installations/uninstall': typeof ApiMarketplaceInstallationsUninstallRoute
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
@@ -1198,7 +1154,6 @@ export interface FileRoutesById {
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
-  '/api/workspaces/$workspaceId/skills': typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
   '/api/v1/workspaces/$workspaceId/agents': typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
@@ -1216,7 +1171,6 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/read-state': typeof ApiV1WorkspacesWorkspaceIdReadStateRouteWithChildren
   '/api/v1/workspaces/$workspaceId/search': typeof ApiV1WorkspacesWorkspaceIdSearchRoute
   '/api/v1/workspaces/$workspaceId/tasks': typeof ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren
-  '/api/workspaces/$workspaceId/skills/profiles': typeof ApiWorkspacesWorkspaceIdSkillsProfilesRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/$agentId': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdRouteWithChildren
   '/api/v1/workspaces/$workspaceId/agents/lead': typeof ApiV1WorkspacesWorkspaceIdAgentsLeadRoute
   '/api/v1/workspaces/$workspaceId/channels/$channelId': typeof ApiV1WorkspacesWorkspaceIdChannelsChannelIdRouteWithChildren
@@ -1231,8 +1185,6 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
-  '/api/workspaces/$workspaceId/skills/$skillId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute
-  '/api/workspaces/$workspaceId/skills/$skillId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRoute
   '/api/v1/workspaces/$workspaceId/agents/$agentId/profile': typeof ApiV1WorkspacesWorkspaceIdAgentsAgentIdProfileRoute
@@ -1276,8 +1228,6 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdQueueRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/review': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdReviewRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId/start': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRoute
-  '/api/workspaces/$workspaceId/skills/profiles/$profileId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute
-  '/api/workspaces/$workspaceId/skills/profiles/$profileId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/relay/content-keys/': typeof ApiV1WorkspacesWorkspaceIdRelayContentKeysIndexRoute
   '/api/v1/workspaces/$workspaceId/relay/session-approvals/': typeof ApiV1WorkspacesWorkspaceIdRelaySessionApprovalsIndexRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayStepRoute
@@ -1323,6 +1273,7 @@ export interface FileRouteTypes {
     | '/api/auth/desktop/refresh'
     | '/api/auth/desktop/revoke'
     | '/api/marketplace/installations/get'
+    | '/api/marketplace/installations/list'
     | '/api/marketplace/installations/uninstall'
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
@@ -1330,7 +1281,6 @@ export interface FileRouteTypes {
     | '/api/workspaces/$workspaceId/archive'
     | '/api/workspaces/$workspaceId/delete'
     | '/api/workspaces/$workspaceId/reopen'
-    | '/api/workspaces/$workspaceId/skills'
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
     | '/api/v1/workspaces/$workspaceId/agents'
@@ -1348,7 +1298,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/read-state'
     | '/api/v1/workspaces/$workspaceId/search'
     | '/api/v1/workspaces/$workspaceId/tasks'
-    | '/api/workspaces/$workspaceId/skills/profiles'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
     | '/api/v1/workspaces/$workspaceId/agents/lead'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -1363,8 +1312,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
-    | '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
-    | '/api/workspaces/$workspaceId/skills/$skillId/revoke'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
@@ -1408,8 +1355,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/review'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/start'
-    | '/api/workspaces/$workspaceId/skills/profiles/$profileId/deprecate'
-    | '/api/workspaces/$workspaceId/skills/profiles/$profileId/revoke'
     | '/api/v1/workspaces/$workspaceId/relay/content-keys/'
     | '/api/v1/workspaces/$workspaceId/relay/session-approvals/'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step'
@@ -1453,6 +1398,7 @@ export interface FileRouteTypes {
     | '/api/auth/desktop/refresh'
     | '/api/auth/desktop/revoke'
     | '/api/marketplace/installations/get'
+    | '/api/marketplace/installations/list'
     | '/api/marketplace/installations/uninstall'
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
@@ -1460,7 +1406,6 @@ export interface FileRouteTypes {
     | '/api/workspaces/$workspaceId/archive'
     | '/api/workspaces/$workspaceId/delete'
     | '/api/workspaces/$workspaceId/reopen'
-    | '/api/workspaces/$workspaceId/skills'
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
     | '/api/v1/workspaces/$workspaceId/agents'
@@ -1478,7 +1423,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/read-state'
     | '/api/v1/workspaces/$workspaceId/search'
     | '/api/v1/workspaces/$workspaceId/tasks'
-    | '/api/workspaces/$workspaceId/skills/profiles'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
     | '/api/v1/workspaces/$workspaceId/agents/lead'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -1493,8 +1437,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
-    | '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
-    | '/api/workspaces/$workspaceId/skills/$skillId/revoke'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
@@ -1538,8 +1480,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/review'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/start'
-    | '/api/workspaces/$workspaceId/skills/profiles/$profileId/deprecate'
-    | '/api/workspaces/$workspaceId/skills/profiles/$profileId/revoke'
     | '/api/v1/workspaces/$workspaceId/relay/content-keys'
     | '/api/v1/workspaces/$workspaceId/relay/session-approvals'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step'
@@ -1584,6 +1524,7 @@ export interface FileRouteTypes {
     | '/api/auth/desktop/refresh'
     | '/api/auth/desktop/revoke'
     | '/api/marketplace/installations/get'
+    | '/api/marketplace/installations/list'
     | '/api/marketplace/installations/uninstall'
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
@@ -1591,7 +1532,6 @@ export interface FileRouteTypes {
     | '/api/workspaces/$workspaceId/archive'
     | '/api/workspaces/$workspaceId/delete'
     | '/api/workspaces/$workspaceId/reopen'
-    | '/api/workspaces/$workspaceId/skills'
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
     | '/api/v1/workspaces/$workspaceId/agents'
@@ -1609,7 +1549,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/read-state'
     | '/api/v1/workspaces/$workspaceId/search'
     | '/api/v1/workspaces/$workspaceId/tasks'
-    | '/api/workspaces/$workspaceId/skills/profiles'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId'
     | '/api/v1/workspaces/$workspaceId/agents/lead'
     | '/api/v1/workspaces/$workspaceId/channels/$channelId'
@@ -1624,8 +1563,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
-    | '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
-    | '/api/workspaces/$workspaceId/skills/$skillId/revoke'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
     | '/api/v1/workspaces/$workspaceId/agents/$agentId/profile'
@@ -1669,8 +1606,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/queue'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/review'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId/start'
-    | '/api/workspaces/$workspaceId/skills/profiles/$profileId/deprecate'
-    | '/api/workspaces/$workspaceId/skills/profiles/$profileId/revoke'
     | '/api/v1/workspaces/$workspaceId/relay/content-keys/'
     | '/api/v1/workspaces/$workspaceId/relay/session-approvals/'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step'
@@ -1704,6 +1639,7 @@ export interface RootRouteChildren {
   ApiAuthDesktopRefreshRoute: typeof ApiAuthDesktopRefreshRoute
   ApiAuthDesktopRevokeRoute: typeof ApiAuthDesktopRevokeRoute
   ApiMarketplaceInstallationsGetRoute: typeof ApiMarketplaceInstallationsGetRoute
+  ApiMarketplaceInstallationsListRoute: typeof ApiMarketplaceInstallationsListRoute
   ApiMarketplaceInstallationsUninstallRoute: typeof ApiMarketplaceInstallationsUninstallRoute
   ApiV1AccountAgentsRoute: typeof ApiV1AccountAgentsRouteWithChildren
   ApiV1AccountConversationsRoute: typeof ApiV1AccountConversationsRouteWithChildren
@@ -2000,6 +1936,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiMarketplaceInstallationsGetRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/marketplace/installations/list': {
+      id: '/api/marketplace/installations/list'
+      path: '/api/marketplace/installations/list'
+      fullPath: '/api/marketplace/installations/list'
+      preLoaderRoute: typeof ApiMarketplaceInstallationsListRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/marketplace/installations/uninstall': {
       id: '/api/marketplace/installations/uninstall'
       path: '/api/marketplace/installations/uninstall'
@@ -2047,13 +1990,6 @@ declare module '@tanstack/solid-router' {
       path: '/reopen'
       fullPath: '/api/workspaces/$workspaceId/reopen'
       preLoaderRoute: typeof ApiWorkspacesWorkspaceIdReopenRouteImport
-      parentRoute: typeof ApiWorkspacesWorkspaceIdRoute
-    }
-    '/api/workspaces/$workspaceId/skills': {
-      id: '/api/workspaces/$workspaceId/skills'
-      path: '/skills'
-      fullPath: '/api/workspaces/$workspaceId/skills'
-      preLoaderRoute: typeof ApiWorkspacesWorkspaceIdSkillsRouteImport
       parentRoute: typeof ApiWorkspacesWorkspaceIdRoute
     }
     '/api/v1/account/agents/$agentId': {
@@ -2175,13 +2111,6 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdTasksRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/workspaces/$workspaceId/skills/profiles': {
-      id: '/api/workspaces/$workspaceId/skills/profiles'
-      path: '/profiles'
-      fullPath: '/api/workspaces/$workspaceId/skills/profiles'
-      preLoaderRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesRouteImport
-      parentRoute: typeof ApiWorkspacesWorkspaceIdSkillsRoute
-    }
     '/api/v1/workspaces/$workspaceId/agents/$agentId': {
       id: '/api/v1/workspaces/$workspaceId/agents/$agentId'
       path: '/$agentId'
@@ -2286,20 +2215,6 @@ declare module '@tanstack/solid-router' {
       fullPath: '/api/v1/workspaces/$workspaceId/tasks/$taskId'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteImport
       parentRoute: typeof ApiV1WorkspacesWorkspaceIdTasksRoute
-    }
-    '/api/workspaces/$workspaceId/skills/$skillId/deprecate': {
-      id: '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
-      path: '/$skillId/deprecate'
-      fullPath: '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
-      preLoaderRoute: typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRouteImport
-      parentRoute: typeof ApiWorkspacesWorkspaceIdSkillsRoute
-    }
-    '/api/workspaces/$workspaceId/skills/$skillId/revoke': {
-      id: '/api/workspaces/$workspaceId/skills/$skillId/revoke'
-      path: '/$skillId/revoke'
-      fullPath: '/api/workspaces/$workspaceId/skills/$skillId/revoke'
-      preLoaderRoute: typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRouteImport
-      parentRoute: typeof ApiWorkspacesWorkspaceIdSkillsRoute
     }
     '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation': {
       id: '/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
@@ -2609,20 +2524,6 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdStartRouteImport
       parentRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute
     }
-    '/api/workspaces/$workspaceId/skills/profiles/$profileId/deprecate': {
-      id: '/api/workspaces/$workspaceId/skills/profiles/$profileId/deprecate'
-      path: '/$profileId/deprecate'
-      fullPath: '/api/workspaces/$workspaceId/skills/profiles/$profileId/deprecate'
-      preLoaderRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRouteImport
-      parentRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesRoute
-    }
-    '/api/workspaces/$workspaceId/skills/profiles/$profileId/revoke': {
-      id: '/api/workspaces/$workspaceId/skills/profiles/$profileId/revoke'
-      path: '/$profileId/revoke'
-      fullPath: '/api/workspaces/$workspaceId/skills/profiles/$profileId/revoke'
-      preLoaderRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRouteImport
-      parentRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesRoute
-    }
     '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step': {
       id: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay/$step'
       path: '/relay/$step'
@@ -2677,50 +2578,10 @@ const RemoteRouteChildren: RemoteRouteChildren = {
 const RemoteRouteWithChildren =
   RemoteRoute._addFileChildren(RemoteRouteChildren)
 
-interface ApiWorkspacesWorkspaceIdSkillsProfilesRouteChildren {
-  ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute
-  ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute
-}
-
-const ApiWorkspacesWorkspaceIdSkillsProfilesRouteChildren: ApiWorkspacesWorkspaceIdSkillsProfilesRouteChildren =
-  {
-    ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute:
-      ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute,
-    ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute:
-      ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute,
-  }
-
-const ApiWorkspacesWorkspaceIdSkillsProfilesRouteWithChildren =
-  ApiWorkspacesWorkspaceIdSkillsProfilesRoute._addFileChildren(
-    ApiWorkspacesWorkspaceIdSkillsProfilesRouteChildren,
-  )
-
-interface ApiWorkspacesWorkspaceIdSkillsRouteChildren {
-  ApiWorkspacesWorkspaceIdSkillsProfilesRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesRouteWithChildren
-  ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute: typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute
-  ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute: typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute
-}
-
-const ApiWorkspacesWorkspaceIdSkillsRouteChildren: ApiWorkspacesWorkspaceIdSkillsRouteChildren =
-  {
-    ApiWorkspacesWorkspaceIdSkillsProfilesRoute:
-      ApiWorkspacesWorkspaceIdSkillsProfilesRouteWithChildren,
-    ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute:
-      ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute,
-    ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute:
-      ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute,
-  }
-
-const ApiWorkspacesWorkspaceIdSkillsRouteWithChildren =
-  ApiWorkspacesWorkspaceIdSkillsRoute._addFileChildren(
-    ApiWorkspacesWorkspaceIdSkillsRouteChildren,
-  )
-
 interface ApiWorkspacesWorkspaceIdRouteChildren {
   ApiWorkspacesWorkspaceIdArchiveRoute: typeof ApiWorkspacesWorkspaceIdArchiveRoute
   ApiWorkspacesWorkspaceIdDeleteRoute: typeof ApiWorkspacesWorkspaceIdDeleteRoute
   ApiWorkspacesWorkspaceIdReopenRoute: typeof ApiWorkspacesWorkspaceIdReopenRoute
-  ApiWorkspacesWorkspaceIdSkillsRoute: typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
 }
 
 const ApiWorkspacesWorkspaceIdRouteChildren: ApiWorkspacesWorkspaceIdRouteChildren =
@@ -2728,8 +2589,6 @@ const ApiWorkspacesWorkspaceIdRouteChildren: ApiWorkspacesWorkspaceIdRouteChildr
     ApiWorkspacesWorkspaceIdArchiveRoute: ApiWorkspacesWorkspaceIdArchiveRoute,
     ApiWorkspacesWorkspaceIdDeleteRoute: ApiWorkspacesWorkspaceIdDeleteRoute,
     ApiWorkspacesWorkspaceIdReopenRoute: ApiWorkspacesWorkspaceIdReopenRoute,
-    ApiWorkspacesWorkspaceIdSkillsRoute:
-      ApiWorkspacesWorkspaceIdSkillsRouteWithChildren,
   }
 
 const ApiWorkspacesWorkspaceIdRouteWithChildren =
@@ -3114,6 +2973,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthDesktopRefreshRoute: ApiAuthDesktopRefreshRoute,
   ApiAuthDesktopRevokeRoute: ApiAuthDesktopRevokeRoute,
   ApiMarketplaceInstallationsGetRoute: ApiMarketplaceInstallationsGetRoute,
+  ApiMarketplaceInstallationsListRoute: ApiMarketplaceInstallationsListRoute,
   ApiMarketplaceInstallationsUninstallRoute:
     ApiMarketplaceInstallationsUninstallRoute,
   ApiV1AccountAgentsRoute: ApiV1AccountAgentsRouteWithChildren,

@@ -13,7 +13,8 @@ import {
 import {
   catalogIfNoneMatch,
   inboundCorrelation,
-  marketplaceCatalogPage,
+  marketplaceInstallationsPage,
+  marketplaceKnownCatalogId,
   proxyMarketplaceCatalog,
 } from '../../../../server/marketplace-proxy'
 import { controlPlaneScopeResolver } from '../../../../server/control-plane-scope'
@@ -37,8 +38,10 @@ async function post(request: Request) {
   }
   const workspaceId = isRecord(body) && typeof body.workspaceId === 'string' ? body.workspaceId : ''
   if (!workspaceId || workspaceId.length > 256) return marketplaceInvalidRequest(request)
-  const page = isRecord(body) ? marketplaceCatalogPage(body) : null
-  if (!page) return marketplaceInvalidRequest(request)
+  // The page reads installations from a Control Plane before `installations/list`.
+  const page = isRecord(body) ? marketplaceInstallationsPage(body) : null
+  const knownCatalogId = isRecord(body) ? marketplaceKnownCatalogId(body) : null
+  if (!page || knownCatalogId === null) return marketplaceInvalidRequest(request)
   const authorization = await authorizeWorkspace(
     resolution.principal,
     'workspace.read',
@@ -53,6 +56,7 @@ async function post(request: Request) {
         userId: resolution.principal.userId,
         workspaceId,
         ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
+        ...(knownCatalogId === undefined ? {} : { knownCatalogId }),
       },
       inboundCorrelation(request),
       { resolveControlPlaneScope: controlPlaneScopeResolver(workspaceId) }
@@ -65,12 +69,14 @@ async function post(request: Request) {
     //
     // The Control Plane's weak ETag rides along so the client can revalidate
     // with `If-None-Match`; a match is an empty 304 and the client keeps the
-    // catalog it already verified.
+    // catalog it already verified. A client that names the catalog it holds
+    // (`knownCatalogId`) gets the snapshot's identity and state without the
+    // artifacts.
     const etag = response.headers.get('etag')
     return workspaceStreamResponse(response, resolution, request, {
       headers: {
-        'cache-control': 'no-store',
-        ...(etag ? { etag, 'access-control-expose-headers': 'ETag' } : {}),
+        'cache-control': 'private, no-cache',
+        ...(etag ? { 'access-control-expose-headers': 'ETag' } : {}),
       },
     })
   } catch (error) {

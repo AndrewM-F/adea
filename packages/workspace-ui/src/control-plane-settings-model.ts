@@ -1,55 +1,8 @@
-// Pure presentation and validation for Workspace settings › Skills (ADR 0013)
-// and › Providers. No Solid, no network: the panes import
-// these and the unit suite exercises them directly.
-import type {
-  ApiCatalogItem,
-  ApiCatalogLifecycle,
-  ApiProviderKey,
-  ApiProviderKeyStatus,
-} from '@adea-ai/api-client'
+// Pure presentation and validation for Workspace settings › Providers. No Solid,
+// no network: the pane imports these and the unit suite exercises them directly.
+import type { ApiProviderKey, ApiProviderKeyStatus } from '@adea-ai/api-client'
 
 export type StatusTone = 'destructive' | 'outline' | 'secondary' | 'success' | 'warning'
-
-const lifecycleLabels: Readonly<Record<ApiCatalogLifecycle, string>> = {
-  deprecated: 'Deprecated',
-  draft: 'Draft',
-  published: 'Published',
-  revoked: 'Revoked',
-  superseded: 'Superseded',
-}
-
-const lifecycleTones: Readonly<Record<ApiCatalogLifecycle, StatusTone>> = {
-  deprecated: 'warning',
-  draft: 'secondary',
-  published: 'success',
-  revoked: 'destructive',
-  superseded: 'outline',
-}
-
-export function lifecycleLabel(item: ApiCatalogItem): string {
-  return item.latestVersion ? lifecycleLabels[item.latestVersion.lifecycle] : 'No versions'
-}
-
-export function lifecycleTone(item: ApiCatalogItem): StatusTone {
-  return item.latestVersion ? lifecycleTones[item.latestVersion.lifecycle] : 'outline'
-}
-
-/** One line under the item name: owner, version and revision. */
-export function catalogItemDetail(item: ApiCatalogItem): string {
-  const owner = item.owner === 'system' ? 'System' : 'This workspace'
-  const version = item.latestVersion
-    ? `${item.kind === 'profile' ? 'v' : ''}${item.latestVersion.version} · revision ${item.latestVersion.revision}${item.kind === 'profile' ? ` · ${item.id} · ${item.latestVersion.versionId}` : ''}`
-    : 'No published version'
-  return `${owner} · ${version}`
-}
-
-/** Deprecate and revoke apply to workspace items that still have something to retire. */
-export function canRetire(item: ApiCatalogItem, action: 'deprecate' | 'revoke'): boolean {
-  if (item.readOnly || item.owner !== 'workspace' || !item.latestVersion) return false
-  const lifecycle = item.latestVersion.lifecycle
-  if (lifecycle === 'revoked') return false
-  return action === 'revoke' || lifecycle !== 'deprecated'
-}
 
 const connectionStatusLabels: Readonly<Record<ApiProviderKeyStatus, string>> = {
   active: 'Active',
@@ -98,17 +51,6 @@ function errorFields(error: unknown): ErrorLike {
   return typeof error === 'object' && error !== null ? (error as ErrorLike) : {}
 }
 
-/** Text for a list that could not load; never echoes server text. */
-export function controlPlaneLoadNotice(subject: string, error: unknown): string {
-  const { code, status } = errorFields(error)
-  if (code === 'CONTROL_PLANE_UNAVAILABLE' || status === 503)
-    return 'Control Plane unavailable. Try later.'
-  if (status === 404 && code !== 'workspace_unavailable')
-    return `This Control Plane does not offer ${subject.toLowerCase()} yet.`
-  if (status === 401) return 'Sign in to see this.'
-  return `${subject} could not be loaded. Try again.`
-}
-
 /**
  * Text for provider keys that could not load. Only the desktop app on the workspace's machine
  * answers for them, so anywhere else the list is missing rather than failing.
@@ -126,14 +68,6 @@ export function providerKeysLoadNotice(error: unknown): string {
 export function controlPlaneActionNotice(action: string, error: unknown): string {
   const { code, status } = errorFields(error)
   switch (code) {
-    case 'CATALOG_ITEM_READ_ONLY':
-      return 'System items are read-only for workspaces.'
-    case 'CATALOG_CONTENT_INVALID':
-      return 'Skill doesn’t match the schema.'
-    case 'CATALOG_CREDENTIAL_INPUT_REJECTED':
-      return 'Remove secrets from the skill.'
-    case 'CATALOG_DISPLAY_NAME_CONFLICT':
-      return 'That name is taken.'
     case 'CREDENTIAL_SECRET_INVALID':
       return 'The vault did not accept that secret.'
     case 'CREDENTIAL_CONNECTOR_IN_USE':
@@ -167,47 +101,4 @@ export function secretProblem(secret: string): string | null {
       return 'The key cannot contain line breaks or control characters.'
   }
   return null
-}
-
-export type SkillDraft = Readonly<{ displayName: string; manifest: string; content: string }>
-
-export type ParsedSkillDraft = Readonly<{
-  displayName: string
-  manifest: Record<string, unknown>
-  content: Record<string, unknown>
-}>
-
-function jsonObject(text: string): Record<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(text)
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * Shape-checks a pasted skill before it leaves the browser: a name, a JSON
- * object manifest with a `semanticVersion`, and a JSON object content with
- * `instructions`. The Control Plane validates the full versioned schema.
- */
-export function parseSkillDraft(
-  draft: SkillDraft
-): Readonly<{ ok: true; value: ParsedSkillDraft } | { ok: false; problem: string }> {
-  const displayName = draft.displayName.trim()
-  if (!displayName || displayName.length > 128)
-    return { ok: false, problem: 'Name the skill (up to 128 characters).' }
-  const manifest = jsonObject(draft.manifest)
-  if (!manifest) return { ok: false, problem: 'The manifest must be a JSON object.' }
-  if (typeof manifest.semanticVersion !== 'string' || !manifest.semanticVersion)
-    return { ok: false, problem: 'The manifest needs a semanticVersion, such as "1.0.0".' }
-  const content = jsonObject(draft.content)
-  if (!content) return { ok: false, problem: 'The content must be a JSON object.' }
-  if (typeof content.instructions !== 'string' || !content.instructions.trim())
-    return { ok: false, problem: 'The content needs instructions text.' }
-  if (JSON.stringify([manifest, content]).length > 256 * 1024)
-    return { ok: false, problem: 'The skill is larger than 256 KB.' }
-  return { ok: true, value: { content, displayName, manifest } }
 }

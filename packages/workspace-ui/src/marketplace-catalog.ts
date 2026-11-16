@@ -1,7 +1,11 @@
-import type {
-  AgentHqApiClient,
-  ApiMarketplaceCatalogResponse,
-  ApiMarketplaceInstallResponse,
+import {
+  ApiClientError,
+  listMarketplaceInstallations,
+  readMarketplaceCatalog,
+  type AgentHqApiClient,
+  type ApiMarketplaceInstallResponse,
+  type MarketplaceCatalogSnapshot,
+  type MarketplaceInstallationEntry,
 } from '@adea-ai/api-client'
 
 import type {
@@ -15,12 +19,12 @@ type JsonObject = Record<string, unknown>
 
 export type RegistryArtifactBundle = Readonly<{
   'catalog.v1.json': string
-  'catalog-latest.v1.json': string
   'catalog-summary.v1.json': string
   'categories.v1.json': string
   'compatibility.v1.json': string
   'integrity.json': string
   'sources.lock.json': string
+  'catalog-index.v1.json'?: string
 }>
 
 /**
@@ -105,6 +109,8 @@ export type VerifiedRegistryCatalog = Readonly<{
   browsingCatalog?: RegistryCatalog
   releaseId: string
   state: 'ready' | 'stale'
+  /** The catalog read's ETag, sent back as `If-None-Match` on the next read. */
+  etag?: string
   installations: readonly {
     pluginId: string
     releaseId: string
@@ -153,6 +159,9 @@ function parseJsonArtifact(text: string, name: string): unknown {
   }
 }
 
+/** The mutable latest pointer a Control Plane before contract 5 still sends beside `catalog.v1.json`. */
+const LATEST_POINTER = 'catalog-latest.v1.json'
+
 export async function verifyRegistryArtifacts(
   artifacts: RegistryArtifactBundle
 ): Promise<VerifiedRegistryCatalog> {
@@ -199,7 +208,8 @@ export async function verifyRegistryArtifacts(
     Object.keys(artifacts).some(
       (name) =>
         name !== 'integrity.json' &&
-        name !== 'catalog-latest.v1.json' &&
+        // Control Plane contract 4 still sends this pointer; it is never read or kept.
+        name !== LATEST_POINTER &&
         integrityFiles[name] === undefined
     )
   ) {
@@ -233,12 +243,6 @@ export async function verifyRegistryArtifacts(
         `Marketplace artifact digest mismatch: ${name}`
       )
     }
-  }
-  if (artifacts['catalog-latest.v1.json'] !== artifacts['catalog.v1.json']) {
-    throw new MarketplaceCatalogError(
-      'verification-failure',
-      'Marketplace latest pointer is not byte-identical'
-    )
   }
   const { catalogId: _catalogId, ...catalogBody } = requireObject(rawCatalog, 'catalog.v1.json')
   const expectedCatalogId = `catalog:${(await canonicalDigest(catalogBody)).slice('sha256:'.length)}`
@@ -741,13 +745,50 @@ export function categoryLabel(value: string): string {
     .join(' ')
 }
 
+/**
+ * Reads and verifies the marketplace catalog. With `known`, the read names that snapshot: when the
+ * Control Plane still has it (a 304, or an answer without artifacts), `known` is kept and only its
+ * state is refreshed. Installations always come from their own paged read.
+ */
 export async function loadRegistryArtifacts(
   client: AgentHqApiClient,
-  workspaceId: string
+  workspaceId: string,
+  known?: VerifiedRegistryCatalog
 ): Promise<VerifiedRegistryCatalog> {
-  const response = await client.getMarketplaceCatalog(workspaceId)
-  const artifacts = response.artifacts
-  const verified = await verifyRegistryArtifacts(artifacts)
+  const read = await readMarketplaceCatalog(client, workspaceId, {
+    ...(known === undefined ? {} : { knownCatalogId: known.catalog.catalogId }),
+    ...(known?.etag === undefined ? {} : { etag: known.etag }),
+  })
+  if (read.notModified) {
+    if (known === undefined)
+      throw new MarketplaceCatalogError(
+        'verification-failure',
+        'Control Plane answered an unconditional marketplace read as not modified'
+      )
+    return {
+      ...known,
+      ...(read.etag === undefined ? {} : { etag: read.etag }),
+      installations: await readAllInstallations(client, workspaceId),
+    }
+  }
+  const response = read.snapshot
+  if (response.artifacts === undefined) {
+    if (known === undefined || response.catalogId !== known.catalog.catalogId)
+      throw new MarketplaceCatalogError(
+        'verification-failure',
+        'Control Plane returned a marketplace snapshot without its artifacts'
+      )
+    return {
+      ...known,
+      ...(read.etag === undefined ? {} : { etag: read.etag }),
+      state: response.state,
+      installations: await readAllInstallations(client, workspaceId),
+    }
+  }
+  const { [LATEST_POINTER]: _latest, ...artifacts } = response.artifacts as Readonly<
+    Record<string, string>
+  >
+  const verified = await verifyRegistryArtifacts(artifacts as RegistryArtifactBundle)
   if (
     response.catalogId !== verified.catalog.catalogId ||
     response.releaseId !== verified.releaseId
@@ -759,6 +800,7 @@ export async function loadRegistryArtifacts(
   }
   return {
     ...verified,
+    ...(read.etag === undefined ? {} : { etag: read.etag }),
     state: response.state,
     installations: await readAllInstallations(client, workspaceId, response),
   }
@@ -767,17 +809,42 @@ export async function loadRegistryArtifacts(
 /** Bounds the installation walk: 100 pages of 100 is far past any real workspace. */
 const MARKETPLACE_INSTALLATION_PAGES_MAX = 100
 
+type InstallationsPage = Readonly<{
+  installations?: readonly MarketplaceInstallationEntry[]
+  installationsPage?: Readonly<{ nextCursor?: string }>
+}>
+
 /**
- * The Control Plane returns a workspace's installations at most 100 per read
- * and names the next page with `installationsPage.nextCursor`. Follow it to
- * the end so the App Library sees every installation; no cursor means done.
- * Later pages repeat the catalog artifacts, which are ignored here.
+ * The Control Plane lists a workspace's installations at most 100 per read and names the next page
+ * with `installationsPage.nextCursor`. Follow it to the end so the App Library sees every
+ * installation; no cursor means done.
+ *
+ * A Control Plane before `installations/list` answers it 404. Until then the pages ride on the
+ * catalog read: the first from `catalog` when this load had a full read, later ones from catalog
+ * reads with a cursor.
  */
 async function readAllInstallations(
   client: AgentHqApiClient,
   workspaceId: string,
-  first: ApiMarketplaceCatalogResponse
-): Promise<NonNullable<ApiMarketplaceCatalogResponse['installations']>> {
+  catalog?: MarketplaceCatalogSnapshot
+): Promise<readonly MarketplaceInstallationEntry[]> {
+  let next: (cursor: string | undefined) => Promise<InstallationsPage> = (cursor) =>
+    listMarketplaceInstallations(client, workspaceId, cursor === undefined ? {} : { cursor })
+  let first: InstallationsPage
+  try {
+    first = await next(undefined)
+  } catch (error) {
+    if (!(error instanceof ApiClientError) || error.status !== 404) throw error
+    next = async (cursor) => {
+      const read = await readMarketplaceCatalog(
+        client,
+        workspaceId,
+        cursor === undefined ? {} : { cursor }
+      )
+      return read.notModified ? {} : read.snapshot
+    }
+    first = catalog?.installations === undefined ? await next(undefined) : catalog
+  }
   const installations = [...(first.installations ?? [])]
   const seen = new Set<string>()
   let cursor = first.installationsPage?.nextCursor
@@ -788,7 +855,7 @@ async function readAllInstallations(
         'Control Plane did not finish listing marketplace installations'
       )
     seen.add(cursor)
-    const page = await client.getMarketplaceCatalog(workspaceId, { cursor })
+    const page = await next(cursor)
     installations.push(...(page.installations ?? []))
     cursor = page.installationsPage?.nextCursor
   }

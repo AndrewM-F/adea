@@ -11,7 +11,6 @@ import {
   type VerifiedRegistryCatalog,
   loadBrowsingCatalog,
   loadPublicBrowsingCatalog,
-  navigationCatalogIndexUrl,
 } from './marketplace-catalog'
 import type {
   WorkspacePlugin,
@@ -82,12 +81,6 @@ type PersistedGlobalCatalog = Readonly<{
   catalogId: string
   cachedAt: number
   plugins: readonly WorkspacePlugin[]
-  /**
-   * The browsing index the release advertised, when it advertised one. Kept so
-   * the next refresh can ask the smallest published artifact whether anything
-   * was published at all instead of re-reading tens of megabytes to find out.
-   */
-  catalogIndexUrl?: string
 }>
 
 function isCatalogSnapshot(entry: unknown): entry is PersistedGlobalCatalog {
@@ -109,29 +102,6 @@ function pluginCacheIdentity(workspaceId: string | undefined, userId: string | n
         ? { kind: 'anonymous' }
         : { kind: 'principal', userId }
   return JSON.stringify([workspaceId ?? null, principal])
-}
-
-/**
- * The catalog identity the published index reports, when it answers at all.
- *
- * A catalog release is immutable and a new one only ever appears under a new
- * `catalogId`, so the index — a megabyte or so, served CORS-clean from the
- * repository — is enough to answer "was anything published since this snapshot
- * was taken?". Nothing here is trusted beyond that comparison: a wrong or
- * hostile answer can only cause a refresh to be skipped, never bad data to be
- * rendered, because the snapshot it keeps was verified when it was written.
- */
-async function probePublishedCatalogId(url: string): Promise<string | undefined> {
-  try {
-    const response = await fetch(url, { headers: { accept: 'application/json' } })
-    if (!response.ok) return undefined
-    const parsed: unknown = JSON.parse(await response.text())
-    if (parsed === null || typeof parsed !== 'object') return undefined
-    const catalogId = (parsed as { catalogId?: unknown }).catalogId
-    return typeof catalogId === 'string' ? catalogId : undefined
-  } catch {
-    return undefined
-  }
 }
 
 function readPersistedGlobalCatalog(): PersistedGlobalCatalog | undefined {
@@ -223,41 +193,30 @@ export function createRegistryPluginsProvider(
       state = 'unavailable'
       throw new MarketplaceCatalogError('unavailable', 'A workspace is required to load plugins')
     }
-    // A verified catalog is already in hand: ask the published index whether
-    // anything was published since, and skip the tens-of-megabytes read when the
-    // answer is no. The read itself cannot return anything new — releases are
-    // immutable per catalogId — so this only removes work, never freshness.
-    if (cache) {
-      const known = readPersistedGlobalCatalog()
-      const indexUrl = known?.catalogIndexUrl
-      if (
-        known !== undefined &&
-        indexUrl !== undefined &&
-        known.catalogId === cache.catalog.catalogId &&
-        (await probePublishedCatalogId(indexUrl)) === cache.catalog.catalogId
-      ) {
-        assertScopeIsCurrent(scope)
-        lastFetchAt = Date.now()
-        return cache
-      }
-    }
-    const verified = await loadRegistryArtifacts(apiClient(), workspaceId)
+    // A verified catalog already in hand is named on the read: while it is still
+    // the published one, the Control Plane answers without the tens of megabytes
+    // of artifacts (or with a 304) and only the installations are read again.
+    const known = cache
+    const verified = await loadRegistryArtifacts(apiClient(), workspaceId, known)
     assertScopeIsCurrent(scope)
     // Browsing reads the published index when the release provides one, which is
     // a few hundred kilobytes against tens of megabytes. Every failure path falls
-    // back to the catalog, so this cannot break rendering.
+    // back to the catalog, so this cannot break rendering. An unchanged release
+    // keeps the browsing catalog it already loaded.
     const fresh: VerifiedRegistryCatalog = {
       ...verified,
       // Without a known principal, keep the shared catalog but withhold any
       // installation list the current client happened to return.
       installations: userId ? verified.installations : [],
-      browsingCatalog: await loadBrowsingCatalog(verified),
+      browsingCatalog:
+        known !== undefined && known.catalog.catalogId === verified.catalog.catalogId
+          ? known.browsingCatalog
+          : await loadBrowsingCatalog(verified),
     }
     assertScopeIsCurrent(scope)
     cache = fresh
     lastFetchAt = Date.now()
     state = fresh.state === 'stale' ? 'stale' : 'ready'
-    const catalogIndexUrl = navigationCatalogIndexUrl(fresh.artifacts['categories.v1.json'])
     const mapped = mapRegistryCatalog(
       fresh.browsingCatalog ?? fresh.catalog,
       fresh.installations,
@@ -267,13 +226,11 @@ export function createRegistryPluginsProvider(
       catalogId: fresh.catalog.catalogId,
       cachedAt: lastFetchAt,
       plugins: mapped,
-      ...(catalogIndexUrl === undefined ? {} : { catalogIndexUrl }),
     })
     writePersistedGlobalCatalog({
       catalogId: fresh.catalog.catalogId,
       cachedAt: lastFetchAt,
       plugins: mapRegistryCatalog(fresh.browsingCatalog ?? fresh.catalog, [], fresh.brandMarks),
-      ...(catalogIndexUrl === undefined ? {} : { catalogIndexUrl }),
     })
     return fresh
   }

@@ -223,7 +223,6 @@ function marketplaceFixture() {
     Object.entries(files).map(([name, value]) => [name, marketplaceDigest(value)])
   )
   const artifacts = {
-    'catalog-latest.v1.json': catalogText,
     'catalog-summary.v1.json': summaryText,
     'catalog.v1.json': catalogText,
     'categories.v1.json': categoriesText,
@@ -1807,11 +1806,13 @@ test('browses the verified registry marketplace and submits an exact install req
       json: {
         artifacts: fixture.artifacts,
         catalogId: fixture.catalogId,
-        installations: [],
         releaseId: fixture.catalogId,
         state: 'ready',
       },
     })
+  )
+  await page.route('**/api/marketplace/installations/list', (route) =>
+    route.fulfill({ contentType: 'application/json', json: { installations: [] } })
   )
   await page.route('**/api/marketplace/install', async (route) => {
     const request = route.request().postDataJSON() as {
@@ -1886,7 +1887,7 @@ test('browses the verified registry marketplace and submits an exact install req
     },
   ])
   // The verified catalog is cached for stale-while-revalidate (the global
-  // snapshot plus the legacy per-workspace entry), so the assertion is about
+  // snapshot plus the per-workspace entry), so the assertion is about
   // what must never be persisted: installations, authorizations, and
   // credentials. Anything else plugin-shaped in storage fails this gate.
   expect(
@@ -1894,8 +1895,8 @@ test('browses the verified registry marketplace and submits an exact install req
       Object.keys(localStorage).filter(
         (key) =>
           /plugin/i.test(key) &&
-          key !== 'adea:plugin-catalog-cache:v1' &&
-          key !== 'adea:plugin-catalog-global:v1'
+          key !== 'adea:plugin-catalog-cache:v2' &&
+          key !== 'adea:plugin-catalog-global:v2'
       )
     )
   ).toEqual([])
@@ -2969,34 +2970,6 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
 }, testInfo) => {
   await mockWorkspace(page)
   const profileId = 'prf_01JABCDEF0123456789ABCDEFG'
-  const profileVersion = 'pfv_01JABCDEF0123456789ABCDEFH'
-  // The Profile dropdown offers the workspace's approved profiles by name.
-  await page.route('**/api/workspaces/*/skills/profiles', (route) =>
-    route.fulfill({
-      contentType: 'application/json',
-      json: {
-        canManage: false,
-        items: [
-          {
-            createdAt: timestamp,
-            displayName: 'Research v2',
-            id: profileId,
-            kind: 'profile',
-            latestVersion: {
-              contentDigest: 'sha256:research-2',
-              createdAt: timestamp,
-              lifecycle: 'published',
-              revision: 1,
-              version: '2',
-              versionId: profileVersion,
-            },
-            owner: 'workspace',
-            readOnly: false,
-          },
-        ],
-      },
-    })
-  )
   await page.route('**/api/v1/workspaces/*/agents', (route) => {
     if (route.request().method() !== 'GET') return route.fallback()
     return route.fulfill({
@@ -3109,7 +3082,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await form.getByLabel('Role or persona').fill('Market evidence and customer research')
   await form.getByLabel('Project').selectOption('project-support')
   await form.getByRole('button', { name: 'Profile' }).click()
-  await page.getByRole('option', { name: /^Research v2/ }).click()
+  await page.getByRole('option', { name: /^Octy/ }).click()
   const presentation = page.waitForRequest((request) => request.url().endsWith('/presentation'))
   const project = page.waitForRequest((request) => request.url().endsWith('/project'))
   const profile = page.waitForRequest((request) => request.url().endsWith('/profile'))
@@ -3124,8 +3097,8 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
     projectId: 'project-support',
   })
   expect((await profile).postDataJSON()).toMatchObject({
-    profileId,
-    profileVersion,
+    profileId: DEVICE_LEAD_PROFILE_PIN.profileId,
+    profileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion,
     expectedRevision: 0,
   })
 
@@ -3183,7 +3156,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
     })
   )
   await form.getByRole('button', { name: 'Profile' }).click()
-  await page.getByRole('option', { name: /^Research v2/ }).click()
+  await page.getByRole('option', { name: /^Octy/ }).click()
   await form.getByRole('button', { name: 'Save changes' }).click()
   await expect(form.getByRole('alert')).toContainText('review the current version')
   await expect(form).not.toContainText('private-provider-canary')

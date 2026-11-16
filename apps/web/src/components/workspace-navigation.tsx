@@ -2769,21 +2769,17 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               lazyComponent fetches its chunk at startup, which silently defeats
               the code split these boundaries exist to create. */}
           <Show when={globalPanel() === 'plugins' && props.activeWorkspace}>
-            {(workspace) => (
-              <PluginsDialog
-                open
-                onClose={() => workspaceStore.getState().setGlobalPanel(null)}
-                provider={props.services.plugins}
-                skills={{
-                  client: props.client,
-                  workspaceId: workspace().id,
-                  installed: () =>
-                    import('@adea-ai/dev-view/installed-skills').then((module) =>
-                      module.readInstalledSkills(utilityRuntime)
-                    ),
-                }}
-              />
-            )}
+            <PluginsDialog
+              open
+              onClose={() => workspaceStore.getState().setGlobalPanel(null)}
+              provider={props.services.plugins}
+              skills={{
+                installed: () =>
+                  import('@adea-ai/dev-view/installed-skills').then((module) =>
+                    module.readInstalledSkills(utilityRuntime)
+                  ),
+              }}
+            />
           </Show>
           <Show when={props.updates}>
             {(updates) => (

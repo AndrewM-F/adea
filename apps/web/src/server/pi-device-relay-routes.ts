@@ -2,6 +2,7 @@ import 'server-only'
 
 import {
   controlPlaneScopeIds,
+  retainLeadPublicationRefusal,
   listRuntimeNodesForUser,
   readLeadTurnRuntime,
   readRuntimeNode,
@@ -21,7 +22,11 @@ import { leadIntentEvidence, readFenceEnvelope } from './lead-product-reader'
 import { leadTurnDependencies } from './lead-turn-composition'
 import { createLeadTurnProduct } from './lead-turn-product'
 import { leadTurnChildrenQuery } from './lead-turn-children'
-import { attestedLeadAnswers, relayedLeadCall } from './lead-turn-relay'
+import {
+  attestedLeadAnswers,
+  relayedLeadCall,
+  publicationRefusalFromAnswer,
+} from './lead-turn-relay'
 import { relayPrimaryDevice } from './pi-device-relay-primary'
 import {
   publishRelayKeyring,
@@ -551,16 +556,48 @@ export async function handleLeadTurnRelay(
       request,
       { status: 409 }
     )
+  const consumedRefusals = new Set<string>()
   const service = createLeadTurnProduct(database, {
     ...leadTurnDependencies(
       access.workspaceId,
-      relayedLeadCall(attested.answers),
+      relayedLeadCall(attested.answers, (key) => consumedRefusals.add(key)),
       undefined,
       () => now
     ),
     runtimeNodeRefId: attested.deviceId,
   })
   const page = operation === 'children' ? childrenPage(body.page) : null
+  // Persist only attested final refusals, after publication work has committed or rolled back.
+  const retainRefusals = async () => {
+    let retained = 0
+    for (const [key, answer] of attested.answers) {
+      if (!consumedRefusals.has(key)) continue
+      const [name, delegationId] = key.split('#')
+      const refusal = publicationRefusalFromAnswer(name!, answer)
+      const evidence = attested.evidence.get(key)
+      if (!refusal || !evidence) continue
+      if (
+        refusal.code === 'PI_LEAD_PUBLICATION_REFUSED'
+          ? operation !== 'status' || delegationId !== undefined
+          : operation !== 'child-publication' || delegationId === undefined
+      )
+        continue
+      await retainLeadPublicationRefusal(
+        database,
+        scope.workspaceId,
+        scope.intentId,
+        { kind: 'user', userId: scope.userId },
+        {
+          deviceId: attested.deviceId,
+          ...(delegationId ? { delegationId } : {}),
+          refusal,
+          evidence,
+        }
+      )
+      retained++
+    }
+    return retained
+  }
   try {
     // The page and child are the ones the session asked its machine about; the runtime checks the
     // signed answer against them.
@@ -585,10 +622,26 @@ export async function handleLeadTurnRelay(
                 ? await service.publishChildren(scope)
                 : { leadTurn: await service[operation](scope) }
     if (!payload) return workspaceInvalidRequestResponse(request)
-    return workspaceJsonResponse(payload, access.resolution, request, {
+    const retained = await retainRefusals()
+    const projected =
+      retained && operation === 'status' ? { leadTurn: await service.snapshot(scope) } : payload
+    return workspaceJsonResponse(projected, access.resolution, request, {
       headers: { 'cache-control': 'private, no-store' },
     })
   } catch {
+    // The publication transaction has unwound. A separate authorized transaction retains
+    // final evidence; failure to retain it must never be reported as a durable outcome.
+    try {
+      if (await retainRefusals())
+        return workspaceJsonResponse(
+          { code: 'PUBLICATION_WITHHELD', retained: true },
+          access.resolution,
+          request,
+          { status: 409, headers: { 'cache-control': 'private, no-store' } }
+        )
+    } catch {
+      /* Fail closed, including revoked authority or a changed binding. */
+    }
     return workspaceUnavailableResponse(request)
   }
 }

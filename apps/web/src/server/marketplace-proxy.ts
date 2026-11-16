@@ -20,7 +20,19 @@ const servicePrincipalId = CONTROL_PLANE_SERVICE_PRINCIPAL_ID
  */
 export type MarketplaceProxyDependencies = Readonly<{
   resolveControlPlaneScope?: () => Promise<ControlPlaneScopeIds | null>
+  /**
+   * Whether a streamed body keeps the upstream `Content-Encoding`. Only the Workers runtime makes
+   * the bytes on the wire match that header for a body it did not read (it passes the encoded
+   * bytes through, or encodes again); elsewhere `fetch` hands back a decoded body. Defaults to
+   * whether this runs on Workers.
+   */
+  forwardsContentEncoding?: boolean
 }>
+
+/** Whether this runs on Cloudflare Workers, which encodes a response to match its header. */
+function runsOnWorkers(): boolean {
+  return globalThis.navigator?.userAgent === 'Cloudflare-Workers'
+}
 
 /**
  * Inbound correlation for a Control Plane hop. A caller that already has a
@@ -44,20 +56,37 @@ export function inboundCorrelation(request: Request | undefined): InboundCorrela
 }
 
 /**
- * One page of the catalog's installations (Control Plane 3.x). The Control
- * Plane returns at most `limit` (default and maximum 100) installations per
- * read and `data.installationsPage.nextCursor` while more remain; the caller
- * passes that cursor back to read the next page.
+ * One page of a workspace's installations. The Control Plane returns at most
+ * `limit` (default and maximum 100) per read and `installationsPage.nextCursor`
+ * while more remain; the caller passes that cursor back to read the next page.
+ * `installations/list` takes it; a Control Plane before that read pages the
+ * installations on the catalog read instead.
  */
-export type MarketplaceCatalogPage = Readonly<{ cursor?: string; limit?: number }>
+export type MarketplaceInstallationsPage = Readonly<{ cursor?: string; limit?: number }>
 
 const MARKETPLACE_INSTALLATIONS_PAGE_MAX = 100
 const CURSOR_PATTERN = /^cur_[A-Za-z0-9_-]{4,508}$/u
+/** A catalog snapshot's identity, which the caller names to skip the artifacts it holds. */
+const KNOWN_CATALOG_ID_PATTERN = /^catalog:[a-f0-9]{64}$/u
+
+/**
+ * The catalog id the caller already holds, from its body: `undefined` when it names none,
+ * `null` when it is malformed.
+ */
+export function marketplaceKnownCatalogId(
+  body: Readonly<Record<string, unknown>>
+): string | undefined | null {
+  const { knownCatalogId } = body
+  if (knownCatalogId === undefined) return undefined
+  return typeof knownCatalogId === 'string' && KNOWN_CATALOG_ID_PATTERN.test(knownCatalogId)
+    ? knownCatalogId
+    : null
+}
 
 /** Reads `cursor`/`limit` from a caller's body; `null` when either is malformed. */
-export function marketplaceCatalogPage(
+export function marketplaceInstallationsPage(
   body: Readonly<Record<string, unknown>>
-): MarketplaceCatalogPage | null {
+): MarketplaceInstallationsPage | null {
   const { cursor, limit } = body
   if (cursor !== undefined && (typeof cursor !== 'string' || !CURSOR_PATTERN.test(cursor)))
     return null
@@ -93,7 +122,13 @@ export function catalogIfNoneMatch(request: Request | undefined): string | undef
 
 export async function proxyMarketplaceCatalog(
   input: Readonly<
-    { workspaceId: string; userId: string; ifNoneMatch?: string } & MarketplaceCatalogPage
+    {
+      workspaceId: string
+      userId: string
+      ifNoneMatch?: string
+      /** The catalog the caller holds: a Control Plane that knows it answers without artifacts. */
+      knownCatalogId?: string
+    } & MarketplaceInstallationsPage
   >,
   inbound: InboundCorrelation = {},
   dependencies: MarketplaceProxyDependencies = {}
@@ -113,9 +148,13 @@ export async function proxyMarketplaceCatalog(
       // service workspace: the caller's Adea workspace id never crosses
       // this boundary, and an identity outside the envelope workspace is
       // rejected before any catalog read.
+      // A Control Plane that does not know `knownCatalogId` ignores it and
+      // answers in full. The cursor and limit page installations on a Control
+      // Plane before `installations/list`; a later one ignores them.
       parameters: {
         ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
         ...(input.limit === undefined ? {} : { limit: input.limit }),
+        ...(input.knownCatalogId === undefined ? {} : { knownCatalogId: input.knownCatalogId }),
         workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
       },
       requestId,
@@ -125,12 +164,48 @@ export async function proxyMarketplaceCatalog(
     requestId,
     // The catalog is tens of megabytes; buffer-free streaming keeps the
     // worker under Cloudflare's resource limits. The Control Plane tags each
-    // snapshot and installations page with a weak ETag and answers a
-    // matching `If-None-Match` with an empty 304, which passes through.
+    // answer with a weak ETag and answers a matching `If-None-Match` with an
+    // empty 304, which passes through.
     {
       streamThrough: true,
+      forwardsContentEncoding: dependencies.forwardsContentEncoding ?? runsOnWorkers(),
       ...(input.ifNoneMatch === undefined ? {} : { ifNoneMatch: input.ifNoneMatch }),
     }
+  )
+}
+
+/**
+ * One page of the workspace's marketplace installations, without the catalog
+ * (`marketplace.installation.list`). A Control Plane before this read answers
+ * 404, which the caller takes as "page the catalog read instead".
+ */
+export async function proxyMarketplaceInstallations(
+  input: Readonly<{ workspaceId: string; userId: string } & MarketplaceInstallationsPage>,
+  inbound: InboundCorrelation = {},
+  dependencies: MarketplaceProxyDependencies = {}
+): Promise<Response> {
+  const credential = await marketplaceCredential('marketplace:read', dependencies)
+  const requestId = inbound.requestId ?? identifier('req')
+  const traceId = inbound.traceId ?? identifier('trc')
+  return proxyControlPlane(
+    credential,
+    '/v1/marketplace/installations/list',
+    {
+      caller: { servicePrincipalId },
+      contractVersion,
+      correlation: { traceId },
+      operation: 'marketplace.installation.list',
+      // As for the catalog: the identity names the authenticated scope.
+      parameters: {
+        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+        workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
+      },
+      requestId,
+      requestedAt: new Date().toISOString(),
+      workspaceId: credential.workspaceId,
+    },
+    requestId
   )
 }
 
@@ -314,7 +389,11 @@ async function proxyControlPlane(
   path: string,
   body: Record<string, unknown>,
   requestId: string,
-  options: Readonly<{ streamThrough?: boolean; ifNoneMatch?: string }> = {}
+  options: Readonly<{
+    streamThrough?: boolean
+    forwardsContentEncoding?: boolean
+    ifNoneMatch?: string
+  }> = {}
 ): Promise<Response> {
   const origin = process.env.CONTROL_PLANE_ORIGIN?.trim()
   const token = credential.token
@@ -345,7 +424,11 @@ async function proxyControlPlane(
       await response.body?.cancel()
       return new Response(null, {
         status: 304,
-        headers: { ...entityTagHeader(response), 'x-request-id': requestId },
+        headers: {
+          ...entityTagHeader(response),
+          'cache-control': 'private, no-cache',
+          'x-request-id': requestId,
+        },
       })
     }
     if (!response.ok) {
@@ -365,17 +448,24 @@ async function proxyControlPlane(
     // response either way, so a caller can correlate its retry with the hop
     // that is already in flight.
     //
-    // `fetch` already decoded a gzip body (Workers and Bun both send
-    // `Accept-Encoding` and decompress), so the upstream `content-encoding`
-    // and `content-length` describe bytes this body no longer has and are
-    // not copied; the edge compresses the hop to the browser again.
+    // On Workers the unread body keeps its upstream `Content-Encoding`: the
+    // runtime passes the gzip bytes through as they are instead of
+    // decompressing and compressing them again. Anywhere else `fetch` hands
+    // back a decoded body, so the header (and `content-length`) would
+    // describe bytes it no longer has, and it is dropped.
     if (options.streamThrough) {
+      const encoding = options.forwardsContentEncoding
+        ? response.headers.get('content-encoding')
+        : null
+      const vary = response.headers.get('vary')
       return new Response(response.body, {
         headers: {
           'content-type': response.headers.get('content-type') ?? 'application/json',
-          'cache-control': 'no-store',
+          'cache-control': 'private, no-cache',
           'x-request-id': requestId,
           ...entityTagHeader(response),
+          ...(encoding ? { 'content-encoding': encoding } : {}),
+          ...(vary ? { vary } : {}),
         },
       })
     }

@@ -11,6 +11,7 @@ import {
   observeLeadTurnRuntime,
   prepareLeadTurnRuntime,
   leadChildPublications,
+  leadPublicationRefusals,
   messages,
   workspaceMemberships,
   workspaces,
@@ -197,6 +198,26 @@ describe.skipIf(!url)('connected child terminal to canonical timeline', () => {
     expect(emitted).toHaveLength(1)
     expect(emitted[0]).toMatchObject({
       bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'completed' },
+    })
+  })
+
+  test('a retained lead refusal remains visible in a fresh product snapshot', async () => {
+    const f = await fixture()
+    await connection.db.insert(leadPublicationRefusals).values({
+      intentId: f.pin.intentId,
+      subject: 'lead',
+      dispatchId: f.binding.dispatchId,
+      preparationRef: f.pin.preparationRef,
+      deviceId: opaque('rnr', '1'),
+      code: 'PI_LEAD_PUBLICATION_REFUSED',
+      reasonCode: 'RESULT_NOT_PUBLISHABLE',
+      refusalId: `sha256:${'a'.repeat(64)}`,
+      evidence: { result: {}, plaintext: 'fixture' },
+    })
+    const fresh = createLeadTurnProduct(connection.db, { adapter: f.adapter })
+    expect(await fresh.snapshot(f.scope)).toMatchObject({
+      reasonCode: 'PUBLICATION_WITHHELD',
+      publicationRefusal: { code: 'PI_LEAD_PUBLICATION_REFUSED' },
     })
   })
 

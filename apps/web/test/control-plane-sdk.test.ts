@@ -8,8 +8,8 @@ const credential = {
   token: 'inert-test-service-credential',
   workspaceId: 'wsp_01JABCDEF0123456789ABCDEFG',
 }
-const path = '/v1/catalog/skills/list'
-const operation = 'catalog.skill.list'
+const path = '/v1/device-sync/usage'
+const operation = 'device-sync.usage'
 let logged: string[] = []
 let restoreLog: () => void
 beforeEach(() => {
@@ -19,12 +19,12 @@ beforeEach(() => {
 })
 afterEach(() => restoreLog())
 const request = () =>
-  readEnvelope(credential, { requestId, traceId }, operation, { limit: 100 }, Date.UTC(2026, 9, 7))
+  readEnvelope(credential, { requestId, traceId }, operation, {}, Date.UTC(2026, 9, 7))
 const response = () => ({
   contractVersion: { major: 4, minor: 0 },
   requestId,
   correlation: { traceId },
-  data: { items: [], page: {} },
+  data: { usedBytes: 0, quotaBytes: 1024 },
 })
 
 function hop(answer: () => Response, origin = 'https://control-plane.example') {
@@ -42,7 +42,7 @@ describe('published SDK administration boundary', () => {
       credential,
       { requestId, traceId },
       {
-        operation: 'catalog.skill.publish',
+        operation: 'device-sync.object.upload',
         idempotencyKey: 'test-cp4',
         payload: {},
         now: Date.UTC(2026, 9, 7),
@@ -59,8 +59,8 @@ describe('published SDK administration boundary', () => {
       return Response.json(response())
     }) as typeof fetch
     expect(await postControlPlane(credential, path, request(), dependencies, operation)).toEqual({
-      items: [],
-      page: {},
+      usedBytes: 0,
+      quotaBytes: 1024,
     })
     expect(new Headers(sent?.headers).get('x-correlation-id')).toBe(traceId)
     expect(new Headers(sent?.headers).get('x-request-id')).toBe(requestId)
@@ -94,8 +94,8 @@ describe('published SDK administration boundary', () => {
       return Response.json(response())
     } as typeof fetch
     expect(await postControlPlane(credential, path, request(), dependencies, operation)).toEqual({
-      items: [],
-      page: {},
+      usedBytes: 0,
+      quotaBytes: 1024,
     })
   })
 
@@ -103,7 +103,7 @@ describe('published SDK administration boundary', () => {
     for (const invalid of [
       { ...response(), contractVersion: { major: 3, minor: 0 } },
       { ...response(), contractVersion: { major: 99, minor: 0 } },
-      { ...response(), data: { items: 'not-an-array', page: {} } },
+      { ...response(), data: { usedBytes: 'not-a-number', quotaBytes: 1024 } },
       { ...response(), requestId: 'req_01JABCDEF0123456789ABCDEFH' },
       { ...response(), correlation: { traceId: 'trc_01JABCDEF0123456789ABCDEFH' } },
     ]) {
@@ -127,9 +127,9 @@ describe('published SDK administration boundary', () => {
     })
     for (const body of [
       { ...request(), workspaceId: 'wsp_01JABCDEF0123456789ABCDEFH' },
-      { ...request(), operation: 'catalog.profile.list' },
+      { ...request(), operation: 'device-sync.log' },
       { ...request(), caller: { servicePrincipalId: 'svc_other' } },
-      { ...request(), parameters: { limit: 100, privatePath: '/private/path' } },
+      { ...request(), parameters: { privatePath: '/private/path' } },
     ]) {
       await expect(
         postControlPlane(credential, path, body, dependencies, operation)
@@ -157,7 +157,7 @@ describe('published SDK administration boundary', () => {
     const secret = 'inert-secret-canary-never-return'
     const body = {
       ...response(),
-      data: { items: [], page: {}, secret },
+      data: { usedBytes: 0, quotaBytes: 1024, secret },
     }
     await expect(
       postControlPlane(
@@ -216,7 +216,7 @@ describe('published SDK administration boundary', () => {
       data: undefined,
       error: {
         class: 'authorization',
-        code: 'CATALOG_ITEM_READ_ONLY',
+        code: 'RUNTIME_NODE_FORBIDDEN',
         message: 'inert-legacy-error',
         retryable: false,
         source: 'policy',
@@ -241,7 +241,7 @@ describe('published SDK administration boundary', () => {
         ),
         operation
       )
-    ).rejects.toMatchObject({ code: 'CATALOG_ITEM_READ_ONLY', status: 403 })
+    ).rejects.toMatchObject({ code: 'RUNTIME_NODE_FORBIDDEN', status: 403 })
     expect(logged.join(' ')).not.toContain('inert-legacy-error')
   })
 
