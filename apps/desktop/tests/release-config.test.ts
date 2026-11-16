@@ -10,7 +10,7 @@ import { desktopWorkspaceFailureMessage } from '../../web/src/lib/desktop-worksp
 import desktopPackage from '../package.json'
 import releaseConfig from '../release-config.json'
 import shellConfig from '../shell/electrobun.config'
-import { MANAGED_PI_PINNED_ARCHIVE_URL } from '../shell/src/dev-runtime/harness/managed-pi-driver'
+import managedPiPin from '../shell/src/dev-runtime/harness/managed-pi-pin.json'
 
 const root = resolve(import.meta.dir, '..', '..', '..')
 
@@ -108,10 +108,10 @@ test('the offline marker and bootstrap path are the ones the client really uses'
   expect(releaseConfig.offlinePolicy.path).toBe('/api/workspaces/bootstrap')
 })
 
-test('offline launch may read only the update check and the pinned managed agent archive', () => {
+test('offline launch may read only the update check and the pinned managed agent archives', () => {
   expect(releaseConfig.offlineExpectedReads).toEqual([
     'https://adea.dev/releases/adea/channels/stable.json',
-    MANAGED_PI_PINNED_ARCHIVE_URL,
+    ...Object.values(managedPiPin.targets).map((target) => target.url),
   ])
 })
 

@@ -42,7 +42,7 @@ import {
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { encodeStreamFrame, parseStreamFrame } from '../shell/src/dev-runtime/channel/wire'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
-import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
+import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { commandFor, okValue } from './fixtures/dev-runtime-commands'
 
@@ -59,7 +59,6 @@ const SESSION = {
 }
 const PROJECT_ID = '00000000-0000-4000-8000-0000000000aa'
 const REPO_ID = '00000000-0000-4000-8000-0000000000ab'
-const PINNED_ARCHIVE = new TextEncoder().encode('adea-managed-pi-placeholder-archive-v1')
 
 function fakeCloudVerifier(): DesktopIdentityVerifier {
   return {
@@ -147,11 +146,9 @@ beforeAll(async () => {
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createManagedPiDriver({
+    managedPi: createTestManagedPiDriver({
       scope: SCOPE_A,
-      dataDir,
       installRoot: join(dataDir, 'managed-pi-install'),
-      resolvePinnedArchive: () => Promise.resolve(PINNED_ARCHIVE),
     }),
     streamReplayLimit: REPLAY_LIMIT,
   })

@@ -142,6 +142,10 @@ describe('desktop packaging and single-UI client boundary', () => {
         apiManifest.dependencies['@adea-ai/runtime-gateway-protocol'],
       // The host notification preference projection shared with the web client.
       '@adea-ai/types': 'workspace:*',
+      // Extracts the pinned standalone managed-Pi distribution safely.
+      tar: '7.5.22',
+      // Streams and validates the Windows managed-Pi ZIP.
+      yauzl: '3.4.0',
     })
     expect(manifest.devDependencies).toBeUndefined()
     // The client build is the web app's own build pipeline, preceded by the

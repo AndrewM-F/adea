@@ -35,7 +35,7 @@ import {
   type DesktopIdentityVerifier,
 } from '../shell/src/dev-runtime/channel/identity'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
-import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
+import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
 import {
   createSessionEventLog,
   MAX_EVENTS_PER_SESSION,
@@ -68,8 +68,6 @@ const SESSION = {
 const SHELL_HOST = '127.0.0.1'
 const SHELL_PORT = 4795
 const SHELL_ORIGIN = `http://${SHELL_HOST}:${SHELL_PORT}`
-
-const PINNED_ARCHIVE = new TextEncoder().encode('adea-managed-pi-placeholder-archive-v1')
 
 function fakeCloudVerifier(): DesktopIdentityVerifier {
   return {
@@ -544,11 +542,9 @@ async function boot(): Promise<Boot> {
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createManagedPiDriver({
+    managedPi: createTestManagedPiDriver({
       scope: SCOPE_A,
-      dataDir,
       installRoot: join(dataDir, 'managed-pi-install'),
-      resolvePinnedArchive: () => Promise.resolve(PINNED_ARCHIVE),
     }),
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })

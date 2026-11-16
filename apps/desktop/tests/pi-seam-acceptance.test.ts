@@ -39,7 +39,7 @@ import {
 } from '../shell/src/dev-runtime/channel/identity'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
-import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
+import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
 import { startTestCore, writeStdinRecorder, type TestCore } from './fixtures/real-core'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import {
@@ -62,7 +62,6 @@ const SESSION = {
   sessionId: 'sess-pi-seam-0000-0001',
   expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
 }
-const PINNED_ARCHIVE = new TextEncoder().encode('adea-managed-pi-placeholder-archive-v1')
 const WORKTREE_ID = '00000000-0000-4000-8000-0000000000bb'
 const PROJECT_ID = '00000000-0000-4000-8000-0000000000aa'
 const REPO_ID = '00000000-0000-4000-8000-0000000000ab'
@@ -167,11 +166,9 @@ async function boot(options: { recorder?: boolean } = {}) {
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createManagedPiDriver({
+    managedPi: createTestManagedPiDriver({
       scope: SCOPE_A,
-      dataDir,
       installRoot: join(dataDir, 'managed-pi-install'),
-      resolvePinnedArchive: () => Promise.resolve(PINNED_ARCHIVE),
     }),
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })

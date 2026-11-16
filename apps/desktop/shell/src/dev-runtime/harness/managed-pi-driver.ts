@@ -44,6 +44,8 @@ import {
 import { join, resolve } from 'node:path'
 
 import { nowIso, sameScope, type DevScope } from '../authority'
+import managedPiPin from './managed-pi-pin.json'
+import { stageManagedPi, verifyManagedPiTree } from '../../../../scripts/managed-pi-artifact.mjs'
 import type { AuthorityAudit } from '../audit'
 import { createDurableJsonStore } from '../host-store'
 import { compareVersions } from '../discovery/probe'
@@ -56,25 +58,24 @@ import type {
 const MANAGED_PI_DRIVER_ID = 'managed-pi'
 const MANAGED_PI_DRIVER_VERSION = '1'
 
-/**
- * The release-pinned managed Pi version. This constant — never a network
- * lookup — is the sole version authority for the managed lane; the archive
- * digest and release URL below are published together with it by the release
- * pipeline (the Runtime Compatibility Matrix records the combination).
- *
- * The digest here verifies the placeholder development payload
- * `adea-managed-pi-placeholder-archive-v1` so the install path is fully
- * exercised end to end; the URL points at the pinned placeholder release.
- * The packaging step replaces version, digest, and URL together.
- */
-export const MANAGED_PI_PINNED_VERSION = '0.1.42'
-export const MANAGED_PI_PINNED_ARCHIVE_SHA256 =
-  'ef66a8387630a518aaeb51ea168d58fa7420cba4eb51e1ee14bcf808e287fc9b'
-const PINNED_ARCHIVE_FILE_NAME = `managed-pi-${MANAGED_PI_PINNED_VERSION}.archive`
-export const MANAGED_PI_PINNED_ARCHIVE_URL = `https://releases.adea.ai/managed-pi/${MANAGED_PI_PINNED_VERSION}/${PINNED_ARCHIVE_FILE_NAME}`
+// Build-time standalone distribution pins. Unsupported hosts never install a payload.
+export const MANAGED_PI_PINNED_VERSION = managedPiPin.version
+const platformKey =
+  `${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch}` as keyof typeof managedPiPin.targets
+export function managedPiPlatformSupported(platform: string): boolean {
+  return platform === 'darwin' || platform === 'linux'
+}
+// Windows has no qualified managed-agent installer yet; retain its pin for future qualification.
+const distribution = managedPiPin.targets[platformKey]
+const windows = platformKey.startsWith('windows-')
+const executableName = windows ? 'pi.exe' : 'pi'
+export const MANAGED_PI_PINNED_ARCHIVE_SHA256 = distribution?.sha256 ?? ''
+export const MANAGED_PI_PINNED_EXECUTABLE_SHA256 = distribution?.executableSha256 ?? ''
+const PINNED_ARCHIVE_FILE_NAME = `managed-pi-${MANAGED_PI_PINNED_VERSION}-${platformKey}.${windows ? 'zip' : 'tar.gz'}`
+export const MANAGED_PI_PINNED_ARCHIVE_URL = distribution?.url ?? ''
 
 /** The download is hard-capped: a source serving more is refused, never ingested. */
-export const MANAGED_PI_ARCHIVE_MAX_BYTES = 1_073_741_824
+export const MANAGED_PI_ARCHIVE_MAX_BYTES = 128 * 1024 * 1024
 /** One bounded download deadline; an exceeded deadline is a typed `timeout`. */
 const MANAGED_PI_DOWNLOAD_TIMEOUT_MS = 120_000
 /**
@@ -146,6 +147,8 @@ export type ManagedPiDriverInput = {
    * `fetch`; tests script refusals, non-OK statuses, and wrong bytes.
    */
   fetchImpl?: typeof fetch
+  /** A shorter deadline for deterministic tests; production never exceeds its fixed limit. */
+  downloadTimeoutMs?: number
   /**
    * Host-support probe seam (platform/toolchain). Defaults to the packaged
    * support matrix; tests script it to simulate genuine host absence.
@@ -197,7 +200,7 @@ function defaultProbeHost(): Promise<ManagedPiHostProbe> {
   // The packaged support matrix: the managed Pi lane ships for the desktop
   // platforms the shell builds for. The check stays synchronous on purpose —
   // platform support is a build fact, not a runtime observation.
-  const supported = process.platform === 'darwin' || process.platform === 'linux'
+  const supported = distribution !== undefined
   return Promise.resolve(
     supported
       ? { supported: true }
@@ -420,83 +423,110 @@ export function createManagedPiDriver(input: ManagedPiDriverInput): ManagedPiDri
       })
     }
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), MANAGED_PI_DOWNLOAD_TIMEOUT_MS)
-    timer.unref?.()
-    let response: Response
-    try {
-      response = await fetchImpl(MANAGED_PI_PINNED_ARCHIVE_URL, {
-        redirect: 'follow',
-        signal: controller.signal,
+    const requestedTimeout = input.downloadTimeoutMs
+    const timeoutMs =
+      typeof requestedTimeout === 'number' && Number.isFinite(requestedTimeout)
+        ? Math.max(1, Math.min(requestedTimeout, MANAGED_PI_DOWNLOAD_TIMEOUT_MS))
+        : MANAGED_PI_DOWNLOAD_TIMEOUT_MS
+    const timeoutError = () =>
+      driverError({
+        code: 'timeout',
+        retryable: true,
+        message: `the managed Pi archive fetch exceeded ${timeoutMs}ms`,
+        remediation: { action: 'managedPi.install.retry' },
       })
-    } catch (error) {
-      if (controller.signal.aborted) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        reject(timeoutError())
+      }, timeoutMs)
+    })
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+    try {
+      let response: Response
+      try {
+        response = await Promise.race([
+          fetchImpl(MANAGED_PI_PINNED_ARCHIVE_URL, {
+            redirect: 'follow',
+            signal: controller.signal,
+          }),
+          deadline,
+        ])
+      } catch (error) {
+        if (controller.signal.aborted) throw timeoutError()
         throw driverError({
-          code: 'timeout',
+          code: 'unavailable',
           retryable: true,
-          message: `the managed Pi archive fetch exceeded ${MANAGED_PI_DOWNLOAD_TIMEOUT_MS}ms`,
+          message: `the managed Pi archive could not be fetched from the pinned release URL: ${
+            error instanceof Error ? error.message : 'network refused'
+          }`,
           remediation: { action: 'managedPi.install.retry' },
         })
       }
-      throw driverError({
-        code: 'unavailable',
-        retryable: true,
-        message: `the managed Pi archive could not be fetched from the pinned release URL: ${
-          error instanceof Error ? error.message : 'network refused'
-        }`,
-        remediation: { action: 'managedPi.install.retry' },
-      })
-    } finally {
-      clearTimeout(timer)
-    }
-    if (!response.ok) {
-      throw driverError({
-        code: 'remote_unavailable',
-        retryable: true,
-        message: `the pinned managed Pi release endpoint answered ${response.status}; it is not serving the pinned version yet`,
-        remediation: { action: 'managedPi.install.retry' },
-      })
-    }
-    const reader = response.body?.getReader()
-    if (!reader) {
-      throw driverError({
-        code: 'unavailable',
-        retryable: true,
-        message: 'the pinned managed Pi release endpoint served no archive bytes',
-        remediation: { action: 'managedPi.install.retry' },
-      })
-    }
-    const chunks: Uint8Array[] = []
-    let total = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (!value) continue
-      total += value.byteLength
-      if (total > MANAGED_PI_ARCHIVE_MAX_BYTES) {
-        void reader.cancel().catch(() => undefined)
+      if (!response.ok) {
         throw driverError({
-          code: 'limit_exceeded',
-          retryable: false,
-          message: `the pinned managed Pi archive exceeds the ${MANAGED_PI_ARCHIVE_MAX_BYTES}-byte cap`,
+          code: 'remote_unavailable',
+          retryable: true,
+          message: `the pinned managed Pi release endpoint answered ${response.status}; it is not serving the pinned version yet`,
+          remediation: { action: 'managedPi.install.retry' },
         })
       }
-      chunks.push(value)
+      reader = response.body?.getReader()
+      if (!reader) {
+        throw driverError({
+          code: 'unavailable',
+          retryable: true,
+          message: 'the pinned managed Pi release endpoint served no archive bytes',
+          remediation: { action: 'managedPi.install.retry' },
+        })
+      }
+      const chunks: Uint8Array[] = []
+      let total = 0
+      for (;;) {
+        let part: Awaited<ReturnType<typeof reader.read>>
+        try {
+          part = await Promise.race([reader.read(), deadline])
+        } catch {
+          if (controller.signal.aborted) throw timeoutError()
+          throw driverError({
+            code: 'unavailable',
+            retryable: true,
+            message: 'the managed Pi archive stream could not be read',
+            remediation: { action: 'managedPi.install.retry' },
+          })
+        }
+        if (part.done) break
+        if (!part.value) continue
+        total += part.value.byteLength
+        if (total > MANAGED_PI_ARCHIVE_MAX_BYTES) {
+          throw driverError({
+            code: 'limit_exceeded',
+            retryable: false,
+            message: `the pinned managed Pi archive exceeds the ${MANAGED_PI_ARCHIVE_MAX_BYTES}-byte cap`,
+          })
+        }
+        chunks.push(part.value)
+      }
+      if (total === 0) {
+        throw driverError({
+          code: 'unavailable',
+          retryable: true,
+          message: 'the pinned managed Pi release endpoint served an empty archive',
+          remediation: { action: 'managedPi.install.retry' },
+        })
+      }
+      const bytes = new Uint8Array(total)
+      let offset = 0
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      return { bytes, origin: 'network', declaredVersion: MANAGED_PI_PINNED_VERSION }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      if (reader) void reader.cancel().catch(() => undefined)
     }
-    if (total === 0) {
-      throw driverError({
-        code: 'unavailable',
-        retryable: true,
-        message: 'the pinned managed Pi release endpoint served an empty archive',
-        remediation: { action: 'managedPi.install.retry' },
-      })
-    }
-    const bytes = new Uint8Array(total)
-    let offset = 0
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return { bytes, origin: 'network', declaredVersion: MANAGED_PI_PINNED_VERSION }
   }
 
   /** The production source chain. Never throws: every failure is a typed
@@ -516,14 +546,32 @@ export function createManagedPiDriver(input: ManagedPiDriverInput): ManagedPiDri
 
   /** The drift self-check: a ready record is only a cache-hit when the
    * on-disk installation still declares the pinned version. */
-  function installationMatchesPin(): boolean {
+  async function installationMatchesPin(): Promise<boolean> {
     const target = join(installRoot, MANAGED_PI_PINNED_VERSION)
-    if (!existsSync(join(target, 'pi'))) return false
-    return installedManifestVersion(target) === MANAGED_PI_PINNED_VERSION
+    if (!existsSync(join(target, executableName))) return false
+    return (
+      installedManifestVersion(target) === MANAGED_PI_PINNED_VERSION &&
+      Boolean(
+        distribution &&
+        (await verifyManagedPiTree(target, distribution.manifestSha256, { windows }))
+      )
+    )
   }
 
   async function runEnsure(): Promise<ManagedPiStatus> {
     const record = load()
+    // Check before the cache-hit path too: a prior record cannot enable an unsupported platform.
+    if (!managedPiPlatformSupported(process.platform)) {
+      throw fail(
+        record,
+        driverError({
+          code: 'capability_unavailable',
+          retryable: false,
+          message: `platform ${process.platform} has no managed Pi build`,
+          remediation: { action: 'managedPi.status' },
+        })
+      )
+    }
     // Cached-and-current is the steady state: no writes, no probing, no
     // network — the pinned resolution is entirely local and deterministic.
     // The record alone is not trusted: the on-disk installation must still
@@ -533,7 +581,7 @@ export function createManagedPiDriver(input: ManagedPiDriverInput): ManagedPiDri
     // claiming `ready` through a failed heal).
     let driftDetected = false
     if (record.state === 'ready' && record.resolvedVersion === MANAGED_PI_PINNED_VERSION) {
-      if (installationMatchesPin()) return status()
+      if (await installationMatchesPin()) return status()
       driftDetected = true
     }
 
@@ -653,8 +701,22 @@ export function createManagedPiDriver(input: ManagedPiDriverInput): ManagedPiDri
     const staging = join(installRoot, `.staging-${process.pid}-${randomBytes(4).toString('hex')}`)
     const target = join(installRoot, MANAGED_PI_PINNED_VERSION)
     try {
-      mkdirSync(staging, { recursive: true, mode: 0o700 })
-      writeFileSync(join(staging, 'pi'), source.bytes, { mode: 0o700 })
+      if (!distribution) throw new Error('No standalone Pi distribution for this host')
+      mkdirSync(installRoot, { recursive: true, mode: 0o700 })
+      const archivePath = `${staging}.${windows ? 'zip' : 'tar.gz'}`
+      try {
+        writeFileSync(archivePath, source.bytes, { mode: 0o600, flag: 'wx' })
+        await stageManagedPi({
+          archive: archivePath,
+          sha256: distribution.sha256,
+          version: MANAGED_PI_PINNED_VERSION,
+          destination: staging,
+          manifestSha256: distribution.manifestSha256,
+          format: windows ? 'zip' : 'tar.gz',
+        })
+      } finally {
+        rmSync(archivePath, { force: true })
+      }
       writeFileSync(
         join(staging, 'manifest.json'),
         JSON.stringify({
@@ -725,7 +787,7 @@ export function createManagedPiDriver(input: ManagedPiDriverInput): ManagedPiDri
       )
     }
 
-    const executableIdentity = join(target, 'pi')
+    const executableIdentity = join(target, executableName)
     const ready: StoredManagedPi = {
       scope: input.scope,
       state: 'ready',

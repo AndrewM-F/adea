@@ -40,7 +40,7 @@ import {
   requestNativeChatNotification,
   type NativeNotificationRequest,
 } from '../shell/src/notifications/harness-run-notifications'
-import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
+import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
 import type { HarnessDiscoverySource } from '../shell/src/dev-runtime/discovery/types'
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
@@ -66,9 +66,6 @@ const SESSION = {
   sessionId: 'sess-harness-0000-0000-0002',
   expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
 }
-
-const PINNED_ARCHIVE = new TextEncoder().encode('adea-managed-pi-placeholder-archive-v1')
-const DEFAULT_ARCHIVE = () => Promise.resolve(PINNED_ARCHIVE)
 
 function fakeCloudVerifier(): DesktopIdentityVerifier {
   return {
@@ -181,8 +178,7 @@ type Boot = {
 
 async function boot(
   options: {
-    archiveResolver?: (version: string) => Promise<Uint8Array | null>
-    probeHost?: () => Promise<{ supported: boolean; reason?: string }>
+    onInstall?: () => Promise<void>
     seedAcpInstallation?: Parameters<typeof seedInventoryConnection>[2]
     publish?: (event: string, payload: unknown) => void
     discoverySources?: readonly HarnessDiscoverySource[]
@@ -227,12 +223,10 @@ async function boot(
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createManagedPiDriver({
+    managedPi: createTestManagedPiDriver({
       scope: SCOPE_A,
-      dataDir,
       installRoot: join(dataDir, 'managed-pi-install'),
-      ...(options.archiveResolver ? { resolvePinnedArchive: options.archiveResolver } : {}),
-      ...(options.probeHost ? { probeHost: options.probeHost } : {}),
+      ...(options.onInstall ? { onInstall: options.onInstall } : {}),
     }),
     acpDriver: noopAcpDriver,
     ...(options.publish ? { publish: options.publish } : {}),
@@ -329,7 +323,7 @@ function errorCode(reply: DevReply): string {
 
 describe('harness preferences and the root default (#400)', () => {
   test('a clean desktop resolves managed Pi as the enabled global default', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
@@ -353,7 +347,7 @@ describe('harness preferences and the root default (#400)', () => {
   }, 60_000)
 
   test('launchDefault launches the managed root default and is idempotent', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
@@ -401,10 +395,7 @@ describe('harness preferences and the root default (#400)', () => {
   }, 60_000)
 
   test('with no managed Pi and no user preference the typed gap names the install remediation', async () => {
-    const shell = await boot({
-      archiveResolver: () => Promise.resolve(null),
-      probeHost: () => Promise.resolve({ supported: false, reason: 'no toolchain' }),
-    })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const session = await createSession(shell.host(), channel)
@@ -436,7 +427,6 @@ describe('harness preferences and the root default (#400)', () => {
   test('a user preference becomes the authoritative default; reset restores managed-Pi-first', async () => {
     const installationId = randomUUID()
     const shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       seedAcpInstallation: { id: installationId },
     })
     try {
@@ -594,9 +584,8 @@ describe('harness preferences and the root default (#400)', () => {
     const installationId = randomUUID()
     let bootstrapCalls = 0
     const shell = await boot({
-      archiveResolver: async () => {
+      onInstall: async () => {
         bootstrapCalls += 1
-        return DEFAULT_ARCHIVE()
       },
       seedAcpInstallation: { id: installationId },
     })
@@ -652,7 +641,6 @@ describe('harness preferences and the root default (#400)', () => {
   test('a disabled default is never auto-launched; resolution falls back to the root default', async () => {
     const installationId = randomUUID()
     const shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       seedAcpInstallation: { id: installationId },
     })
     try {
@@ -694,7 +682,6 @@ describe('harness preferences and the root default (#400)', () => {
     const authRequired = randomUUID()
     const unhealthy = randomUUID()
     const shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       seedAcpInstallation: { id: authRequired, auth: 'required' },
     })
     try {
@@ -798,7 +785,6 @@ describe('preference reset-to-defaults contract (#400 residue)', () => {
   test('scope-wide reset clears the whole stored overlay; nothing but managed-Pi-first remains', async () => {
     const installationId = randomUUID()
     const shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       seedAcpInstallation: { id: installationId },
     })
     try {
@@ -853,7 +839,6 @@ describe('preference reset-to-defaults contract (#400 residue)', () => {
   test('per-project reset clears only that project slice; global defaults persist', async () => {
     const installationId = randomUUID()
     const shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       seedAcpInstallation: { id: installationId },
     })
     try {
@@ -895,7 +880,7 @@ describe('preference reset-to-defaults contract (#400 residue)', () => {
   }, 60_000)
 
   test('reset without any stored preference is an idempotent no-op', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
@@ -977,7 +962,6 @@ describe('observed run status through the gate (#400)', () => {
     })
 
     shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       publish: (event, payload) => {
         published.push({ event, payload })
         publisher.onPublishedEvent(event, payload)
@@ -1024,7 +1008,7 @@ describe('observed run status through the gate (#400)', () => {
   }, 60_000)
 
   test('legal transitions apply, stamp completion, and feed the canonical event stream', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const { session, run } = await launchFirst(shell, channel)
@@ -1099,7 +1083,7 @@ describe('observed run status through the gate (#400)', () => {
   }, 60_000)
 
   test('illegal transitions, terminal reruns, and gate negatives fail closed', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const { session, run } = await launchFirst(shell, channel)
@@ -1204,9 +1188,8 @@ describe('harness default and session override independence (#1211)', () => {
     const traditional = randomUUID()
     let bootstrapCalls = 0
     const shell = await boot({
-      archiveResolver: async () => {
+      onInstall: async () => {
         bootstrapCalls += 1
-        return DEFAULT_ARCHIVE()
       },
       seedAcpInstallation: { id: traditional },
     })
@@ -1252,7 +1235,6 @@ describe('harness default and session override independence (#1211)', () => {
   test('an explicit session override and a model-only launch never rewrite the stored default or its model', async () => {
     const traditional = randomUUID()
     const shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       seedAcpInstallation: { id: traditional },
     })
     try {
@@ -1340,7 +1322,6 @@ describe('harness default and session override independence (#1211)', () => {
   test('switching the default keeps each harness model; a disabled default never lends its model to the root default', async () => {
     const traditional = randomUUID()
     const shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       seedAcpInstallation: { id: traditional },
     })
     try {
@@ -1460,7 +1441,7 @@ describe('device-wide default harness', () => {
   }
 
   test('reads, sets and clears behind a version fence and rejects unknown families', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const empty = okValue(
@@ -1511,7 +1492,6 @@ describe('device-wide default harness', () => {
     const claude = randomUUID()
     const codex = randomUUID()
     const shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       seedAcpInstallation: { id: claude, family: 'claude-code' },
     })
     try {
@@ -1567,7 +1547,7 @@ describe('device-wide default harness', () => {
   }, 60_000)
 
   test('a device default that is not installed here refuses typed instead of launching another harness', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
@@ -1685,7 +1665,7 @@ describe('device default launch against a moving world', () => {
 
   test('a session archived while discovery runs launches nothing', async () => {
     const { source, state } = gatedSource()
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE, discoverySources: [source] })
+    const shell = await boot({ discoverySources: [source] })
     try {
       const channel = await shell.openChannel()
       const session = await createSession(shell.host(), channel)
@@ -1714,7 +1694,7 @@ describe('device default launch against a moving world', () => {
 
   test('a default that changes while discovery runs asks for a fresh launch', async () => {
     const { source, state } = gatedSource()
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE, discoverySources: [source] })
+    const shell = await boot({ discoverySources: [source] })
     try {
       const channel = await shell.openChannel()
       const session = await createSession(shell.host(), channel)
@@ -1735,7 +1715,6 @@ describe('device default launch against a moving world', () => {
   test('an installation the user disabled is not launched as the device default', async () => {
     const codex = randomUUID()
     const shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       seedAcpInstallation: { id: codex, family: 'codex' },
     })
     try {

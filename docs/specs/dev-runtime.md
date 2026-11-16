@@ -6491,8 +6491,10 @@ The URL embeds the exact pinned version — the driver never asks a server what
 pinned version" → bundled archive (packaged app dir) → data-dir cache → one
 bounded fetch of the pinned URL. A network download is hard-capped, deadline-
 bounded, and persisted into the cache only AFTER it passes digest
-verification, so the cache holds only verified pinned archives and a
-re-ensure never refetches. Every install writes a staging directory and
+verification. The 128 MiB cap matches the archive installer, and the deadline
+covers response headers and the complete body; a stalled request or body is
+cancelled and reported as a retryable timeout. The cache holds only verified pinned archives and a
+re-ensure never refetches. The standalone distribution is extracted only after path/type and expansion-limit validation, its pinned resource-tree manifest is checked, and a bounded offline executable version probe must match the pin before readiness. Managed Pi is supported on pinned macOS and Linux targets, using their tarballs and `pi`. Windows is explicitly unsupported: the installer reports the capability unavailable, Windows staging contains no managed Pi archive, and release inspection rejects an archive there while retaining every other payload check. The Windows pin and ZIP validation remain for future native qualification and do not enable installation. Every install writes a staging directory and
 atomically renames into place; a failed install/update rolls back to the
 previous managed installation, and user-managed Pi locations are never read
 or written.
@@ -6539,7 +6541,7 @@ installation as the typed gap carrying the install remediation.
 The managed Pi is also a registered **component of the packaged manifest**
 (#185 follow-up, "Local stack supervision"): the manifest entry carries the
 driver's build-time pin (pinned version, pinned archive digest — the
-installed executable is the digest-verified archive bytes written verbatim),
+installed executable has a separate SHA-256 from its standalone distribution archive),
 a `managed-data-dir` install kind with the data-dir-relative install label,
 the process health probe over the engine's own launch, startup phase 1, no
 adoption protocol (the driver owns install and the launch path, so there is

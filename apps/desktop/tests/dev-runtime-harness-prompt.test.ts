@@ -42,7 +42,7 @@ import {
   writeStdinRecorder,
   type TestCore,
 } from './fixtures/real-core'
-import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
+import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
 import type {
   AcpLaneDriver,
   AcpPromptDeliveryResult,
@@ -68,9 +68,6 @@ const SESSION = {
   sessionId: 'sess-prompt-0000-0000-0001',
   expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
 }
-
-const PINNED_ARCHIVE = new TextEncoder().encode('adea-managed-pi-placeholder-archive-v1')
-const DEFAULT_ARCHIVE = () => Promise.resolve(PINNED_ARCHIVE)
 
 const WORKTREE_ID = '00000000-0000-4000-8000-0000000000bb'
 const PROJECT_ID = '00000000-0000-4000-8000-0000000000aa'
@@ -229,11 +226,9 @@ async function boot(
     shellDetection: testShellDetection(recorder.shell),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createManagedPiDriver({
+    managedPi: createTestManagedPiDriver({
       scope: SCOPE_A,
-      dataDir,
       installRoot: join(dataDir, 'managed-pi-install'),
-      resolvePinnedArchive: DEFAULT_ARCHIVE,
     }),
     ...(options.acpDriver ? { acpDriver: options.acpDriver } : {}),
     checkpointRestoreAdapter: options.checkpointRestoreAdapter,

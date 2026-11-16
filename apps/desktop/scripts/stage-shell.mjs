@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { readCorePin, stageHerdrCore } from './herdr-core.mjs'
+import { stageManagedPiBundle } from './stage-managed-pi.mjs'
 
 const desktopRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 export const shellRoot = join(desktopRoot, 'shell')
@@ -28,6 +29,7 @@ export async function stageShellBuildInputs(env = process.env) {
     ),
     join(shellRoot, 'build', 'update-helper.js')
   )
+  await stageManagedPiBundle({ shellRoot, target: env.ADEA_CORE_TARGET || undefined })
   await stagePiHostBundle()
   stageDictationHelper(env)
 }
