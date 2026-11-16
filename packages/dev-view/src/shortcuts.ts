@@ -165,6 +165,7 @@ export const shortcutRegistry: readonly ShortcutEntry[] = [
     shift: true,
     key: 'f',
   },
+  { id: 'dev.quick-open', label: 'Open a file', scope: 'dev', mod: true, key: 'p' },
   {
     id: 'dev.new-worktree',
     label: 'New worktree',

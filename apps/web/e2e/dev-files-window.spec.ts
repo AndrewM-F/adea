@@ -5,7 +5,7 @@ test.use({ headless: true })
 
 const harnessPath = '/__dev-files-window'
 const totalFiles = 1_200
-const rowHeight = 28
+const rowHeight = 24
 
 async function mountFilesPane(page: Page) {
   await page.setViewportSize({ width: 960, height: 720 })
@@ -257,9 +257,8 @@ test('Quick Open keeps fuzzy ordering, keyboard selection, file identity, and fo
   const reopened = page.getByRole('region', { name: 'Quick open' })
   const reopenedInput = reopened.getByRole('textbox', { name: 'Quick open' })
   await reopenedInput.fill('no-loaded-file-matches')
-  await expect(reopened.getByRole('status')).toHaveText(
-    'No match in loaded files. Expand more folders.'
-  )
+  // The fixture host has no `dev.files.find`, so quick open keeps to the loaded folders.
+  await expect(reopened.getByRole('status')).toHaveText('No match in loaded files')
   await reopenedInput.press('Escape')
   await expect(reopened).toBeHidden()
   await expect(opener).toBeFocused()

@@ -13,6 +13,7 @@ import { ChatUsage } from './chat-usage'
 import type { ChatDraftValue } from './model'
 import type { ChatDraftIdentity as ScopedChatDraftIdentity } from './draft'
 import { chatComposerDisabledReason } from './composer-availability'
+import { listenInsertText } from '../insert-text'
 import { ChatFollowUps, followUpsReady, type FollowUpsBinding } from './chat-follow-ups'
 import {
   attachmentsVisible,
@@ -399,27 +400,46 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     }
   }
 
+  function changeDraft(nextDraft: Parameters<typeof normalizeChatDraft>[0]): void {
+    const normalized = normalizeChatDraft(nextDraft)
+    localDraftRevision += 1
+    setDraft(normalized)
+    props.onDraftChange?.(normalized, {
+      runtimeSessionId: props.conversation.runtimeSessionId,
+      generation: props.conversation.generation,
+      scopeKey: chatDraftScopeKey(props.conversation.scope),
+    })
+  }
+
+  /** "Add to agent" from Files: the mention goes at the end of the draft, on its own word. */
+  function insertFromWorkspace(section: HTMLElement, text: string): void {
+    if (disabledReason() !== undefined || sending()) return
+    const current = draft()
+    const separator = current.text.length === 0 || /\s$/.test(current.text) ? '' : ' '
+    changeDraft({ text: `${current.text}${separator}${text}`, blocks: current.blocks })
+    const input = section.querySelector<HTMLTextAreaElement>('textarea')
+    if (!input) return
+    input.focus()
+    const end = input.value.length
+    input.setSelectionRange(end, end)
+  }
+
   return (
     <section
       class="border-t border-border bg-background px-4 py-3"
       aria-label="Chat composer"
       data-chat-composer=""
+      data-insert-text=""
+      ref={(element) =>
+        onCleanup(listenInsertText(element, (text) => insertFromWorkspace(element, text)))
+      }
     >
       <AtomicChatComposer
         value={draft().text}
         pasteTokens={{
           blocks: draft().blocks,
           createBlockId: props.createPasteBlockId,
-          onChange: (nextDraft) => {
-            const normalized = normalizeChatDraft(nextDraft)
-            localDraftRevision += 1
-            setDraft(normalized)
-            props.onDraftChange?.(normalized, {
-              runtimeSessionId: props.conversation.runtimeSessionId,
-              generation: props.conversation.generation,
-              scopeKey: chatDraftScopeKey(props.conversation.scope),
-            })
-          },
+          onChange: changeDraft,
         }}
         onSubmit={submit}
         resetKey={currentDraftKey()}

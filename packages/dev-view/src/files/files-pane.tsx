@@ -20,16 +20,25 @@ import {
   onCleanup,
   type JSX,
 } from 'solid-js'
+import { AtSign, Columns2, CopyPlus, Ellipsis, FolderPlus, X } from 'lucide-solid'
 
 import type { DevRuntimeService } from '../platform'
 import {
+  ancestorsOf,
+  createTargetFolder,
+  entryNameProblem,
   fuzzyQuickOpen,
-  markerBadge,
+  indexNodes,
   markerMap,
   mergeListing,
+  parseQuickOpenQuery,
+  replaceDirectoryListing,
+  tintMap,
   visibleRows,
+  withRecentFirst,
   type FileTreeNode,
   type ModificationMarker,
+  type VisibleRow,
 } from './files-model'
 import { filesPreferences, subscribeFilesPreferences } from './files-preferences'
 import { RowGeometry, rowWindow } from './row-window'
@@ -64,6 +73,21 @@ import {
   type TreeItemDescriptor,
 } from '@adea-ai/ui/components/composites/tree'
 import { VirtualWindow } from '@adea-ai/ui/components/layout/virtual-window'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@adea-ai/ui/components/ui/context-menu'
+import { AGENT_PATH_DRAG_TYPE, agentPathMention } from '../insert-text'
 
 /**
  * The host's way to open a file outside the app (desktop only). `openerFor` names the editor to
@@ -91,16 +115,50 @@ export type FilesPaneProps = Readonly<{
    */
   openPath?: string
   /** Raised when the user opens a file; the central editor leaf consumes it. */
-  onOpenFile?: (file: {
-    worktreeId: string
-    generation: number
-    relativePath: string
-    identity: FileEntry['identity']
-    rootIdentity: WorktreeContext['rootIdentity']
-  }) => void
+  onOpenFile?: (file: FilesOpenRequest) => void
+  /** Files opened recently in this worktree, newest first: quick open lists them first. */
+  recentPaths?: readonly string[]
+  /** Hands the host a way to open quick open (Cmd/Ctrl+P from anywhere in the Dev view). */
+  registerQuickOpen?: (open: () => void) => () => void
+  /**
+   * Mentions a path to the session's agent (the chat in front, else the focused terminal) and
+   * says whether one took it. Absent, rows offer no "Add to agent".
+   */
+  onAddToAgent?: (relativePath: string) => boolean
 }>
 
+/** The menu parts a row's actions render with: the row's More menu, or the tree's right-click menu. */
+type RowMenuParts = Readonly<{
+  Item: typeof DropdownMenuItem | typeof ContextMenuItem
+  Separator: typeof DropdownMenuSeparator | typeof ContextMenuSeparator
+}>
+
+/**
+ * A file to open in the editor. `pin` keeps its tab (a double click, quick open, a new file);
+ * without it the file opens in the preview tab the next file replaces. `line` and `column`
+ * (1-based) put the cursor on a search hit or a `path:line` quick-open query.
+ */
+export type FilesOpenRequest = Readonly<{
+  worktreeId: string
+  generation: number
+  relativePath: string
+  identity: FileEntry['identity']
+  rootIdentity: WorktreeContext['rootIdentity']
+  pin?: boolean
+  line?: number
+  column?: number
+  /** Open in a new editor pane beside the current one ("Open to the side"). */
+  side?: boolean
+}>
+
+/** The page the quick-open box asks the host for (`dev.files.find`). */
+const FIND_LIMIT = 50
+const FIND_DEBOUNCE_MS = 120
+
 const LIST_PAGE = 500
+/** The inline new-entry row's id: no real path contains a NUL. */
+const PENDING_ROW_ID = '\u0000new'
+
 /** First re-check while the selected session's worktree is not ready yet; doubles up to the cap. */
 const NOT_READY_RETRY_MS = 1_500
 const NOT_READY_RETRY_MAX_MS = 15_000
@@ -142,6 +200,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   const scope = () => props.runtime.preferenceScope?.()
   const [worktree, setWorktree] = createSignal<WorktreeContext | undefined>()
   const [nodes, setNodes] = createSignal<readonly FileTreeNode[]>([])
+  const nodeIndex = createMemo(() => indexNodes(nodes()))
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
   const [filter, setFilter] = createSignal('')
   // Content search is a separate result set from the listing filter: the
@@ -166,11 +225,18 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   >(emptyStatusCache(0))
   const markers = (): ReadonlyMap<string, ModificationMarker> =>
     markerCache().value ?? EMPTY_MARKERS
+  // Changed files tint their names, and folders the strongest change below them.
+  const tints = createMemo(() => tintMap(markers()))
   const [notice, setNotice] = createSignal<string | undefined>()
   const [statusTruncated, setStatusTruncated] = createSignal(false)
   const [confirmDelete, setConfirmDelete] = createSignal<string | undefined>()
-  const [creating, setCreating] = createSignal(false)
+  // Inline create (Zed and Terax): an input row appears inside the folder the new entry goes to.
+  const [creating, setCreating] = createSignal<
+    Readonly<{ folder: string; kind: 'file' | 'directory' }> | undefined
+  >()
   const [newName, setNewName] = createSignal('')
+  // Folders whose listing this pane holds, so a change on disk re-lists exactly those.
+  const listed = new Set<string>()
   // Rename flow (#399 residue): plain rename first; a named-collision
   // refusal arms the explicit plan/commit overwrite confirm.
   const [renaming, setRenaming] = createSignal<string | undefined>()
@@ -226,8 +292,12 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       const context = worktree()
       if (!context) return
       const decision = pushInvalidationDecision(context, event)
-      if (decision === 'invalidate') scheduleMarkerRefresh()
-      else if (decision === 'refence') void refresh()
+      // The worktree changed on disk: re-list the folders on screen as well as the markers, so
+      // files an agent or a terminal makes, renames or deletes show up without a Refresh.
+      if (decision === 'invalidate') {
+        scheduleMarkerRefresh()
+        void relistLoaded()
+      } else if (decision === 'refence') void refresh()
     })
   }
   onCleanup(() => disposePush?.())
@@ -250,13 +320,14 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     if (markerTimer !== undefined) clearTimeout(markerTimer)
     markerTimer = undefined
     setWorktree(undefined)
+    listed.clear()
     setNodes([])
     setExpanded(new Set<string>())
     setMarkerCache(emptyStatusCache<ReadonlyMap<string, ModificationMarker>>(0))
     setStatusTruncated(false)
     setNotice(undefined)
     setConfirmDelete(undefined)
-    setCreating(false)
+    setCreating(undefined)
     setNewName('')
     setRenaming(undefined)
     setOverwriteTarget(undefined)
@@ -318,6 +389,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       if (token !== loadToken) return
       setNodes(tree.nodes)
       setExpanded(tree.expanded)
+      listed.clear()
+      for (const folder of ['', ...tree.expanded]) listed.add(folder)
     } catch (reply) {
       if (token !== loadToken) return
       setWorktree(undefined)
@@ -342,13 +415,13 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     body: Record<string, unknown>
   ) => executeOperation<T>(props.runtime, activeScope, operation, body, rootTarget(context))
 
-  /** Every browsable entry of one directory, following its cursor. */
+  /** One folder's complete listing, every page of it. */
   async function listDirectory(
     context: WorktreeContext,
     relativePath: string
-  ): Promise<readonly FileEntry[]> {
+  ): Promise<readonly FileEntry[] | undefined> {
     const activeScope = scope()
-    if (!activeScope) return []
+    if (!activeScope) return undefined
     const entries: FileEntry[] = []
     let cursor: string | undefined
     do {
@@ -365,14 +438,73 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           ...(filesPreferences().showHidden ? {} : { includeHidden: false }),
         }
       )
-      // Git's own bookkeeping folder (or, in a session worktree, its one-line pointer file) is not
-      // something to browse or edit from here; it would only invite a stray edit.
-      for (const entry of page.items) {
+      // Git's own bookkeeping folder (or, in a session worktree, its one-line pointer file) is
+      // not something to browse or edit from here; it would only invite a stray edit.
+      for (const entry of page.items)
         if (entry.path.relativePath.split('/').at(-1) !== '.git') entries.push(entry)
-      }
       cursor = page.nextCursor
-    } while (cursor)
+    } while (cursor !== undefined)
     return entries
+  }
+
+  async function loadDirectory(context: WorktreeContext, relativePath: string): Promise<void> {
+    const entries = await listDirectory(context, relativePath)
+    if (!entries || worktree() !== context) return
+    listed.add(relativePath)
+    setNodes((current) => replaceDirectoryListing(current, relativePath, entries))
+  }
+
+  // Re-lists every folder the pane holds, parents first, keeping what is expanded. One pass at a
+  // time: a burst of changes during a pass runs one more pass after it, not one per change.
+  let relisting: Promise<void> | undefined
+  let relistAgain = false
+  async function relistLoaded(): Promise<void> {
+    if (relisting) {
+      relistAgain = true
+      return relisting
+    }
+    relisting = (async () => {
+      do {
+        relistAgain = false
+        const context = worktree()
+        if (!context) return
+        const folders = [...listed].toSorted(
+          (left, right) => left.split('/').length - right.split('/').length
+        )
+        for (const folder of folders) {
+          if (folder !== '' && !nodeIndex().has(folder)) {
+            // Gone with a parent that was re-listed first.
+            listed.delete(folder)
+            continue
+          }
+          try {
+            await loadDirectory(context, folder)
+          } catch {
+            listed.delete(folder)
+          }
+        }
+        // Folders that disappeared stop being expanded, so recreating one starts it closed.
+        const index = nodeIndex()
+        setExpanded((current) => {
+          const kept = [...current].filter((path) => index.has(path))
+          return kept.length === current.size ? current : new Set(kept)
+        })
+      } while (relistAgain)
+    })()
+    try {
+      await relisting
+    } finally {
+      relisting = undefined
+    }
+  }
+
+  /** After a create, rename, copy or delete: the folder it happened in, re-listed. */
+  async function relistFolderOf(relativePath: string): Promise<void> {
+    const context = worktree()
+    if (!context) return
+    const end = relativePath.lastIndexOf('/')
+    await loadDirectory(context, end === -1 ? '' : relativePath.slice(0, end))
+    void refreshMarkers()
   }
 
   /**
@@ -392,7 +524,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       }
       return true
     })
-    const [root, ...listed] = await Promise.all([
+    const [root, ...listings] = await Promise.all([
       listDirectory(context, ''),
       ...reachable.map((path) =>
         listDirectory(context, path).catch((): readonly FileEntry[] | undefined => undefined)
@@ -401,24 +533,17 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     let tree = mergeListing([], root ?? [])
     const open = new Set<string>()
     const order = reachable
-      .map((path, at) => ({ path, entries: listed[at] }))
+      .map((path, at) => ({ path, entries: listings[at] }))
       .toSorted((left, right) => depthOf(left.path) - depthOf(right.path))
     for (const { path, entries } of order) {
       const parent = path.lastIndexOf('/')
       // A folder whose parent did not list (or is gone) is not reachable any more.
       if (!entries || (parent !== -1 && !open.has(path.slice(0, parent)))) continue
-      if (!findNode(tree, path)) continue
+      if (!indexNodes(tree).has(path)) continue
       tree = mergeListing(tree, entries)
       open.add(path)
     }
     return { nodes: tree, expanded: open }
-  }
-
-  async function loadDirectory(context: WorktreeContext, relativePath: string): Promise<void> {
-    const browsable = await listDirectory(context, relativePath)
-    // The worktree moved on while this read was in flight: its entries belong to another tree.
-    if (worktree() !== context) return
-    setNodes((current) => mergeListing(current, browsable))
   }
 
   async function refreshMarkers(context = worktree()): Promise<void> {
@@ -465,7 +590,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       setExpanded(next)
       return
     }
-    if (node.children.length === 0) {
+    if (!listed.has(node.relativePath)) {
       try {
         await loadDirectory(context, node.relativePath)
       } catch (reply) {
@@ -486,6 +611,12 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     setNotice(undefined)
     setContextVersion((version) => version + 1)
     await currentLoad
+  }
+
+  /** The Refresh button: re-list what is on screen, keeping folders open. */
+  async function refreshInPlace(): Promise<void> {
+    setNotice(undefined)
+    await Promise.all([relistLoaded(), refreshMarkers()])
   }
 
   async function searchContents(value: string): Promise<void> {
@@ -523,7 +654,10 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     }
   }
 
-  async function openFile(node: FileTreeNode): Promise<void> {
+  function openFile(
+    node: FileTreeNode,
+    options: Readonly<{ pin?: boolean; line?: number; column?: number; side?: boolean }> = {}
+  ): void {
     const context = worktree()
     if (!context || !node.identity || !props.onOpenFile) return
     props.onOpenFile({
@@ -532,6 +666,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       relativePath: node.relativePath,
       identity: node.identity,
       rootIdentity: context.rootIdentity,
+      ...options,
     })
   }
 
@@ -554,26 +689,59 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     }
   }
 
-  async function createFile(): Promise<void> {
+  /** Opens the inline name row inside the folder a new entry goes to: the focused folder, or the
+   *  folder of the focused file, or the root. */
+  async function beginCreate(
+    kind: 'file' | 'directory',
+    at: FileTreeNode | 'root' | undefined = undefined
+  ): Promise<void> {
+    const context = worktree()
+    if (!context) return
+    setNotice(undefined)
+    const active = activeRowId()
+    const folder = createTargetFolder(
+      at === 'root' ? undefined : (at ?? (active === null ? undefined : nodeIndex().get(active)))
+    )
+    if (folder !== '' && !expanded().has(folder)) {
+      const node = nodeIndex().get(folder)
+      if (node) await toggleDirectory(node)
+    }
+    setNewName('')
+    setCreating({ folder, kind })
+  }
+
+  function cancelCreate(): void {
+    setCreating(undefined)
+    setNewName('')
+  }
+
+  async function commitCreate(): Promise<void> {
     const context = worktree()
     const activeScope = scope()
+    const target = creating()
     const name = newName().trim()
-    if (!context || !activeScope || name.length === 0) return
-    if (name.includes('/') || name.includes('\\') || name.startsWith('.')) {
-      setNotice('file names must be plain names without separators')
+    if (!context || !activeScope || !target) return
+    const problem = entryNameProblem(name)
+    if (problem) {
+      setNotice(problem)
       return
     }
+    const relativePath = target.folder === '' ? name : `${target.folder}/${name}`
     try {
       await exec(context, activeScope, 'dev.files.create', {
         worktreeId: context.worktreeId,
-        path: pathIn(context, name),
-        kind: 'file',
-        content: new TextEncoder().encode(''),
+        path: pathIn(context, relativePath),
+        kind: target.kind,
+        ...(target.kind === 'file' ? { content: new TextEncoder().encode('') } : {}),
         failIfExists: true,
       })
-      setCreating(false)
-      setNewName('')
-      await refresh()
+      cancelCreate()
+      setNotice(undefined)
+      await relistFolderOf(relativePath)
+      setActiveRowId(relativePath)
+      // A new file opens to be written, in a tab that stays (Zed's auto_open.on_create).
+      const node = nodeIndex().get(relativePath)
+      if (target.kind === 'file' && node) openFile(node, { pin: true })
     } catch (reply) {
       setNotice(describeError(reply))
     }
@@ -599,7 +767,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         expectedIdentity: node.identity,
         confirmationId: `files-delete-${node.relativePath}`,
       })
-      await refresh()
+      await relistFolderOf(node.relativePath)
     } catch (reply) {
       setNotice(describeError(reply))
     }
@@ -622,8 +790,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     const from = renaming()
     const name = renameValue().trim()
     if (!context || !activeScope || !from || name.length === 0) return
-    if (name.includes('/') || name.includes('\\') || name.startsWith('.')) {
-      setNotice('names must be plain names without separators')
+    const problem = entryNameProblem(name)
+    if (problem) {
+      setNotice(problem)
       return
     }
     const parent = from.includes('/') ? from.slice(0, from.lastIndexOf('/') + 1) : ''
@@ -633,12 +802,13 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         worktreeId: context.worktreeId,
         from: pathIn(context, from),
         to: pathIn(context, to),
-        expectedIdentity: findNode(nodes(), from)?.identity,
+        expectedIdentity: nodeIndex().get(from)?.identity,
         failIfExists: true,
       })
       setRenaming(undefined)
       setOverwriteTarget(undefined)
-      await refresh()
+      await relistFolderOf(to)
+      setActiveRowId(to)
     } catch (reply) {
       const code = (reply as { error?: { code?: string } })?.error?.code
       if (code === 'path_collision') {
@@ -695,7 +865,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       })
       setRenaming(undefined)
       setOverwriteTarget(undefined)
-      await refresh()
+      await relistFolderOf(to)
     } catch (reply) {
       setNotice(describeError(reply))
     }
@@ -796,29 +966,160 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         rootTarget(context)
       )
       setNotice(undefined)
-      await refresh()
+      // The summary is the deleted folder, or "from → to" for a copy beside it.
+      await relistFolderOf(pending.summary.split(' → ')[0] ?? pending.summary)
     } catch (reply) {
       setNotice(describeError(reply))
     }
   }
 
-  // Quick-open (#399 residue): a keyboard-first file picker (Ctrl/Cmd+P) over
-  // the currently loaded paths, ranked fuzzily, opening through the same
-  // onOpenFile path as tree selection. Bounded to 20 results.
+  // ── Row menu: the row's More button and the tree's right-click menu ─────────
+
+  // The row whose More menu is open keeps its actions shown; the row right-clicked names the
+  // context menu's target (null: empty space under the rows, which offers root actions).
+  const [menuOpenFor, setMenuOpenFor] = createSignal<string | undefined>()
+  const [contextNode, setContextNode] = createSignal<FileTreeNode | null>(null)
+
+  /** What a row waits on before its confirming second press, if anything. */
+  function armedAction(node: FileTreeNode): 'delete' | 'copy' | undefined {
+    const pending = pendingTree()?.summary
+    if (confirmDelete() === node.relativePath || pending === node.relativePath) return 'delete'
+    if (pending === `${node.relativePath} → ${node.relativePath}-copy`) return 'copy'
+    return undefined
+  }
+
+  function disarm(): void {
+    setConfirmDelete(undefined)
+    setPendingTree(undefined)
+    setNotice(undefined)
+  }
+
+  function addToAgent(node: FileTreeNode): void {
+    if (props.onAddToAgent?.(node.relativePath) === false)
+      setNotice('Open a chat or terminal to add files to')
+  }
+
+  async function copyRelativePath(node: FileTreeNode): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(node.relativePath)
+    } catch {
+      setNotice('Clipboard unavailable')
+    }
+  }
+
+  /** One list of row actions for both menus, so right-click is never the only way to an action. */
+  function rowMenuItems(node: FileTreeNode, parts: RowMenuParts): JSX.Element {
+    const { Item, Separator } = parts
+    const folder = node.kind === 'directory'
+    const opener = () => props.externalOpen?.openerFor(node.relativePath)
+    return (
+      <>
+        <Show when={props.onAddToAgent}>
+          <Item onSelect={() => addToAgent(node)}>
+            <AtSign aria-hidden="true" />
+            Add to agent
+          </Item>
+        </Show>
+        <Show when={props.onOpenFile && !folder}>
+          <Item onSelect={() => openFile(node, { side: true })}>
+            <Columns2 aria-hidden="true" />
+            Open to the side
+          </Item>
+        </Show>
+        <Show when={props.externalOpen && !folder}>
+          <Item onSelect={() => void openExternally(node)}>
+            <ExternalLink aria-hidden="true" />
+            {opener() ? `Open in ${opener()!.label}` : 'Open with default app'}
+          </Item>
+        </Show>
+        <Item onSelect={() => void copyRelativePath(node)}>
+          <Copy aria-hidden="true" />
+          Copy path
+        </Item>
+        <Separator />
+        <Item onSelect={() => void beginCreate('file', node)}>
+          <FilePlus aria-hidden="true" />
+          New file
+        </Item>
+        <Item onSelect={() => void beginCreate('directory', node)}>
+          <FolderPlus aria-hidden="true" />
+          New folder
+        </Item>
+        <Separator />
+        <Item shortcut="F2" keyshortcuts="F2" onSelect={() => beginRename(node)}>
+          <Pencil aria-hidden="true" />
+          Rename
+        </Item>
+        <Show when={folder}>
+          <Item onSelect={() => void planTreeCopy(node)}>
+            <CopyPlus aria-hidden="true" />
+            Duplicate
+          </Item>
+        </Show>
+        <Item variant="destructive" onSelect={() => void deleteFile(node)}>
+          <Trash2 aria-hidden="true" />
+          Delete
+        </Item>
+      </>
+    )
+  }
+
   // Quick-open (#399 residue): a keyboard-first file picker (Ctrl/Cmd+P) over
   // the currently loaded paths, ranked fuzzily, opening through the same
   // onOpenFile path as tree selection. Bounded to 20 results.
   const [quickOpenOpen, setQuickOpenOpen] = createSignal(false)
   const [quickOpenQuery, setQuickOpenQuery] = createSignal('')
-  // Memos: the toolbar, the result list and its empty state all read the same
-  // ranking, and the flattened path list only changes when the tree does.
   // Only walked while a picker is showing; the tree changes on every expand.
   const loadedPaths = createMemo((): readonly string[] =>
     quickOpenOpen() || filter().length > 0 ? flattenPaths(nodes()) : []
   )
-  const quickOpenResults = createMemo((): readonly string[] =>
-    fuzzyQuickOpen(loadedPaths(), quickOpenQuery())
+  const quickOpenParsed = createMemo(() => parseQuickOpenQuery(quickOpenQuery()))
+  // Quick open searches the whole worktree through the host (`dev.files.find`, the same file set
+  // ripgrep walks); a host without it falls back to the folders already loaded here.
+  const [found, setFound] = createSignal<
+    Readonly<{ text: string; paths: readonly string[] }> | undefined
+  >()
+  const [findUnavailable, setFindUnavailable] = createSignal(false)
+  createEffect(
+    on(
+      () => (quickOpenOpen() ? quickOpenParsed().text : undefined),
+      (text) => {
+        if (text === undefined || text.length === 0 || findUnavailable()) return
+        const timer = setTimeout(() => void findPaths(text), FIND_DEBOUNCE_MS)
+        onCleanup(() => clearTimeout(timer))
+      }
+    )
   )
+  async function findPaths(text: string): Promise<void> {
+    const context = worktree()
+    const activeScope = scope()
+    if (!context || !activeScope) return
+    try {
+      const page = await exec<{ items: readonly { relativePath: string }[] }>(
+        context,
+        activeScope,
+        'dev.files.find',
+        { worktreeId: context.worktreeId, query: text, limit: FIND_LIMIT }
+      )
+      if (quickOpenParsed().text !== text) return
+      setFound({ text, paths: page.items.map((item) => item.relativePath) })
+    } catch (reply) {
+      const code = (reply as { error?: { code?: string } })?.error?.code
+      // An older host has no `dev.files.find` (or no ripgrep): keep to the loaded folders for
+      // this pane's life. A slow or cancelled search just tries again on the next keystroke.
+      if (code !== 'timeout' && code !== 'cancelled' && code !== 'backpressure')
+        setFindUnavailable(true)
+    }
+  }
+  const quickOpenResults = createMemo((): readonly string[] => {
+    const text = quickOpenParsed().text
+    const server = found()
+    const ranked =
+      !findUnavailable() && server !== undefined && server.text === text
+        ? server.paths
+        : fuzzyQuickOpen(loadedPaths(), text)
+    return withRecentFirst(ranked, props.recentPaths ?? [], text)
+  })
   const filterResults = createMemo((): readonly string[] => fuzzyQuickOpen(loadedPaths(), filter()))
 
   // A plain search box over a list of buttons: cmdk and the Kobalte dialog it
@@ -828,6 +1129,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   const [quickOpenResultsElement, setQuickOpenResultsElement] = createSignal<HTMLUListElement>()
 
   const [quickOpenPanel, setQuickOpenPanel] = createSignal<HTMLElement>()
+
+  onCleanup(props.registerQuickOpen?.(() => openQuickOpen()) ?? (() => undefined))
 
   function openQuickOpen(): void {
     // Already open: the opener (or Ctrl+P) just brings the search box back.
@@ -892,10 +1195,41 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     else buttons[next]?.focus()
   }
 
-  function openQuickOpenResult(relativePath: string): void {
+  /** Quick open keeps the file open (Zed opens finder picks outside the preview slot), at the
+   *  `:line` the query named. A file in a folder not loaded here is looked up first. */
+  async function openQuickOpenResult(relativePath: string): Promise<void> {
+    const { line, column } = quickOpenParsed()
+    const at = {
+      pin: true,
+      ...(line !== undefined ? { line } : {}),
+      ...(column !== undefined ? { column } : {}),
+    }
     closeQuickOpen()
-    const node = findNode(nodes(), relativePath)
-    if (node) void openFile(node)
+    const node = nodeIndex().get(relativePath)
+    if (node) {
+      openFile(node, at)
+      return
+    }
+    const context = worktree()
+    const activeScope = scope()
+    if (!context || !activeScope || !props.onOpenFile) return
+    try {
+      const entry = await exec<FileEntry>(context, activeScope, 'dev.files.stat', {
+        worktreeId: context.worktreeId,
+        path: pathIn(context, relativePath),
+      })
+      props.onOpenFile({
+        worktreeId: context.worktreeId,
+        generation: context.generation,
+        relativePath,
+        identity: entry.identity,
+        rootIdentity: context.rootIdentity,
+        ...at,
+      })
+      void revealPath(relativePath)
+    } catch (reply) {
+      setNotice(describeError(reply))
+    }
   }
 
   // The filter is a QUICK-OPEN jump, not a tree filter: the `<Show>` below
@@ -906,7 +1240,23 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   // was never rendered. With a query active the row list is only read for
   // `rowSlice().total`, which nothing displays while the list is hidden, so it
   // is measured from the unfiltered tree.
-  const rows = createMemo(() => visibleRows(nodes(), expanded()))
+  const rows = createMemo((): readonly VisibleRow[] => {
+    const shown = visibleRows(nodes(), expanded())
+    const pending = creating()
+    if (!pending) return shown
+    // The inline name row goes first inside its folder, where the new entry will appear.
+    const at =
+      pending.folder === ''
+        ? -1
+        : shown.findIndex((row) => row.node.relativePath === pending.folder)
+    const depth = at === -1 ? 0 : (shown[at]?.depth ?? 0) + 1
+    const row: VisibleRow = {
+      node: { name: '', relativePath: PENDING_ROW_ID, kind: pending.kind, children: [] },
+      depth,
+      hasChildren: false,
+    }
+    return [...shown.slice(0, at + 1), row, ...shown.slice(at + 1)]
+  })
   const rowGeometryModel = new RowGeometry()
   const [geometryRevision, setGeometryRevision] = createSignal(0)
   const rowGeometry = createMemo(() => {
@@ -914,17 +1264,19 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     return rowGeometryModel
   })
   const treeItems = createMemo(() =>
-    rows().map((row): TreeItemDescriptor => {
-      const id = row.node.relativePath
-      const parentEnd = id.lastIndexOf('/')
-      return {
-        id,
-        parentId: parentEnd === -1 ? null : id.slice(0, parentEnd),
-        level: row.depth + 1,
-        expandable: row.hasChildren,
-        expanded: row.hasChildren && expanded().has(id),
-      }
-    })
+    rows()
+      .filter((row) => row.node.relativePath !== PENDING_ROW_ID)
+      .map((row): TreeItemDescriptor => {
+        const id = row.node.relativePath
+        const parentEnd = id.lastIndexOf('/')
+        return {
+          id,
+          parentId: parentEnd === -1 ? null : id.slice(0, parentEnd),
+          level: row.depth + 1,
+          expandable: row.hasChildren,
+          expanded: row.hasChildren && expanded().has(id),
+        }
+      })
   )
   const treeItemById = createMemo(() => new Map(treeItems().map((item) => [item.id, item])))
   // The composite syncs the host's active row to its effective default (the
@@ -1112,14 +1464,69 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   )
 
   function activateTreeItem(id: string): void {
-    const node = findNode(nodes(), id)
+    const node = nodeIndex().get(id)
     if (!node) return
     if (node.kind === 'directory') void toggleDirectory(node)
-    else void openFile(node)
+    else openFile(node)
+  }
+
+  /** A double click keeps the file's tab (it leaves the preview slot). */
+  function pinTreeItem(id: string): void {
+    const node = nodeIndex().get(id)
+    if (node && node.kind !== 'directory') openFile(node, { pin: true })
+  }
+
+  /** Expands the folders above a file and scrolls it into view, without moving focus. */
+  async function revealPath(relativePath: string): Promise<void> {
+    const context = worktree()
+    if (!context) return
+    for (const folder of ancestorsOf(relativePath)) {
+      if (!listed.has(folder)) {
+        try {
+          await loadDirectory(context, folder)
+        } catch {
+          return
+        }
+      }
+      if (!expanded().has(folder)) setExpanded((current) => new Set(current).add(folder))
+    }
+    if (!userFocusedRow()) setActiveRowId(relativePath)
+    queueMicrotask(() => keepRowInScrollport(relativePath))
+  }
+
+  // Follow the open file (Zed's auto_reveal_entries): switching editor tabs reveals the file here.
+  createEffect(
+    on(
+      () => [props.openPath, worktree()] as const,
+      ([openPath, context]) => {
+        if (openPath !== undefined && context !== undefined) void revealPath(openPath)
+      }
+    )
+  )
+
+  /** F2 renames; Delete (or Cmd+Backspace) deletes the focused row: the first press arms it, the
+   *  second confirms, as the row's own Delete button does. */
+  function treeKeyDown(event: KeyboardEvent): void {
+    const deleteChord =
+      event.key === 'Delete' || (event.key === 'Backspace' && event.metaKey && !event.ctrlKey)
+    if (event.defaultPrevented || event.altKey) return
+    if (!deleteChord && (event.metaKey || event.ctrlKey)) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input, textarea, [contenteditable="true"]')) return
+    const id = activeRowId()
+    const node = id === null ? undefined : nodeIndex().get(id)
+    if (!node) return
+    if (event.key === 'F2') {
+      event.preventDefault()
+      beginRename(node)
+    } else if (deleteChord) {
+      event.preventDefault()
+      void deleteFile(node)
+    }
   }
 
   function setTreeItemExpanded(id: string, shouldExpand: boolean): void {
-    const node = findNode(nodes(), id)
+    const node = nodeIndex().get(id)
     if (!node || node.kind !== 'directory') return
     if (!shouldExpand) {
       const next = new Set(expanded())
@@ -1148,8 +1555,13 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       aria-label="Files"
       onFocusIn={() => setUserFocusedRow(true)}
       onKeyDown={(event) => {
+        if (event.target instanceof Element && event.target.closest('[data-files-tree]'))
+          treeKeyDown(event)
         if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
-          if (event.key.toLowerCase() === 'p') {
+          // With a host, Cmd/Ctrl+P is the Dev view's own shortcut, which skips text fields; here
+          // it only closes the box from its own input.
+          const inField = event.target instanceof HTMLInputElement
+          if (event.key.toLowerCase() === 'p' && (!props.registerQuickOpen || inField)) {
             event.preventDefault()
             if (quickOpenOpen()) closeQuickOpen()
             else openQuickOpen()
@@ -1191,6 +1603,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                     relativePath: row.path.relativePath,
                     rootIdentity: row.path.rootIdentity,
                     worktreeId: row.path.worktreeId,
+                    // The hit's own line, centred, rather than the top of the file.
+                    line: row.line,
+                    column: row.column,
                   })
                 }
               >
@@ -1236,23 +1651,44 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         />
         <ActionButton
           type="button"
-          variant="outline"
+          variant="ghost"
           size="icon-sm"
-          tooltip="Quick open (Ctrl+P)"
+          tooltip="Quick open"
           data-quick-open-opener=""
           aria-label="Quick open files"
-          title="Quick open (Ctrl+P)"
           onClick={() => openQuickOpen()}
         >
           <Search aria-hidden="true" />
         </ActionButton>
         <ActionButton
           type="button"
-          variant="outline"
+          variant="ghost"
+          size="icon-sm"
+          tooltip="New file"
+          aria-label="New file"
+          disabled={!worktree()}
+          onClick={() => void beginCreate('file')}
+        >
+          <FilePlus aria-hidden="true" />
+        </ActionButton>
+        <ActionButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tooltip="New folder"
+          aria-label="New folder"
+          disabled={!worktree()}
+          onClick={() => void beginCreate('directory')}
+        >
+          <FolderPlus aria-hidden="true" />
+        </ActionButton>
+        <ActionButton
+          type="button"
+          variant="ghost"
           size="icon-sm"
           tooltip="Refresh files"
           aria-label="Refresh files"
-          onClick={() => void refresh()}
+          onClick={() => void refreshInPlace()}
         >
           <RefreshCw aria-hidden="true" />
         </ActionButton>
@@ -1280,6 +1716,10 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                 event.preventDefault()
                 const path = quickOpenResults()[0]
                 if (path !== undefined) openQuickOpenResult(path)
+              } else if (event.key === 'Escape') {
+                // Handled here, before a document-level Escape (an open tooltip's) can claim it.
+                event.preventDefault()
+                closeQuickOpen()
               }
             }}
           />
@@ -1314,7 +1754,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
           </ul>
           <Show when={quickOpenResults().length === 0}>
             <p class="dev-terminal-muted dev-files__quickopen-empty" role="status">
-              No match in loaded files. Expand more folders.
+              {findUnavailable() ? 'No match in loaded files' : 'No match'}
             </p>
           </Show>
         </section>
@@ -1333,33 +1773,6 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
             </p>
           }
         >
-          <div class="dev-files__actions">
-            <Show
-              when={creating()}
-              fallback={
-                <Button type="button" variant="outline" size="sm" onClick={() => setCreating(true)}>
-                  <FilePlus aria-hidden="true" />
-                  New file
-                </Button>
-              }
-            >
-              <Input
-                size="sm"
-                class="min-w-0 flex-1"
-                placeholder="new-file-name.txt"
-                aria-label="New file name"
-                value={newName()}
-                onInput={(event) => setNewName(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') void createFile()
-                  if (event.key === 'Escape') setCreating(false)
-                }}
-              />
-              <Button type="button" variant="outline" size="sm" onClick={() => void createFile()}>
-                Create
-              </Button>
-            </Show>
-          </div>
           <Show when={notice()}>
             {(shown) => (
               <p class="dev-terminal-muted" role="alert">
@@ -1385,8 +1798,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                       size="sm"
                       class="w-full justify-start"
                       onClick={() => {
-                        const node = findNode(nodes(), path)
-                        if (node) void openFile(node)
+                        const node = nodeIndex().get(path)
+                        if (node) openFile(node)
                       }}
                     >
                       <FileTypeIcon path={path} class="dev-files__icon" />
@@ -1397,198 +1810,257 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
               </div>
             }
           >
-            <Tree
-              ref={attachTree}
-              data-files-tree=""
-              aria-label="Worktree files"
-              visibleItems={treeItems()}
-              activeId={activeRowId()}
-              onActiveIdChange={setActiveRowId}
-              onExpand={setTreeItemExpanded}
-              onActivate={activateTreeItem}
-              onRequestReveal={revealTreeItem}
-              onRowSizeChange={queueRowMeasurement}
-              onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-            >
-              <VirtualWindow
-                class="shrink-0"
-                totalSize={rowSlice().totalSize}
-                offset={rowSlice().offset}
+            <ContextMenu>
+              <ContextMenuTrigger
+                data-files-tree-menu=""
+                onContextMenu={(event: MouseEvent) => {
+                  const id = (event.target as Element | null)
+                    ?.closest('[data-tree-id]')
+                    ?.getAttribute('data-tree-id')
+                  setContextNode((id && nodeIndex().get(id)) || null)
+                }}
               >
-                <For each={windowedRows()}>
-                  {(row) => (
-                    <TreeRow
-                      class="h-7"
-                      item={treeItemById().get(row.node.relativePath)!}
-                      selected={
-                        props.openPath !== undefined && row.node.relativePath === props.openPath
-                      }
-                      leading={
-                        <FileTypeIcon
-                          path={row.node.relativePath}
-                          folder={row.hasChildren}
-                          open={row.hasChildren && expanded().has(row.node.relativePath)}
-                          class="dev-files__icon"
-                        />
-                      }
-                      trailing={
-                        <>
-                          <Show when={markerBadge(markers().get(row.node.relativePath))}>
-                            {(badge) => <span class="dev-files__badge">{badge()}</span>}
-                          </Show>
-                          <TreeRowActions
-                            pinned={
-                              renaming() === row.node.relativePath ||
-                              confirmDelete() === row.node.relativePath ||
-                              pendingTree()?.summary === row.node.relativePath
-                            }
-                          >
-                            <Show when={renaming() === row.node.relativePath}>
+                <Tree
+                  ref={attachTree}
+                  data-files-tree=""
+                  guides
+                  aria-label="Worktree files"
+                  visibleItems={treeItems()}
+                  activeId={activeRowId()}
+                  onActiveIdChange={setActiveRowId}
+                  onExpand={setTreeItemExpanded}
+                  onActivate={activateTreeItem}
+                  onRequestReveal={revealTreeItem}
+                  onRowSizeChange={queueRowMeasurement}
+                  onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+                  typeaheadLabel={(id) => nodeIndex().get(id)?.name ?? ''}
+                >
+                  <VirtualWindow
+                    class="shrink-0"
+                    totalSize={rowSlice().totalSize}
+                    offset={rowSlice().offset}
+                  >
+                    <For each={windowedRows()}>
+                      {(row) => (
+                        <Show
+                          when={row.node.relativePath !== PENDING_ROW_ID}
+                          fallback={
+                            <div
+                              class="dev-files__pending"
+                              data-tree-id={PENDING_ROW_ID}
+                              data-depth={Math.min(row.depth, 15)}
+                            >
+                              <FileTypeIcon
+                                path={
+                                  newName() || (row.node.kind === 'directory' ? 'folder' : 'file')
+                                }
+                                folder={row.node.kind === 'directory'}
+                                class="dev-files__icon"
+                              />
                               <Input
                                 size="sm"
                                 class="min-w-0 flex-1"
-                                aria-label={`Rename ${row.node.relativePath}`}
-                                value={renameValue()}
-                                onInput={(event) => setRenameValue(event.currentTarget.value)}
+                                aria-label={
+                                  row.node.kind === 'directory'
+                                    ? 'New folder name'
+                                    : 'New file name'
+                                }
+                                value={newName()}
+                                ref={(element) => queueMicrotask(() => element.focus())}
+                                onInput={(event) => setNewName(event.currentTarget.value)}
                                 onKeyDown={(event) => {
                                   if (event.key === 'Enter') {
-                                    if (overwriteTarget()) void commitOverwriteRename()
-                                    else void submitRename()
+                                    event.preventDefault()
+                                    void commitCreate()
                                   }
                                   if (event.key === 'Escape') {
-                                    setRenaming(undefined)
-                                    setOverwriteTarget(undefined)
+                                    event.preventDefault()
+                                    cancelCreate()
                                   }
                                 }}
+                                onBlur={() => {
+                                  if (newName().trim().length === 0) cancelCreate()
+                                }}
                               />
-                            </Show>
-                            <Show
-                              when={
-                                props.externalOpen &&
-                                !row.hasChildren &&
-                                renaming() !== row.node.relativePath
-                              }
-                            >
-                              <ActionButton
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                tooltip={(() => {
-                                  const opener = props.externalOpen?.openerFor(
-                                    row.node.relativePath
-                                  )
-                                  return opener
-                                    ? `Open in ${opener.label}`
-                                    : 'Open with the system default'
-                                })()}
-                                aria-label={`Open ${row.node.relativePath} externally`}
-                                onClick={() => void openExternally(row.node)}
-                              >
-                                <ExternalLink aria-hidden="true" />
-                              </ActionButton>
-                            </Show>
-                            <Show when={renaming() !== row.node.relativePath}>
-                              <ActionButton
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                tooltip={`Rename ${row.node.relativePath}`}
-                                aria-label={`Rename ${row.node.relativePath}`}
-                                onClick={() => beginRename(row.node)}
-                              >
-                                <Pencil aria-hidden="true" />
-                              </ActionButton>
-                            </Show>
-                            <Show when={row.hasChildren && renaming() !== row.node.relativePath}>
-                              <ActionButton
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                tooltip={
-                                  pendingTree()?.commitOperation === 'dev.files.copyTreeCommit' &&
-                                  pendingTree()?.summary ===
-                                    `${row.node.relativePath} → ${row.node.relativePath}-copy`
-                                    ? `Confirm copy ${row.node.relativePath}`
-                                    : `Copy ${row.node.relativePath}`
-                                }
-                                aria-label={
-                                  pendingTree()?.commitOperation === 'dev.files.copyTreeCommit' &&
-                                  pendingTree()?.summary ===
-                                    `${row.node.relativePath} → ${row.node.relativePath}-copy`
-                                    ? `Confirm copy ${row.node.relativePath}`
-                                    : `Copy ${row.node.relativePath}`
-                                }
-                                onClick={() => void planTreeCopy(row.node)}
-                              >
-                                <Copy aria-hidden="true" />
-                              </ActionButton>
-                            </Show>
-                            <Show
-                              when={
-                                renaming() === row.node.relativePath &&
-                                overwriteTarget() !== undefined
-                              }
-                              fallback={
-                                <Show when={renaming() !== row.node.relativePath}>
-                                  {/* Delete is an icon button like Rename and Copy; the armed
-                                      second step keeps a labelled Confirm. */}
+                            </div>
+                          }
+                        >
+                          <TreeRow
+                            class="h-6 min-h-6"
+                            item={treeItemById().get(row.node.relativePath)!}
+                            draggable={renaming() !== row.node.relativePath}
+                            onDragStart={(event: DragEvent) => dragRow(row.node, event)}
+                            data-git-tint={tints().get(row.node.relativePath)}
+                            onDoubleClick={pinTreeItem}
+                            selected={
+                              props.openPath !== undefined &&
+                              row.node.relativePath === props.openPath
+                            }
+                            leading={
+                              <FileTypeIcon
+                                path={row.node.relativePath}
+                                folder={row.hasChildren}
+                                open={row.hasChildren && expanded().has(row.node.relativePath)}
+                                class="dev-files__icon"
+                              />
+                            }
+                            trailing={
+                              <>
+                                <TreeRowActions
+                                  pinned={
+                                    renaming() === row.node.relativePath ||
+                                    armedAction(row.node) !== undefined ||
+                                    menuOpenFor() === row.node.relativePath
+                                  }
+                                >
                                   <Show
-                                    when={
-                                      confirmDelete() === row.node.relativePath ||
-                                      pendingTree()?.summary === row.node.relativePath
-                                    }
+                                    when={renaming() === row.node.relativePath}
                                     fallback={
-                                      <ActionButton
-                                        type="button"
-                                        variant="destructive"
-                                        size="icon-sm"
-                                        tooltip={`Delete ${row.node.relativePath}`}
-                                        aria-label={`Delete ${row.node.relativePath}`}
-                                        onClick={() => void deleteFile(row.node)}
+                                      <Show
+                                        when={armedAction(row.node)}
+                                        fallback={
+                                          <DropdownMenu
+                                            onOpenChange={(open) =>
+                                              setMenuOpenFor(
+                                                open ? row.node.relativePath : undefined
+                                              )
+                                            }
+                                          >
+                                            <DropdownMenuTrigger
+                                              as={ActionButton}
+                                              type="button"
+                                              variant="ghost"
+                                              size="icon-xs"
+                                              tooltip="More"
+                                              aria-label={`More actions for ${row.node.relativePath}`}
+                                            >
+                                              <Ellipsis aria-hidden="true" />
+                                            </DropdownMenuTrigger>
+                                            {/* Solid hands a click in this portalled menu to the row
+                                                that hosts it, which would also open the file. */}
+                                            <DropdownMenuContent
+                                              hideArrow
+                                              placement="bottom-end"
+                                              onClick={stopRowClick}
+                                            >
+                                              {rowMenuItems(row.node, {
+                                                Item: DropdownMenuItem,
+                                                Separator: DropdownMenuSeparator,
+                                              })}
+                                            </DropdownMenuContent>
+                                          </DropdownMenu>
+                                        }
                                       >
-                                        <Trash2 aria-hidden="true" />
-                                      </ActionButton>
+                                        {(armed) => (
+                                          <>
+                                            <Button
+                                              type="button"
+                                              variant="destructive"
+                                              size="xs"
+                                              aria-label={`Confirm ${armed()} ${row.node.relativePath}`}
+                                              onClick={() =>
+                                                void (armed() === 'copy'
+                                                  ? planTreeCopy(row.node)
+                                                  : deleteFile(row.node))
+                                              }
+                                            >
+                                              Confirm
+                                            </Button>
+                                            <ActionButton
+                                              type="button"
+                                              variant="ghost"
+                                              size="icon-xs"
+                                              tooltip="Cancel"
+                                              aria-label={`Cancel ${armed()} ${row.node.relativePath}`}
+                                              onClick={disarm}
+                                            >
+                                              <X aria-hidden="true" />
+                                            </ActionButton>
+                                          </>
+                                        )}
+                                      </Show>
                                     }
                                   >
-                                    <Button
-                                      type="button"
-                                      variant="destructive"
-                                      size="xs"
-                                      aria-label={`Confirm delete ${row.node.relativePath}`}
-                                      onClick={() => void deleteFile(row.node)}
-                                    >
-                                      Confirm
-                                    </Button>
+                                    <Input
+                                      size="sm"
+                                      class="min-w-0 flex-1"
+                                      aria-label={`Rename ${row.node.relativePath}`}
+                                      value={renameValue()}
+                                      onInput={(event) => setRenameValue(event.currentTarget.value)}
+                                      onKeyDown={(event) => {
+                                        if (event.key === 'Enter') {
+                                          if (overwriteTarget()) void commitOverwriteRename()
+                                          else void submitRename()
+                                        }
+                                        if (event.key === 'Escape') {
+                                          setRenaming(undefined)
+                                          setOverwriteTarget(undefined)
+                                        }
+                                      }}
+                                    />
+                                    <Show when={overwriteTarget() !== undefined}>
+                                      <Button
+                                        type="button"
+                                        variant="destructive"
+                                        size="xs"
+                                        aria-label={`Confirm overwrite ${overwriteTarget()}`}
+                                        onClick={() => void commitOverwriteRename()}
+                                      >
+                                        Overwrite
+                                      </Button>
+                                    </Show>
                                   </Show>
-                                </Show>
-                              }
-                            >
-                              <Button
-                                type="button"
-                                variant="destructive"
-                                size="xs"
-                                aria-label={`Confirm overwrite ${overwriteTarget()}`}
-                                onClick={() => void commitOverwriteRename()}
-                              >
-                                Overwrite
-                              </Button>
-                            </Show>
-                          </TreeRowActions>
-                        </>
-                      }
-                    >
-                      <span class="dev-files__name">{row.node.name}</span>
-                    </TreeRow>
-                  )}
-                </For>
-              </VirtualWindow>
-            </Tree>
+                                </TreeRowActions>
+                              </>
+                            }
+                          >
+                            <span class="dev-files__name">{row.node.name}</span>
+                          </TreeRow>
+                        </Show>
+                      )}
+                    </For>
+                  </VirtualWindow>
+                </Tree>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <Show
+                  when={contextNode()}
+                  fallback={
+                    <>
+                      <ContextMenuItem onSelect={() => void beginCreate('file', 'root')}>
+                        <FilePlus aria-hidden="true" />
+                        New file
+                      </ContextMenuItem>
+                      <ContextMenuItem onSelect={() => void beginCreate('directory', 'root')}>
+                        <FolderPlus aria-hidden="true" />
+                        New folder
+                      </ContextMenuItem>
+                    </>
+                  }
+                >
+                  {(node) =>
+                    rowMenuItems(node(), { Item: ContextMenuItem, Separator: ContextMenuSeparator })
+                  }
+                </Show>
+              </ContextMenuContent>
+            </ContextMenu>
           </Show>
         </Show>
       </Show>
     </section>
   )
 }
+
+/** A row dragged out of the tree carries its `@path` mention, for the composer or a terminal. */
+function dragRow(node: FileTreeNode, event: DragEvent): void {
+  if (!event.dataTransfer) return
+  const mention = agentPathMention(node.relativePath)
+  event.dataTransfer.effectAllowed = 'copy'
+  event.dataTransfer.setData('text/plain', mention)
+  event.dataTransfer.setData(AGENT_PATH_DRAG_TYPE, mention)
+}
+
+const stopRowClick = (event: MouseEvent) => event.stopPropagation()
 
 /** Matches the provider's page cap for `dev.git.status`. */
 export const GIT_STATUS_LIMIT = 500
@@ -1605,15 +2077,6 @@ function flattenPaths(nodes: readonly FileTreeNode[]): readonly string[] {
     for (const child of children) paths.push(child)
   }
   return paths
-}
-
-function findNode(nodes: readonly FileTreeNode[], relativePath: string): FileTreeNode | undefined {
-  for (const node of nodes) {
-    if (node.relativePath === relativePath) return node
-    const child = findNode(node.children, relativePath)
-    if (child) return child
-  }
-  return undefined
 }
 
 function describeError(reply: unknown): string {

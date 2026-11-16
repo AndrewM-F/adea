@@ -37,6 +37,7 @@ import {
 import { dirname, join, relative } from 'node:path'
 
 import { evaluateDenyPolicy } from './deny-policy'
+import { FIND_RESULT_CAP, createPathIndex, ripgrepPathLister } from './path-find'
 import { runGit } from '../worktrees/git-run'
 
 import type { ChannelIdentity } from '../channel/authority'
@@ -1038,6 +1039,17 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       throw devError('plan_stale', 'the tree changed since the plan was made')
   }
 
+  // Quick open's file index, one per ripgrep binary (the test seam can swap it).
+  const pathIndexes = new Map<string, ReturnType<typeof createPathIndex>>()
+  const pathIndexFor = (rgPath: string) => {
+    let index = pathIndexes.get(rgPath)
+    if (!index) {
+      index = createPathIndex({ list: ripgrepPathLister(rgPath), now })
+      pathIndexes.set(rgPath, index)
+    }
+    return index
+  }
+
   const handlers: Partial<
     Record<DevOperation, (command: DevCommand, identity?: ChannelIdentity) => unknown>
   > = {
@@ -1795,6 +1807,38 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         ...(applied?.position !== undefined ? { position: applied.position } : {}),
       }
       return result
+    },
+
+    'dev.files.find': async (command) => {
+      const body = devOperationDecoders['dev.files.find'].request(command.body)
+      const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
+      const rgPath = input.rgPath?.() ?? 'rg'
+      if (!(await probeRipgrep(rgPath)))
+        throw devError(
+          'capability_unavailable',
+          'no ripgrep binary is available on this runtime node; install rg for quick open',
+          true
+        )
+      const paths = await pathIndexFor(rgPath).find({
+        worktreeId,
+        generation: command.resource?.generation ?? 0,
+        canonicalRoot,
+        query: String(body.query),
+        limit: Math.min(Number(body.limit ?? FIND_RESULT_CAP), FIND_RESULT_CAP),
+      })
+      const page: DevRuntimePage<{
+        worktreeId: string
+        rootIdentity: FileIdentityValue
+        relativePath: string
+      }> = {
+        items: paths.map((relativePath) => ({
+          worktreeId,
+          rootIdentity: { ...rootIdentity },
+          relativePath,
+        })),
+        observedAt: nowIso(now),
+      }
+      return page
     },
 
     'dev.files.search': async (command) => {

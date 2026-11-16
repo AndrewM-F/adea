@@ -29,6 +29,7 @@ function recordingActions(): DevShortcutActions & { calls: string[] } {
     reopenClosedPane: () => calls.push('reopen'),
     focusNeighborPane: (step) => calls.push(`focus:${step}`),
     newSession: () => calls.push('session'),
+    quickOpen: () => calls.push('quick-open'),
     focusNeighborTab: (step) => {
       calls.push(`tab:${step}`)
       return tabsOn
@@ -62,7 +63,29 @@ function fieldKeyEvent(init: Partial<KeyboardEvent> & { key: string }): Event {
   return event
 }
 
+function editableKeyEvent(inEditor: boolean): Event {
+  const event = keyEvent({ key: 'p', metaKey: true })
+  Object.defineProperty(event, 'target', {
+    value: {
+      tagName: 'DIV',
+      isContentEditable: true,
+      closest: (selector: string) => (inEditor && selector === '.cm-editor' ? {} : null),
+    },
+  })
+  return event
+}
+
 describe('Dev keyboard controller', () => {
+  test('quick open works in the editor but leaves terminal and other editable input alone', () => {
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const controller = createDevKeyboardController({ target, actions, mac: true })
+    target.dispatchEvent(terminalKeyEvent({ key: 'p', metaKey: true }))
+    target.dispatchEvent(editableKeyEvent(false))
+    target.dispatchEvent(editableKeyEvent(true))
+    expect(actions.calls).toEqual(['quick-open'])
+    controller.dispose()
+  })
   test('registers focus and move shortcuts centrally and removes them on dispose', () => {
     const target = new EventTarget()
     const actions = recordingActions()

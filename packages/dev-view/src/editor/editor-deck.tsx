@@ -1,0 +1,161 @@
+/*
+ * The editor leaf's tabs (dev view). One line of tabs over the open files; each open file keeps
+ * its own CodeEditor mounted, hidden while another tab is active, so switching tabs never reloads
+ * a file or loses its edits. The preview tab is shown in italics (see `editor-tabs.ts`); a dot
+ * marks unsaved edits, and closing such a tab asks once more before it discards them.
+ */
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
+import { X } from 'lucide-solid'
+import { For, Show, createMemo, createSignal, type JSX } from 'solid-js'
+
+import type { DevRuntimeService } from '../platform'
+import { FileTypeIcon } from '../file-icons/file-icon'
+import { CodeEditor } from './code-editor'
+import {
+  cycleEditorTab,
+  requiresEditorDiscard,
+  type EditorTab,
+  type EditorTabsState,
+} from './editor-tabs'
+
+export type EditorDeckProps = Readonly<{
+  runtime: DevRuntimeService
+  state: EditorTabsState
+  onActivate(key: string): void
+  onPin(key: string): void
+  /** Removes the tab; the deck has already confirmed discarding unsaved edits. */
+  onClose(key: string): void
+  onDirtyChange(key: string, dirty: boolean): void
+}>
+
+/** A tab key as a Tabs value: the value ends up in element ids, which cannot hold spaces. */
+const tabValue = (key: string) => encodeURIComponent(key)
+
+function fileName(relativePath: string): string {
+  return relativePath.slice(relativePath.lastIndexOf('/') + 1)
+}
+
+export function EditorDeck(props: EditorDeckProps): JSX.Element {
+  // Keys are strings, so <For> keeps each editor mounted while its tab's flags change.
+  const keys = createMemo(() => props.state.tabs.map((tab) => tab.key), undefined, {
+    equals: (left, right) =>
+      left.length === right.length && left.every((key, at) => key === right[at]),
+  })
+  const tabOf = (key: string): EditorTab | undefined =>
+    props.state.tabs.find((tab) => tab.key === key)
+  // The tab whose close is waiting for "Discard" because it holds unsaved edits.
+  const [confirmingClose, setConfirmingClose] = createSignal<string | undefined>()
+
+  const requestClose = (key: string) => {
+    const tab = tabOf(key)
+    if (requiresEditorDiscard(tab) && confirmingClose() !== key) {
+      setConfirmingClose(key)
+      return
+    }
+    setConfirmingClose(undefined)
+    props.onClose(key)
+  }
+
+  return (
+    <Tabs
+      class="h-full overflow-hidden"
+      aria-label="Editor"
+      value={tabValue(props.state.activeKey ?? '')}
+      onChange={(value) => props.onActivate(decodeURIComponent(value))}
+      onKeyDown={(event: KeyboardEvent) => {
+        // Ctrl+Tab and Ctrl+Shift+Tab step through the open files, as in Zed and VS Code.
+        if (event.key === 'Escape') setConfirmingClose(undefined)
+        if (event.key !== 'Tab' || !event.ctrlKey || event.metaKey || event.altKey) return
+        const next = cycleEditorTab(props.state, event.shiftKey ? -1 : 1).activeKey
+        if (next === undefined || next === props.state.activeKey) return
+        event.preventDefault()
+        props.onActivate(next)
+      }}
+    >
+      <TabsList scrollable aria-label="Open files">
+        <For each={keys()}>
+          {(key) => {
+            const tab = () => tabOf(key)
+            const relativePath = () => tab()?.file.relativePath ?? ''
+            return (
+              <div
+                class="dev-editor-tab"
+                data-preview={tab()?.preview ? '' : undefined}
+                data-dirty={tab()?.dirty ? '' : undefined}
+                onAuxClick={(event) => {
+                  if (event.button !== 1) return
+                  event.preventDefault()
+                  requestClose(key)
+                }}
+              >
+                <TabsTrigger
+                  value={tabValue(key)}
+                  title={relativePath()}
+                  onDblClick={() => props.onPin(key)}
+                >
+                  <FileTypeIcon path={relativePath()} class="dev-files__icon" />
+                  <span class="dev-files__name">{fileName(relativePath())}</span>
+                </TabsTrigger>
+                <Show
+                  when={confirmingClose() === key}
+                  fallback={
+                    <ActionButton
+                      type="button"
+                      variant="ghost"
+                      size="icon-2xs"
+                      data-tab-close=""
+                      tooltip={tab()?.dirty ? 'Unsaved changes. Close' : 'Close'}
+                      aria-label={`Close ${relativePath()}`}
+                      onClick={() => requestClose(key)}
+                    >
+                      <X aria-hidden="true" />
+                    </ActionButton>
+                  }
+                >
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="2xs"
+                    aria-label={`Close ${relativePath()} with unsaved changes`}
+                    onClick={() => requestClose(key)}
+                    onBlur={() => setConfirmingClose(undefined)}
+                    ref={(element) => queueMicrotask(() => element.focus())}
+                  >
+                    Close anyway
+                  </Button>
+                </Show>
+              </div>
+            )
+          }}
+        </For>
+      </TabsList>
+      <For each={keys()}>
+        {(key) => {
+          const tab = createMemo(() => tabOf(key))
+          // The file a tab shows never changes after it opens: the editor keeps its own copy.
+          const file = tab()?.file
+          if (!file) return null
+          return (
+            // Every open file stays mounted, so switching tabs keeps its edits and scroll.
+            <TabsContent value={tabValue(key)} forceMount class="hidden data-[selected]:block">
+              <CodeEditor
+                runtime={props.runtime}
+                worktree={{
+                  worktreeId: file.worktreeId,
+                  generation: file.generation,
+                  rootIdentity: file.rootIdentity,
+                }}
+                relativePath={file.relativePath}
+                identity={file.identity}
+                onDirtyChange={(dirty) => props.onDirtyChange(key, dirty)}
+                reveal={tab()?.reveal}
+              />
+            </TabsContent>
+          )
+        }}
+      </For>
+    </Tabs>
+  )
+}

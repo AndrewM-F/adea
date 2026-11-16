@@ -24,14 +24,31 @@ import {
   HighlightStyle,
   LanguageDescription,
   bracketMatching,
+  foldGutter,
+  foldKeymap,
+  foldService,
   indentOnInput,
+  indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language'
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState, type Extension } from '@codemirror/state'
+import {
+  Annotation,
+  Compartment,
+  EditorState,
+  RangeSet,
+  StateEffect,
+  StateField,
+  Transaction,
+  type ChangeSet,
+  type Extension,
+  type Text,
+} from '@codemirror/state'
 import {
   EditorView,
+  GutterMarker,
   drawSelection,
+  gutter,
   highlightActiveLine,
   keymap,
   lineNumbers,
@@ -40,12 +57,14 @@ import { tags as t } from '@lezer/highlight'
 
 import { EDITOR_LANGUAGES } from './editor-languages'
 import { fieldName, parameterName } from './editor-role-tags'
+import { diffLineChanges, type LineChangeKind } from './git-gutter'
 
 export type MirrorOptions = Readonly<{
   parent: HTMLElement
   initialText: string
   editable: boolean
-  onDocChanged(edited: boolean): void
+  /** The text changed; `local` is false when the edit came from another pane. */
+  onDocChanged(edited: boolean, local: boolean): void
   onSave(): void
   /** Wrap long lines instead of scrolling sideways. Defaults to off. */
   lineWrapping?: boolean
@@ -55,8 +74,12 @@ export type MirrorOptions = Readonly<{
   highlightActiveLine?: boolean
   /** The editor lost focus. */
   onBlur?(): void
+  /** Names the file, so reopening it brings back its cursor and scroll position. */
+  restoreKey?: string
   /** The file's name or path; picks the grammar. Absent, the text stays plain. */
   filename?: string
+  /** Edits typed here (not ones arriving from another pane), for the panes sharing the file. */
+  onLocalChanges?(changes: ChangeSet): void
 }>
 
 export type MirrorHandle = Readonly<{
@@ -65,8 +88,96 @@ export type MirrorHandle = Readonly<{
   setLineWrapping(wrapping: boolean): void
   setLineNumbers(shown: boolean): void
   setHighlightActiveLine(highlighted: boolean): void
+  /** Puts the cursor at a 1-based line and column and scrolls it to the middle. */
+  revealLine(line: number, column: number): void
+  /** The file's text in the git index, for the change gutter; undefined clears it. */
+  setGitBase(text: string | undefined): void
+  /** Applies edits made in another pane showing the same file; they stay out of this undo. */
+  applyRemoteChanges(changes: ChangeSet): void
   destroy(): void
 }>
+
+/** Marks a transaction that came from another pane, so it is not sent back. */
+const fromPeer = Annotation.define<boolean>()
+
+/** Where each recently closed file's cursor and scroll stood, newest last (Zed restores both). */
+const positions = new Map<string, Readonly<{ anchor: number; head: number; scrollTop: number }>>()
+const POSITIONS_KEPT = 200
+
+/**
+ * The indentation a file already uses, from its first lines: a tab, or the most common step
+ * between space-indented lines. Undefined when the file gives no sign, so the default stays.
+ */
+export function detectIndentUnit(text: string, sampleLines = 1000): string | undefined {
+  let tabbed = 0
+  let spaced = 0
+  let previous = 0
+  const steps = new Map<number, number>()
+  let start = 0
+  for (let line = 0; line < sampleLines && start <= text.length; line += 1) {
+    const end = text.indexOf('\n', start)
+    const content = text.slice(start, end === -1 ? text.length : end)
+    start = end === -1 ? text.length + 1 : end + 1
+    if (content.trim() === '') continue
+    if (content.startsWith('\t')) {
+      tabbed += 1
+      continue
+    }
+    const spaces = content.length - content.trimStart().length
+    if (spaces > 0) spaced += 1
+    const step = spaces - previous
+    if (step >= 2 && step <= 8) steps.set(step, (steps.get(step) ?? 0) + 1)
+    previous = spaces
+  }
+  if (tabbed > spaced && tabbed > 0) return '\t'
+  let best: number | undefined
+  for (const [step, count] of steps)
+    if (
+      best === undefined ||
+      count > steps.get(best)! ||
+      (count === steps.get(best) && step < best)
+    )
+      best = step
+  return best === undefined ? undefined : ' '.repeat(best)
+}
+
+/**
+ * Indentation folding, as Zed folds: a line folds over the lines after it that are indented
+ * deeper, up to the last of them (blank lines inside count, trailing blank lines do not).
+ */
+export function indentFoldRange(
+  doc: Text,
+  lineFrom: number,
+  tabSize = 4
+): { from: number; to: number } | null {
+  const line = doc.lineAt(lineFrom)
+  const base = indentWidth(line.text, tabSize)
+  if (base === undefined) return null
+  let last = line.number
+  for (let number = line.number + 1; number <= doc.lines; number += 1) {
+    const width = indentWidth(doc.line(number).text, tabSize)
+    if (width === undefined) continue
+    if (width <= base) break
+    last = number
+  }
+  if (last === line.number) return null
+  return { from: line.to, to: doc.line(last).to }
+}
+
+/** Leading whitespace width, or undefined for a blank line. */
+function indentWidth(text: string, tabSize: number): number | undefined {
+  let width = 0
+  for (const char of text) {
+    if (char === ' ') width += 1
+    else if (char === '\t') width += tabSize - (width % tabSize)
+    else return width
+  }
+  return undefined
+}
+
+const indentFolding = foldService.of((state, lineStart) =>
+  indentFoldRange(state.doc, lineStart, state.tabSize)
+)
 
 const wrapCompartment = new Compartment()
 const lineNumbersCompartment = new Compartment()
@@ -157,6 +268,15 @@ export const EDITOR_CHROME_SPEC = {
     color: 'var(--editor-muted-foreground, var(--muted-foreground))',
     borderColor: 'var(--editor-border, var(--border))',
   },
+  '& .cm-git-gutter .cm-gutterElement': { width: '3px', padding: '0', position: 'relative' },
+  '& .cm-git-change': { position: 'absolute', inset: '0', display: 'block' },
+  '& .cm-git-change--added': { backgroundColor: 'var(--success)' },
+  '& .cm-git-change--modified': { backgroundColor: 'var(--warning)' },
+  '& .cm-git-change--deleted': {
+    inset: 'auto 0 -2px 0',
+    height: '4px',
+    backgroundColor: 'var(--destructive)',
+  },
   '& .cm-activeLine': {
     backgroundColor: 'color-mix(in srgb, var(--muted) 55%, transparent)',
   },
@@ -197,9 +317,69 @@ export async function loadLanguageFor(filename: string): Promise<Extension | und
   return description ? description.load() : undefined
 }
 
+class ChangeMarker extends GutterMarker {
+  constructor(readonly kind: LineChangeKind) {
+    super()
+  }
+  override eq(other: GutterMarker): boolean {
+    return other instanceof ChangeMarker && other.kind === this.kind
+  }
+  override toDOM(): Node {
+    const element = document.createElement('span')
+    element.className = `cm-git-change cm-git-change--${this.kind}`
+    return element
+  }
+}
+
+const changeMarkers: Record<LineChangeKind, ChangeMarker> = {
+  added: new ChangeMarker('added'),
+  modified: new ChangeMarker('modified'),
+  deleted: new ChangeMarker('deleted'),
+}
+
+const setGitBaseEffect = StateEffect.define<readonly string[] | undefined>()
+
+type GitGutterState = Readonly<{
+  base: readonly string[] | undefined
+  markers: RangeSet<GutterMarker>
+}>
+
+function gitMarkers(base: readonly string[] | undefined, doc: Text): RangeSet<GutterMarker> {
+  if (!base) return RangeSet.empty
+  const changes = diffLineChanges(base, doc.toString().split('\n'))
+  return RangeSet.of(
+    changes.map((change) => changeMarkers[change.kind].range(doc.line(change.line + 1).from)),
+    true
+  )
+}
+
+const gitGutterField = StateField.define<GitGutterState>({
+  create: () => ({ base: undefined, markers: RangeSet.empty }),
+  update(value, transaction) {
+    let base = value.base
+    for (const effect of transaction.effects) if (effect.is(setGitBaseEffect)) base = effect.value
+    if (base === value.base && !transaction.docChanged) return value
+    return { base, markers: gitMarkers(base, transaction.state.doc) }
+  },
+})
+
+/** Lines added, changed or removed since the index, beside the line numbers (Zed). */
+const gitGutter = [
+  gitGutterField,
+  gutter({
+    class: 'cm-git-gutter',
+    markers: (view) => view.state.field(gitGutterField).markers,
+  }),
+]
+
 export function createMirror(options: MirrorOptions): MirrorHandle {
   const markEdited = EditorView.updateListener.of((update) => {
-    if (update.docChanged) options.onDocChanged(true)
+    if (!update.docChanged) return
+    const local = update.transactions.filter(
+      (transaction) => transaction.docChanged && !transaction.annotation(fromPeer)
+    )
+    options.onDocChanged(true, local.length > 0)
+    for (const transaction of local) options.onLocalChanges?.(transaction.changes)
   })
   const reportBlur = EditorView.domEventHandlers({
     blur: () => {
@@ -216,12 +396,19 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
       },
     },
   ])
+  const unit = detectIndentUnit(options.initialText)
   const state = EditorState.create({
     doc: options.initialText,
     extensions: [
       editorChromeTheme,
       editorSyntaxHighlighting,
+      gitGutter,
       lineNumbersCompartment.of(options.lineNumbers === false ? [] : lineNumbers()),
+      indentFolding,
+      foldGutter(),
+      ...(unit
+        ? [indentUnit.of(unit), EditorState.tabSize.of(unit === '\t' ? 4 : unit.length)]
+        : []),
       activeLineCompartment.of(options.highlightActiveLine === false ? [] : highlightActiveLine()),
       highlightSelectionMatches(),
       drawSelection(),
@@ -233,7 +420,13 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
       wrapCompartment.of(options.lineWrapping ? EditorView.lineWrapping : []),
       reportBlur,
       saveKeymap,
-      keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+      keymap.of([
+        ...defaultKeymap,
+        ...historyKeymap,
+        ...searchKeymap,
+        ...foldKeymap,
+        indentWithTab,
+      ]),
       markEdited,
     ],
   })
@@ -248,6 +441,24 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
       },
       () => undefined
     )
+  }
+  const saved = options.restoreKey === undefined ? undefined : positions.get(options.restoreKey)
+  if (saved && saved.anchor <= view.state.doc.length && saved.head <= view.state.doc.length) {
+    view.dispatch({ selection: { anchor: saved.anchor, head: saved.head } })
+    // The scroll height exists once CodeMirror has measured the document.
+    view.requestMeasure({
+      read: () => undefined,
+      write: () => {
+        view.scrollDOM.scrollTop = saved.scrollTop
+      },
+    })
+  }
+  const remember = () => {
+    if (options.restoreKey === undefined) return
+    const { anchor, head } = view.state.selection.main
+    positions.delete(options.restoreKey)
+    positions.set(options.restoreKey, { anchor, head, scrollTop: view.scrollDOM.scrollTop })
+    if (positions.size > POSITIONS_KEPT) positions.delete(positions.keys().next().value!)
   }
   return {
     getText: () => view.state.doc.toString(),
@@ -269,9 +480,38 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
         effects: activeLineCompartment.reconfigure(highlighted ? highlightActiveLine() : []),
       })
     },
+    revealLine: (line: number, column: number) => {
+      const target = revealOffset(view.state.doc, line, column)
+      view.dispatch({
+        selection: { anchor: target },
+        effects: EditorView.scrollIntoView(target, { y: 'center' }),
+      })
+      view.focus()
+    },
+    setGitBase: (text: string | undefined) => {
+      view.dispatch({ effects: setGitBaseEffect.of(text?.split('\n')) })
+    },
+    applyRemoteChanges: (changes: ChangeSet) => {
+      view.dispatch({
+        changes,
+        annotations: [fromPeer.of(true), Transaction.addToHistory.of(false)],
+      })
+    },
+
     destroy: () => {
       destroyed = true
+      remember()
       view.destroy()
     },
   }
+}
+
+/** The document offset of a 1-based line and column, clamped into the document. */
+function revealOffset(
+  doc: Readonly<{ lines: number; line(n: number): { from: number; length: number } }>,
+  line: number,
+  column: number
+): number {
+  const lineInfo = doc.line(Math.min(Math.max(1, Math.trunc(line)), doc.lines))
+  return lineInfo.from + Math.min(Math.max(0, Math.trunc(column) - 1), lineInfo.length)
 }

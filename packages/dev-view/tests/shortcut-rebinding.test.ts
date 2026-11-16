@@ -48,6 +48,7 @@ describe('rebinding shortcuts', () => {
       'dev.reopen-pane',
       'dev.new-session',
       'dev.focus-mode',
+      'dev.quick-open',
       'dev.new-worktree',
     ])
     expect(setShortcutChord('app.search', { mod: true, key: 'j' })).toMatchObject({ ok: false })

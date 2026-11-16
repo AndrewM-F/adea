@@ -400,6 +400,13 @@ export const devOperationDefinitions = {
     resource: { kind: 'workspace_root', idField: 'worktreeId' },
     stream: null,
   },
+  'dev.files.find': {
+    body: '{ worktreeId: string; query: string(1..1024); limit?: integer(1..200) }',
+    capabilities: ['dev.files.read'],
+    reply: 'Page<WorkspacePath>',
+    resource: { kind: 'workspace_root', idField: 'worktreeId' },
+    stream: null,
+  },
   'dev.files.list': {
     body: '{ worktreeId: string; path: WorkspacePath; cursor?: string; limit?: integer(1..500); includeHidden?: boolean }',
     capabilities: ['dev.files.read'],

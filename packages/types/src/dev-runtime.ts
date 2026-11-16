@@ -5141,6 +5141,12 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
       value,
       'reply.value'
     ),
+  'dev.files.find': (value) =>
+    decodeDevRuntimePage(
+      (item, path) => namedType('WorkspacePath', item, path),
+      value,
+      'reply.value'
+    ),
   'dev.files.openExternal': (value) => namedType('ExternalOpenResult', value, 'reply.value'),
   'dev.files.readStream': (value) => decodeDevStreamGrant(value),
   'dev.files.writeStream': (value) => decodeDevStreamGrant(value),
