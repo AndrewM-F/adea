@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from 'bun:test'
 import { and, eq, sql } from 'drizzle-orm'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { createTemporaryUserSession } from '../../src/identity'
@@ -15,12 +15,18 @@ import { agents, groupAudienceGrants, workspaceMemberships, workspaces } from '.
 import { ciphertextOf, sealedBody } from '../fixtures/sealed-body'
 
 const databaseUrl = process.env.DATABASE_URL
+// Far longer than any setup the expiry tests do before their checkpoint; never waited out.
+const GRANT_WINDOW_MS = 10 * 60_000
 describe.skipIf(!databaseUrl)('canonical foreign source product', () => {
   let connection: DatabaseConnection
   beforeAll(() => {
     connection = createDatabase(databaseUrl!)
   })
   afterAll(() => connection.close())
+  // Two tests below advance the mocked clock past a grant's expiry; every test starts on real time.
+  afterEach(() => {
+    setSystemTime()
+  })
   async function fixture() {
     const actor = await createTemporaryUserSession(connection.db, {
       credentialDigest: crypto.randomUUID(),
@@ -198,7 +204,10 @@ describe.skipIf(!databaseUrl)('canonical foreign source product', () => {
   })
   test('an actor audience grant expiring while the read waits on the Agent lock denies disclosure', async () => {
     const f = await fixture()
-    const expiresAt = new Date(Date.now() + 800).toISOString()
+    // A long real window: the locked reads before the checkpoint below take an unbounded time on a
+    // loaded runner, and a short wall-clock window let the grant lapse before the test reached it
+    // (the read was then denied early, for the wrong reason). The clock is advanced explicitly.
+    const expiresAt = new Date(Date.now() + GRANT_WINDOW_MS).toISOString()
     await connection.db
       .update(groupAudienceGrants)
       .set({ expiresAt })
@@ -248,7 +257,9 @@ describe.skipIf(!databaseUrl)('canonical foreign source product', () => {
       }
       expect(waiting).toBe(true)
       expect(Date.now()).toBeLessThan(Date.parse(expiresAt))
-      await Bun.sleep(Math.max(0, Date.parse(expiresAt) - Date.now()) + 20)
+      // The read is blocked on the Agent lock with the grant still in force. Let the unchanged
+      // absolute deadline lapse on the process clock the product checks, without waiting it out.
+      setSystemTime(new Date(Date.parse(expiresAt) + 20))
     } finally {
       release()
       await blocker
@@ -258,7 +269,10 @@ describe.skipIf(!databaseUrl)('canonical foreign source product', () => {
   })
   test('audience expiry during delayed final service verification denies the returned product', async () => {
     const f = await fixture()
-    const expiresAt = new Date(Date.now() + 800).toISOString()
+    // A long real window: the locked reads before the checkpoint below take an unbounded time on a
+    // loaded runner, and a short wall-clock window let the grant lapse before the test reached it
+    // (the read was then denied early, for the wrong reason). The clock is advanced explicitly.
+    const expiresAt = new Date(Date.now() + GRANT_WINDOW_MS).toISOString()
     await connection.db
       .update(groupAudienceGrants)
       .set({ expiresAt })
@@ -277,7 +291,8 @@ describe.skipIf(!databaseUrl)('canonical foreign source product', () => {
       async (product) => {
         verificationEntered = true
         expect(Date.now()).toBeLessThan(Date.parse(expiresAt))
-        await Bun.sleep(Math.max(0, Date.parse(expiresAt) - Date.now()) + 20)
+        // Disclosure was reached with the grant in force; it lapses during final verification.
+        setSystemTime(new Date(Date.parse(expiresAt) + 20))
         return product
       }
     )
