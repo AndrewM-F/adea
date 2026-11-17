@@ -2,9 +2,9 @@
 # main, so nothing here re-runs tests. Runs on pushes to main.
 #
 # release: release-please against GitLab (shared script from adea-ai/misc/ci-templates). On an
-#   ordinary commit it opens or updates the release merge request and sets it to auto-merge. Once a
-#   release merge request has merged, it checks that the release merge request's own GitLab
-#   pipeline passed (merges are fast-forward; main runs no CI), then creates the GitLab release and tag.
+#   ordinary commit it opens or updates the release merge request as a draft; test-suite's nightly
+#   fleet-release step merges it after the fleet passed Adea. Once it has merged, the script checks
+#   its GitLab pipeline and the nightly fleet qualification, then creates the GitLab release and tag.
 # publish: only after a release; builds the released commit and runs the repo's own publish
 #   script, which skips versions npm already has. npm trusted publishing (OIDC), no provenance.
 #   Publishes @adea-ai/audio and @adea-ai/spatial.
@@ -111,7 +111,7 @@ jobs:
   publish:
     docker:
       - image: cimg/node:24.22.2
-    resource_class: medium
+    resource_class: small
     steps:
       - attach_workspace:
           at: /tmp/release
@@ -313,13 +313,13 @@ job-groups:
           filters: *release-tags
 
 workflows:
-  # Temporary cutover hold. These literal-false conditions are reviewed config,
-  # not pipeline parameters, so a tag or main pipeline cannot override the hold.
-  # Remove each condition only after its release path has fresh qualification.
+  # Daily release: the release merge request is a draft until test-suite's nightly fleet-release
+  # step merges it, and the release job creates the release only for a commit the nightly fleet run
+  # qualified (requireFleetQualification in ci-templates' release script). A release tag then runs
+  # desktop-release.
   release:
     when:
       and:
-        - equal: [true, false]
         - equal: [main, << pipeline.git.branch >>]
     jobs:
       - release:
@@ -331,7 +331,6 @@ workflows:
   desktop-release:
     when:
       and:
-        - equal: [true, false]
         - matches:
             pattern: ^v[0-9]+\.[0-9]+\.[0-9]+$
             value: << pipeline.git.tag >>
