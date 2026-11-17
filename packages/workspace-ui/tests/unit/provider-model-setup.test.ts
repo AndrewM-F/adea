@@ -138,6 +138,21 @@ const active = (state: ReturnType<typeof machine>['state']) =>
   state.connections.filter((item) => item.status === 'active').map((item) => item.connectionRef)
 
 describe('provider model setup', () => {
+  test('switching back to a key whose connection was revoked registers a fresh one', async () => {
+    const { state, port } = machine()
+    const main = key('openai', 1, 'openai:crd_main')
+    const work = key('openai', 1, 'openai:crd_work')
+    await setUpProviderModels(port, main)
+    await setUpProviderModels(port, work)
+    expect(active(state)).toEqual([`mconn_${registrationKey(work)}`])
+    const back = await setUpProviderModels(port, main)
+    expect(back.kind).toBe('ready')
+    const fresh = active(state)
+    expect(fresh).toHaveLength(1)
+    expect(fresh[0]).toStartWith(`mconn_${registrationKey(main)}.`)
+    expect(state.defaults.lead?.connectionRef).toBe(fresh[0])
+  })
+
   test('initial setup registers the key and gives the lead and threads their first model', async () => {
     const { state, port } = machine()
     const result = await setUpProviderModels(port, key('openai'))

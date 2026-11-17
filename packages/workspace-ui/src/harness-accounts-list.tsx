@@ -1,14 +1,13 @@
 // The harnesses installed on this machine, in the order the person set: the top one starts new
 // sessions. Drag a row, or focus its handle and use the arrow keys, to reorder; "Make default"
 // lifts a row to the top. Each row shows the installed version, offers the update when a newer
-// one is published, and (for a harness that takes one) names the account it uses in this workspace.
+// one is published. Which API key a provider uses is chosen under Providers, not per harness.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
-import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { GripVertical, Plus, RefreshCw } from 'lucide-solid'
-import { createSignal, For, Show, type JSX } from 'solid-js'
+import { GripVertical, RefreshCw } from 'lucide-solid'
+import { createSignal, For, Show } from 'solid-js'
 
 import type { HarnessAccountRow } from './connections-model'
 import { HarnessMark } from './harness-mark'
@@ -17,14 +16,10 @@ import { harnessOrder, sortByHarnessOrder, type HarnessOrderStore } from './harn
 export function HarnessAccountsList(props: {
   rows: readonly HarnessAccountRow[]
   busy: boolean
-  onBind(row: HarnessAccountRow, value: string): void
-  onAddAccount(row: HarnessAccountRow): void
   /** The harness whose update is running, if any. */
   updating?: string
   /** Runs the row's update command. Absent on a host that cannot update. */
   onUpdate?: (row: HarnessAccountRow) => void
-  /** The inline form for the harness whose account is being added, if any. */
-  addForm?: (row: HarnessAccountRow) => JSX.Element
   /** Overrides the device's shared order (tests). */
   order?: HarnessOrderStore
 }) {
@@ -195,30 +190,8 @@ export function HarnessAccountsList(props: {
                       Make default
                     </Button>
                   </Show>
-                  {/* A harness that signs in by itself takes no account from Adea. */}
-                  <Show when={row.accountFamily}>
-                    <NativeSelect
-                      aria-label={`Account for ${row.displayName}`}
-                      value={row.value}
-                      disabled={props.busy}
-                      options={row.options}
-                      onChange={(event) => props.onBind(row, event.currentTarget.value)}
-                    />
-                    <ActionButton
-                      type="button"
-                      size="icon-sm"
-                      variant="outline"
-                      tooltip="Add an account"
-                      aria-label={`Add an account for ${row.displayName}`}
-                      disabled={props.busy}
-                      onClick={() => props.onAddAccount(row)}
-                    >
-                      <Plus aria-hidden="true" />
-                    </ActionButton>
-                  </Show>
                 </div>
               </div>
-              {props.addForm?.(row)}
             </li>
           )}
         </For>

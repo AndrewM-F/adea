@@ -1,6 +1,7 @@
-// A new Dev session opens a terminal that is already running the person's default CLI harness:
-// the harness and model they last chose (the same memory first run and the session launch panel
-// keep), else this machine's preferred one. The runtime spawns the harness into a fresh terminal
+// A new Dev session (and ⌘⌥T) opens a terminal that is already running the person's default CLI
+// harness: the top one in Settings › Providers. The model last chosen in the launch panel rides
+// along only when it was chosen for that same harness; a pick of another harness in a chat never
+// changes which harness the shortcut opens. The runtime spawns the harness into a fresh terminal
 // of the session and binds the run to it, so Dev view only has to show that terminal.
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
 import type { DevHarnessTerminalLaunch, DevSessionChatTarget } from '@adea-ai/dev-view'
@@ -9,7 +10,12 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { DevReply } from '@adea-ai/types/dev-runtime'
 import { launchSelectionMemory } from '@adea-ai/workspace-ui/launch-selection-memory'
 
-import { deviceLaunchChoice, readLaunchFacts, type LaunchSelection } from './dev-launch-decision'
+import {
+  deviceLaunchChoice,
+  preferredInstallation,
+  readLaunchFacts,
+  type LaunchSelection,
+} from './dev-launch-decision'
 
 // Workspace navigation names the result type from here: a type import of the Dev View barrel there
 // would break its lazy-boundary check.
@@ -75,9 +81,15 @@ export async function launchDefaultHarnessTerminal(
     signal
   )
   if (facts === aborted) return TOO_LONG
+  const remembered = input.selection ?? launchSelectionMemory().last
+  const preferred = preferredInstallation(facts.installations)
   const choice = deviceLaunchChoice(
     facts.installations,
-    input.selection ?? launchSelectionMemory().last
+    preferred && remembered.harnessId === preferred.family
+      ? remembered
+      : preferred
+        ? { harnessId: preferred.family }
+        : {}
   )
   if (!choice) return { ok: false, message: 'no harness is installed on this machine' }
 

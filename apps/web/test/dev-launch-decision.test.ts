@@ -849,10 +849,22 @@ test('the panel default model is the workspace default, and launching it takes t
   const options = deviceLaunchModelOptions(installation.models)
   expect(options[0]).toEqual({ value: '', label: 'Workspace default' })
   expect(options.map((option) => option.label)).not.toContain('Harness default')
-  const chosen = deviceLaunchChoice([installation], { harnessId: 'pi' })!
+  // Workspace default is the empty pick: the default harness, with no model named.
+  const chosen = deviceLaunchChoice([installation], {})!
   expect(chosen).not.toHaveProperty('modelId')
+  expect(chosen.workspaceDefault).toBe(true)
   const input = deviceLaunchInput(launchFacts, chosen, 'Fix it', 'k-panel')
   expect(input).not.toHaveProperty('modelId')
+  expect(input).not.toHaveProperty('harnessDefaultModel')
+  // A harness picked on its own runs on that harness's own model, never the workspace's.
+  const own = deviceLaunchInput(
+    launchFacts,
+    deviceLaunchChoice([installation], { harnessId: 'pi' })!,
+    'Fix it',
+    'k-own'
+  )
+  expect(own).not.toHaveProperty('modelId')
+  expect(own.harnessDefaultModel).toBe(true)
 
   // Through the real conversation model: no model named takes the workspace's stored default.
   const session = {

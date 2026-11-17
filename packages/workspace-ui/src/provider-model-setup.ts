@@ -2,6 +2,8 @@
 // model connection, moves saved model defaults off any connection the new one replaces, gives a
 // workspace without a lead its first model, and only then revokes connections nothing uses.
 //
+// Picking another saved key of the provider runs the same setup for that key.
+//
 // Every step can be retried. The registration's idempotency key is derived from the key's id and
 // revision, so the machine answers a repeat with the connection it already made (its connection
 // ref is a hash of that idempotency key) instead of a duplicate. A failure says how far setup got,
@@ -125,6 +127,13 @@ export function providerSetupNeeded(
   })
 }
 
+/** The machine refused a registration's replay: the connection it names was revoked. */
+function selectionChanged(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  const code = (error as { code?: unknown }).code
+  return code === 'SELECTION_CHANGED' || error.message.includes('SELECTION_CHANGED')
+}
+
 /** The connection refs saved defaults name. */
 function referencedConnections(saved: ApiWorkspaceModelDefaults | null | undefined): Set<string> {
   return new Set(ROLES.flatMap((role) => (saved?.[role] ? [saved[role]!.connectionRef] : [])))
@@ -153,11 +162,18 @@ export async function setUpProviderModels(
   const inventory = await step('inventory', port.inventory)
   if (inventory.availability !== 'available' || !inventory.canManage) return { kind: 'unavailable' }
 
-  const connection = await step('register', () =>
+  const register = (idempotencyKey: string) =>
     port.register({
       credentialRef: key.credentialId,
       credentialRevision: key.revision,
-      idempotencyKey: registrationKey(key),
+      idempotencyKey,
+    })
+  // Switching back to a key whose connection a switch away revoked: the machine refuses the
+  // stable key's replay (that connection is revoked), so this use registers a fresh connection.
+  const connection = await step('register', () =>
+    register(registrationKey(key)).catch((error: unknown) => {
+      if (!selectionChanged(error)) throw error
+      return register(`${registrationKey(key)}.${port.requestId()}`)
     })
   )
   const replaced = providerConnections(key.provider, inventory.connections).filter(

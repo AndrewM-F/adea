@@ -83,6 +83,11 @@ export type ConversationCreateInput = Readonly<{
   agentProfileVersion?: number
   harnessInstallationId?: string
   modelId?: string
+  /**
+   * No model is named, and none should be: the harness starts on its own default. Without it, a
+   * launch that names no model takes `initialModel` (the workspace's stored default).
+   */
+  harnessDefaultModel?: boolean
   /** The reasoning level, for a harness that takes one. The host refuses one it does not. */
   effort?: string
   initialPrompt?: string
@@ -96,6 +101,11 @@ export type ConversationLaunchInput = Readonly<{
   agentProfileVersion: number
   harnessInstallationId?: string
   modelId?: string
+  /**
+   * No model is named, and none should be: the harness starts on its own default. Without it, a
+   * launch that names no model takes `initialModel` (the workspace's stored default).
+   */
+  harnessDefaultModel?: boolean
   effort?: string
   initialPrompt?: string
   attachTerminal?: boolean

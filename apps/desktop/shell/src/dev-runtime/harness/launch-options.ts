@@ -7,7 +7,8 @@
 // - Claude Code: `--model <model>`, `--effort <low|medium|high|xhigh|max>`.
 // - Codex: `-m <model>`, `-c model_reasoning_effort="<level>"` (the config key Codex reads).
 // - Pi: `--model <pattern>`, `--thinking <level>`.
-// - opencode: no model or effort flag is passed on its ACP path or in its terminal (unverified).
+// - opencode: `--model <provider/model>` in its terminal; on its ACP path the model goes through
+//   `session/set_model`. No effort flag.
 import {
   harnessEffortLevels,
   isHarnessEffort,
@@ -27,6 +28,7 @@ export function isLaunchableModelId(value: string): boolean {
 const MODEL_FLAG: Readonly<Record<string, readonly string[]>> = {
   'claude-code': ['--model'],
   codex: ['-m'],
+  opencode: ['--model'],
   pi: ['--model'],
 }
 

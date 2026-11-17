@@ -5,7 +5,6 @@
 // renders the typed unavailable state instead of dead controls.
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { For, Show, createSignal, onMount } from 'solid-js'
@@ -48,8 +47,6 @@ export function ConnectionsPane(props: {
   )
   const [notice, setNotice] = createSignal<Notice>()
   const [busy, setBusy] = createSignal(false)
-  const [addingFor, setAddingFor] = createSignal<string>()
-  const [draftCredential, setDraftCredential] = createSignal('')
 
   const load = async (): Promise<void> => {
     const service = props.service
@@ -129,64 +126,6 @@ export function ConnectionsPane(props: {
     ).finally(() => setUpdating(undefined))
   }
 
-  const bindAccount = (row: HarnessAccountRow, value: string) => {
-    const family = row.accountFamily
-    if (!family) return
-    void mutate(
-      'Changing the harness account',
-      () =>
-        props.service!.setHarnessAccount({
-          harnessId: family,
-          profileId: value === DEVICE_DEFAULT_VALUE ? null : value,
-          expectedVersion: version(),
-        }),
-      value === DEVICE_DEFAULT_VALUE
-        ? `${row.displayName} now uses the device default.`
-        : `${row.displayName} now uses the selected account in this workspace.`
-    )
-  }
-
-  const openAdd = (row: HarnessAccountRow) => {
-    setAddingFor(row.harnessId)
-    setDraftCredential(row.accountCredentials[0]?.value ?? '')
-    setNotice(undefined)
-  }
-
-  const saveAccount = (row: HarnessAccountRow) => {
-    const credentialRefId = draftCredential()
-    // The account is named after its key; nobody names it by hand.
-    const label = row.accountCredentials
-      .find((option) => option.value === credentialRefId)
-      ?.label.slice(0, 80)
-      .trim()
-    if (!label) {
-      setNotice({
-        tone: 'alert',
-        text: 'Choose the key this account uses first.',
-      })
-      return
-    }
-    const family = row.accountFamily
-    if (!family) return
-    void mutate(
-      'Adding the account',
-      async () => {
-        const profile = await props.service!.createAccountProfile({
-          harnessId: family,
-          label,
-          credentialRefId,
-        })
-        await props.service!.setHarnessAccount({
-          harnessId: family,
-          profileId: profile.id,
-          expectedVersion: version(),
-        })
-        setAddingFor(undefined)
-      },
-      `${label} added and selected for ${row.displayName} in this workspace.`
-    )
-  }
-
   return (
     <Show
       when={
@@ -243,49 +182,8 @@ export function ConnectionsPane(props: {
                 <HarnessAccountsList
                   rows={harnessAccountRows(ready().snapshot)}
                   busy={busy()}
-                  onBind={bindAccount}
-                  onAddAccount={openAdd}
                   updating={updating()}
                   onUpdate={props.service?.updateHarness ? updateHarness : undefined}
-                  addForm={(row) => (
-                    <Show when={addingFor() === row.harnessId}>
-                      <div class="flex flex-col gap-2 border-t border-border bg-muted/30 p-3 sm:pl-20">
-                        <div class="flex flex-wrap items-center gap-2">
-                          <Show
-                            when={row.accountCredentials.length > 0}
-                            fallback={
-                              <span class="text-sm text-muted-foreground">
-                                No API key in this device’s vault for {row.displayName} yet.
-                              </span>
-                            }
-                          >
-                            <NativeSelect
-                              aria-label="Account credential"
-                              value={draftCredential()}
-                              options={row.accountCredentials}
-                              onChange={(event) => setDraftCredential(event.currentTarget.value)}
-                            />
-                          </Show>
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={busy() || row.accountCredentials.length === 0}
-                            onClick={() => saveAccount(row)}
-                          >
-                            Save
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setAddingFor(undefined)}
-                          >
-                            Cancel
-                          </Button>
-                        </div>
-                      </div>
-                    </Show>
-                  )}
                 />
               </Show>
             </SettingsSection>

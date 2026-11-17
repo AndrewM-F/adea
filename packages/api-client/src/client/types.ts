@@ -508,6 +508,11 @@ export type ApiProviderKeyResponse = Readonly<{ connection: ApiProviderKey }>
 export type ApiProviderKeyCreateInput = Readonly<{
   idempotencyKey: string
   provider: string
+  /**
+   * Tells a second key of the same provider apart (`work`): a slug, kept in its connector
+   * reference. The first key of a provider has none.
+   */
+  name?: string
   /** Write-only. Sent once to the machine's vault; never stored in Adea or echoed. */
   secret: string
   expiresAt?: string

@@ -72,7 +72,8 @@ const effortOptions = (levels: readonly string[]) =>
 /**
  * The launchable harness models as the shared ModelSelector's options: one tab per harness, in the
  * order the person arranged them in Settings › Providers (`order`), each tab listing that harness's
- * own default and then its models.
+ * models. A harness that lists none offers its own default instead, so every tab has a choice.
+ * "Workspace default" is not a row here: it picks the harness too, so it is the selector's footer.
  */
 export function newThreadModelOptions(
   installations: readonly LaunchInstallation[],
@@ -80,17 +81,20 @@ export function newThreadModelOptions(
 ): ModelOption[] {
   const options: ModelOption[] = []
   const seen = new Set<string>()
-  for (const installation of sortByHarnessOrder(installations, (entry) => entry.family, order)) {
+  const sorted = sortByHarnessOrder(installations, (entry) => entry.family, order)
+  for (const installation of sorted) {
     const provider = harnessDisplayName(installation.family)
+    const listsModels = sorted.some(
+      (entry) => entry.family === installation.family && entry.models.length > 0
+    )
     const defaultId = optionId(installation.family, undefined)
-    if (!seen.has(defaultId)) {
+    if (!listsModels && !seen.has(defaultId)) {
       seen.add(defaultId)
       const levels = offeredEffortLevels(installation.family)
       options.push({
         id: defaultId,
-        // No model named: the workspace's default model applies at launch (`deviceLaunchInput`).
-        // The tab and the trigger's mark already name the harness.
-        label: 'Workspace default',
+        // No model named: the harness starts on its own default (`deviceLaunchInput`).
+        label: 'Default model',
         provider,
         ...(levels.length > 0 ? { efforts: effortOptions(levels) } : {}),
       })
@@ -230,8 +234,28 @@ export function DevSessionLaunch(
               models={newThreadModelOptions(installations())}
               value={(() => {
                 const chosen = choice()
-                return chosen ? optionId(chosen.installation.family, chosen.modelId) : undefined
+                return chosen && !chosen.workspaceDefault
+                  ? optionId(chosen.installation.family, chosen.modelId)
+                  : undefined
               })()}
+              footer={{
+                label: 'Workspace default',
+                selected: choice()?.workspaceDefault === true,
+                icon: (() => {
+                  const chosen = choice()
+                  return chosen?.workspaceDefault ? (
+                    <HarnessMark
+                      harnessId={chosen.installation.family}
+                      name={harnessDisplayName(chosen.installation.family)}
+                      class="size-4"
+                    />
+                  ) : undefined
+                })(),
+                onSelect: () => {
+                  setSelection({})
+                  rememberLaunchSelection({})
+                },
+              }}
               effort={effort()}
               disabledReason={blockedReason()}
               onChange={(id) => {

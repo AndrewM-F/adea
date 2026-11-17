@@ -24,6 +24,7 @@ import {
 } from '@adea-ai/data/model-connections'
 import type { ConnectableHarness } from '@adea-ai/types/dev-runtime'
 import { apiKeyProvider, providerName } from '@adea-ai/types/model-providers'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import {
@@ -45,7 +46,7 @@ import { Item, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { KeyRound, LogIn } from 'lucide-solid'
+import { KeyRound, LogIn, Plus } from 'lucide-solid'
 import { For, Match, Show, Switch, createEffect, createSignal, onMount, type JSX } from 'solid-js'
 
 import {
@@ -65,14 +66,21 @@ import {
   type ModelSetupPort,
   type ModelSetupResult,
 } from './provider-model-setup'
+import { pickedProviderKey, pickProviderKey } from './provider-key-choice'
 import {
   apiKeyProviderOptions,
   connectedKeys,
   firstOpenProvider,
+  keyInUse,
+  keyName,
+  keyNameProblem,
   leadNoticeCurrent,
+  nextKeyName,
   providerConnections,
+  providerKeyGroups,
   signInRows,
   signInStatusText,
+  type ProviderKeyGroup,
   type SignInRow,
 } from './providers-model'
 import { ProviderMark } from './provider-mark'
@@ -168,6 +176,11 @@ function ProvidersContent(props: {
   const page = () => settledData(keys)
   const canManage = () => Boolean(page()?.canManage)
   const listed = () => connectedKeys(page()?.connections ?? [])
+  const groups = () => providerKeyGroups(page()?.connections ?? [])
+  const inUse = (group: ProviderKeyGroup) =>
+    keyInUse(group, pickedProviderKey(props.workspaceId, group.provider))
+  /** The provider the Add key dialog opens on, when a provider row's + opened it. */
+  const [addFor, setAddFor] = createSignal<string>()
 
   onMount(() => {
     const service = props.connections
@@ -239,8 +252,12 @@ function ProvidersContent(props: {
     }
   }
 
-  const addKey = async (provider: string, secret: string): Promise<boolean> => {
-    const problem = secretProblem(secret)
+  const addKey = async (provider: string, secret: string, keyLabel?: string): Promise<boolean> => {
+    const problem =
+      secretProblem(secret) ??
+      (keyLabel === undefined
+        ? undefined
+        : keyNameProblem(page()?.connections ?? [], provider, keyLabel))
     if (problem) {
       setNotice({ tone: 'alert', text: problem })
       return false
@@ -249,12 +266,20 @@ function ProvidersContent(props: {
     setBusy(true)
     setNotice(undefined)
     try {
-      const created = await create.mutateAsync({ provider, secret })
+      const created = await create.mutateAsync({
+        provider,
+        secret,
+        ...(keyLabel === undefined ? {} : { name: keyLabel }),
+      })
+      // A new key is the one the provider uses from now on: its setup moves the defaults onto it.
+      pickProviderKey(props.workspaceId, provider, created.connection.credentialId)
       // The key is saved either way, so the dialog closes; the notice says how far setup got.
       await setUpModels(created.connection, (result) =>
         result.leadModel
           ? `${name} connected. The lead now uses ${result.leadModel}.`
-          : `${name} connected.`
+          : keyLabel === undefined
+            ? `${name} connected.`
+            : `${name} now uses the ${keyLabel} key.`
       )
       return true
     } catch (error) {
@@ -310,6 +335,19 @@ function ProvidersContent(props: {
     }
   }
 
+  /** Moves the provider onto another of its saved keys: the same setup a new key gets. */
+  const useKey = async (key: ApiProviderKey) => {
+    const name = providerName(key.provider)
+    setBusy(true)
+    setNotice(undefined)
+    pickProviderKey(props.workspaceId, key.provider, key.credentialId)
+    try {
+      await setUpModels(key, () => `${name} now uses the ${keyName(key)} key.`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   /**
    * A key needs setup when its setup failed in this window, or when the machine's own state says a
    * setup or replacement did not finish; the second part survives reopening Settings.
@@ -321,28 +359,44 @@ function ProvidersContent(props: {
     return providerSetupNeeded(key, inventory.connections, settledData(defaults)?.defaults)
   }
 
+  /**
+   * Removes a key. Only the key in use has model connections (a switch revokes the others'), so
+   * only its removal disconnects them; the provider then moves onto another saved key, if any.
+   */
   const removeKey = async (key: ApiProviderKey) => {
     const name = providerName(key.provider)
+    const group = groups().find((entry) => entry.provider === key.provider)
+    const used = !group || inUse(group).credentialId === key.credentialId
+    const next = group?.keys.find((entry) => entry.credentialId !== key.credentialId)
     setBusy(true)
     setNotice(undefined)
     try {
-      for (const connection of providerConnections(
-        key.provider,
-        settledData(models)?.connections ?? []
-      ))
-        await disconnect.mutateAsync({
-          connectionRef: connection.connectionRef,
-          expectedRevision: connection.revision,
-          idempotencyKey: createClientRequestId(),
-        })
+      if (used)
+        for (const connection of providerConnections(
+          key.provider,
+          settledData(models)?.connections ?? []
+        ))
+          await disconnect.mutateAsync({
+            connectionRef: connection.connectionRef,
+            expectedRevision: connection.revision,
+            idempotencyKey: createClientRequestId(),
+          })
       await revoke.mutateAsync({ credentialId: key.credentialId })
       markWorkspaceLeadChanged(props.workspaceId)
-      setNotice({ tone: 'status', text: `${name} removed from this computer.` })
+      setNotice({
+        tone: 'status',
+        text:
+          group && group.keys.length > 1
+            ? `The ${keyName(key)} ${name} key was removed from this computer.`
+            : `${name} removed from this computer.`,
+      })
     } catch (error) {
       setNotice({ tone: 'alert', text: controlPlaneActionNotice(`Removing ${name}`, error) })
-    } finally {
       setBusy(false)
+      return
     }
+    setBusy(false)
+    if (used && next) await useKey(next)
   }
 
   const signIn = async (row: SignInRow) => {
@@ -412,13 +466,20 @@ function ProvidersContent(props: {
             </EmptyDescription>
           }
         >
-          <For each={listed()}>
-            {(key) => (
+          <For each={groups()}>
+            {(group) => (
               <KeyRow
                 busy={busy()}
                 canManage={canManage()}
-                connection={key}
-                needsSetup={needsSetup(key)}
+                connection={inUse(group)}
+                keys={group.keys}
+                needsSetup={needsSetup(inUse(group))}
+                onPick={(target) => void useKey(target)}
+                onAddKey={(provider) => {
+                  setNotice(undefined)
+                  setAddFor(provider)
+                  setStep('api-key')
+                }}
                 onRemove={(target) => void removeKey(target)}
                 onReplace={replaceKey}
                 onSetUp={(target) => void retrySetup(target)}
@@ -445,7 +506,11 @@ function ProvidersContent(props: {
       </Show>
       <AddProviderDialog
         step={step()}
-        onStep={setStep}
+        onStep={(next) => {
+          if (next === undefined) setAddFor(undefined)
+          setStep(next)
+        }}
+        provider={addFor()}
         busy={busy()}
         canAddKey={canManage()}
         canSignIn={Boolean(props.connections)}
@@ -469,16 +534,32 @@ function AddProviderDialog(props: {
   signInRows: readonly SignInRow[]
   signingIn: string | undefined
   onSignIn: (row: SignInRow) => void
-  onAddKey: (provider: string, secret: string) => Promise<boolean>
+  /** The provider a provider row's Add key opened the dialog on. */
+  provider?: string | undefined
+  onAddKey: (provider: string, secret: string, name?: string) => Promise<boolean>
 }) {
   const [provider, setProvider] = createSignal('')
   const [secret, setSecret] = createSignal('')
+  const [keyLabel, setKeyLabel] = createSignal('')
+  /** A provider that already has a key: the new one needs a name to be told apart. */
+  const connected = () => connectedKeys(props.keys).some((key) => key.provider === provider())
+  const choose = (next: string) => {
+    setProvider(next)
+    setKeyLabel(nextKeyName(props.keys, next))
+  }
+  // A provider row's Add key opens straight on that provider.
+  createEffect(() => {
+    if (props.step === 'api-key' && props.provider) {
+      choose(props.provider)
+      setSecret('')
+    }
+  })
   const close = () => {
     setSecret('')
     props.onStep(undefined)
   }
   const openApiKey = () => {
-    setProvider(firstOpenProvider(props.keys))
+    choose(firstOpenProvider(props.keys))
     setSecret('')
     props.onStep('api-key')
   }
@@ -576,10 +657,12 @@ function AddProviderDialog(props: {
             onSubmit={(event) => {
               event.preventDefault()
               const value = secret()
-              void props.onAddKey(provider(), value).then((added) => {
-                setSecret('')
-                if (added) props.onStep(undefined)
-              })
+              void props
+                .onAddKey(provider(), value, connected() ? keyLabel().trim() : undefined)
+                .then((added) => {
+                  setSecret('')
+                  if (added) props.onStep(undefined)
+                })
             }}
           >
             <div class="flex flex-col gap-2">
@@ -589,9 +672,21 @@ function AddProviderDialog(props: {
                 aria-label="Provider"
                 value={provider()}
                 options={apiKeyProviderOptions(props.keys)}
-                onChange={(event) => setProvider(event.currentTarget.value)}
+                onChange={(event) => choose(event.currentTarget.value)}
               />
             </div>
+            <Show when={connected()}>
+              <div class="flex flex-col gap-2">
+                <Label for="provider-key-name">Name</Label>
+                <Input
+                  id="provider-key-name"
+                  spellcheck={false}
+                  maxLength={40}
+                  value={keyLabel()}
+                  onInput={(event) => setKeyLabel(event.currentTarget.value)}
+                />
+              </div>
+            </Show>
             <div class="flex flex-col gap-2">
               <div class="flex items-center justify-between gap-2">
                 <Label for="provider-key">API key</Label>
@@ -673,8 +768,13 @@ function ChoiceItem(props: {
 function KeyRow(props: {
   busy: boolean
   canManage: boolean
+  /** The key the provider uses. */
   connection: ApiProviderKey
+  /** Every saved key of the provider, the one in use among them. */
+  keys: readonly ApiProviderKey[]
   needsSetup: boolean
+  onPick: (key: ApiProviderKey) => void
+  onAddKey: (provider: string) => void
   onRemove: (connection: ApiProviderKey) => void
   onReplace: (connection: ApiProviderKey, secret: string) => Promise<boolean>
   onSetUp: (connection: ApiProviderKey) => void
@@ -701,6 +801,34 @@ function KeyRow(props: {
           <Badge variant={connectionStatusTone(props.connection)}>
             {connectionStatusLabel(props.connection)}
           </Badge>
+          <Show when={props.keys.length > 1}>
+            <NativeSelect
+              aria-label={`Key for ${name()}`}
+              value={props.connection.credentialId}
+              disabled={props.busy || !props.canManage}
+              options={props.keys.map((key) => ({ value: key.credentialId, label: keyName(key) }))}
+              onChange={(event) => {
+                const picked = props.keys.find(
+                  (key) => key.credentialId === event.currentTarget.value
+                )
+                if (picked && picked.credentialId !== props.connection.credentialId)
+                  props.onPick(picked)
+              }}
+            />
+          </Show>
+          <Show when={props.canManage}>
+            <ActionButton
+              type="button"
+              size="icon-sm"
+              variant="outline"
+              tooltip="Add key"
+              aria-label={`Add another ${name()} key`}
+              disabled={props.busy}
+              onClick={() => props.onAddKey(props.connection.provider)}
+            >
+              <Plus aria-hidden="true" />
+            </ActionButton>
+          </Show>
           <Show when={props.canManage && canChangeConnection(props.connection)}>
             <Show when={props.needsSetup}>
               <Button
@@ -737,7 +865,11 @@ function KeyRow(props: {
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>Remove {name()}?</AlertDialogTitle>
+                  <AlertDialogTitle>
+                    {props.keys.length > 1
+                      ? `Remove the ${keyName(props.connection)} ${name()} key?`
+                      : `Remove ${name()}?`}
+                  </AlertDialogTitle>
                   <AlertDialogDescription>
                     Deletes the key from this computer.
                   </AlertDialogDescription>

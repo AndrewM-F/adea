@@ -202,6 +202,14 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       if (workspaceId === props.workspaceId) setSavingRole(undefined)
     }
   }
+  // The harness these models run on, beside the provider: a provider such as OpenCode Go shares a
+  // name and mark with a harness, and the row has to say which one does the work.
+  const runsOn = () => {
+    const harness = inventory()?.target?.harness ?? listed()?.target?.harness
+    return harness === 'pi' || harness === 'pi_durable' ? 'Pi' : undefined
+  }
+  const providerLabel = (provider: string) =>
+    runsOn() ? `${providerName(provider)} · ${runsOn()}` : providerName(provider)
   // Only an active connection's ready models can become a default.
   const options = (): ModelOption[] =>
     (inventory()?.connections ?? [])
@@ -212,7 +220,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
           .map((model) => ({
             value: `${connection.connectionRef}\u0000${model.providerModel}`,
             label: model.providerModel,
-            provider: providerName(connection.provider),
+            provider: providerLabel(connection.provider),
             providerId: connection.provider,
             choice: {
               connectionRef: connection.connectionRef,
@@ -239,7 +247,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     return {
       value: `${choice.connectionRef}\u0000${choice.providerModel}`,
       label: choice.providerModel,
-      provider: providerName(connection.provider),
+      provider: providerLabel(connection.provider),
       providerId: connection.provider,
       choice,
       disabled: true,

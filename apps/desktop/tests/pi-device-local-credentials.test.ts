@@ -206,6 +206,24 @@ describe('provider keys stay on the machine', () => {
     expect(h.hostCalls[0]!.body.payload.connectorRef).toBe('connector:anthropic')
   })
 
+  test('a second key of a provider is told apart by its name; a name that is not a slug is refused', async () => {
+    const h = harness()
+    const work = await handlePiDeviceCredentialRequest(
+      request(KEYS, { method: 'POST', body: create('openai', { name: 'Work' }) }),
+      h.context
+    )
+    expect(work?.status).toBe(201)
+    expect(h.hostCalls[0]!.body.payload.connectorRef).toBe('connector:openai:work')
+    for (const name of ['', 'two words', '-x', 'x'.repeat(41), 7]) {
+      const refused = await handlePiDeviceCredentialRequest(
+        request(KEYS, { method: 'POST', body: create('openai', { name }) }),
+        h.context
+      )
+      expect(refused?.status).toBe(400)
+    }
+    expect(h.hostCalls).toHaveLength(1)
+  })
+
   test('a key the host cannot take is refused, never sent anywhere', async () => {
     // Providers the pinned host cannot use, whether or not a host runs for the workspace.
     for (const provider of ['amazon-bedrock', 'github']) {

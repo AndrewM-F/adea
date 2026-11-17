@@ -11,7 +11,10 @@ import { join } from 'node:path'
 import { harnessFamilySpecs } from '../shell/src/dev-runtime/discovery/families'
 import { createRuntimeConnectionInventory } from '../shell/src/dev-runtime/discovery/inventory'
 import {
+  forgetAcpModelListings,
+  parseAcpSessionModels,
   parseCodexCatalog,
+  parseModelLines,
   parsePiTable,
   readHarnessModels,
 } from '../shell/src/dev-runtime/discovery/models'
@@ -101,6 +104,106 @@ describe('reading a harness catalog', () => {
     }
   })
 
+  test('opencode: each `provider/model` line is a model; anything else on a line is not', () => {
+    expect(
+      parseModelLines('opencode/big-pickle\n\nWARN something\nopenai/gpt-5.5\n-x/y\n').map(
+        (model) => model.id
+      )
+    ).toEqual(['opencode/big-pickle', 'openai/gpt-5.5'])
+  })
+
+  test('ACP: a session offers its models as a model config option, grouped or not', () => {
+    const grouped = {
+      sessionId: 's',
+      configOptions: [
+        { id: 'mode', category: 'mode', options: [{ value: 'ask', name: 'Ask' }] },
+        {
+          id: 'model',
+          category: 'model',
+          options: [
+            { group: 'a', name: 'A', options: [{ value: 'sonnet-5', name: 'Sonnet 5' }] },
+            { value: 'gpt-5.5', name: 'GPT-5.5' },
+            { value: '--bad', name: 'Leading dash' },
+          ],
+        },
+      ],
+    }
+    expect(parseAcpSessionModels(grouped)).toEqual([
+      { id: 'sonnet-5', displayName: 'Sonnet 5', capabilities: [] },
+      { id: 'gpt-5.5', displayName: 'GPT-5.5', capabilities: [] },
+    ])
+    expect(
+      parseAcpSessionModels({
+        models: { availableModels: [{ modelId: 'auto', name: 'Auto' }], currentModelId: 'auto' },
+      })
+    ).toEqual([{ id: 'auto', displayName: 'Auto', capabilities: [] }])
+    expect(parseAcpSessionModels(null)).toEqual([])
+    expect(parseAcpSessionModels({ sessionId: 's' })).toEqual([])
+  })
+
+  test('ACP: one session is opened per harness while the app runs; a failed probe is retried later', async () => {
+    forgetAcpModelListings()
+    const cursor = harnessFamilySpecs.find((spec) => spec.family === 'cursor')!
+    expect(cursor.modelSource).toEqual({ kind: 'acp', argv: ['acp'] })
+    let calls = 0
+    let answer: unknown = null
+    const read = (now: number) =>
+      readHarnessModels({
+        source: cursor.modelSource,
+        executable: '/bin/cursor-agent',
+        env: {},
+        now: () => now,
+        acpProbe: async () => {
+          calls++
+          return answer
+        },
+      })
+    expect(await read(0)).toEqual([])
+    expect(await read(1000)).toEqual([])
+    expect(calls).toBe(1)
+    answer = { models: { availableModels: [{ modelId: 'auto', name: 'Auto' }] } }
+    expect((await read(11 * 60_000)).map((model) => model.id)).toEqual(['auto'])
+    expect((await read(99 * 60_000)).map((model) => model.id)).toEqual(['auto'])
+    expect(calls).toBe(2)
+    forgetAcpModelListings()
+  })
+
+  test('ACP: the probe speaks to a real stdio server and stops it', async () => {
+    forgetAcpModelListings()
+    const home = mkdtempSync(join(tmpdir(), 'adea-acp-'))
+    try {
+      const server = join(home, 'agent')
+      writeFileSync(
+        server,
+        `#!${process.execPath}
+let buffer = ''
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let index
+  while ((index = buffer.indexOf('\\n')) >= 0) {
+    const message = JSON.parse(buffer.slice(0, index))
+    buffer = buffer.slice(index + 1)
+    if (message.method === 'initialize')
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: 1 } }) + '\\n')
+    if (message.method === 'session/new')
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { sessionId: 'x', models: { availableModels: [{ modelId: 'composer-2', name: 'Composer 2' }] } } }) + '\\n')
+  }
+})
+`
+      )
+      chmodSync(server, 0o755)
+      const models = await readHarnessModels({
+        source: { kind: 'acp', argv: ['acp'] },
+        executable: server,
+        env: { HOME: home },
+      })
+      expect(models).toEqual([{ id: 'composer-2', displayName: 'Composer 2', capabilities: [] }])
+    } finally {
+      forgetAcpModelListings()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   test('a listing that does not complete, or throws, reports no models', async () => {
     const codex = harnessFamilySpecs.find((spec) => spec.family === 'codex')!
     const read = (run: Parameters<typeof readHarnessModels>[0]['run']) =>
@@ -142,7 +245,11 @@ function device(home: string, behaviour: { codex?: string; pi?: string } = {}): 
     behaviour.pi ??
       `[ "$1" = "--version" ] && { echo "0.9.0"; exit 0; }\n[ "$1" = "--list-models" ] && [ "$PI_OFFLINE" = "1" ] && { /bin/cat ${table} >&2; exit 0; }\nexit 2`
   )
-  writeScript(bin, 'opencode', 'echo "1.0.0"')
+  writeScript(
+    bin,
+    'opencode',
+    `[ "$1" = "models" ] && { printf 'opencode/big-pickle\\nopencode-go/kimi-k2.6\\nnot a model line\\n'; exit 0; }\necho "1.0.0"`
+  )
 }
 
 async function discover(home: string) {
@@ -202,11 +309,17 @@ describe('models through discovery', () => {
     }
   })
 
-  test('opencode offers no models, because a launch would not pass one', async () => {
+  test('opencode offers the models `opencode models` lists, as the name --model takes', async () => {
     const home = mkdtempSync(join(tmpdir(), 'adea-models-'))
     try {
       device(home)
-      expect((await discover(home))['opencode']!.models).toEqual([])
+      const opencode = (await discover(home))['opencode']!
+      expect(opencode.models.map((model) => model.id)).toEqual([
+        'opencode/big-pickle',
+        'opencode-go/kimi-k2.6',
+      ])
+      for (const model of opencode.models)
+        expect(harnessLaunchArgs('opencode', { modelId: model.id })).toEqual(['--model', model.id])
     } finally {
       rmSync(home, { recursive: true, force: true })
     }

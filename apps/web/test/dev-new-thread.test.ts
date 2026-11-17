@@ -19,17 +19,19 @@ const installation = (
 })
 
 describe('New Thread model options', () => {
-  test('groups each harness under its name with its own default first', () => {
+  test('groups each harness under its name with only its models; Workspace default is the footer', () => {
     const options = newThreadModelOptions([
       installation('claude-code', [{ id: 'sonnet', displayName: 'Sonnet' }]),
       installation('opencode', [{ id: 'opencode-go/mimo', displayName: 'MiMo' }]),
+      installation('cursor'),
     ])
     expect(options.map((option) => [option.provider, option.label])).toEqual([
-      ['Claude Code', 'Workspace default'],
       ['Claude Code', 'Sonnet'],
-      ['OpenCode', 'Workspace default'],
       ['OpenCode', 'MiMo'],
+      // A harness that lists no models offers its own default, so its tab is never empty.
+      ['Cursor', 'Default model'],
     ])
+    expect(options.map((option) => option.label)).not.toContain('Workspace default')
   })
 
   test('lists the harnesses in the order arranged in Settings, whatever order they were found in', () => {
@@ -56,8 +58,8 @@ describe('New Thread model options', () => {
       installation('pi', [{ id: 'a', displayName: 'A' }]),
       installation('pi', [{ id: 'a', displayName: 'A' }]),
     ])
-    expect(options).toHaveLength(2)
-    expect(new Set(options.map((option) => option.id)).size).toBe(2)
+    expect(options).toHaveLength(1)
+    expect(new Set(options.map((option) => option.id)).size).toBe(1)
   })
 })
 
