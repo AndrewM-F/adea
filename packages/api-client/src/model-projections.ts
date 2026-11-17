@@ -8,8 +8,10 @@ import type {
   ApiModelFundingSource,
   ApiModelFundingView,
   ApiModelSelection,
+  ApiModelThinkingLevel,
   ApiWorkspaceModelDefaults,
 } from './model-connections.js'
+import { API_MODEL_THINKING_LEVELS } from './model-connections.js'
 import { isRecord } from './record.js'
 
 /**
@@ -197,6 +199,26 @@ function costLatencyProjection(value: unknown): ApiModelCostLatency | undefined 
   return { priceMicrosPerMillionTokens, latencyMs, latencySource, qualityTier }
 }
 
+/** A known level, else undefined. */
+export function thinkingLevel(value: unknown): ApiModelThinkingLevel | undefined {
+  return API_MODEL_THINKING_LEVELS.find((level) => level === value)
+}
+
+/**
+ * The levels a model offers, lowest first. Anything but a list of distinct known levels is left
+ * out, so the model simply offers no effort; it never makes the inventory unavailable.
+ */
+export function thinkingLevelsProjection(
+  value: unknown
+): readonly ApiModelThinkingLevel[] | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > API_MODEL_THINKING_LEVELS.length)
+    return undefined
+  const levels = value.map(thinkingLevel)
+  if (levels.some((level) => level === undefined) || new Set(levels).size !== levels.length)
+    return undefined
+  return levels as ApiModelThinkingLevel[]
+}
+
 export function connectionProjection(value: unknown, workspaceId: string): ApiModelConnection {
   const entry = record(value)
   const connection = record(entry.connection)
@@ -219,6 +241,7 @@ export function connectionProjection(value: unknown, workspaceId: string): ApiMo
       const model = record(modelValue)
       const readiness = modelReadiness(model.readiness)
       const costLatency = costLatencyProjection(model.costLatency)
+      const thinkingLevels = thinkingLevelsProjection(model.thinkingLevels)
       // A connection revocation always dominates an inconsistent provider assessment.
       return {
         providerModel: reference(model.providerModel),
@@ -227,6 +250,7 @@ export function connectionProjection(value: unknown, workspaceId: string): ApiMo
             ? modelReadiness({ ready: false, reasonCode: 'CONNECTION_REVOKED' })
             : readiness,
         ...(costLatency ? { costLatency } : {}),
+        ...(thinkingLevels ? { thinkingLevels } : {}),
       }
     }),
   }
@@ -265,6 +289,7 @@ export function selectionProjection(
     connectionRef: reference(selection.connectionRef, /^mconn_[a-f0-9]{32}$/u),
     provider: reference(selection.provider, /^[a-z][a-z0-9.-]{0,127}$/u),
     providerModel: reference(selection.providerModel),
+    ...selectionThinkingLevel(selection.thinkingLevel),
     authKind: authKind(selection.authKind),
     fundingSource: fundingSource(selection.fundingSource),
     target: { ...target },
@@ -356,10 +381,20 @@ export function isModelFundingBinding(value: unknown): value is ApiModelFundingB
   )
 }
 
+function selectionThinkingLevel(value: unknown): { thinkingLevel?: ApiModelThinkingLevel } {
+  if (value === undefined) return {}
+  const level = thinkingLevel(value)
+  if (!level) throw unavailable()
+  return { thinkingLevel: level }
+}
+
 export function isModelChoice(value: unknown): value is ApiModelChoice {
   return (
     isRecord(value) &&
-    Object.keys(value).toSorted().join(',') === 'connectionRef,providerModel' &&
+    ['connectionRef,providerModel', 'connectionRef,providerModel,thinkingLevel'].includes(
+      Object.keys(value).toSorted().join(',')
+    ) &&
+    (value.thinkingLevel === undefined || thinkingLevel(value.thinkingLevel) !== undefined) &&
     typeof value.connectionRef === 'string' &&
     /^mconn_[a-f0-9]{32}$/u.test(value.connectionRef) &&
     typeof value.providerModel === 'string' &&
@@ -369,7 +404,11 @@ export function isModelChoice(value: unknown): value is ApiModelChoice {
 
 function choice(value: unknown): ApiModelChoice {
   if (!isModelChoice(value)) throw unavailable()
-  return { connectionRef: value.connectionRef, providerModel: value.providerModel }
+  return {
+    connectionRef: value.connectionRef,
+    providerModel: value.providerModel,
+    ...(value.thinkingLevel ? { thinkingLevel: value.thinkingLevel } : {}),
+  }
 }
 
 function record(value: unknown): Record<string, unknown> {

@@ -31,6 +31,9 @@ export function leadRequestedChoicesKey(
           {
             connectionRef: choices[role]!.connectionRef,
             providerModel: choices[role]!.providerModel,
+            ...(choices[role]!.thinkingLevel
+              ? { thinkingLevel: choices[role]!.thinkingLevel }
+              : {}),
           },
         ])
     ),

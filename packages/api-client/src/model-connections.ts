@@ -7,7 +7,23 @@ export type ApiModelExecutionTarget = Readonly<{
   harnessVersion: string
   providerBinding: 'pi_model_runtime' | 'pi_durable_models' | 'native_harness'
 }>
-export type ApiModelChoice = Readonly<{ connectionRef: string; providerModel: string }>
+/** How hard a model thinks before it answers (Pi's thinking level), lowest first. */
+export const API_MODEL_THINKING_LEVELS = [
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+export type ApiModelThinkingLevel = (typeof API_MODEL_THINKING_LEVELS)[number]
+/** A model, and the thinking level chosen with it; no level runs at the harness default. */
+export type ApiModelChoice = Readonly<{
+  connectionRef: string
+  providerModel: string
+  thinkingLevel?: ApiModelThinkingLevel
+}>
 export type ApiModelReadiness = Readonly<{
   ready: boolean
   reasonCode: string
@@ -40,6 +56,8 @@ export type ApiModelConnection = Readonly<{
     providerModel: string
     readiness: ApiModelReadiness
     costLatency?: ApiModelCostLatency
+    /** The levels the harness can run this model at; absent means no effort choice. */
+    thinkingLevels?: readonly ApiModelThinkingLevel[]
   }>[]
 }>
 export type ApiWorkspaceModelDefaults = Readonly<{
@@ -86,6 +104,7 @@ export type ApiModelSelection = Readonly<{
   connectionRef: string
   provider: string
   providerModel: string
+  thinkingLevel?: ApiModelThinkingLevel
   authKind: ApiModelAuthKind
   fundingSource: ApiModelFundingSource
   target: ApiModelExecutionTarget

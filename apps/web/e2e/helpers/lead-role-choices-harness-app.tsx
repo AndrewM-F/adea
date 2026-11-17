@@ -45,6 +45,7 @@ function Harness() {
   const [savedPayer, setSavedPayer] = createSignal('')
   const [posts, setPosts] = createSignal(0)
   const [resolves, setResolves] = createSignal(0)
+  const [resolvedEfforts, setResolvedEfforts] = createSignal<string[]>([])
   const [starts, setStarts] = createSignal(0)
   const [startedSelectionRef, setStartedSelectionRef] = createSignal('')
   const [savedTurn, setSavedTurn] = createSignal(false)
@@ -69,6 +70,8 @@ function Harness() {
   const priced = new URLSearchParams(location.search).has('priced')
   // ?payers lists account b as paid with ADEA credits, so two payers are on offer.
   const payers = new URLSearchParams(location.search).has('payers')
+  // ?effort lets model-a run at four thinking levels, as Pi Durable reports a reasoning model.
+  const effort = new URLSearchParams(location.search).has('effort')
   const costLatencyOf = (key: string) =>
     priced
       ? {
@@ -131,12 +134,17 @@ function Harness() {
               remedy: null,
             },
             ...costLatencyOf(key),
+            ...(effort && key === 'a' ? { thinkingLevels: ['off', 'low', 'medium', 'high'] } : {}),
           },
         ],
       })),
     }),
     resolveWorkspaceModelSelection: async (_workspaceId, input) => {
       setResolves((value) => value + 1)
+      setResolvedEfforts((value) => [
+        ...value,
+        `${input.role}:${input.override?.thinkingLevel ?? 'default'}`,
+      ])
       return {
         selection: {
           ...input.override,
@@ -291,6 +299,7 @@ function Harness() {
       <p aria-label="Saved payer">{savedPayer()}</p>
       <p aria-label="Message posts">{posts()}</p>
       <p aria-label="Selection resolutions">{resolves()}</p>
+      <p aria-label="Resolved efforts">{resolvedEfforts().join(',')}</p>
     </>
   )
 }

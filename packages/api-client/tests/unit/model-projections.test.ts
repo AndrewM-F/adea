@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   connectionProjection,
+  isModelChoice,
   MODEL_READINESS_REASON_CODES,
   modelReadiness,
+  thinkingLevelsProjection,
 } from '../../src/model-projections'
 
 describe('model-selection/v1 public readiness projection', () => {
@@ -126,5 +128,36 @@ describe('model cost and latency projection (#558)', () => {
       expect(model).not.toHaveProperty('costLatency')
       expect(model?.readiness.ready).toBeTrue()
     }
+  })
+})
+
+const withLevels = (thinkingLevels: unknown) => {
+  const value = entry(undefined)
+  return { ...value, models: [{ ...value.models[0]!, thinkingLevels }] }
+}
+
+describe('model thinking levels (effort)', () => {
+  test('keeps a list of distinct known levels in the order given', () => {
+    expect(
+      connectionProjection(withLevels(['off', 'low', 'high', 'xhigh']), 'wsp_1').models[0]
+        ?.thinkingLevels
+    ).toEqual(['off', 'low', 'high', 'xhigh'])
+  })
+
+  test('leaves a malformed list out, so the model offers no effort', () => {
+    for (const bad of [[], ['high', 'high'], ['high', 'turbo'], 'high', [1], null]) {
+      expect(thinkingLevelsProjection(bad)).toBeUndefined()
+      expect(connectionProjection(withLevels(bad), 'wsp_1').models[0]).not.toHaveProperty(
+        'thinkingLevels'
+      )
+    }
+  })
+
+  test('a model choice may carry a known level and nothing else', () => {
+    const choice = { connectionRef: `mconn_${'1'.repeat(32)}`, providerModel: 'gpt-5' }
+    expect(isModelChoice(choice)).toBeTrue()
+    expect(isModelChoice({ ...choice, thinkingLevel: 'high' })).toBeTrue()
+    expect(isModelChoice({ ...choice, thinkingLevel: 'turbo' })).toBeFalse()
+    expect(isModelChoice({ ...choice, effort: 'high' })).toBeFalse()
   })
 })

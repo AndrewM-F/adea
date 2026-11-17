@@ -234,3 +234,23 @@ test('choosing any payer again sends none', async ({ page }) => {
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved payer')).toHaveText('null')
 })
+
+test('a model that can think harder offers effort, and the chosen level goes with the lead pick', async ({
+  page,
+}) => {
+  await page.goto(`${url}?effort`)
+  const lead = page.getByRole('group', { name: 'Lead model', exact: true })
+  // The workspace default and a model with no levels offer no effort control.
+  await expect(lead.getByRole('button')).toHaveCount(1)
+  await pick(page, 'Model for delegated agents', 'model-b')
+  await expect(
+    page.getByRole('group', { name: 'Model for delegated agents', exact: true }).getByRole('button')
+  ).toHaveCount(1)
+  await lead.getByRole('button').click()
+  await option(page, 'model-a').click()
+  await expect(lead.getByRole('button')).toHaveCount(2)
+  await lead.getByRole('button').nth(1).click()
+  await page.getByRole('menuitemradio', { name: 'High' }).click()
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+  await expect(page.getByLabel('Resolved efforts')).toHaveText('lead:high,child:default')
+})
