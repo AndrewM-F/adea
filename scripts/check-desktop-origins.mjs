@@ -83,6 +83,36 @@ export const BASELINED_ORIGINS = [
       "GitButler's installer-info endpoint the shell process reads only after the user consents to installing GitButler (never the webview)",
   },
   {
+    origin: 'https://api.anthropic.com',
+    reason:
+      "the subscription usage the shell process reads with the user's own Claude Code sign-in for Usage limits (never the webview)",
+    files: ['apps/desktop/shell/src/usage-limits.ts'],
+  },
+  {
+    origin: 'https://chatgpt.com',
+    reason:
+      "the subscription usage the shell process reads with the user's own Codex sign-in for Usage limits (never the webview)",
+    files: ['apps/desktop/shell/src/usage-limits.ts'],
+  },
+  {
+    origin: 'https://cursor.com',
+    reason:
+      "the subscription usage the shell process reads with the user's own Cursor sign-in for Usage limits (never the webview)",
+    files: ['apps/desktop/shell/src/usage-limits.ts'],
+  },
+  {
+    origin: 'https://opencode.ai',
+    reason:
+      "the subscription usage the shell process reads with the user's own OpenCode sign-in for Usage limits (never the webview)",
+    files: ['apps/desktop/shell/src/usage-limits.ts'],
+  },
+  {
+    origin: 'https://models.dev',
+    reason:
+      'the public model price catalog the shell process reads for Usage costs, cached for a day (never the webview)',
+    files: ['apps/desktop/shell/src/dev-runtime/usage/online-prices.ts'],
+  },
+  {
     origin: 'https://adea.dev',
     reason:
       'the release store the desktop build stages the sha256-pinned pi-host bundle from (build script, never the webview)',
