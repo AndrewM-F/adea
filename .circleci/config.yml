@@ -31,12 +31,21 @@ commands:
   release-tools:
     description: The toolchain .mise.toml pins, plus the aws CLI for the feed's R2 uploads
     steps:
+      # mise, its tools and the macOS cmake come back from the cache when .mise.toml is unchanged.
+      - restore_cache:
+          keys:
+            - release-tools-v1-{{ arch }}-v2026.11.5-{{ checksum ".mise.toml" }}
       - run:
           name: Install mise, the pinned tools and the aws CLI
+          environment:
+            # Java is for the mobile build. No release step uses it, and it is the largest download.
+            MISE_DISABLE_TOOLS: java
           command: |
-            curl -fsSL https://mise.run | MISE_VERSION=v2026.11.5 MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh
+            [ -x "$HOME/.local/bin/mise" ] ||
+              curl -fsSL https://mise.run | MISE_VERSION=v2026.11.5 MISE_INSTALL_PATH="$HOME/.local/bin/mise" sh
             "$HOME/.local/bin/mise" trust --yes "$PWD/.mise.toml"
             "$HOME/.local/bin/mise" install --yes
+            echo "export MISE_DISABLE_TOOLS=java" >> "$BASH_ENV"
             # A static PATH prefix: bun's script shells source BASH_ENV too, and a live `mise env`
             # there replaces PATH (node_modules/.bin, or the tools in another directory, go missing).
             echo "export PATH=\"$("$HOME/.local/bin/mise" bin-paths | paste -sd: -):\$PATH\"" >> "$BASH_ENV"
@@ -52,12 +61,26 @@ commands:
             fi
             # Electrobun's CEF helper build runs cmake, which the Xcode 26.6 image does not ship.
             if [ "$(uname -s)" = Darwin ] && ! command -v cmake >/dev/null; then
-              curl -fsSL -o /tmp/cmake.tar.gz \
-                https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-macos-universal.tar.gz
-              mkdir -p "$HOME/.local/cmake" && tar -xzf /tmp/cmake.tar.gz -C "$HOME/.local/cmake" --strip-components 1
-              echo "export PATH=\"$HOME/.local/cmake/CMake.app/Contents/bin:\$PATH\"" >> "$BASH_ENV"
-              "$HOME/.local/cmake/CMake.app/Contents/bin/cmake" --version
+              cmake_bin="$HOME/.local/cmake/CMake.app/Contents/bin"
+              if [ ! -x "$cmake_bin/cmake" ]; then
+                curl -fsSL -o /tmp/cmake.tar.gz \
+                  https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-macos-universal.tar.gz
+                mkdir -p "$HOME/.local/cmake" && tar -xzf /tmp/cmake.tar.gz -C "$HOME/.local/cmake" --strip-components 1
+              fi
+              echo "export PATH=\"$cmake_bin:\$PATH\"" >> "$BASH_ENV"
+              "$cmake_bin/cmake" --version
             fi
+      - save_cache:
+          key: release-tools-v1-{{ arch }}-v2026.11.5-{{ checksum ".mise.toml" }}
+          paths:
+            - ~/.local/bin/mise
+            - ~/.local/share/mise
+            - ~/.local/cmake
+      # desktop-release.sh runs `bun install --frozen-lockfile`; the download cache makes it local.
+      - restore_cache:
+          keys:
+            - release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
+            - release-bun-v1-{{ arch }}-
       - run:
           name: Ensure macOS payload inspection has zstd
           command: |
@@ -212,6 +235,10 @@ jobs:
           name: Build and publish the macOS arm64 daily
           no_output_timeout: 60m
           command: bash scripts/desktop-release.sh daily
+      - save_cache:
+          key: release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
+          paths:
+            - ~/.bun/install/cache
 
   # Native x86-64: Electrobun's linux-x64 Hutch cannot run under Rosetta emulation.
   desktop-daily-linux:
@@ -226,6 +253,10 @@ jobs:
           name: Build and publish the linux-x64 daily (app and CLI)
           no_output_timeout: 60m
           command: bash scripts/desktop-release.sh daily
+      - save_cache:
+          key: release-bun-v1-{{ arch }}-{{ checksum "bun.lock" }}
+          paths:
+            - ~/.bun/install/cache
 
   # Installer qualification for the linux-x64 daily (adea#36): downloads the tag's linux-x64 files
   # from the feed, runs the real installer on this disposable VM, observes the installed app with
