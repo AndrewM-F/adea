@@ -366,6 +366,7 @@ const SourceControlView = lazyComponent(
           runtime?: WorkspacePlatformServices['devRuntime']
           toolbarMount?: HTMLElement
           onOpenDev(): void
+          onOpenGitHosting?: () => void
         }) => (
           <SourceControlApp
             runtime={
@@ -374,6 +375,7 @@ const SourceControlView = lazyComponent(
             }
             toolbarMount={entryProps.toolbarMount}
             onOpenDev={entryProps.onOpenDev}
+            onOpenGitHosting={entryProps.onOpenGitHosting}
             hostToaster
           />
         )
@@ -2653,6 +2655,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                                     runtime={utilityRuntime}
                                     toolbarMount={mount()}
                                     onOpenDev={() => changeApp('dev')}
+                                    onOpenGitHosting={() => openSettings('workspace-connections')}
                                   />
                                 }
                               >

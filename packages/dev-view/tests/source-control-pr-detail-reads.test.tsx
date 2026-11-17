@@ -63,6 +63,7 @@ const stateFor = (client: object) => ({
   setPreferences: () => {},
   setRoute: () => {},
   viewerFor: () => 'sam',
+  account: () => ({ status: 'loading' }),
   tick: () => Date.parse(NOW),
   storage: {
     loadViewed: () => new Set<string>(),

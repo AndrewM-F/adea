@@ -69,6 +69,13 @@ async function audit(page: Page): Promise<Violation[]> {
   })
 }
 
+/** Connect account is a menu of providers; GitHub opens the Git providers dialog. */
+async function openProviders(page: Page) {
+  const sidebar = page.getByRole('complementary', { name: 'Accounts and projects' })
+  await sidebar.getByRole('button', { name: 'Connect account' }).click()
+  await page.getByRole('menuitem', { name: 'GitHub' }).click()
+}
+
 async function commands(page: Page): Promise<string[]> {
   return page.evaluate(() => window.sourceControlHarness.commands().map((entry) => entry.operation))
 }
@@ -351,7 +358,9 @@ test.describe('source control app', () => {
     await openHarness(page)
     const toolbar = page.getByRole('toolbar', { name: 'Workspace toolbar' })
     await expect(toolbar.getByText(/Synced/)).toBeVisible()
-    const search = toolbar.getByRole('searchbox', { name: 'Search pull requests and branches' })
+    const search = toolbar.getByRole('searchbox', {
+      name: 'Search pull and merge requests and branches',
+    })
     await search.fill('rail-tooltips')
     await expect(
       page.getByRole('button', { name: /Collapse rail labels into tooltips adea #901/ })
@@ -547,7 +556,7 @@ test.describe('source control app', () => {
   test('a disconnected GitHub CLI explains how to connect', async ({ page }) => {
     await openHarness(page, '?scenario=disconnected')
     await expect(page.getByText('Connect GitHub', { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Connect account' }).first().click()
+    await openProviders(page)
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
     await expectInsideWindow(page, dialog)
     await expect(dialog).toContainText('gh auth login')
@@ -570,10 +579,10 @@ test.describe('source control app', () => {
     ).toBeVisible()
     await expect(sidebar.getByText(/Fix them in Dev › Repositories/)).toBeVisible()
     await expect(sidebar.getByText(/1 archived project too/)).toBeVisible()
-    await page.getByRole('button', { name: 'Connect account' }).click()
+    await openProviders(page)
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
     await expect(
-      dialog.getByText('Checks the CLI sign-in ADEA uses for pull requests.')
+      dialog.getByText('Checks the CLI sign-in ADEA uses for pull and merge requests.')
     ).toBeVisible()
     await expect(
       dialog.getByText('Projects with a GitHub or GitLab origin show up here.')
@@ -602,7 +611,7 @@ test.describe('source control app', () => {
     // Adoption completes host-side: advance the clock past the focus
     // re-sync gate and re-focus; no adopt command exists in the log.
     await page.evaluate(() => {
-      window.sourceControlHarness.advanceClock(11_000)
+      window.sourceControlHarness.advanceClock(31_000)
       window.dispatchEvent(new Event('focus'))
     })
     await expect(
@@ -624,29 +633,29 @@ test.describe('source control app', () => {
     const sidebar = page.getByRole('complementary', { name: 'Accounts and projects' })
     const row = sidebar.locator('[data-repo-id="00000000-0000-4000-8000-000000000101"]')
     await expect(row).toBeVisible()
-    await expect(sidebar.getByRole('button', { name: 'Hidden repositories' })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Hide adea below the show-more line' }).click()
+    await expect(sidebar.getByRole('button', { name: /^Show \d+ more$/ })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Move adea into Show more' }).click()
     // The row left the owner section for the collapsed group; hiding is a
     // display preference — the row stays in the registry and remains
     // selectable inside the group.
     await expect(
       sidebar.locator('[data-repo-id="00000000-0000-4000-8000-000000000101"]')
     ).toHaveCount(0)
-    const hiddenToggle = sidebar.getByRole('button', { name: 'Hidden repositories' })
+    const hiddenToggle = sidebar.getByRole('button', { name: /^Show \d+ more$/ })
     await expect(hiddenToggle).toBeVisible()
     await hiddenToggle.click()
     const restored = sidebar.locator('[data-repo-id="00000000-0000-4000-8000-000000000101"]')
     await expect(restored).toBeVisible()
     await page.getByRole('button', { name: 'Show adea in the sidebar' }).click()
     await expect(row).toBeVisible()
-    await expect(sidebar.getByRole('button', { name: 'Hidden repositories' })).toHaveCount(0)
+    await expect(sidebar.getByRole('button', { name: /^Show \d+ more$/ })).toHaveCount(0)
   })
 
   test('the hidden set survives a reload', async ({ page }) => {
     await openHarness(page)
     await settled(page)
     const sidebar = page.getByRole('complementary', { name: 'Accounts and projects' })
-    await page.getByRole('button', { name: 'Hide ui below the show-more line' }).click()
+    await page.getByRole('button', { name: 'Move ui into Show more' }).click()
     await expect(
       sidebar.locator('[data-repo-id="00000000-0000-4000-8000-000000000102"]')
     ).toHaveCount(0)
@@ -664,7 +673,7 @@ test.describe('source control app', () => {
     await expect(
       reloaded.locator('[data-repo-id="00000000-0000-4000-8000-000000000102"]')
     ).toHaveCount(0)
-    const hiddenToggle = reloaded.getByRole('button', { name: 'Hidden repositories' })
+    const hiddenToggle = reloaded.getByRole('button', { name: /^Show \d+ more$/ })
     await expect(hiddenToggle).toBeVisible()
     await hiddenToggle.click()
     await expect(
@@ -681,11 +690,11 @@ test.describe('source control app', () => {
     await settled(page)
     const sidebar = page.getByRole('complementary', { name: 'Accounts and projects' })
     const adea = sidebar.locator('[data-repo-id="00000000-0000-4000-8000-000000000101"]')
-    const bar = sidebar.locator('.dev-scm-dragbar')
+    const bar = sidebar.locator('.dev-scm-dragbar').first()
     await expect(adea).toBeVisible()
-    // Nothing is hidden yet: the bar is a bare seam with no group grip.
+    // Nothing is hidden yet: the group's bar is a bare seam with no Show more.
     await expect(bar).toBeVisible()
-    await expect(sidebar.getByRole('button', { name: 'Hidden repositories' })).toHaveCount(0)
+    await expect(sidebar.getByRole('button', { name: /^Show \d+ more$/ })).toHaveCount(0)
 
     // Press the row, drag it below the line, and release: it joins the group.
     const rowBox = (await adea.boundingBox())!
@@ -699,10 +708,10 @@ test.describe('source control app', () => {
     await expect(bar).toHaveAttribute('data-armed', '')
     await page.mouse.up()
     await expect(adea).toHaveCount(0)
-    const hiddenToggle = sidebar.getByRole('button', { name: 'Hidden repositories' })
+    const hiddenToggle = sidebar.getByRole('button', { name: /^Show \d+ more$/ })
     await expect(hiddenToggle).toHaveCount(1)
 
-    // The row is physically below the bar inside the collapsed group.
+    // The row is physically below its group's bar once Show more opens.
     await hiddenToggle.click()
     const hiddenRow = sidebar.locator('[data-repo-id="00000000-0000-4000-8000-000000000101"]')
     await expect(hiddenRow).toBeVisible()
@@ -710,8 +719,8 @@ test.describe('source control app', () => {
     const barAfter = (await bar.boundingBox())!
     expect(hiddenBox.y).toBeGreaterThan(barAfter.y + barAfter.height)
 
-    // Drag it back above the line: it returns to the owner section and the
-    // empty group disappears again.
+    // Drag it back above the line: it returns to the visible rows and the
+    // group's Show more disappears again.
     const barBox2 = (await bar.boundingBox())!
     await page.mouse.move(hiddenBox.x + hiddenBox.width / 2, hiddenBox.y + hiddenBox.height / 2)
     await page.mouse.down()
@@ -721,7 +730,7 @@ test.describe('source control app', () => {
     await expect(adea).toBeVisible()
     const restoredBox = (await adea.boundingBox())!
     expect(restoredBox.y).toBeLessThan(barBox2.y)
-    await expect(sidebar.getByRole('button', { name: 'Hidden repositories' })).toHaveCount(0)
+    await expect(sidebar.getByRole('button', { name: /^Show \d+ more$/ })).toHaveCount(0)
   })
 
   test('a drag that stays on its own side is a no-op and never selects', async ({ page }) => {
@@ -733,18 +742,17 @@ test.describe('source control app', () => {
     // The default selection is the first visible row, adea.
     await expect(page.getByRole('heading', { name: 'adea-ai / adea' })).toBeVisible()
 
-    // Drag the ui row downwards but release above the bar: no reorder (the
+    // Drag the ui row upwards, away from its group's bar: no reorder (the
     // bar is not a sort), the row stays visible, and the consumed gesture
     // does not fall through to the row's click.
     const rowBox = (await ui.boundingBox())!
-    const barBox = (await sidebar.locator('.dev-scm-dragbar').boundingBox())!
     await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2)
     await page.mouse.down()
-    await page.mouse.move(rowBox.x + rowBox.width / 2, (rowBox.y + barBox.y) / 2, { steps: 6 })
+    await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y - rowBox.height, { steps: 6 })
     await page.mouse.up()
     await expect(ui).toBeVisible()
     await expect(page.getByRole('heading', { name: 'adea-ai / adea' })).toBeVisible()
-    await expect(sidebar.getByRole('button', { name: 'Hidden repositories' })).toHaveCount(0)
+    await expect(sidebar.getByRole('button', { name: /^Show \d+ more$/ })).toHaveCount(0)
 
     // A plain click on the same row still selects: hysteresis belongs to the
     // drag, not to the row.
@@ -758,18 +766,18 @@ test.describe('source control app', () => {
     const sidebar = page.getByRole('complementary', { name: 'Accounts and projects' })
     const adea = sidebar.locator('[data-repo-id="00000000-0000-4000-8000-000000000101"]')
     const rowBox = (await adea.boundingBox())!
-    const barBox = (await sidebar.locator('.dev-scm-dragbar').boundingBox())!
+    const barBox = (await sidebar.locator('.dev-scm-dragbar').first().boundingBox())!
     await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2)
     await page.mouse.down()
     await page.mouse.move(rowBox.x + rowBox.width / 2, barBox.y + barBox.height / 2 + 24, {
       steps: 8,
     })
-    await expect(sidebar.locator('.dev-scm-dragbar')).toHaveAttribute('data-armed', '')
+    await expect(sidebar.locator('.dev-scm-dragbar').first()).toHaveAttribute('data-armed', '')
     await page.keyboard.press('Escape')
     await page.mouse.up()
     // Aborted: the row never left the visible list and nothing was hidden.
     await expect(adea).toBeVisible()
-    await expect(sidebar.getByRole('button', { name: 'Hidden repositories' })).toHaveCount(0)
+    await expect(sidebar.getByRole('button', { name: /^Show \d+ more$/ })).toHaveCount(0)
     // The consumed gesture must not select the pressed row either.
     await expect(page.getByRole('heading', { name: 'adea-ai / adea' })).toBeVisible()
   })
@@ -779,28 +787,28 @@ test.describe('source control app', () => {
     const sidebar = page.getByRole('complementary', { name: 'Accounts and projects' })
     const adea = sidebar.locator('[data-repo-id="00000000-0000-4000-8000-000000000101"]')
     // The explicit per-row control remains the keyboard path.
-    await page.getByRole('button', { name: 'Hide adea below the show-more line' }).click()
+    await page.getByRole('button', { name: 'Move adea into Show more' }).click()
     await expect(adea).toHaveCount(0)
-    const grip = sidebar.getByRole('button', { name: 'Expand the show-more group' })
+    const grip = sidebar.getByRole('button', { name: 'Show 1 more' })
     await expect(grip).toBeVisible()
     // The grip is the bar's keyboard representation: it toggles the group.
     await grip.click()
     await expect(adea).toBeVisible()
-    await sidebar.getByRole('button', { name: 'Collapse the show-more group' }).click()
+    await sidebar.getByRole('button', { name: 'Show less' }).click()
     await expect(adea).toHaveCount(0)
-    await expect(sidebar.getByRole('button', { name: 'Hidden repositories' })).toBeVisible()
+    await expect(sidebar.getByRole('button', { name: /^Show \d+ more$/ })).toBeVisible()
     // Restore for the shared fixture page state: expand the group again, then
     // the row's own control — the keyboard path — puts it back.
-    await sidebar.getByRole('button', { name: 'Expand the show-more group' }).click()
+    await sidebar.getByRole('button', { name: 'Show 1 more' }).click()
     await page.getByRole('button', { name: 'Show adea in the sidebar' }).click()
     await expect(adea).toBeVisible()
-    await expect(sidebar.getByRole('button', { name: 'Hidden repositories' })).toHaveCount(0)
+    await expect(sidebar.getByRole('button', { name: /^Show \d+ more$/ })).toHaveCount(0)
   })
 
   test('a GitLab project runs through the same screens', async ({ page }) => {
     await openHarness(page)
     const sidebar = page.getByRole('complementary', { name: 'Accounts and projects' })
-    await expect(sidebar.getByText('GitLab', { exact: true })).toBeVisible()
+    await expect(sidebar.getByTitle('GitLab').first()).toBeVisible()
     await sidebar.locator('[data-repo-id="00000000-0000-4000-8000-000000000105"]').click()
     await expect(page.getByRole('heading', { name: 'platform/infra / runner' })).toBeVisible()
     await expect(page.locator('[data-pr="12"]')).toContainText('!12')
@@ -848,7 +856,7 @@ test.describe('source control app', () => {
       .locator('[data-repo-id="00000000-0000-4000-8000-000000000105"]')
       .click()
     await expect(page.getByText('glab is not authenticated for this operation')).toBeVisible()
-    await page.getByRole('button', { name: 'Connect account' }).first().click()
+    await openProviders(page)
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
     await expect(dialog).toContainText('glab auth login')
     await expect(dialog).toContainText('Signed in as octocat on github.com')
@@ -858,7 +866,7 @@ test.describe('source control app', () => {
     page,
   }) => {
     await openHarness(page, '?scenario=gitlab-disconnected')
-    await page.getByRole('button', { name: 'Connect account' }).first().click()
+    await openProviders(page)
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
     await expect(dialog).toBeVisible()
     // Opening the dialog checks both providers; wait for GitLab's refusal to
@@ -1008,7 +1016,7 @@ test.describe('source control app', () => {
   }) => {
     test.setTimeout(120_000)
     await openHarness(page, '?scenario=gitlab-disconnected')
-    await page.getByRole('button', { name: 'Connect account' }).first().click()
+    await openProviders(page)
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
     await expect(dialog).toBeVisible()
     // Opening the dialog checks every provider; the disconnected GitLab

@@ -56,6 +56,7 @@ import {
 import { VIEWER_REPOSITORIES_QUERY, graphqlData } from './graphql'
 import {
   arr,
+  avatarUrl,
   bool,
   gitSha,
   literal,
@@ -395,12 +396,14 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     const login = str(item.login, 'account.login', 100)
     const name = optStr(item.name, 'account.name', 256)
     const profileUrl = optStr(item.html_url, 'account.html_url', 512)
+    const avatar = avatarUrl(item.avatar_url)
     return {
       provider: 'github',
       host,
       login,
       ...(name !== undefined ? { name } : {}),
       ...(profileUrl !== undefined ? { profileUrl } : {}),
+      ...(avatar ? { avatarUrl: avatar } : {}),
       observedAt: iso(now()),
     }
   }

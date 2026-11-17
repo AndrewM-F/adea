@@ -38,7 +38,11 @@ import {
 } from '../src/source-control-app/model/sessions'
 import {
   buildTree,
+  isRemoteRepoId,
   monogram,
+  namespaceOf,
+  remoteRepoId,
+  repoPathOf,
   repositoryName,
   unregisteredNotice,
 } from '../src/source-control-app/model/tree'
@@ -365,6 +369,107 @@ describe('merge dock', () => {
 })
 
 describe('sidebar tree', () => {
+  test('groups by GitLab subgroup from the registry path, not one group per repository', () => {
+    // The registry's owner path is the whole repository path.
+    const tree = buildTree(
+      [
+        { id: 'p1', name: 'Adea', repoIds: ['r1'], archived: false },
+        { id: 'p2', name: 'Control plane', repoIds: ['r2'], archived: false },
+        { id: 'p3', name: 'Engine', repoIds: ['r3'], archived: false },
+      ],
+      [
+        {
+          id: 'r1',
+          provider: 'gitlab',
+          host: 'gitlab.com',
+          ownerPath: 'Adea-ai/ade/adea',
+          displayUrl: 'https://gitlab.com/Adea-ai/ade/adea',
+        },
+        {
+          id: 'r2',
+          provider: 'gitlab',
+          host: 'gitlab.com',
+          ownerPath: 'adea-ai/ade/control-plane',
+          displayUrl: 'gitlab.com:adea-ai/ade/control-plane',
+        },
+        {
+          id: 'r3',
+          provider: 'gitlab',
+          host: 'gitlab.com',
+          ownerPath: 'adea-ai/3d/engine',
+          displayUrl: 'https://gitlab.com/adea-ai/3d/engine.git',
+        },
+      ],
+      new Map(),
+      {}
+    )
+    expect(
+      tree.owners.map((owner) => [owner.owner, owner.projects.map((row) => row.name)])
+    ).toEqual([
+      ['adea-ai/3d', ['engine']],
+      ['Adea-ai/ade', ['adea', 'control-plane']],
+    ])
+  })
+
+  test('lists the account repositories not cloned yet after the projects, once', () => {
+    const tree = buildTree(
+      [{ id: 'p1', name: 'Adea', repoIds: ['r1'], archived: false }],
+      [
+        {
+          id: 'r1',
+          provider: 'github',
+          host: 'github.com',
+          ownerPath: 'adea-ai/adea',
+          displayUrl: 'https://github.com/adea-ai/adea',
+        },
+      ],
+      new Map(),
+      { github: VIEWER },
+      [
+        {
+          provider: 'github',
+          host: 'github.com',
+          nameWithOwner: 'adea-ai/adea',
+        },
+        {
+          provider: 'github',
+          host: 'github.com',
+          nameWithOwner: 'adea-ai/brand',
+        },
+        {
+          provider: 'github',
+          host: 'github.com',
+          nameWithOwner: `${VIEWER}/dotfiles`,
+        },
+        {
+          provider: 'gitlab',
+          host: 'gitlab.com',
+          nameWithOwner: 'adea-ai/ade/ci-templates',
+        },
+      ]
+    )
+    expect(
+      tree.owners.map((owner) => [
+        owner.owner,
+        owner.provider,
+        owner.projects.map((row) => `${row.name}${row.remote ? ' (remote)' : ''}`),
+      ])
+    ).toEqual([
+      ['adea-ai', 'github', ['adea', 'brand (remote)']],
+      ['adea-ai/ade', 'gitlab', ['ci-templates (remote)']],
+      [VIEWER, 'github', ['dotfiles (remote)']],
+    ])
+    const remote = tree.owners[0]!.projects[1]!
+    expect(isRemoteRepoId(remote.repoId)).toBe(true)
+    expect(remote.repoId).toBe(remoteRepoId('github', 'github.com', 'adea-ai/brand'))
+  })
+
+  test('reads a repository path from https and SCP-like display URLs', () => {
+    expect(repoPathOf('https://gitlab.com/a/b/c.git')).toBe('a/b/c')
+    expect(repoPathOf('gitlab.com:a/b/c')).toBe('a/b/c')
+    expect(namespaceOf('a/b/c')).toBe('a/b')
+  })
+
   test('groups GitHub projects by owner, viewer last, archived collapsed', () => {
     const tree = buildTree(
       [
@@ -768,7 +873,14 @@ describe('persistence', () => {
       diffLayout: 'split',
       deleteBranch: true,
       hiddenRepoIds: [],
+      shownRepoIds: [],
     })
+  })
+
+  test('repositories moved above a show-more line round-trip', () => {
+    expect(
+      decodePreferences({ shownRepoIds: ['remote:github:github.com/o/r', 7] }).shownRepoIds
+    ).toEqual(['remote:github:github.com/o/r'])
   })
 
   test('hidden repositories are a strict, bounded display preference', () => {

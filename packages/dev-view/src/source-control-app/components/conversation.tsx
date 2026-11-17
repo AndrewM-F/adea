@@ -40,7 +40,7 @@ import { errorText, type ScmClient } from '../client'
 import { threadExcerpt } from '../model/diff'
 import { displayLogin, relativeTime, shortSha } from '../model/format'
 import { keepEqual } from '../model/keep-equal'
-import type { PullRequestView } from '../model/types'
+import { termsOf, type PullRequestView } from '../model/types'
 import type { AppActions } from './actions'
 import { EventMark, Person, PersonAvatar, RollupChip } from './bits'
 import { RichText } from './rich-text'
@@ -73,15 +73,29 @@ function groupTimeline(items: readonly GitHubTimelineItem[]): readonly Entry[] {
   return out
 }
 
-const eventText: Record<Extract<GitHubTimelineItem, { kind: 'event' }>['event'], string> = {
-  merged: 'merged this pull request',
-  closed: 'closed this pull request',
-  reopened: 'reopened this pull request',
-  ready_for_review: 'marked this pull request ready for review',
-  converted_to_draft: 'converted this pull request to a draft',
-  review_requested: 'requested a review',
-  head_ref_force_pushed: 'force-pushed the branch',
-  base_ref_changed: 'changed the base branch',
+/** A timeline event's sentence, naming the change the way its provider does. */
+function eventText(
+  event: Extract<GitHubTimelineItem, { kind: 'event' }>['event'],
+  noun: string
+): string {
+  switch (event) {
+    case 'merged':
+      return `merged this ${noun}`
+    case 'closed':
+      return `closed this ${noun}`
+    case 'reopened':
+      return `reopened this ${noun}`
+    case 'ready_for_review':
+      return `marked this ${noun} ready for review`
+    case 'converted_to_draft':
+      return `converted this ${noun} to a draft`
+    case 'review_requested':
+      return 'requested a review'
+    case 'head_ref_force_pushed':
+      return 'force-pushed the branch'
+    case 'base_ref_changed':
+      return 'changed the base branch'
+  }
 }
 
 type EventKind = Extract<GitHubTimelineItem, { kind: 'event' }>['event']
@@ -261,6 +275,8 @@ export function Conversation(props: {
   error?: string
   client: ScmClient
   viewer?: string
+  /** The signed-in account's avatar on this provider. */
+  viewerAvatarUrl?: string
   now: number
   actions: AppActions
   onItem(item: GitHubTimelineItem): void
@@ -416,10 +432,11 @@ export function Conversation(props: {
                   <EventMark
                     icon={eventMark[event().event].icon}
                     tone={eventMark[event().event].tone}
-                    label={eventText[event().event]}
+                    label={eventText(event().event, termsOf(props.pr.id).noun)}
                   />
                   <span>
-                    <Person actor={event().actor} /> {eventText[event().event]}
+                    <Person actor={event().actor} />{' '}
+                    {eventText(event().event, termsOf(props.pr.id).noun)}
                     <Show when={event().detail}>
                       {(detail) => (
                         <>
@@ -441,7 +458,15 @@ export function Conversation(props: {
 
       <Show when={props.pr.state !== 'merged'}>
         <div class="dev-scm-composer">
-          <Show when={props.viewer}>{(viewer) => <PersonAvatar login={viewer()} size="md" />}</Show>
+          <Show when={props.viewer}>
+            {(viewer) => (
+              <PersonAvatar
+                login={viewer()}
+                size="md"
+                {...(props.viewerAvatarUrl ? { avatarUrl: props.viewerAvatarUrl } : {})}
+              />
+            )}
+          </Show>
           <div class="dev-scm-composer__field">
             <Textarea
               rows={3}

@@ -20,16 +20,16 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { PanelRightClose, PanelRightOpen } from 'lucide-solid'
+import { ChevronLeft, PanelRightClose, PanelRightOpen } from 'lucide-solid'
 import { Match, Show, Switch, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js'
 
 import { createReadResource } from '../resource'
 import { errorText } from '../client'
-import { prRef } from '../model/format'
+import { prRef, repoPathOf } from '../model/format'
 import { mergeDock, preferredMethod } from '../model/merge-dock'
 import type { PrTab } from '../model/persistence'
 import { checksFailing } from '../model/status'
-import { capabilitiesOf, providerOf, type PullRequestView } from '../model/types'
+import { capabilitiesOf, providerOf, termsOf, type PullRequestView } from '../model/types'
 import type { SourceControlState } from '../state'
 import type { AppActions } from './actions'
 import { ChangeCounts, LoadingRows, Person, StateMessage } from './bits'
@@ -142,7 +142,12 @@ export function PullRequestDetail(props: {
       : undefined
   }
   const capabilities = () => capabilitiesOf(providerOf(props.pullRequestId))
+  const terms = () => termsOf(props.pullRequestId)
   const viewer = () => props.state.viewerFor(props.pullRequestId)
+  const viewerAvatar = () => {
+    const account = props.state.account(providerOf(props.pullRequestId))
+    return account.status === 'connected' ? account.account.avatarUrl : undefined
+  }
   const dock = createMemo(() => {
     const current = pr()
     return current
@@ -222,9 +227,9 @@ export function PullRequestDetail(props: {
     <Show
       when={pr()}
       fallback={
-        <Show when={summary.error} fallback={<LoadingRows label="Loading the pull request" />}>
+        <Show when={summary.error} fallback={<LoadingRows label={`Loading the ${terms().noun}`} />}>
           <StateMessage
-            title="The pull request could not be loaded"
+            title={`The ${terms().noun} could not be loaded`}
             description={errorText(summary.error)}
           />
         </Show>
@@ -234,6 +239,24 @@ export function PullRequestDetail(props: {
         <div class="dev-scm__body flex-1">
           <div class="dev-scm__main">
             <div class="dev-scm-header">
+              {/* Every tab leads with the way back to the repository's list:
+                  `< adea-ai/ade/adea!34`, in the accent colour. */}
+              <div class="dev-scm-pr__crumbs">
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  class="h-auto"
+                  aria-label={`Back to ${repoPathOf(current().id)}${prRef(current())}`}
+                  onClick={() => props.state.setRoute({ view: 'inbox' })}
+                >
+                  <ChevronLeft aria-hidden="true" />
+                  <span>
+                    {repoPathOf(current().id)}
+                    {prRef(current())}
+                  </span>
+                </Button>
+              </div>
               <Show
                 when={props.tab === 'conversation'}
                 fallback={
@@ -250,19 +273,6 @@ export function PullRequestDetail(props: {
                   </div>
                 }
               >
-                <div class="dev-scm-pr__crumbs">
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    class="h-auto"
-                    onClick={() => props.state.setRoute({ view: 'inbox' })}
-                  >
-                    {current().id.slice(3, current().id.indexOf('#'))}
-                  </Button>
-                  <span aria-hidden="true">/</span>
-                  <span>{prRef(current())}</span>
-                </div>
                 <div class="dev-scm-header__row">
                   <Heading as="h1" size="section" data-scm-pr-title>
                     {current().title} <span class="dev-scm-pr__number">{prRef(current())}</span>
@@ -289,7 +299,7 @@ export function PullRequestDetail(props: {
               </Show>
               <div class="dev-scm-pr__tabs">
                 <Tabs value={props.tab} onChange={(value) => props.onTab(value as PrTab)}>
-                  <TabsList aria-label="Pull request sections">
+                  <TabsList aria-label={`${terms().Noun} sections`}>
                     <TabsTrigger value="conversation">
                       Conversation{' '}
                       {tabCount(
@@ -335,6 +345,7 @@ export function PullRequestDetail(props: {
                     {...(timeline.error ? { error: errorText(timeline.error) } : {})}
                     client={client}
                     {...(viewer() ? { viewer: viewer()! } : {})}
+                    {...(viewerAvatar() ? { viewerAvatarUrl: viewerAvatar()! } : {})}
                     now={props.state.tick()}
                     actions={props.actions}
                     onItem={replaceItem}
@@ -385,7 +396,7 @@ export function PullRequestDetail(props: {
                         void run(
                           'reopen',
                           () => client.update(current().id, { state: 'open' }),
-                          'Pull request reopened.'
+                          `${terms().Noun} reopened.`
                         )
                       }
                     />
@@ -455,7 +466,7 @@ export function PullRequestDetail(props: {
           <AlertDialog open={confirmClose()} onOpenChange={setConfirmClose}>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Close this pull request?</AlertDialogTitle>
+                <AlertDialogTitle>Close this {terms().noun}?</AlertDialogTitle>
                 <AlertDialogDescription>
                   {prRef(current())} closes without merging. The branch stays, and you can reopen it
                   later.
@@ -473,11 +484,11 @@ export function PullRequestDetail(props: {
                     void run(
                       'close',
                       () => client.update(current().id, { state: 'closed' }),
-                      'Pull request closed.'
+                      `${terms().Noun} closed.`
                     )
                   }
                 >
-                  Close pull request
+                  Close {terms().noun}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>

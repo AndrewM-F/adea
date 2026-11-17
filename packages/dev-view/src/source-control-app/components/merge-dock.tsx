@@ -20,7 +20,7 @@ import { ChevronDown } from 'lucide-solid'
 import { For, Show, type JSX } from 'solid-js'
 
 import { mergeMethodLabel, type MergeDock } from '../model/merge-dock'
-import type { PullRequestView } from '../model/types'
+import { termsOf, type PullRequestView } from '../model/types'
 import { FacetChip } from './bits'
 
 export function MergeDockView(props: {
@@ -196,7 +196,7 @@ export function MergeDockView(props: {
                 disabled={props.busy !== undefined}
                 onClick={() => props.onReopen()}
               >
-                Reopen pull request
+                Reopen {termsOf(props.pr.id).noun}
               </Button>
             </Show>
           }
@@ -208,7 +208,7 @@ export function MergeDockView(props: {
             disabled={props.busy !== undefined}
             onClick={() => props.onClose()}
           >
-            Close pull request
+            Close {termsOf(props.pr.id).noun}
           </Button>
         </Show>
       </div>

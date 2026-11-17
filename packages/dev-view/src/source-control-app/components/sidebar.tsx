@@ -1,16 +1,17 @@
 /*
- * Left sidebar: the two cross-project shortcuts, then GitHub owners with the
- * Adea projects whose repository lives there, each with its default-branch
- * CI state and open pull request count. Registered repositories the viewer
- * does not want listed sit collapsed below the show-more bar (a persistent
- * display preference — hiding is never an unlink, and auto-adopted
- * repositories land above the bar); the bar itself is the pointer fast path —
- * dragging a row across it moves the row between the list and the group,
- * while the per-row hide/show controls remain the keyboard path. Archived
- * projects collapse at the bottom; Connect account stays in the footer. It
- * is content inside the shared `WorkspaceSidebar`, so the stored width, the
- * resize handle, the top bar's toggle and the drawer are the same as in
- * every other view.
+ * Left sidebar: the two cross-project shortcuts, then one group per GitHub
+ * organization or GitLab group (subgroup when there is one), marked with its
+ * provider's logo, listing the Adea projects whose repository lives there
+ * (default-branch CI and open count) and then the account's other
+ * repositories, not cloned yet. Every group has its own show-more bar: rows
+ * below it collapse into the group's "Show N more" (a persistent display
+ * preference: hiding is never an unlink, auto-adopted repositories land above
+ * the bar, repositories not cloned yet start below it). Dragging a row across
+ * its group's bar moves it; the per-row hide/show controls remain the
+ * keyboard path. Archived projects collapse at the bottom; Connect account
+ * stays in the footer as a menu of providers. It is content inside the shared
+ * `WorkspaceSidebar`, so the stored width, the resize handle, the top bar's
+ * toggle and the drawer are the same as in every other view.
  */
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
@@ -23,11 +24,17 @@ import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
-import { ChevronsUpDown, Eye, EyeOff, GitMerge, Inbox, Plus } from 'lucide-solid'
-import { For, Show, createEffect, createSignal, onCleanup, type JSX } from 'solid-js'
+import { CloudDownload, Eye, EyeOff, GitMerge, Inbox, Plus } from 'lucide-solid'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from 'solid-js'
 
 import {
   reduceDragBar,
@@ -35,9 +42,10 @@ import {
   type DragBarGesture,
   type DragBarZone,
 } from '../model/drag-bar'
-import { monogram, unregisteredNotice, type TreeProject } from '../model/tree'
-import type { Tone } from '../model/types'
+import { unregisteredNotice, type TreeOwner, type TreeProject } from '../model/tree'
+import { termsFor, type ScmProvider, type Tone } from '../model/types'
 import type { SourceControlState } from '../state'
+import { GitHostMark, type GitHostId } from './host-mark'
 
 const ciTone: Record<string, Tone> = {
   success: 'success',
@@ -95,7 +103,7 @@ function ProjectRow(props: {
             icon: <Eye aria-hidden="true" />,
           }
         : {
-            label: `Hide ${props.row.name} below the show-more line`,
+            label: `Move ${props.row.name} into Show more`,
             icon: <EyeOff aria-hidden="true" />,
           }
   return (
@@ -125,8 +133,13 @@ function ProjectRow(props: {
         active={selected()}
         aria-current={selected() ? 'page' : undefined}
         title={
-          props.row.projectName === props.row.name ? undefined : `Project ${props.row.projectName}`
+          props.row.remote
+            ? `${props.row.remote.nameWithOwner}: not cloned into ADEA yet`
+            : props.row.projectName === props.row.name
+              ? undefined
+              : `Project ${props.row.projectName}`
         }
+        data-scm-remote={props.row.remote ? '' : undefined}
         data-scm-drag-row=""
         data-dragging={props.drag?.dragged() === true ? '' : undefined}
         {...(props.drag
@@ -150,19 +163,27 @@ function ProjectRow(props: {
         }}
         data-repo-id={props.row.repoId}
       >
-        <StatusChip
-          compact
-          tone={props.row.ci ? (ciTone[props.row.ci] ?? 'unknown') : 'unknown'}
-          label={
-            props.row.ci
-              ? `Default branch ${ciWord[props.row.ci]}`
-              : 'Default branch status unknown'
-          }
-        />
+        <Show
+          when={!props.row.remote}
+          fallback={<CloudDownload class="dev-scm-remote-mark" aria-label="Not cloned yet" />}
+        >
+          <StatusChip
+            compact
+            tone={props.row.ci ? (ciTone[props.row.ci] ?? 'unknown') : 'unknown'}
+            label={
+              props.row.ci
+                ? `Default branch ${ciWord[props.row.ci]}`
+                : 'Default branch status unknown'
+            }
+          />
+        </Show>
         <span class="dev-scm-truncate">{props.row.name}</span>
         <Show when={count()}>
           {(value) => (
-            <span class="dev-scm-count" aria-label={`${value()} open pull requests`}>
+            <span
+              class="dev-scm-count"
+              aria-label={`${value()} open ${termsFor(props.row.provider).nouns}`}
+            >
               {value()}
             </span>
           )}
@@ -172,67 +193,146 @@ function ProjectRow(props: {
   )
 }
 
+/** The Connect account menu: the two providers ADEA reviews pull and merge
+ *  requests on, then git-only hosts whose clone and push credentials live in
+ *  Settings › Connections. */
+const GIT_ONLY_HOSTS: readonly { id: GitHostId; name: string }[] = [
+  { id: 'bitbucket', name: 'Bitbucket' },
+  { id: 'codeberg', name: 'Codeberg' },
+  { id: 'gitea', name: 'Gitea' },
+  { id: 'forgejo', name: 'Forgejo' },
+  { id: 'sourcehut', name: 'SourceHut' },
+]
+
+function flip(set: ReadonlySet<string>, key: string): ReadonlySet<string> {
+  const next = new Set(set)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  return next
+}
+
+function ConnectMenu(props: {
+  onConnect(provider: ScmProvider): void
+  onGitHosting?: () => void
+}): JSX.Element {
+  return (
+    <DropdownMenu placement="top-start" gutter={4}>
+      <DropdownMenuTrigger
+        as={Button}
+        type="button"
+        variant="ghost"
+        size="sm"
+        class="w-full justify-start"
+      >
+        <Plus aria-hidden="true" />
+        Connect account
+      </DropdownMenuTrigger>
+      <DropdownMenuContent class="min-w-48">
+        <DropdownMenuItem onSelect={() => props.onConnect('github')}>
+          <GitHostMark host="github" class="size-4" />
+          GitHub
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => props.onConnect('gitlab')}>
+          <GitHostMark host="gitlab" class="size-4" />
+          GitLab
+        </DropdownMenuItem>
+        <Show when={props.onGitHosting}>
+          {(open) => (
+            <>
+              <DropdownMenuSeparator />
+              <For each={GIT_ONLY_HOSTS}>
+                {(host) => (
+                  <DropdownMenuItem
+                    title="Clone and push credentials, in Settings › Connections"
+                    onSelect={() => open()()}
+                  >
+                    <GitHostMark host={host.id} class="size-4" />
+                    <span class="flex-1">{host.name}</span>
+                    <span class="dev-scm-caption">Git only</span>
+                  </DropdownMenuItem>
+                )}
+              </For>
+            </>
+          )}
+        </Show>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export function SourceControlSidebar(props: {
   state: SourceControlState
   open: boolean
   onOpenChange(open: boolean): void
-  onConnect(): void
+  onConnect(provider: ScmProvider): void
+  /** Opens Settings › Connections; absent, the git-only hosts are not listed. */
+  onGitHosting?: () => void
 }): JSX.Element {
   const [collapsed, setCollapsed] = createSignal<ReadonlySet<string>>(new Set())
   const [archivedOpen, setArchivedOpen] = createSignal(false)
-  const [hiddenOpen, setHiddenOpen] = createSignal(false)
-  const toggle = (key: string) =>
-    setCollapsed((current) => {
-      const next = new Set(current)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  /** Active rows below the show-more bar, across every owner. */
-  const hiddenRows = () =>
-    props.state
-      .tree()
-      .owners.flatMap((owner) => owner.projects)
-      .filter((row) => props.state.isRepoHidden(row.repoId))
+  /** Groups whose show-more section is open. */
+  const [moreOpen, setMoreOpen] = createSignal<ReadonlySet<string>>(new Set())
+  const toggle = (key: string) => setCollapsed((current) => flip(current, key))
+  const toggleMore = (key: string) => setMoreOpen((current) => flip(current, key))
   const shortcutActive = (id: 'needs_you' | 'ready') => {
     const current = props.state.selection()
     return current?.kind === 'shortcut' && current.id === id
   }
+  /** A group's rows on each side of its bar, split once per change (the
+   *  split feeds the rows, the bar's label and its empty state). Called in
+   *  the group's own render scope, which owns the memo. */
+  const createSplit = (owner: TreeOwner) =>
+    createMemo(() => {
+      const above: TreeProject[] = []
+      const below: TreeProject[] = []
+      for (const row of owner.projects)
+        (props.state.isRepoHidden(row.repoId) ? below : above).push(row)
+      return { above, below }
+    })
 
-  // ── The show-more bar's pointer drag ──────────────────────────────────
+  // ── The show-more bars' pointer drag ──────────────────────────────────
   // Mechanics mirror the published resize handle: capture on press, decide
   // on move, commit or abort on release — Escape, pointer cancellation and
   // lost capture abort without a drop, and a drag never ends in a click.
+  // A row only crosses its own group's bar.
   const [gesture, setGesture] = createSignal<DragBarGesture>()
+  const [dragGroup, setDragGroup] = createSignal<string>()
   const [consumedClick, setConsumedClick] = createSignal(false)
-  let barElement: HTMLDivElement | undefined
-  const dragging = () => gesture()?.phase === 'drag'
-  const dropArmed = () => {
+  const bars = new Map<string, HTMLElement>()
+  const dragging = (group: string) => gesture()?.phase === 'drag' && dragGroup() === group
+  const dropArmed = (group: string) => {
     const current = gesture()
-    return current !== undefined && current.phase === 'drag' && current.zone !== current.origin
+    return (
+      dragGroup() === group &&
+      current !== undefined &&
+      current.phase === 'drag' &&
+      current.zone !== current.origin
+    )
   }
   const handleDragEvent = (event: DragBarEvent) => {
     const outcome = reduceDragBar(gesture(), event)
     setGesture(outcome.gesture)
+    if (!outcome.gesture) setDragGroup(undefined)
     if (outcome.consumed) setConsumedClick(true)
     if (outcome.drop) props.state.setRepoHidden(outcome.drop.repoId, outcome.drop.hidden)
   }
-  /** One row's drag wiring; only rows on one side of the bar get one. */
-  const dragControls = (repoId: string, origin: DragBarZone): DragRowControls => ({
+  /** One row's drag wiring against its group's bar. */
+  const dragControls = (group: string, repoId: string, origin: DragBarZone): DragRowControls => ({
     takeConsumedClick: () => {
       if (!consumedClick()) return false
       setConsumedClick(false)
       return true
     },
-    dragged: () => gesture()?.repoId === repoId && dragging(),
+    dragged: () => gesture()?.repoId === repoId && dragging(group),
     onPointerDown: (event) => {
       if (event.button !== 0 || !event.isPrimary) return
-      const bar = barElement
+      const bar = bars.get(group)
       if (!bar) return
       // A fresh press always starts a new gesture: a leftover consumed flag
       // from an earlier drag must not eat this row's click.
       setConsumedClick(false)
       const barRect = bar.getBoundingClientRect()
+      setDragGroup(group)
       handleDragEvent({
         type: 'press',
         repoId,
@@ -245,7 +345,12 @@ export function SourceControlSidebar(props: {
       if (row instanceof HTMLElement) row.setPointerCapture(event.pointerId)
     },
     onPointerMove: (event) => {
-      handleDragEvent({ type: 'move', pointerId: event.pointerId, y: event.clientY })
+      if (!gesture()) return
+      handleDragEvent({
+        type: 'move',
+        pointerId: event.pointerId,
+        y: event.clientY,
+      })
     },
     onPointerUp: (event) => {
       handleDragEvent({ type: 'release', pointerId: event.pointerId })
@@ -254,7 +359,7 @@ export function SourceControlSidebar(props: {
       handleDragEvent({ type: 'cancel' })
     },
     onLostPointerCapture: () => {
-      handleDragEvent({ type: 'cancel' })
+      if (gesture()) handleDragEvent({ type: 'cancel' })
     },
   })
   // Escape aborts an active drag from wherever focus sits; capture phase so
@@ -281,7 +386,7 @@ export function SourceControlSidebar(props: {
         sidebarClass="h-full w-full"
         content={() => (
           <>
-            <nav class="flex flex-col gap-1" aria-label="Pull request shortcuts">
+            <nav class="flex flex-col gap-1" aria-label="Review shortcuts">
               <SidebarNavItem
                 as="button"
                 type="button"
@@ -318,7 +423,7 @@ export function SourceControlSidebar(props: {
             </nav>
             <nav class="mt-3 flex flex-col gap-3" aria-label="Accounts and projects">
               <Show
-                when={props.state.tree().owners.some((owner) => owner.projects.length > 0)}
+                when={props.state.tree().owners.length > 0}
                 fallback={
                   <Show when={props.state.catalogLoaded()}>
                     <Show
@@ -340,91 +445,76 @@ export function SourceControlSidebar(props: {
                   </Show>
                 }
               >
-                <>
-                  <For each={props.state.tree().owners}>
-                    {(owner) => (
-                      <Show
-                        when={owner.projects.some((row) => !props.state.isRepoHidden(row.repoId))}
+                <For each={props.state.tree().owners}>
+                  {(owner) => {
+                    const rows = createSplit(owner)
+                    const above = () => rows().above
+                    const below = () => rows().below
+                    return (
+                      <SidebarNavSection
+                        data-scm-group={owner.key}
+                        label={owner.owner}
+                        headingAs="h3"
+                        collapsible
+                        open={!collapsed().has(owner.key)}
+                        onOpenChange={() => toggle(owner.key)}
+                        actionVisibility="always"
+                        action={
+                          <span class="dev-scm-group-mark" title={owner.providerName}>
+                            <GitHostMark host={owner.provider} />
+                          </span>
+                        }
                       >
-                        <SidebarNavSection
-                          label={owner.owner}
-                          headingAs="h3"
-                          collapsible
-                          open={!collapsed().has(owner.key)}
-                          onOpenChange={() => toggle(owner.key)}
-                          action={
-                            <span class="dev-scm-tree__owner" aria-hidden="true">
-                              <span class="dev-scm-mark">{monogram(owner.owner)}</span>
-                              <span class="dev-scm-provider">{owner.providerName}</span>
-                            </span>
-                          }
+                        <For each={above()}>
+                          {(row) => (
+                            <ProjectRow
+                              row={row}
+                              state={props.state}
+                              hidden={false}
+                              drag={dragControls(owner.key, row.repoId, 'above')}
+                            />
+                          )}
+                        </For>
+                        <div
+                          ref={(element) => bars.set(owner.key, element)}
+                          class="dev-scm-dragbar"
+                          data-empty={below().length === 0 ? '' : undefined}
+                          data-dragging={dragging(owner.key) ? '' : undefined}
+                          data-armed={dropArmed(owner.key) ? '' : undefined}
                         >
-                          <For each={owner.projects}>
+                          <span class="dev-scm-dragbar__line" data-scm-dragbar-line="" />
+                          <Show when={below().length > 0}>
+                            <span class="dev-scm-dragbar__more">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="2xs"
+                                aria-expanded={moreOpen().has(owner.key)}
+                                onClick={() => toggleMore(owner.key)}
+                              >
+                                {moreOpen().has(owner.key)
+                                  ? 'Show less'
+                                  : `Show ${below().length} more`}
+                              </Button>
+                            </span>
+                          </Show>
+                        </div>
+                        <Show when={moreOpen().has(owner.key)}>
+                          <For each={below()}>
                             {(row) => (
-                              <Show when={!props.state.isRepoHidden(row.repoId)}>
-                                <ProjectRow
-                                  row={row}
-                                  state={props.state}
-                                  hidden={false}
-                                  drag={dragControls(row.repoId, 'above')}
-                                />
-                              </Show>
+                              <ProjectRow
+                                row={row}
+                                state={props.state}
+                                hidden
+                                drag={dragControls(owner.key, row.repoId, 'below')}
+                              />
                             )}
                           </For>
-                        </SidebarNavSection>
-                      </Show>
-                    )}
-                  </For>
-                  <div
-                    ref={(element) => (barElement = element)}
-                    class="dev-scm-dragbar"
-                    data-dragging={dragging() ? '' : undefined}
-                    data-armed={dropArmed() ? '' : undefined}
-                  >
-                    <Separator orientation="horizontal" data-scm-dragbar-line="" />
-                    <Show when={hiddenRows().length > 0}>
-                      <ActionButton
-                        variant="ghost"
-                        size="icon-2xs"
-                        class="relative"
-                        tooltip={
-                          hiddenOpen()
-                            ? 'Collapse the show-more group'
-                            : 'Expand the show-more group'
-                        }
-                        aria-label={
-                          hiddenOpen()
-                            ? 'Collapse the show-more group'
-                            : 'Expand the show-more group'
-                        }
-                        onClick={() => setHiddenOpen((open) => !open)}
-                      >
-                        <ChevronsUpDown aria-hidden="true" />
-                      </ActionButton>
-                    </Show>
-                  </div>
-                  <Show when={hiddenRows().length > 0}>
-                    <SidebarNavSection
-                      label="Hidden repositories"
-                      headingAs="h3"
-                      collapsible
-                      open={hiddenOpen()}
-                      onOpenChange={setHiddenOpen}
-                      count={hiddenRows().length}
-                    >
-                      <For each={hiddenRows()}>
-                        {(row) => (
-                          <ProjectRow
-                            row={row}
-                            state={props.state}
-                            hidden
-                            drag={dragControls(row.repoId, 'below')}
-                          />
-                        )}
-                      </For>
-                    </SidebarNavSection>
-                  </Show>
-                </>
+                        </Show>
+                      </SidebarNavSection>
+                    )
+                  }}
+                </For>
               </Show>
               <Show when={props.state.tree().archived.length > 0}>
                 <SidebarNavSection
@@ -451,16 +541,10 @@ export function SourceControlSidebar(props: {
           </>
         )}
         footer={() => (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            class="w-full justify-start"
-            onClick={() => props.onConnect()}
-          >
-            <Plus aria-hidden="true" />
-            Connect account
-          </Button>
+          <ConnectMenu
+            onConnect={(provider) => props.onConnect(provider)}
+            {...(props.onGitHosting ? { onGitHosting: props.onGitHosting } : {})}
+          />
         )}
       />
     </div>

@@ -3,7 +3,7 @@
  * Solid text nodes only. */
 import type { GitHubActor, GitHubCheckRollupState } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
+import { Avatar, AvatarFallback, AvatarImage } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@adea-ai/ui/components/ui/empty'
 import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
@@ -16,19 +16,31 @@ import { changeCounts, displayLogin, initial } from '../model/format'
 import type { Facet } from '../model/status'
 import type { Tone } from '../model/types'
 
-/** A person's monogram, or for an agent a tinted bot mark, so an agent
- *  reads as one at a glance even where no badge fits. Decorative: the
- *  login beside it is the accessible name. */
+/** A person's provider avatar (their monogram until it loads, or if it
+ *  fails), or for an agent without one a tinted bot mark, so an agent reads
+ *  as one at a glance even where no badge fits. Decorative: the login beside
+ *  it is the accessible name. */
 export function PersonAvatar(props: {
   login: string
   agent?: boolean
+  avatarUrl?: string
   size?: 'xs' | 'sm' | 'md'
 }): JSX.Element {
   return (
     <Show
-      when={props.agent}
+      when={props.agent && !props.avatarUrl}
       fallback={
         <Avatar size={props.size ?? 'xs'} aria-hidden="true">
+          <Show when={props.avatarUrl}>
+            {(src) => (
+              <AvatarImage
+                src={src()}
+                loading="lazy"
+                decoding="async"
+                referrerpolicy="no-referrer"
+              />
+            )}
+          </Show>
           <AvatarFallback content={initial(props.login)} />
         </Avatar>
       }
@@ -55,7 +67,12 @@ export function Person(props: {
   const agent = () => Boolean(props.agent || props.actor?.kind === 'bot')
   return (
     <span class="dev-scm-person">
-      <PersonAvatar login={login()} agent={agent()} {...(props.size ? { size: props.size } : {})} />
+      <PersonAvatar
+        login={login()}
+        agent={agent()}
+        {...(props.actor?.avatarUrl ? { avatarUrl: props.actor.avatarUrl } : {})}
+        {...(props.size ? { size: props.size } : {})}
+      />
       <Show when={props.showName !== false}>
         <span class="dev-scm-truncate">{displayLogin(login())}</span>
       </Show>

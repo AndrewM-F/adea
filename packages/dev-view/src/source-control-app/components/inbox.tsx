@@ -49,7 +49,7 @@ import {
 import { keepEqual } from '../model/keep-equal'
 import { checksFacet, reviewFacet } from '../model/status'
 import type { TreeProject } from '../model/tree'
-import type { PullRequestView, RowAction } from '../model/types'
+import { termsFor, type PullRequestView, type RowAction } from '../model/types'
 import type { SourceControlState } from '../state'
 import type { AppActions } from './actions'
 import { ChangeCounts, FacetChip, LoadingRows, Person, RollupChip, StateMessage } from './bits'
@@ -223,6 +223,7 @@ export function ProjectInbox(props: {
   const [scope, setScope] = createSignal<Scope>('inbox')
   const [filter, setFilter] = createSignal<InboxFilter>(emptyInboxFilter)
   const entry = () => props.state.pulls().get(props.project.repoId)
+  const terms = () => termsFor(props.project.provider)
   const meta = () => props.state.repoMeta().get(props.project.repoId)
   const open = () => props.state.openPulls(props.project.repoId)
 
@@ -286,14 +287,14 @@ export function ProjectInbox(props: {
           <span class="dev-scm-spacer" />
           <Button type="button" onClick={() => props.actions.newPullRequest(props.project.repoId)}>
             <Plus aria-hidden="true" />
-            New pull request
+            New {terms().noun}
           </Button>
         </div>
       </div>
 
       <div class="dev-scm-toolbar">
         <Tabs value={scope()} onChange={(value) => setScope(value as Scope)}>
-          <TabsList appearance="segmented" aria-label="Pull request scope">
+          <TabsList appearance="segmented" aria-label={`${terms().Noun} scope`}>
             <TabsTrigger appearance="segmented" value="inbox">
               Inbox
             </TabsTrigger>
@@ -312,7 +313,7 @@ export function ProjectInbox(props: {
           type="search"
           class="w-full max-w-70"
           placeholder="Filter by title, branch or number"
-          aria-label="Filter pull requests"
+          aria-label={`Filter ${terms().nouns}`}
           value={filter().text}
           onInput={(event) =>
             setFilter((current) => ({ ...current, text: event.currentTarget.value }))
@@ -346,7 +347,7 @@ export function ProjectInbox(props: {
 
       <div class="dev-scm__scroll">
         <Show when={entry()?.error && scope() !== 'merged' && scope() !== 'closed'}>
-          <StateMessage title="Pull requests could not be loaded" description={entry()?.error}>
+          <StateMessage title={`${terms().Nouns} could not be loaded`} description={entry()?.error}>
             <Button
               type="button"
               variant="outline"
@@ -361,11 +362,11 @@ export function ProjectInbox(props: {
           when={
             scope() === 'merged' || scope() === 'closed' ? !history.loading : entry() !== undefined
           }
-          fallback={<LoadingRows label="Loading pull requests" />}
+          fallback={<LoadingRows label={`Loading ${terms().nouns}`} />}
         >
           <Show when={history.error && (scope() === 'merged' || scope() === 'closed')}>
             <StateMessage
-              title="Pull requests could not be loaded"
+              title={`${terms().Nouns} could not be loaded`}
               description={errorText(history.error)}
             >
               <Button
@@ -393,12 +394,12 @@ export function ProjectInbox(props: {
                     filter().reviewer ||
                     filter().label ||
                     filter().agentsOnly
-                      ? 'No pull requests match these filters'
+                      ? `No ${terms().nouns} match these filters`
                       : scope() === 'merged'
-                        ? 'No merged pull requests'
+                        ? `No merged ${terms().nouns}`
                         : scope() === 'closed'
-                          ? 'No closed pull requests'
-                          : 'No open pull requests'
+                          ? `No closed ${terms().nouns}`
+                          : `No open ${terms().nouns}`
                   }
                   description={
                     scope() === 'inbox' || scope() === 'open'
@@ -504,14 +505,14 @@ export function ShortcutInbox(props: {
           <span class="dev-scm-caption">
             {props.id === 'ready'
               ? 'Approved, green and up to date'
-              : 'Reviews for you, and your ready or blocked PRs'}
+              : `Reviews for you, and your ready or blocked ${props.state.terms().short}s`}
           </span>
         </div>
       </div>
       <div class={cn('dev-scm__scroll', 'mt-3')}>
         <Show
           when={props.state.syncedAt() !== undefined || rows().length > 0}
-          fallback={<LoadingRows label="Loading pull requests" />}
+          fallback={<LoadingRows label={`Loading ${props.state.terms().nouns}`} />}
         >
           <Show
             when={rows().length > 0}
@@ -520,7 +521,7 @@ export function ShortcutInbox(props: {
                 title={
                   props.id === 'ready' ? 'Nothing is ready to merge' : 'Nothing needs you right now'
                 }
-                description="Pull requests appear here as their state changes."
+                description={`${props.state.terms().Nouns} appear here as their state changes.`}
               />
             }
           >
