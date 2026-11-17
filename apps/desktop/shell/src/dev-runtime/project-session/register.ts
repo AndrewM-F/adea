@@ -1297,7 +1297,19 @@ export function registerProjectSessionRuntime(input: {
         cursor === undefined ? matching : matching.filter((entry) => entry.id > cursor)
       const items = afterCursor.slice(0, limit)
       const nextCursor = afterCursor.length > items.length ? items.at(-1)?.id : undefined
-      return page(items, nextCursor)
+      // An archived session carries when it was archived, from its latest archive record, so
+      // Settings › Archived sessions can date and sort it.
+      const archivedAt = new Map<string, string>()
+      for (const archive of record.archiveRecords)
+        if (archive.state === 'archived')
+          archivedAt.set(archive.runtimeSessionId, archive.archivedAt)
+      return page(
+        items.map((entry) => {
+          const at = entry.archived ? archivedAt.get(entry.id) : undefined
+          return at ? { ...entry, archivedAt: at } : entry
+        }),
+        nextCursor
+      )
     },
     'dev.session.get': (command) => {
       requireScope(command, input.scope)
@@ -1392,6 +1404,38 @@ export function registerProjectSessionRuntime(input: {
       save()
       publishSession(next, 'session.unarchived')
       return restored
+    },
+    'dev.session.delete': (command) => {
+      requireScope(command, input.scope)
+      const body = devOperationDecoders['dev.session.delete'].request(command.body)
+      const session = findSession(body.runtimeSessionId as string)
+      if (session.generation !== (body.expectedGeneration as number))
+        throw new DevAuthorityError(
+          'stale_generation',
+          `runtime session ${session.id} is owned by generation ${session.generation}`,
+          session.version
+        )
+      // Only an archived session can go: it has no terminal or harness left to stop, and the
+      // archive shelf is where a person chose to clear it.
+      if (!session.archived)
+        throw new DevAuthorityError(
+          'invalid_state',
+          `archive runtime session ${session.id} before deleting it`
+        )
+      const deleted = { ...session, version: session.version + 1 }
+      record = {
+        ...record,
+        sessions: record.sessions.filter((entry) => entry.id !== session.id),
+        sessionCreates: (record.sessionCreates ?? []).filter(
+          (entry) => entry.sessionId !== session.id
+        ),
+        archiveRecords: record.archiveRecords.filter(
+          (entry) => entry.runtimeSessionId !== session.id
+        ),
+      }
+      save()
+      publishSession(deleted, 'session.deleted')
+      return deleted
     },
     'dev.session.transferInput': (command) => {
       requireScope(command, input.scope)

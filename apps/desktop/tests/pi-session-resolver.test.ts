@@ -426,6 +426,7 @@ describe('Pi sessions in the desktop Dev runtime', () => {
     for (const [operation, body] of [
       ['dev.session.archive', { runtimeSessionId: lead, expectedGeneration: 1 }],
       ['dev.session.unarchive', { runtimeSessionId: child, expectedGeneration: 1 }],
+      ['dev.session.delete', { runtimeSessionId: child, expectedGeneration: 1 }],
       [
         'dev.session.transferInput',
         {

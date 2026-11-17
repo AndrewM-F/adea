@@ -960,6 +960,8 @@ export type LocalRuntimeSession = Readonly<{
     | 'failed'
     | 'cancelled'
   archived: boolean
+  /** When an archived session was archived, from its latest archive record (list replies only). */
+  archivedAt?: string
   projection: 'structured' | 'authenticated_hook' | 'terminal_fallback'
   generation: number
   version: number

@@ -1,0 +1,151 @@
+import { expect, test } from 'bun:test'
+
+import type { DevCommand, Scope } from '@adea-ai/types/dev-runtime'
+import {
+  archivedSessionProjects,
+  archivedSessionsRevision,
+  createArchivedSessionsClient,
+  groupArchivedSessions,
+  type ArchivedSessionSummary,
+} from '../src/archived-sessions'
+import type { DevRuntimeService } from '../src/platform'
+
+const scope: Scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+
+const items: ArchivedSessionSummary[] = [
+  {
+    id: 's1',
+    projectId: 'p-adea',
+    title: 'Fix toasts',
+    archivedAt: '2026-11-10T10:00:00Z',
+    generation: 1,
+  },
+  {
+    id: 's2',
+    projectId: 'p-adea',
+    title: 'Sidebar split',
+    archivedAt: '2026-11-12T10:00:00Z',
+    generation: 1,
+  },
+  { id: 's3', projectId: 'p-cloud', title: 'Relay pin', archivedAt: 'legacy', generation: 2 },
+  {
+    id: 's4',
+    projectId: 'p-cloud',
+    title: 'Billing',
+    archivedAt: '2026-11-01T10:00:00Z',
+    generation: 1,
+  },
+]
+const names = new Map([
+  ['p-adea', 'adea'],
+  ['p-cloud', 'adea-cloud'],
+])
+
+test('groups by project name with the newest session first and legacy rows last', () => {
+  const groups = groupArchivedSessions(items, { names })
+  expect(groups.map((group) => group.name)).toEqual(['adea', 'adea-cloud'])
+  expect(groups[0]!.items.map((item) => item.id)).toEqual(['s2', 's1'])
+  expect(groups[1]!.items.map((item) => item.id)).toEqual(['s4', 's3'])
+})
+
+test('search matches titles and project names; the project filter keeps one group', () => {
+  expect(
+    groupArchivedSessions(items, { names, query: 'pin' }).flatMap((g) => g.items.map((i) => i.id))
+  ).toEqual(['s3'])
+  expect(groupArchivedSessions(items, { names, query: 'CLOUD' }).map((g) => g.projectId)).toEqual([
+    'p-cloud',
+  ])
+  expect(
+    groupArchivedSessions(items, { names, projectId: 'p-adea' }).map((g) => g.projectId)
+  ).toEqual(['p-adea'])
+  expect(groupArchivedSessions(items, { names, projectId: 'p-adea', query: 'relay' })).toEqual([])
+  expect(archivedSessionProjects(items, names)).toEqual([
+    { id: 'p-adea', name: 'adea' },
+    { id: 'p-cloud', name: 'adea-cloud' },
+  ])
+})
+
+test('the client lists, deletes and restores over the runtime and bumps the revision', async () => {
+  const commands: DevCommand[] = []
+  const row = {
+    id: 's1',
+    scope,
+    projectId: 'p-adea',
+    worktreeId: 'w1',
+    displayName: 'Fix toasts',
+    archived: true,
+    archivedAt: '2026-11-10T10:00:00Z',
+    generation: 3,
+  }
+  const runtime: DevRuntimeService = {
+    state: () => ({ status: 'ready' }),
+    preferenceScope: () => scope,
+    capabilitySnapshot: async () => ({
+      scope,
+      granted: [],
+      unavailable: [],
+      channelGeneration: 1,
+      observedAt: new Date(0).toISOString(),
+    }),
+    execute: async (command) => {
+      commands.push(command)
+      switch (command.operation) {
+        case 'dev.session.list':
+          return { ok: true, value: { items: [row] } } as never
+        case 'dev.session.delete':
+          return { ok: true, value: { ...row, version: 2 } } as never
+        case 'dev.session.get':
+          return { ok: true, value: row } as never
+        case 'dev.session.unarchive':
+          return {
+            ok: true,
+            value: {
+              runtimeSessionId: 's1',
+              worktreeId: 'w1',
+              generation: 3,
+              state: 'restored',
+              scope,
+            },
+          } as never
+        default:
+          throw new Error(`unexpected ${command.operation}`)
+      }
+    },
+  }
+  const client = createArchivedSessionsClient(runtime)
+  const listed = await client.list()
+  expect(listed).toEqual([
+    {
+      id: 's1',
+      projectId: 'p-adea',
+      title: 'Fix toasts',
+      archivedAt: '2026-11-10T10:00:00Z',
+      generation: 3,
+    },
+  ])
+  const before = archivedSessionsRevision()
+  await client.remove(listed[0]!)
+  expect(commands.at(-1)?.operation).toBe('dev.session.delete')
+  expect(commands.at(-1)?.body).toEqual({ runtimeSessionId: 's1', expectedGeneration: 3 })
+  await client.restore(listed[0]!)
+  expect(commands.at(-1)?.operation).toBe('dev.session.unarchive')
+  expect(archivedSessionsRevision()).toBe(before + 2)
+})
+
+test('without a bound runtime the client refuses instead of guessing a scope', async () => {
+  const runtime = {
+    state: () => ({ status: 'unavailable', reason: 'unavailable' }),
+    preferenceScope: () => undefined,
+    capabilitySnapshot: async () => {
+      throw new Error('unused')
+    },
+    execute: async () => {
+      throw new Error('unused')
+    },
+  } as unknown as DevRuntimeService
+  await expect(createArchivedSessionsClient(runtime).list()).rejects.toThrow('local runtime')
+})

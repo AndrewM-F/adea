@@ -1,5 +1,6 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import {
+  devOperationMetadataFor_dev_session_delete,
   devOperationMetadataFor_dev_session_get,
   devOperationMetadataFor_dev_session_list,
   devOperationMetadataFor_dev_session_unarchive,
@@ -183,5 +184,28 @@ export async function restoreArchivedSession(
     !matchesArchiveScope(restored.scope, scope)
   )
     throw new Error('The runtime did not confirm that the archived session was restored.')
+  assertCurrent(operation)
+}
+
+/** Deletes an archived session for good; the runtime refuses a live or changed session. */
+export async function deleteArchivedSession(
+  operation: ArchiveOperationFence,
+  archived: ArchivedSessionSummary
+): Promise<void> {
+  assertCurrent(operation)
+  if (!Number.isSafeInteger(archived.generation) || archived.generation! < 1)
+    throw new Error(
+      'Delete failed: the session generation is unavailable; refresh Archived sessions.'
+    )
+  const runtimeSessionId = archived.id
+  const generation = archived.generation!
+  const deleted = await executeArchiveOperation<unknown>(
+    operation,
+    devOperationMetadataFor_dev_session_delete,
+    { runtimeSessionId, expectedGeneration: generation },
+    { kind: 'runtime_session', id: runtimeSessionId, generation }
+  )
+  if (!isRecord(deleted) || deleted.id !== runtimeSessionId)
+    throw new Error('The runtime did not confirm that the archived session was deleted.')
   assertCurrent(operation)
 }

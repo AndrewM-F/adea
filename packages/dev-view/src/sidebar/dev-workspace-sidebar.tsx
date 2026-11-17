@@ -59,6 +59,7 @@ import {
   untrack,
   type JSX,
 } from 'solid-js'
+import { Portal } from 'solid-js/web'
 
 import type { GitButlerClient } from '../gitbutler/client'
 import type { DevProjectNames, DevRuntimeService } from '../platform'
@@ -90,6 +91,9 @@ import {
 import type { TaskLifecycleState, WorkspaceAccent } from '@adea-ai/types'
 import { NewWorktreePopover, type NewWorktreeRequest } from './new-worktree-popover'
 import { suggestWorktreeName } from './worktree-name'
+import { SidebarSplit } from './sidebar-split'
+import { DevSessionTabs, type DevSessionTab } from './session-tabs'
+import { devSessionTabsOn } from '../layout/session-layout'
 import {
   applyDevNavMarks,
   clearDevNavUnread,
@@ -221,8 +225,11 @@ export type DevWorkspaceSidebarProps = Readonly<{
   navigationLabel?: string
   /** Dev-only status line above the tree (runtime unavailable). */
   status?: JSX.Element
-  /** The archive shelf. */
-  footer?: JSX.Element
+  /**
+   * The Files / Source control section under Projects. The sidebar splits between the two (the
+   * divider drags and the split is kept); without it Projects fills the sidebar.
+   */
+  filesPanel?: JSX.Element
   /**
    * Select a session (or only a project when the leaf has none). `created` marks a session the
    * sidebar just started, which opens its first terminal straight away.
@@ -256,6 +263,21 @@ export type DevWorkspaceSidebarProps = Readonly<{
   registerNewWorktree?: (open: () => void) => void
   /** Registers an opener so a project's empty center can start its "New session". */
   registerNewSession?: (open: (projectId: string) => void) => void
+  /**
+   * Where the horizontal layout's session tabs render (above the center). Absent in the vertical
+   * layout, where sessions sit under their project in the sidebar.
+   */
+  sessionTabsMount?: HTMLElement
+  /** Registers the session tabs' keyboard moves (next, previous, go to tab N). */
+  registerSessionTabs?: (api: DevSessionTabsApi) => void
+  /** The selected project's main checkout, which Files shows while no session is selected. */
+  onProjectCheckoutChange?: (worktreeId: string | undefined) => void
+}>
+
+/** The session tabs' keyboard moves; each returns false when there was nowhere to go. */
+export type DevSessionTabsApi = Readonly<{
+  selectNeighbor(step: 1 | -1): boolean
+  selectAt(index: number): boolean
 }>
 
 type DialogState =
@@ -369,10 +391,10 @@ function sameDiffCounts(
 }
 
 export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
-  // The footer arrives as an unmemoized JSX getter; resolve it once so the
-  // inline panel and the mobile sheet move one instance (the archive shelf
-  // keeps its expanded state across the crossing).
-  const footer = children(() => props.footer)
+  // The Files section arrives as an unmemoized JSX getter; resolve it once so the
+  // inline panel and the mobile sheet move one instance (the tree keeps its
+  // expanded folders and scroll across the crossing).
+  const filesPanel = children(() => props.filesPanel)
   // One stored width with the Chat and Virtual navigation. The variable must
   // reach the workspace frame (the Dev top bar's section alignment reads it
   // there); hosts without a frame fall back to the dev workspace root.
@@ -1413,6 +1435,82 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     void readGitButler()
   }
 
+  // ─── Horizontal layout: projects in the sidebar, sessions as tabs ─────────
+  const horizontal = () => devSessionTabsOn() && !props.fixture
+  const allProjects = () =>
+    source().tree.workspaces.flatMap((workspace) => workspace.projects ?? [])
+  const selectedNavProject = createMemo(() =>
+    allProjects().find((project) => project.id === props.selectedProjectId && !project.machine)
+  )
+  /** A project's leaves that hold a session: its tabs. */
+  const sessionLeavesOf = (project: NavProject) =>
+    project.leaves.filter((leaf) => (source().targets.get(leaf.id)?.sessions.length ?? 0) > 0)
+  // Each project reopens on the session it last showed.
+  const lastLeafByProject = new Map<string, string>()
+  createEffect(() => {
+    const leafId = selectedLeafId()
+    const target = leafId ? source().targets.get(leafId) : undefined
+    if (leafId && target) lastLeafByProject.set(target.projectId, leafId)
+  })
+  /** Selecting a project opens its last (or first) session; with none it selects the project. */
+  const selectProject = (project: NavProject, closeSheet: () => void) => {
+    const leaves = sessionLeavesOf(project)
+    const leaf =
+      leaves.find((candidate) => candidate.id === lastLeafByProject.get(project.id)) ?? leaves[0]
+    if (leaf) {
+      selectLeaf(leaf, project, closeSheet)
+      return
+    }
+    setPendingLeafId(undefined)
+    props.onSelectLocation?.(undefined)
+    props.onSelectSession(project.id, null)
+    closeSheet()
+  }
+  const sessionTabs = createMemo<readonly DevSessionTab[]>(() => {
+    const project = selectedNavProject()
+    if (!project) return []
+    return sessionLeavesOf(project).map((leaf) => ({
+      id: leaf.id,
+      label: leafLabel(leaf, project),
+      status: leaf.status,
+    }))
+  })
+  const selectTab = (leafId: string) => {
+    const project = selectedNavProject()
+    const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
+    if (project && leaf) selectLeaf(leaf, project, () => undefined)
+  }
+  const closeTab = (leafId: string) => {
+    const project = selectedNavProject()
+    const leaf = project?.leaves.find((candidate) => candidate.id === leafId)
+    if (project && leaf) leafAction('archive', leaf, project)
+  }
+  onMount(() =>
+    props.registerSessionTabs?.({
+      selectNeighbor: (step) => {
+        const tabs = sessionTabs()
+        if (tabs.length < 2) return false
+        const index = tabs.findIndex((tab) => tab.id === selectedLeafId())
+        const next = tabs[(Math.max(index, 0) + step + tabs.length) % tabs.length]
+        if (!next) return false
+        selectTab(next.id)
+        return true
+      },
+      selectAt: (index) => {
+        const tab = sessionTabs()[index]
+        if (!tab) return false
+        selectTab(tab.id)
+        return true
+      },
+    })
+  )
+  // Files and Source control show the selected project's main checkout until a session is open.
+  createEffect(() =>
+    props.onProjectCheckoutChange?.(
+      props.selectedProjectId ? primaryCheckout(props.selectedProjectId)?.id : undefined
+    )
+  )
+
   const workspaceName = () =>
     source().tree.workspaces.find((workspace) => workspace.id === activeWorkspaceId())?.name ??
     'this workspace'
@@ -1430,52 +1528,77 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
           restoreFocusRef={props.restoreFocusRef}
           sidebarClass="h-full w-full"
           titleVisibility="mobile"
-          footerClass="max-h-1/2 overflow-y-auto"
           content={(context) => {
             const closeSheet = () => {
               if (context.mobile) props.onOpenChange(false)
             }
             return (
-              <WorkspaceNav
-                label={props.navigationLabel ?? 'Workspaces'}
-                tree={source().tree}
-                adapter={adapter}
-                groupBy={groupBy()}
-                onGroupByChange={(mode) =>
-                  workspaceStore.getState().setSidebarGroupBy(activeWorkspaceId(), mode)
+              <SidebarSplit
+                bottomId="dev-sidebar-files"
+                bottom={filesPanel() ? filesPanel() : undefined}
+                top={
+                  <WorkspaceNav
+                    label={props.navigationLabel ?? 'Workspaces'}
+                    tree={source().tree}
+                    adapter={adapter}
+                    groupBy={groupBy()}
+                    onGroupByChange={(mode) =>
+                      workspaceStore.getState().setSidebarGroupBy(activeWorkspaceId(), mode)
+                    }
+                    selectedLeafId={selectedLeafId()}
+                    onSelectLeaf={(leaf, project) => selectLeaf(leaf, project, closeSheet)}
+                    projectsOnly={horizontal()}
+                    selectedProjectId={props.selectedProjectId || null}
+                    onSelectProject={(project) => selectProject(project, closeSheet)}
+                    onCreateProject={props.fixture ? undefined : () => openNewProject()}
+                    createDisabled={!production()}
+                    createDisabledReason="Start the runtime to add projects."
+                    onProjectMenuAction={projectRowAction}
+                    onCreateLeaf={createLeaf}
+                    onLeafMenuAction={leafAction}
+                    projectsLeading={
+                      production() && !worktreesOff() && activeProjects().length > 0
+                        ? newWorktreeRow()
+                        : undefined
+                    }
+                    projectActions={
+                      production() && !worktreesOff()
+                        ? (project, actions) => projectNewWorktree(project, actions)
+                        : undefined
+                    }
+                    collapsedProjectIds={collapsed()}
+                    onProjectExpandedChange={(projectId, expanded) => {
+                      if (expanded === collapsed().has(projectId))
+                        workspaceStore.getState().toggleProjectCollapsed(projectId)
+                    }}
+                    portalMount={context.mobile ? context.portalMount() : undefined}
+                    tooltips={!context.mobile}
+                    quickActions={props.status}
+                  />
                 }
-                selectedLeafId={selectedLeafId()}
-                onSelectLeaf={(leaf, project) => selectLeaf(leaf, project, closeSheet)}
-                onCreateProject={props.fixture ? undefined : () => openNewProject()}
-                createDisabled={!production()}
-                createDisabledReason="Start the runtime to add projects."
-                onProjectMenuAction={projectRowAction}
-                onCreateLeaf={createLeaf}
-                onLeafMenuAction={leafAction}
-                projectsLeading={
-                  production() && !worktreesOff() && activeProjects().length > 0
-                    ? newWorktreeRow()
-                    : undefined
-                }
-                projectActions={
-                  production() && !worktreesOff()
-                    ? (project, actions) => projectNewWorktree(project, actions)
-                    : undefined
-                }
-                collapsedProjectIds={collapsed()}
-                onProjectExpandedChange={(projectId, expanded) => {
-                  if (expanded === collapsed().has(projectId))
-                    workspaceStore.getState().toggleProjectCollapsed(projectId)
-                }}
-                portalMount={context.mobile ? context.portalMount() : undefined}
-                tooltips={!context.mobile}
-                quickActions={props.status}
               />
             )
           }}
-          footer={footer() ? () => footer() : undefined}
         />
       </div>
+      <Show when={horizontal() && props.sessionTabsMount}>
+        {(mount) => (
+          <Portal mount={mount()}>
+            <Show when={selectedNavProject()}>
+              {(project) => (
+                <DevSessionTabs
+                  projectName={project().name}
+                  tabs={sessionTabs()}
+                  activeId={selectedLeafId() ?? undefined}
+                  onSelect={selectTab}
+                  onClose={closeTab}
+                  {...(production() ? { onNew: () => createLeaf(project()) } : {})}
+                />
+              )}
+            </Show>
+          </Portal>
+        )}
+      </Show>
       <Suspense fallback={null}>
         <Show when={consentCard()} keyed>
           {(state) => (

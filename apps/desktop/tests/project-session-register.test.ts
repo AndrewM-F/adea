@@ -252,6 +252,53 @@ describe('project/session authority store', () => {
     }
   })
 
+  test('delete removes an archived session and its archive records for good', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
+    try {
+      const runtime = seedRuntime(dataDir)
+      const remove = provider(runtime, 'dev.session.delete')
+      // A live session is archived first: delete never stops a running one.
+      expectCode(
+        () => remove(command({ runtimeSessionId: session.id, expectedGeneration: 1 })),
+        'invalid_state'
+      )
+      provider(
+        runtime,
+        'dev.session.archive'
+      )(command({ runtimeSessionId: session.id, expectedGeneration: session.generation }))
+      // The archive list dates each archived session from its archive record.
+      const listed = provider(runtime, 'dev.session.list')(command({ archived: true })) as {
+        items: RuntimeSession[]
+      }
+      expect(listed.items.map((entry) => entry.id)).toEqual([session.id])
+      expect(listed.items[0]!.archivedAt).toBe(runtime.archiveRecords()[0]!.archivedAt)
+      expectCode(
+        () => remove(command({ runtimeSessionId: session.id, expectedGeneration: 99 })),
+        'stale_generation'
+      )
+      const deleted = remove(
+        command({ runtimeSessionId: session.id, expectedGeneration: session.generation })
+      ) as RuntimeSession
+      expect(deleted.id).toBe(session.id)
+      expect(runtime.archiveRecords()).toEqual([])
+      expectCode(
+        () => provider(runtime, 'dev.session.get')(command({ runtimeSessionId: session.id })),
+        'not_found'
+      )
+      const restarted = registerProjectSessionRuntime({
+        authority: { registerCommandProvider() {} },
+        dataDir,
+        scope,
+      })
+      expectCode(
+        () => provider(restarted, 'dev.session.get')(command({ runtimeSessionId: session.id })),
+        'not_found'
+      )
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('rename sets the display name, survives a restart, and refuses a stale or blank name', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-ps-register-'))
     try {

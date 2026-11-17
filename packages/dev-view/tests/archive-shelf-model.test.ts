@@ -70,10 +70,8 @@ describe('archive shelf model', () => {
     expect(confirmPendingDelete(ready).commitId).toBeUndefined()
   })
 
-  test('the session delete host contract is an explicit handoff, not a silent no-op', () => {
-    // The M12 registry has no dev.session.delete operation: the shelf must
-    // say so instead of pretending the destructive commit succeeded.
-    expect(sessionDeleteContractAvailable(devOperationDefinitions)).toBe(false)
+  test('the registry carries the session delete host contract', () => {
+    expect(sessionDeleteContractAvailable(devOperationDefinitions)).toBe(true)
     expect(SESSION_DELETE_OPERATION).toBe('dev.session.delete')
   })
 })

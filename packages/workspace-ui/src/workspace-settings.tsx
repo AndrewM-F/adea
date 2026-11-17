@@ -54,6 +54,13 @@ const SourceControlPanel = lazy(() =>
   import('./source-control-settings').then((module) => ({ default: module.SourceControlPanel }))
 )
 
+// Lazy: Archived sessions (and its dev-view archive client) loads only when its section opens.
+const ArchivedSessionsSettings = lazy(() =>
+  import('./archived-sessions-settings').then((module) => ({
+    default: module.ArchivedSessionsSettings,
+  }))
+)
+
 // Lazy: the permissions pane (and its dev-view chunk) loads only when the
 // section opens, never with the workspace chrome.
 const PermissionsPane = lazy(() =>
@@ -188,6 +195,10 @@ export type WorkspaceSettingsPanelProps = {
    * pane's honest typed-unavailable states. */
   permissionsService?: MacPermissionsPageService
   services?: WorkspacePlatformServices
+  /** Project names by id for Archived sessions; local projects fall back to their folder. */
+  projectNames?: ReadonlyMap<string, string>
+  /** The name the Dev sidebar gives a session that was never renamed. */
+  sessionTitle?: (runtimeSessionId: string) => string
   /** The workspace the workspace-scoped sections configure: the one the app is showing. */
   workspace: WorkspaceSummary
   /** Every workspace the member belongs to, in their own order. */
@@ -674,6 +685,13 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
       </Show>
       <Show when={props.section === 'device-sync'}>
         <DeviceSyncSettings service={props.services?.deviceSync} />
+      </Show>
+      <Show when={props.section === 'archived-sessions'}>
+        <ArchivedSessionsSettings
+          runtime={props.services?.devRuntime}
+          projectNames={props.projectNames}
+          sessionTitle={props.sessionTitle}
+        />
       </Show>
       <Show when={props.section === 'permissions'}>
         <PermissionsPane service={props.permissionsService} />

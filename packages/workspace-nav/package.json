@@ -61,6 +61,13 @@
       "import": "./dist/workspace-nav.js",
       "default": "./dist/workspace-nav.js"
     },
+    "./nav-icons": {
+      "types": "./dist/nav-icons.d.ts",
+      "solid": "./src/nav-icons.tsx",
+      "development": "./src/nav-icons.tsx",
+      "import": "./dist/nav-icons.js",
+      "default": "./dist/nav-icons.js"
+    },
     "./nav-row-menu": {
       "types": "./dist/nav-row-menu.d.ts",
       "solid": "./src/nav-row-menu.tsx",

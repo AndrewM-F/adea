@@ -1,5 +1,6 @@
 import type { ApplicationSettingsSection } from '@adea-ai/app-framework/app-settings'
 import {
+  ArchiveRestore,
   Bot,
   Boxes,
   Brain,
@@ -41,6 +42,7 @@ const sectionIcons = {
   'privacy-data': EyeOff,
   'device-sync': RefreshCw,
   permissions: ShieldCheck,
+  'archived-sessions': ArchiveRestore,
   workspaces: Boxes,
   'workspace-general': Settings2,
   'workspace-providers': Bot,
@@ -63,6 +65,7 @@ const sectionDescriptions: Record<
   'privacy-data': 'What this device can read, and what never leaves it.',
   'device-sync': 'Reach your files from any device, even when this one is off.',
   permissions: 'macOS access granted to ADEA, and what this device can do.',
+  'archived-sessions': 'Unarchive or delete archived sessions.',
   workspaces: 'Switch, add or customize workspaces.',
 }
 

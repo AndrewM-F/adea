@@ -25,6 +25,7 @@ export const settingsSections = [
   'privacy-data',
   'device-sync',
   'permissions',
+  'archived-sessions',
 ] as const
 
 export type SettingsSection = (typeof settingsSections)[number]
@@ -66,6 +67,7 @@ export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = 
   'privacy-data': 'Data & access',
   'device-sync': 'Data & access',
   permissions: 'Data & access',
+  'archived-sessions': 'Data & access',
 }
 
 export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = {
@@ -79,6 +81,7 @@ export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = 
   'privacy-data': 'Privacy & data',
   'device-sync': 'Device sync',
   permissions: 'Permissions',
+  'archived-sessions': 'Archived sessions',
   workspaces: 'Your workspaces',
   'workspace-general': 'General',
   'workspace-providers': 'Providers',
