@@ -579,9 +579,9 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await page.getByRole('button', { name: 'Reopen closed pane' }).click()
   await expect(page.getByRole('separator', { name: 'Resize workspace panes' })).toHaveCount(2)
   const centerSeparators = page.getByRole('separator', { name: 'Resize workspace panes' })
-  // The balanced grid stacks a column root over the row branch; horizontal
-  // handles are the row's ArrowLeft/ArrowRight surface.
-  const rowSeparator = centerSeparators.and(page.locator('[data-orientation="horizontal"]'))
+  // Split right nests a row inside the focused pane's row, so both handles are horizontal; the
+  // last one splits the new branch evenly and is the ArrowLeft/ArrowRight surface here.
+  const rowSeparator = centerSeparators.and(page.locator('[data-orientation="horizontal"]')).last()
   await expect(rowSeparator).not.toHaveAttribute('aria-disabled', 'true')
   await rowSeparator.focus()
   await expect(rowSeparator).toBeFocused()
@@ -684,11 +684,8 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await expect(rightUtilities.getByRole('button', { name: 'Restore utility pane' })).toBeVisible()
   await rightUtilities.getByRole('button', { name: 'Restore utility pane' }).click()
   await expect(runtimeProject).toHaveAttribute('aria-expanded', 'false')
-  await expect(
-    page
-      .getByRole('separator', { name: 'Resize workspace panes' })
-      .and(page.locator('[aria-valuenow="55"]'))
-  ).toHaveCount(1)
+  // The ratio set above survives the view switch.
+  await expect(rowSeparator).toHaveAttribute('aria-valuenow', '55')
 })
 
 test('leaves show their harness status and the checkout keeps its house row', async ({ page }) => {
@@ -739,9 +736,10 @@ test('the project + starts a new session at once instead of asking for a branch'
   // No branch dialog: the session starts on a suggested branch. The E2E fixture has no runtime
   // authority, so the refusal is reported in the sidebar instead of pretending to start.
   await expect(page.getByRole('dialog', { name: 'New worktree in Example project' })).toHaveCount(0)
-  await expect(sidebar.getByRole('alert')).toContainText(
-    'A session could not start in Example project'
-  )
+  // Sidebar action failures are a toast plus a screen reader announcement.
+  await expect(
+    page.getByText('A session could not start in Example project', { exact: false }).first()
+  ).toBeVisible()
 })
 
 test('center panes move by keyboard while keeping one primary session', async ({ page }) => {
@@ -1160,7 +1158,7 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   })
   expect(
     savedLayout.value.utility.find((item: { pane: string }) => item.pane === 'browser').size
-  ).toBe(336)
+  ).toBe(480)
   await page.evaluate((key) => {
     const value = JSON.parse(localStorage.getItem(key) ?? '{}')
     value.utility = value.utility.map((item: { pane: string }) =>

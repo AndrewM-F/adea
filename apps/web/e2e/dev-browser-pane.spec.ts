@@ -377,11 +377,13 @@ test('BrowserPane preserves independent viewport results when switching lanes', 
   )
   await expect(pane).toContainText('CSS viewport 412 × 915')
 
-  // The lane list lives in its own developer tool, so open it again to switch back.
+  // The lane list lives in its own developer tool, so open it again to switch back. Leaving
+  // Responsive hands the page back the pane's size, so the first lane has no preset now.
   await devTool(pane, 'Lanes and ports')
   await laneButtons.nth(0).click()
   await devTool(pane, 'Responsive')
-  await expect(pane).toContainText('CSS viewport 393 × 852')
+  await expect(pane).toContainText('Select a preset to set the viewport.')
+  await expect(pane).not.toContainText('CSS viewport 393 × 852')
 })
 
 test('BrowserPane refreshes before surfacing a stale viewport generation error', async ({
