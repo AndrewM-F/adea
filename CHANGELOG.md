@@ -1,5 +1,72 @@
 # Changelog
 
+## [0.140.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.139.0...v0.140.0) (2026-11-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **web:** Control Plane follow-ups (dead catalog hops, 429, publication refusals, installations list)
+
+### Features
+
+* **agent-view:** compact conversation header, searchable lead model picker, quiet dev chat ([fe53df3](https://gitlab.com/adea-ai/ade/adea/commit/fe53df324c6a9e93b2b76f74bf0b771ccd20f01b))
+* **agent-view:** lead pickers wear the Dev chat provider marks and offer effort ([438b05d](https://gitlab.com/adea-ai/ade/adea/commit/438b05d0951e6f92c13b839add221ee01a5ff48f))
+* **desktop:** ship real pinned managed Pi distributions ([b5d1acc](https://gitlab.com/adea-ai/ade/adea/commit/b5d1accfab9b89c0b7cae0582263f7cba964b22a))
+* **dev-view:** editor tabs and panes, live Files tree, row menus, previews, git gutter ([882a4c7](https://gitlab.com/adea-ai/ade/adea/commit/882a4c70774e1a44c5c329ccf490e366d3316c9d))
+* **dev-view:** optional tabs, each with its own split panes ([175a050](https://gitlab.com/adea-ai/ade/adea/commit/175a050d1f26618087501cd25a4b98ea7034963f))
+* **dev-view:** terminal and browser feedback round ([a439c67](https://gitlab.com/adea-ai/ade/adea/commit/a439c67a564d5abc175b1219f8f3174b3ac4a703))
+* Home usage left from subscriptions, Usage view chart and load fixes ([0f5d338](https://gitlab.com/adea-ai/ade/adea/commit/0f5d338b48fa1adc75fad4c2127fc2ca529e546e))
+* **home:** glass widgets with status dots, rings and one-line rows ([721f392](https://gitlab.com/adea-ai/ade/adea/commit/721f392fc5496728419f53d3eb93e1fe9cf22817))
+* list every harness with versions and updates, tabbed model selector, agent images ([0cec557](https://gitlab.com/adea-ai/ade/adea/commit/0cec5573664f8280e01d9be4685f593a7de0b2aa))
+* polish row options, Skills, archived sessions and the Home picker ([5bb5f0d](https://gitlab.com/adea-ai/ade/adea/commit/5bb5f0df64433a2bfa4ab678374f8d145a613eb3))
+* **settings:** tabbed Appearance panel, live Dock icon, editor icons and service tools ([3f753ca](https://gitlab.com/adea-ai/ade/adea/commit/3f753ca47912a0afc2022a7a77404c64d499cc4b))
+* show app feedback as toasts and polish the workspace ([88f321f](https://gitlab.com/adea-ai/ade/adea/commit/88f321f151f9dae3becca5740ad35be3a46d7b9c))
+* **source-control:** group by org/subgroup with provider logos, per-group show-more, all repos, MR wording, avatars, back link ([bd51eef](https://gitlab.com/adea-ai/ade/adea/commit/bd51eef0833cf5e859d0e3ce2d3dc727620fd8d5))
+* **sync:** sync log compaction rollout steps 3-4 (rgp 1.18.0, contracts 5.1.0, sdk 4.2.0) ([4c4240e](https://gitlab.com/adea-ai/ade/adea/commit/4c4240ee6aaa88a84c86408ee524938a0687a465))
+* **workspace-ui:** group a chat in place, choose the payer and project up front ([84b220e](https://gitlab.com/adea-ai/ade/adea/commit/84b220ed78467d786da64e6dbfeee516fd98d96d))
+
+
+### Bug Fixes
+
+* **ci:** remove manual merge request triggers ([8c81864](https://gitlab.com/adea-ai/ade/adea/commit/8c81864ced09ab035f5a28b57fb2c50e32cd40d8))
+* **desktop:** a terminal stream is not reclaimed while its page listens ([23ed6dd](https://gitlab.com/adea-ai/ade/adea/commit/23ed6dd3f7d741e71ad8619388faf21218783f7a))
+* **dev-view:** a queued terminal cleanup is dropped when the terminal has a pane again ([6fbe54b](https://gitlab.com/adea-ai/ade/adea/commit/6fbe54b9224124c22c4c1abb733fe3be92bd1953))
+* **e2e:** split and responsive expectations for the Dev view and browser pane ([2707c35](https://gitlab.com/adea-ai/ade/adea/commit/2707c351ffbc31d42326edd0c25ef5cc07fe61a5))
+* **release:** hold publication during fleet cutover ([d918718](https://gitlab.com/adea-ai/ade/adea/commit/d918718ca00ee1be51989a4d1019e006a23ee9b3))
+* **styles:** pass the stylesheet boundary tests on main ([69caacc](https://gitlab.com/adea-ai/ade/adea/commit/69caacc1abf8f1ed9ba329079afedecf30a0ffb7))
+* update tests for toasts and the ArchiveRestore dev shim ([#281](https://gitlab.com/adea-ai/ade/adea/issues/281)) ([b576ccf](https://gitlab.com/adea-ai/ade/adea/commit/b576ccf7032998e9fe3d3004c6e149532fb271bb))
+* **web:** keep the toast hotkey out of the Dev package boundary ([959da03](https://gitlab.com/adea-ai/ade/adea/commit/959da03d1058a77d9213fce8b5f6de0fa38f44bd))
+* **workspace-ui:** preserve ADEA payer label ([301e8f3](https://gitlab.com/adea-ai/ade/adea/commit/301e8f37e354481813f15204b47e13fdca918dd1))
+
+
+### Performance
+
+* adea round 3 (chat, runtime, architecture, shell, web, db, scale, build, sync) ([acd3f8f](https://gitlab.com/adea-ai/ade/adea/commit/acd3f8fc18cd86865f9aeaf586d32539529cad12))
+
+
+### Tests
+
+* **db:** make the lead-source expiry test independent of wall-clock speed ([7ed014e](https://gitlab.com/adea-ai/ade/adea/commit/7ed014e4263e1be64335411953c1045624c952a7))
+* **desktop:** measure event-loop blocks by CPU time, not wall time alone ([aa0a278](https://gitlab.com/adea-ai/ade/adea/commit/aa0a2786d02322e7135c6cc25a4c256f8c4f7737))
+* **e2e:** follow the one-list Source control pane in the shell spec ([48ef106](https://gitlab.com/adea-ai/ade/adea/commit/48ef1069a384f8b8ac3409df4a18419ce46b72e3))
+* **integration:** run the PostgreSQL-backed auth and scoped-migration suites ([6169b54](https://gitlab.com/adea-ai/ade/adea/commit/6169b5451f4b6b68842c05732144674e6368de1b))
+* measure synchronous performance bounds in CPU time ([6934a22](https://gitlab.com/adea-ai/ade/adea/commit/6934a2200c5365f6152dcbef4a5544356c0114e8))
+* **workspace-ui:** expect the ADEA payer label !333 restored ([ab09e20](https://gitlab.com/adea-ai/ade/adea/commit/ab09e20cf4b18c474b8d299868171d613a3f0dc3))
+
+
+### CI
+
+* consolidate verification on the merge train ([e8c7f1d](https://gitlab.com/adea-ai/ade/adea/commit/e8c7f1dae900dd2ec48ccd958044c6f21f50d363))
+* make Adea dispatchable for exact-SHA fleet qualification ([705310e](https://gitlab.com/adea-ai/ade/adea/commit/705310e3980f654757cd2654c500d8326929ef24))
+* pause MR test suites and all CircleCI workflows ([35385c2](https://gitlab.com/adea-ai/ade/adea/commit/35385c2e1d8bf7fa114a112c59ba8b892c62b8af))
+* **qualification:** fail a test job whose JUnit report is missing ([4001f69](https://gitlab.com/adea-ai/ade/adea/commit/4001f697b37bbfb0054ea89005a1697eae156e27))
+* **release:** turn on the daily release after the nightly fleet run ([417a818](https://gitlab.com/adea-ai/ade/adea/commit/417a818e95b5dd15289f10242d66436a4deaf76f))
+
+
+### Maintenance
+
+* **web:** Control Plane follow-ups (dead catalog hops, 429, publication refusals, installations list) ([c70389e](https://gitlab.com/adea-ai/ade/adea/commit/c70389ec1511d20ea9bce000f6d1a583ca4b17dd))
+
 ## [0.139.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.138.1...v0.139.0) (2026-11-15)
 
 
