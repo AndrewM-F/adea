@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export const SOURCE_SHA256 = '8da3ab1c9ced957c431537f3c3e38b19432c2220ebd5c496fa36968ed61aca17'
+export const SOURCE_SHA256 = 'ec3bae3fb201b9af7db1b2c016a74709a6de19e5bd05031151865f5762754ac8'
 
 function replaceExactlyOnce(source, before, after) {
   const at = source.indexOf(before)
@@ -26,7 +26,7 @@ export function acceptanceEntryFrom(source) {
   )
   result = replaceExactlyOnce(
     result,
-    'const bootCredentialStore = await resolveBootCredentialStore({ runtimeVersion: Bun.version })',
+    'const bootCredentialStore = await resolveBootCredentialStore({\n  runtimeVersion: Bun.version,\n})',
     "const bootCredentialStore = { store: acceptancePorts.vault, degraded: true, reason: 'the OS credential store is unavailable' }"
   )
   result = replaceExactlyOnce(
@@ -61,8 +61,8 @@ export function acceptanceEntryFrom(source) {
   )
   result = replaceExactlyOnce(
     result,
-    'const gateway = createChannelGateway({ authority, invoke, shellOrigin: SHELL_ORIGIN })',
-    'const invoke = createAcceptanceInvoke(invokeProduction)\nconst gateway = createChannelGateway({ authority, invoke, shellOrigin: SHELL_ORIGIN })'
+    'const gateway = createChannelGateway({\n  authority,\n  invoke,\n  shellOrigin: SHELL_ORIGIN,\n})',
+    'const invoke = createAcceptanceInvoke(invokeProduction)\nconst gateway = createChannelGateway({\n  authority,\n  invoke,\n  shellOrigin: SHELL_ORIGIN,\n})'
   )
   for (const anchor of [
     '  assertCommandAllowed: (command) => {',

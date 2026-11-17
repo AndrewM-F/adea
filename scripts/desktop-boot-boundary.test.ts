@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 import { BASELINED_ORIGINS } from './check-desktop-origins.mjs'
 
+const AVATAR_RESOLVER = 'apps/desktop/shell/src/dev-runtime/github/untrusted.ts'
+
 const root = fileURLToPath(new URL('..', import.meta.url))
 const shellRoot = join(root, 'apps/desktop/shell')
 const entry = join(shellRoot, 'src/bun/index.ts')
@@ -86,6 +88,9 @@ describe('desktop shell boot', () => {
           const host = /^https?:\/\/([^/:]+)/.exec(literal)?.[1] ?? ''
           if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]') continue
           if (baselined.has(host)) continue
+          // A forge's host-relative avatar path resolves against the forge host the user connected;
+          // it names no fixed origin (dev-runtime/github/untrusted.ts avatarUrl).
+          if (path === AVATAR_RESOLVER && host === '${host}${value}') continue
           violations.push(`${path}:${index + 1} ${literal}`)
         }
       }
