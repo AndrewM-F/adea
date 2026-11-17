@@ -3,16 +3,19 @@
 //
 // Privacy and opt-in: nothing here reads a transcript until the user turns Usage on (the App
 // Library's consent sheet calls `dev.usage.setEnabled`), the choice is stored under the data dir,
-// and turning it off clears every cached result. ccusage runs with `--offline` unless the user
-// opted into online price refresh, so a report makes no network call.
+// and turning it off clears every cached result, on disk too. ccusage always runs with
+// `--offline`; online prices (opt-in) download the public models.dev catalog once a day and price
+// the models ccusage's bundled list lacks (./online-prices.ts), so turning them on never rescans.
 //
 // Cost: a full scan of a busy machine takes tens of seconds (measured: about 37 s for 14 days
-// across seven agents), so one run loads every unified section at once (`--sections`), results are
-// cached per range, concurrent requests share one run, and the run is bounded (timeout and output
-// cap). Parsing is strict against the pinned version's unified JSON shape: a drifted shape is a
+// across seven agents), so one run loads every unified section at once (`--sections`), concurrent
+// requests share one run, and the run is bounded (timeout and output cap). The last scan is saved
+// under the data dir and answered at once, even after a restart; a scan older than the cache
+// window is answered too while a fresh one runs behind it (stale-while-revalidate). Parsing is strict against the pinned version's unified JSON shape: a drifted shape is a
 // typed `invalid_state`, never a partial report.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import {
@@ -29,6 +32,7 @@ import {
 } from '../../../../../../packages/types/src/dev-runtime'
 import { CcusageInstallError, type CcusageInstaller } from '../../ccusage/install'
 import type { UsageAdapter, UsageAdapterResult, UsageObservation } from './contract'
+import { priceRow, type OnlinePrices, type PriceLookup } from './online-prices'
 
 /** One scan is bounded: a hung or runaway run is killed and reported, never awaited forever. */
 const CCUSAGE_TIMEOUT_MS = 180_000
@@ -47,7 +51,11 @@ export class UsageHostError extends Error {
   }
 }
 
-type CcusageRunResult = Readonly<{ exitCode: number; stdout: string; stderr: string }>
+type CcusageRunResult = Readonly<{
+  exitCode: number
+  stdout: string
+  stderr: string
+}>
 export type CcusageRun = (
   binary: string,
   args: readonly string[],
@@ -305,7 +313,9 @@ export function parseBlocksReport(stdout: string): UsageBlock[] {
         .map((model, i) => str(model, `${at}.models[${i}]`).slice(0, 256))
         .slice(0, 64),
       ...(active && burn
-        ? { burnRateCostMicrosPerHour: micros(burn.costPerHour, `${at}.burnRate.costPerHour`) }
+        ? {
+            burnRateCostMicrosPerHour: micros(burn.costPerHour, `${at}.burnRate.costPerHour`),
+          }
         : {}),
       ...(active && projection
         ? {
@@ -365,6 +375,10 @@ export type CcusageHostInput = Readonly<{
   piSessionDirs?: () => readonly string[]
   /** Called after the opt-in changes, e.g. so Agents & usage drops its cached ccusage rows. */
   onEnabledChange?: (enabled: boolean) => void
+  /** Where finished scans are saved (`<data>/usage/scans`); omitted, scans live in memory only. */
+  scanDir?: string
+  /** The models.dev catalog for online prices; omitted, online prices change nothing. */
+  onlinePrices?: OnlinePrices
 }>
 
 export type CcusageHost = Readonly<{
@@ -376,12 +390,13 @@ export type CcusageHost = Readonly<{
   adapter: UsageAdapter
 }>
 
-/** A scan: `finishedAt` is set when it settles, so the TTL and "Updated" count from the data;
- *  `abort` kills it when Usage is turned off. */
+/** A key's last finished scan (`value`, `finishedAt`) and the scan running for it, if any.
+ *  `abort` kills the running one when Usage is turned off. */
 type CacheEntry = {
-  job: Promise<ParsedSections | UsageBlock[]>
+  value?: ParsedSections | UsageBlock[]
   finishedAt?: number
-  abort: AbortController
+  job?: Promise<ParsedSections | UsageBlock[]>
+  abort?: AbortController
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -516,7 +531,9 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
   const readEnabled = (): boolean => {
     try {
       if (!existsSync(input.statePath)) return false
-      const stored = JSON.parse(readFileSync(input.statePath, 'utf8')) as { enabled?: unknown }
+      const stored = JSON.parse(readFileSync(input.statePath, 'utf8')) as {
+        enabled?: unknown
+      }
       return stored.enabled === true
     } catch {
       return false
@@ -533,7 +550,11 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
 
   const status = (): UsageAppState => ({
     enabled: readEnabled(),
-    engine: { name: 'ccusage', version: input.installer.version(), state: binaryState() },
+    engine: {
+      name: 'ccusage',
+      version: input.installer.version(),
+      state: binaryState(),
+    },
     sources: [...CCUSAGE_SOURCE_FOLDERS],
   })
 
@@ -561,46 +582,137 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     return result.stdout
   }
 
-  /** One scan per zone and price mode: no `--since`/`--until` (a range costs ccusage about the
-   *  same as all history), so every period and range is sliced from the same result. */
-  function common(request: UsageReportRequest, timezone: string): string[] {
-    const args = ['--json', '--timezone', timezone]
-    if (request.onlinePrices !== true) args.push('--offline')
-    return args
+  /** One scan per zone, always offline: no `--since`/`--until` (a range costs ccusage about the
+   *  same as all history), so every period, range and price mode is sliced from the same result. */
+  function common(timezone: string): string[] {
+    return ['--json', '--timezone', timezone, '--offline']
   }
 
-  /** Resolves the scan's value and when it finished (the report's `generatedAt`). */
+  const scanFile = (key: string) =>
+    input.scanDir
+      ? join(input.scanDir, `${createHash('sha256').update(key).digest('hex').slice(0, 24)}.json`)
+      : undefined
+
+  /** A scan saved by an earlier run of the app, or nothing. */
+  function fromDisk(key: string): CacheEntry | undefined {
+    const file = scanFile(key)
+    if (!file || !existsSync(file)) return undefined
+    try {
+      const saved = JSON.parse(readFileSync(file, 'utf8')) as {
+        key?: unknown
+        finishedAt?: unknown
+        value?: unknown
+      }
+      if (saved.key !== key || typeof saved.finishedAt !== 'number' || !saved.value)
+        return undefined
+      return {
+        value: saved.value as ParsedSections | UsageBlock[],
+        finishedAt: saved.finishedAt,
+      }
+    } catch {
+      return undefined
+    }
+  }
+
+  function toDisk(key: string, entry: CacheEntry): void {
+    const file = scanFile(key)
+    if (!file || !readEnabled()) return
+    try {
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+      writeFileSync(
+        file,
+        JSON.stringify({
+          key,
+          finishedAt: entry.finishedAt,
+          value: entry.value,
+        }),
+        { mode: 0o600 }
+      )
+    } catch {
+      // Unsaved, the next launch scans again.
+    }
+  }
+
+  /**
+   * Resolves a scan's value and when it finished (the report's `generatedAt`). A saved scan is
+   * answered at once; past the cache window a fresh scan starts behind it. Only `refresh` waits
+   * for a new scan. A running scan is always joined: scans take about a minute.
+   */
   async function cached<T extends ParsedSections | UsageBlock[]>(
     key: string,
     refresh: boolean,
     load: (signal: AbortSignal) => Promise<T>
   ): Promise<{ value: T; finishedAt: number }> {
-    // Results expire and keys carry today's date, so drop old entries rather than keep them all.
-    for (const [stale, entry] of cache)
-      if (entry.finishedAt !== undefined && now() - entry.finishedAt >= CCUSAGE_CACHE_MS)
-        cache.delete(stale)
-    const hit = cache.get(key)
-    // A running scan is always joined (a refresh too): scans take about a minute.
-    const fresh = hit && (hit.finishedAt === undefined || !refresh)
-    let entry: CacheEntry
-    if (fresh) entry = hit
-    else {
-      const abort = new AbortController()
-      entry = { job: load(abort.signal), abort }
-    }
-    if (!fresh) {
+    let entry = cache.get(key)
+    if (!entry) {
+      entry = fromDisk(key) ?? {}
       cache.set(key, entry)
-      entry.job.then(
-        () => {
-          entry.finishedAt = now()
+    }
+    const current = entry
+    const start = () => {
+      if (current.job) return current.job
+      const abort = new AbortController()
+      current.abort = abort
+      current.job = load(abort.signal)
+      current.job.then(
+        (value) => {
+          if (abort.signal.aborted) return
+          current.value = value
+          current.finishedAt = now()
+          toDisk(key, current)
         },
         () => {
-          if (cache.get(key) === entry) cache.delete(key)
+          if (current.value === undefined && cache.get(key) === current) cache.delete(key)
         }
       )
+      void current.job
+        .finally(() => {
+          if (current.abort === abort) {
+            current.job = undefined
+            current.abort = undefined
+          }
+        })
+        .catch(() => undefined)
+      return current.job
     }
-    const value = (await entry.job) as T
-    return { value, finishedAt: entry.finishedAt ?? now() }
+    if (current.value === undefined || refresh) {
+      const value = (await start()) as T
+      return { value, finishedAt: current.finishedAt ?? now() }
+    }
+    if (current.finishedAt === undefined || now() - current.finishedAt >= CCUSAGE_CACHE_MS)
+      void start().catch(() => undefined)
+    return {
+      value: current.value as T,
+      finishedAt: current.finishedAt ?? now(),
+    }
+  }
+
+  /** Online prices for the models the bundled list lacks, on every section and the totals. */
+  function priced(parsed: ParsedSections, lookup: PriceLookup | undefined): ParsedSections {
+    if (!lookup || parsed.unpricedModels.length === 0) return parsed
+    const unpriced = new Set(parsed.unpricedModels)
+    const known = parsed.unpricedModels.filter((model) => lookup(model) !== undefined)
+    if (known.length === 0) return parsed
+    let added = 0n
+    const sections: ParsedSections['sections'] = {}
+    for (const [granularity, rows] of Object.entries(parsed.sections) as [
+      keyof ParsedSections['sections'],
+      UsageReportRow[],
+    ][]) {
+      sections[granularity] = rows.map((row) => {
+        const result = priceRow(row, unpriced, lookup)
+        if (granularity === 'daily') added += result.added
+        return result.row
+      })
+    }
+    return {
+      sections,
+      totals: {
+        ...parsed.totals,
+        costMicros: (BigInt(parsed.totals.costMicros) + added).toString(),
+      },
+      unpricedModels: parsed.unpricedModels.filter((model) => lookup(model) === undefined),
+    }
   }
 
   async function report(request: UsageReportRequest): Promise<UsageReport> {
@@ -618,7 +730,7 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     const timezone = request.timezone ?? defaultTimezone()
     if (!ZONE.test(timezone) || !isKnownZone(timezone))
       throw new UsageHostError('invalid_state', 'timezone is not an IANA zone')
-    const base = common(request, timezone)
+    const base = common(timezone)
     const key = JSON.stringify([base, request.granularity === 'blocks'])
     const refresh = request.refresh === true
     const header = {
@@ -683,7 +795,13 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
         ['daily', 'weekly', 'monthly', 'session']
       )
     )
-    const parsed = sliceSections(scanned.value, request.since, request.until, timezone)
+    const lookup = request.onlinePrices === true ? await input.onlinePrices?.lookup() : undefined
+    const parsed = sliceSections(
+      priced(scanned.value, lookup),
+      request.since,
+      request.until,
+      timezone
+    )
     header.generatedAt = new Date(scanned.finishedAt).toISOString()
     const wanted = request.agents && request.agents.length > 0 ? new Set(request.agents) : undefined
     let rows = parsed.sections[request.granularity] ?? []
@@ -716,8 +834,9 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
     // Turning Usage off clears every saved result and deletes the download; turning it on
     // installs first, so a failed install (offline, checksum mismatch) leaves Usage off.
     // Turning off stops any scan still reading transcripts and drops what it read.
-    for (const entry of cache.values()) entry.abort.abort()
+    for (const entry of cache.values()) entry.abort?.abort()
     cache.clear()
+    if (input.scanDir) rmSync(input.scanDir, { recursive: true, force: true })
     const mine = ++intent
     intended = enabled
     if (enabled) {
@@ -745,7 +864,9 @@ export function createCcusageHost(input: CcusageHostInput): CcusageHost {
       input.installer.remove()
     }
     mkdirSync(dirname(input.statePath), { recursive: true, mode: 0o700 })
-    writeFileSync(input.statePath, `${JSON.stringify({ enabled })}\n`, { mode: 0o600 })
+    writeFileSync(input.statePath, `${JSON.stringify({ enabled })}\n`, {
+      mode: 0o600,
+    })
     input.onEnabledChange?.(enabled)
     return status()
   }

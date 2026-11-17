@@ -40,23 +40,42 @@
   align-items: center;
   gap: 0.5rem;
 }
-.dev-usage__kpis {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 0.75rem;
-}
+.dev-usage__kpis,
 .dev-usage__grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+/* With cost hidden there are three tiles: the chart row follows the same columns. */
+.dev-usage--three .dev-usage__kpis,
+.dev-usage--three .dev-usage__grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* The Sources card sits under the Today tile and is exactly as wide; the chart takes the rest. */
+.dev-usage__grid {
   align-items: stretch;
-  gap: 1rem;
+}
+.dev-usage__grid > .dev-usage__chart {
+  grid-column: 1 / -2;
+}
+.dev-usage__grid > .dev-usage__side {
+  grid-column: -2 / -1;
 }
 @media (max-width: 960px) {
   .dev-usage {
     padding: 1.25rem;
   }
-  .dev-usage__grid {
+  .dev-usage__kpis,
+  .dev-usage--three .dev-usage__kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dev-usage__grid,
+  .dev-usage--three .dev-usage__grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .dev-usage__grid > .dev-usage__chart,
+  .dev-usage__grid > .dev-usage__side {
+    grid-column: 1 / -1;
   }
 }
 .dev-usage__card {
@@ -96,7 +115,22 @@
 }
 .dev-usage__sources li {
   display: flex;
+  min-width: 0;
+  align-items: center;
   justify-content: space-between;
+  gap: 0.5rem;
+}
+.dev-usage__source-name {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dev-usage__source-name--off {
+  color: var(--muted-foreground);
 }
 .dev-usage__table-scroll {
   overflow-x: auto;
@@ -236,17 +270,21 @@
 
 .dev-usage__figure {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: 0.75rem;
   margin: 0;
 }
-.dev-usage__bars {
+/* Measured, never stretched: the svg is drawn at this box's pixel width and a fixed height. */
+.dev-usage__plot {
   width: 100%;
-  flex: 1;
-  min-height: 220px;
+  min-width: 0;
+  height: 240px;
+  overflow: hidden;
 }
-.dev-usage__grid {
+.dev-usage__bars {
+  display: block;
+}
+.dev-usage__gridline {
   stroke: var(--border);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
@@ -267,4 +305,26 @@
   gap: 0.375rem;
   color: var(--muted-foreground);
   font-size: var(--text-xs);
+}
+
+/* Loading: the page's shape before the first report. */
+.dev-usage__skeleton-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
+.dev-usage__skeleton-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+.dev-usage__callout-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
 }

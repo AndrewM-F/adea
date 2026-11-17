@@ -11,8 +11,10 @@ import {
   formatTokens,
   rangeFor,
   reportMatches,
+  reportStale,
   todayTotals,
 } from '../src/usage-app/model'
+import { barLayout } from '../src/usage-app/stacked-bars'
 
 const counts = (tokens: number, cost: number, cacheRead = 0): UsageTokenCounts => ({
   inputTokens: String(tokens - cacheRead),
@@ -94,6 +96,32 @@ describe('Usage model', () => {
     expect(series.map((entry) => entry.label)).toEqual(['Claude Code', 'Codex'])
     expect(series[0]!.data).toEqual([2, 4])
     expect(series[1]!.data).toEqual([1, 0])
+  })
+
+  test('an agent switched off in Sources leaves the chart; the rest keep their colours', () => {
+    const all = chartSeries(report, 'cost')
+    const { series } = chartSeries(report, 'cost', new Set(['claude']))
+    expect(series.map((entry) => entry.label)).toEqual(['Codex'])
+    expect(series[0]!.color).toBe(all.series[1]!.color)
+  })
+
+  test('bars keep a readable width however few periods there are', () => {
+    // Two months across a wide card: bars stay at most 44 px and sit centred in their slots.
+    const two = barLayout(2, 1000)
+    expect(two.bar).toBe(44)
+    expect(two.x(0)).toBeCloseTo(48 + (476 - 44) / 2)
+    expect([0, 1].every(two.labelShown)).toBe(true)
+    // Ninety days in a narrow card: labels thin out, the newest is always kept.
+    const ninety = barLayout(90, 600)
+    expect(ninety.labelShown(89)).toBe(true)
+    expect(
+      Array.from({ length: 90 }, (_, i) => ninety.labelShown(i)).filter(Boolean).length
+    ).toBeLessThan(20)
+  })
+
+  test('a report older than the cache window is stale', () => {
+    expect(reportStale(report, new Date('2026-11-10T08:04:00Z'))).toBe(false)
+    expect(reportStale(report, new Date('2026-11-10T08:06:00Z'))).toBe(true)
   })
 
   test('totals each agent across periods with merged models', () => {

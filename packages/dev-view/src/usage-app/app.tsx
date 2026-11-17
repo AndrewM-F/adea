@@ -40,7 +40,17 @@ import {
   RefreshCw,
   SlidersHorizontal,
 } from 'lucide-solid'
-import { For, Match, Show, Switch as Branch, createMemo, createSignal } from 'solid-js'
+import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { cn } from '@adea-ai/app-ui/lib/utils'
+import {
+  For,
+  Match,
+  Show,
+  Switch as Branch,
+  createEffect,
+  createMemo,
+  createSignal,
+} from 'solid-js'
 
 import type { DevRuntimeService } from '../platform'
 import { createShownResource } from '../shown-resource'
@@ -62,6 +72,7 @@ import {
   localDay,
   rangeFor,
   reportMatches,
+  reportStale,
   share,
   todayTotals,
   type UsagePeriod,
@@ -72,8 +83,19 @@ import './usage-app.css'
 const CCUSAGE_URL = 'https://github.com/ccusage/ccusage'
 const PREFERENCES_KEY = 'adea.usage.preferences.v1'
 
-type Preferences = { showCost: boolean; onlinePrices: boolean; rangeDays: UsageRangeDays }
-const DEFAULT_PREFERENCES: Preferences = { showCost: true, onlinePrices: false, rangeDays: 14 }
+type Preferences = {
+  showCost: boolean
+  onlinePrices: boolean
+  rangeDays: UsageRangeDays
+  /** Agents switched off in Sources: left out of the chart. */
+  hiddenAgents: readonly string[]
+}
+const DEFAULT_PREFERENCES: Preferences = {
+  showCost: true,
+  onlinePrices: false,
+  rangeDays: 14,
+  hiddenAgents: [],
+}
 
 type UsageStorage = Pick<Storage, 'getItem' | 'setItem'>
 
@@ -88,6 +110,9 @@ function readPreferences(storage: UsageStorage | undefined): Preferences {
       rangeDays: USAGE_RANGES.some((range) => range.days === parsed.rangeDays)
         ? (parsed.rangeDays as UsageRangeDays)
         : DEFAULT_PREFERENCES.rangeDays,
+      hiddenAgents: Array.isArray(parsed.hiddenAgents)
+        ? parsed.hiddenAgents.filter((agent): agent is string => typeof agent === 'string')
+        : [],
     }
   } catch {
     return DEFAULT_PREFERENCES
@@ -205,6 +230,16 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
   const shownReport = createMemo(() => shown(report))
   const shownDaily = createMemo(() => shown(daily, 'daily'))
   const reportError = () => report.error ?? daily.error
+  // The host answers from its saved scan at once, even an old one; an old one is shown while one
+  // fresh scan runs behind it (once per saved scan, so a failing scan is not retried in a loop).
+  let refreshedFor: string | undefined
+  createEffect(() => {
+    const current = shownDaily()
+    if (!current || report.loading || daily.loading) return
+    if (!reportStale(current, now()) || refreshedFor === current.generatedAt) return
+    refreshedFor = current.generatedAt
+    setRefreshToken((token) => token + 1)
+  })
 
   const [enableError, setEnableError] = createSignal<string>()
   async function turnOn() {
@@ -232,8 +267,15 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     props.openExternal ? props.openExternal(url) : window.open(url, '_blank', 'noopener,noreferrer')
 
   return (
-    <main class="dev-usage" aria-labelledby="usage-title">
+    <main
+      class={cn('dev-usage', { 'dev-usage--three': !preferences().showCost })}
+      aria-labelledby="usage-title"
+      aria-busy={!status() || (status()?.enabled && (!shownReport() || !shownDaily()))}
+    >
       <Branch>
+        <Match when={!status() && !statusError()}>
+          <UsageSkeleton header />
+        </Match>
         <Match when={statusError() && !status()}>
           <div class="dev-usage--center">
             <EmptyState
@@ -323,10 +365,10 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               />
             </Match>
             <Match when={!shownReport() || !shownDaily()}>
-              <Callout variant="info" size="sm" role="status">
-                <CalloutTitle>Reading transcripts from your agents</CalloutTitle>
-                First scan can take a minute.
-              </Callout>
+              <p class="sr-only" role="status">
+                Reading transcripts from your agents. The first scan can take a minute.
+              </p>
+              <UsageSkeleton />
             </Match>
             <Match when={shownDaily()?.agents.length === 0}>
               <div class="dev-usage--center">
@@ -350,6 +392,16 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
                 today={localDay(now())}
                 rangeLabel={
                   USAGE_RANGES.find((range) => range.days === preferences().rangeDays)?.label ?? ''
+                }
+                onlinePrices={preferences().onlinePrices}
+                onOnlinePrices={() => setPreferences({ onlinePrices: true })}
+                hiddenAgents={preferences().hiddenAgents}
+                onToggleAgent={(agent, visible) =>
+                  setPreferences({
+                    hiddenAgents: visible
+                      ? preferences().hiddenAgents.filter((hidden) => hidden !== agent)
+                      : [...new Set([...preferences().hiddenAgents, agent])],
+                  })
                 }
               />
             </Match>
@@ -412,6 +464,9 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     </main>
   )
 }
+
+const unpricedTitle = (count: number, list: 'bundled' | 'public') =>
+  `${count} ${count === 1 ? 'model has' : 'models have'} no ${list} price`
 
 /** With cost hidden the chart shows tokens. */
 function props_measure(showCost: boolean, measure: 'cost' | 'tokens'): 'cost' | 'tokens' {
@@ -547,10 +602,16 @@ function UsageBody(props: {
   showCost: boolean
   today: string
   rangeLabel: string
+  onlinePrices: boolean
+  onOnlinePrices(): void
+  hiddenAgents: readonly string[]
+  onToggleAgent(agent: string, shown: boolean): void
 }) {
   const totals = () => props.daily.totals
   const today = createMemo(() => todayTotals(props.daily, props.today))
-  const series = createMemo(() => chartSeries(props.report, props.measure))
+  const hidden = createMemo(() => new Set(props.hiddenAgents))
+  const series = createMemo(() => chartSeries(props.report, props.measure, hidden()))
+  const colorOrder = createMemo(() => agentOrder(props.report, props.measure))
   return (
     <>
       <div class="dev-usage__kpis">
@@ -566,7 +627,7 @@ function UsageBody(props: {
             value={formatCost(totals().costMicros)}
             delta={
               props.daily.unpricedModels.length > 0
-                ? `${props.daily.unpricedModels.length} unpriced models not counted`
+                ? `${props.daily.unpricedModels.length} unpriced ${props.daily.unpricedModels.length === 1 ? 'model' : 'models'} not counted`
                 : 'All models priced'
             }
             deltaTone="neutral"
@@ -595,11 +656,29 @@ function UsageBody(props: {
       </div>
 
       <Show when={props.daily.unpricedModels.length > 0 && props.showCost}>
-        <Callout variant="info" size="sm">
-          <CalloutTitle>
-            {props.daily.unpricedModels.length} models have no bundled price
-          </CalloutTitle>
-          No price. Turn on online prices in settings.
+        <Callout variant="info" size="sm" title={props.daily.unpricedModels.join(', ')}>
+          <Show
+            when={!props.onlinePrices}
+            fallback={
+              <>
+                <CalloutTitle>
+                  {unpricedTitle(props.daily.unpricedModels.length, 'public')}
+                </CalloutTitle>
+                {props.daily.unpricedModels.slice(0, 6).join(', ')}
+                {props.daily.unpricedModels.length > 6 ? '…' : ''}
+              </>
+            }
+          >
+            <CalloutTitle>
+              {unpricedTitle(props.daily.unpricedModels.length, 'bundled')}
+            </CalloutTitle>
+            <span class="dev-usage__callout-row">
+              Their tokens count; their cost doesn't.
+              <Button variant="outline" size="xs" onClick={props.onOnlinePrices}>
+                Look up prices
+              </Button>
+            </span>
+          </Show>
         </Callout>
       </Show>
 
@@ -645,7 +724,12 @@ function UsageBody(props: {
                 }
               />
             </section>
-            <SourcesCard daily={props.daily} />
+            <SourcesCard
+              daily={props.daily}
+              order={colorOrder()}
+              hidden={hidden()}
+              onToggle={props.onToggleAgent}
+            />
           </div>
           <AgentTable daily={props.daily} showCost={props.showCost} rangeLabel={props.rangeLabel} />
         </Match>
@@ -654,9 +738,14 @@ function UsageBody(props: {
   )
 }
 
-function SourcesCard(props: { daily: UsageReport }) {
+function SourcesCard(props: {
+  daily: UsageReport
+  order: readonly string[]
+  hidden: ReadonlySet<string>
+  onToggle(agent: string, shown: boolean): void
+}) {
   return (
-    <section class="dev-usage__card" aria-labelledby="usage-sources-title">
+    <section class="dev-usage__card dev-usage__side" aria-labelledby="usage-sources-title">
       <h2 id="usage-sources-title" class="dev-usage__card-title">
         Sources
       </h2>
@@ -664,8 +753,19 @@ function SourcesCard(props: { daily: UsageReport }) {
         <For each={props.daily.agents}>
           {(agent) => (
             <li>
-              <span>{agentName(agent)}</span>
-              <StatusChip tone="success" label="Read" />
+              <span
+                class={cn('dev-usage__source-name', {
+                  'dev-usage__source-name--off': props.hidden.has(agent),
+                })}
+              >
+                <AgentDot color={agentColor(agent, [...props.order])} />
+                {agentName(agent)}
+              </span>
+              <Switch
+                aria-label={`Show ${agentName(agent)} on the chart`}
+                checked={!props.hidden.has(agent)}
+                onChange={(checked: boolean) => props.onToggle(agent, checked)}
+              />
             </li>
           )}
         </For>
@@ -1002,5 +1102,51 @@ function SettingsDialog(props: {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** The page's shape while Usage loads: header, tiles, the chart with Sources, and the table. */
+function UsageSkeleton(props: { header?: boolean }) {
+  return (
+    <>
+      <Show when={props.header}>
+        <div class="dev-usage__header" aria-hidden="true">
+          <div class="dev-usage__skeleton-rows">
+            <Skeleton class="h-8 w-28" />
+            <Skeleton class="h-4 w-72" />
+          </div>
+          <Skeleton class="h-8 w-96 max-w-full" />
+        </div>
+      </Show>
+      <div class="dev-usage__kpis" aria-hidden="true">
+        <For each={[0, 1, 2, 3]}>
+          {() => (
+            <div class="dev-usage__skeleton-tile">
+              <Skeleton class="h-3 w-20" />
+              <Skeleton class="h-7 w-24" />
+              <Skeleton class="h-3 w-32" />
+            </div>
+          )}
+        </For>
+      </div>
+      <div class="dev-usage__grid" aria-hidden="true">
+        <div class="dev-usage__card dev-usage__chart">
+          <Skeleton class="h-4 w-40" />
+          <Skeleton class="h-60 w-full" />
+        </div>
+        <div class="dev-usage__card dev-usage__side">
+          <Skeleton class="h-4 w-16" />
+          <div class="dev-usage__skeleton-rows">
+            <For each={[0, 1, 2, 3, 4]}>{() => <Skeleton class="h-5 w-full" />}</For>
+          </div>
+        </div>
+      </div>
+      <div class="dev-usage__card" aria-hidden="true">
+        <Skeleton class="h-4 w-24" />
+        <div class="dev-usage__skeleton-rows">
+          <For each={[0, 1, 2, 3]}>{() => <Skeleton class="h-6 w-full" />}</For>
+        </div>
+      </div>
+    </>
   )
 }

@@ -30,6 +30,9 @@ const ProvidersPane = lazy(() =>
 const RuntimeNodesPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.RuntimeNodesPane }))
 )
+const UsageLimitsPane = lazy(() =>
+  import('./usage-limits-pane').then((module) => ({ default: module.UsageLimitsPane }))
+)
 const LeadModelPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.LeadModelPane }))
 )
@@ -140,6 +143,13 @@ export function WorkspaceSettingsSectionBody(props: {
             {...(props.services?.connections ? { connections: props.services.connections } : {})}
           />
         </Suspense>
+        <Show when={props.services?.usageLimits}>
+          {(usageLimits) => (
+            <Suspense fallback={<p role="status">Loading usage limits…</p>}>
+              <UsageLimitsPane service={usageLimits()} />
+            </Suspense>
+          )}
+        </Show>
         <Suspense fallback={<p role="status">Loading agent models…</p>}>
           <LeadModelPane client={deviceClient()} workspaceId={props.workspace.id} />
         </Suspense>

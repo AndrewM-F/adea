@@ -2,12 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import type { TaskSummary } from '@adea-ai/types'
 import type { HomeDevSnapshot } from '@adea-ai/dev-view/home-sources'
 import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
-import type { RelayApprovalRequest } from '@adea-ai/workspace-ui/platform'
+import type { RelayApprovalRequest, UsageLimitAccount } from '@adea-ai/workspace-ui/platform'
 import {
   homeAnswer,
   homeApprovalOpen,
   homeData,
   homeRowOpen,
+  limitUsage,
   memoryProposalItems,
   openTaskRows,
   relayApprovalItems,
@@ -153,5 +154,59 @@ describe('usage limits', () => {
     expect(homeData({ spend: notice }).usage).toHaveLength(1)
     expect(homeData({}).usage).toBeUndefined()
     expect(spendCapUsage(undefined)).toBeUndefined()
+  })
+})
+
+const NOW = Date.parse('2026-11-17T12:00:00Z')
+const account = (overrides: Partial<UsageLimitAccount>): UsageLimitAccount => ({
+  provider: 'claude',
+  label: 'Claude',
+  source: 'Claude Code sign-in',
+  detected: true,
+  connected: true,
+  needsConsent: false,
+  acceptsKey: false,
+  hasKey: false,
+  state: 'ok',
+  windows: [],
+  ...overrides,
+})
+
+describe('subscription usage on Home', () => {
+  test('one entry per provider, showing its tightest window with every window in the tooltip', () => {
+    const rows = limitUsage(
+      [
+        account({
+          plan: 'Max',
+          windows: [
+            { id: '5h', label: '5-hour', usedPercent: 20, resetsAt: '2026-11-17T13:30:00Z' },
+            { id: 'week', label: 'Week', usedPercent: 70 },
+          ],
+        }),
+        account({
+          provider: 'codex',
+          label: 'ChatGPT',
+          windows: [{ id: '5-hour', label: '5-hour', usedPercent: 5 }],
+        }),
+        account({ provider: 'cursor', label: 'Cursor', state: 'expired' }),
+        account({ provider: 'opencode', label: 'OpenCode Go', connected: false, state: 'off' }),
+      ],
+      NOW
+    )
+    expect(rows).toEqual([
+      {
+        id: 'limit:claude',
+        label: 'Claude · Week',
+        percentLeft: 30,
+        resets: 'Max · 5-hour 80% left, resets in 1 h 30 min · Week 30% left',
+      },
+      { id: 'limit:codex', label: 'ChatGPT · 5-hour', percentLeft: 95, resets: '5-hour 95% left' },
+    ])
+  })
+
+  test('connected subscriptions fill the widget; none leaves its Connect state', () => {
+    const limits = [account({ windows: [{ id: '5h', label: '5-hour', usedPercent: 50 }] })]
+    expect(homeData({ limits }).usage).toHaveLength(1)
+    expect(homeData({ limits: [] }).usage).toBeUndefined()
   })
 })

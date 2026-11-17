@@ -45,6 +45,11 @@ import {
   type CortanaWorkspaceLane,
 } from './cortana-add-on/host'
 import type { LocalAgent } from './local-agent/service'
+import {
+  USAGE_LIMIT_PROVIDERS,
+  type UsageLimitProvider,
+  type UsageLimitsHost,
+} from './usage-limits'
 import type { RelayApprovalPrompt } from './pi-device/relay-approval-queue'
 import {
   MemoryStoreError,
@@ -243,7 +248,11 @@ function cortanaActivationLanes(
     throw new Error('lane_invalid')
   return [
     ...mapped.filter((lane) => lane.workspaceId !== owner.workspaceId),
-    cortanaWorkspaceLane({ workspaceId: owner.workspaceId, projectId, accountId: owner.accountId }),
+    cortanaWorkspaceLane({
+      workspaceId: owner.workspaceId,
+      projectId,
+      accountId: owner.accountId,
+    }),
   ]
 }
 
@@ -417,6 +426,11 @@ export function createCommandSurface(
      * `local_agent_*` command reports the local agent as unavailable.
      */
     localAgent?: LocalAgent
+    /**
+     * Plan usage left per subscription (`usage_limits_*`, usage-limits.ts): Home's Usage left
+     * and Settings › Providers. Absent, the read answers an empty list and changes are refused.
+     */
+    usageLimits?: UsageLimitsHost
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
@@ -470,7 +484,9 @@ export function createCommandSurface(
     const iv = raw.subarray(0, 12)
     const tag = raw.subarray(12, 28)
     const body = raw.subarray(28)
-    const decipher = createDecipheriv('aes-256-gcm', deviceKey(), iv, { authTagLength: 16 })
+    const decipher = createDecipheriv('aes-256-gcm', deviceKey(), iv, {
+      authTagLength: 16,
+    })
     decipher.setAuthTag(tag)
     return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
   }
@@ -498,7 +514,11 @@ export function createCommandSurface(
       for (const [extension, id] of Object.entries(stored.byExtension))
         if (normalizeFileExtension(extension) === extension && known(id))
           byExtension[extension] = id
-    return { installed, selected: known(stored?.id) ? stored.id : null, byExtension }
+    return {
+      installed,
+      selected: known(stored?.id) ? stored.id : null,
+      byExtension,
+    }
   }
   const terminalsInstalled = (): readonly ExternalTerminal[] =>
     (options?.externalTerminals ?? installedExternalTerminals)()
@@ -517,7 +537,10 @@ export function createCommandSurface(
     }
   }
   /** What is on disk, for a change that keeps the rest of it. */
-  function storedEditorChoice(): { id: string | null; byExtension: Record<string, string> } {
+  function storedEditorChoice(): {
+    id: string | null
+    byExtension: Record<string, string>
+  } {
     const stored = readJson('default-editor.json') as {
       id?: unknown
       byExtension?: unknown
@@ -527,7 +550,10 @@ export function createCommandSurface(
       for (const [extension, id] of Object.entries(stored.byExtension))
         if (normalizeFileExtension(extension) === extension && typeof id === 'string')
           byExtension[extension] = id
-    return { id: typeof stored?.id === 'string' ? stored.id : null, byExtension }
+    return {
+      id: typeof stored?.id === 'string' ? stored.id : null,
+      byExtension,
+    }
   }
   function readJson(name: string): unknown {
     return readStateFile(join(stateDir, name), null)
@@ -544,7 +570,10 @@ export function createCommandSurface(
   }
 
   const contentIndexFile = join(contentDir, 'index.json')
-  type ContentRef = Record<string, unknown> & { id: string; workspaceId: string }
+  type ContentRef = Record<string, unknown> & {
+    id: string
+    workspaceId: string
+  }
   function contentIndex(): Record<string, ContentRef> {
     const stored = readStateFile(contentIndexFile, {})
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {}
@@ -565,7 +594,10 @@ export function createCommandSurface(
   // own scope authority currently holds. Refusals carry a stable code only.
   const memory =
     options?.memory ??
-    createMemoryStore({ contentDir, key: () => loadDeviceKey(join(stateDir, 'device.key')) })
+    createMemoryStore({
+      contentDir,
+      key: () => loadDeviceKey(join(stateDir, 'device.key')),
+    })
   // The Cortana add-on is one per machine, but a window acts on it only while its workspace is
   // authorized, like the memory commands.
   function cortanaOwner(refusal: string) {
@@ -659,7 +691,10 @@ export function createCommandSurface(
       destination === null ? {} : { offerMemoryExport: async () => destination }
     )
     if (!result.ok) refuseCortana(result)
-    return { exportedTo: result.value.exportedTo, residue: result.value.residue }
+    return {
+      exportedTo: result.value.exportedTo,
+      residue: result.value.residue,
+    }
   }
 
   function memoryWorkspace(args?: Record<string, unknown>): string {
@@ -756,7 +791,32 @@ export function createCommandSurface(
       }))
     },
     // Settings › Connections: which service command-line tools this machine has.
-    service_clis_scan: () => ({ installed: (options?.serviceClis ?? installedServiceClis)() }),
+    service_clis_scan: () => ({
+      installed: (options?.serviceClis ?? installedServiceClis)(),
+    }),
+    // Home's Usage left and Settings › Providers: what each subscription has left.
+    usage_limits_read: async (args) => ({
+      accounts: options?.usageLimits
+        ? await options.usageLimits.read({ refresh: args?.refresh === true })
+        : [],
+    }),
+    usage_limits_connect: async (args) => {
+      const provider = args?.provider
+      if (!USAGE_LIMIT_PROVIDERS.includes(provider as UsageLimitProvider))
+        throw new Error('invalid provider')
+      if (typeof args?.connected !== 'boolean') throw new Error('invalid usage limit choice')
+      const key = args?.key
+      if (key !== undefined && key !== null && typeof key !== 'string')
+        throw new Error('invalid key')
+      if (!options?.usageLimits) throw new Error('usage_limits_unavailable')
+      return {
+        accounts: await options.usageLimits.connect(
+          provider as UsageLimitProvider,
+          args.connected,
+          key as string | null | undefined
+        ),
+      }
+    },
     default_editor_get: () => defaultEditorReply(),
     default_editor_set: (args) => {
       const id = args?.id
@@ -798,7 +858,10 @@ export function createCommandSurface(
       return options.loginItem.set(args.enabled)
     },
     dictation_status: () =>
-      options?.dictation?.status() ?? { available: false, label: DICTATION_LABEL },
+      options?.dictation?.status() ?? {
+        available: false,
+        label: DICTATION_LABEL,
+      },
     dictation_permission: (args) => {
       if (!options?.dictation) return Promise.reject(new Error('dictation_unavailable'))
       return options.dictation.permission(args?.request === true)
@@ -1068,7 +1131,11 @@ export function createCommandSurface(
       const workspaceId = options?.authorizedWorkspaceId?.()
       const cortana = options?.cortana
       if (!workspaceId || !cortana)
-        return { active: false, availability: 'unavailable', releaseKeyPublished: false }
+        return {
+          active: false,
+          availability: 'unavailable',
+          releaseKeyPublished: false,
+        }
       const lane = cortana.access(workspaceId)
       return {
         active: lane !== undefined,
@@ -1157,7 +1224,10 @@ export function createCommandSurface(
           )
         : { ok: true, value: result ?? null }
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
     }
   }
 }

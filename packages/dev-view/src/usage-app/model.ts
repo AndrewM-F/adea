@@ -163,28 +163,34 @@ function periodLabel(row: UsageReportRow, granularity: UsageReportGranularity): 
   const [, year, month, day] = match
   const date = new Date(Number(year), Number(month) - 1, Number(day ?? 1))
   if (granularity === 'monthly')
-    return date.toLocaleDateString(undefined, { month: 'short', year: '2-digit' })
+    return date.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-/** Stacked series for the chart: one per agent, aligned to the rows. Dollars or millions of tokens. */
+/**
+ * Stacked series for the chart: one per agent, aligned to the rows. Dollars or millions of tokens.
+ * Agents switched off in Sources are left out; the rest keep the colours they have with all shown.
+ */
 export function chartSeries(
   report: UsageReport,
-  measure: 'cost' | 'tokens'
+  measure: 'cost' | 'tokens',
+  hidden: ReadonlySet<string> = new Set()
 ): { labels: string[]; series: { label: string; data: number[]; color: string }[] } {
   const order = agentOrder(report, measure)
   const labels = report.rows.map((row) => periodLabel(row, report.granularity))
-  const series = order.map((agent) => ({
-    label: agentName(agent),
-    color: agentColor(agent, order),
-    data: report.rows.map((row) => {
-      const found = row.agents.find((candidate) => candidate.agent === agent)
-      if (!found) return 0
-      return measure === 'cost'
-        ? Number(found.costMicros) / 1_000_000
-        : Number(found.totalTokens) / 1_000_000
-    }),
-  }))
+  const series = order
+    .filter((agent) => !hidden.has(agent))
+    .map((agent) => ({
+      label: agentName(agent),
+      color: agentColor(agent, order),
+      data: report.rows.map((row) => {
+        const found = row.agents.find((candidate) => candidate.agent === agent)
+        if (!found) return 0
+        return measure === 'cost'
+          ? Number(found.costMicros) / 1_000_000
+          : Number(found.totalTokens) / 1_000_000
+      }),
+    }))
   return { labels, series }
 }
 
@@ -197,6 +203,13 @@ export function cacheReadShare(totals: UsageTokenCounts): number {
 export function todayTotals(report: UsageReport, today: string): UsageTokenCounts | undefined {
   const last = report.rows.at(-1)
   return last && last.period === today ? last : undefined
+}
+
+/** Whether a report is older than the host's cache window, so the view asks for a fresh scan. */
+export const USAGE_STALE_MS = 5 * 60_000
+export function reportStale(report: Pick<UsageReport, 'generatedAt'>, now: Date): boolean {
+  const at = Date.parse(report.generatedAt)
+  return Number.isFinite(at) && now.getTime() - at >= USAGE_STALE_MS
 }
 
 /**

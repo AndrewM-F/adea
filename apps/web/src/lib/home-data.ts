@@ -22,7 +22,11 @@ export async function readHomeDev(runtime: DevRuntimeService): Promise<HomeDevSn
 }
 import type { HomeApproval, HomeData, HomeRow, HomeUsage } from '@adea-ai/workspace-ui/home-view'
 import type { CortanaProposalView } from '@adea-ai/workspace-ui/cortana-add-on'
-import type { RelayApprovalRequest, SpendAlertNotice } from '@adea-ai/workspace-ui/platform'
+import type {
+  RelayApprovalRequest,
+  SpendAlertNotice,
+  UsageLimitAccount,
+} from '@adea-ai/workspace-ui/platform'
 import {
   isLeadApprovalId,
   leadApprovalId,
@@ -132,6 +136,53 @@ export function spendCapUsage(notice: SpendAlertNotice | undefined): HomeUsage |
   }
 }
 
+function resetText(at: string | undefined, now: number): string | undefined {
+  if (!at) return undefined
+  const ms = Date.parse(at) - now
+  if (!Number.isFinite(ms)) return undefined
+  if (ms <= 0) return 'resets now'
+  const minutes = Math.round(ms / 60_000)
+  if (minutes < 60) return `resets in ${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 48) return `resets in ${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
+  return `resets in ${Math.round(hours / 24)} days`
+}
+
+/**
+ * Usage left per connected subscription: one entry per provider, showing its tightest window
+ * ("Claude · week" when the week has less left than the 5-hour session). Every window is in the
+ * tooltip. Accounts that are off, signed out or failing are left out (Settings › Providers says why).
+ */
+export function limitUsage(
+  accounts: readonly UsageLimitAccount[] | undefined,
+  now = Date.now()
+): HomeUsage[] {
+  const rows: HomeUsage[] = []
+  for (const account of accounts ?? []) {
+    if (!account.connected || account.state !== 'ok' || account.windows.length === 0) continue
+    const tightest = account.windows.reduce((low, window) =>
+      window.usedPercent > low.usedPercent ? window : low
+    )
+    const details = account.windows.map((window) =>
+      [
+        `${window.label} ${Math.round(100 - window.usedPercent)}% left`,
+        resetText(window.resetsAt, now),
+      ]
+        .filter(Boolean)
+        .join(', ')
+    )
+    // The provider names the ring ("Claude week"); the plan goes in the tooltip, since a gauge
+    // label would show "Max week" in place of the provider.
+    rows.push({
+      id: `limit:${account.provider}`,
+      label: `${account.label} · ${tightest.label}`,
+      percentLeft: Math.round(100 - tightest.usedPercent),
+      resets: [account.plan, ...details].filter(Boolean).join(' · '),
+    })
+  }
+  return rows
+}
+
 /** Everything Home shows, from the live sources; a missing source keeps its widget's empty state. */
 export function homeData(sources: {
   dev?: HomeDevSnapshot
@@ -140,8 +191,12 @@ export function homeData(sources: {
   tasks?: readonly TaskSummary[]
   lead?: readonly HomeLeadApproval[]
   spend?: SpendAlertNotice
+  /** The subscriptions' plan usage (desktop); undefined where the host cannot read it. */
+  limits?: readonly UsageLimitAccount[]
+  now?: number
 }): HomeData {
   const cap = spendCapUsage(sources.spend)
+  const usage = [...limitUsage(sources.limits, sources.now), ...(cap ? [cap] : [])]
   const dev = sources.dev
   const attention: HomeApproval[] = (dev?.attention ?? []).map((item) => ({
     id: item.id,
@@ -161,7 +216,7 @@ export function homeData(sources: {
     recent: dev?.recent,
     pullRequests: dev?.pullRequests?.state === 'connected' ? dev.pullRequests.rows : undefined,
     pullRequestsDisconnected: dev?.pullRequests?.state === 'disconnected',
-    usage: dev?.usage || cap ? [...(dev?.usage ?? []), ...(cap ? [cap] : [])] : undefined,
+    usage: usage.length > 0 ? usage : undefined,
     tasks: sources.tasks ? openTaskRows(sources.tasks) : undefined,
   }
 }

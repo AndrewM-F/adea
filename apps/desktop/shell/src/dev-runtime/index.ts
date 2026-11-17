@@ -94,6 +94,7 @@ import { createHarnessUsageAdapter, createTypedUnavailableUsageAdapter } from '.
 import { RUN_TERMINAL_STATES } from './harness/status'
 import { createUsageService, type UsageService } from './usage/service'
 import { ccusageStatePath, createCcusageHost } from './usage/ccusage'
+import { createOnlinePrices } from './usage/online-prices'
 import { registerUsageRuntime } from './usage/register'
 import {
   createGitButlerHost,
@@ -1085,6 +1086,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         bun: process.execPath,
       }),
       statePath: ccusageStatePath(input.dataDir),
+      scanDir: join(input.dataDir, 'usage', 'scans'),
+      onlinePrices: createOnlinePrices({
+        cachePath: join(input.dataDir, 'usage', 'models-dev.json'),
+      }),
       // Turning Usage off also drops its rows from Agents & usage, including a poll in flight.
       onEnabledChange: (enabled) => {
         if (!enabled) usage?.forget(ccusageHost.adapter.provider)

@@ -1,7 +1,8 @@
 /*
  * Home's Dev-side sources: running and recent sessions, sessions that need
- * the user, open pull requests and ccusage windows, read from the same runtime
- * operations Dev view, Source control and Usage use. Mappers are pure so each
+ * the user and open pull requests, read from the same runtime operations Dev view and
+ * Source control use. Usage left comes from the subscriptions themselves (the host's usage limits),
+ * not from here. Mappers are pure so each
  * widget's shaping is tested apart from the runtime.
  */
 import type {
@@ -11,8 +12,6 @@ import type {
   Repo,
   RuntimeSession,
   Scope,
-  UsageAppState,
-  UsageBlock,
   Worktree,
 } from '@adea-ai/types/dev-runtime'
 import { buildDevCommand } from './browser/command'
@@ -20,7 +19,6 @@ import type { DevRuntimeService } from './platform'
 import { ACTIVITY_STATE_LABELS } from './resources/activity-model'
 import { createScmClient } from './source-control-app/client'
 import { providerOf, type ScmProvider } from './source-control-app/model/types'
-import { createUsageClient } from './usage-app/client'
 
 /** What a row's status dot says (structurally the Home view's `HomeTone`). */
 export type HomeDevTone = 'accent' | 'success' | 'warning' | 'danger' | 'info' | 'neutral'
@@ -59,13 +57,6 @@ export type HomeDevAttention = Readonly<{
   projectId?: string
 }>
 
-export type HomeDevUsage = Readonly<{
-  id: string
-  label: string
-  percentLeft: number
-  resets?: string
-}>
-
 export type HomeDevPullRequests =
   | Readonly<{ state: 'connected'; rows: readonly HomeDevRow[] }>
   | Readonly<{ state: 'disconnected'; provider: ScmProvider }>
@@ -75,8 +66,6 @@ export type HomeDevSnapshot = Readonly<{
   recent?: readonly HomeDevRow[]
   attention?: readonly HomeDevAttention[]
   pullRequests?: HomeDevPullRequests
-  /** Undefined when Usage is off, ccusage is missing or the runtime is not ready: "Set up". */
-  usage?: readonly HomeDevUsage[]
   targets: ReadonlyMap<string, HomeDevTarget>
 }>
 
@@ -286,40 +275,6 @@ export function homePullRequestRows(
     }))
 }
 
-const FIVE_HOURS_MS = 5 * 60 * 60 * 1000
-
-function resetLabel(end: Date, now: number): string {
-  const minutes = Math.max(0, Math.round((end.getTime() - now) / 60_000))
-  const hours = Math.floor(minutes / 60)
-  return `resets in ${hours ? `${hours} h ` : ''}${minutes % 60} min`
-}
-
-/**
- * Usage left from ccusage. ccusage reports tokens and cost, not plan quotas,
- * so the one window it knows is Claude Code's 5-hour block: the share of that
- * window still to run, resetting at the block's end. No active block means a
- * fresh window. Off, missing ccusage, or no report: undefined ("Set up").
- */
-export function homeUsageRows(
-  state: UsageAppState | undefined,
-  blocks: readonly UsageBlock[] | undefined,
-  now: number
-): HomeDevUsage[] | undefined {
-  if (!state?.enabled || state.engine.state !== 'ready' || !blocks) return undefined
-  const active = blocks.find((block) => block.active && !block.gap)
-  if (!active) return [{ id: 'claude-5h', label: 'Claude Code · 5-hour', percentLeft: 100 }]
-  const end = new Date(active.endTime)
-  const left = Math.max(0, Math.min(1, (end.getTime() - now) / FIVE_HOURS_MS))
-  return [
-    {
-      id: 'claude-5h',
-      label: 'Claude Code · 5-hour',
-      percentLeft: Math.round(left * 100),
-      resets: resetLabel(end, now),
-    },
-  ]
-}
-
 async function harnessRuns(runtime: DevRuntimeService, scope: Scope): Promise<HarnessRun[]> {
   const items: HarnessRun[] = []
   let cursor: string | undefined
@@ -368,13 +323,11 @@ export async function readHomeDevSources(
   if (!scope || runtime.state().status !== 'ready') return { targets }
   const now = options.now ?? Date.now()
   const scm = createScmClient(runtime, scope)
-  const usage = createUsageClient(runtime, () => scope)
 
-  const [runs, sessions, worktrees, usageState, projects, repos] = await Promise.all([
+  const [runs, sessions, worktrees, projects, repos] = await Promise.all([
     settle(harnessRuns(runtime, scope)),
     settle(scm.sessions()),
     settle(scm.worktrees()),
-    settle(usage.status()),
     settle(scm.projects()),
     settle(scm.repos()),
   ])
@@ -391,16 +344,12 @@ export async function readHomeDevSources(
       projectId: session.projectId,
     })
 
-  const ready = usageState?.enabled && usageState.engine.state === 'ready'
-  const report = ready ? await settle(usage.report({ granularity: 'blocks' })) : undefined
-
   return {
     targets,
     running: runs ? homeRunningRows(runs, catalog, now) : undefined,
     recent: runs ? homeRecentRows(runs, catalog, now) : undefined,
     attention: runs ? homeAttentionItems(runs, catalog) : undefined,
     pullRequests: repos ? await readPullRequests(scm, repos, targets) : undefined,
-    usage: homeUsageRows(usageState, report?.blocks, now),
   }
 }
 

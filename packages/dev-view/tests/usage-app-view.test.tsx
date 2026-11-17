@@ -62,6 +62,8 @@ function fakeRuntime(options: {
   failDaily?: boolean
   statusFailures?: number
   holdWeekly?: boolean
+  holdStatus?: boolean
+  unpriced?: readonly string[]
 }) {
   let statusFailures = options.statusFailures ?? 0
   const held: Array<() => void> = []
@@ -70,6 +72,7 @@ function fakeRuntime(options: {
     preferenceScope: () => scope,
     execute: async (command: { operation: string; body: Body }) => {
       if (command.operation === 'dev.usage.status') {
+        if (options.holdStatus) await new Promise<void>((resolve) => held.push(resolve))
         if (statusFailures-- > 0)
           return { ok: false, error: { code: 'unavailable', message: 'The runtime is busy.' } }
         return { ok: true, value: enabled }
@@ -78,7 +81,13 @@ function fakeRuntime(options: {
         return { ok: false, error: { code: 'unavailable', message: 'ccusage exited with 1' } }
       if (command.body.granularity === 'weekly' && options.holdWeekly)
         await new Promise<void>((resolve) => held.push(resolve))
-      return { ok: true, value: reportFor(command.body) }
+      return {
+        ok: true,
+        value: {
+          ...reportFor(command.body),
+          unpricedModels: command.body.onlinePrices ? [] : (options.unpriced ?? []),
+        },
+      }
     },
   } as unknown as DevRuntimeService
   return { runtime, release: () => held.splice(0).forEach((resolve) => resolve()) }
@@ -180,5 +189,51 @@ describe('Usage app view (#251)', () => {
     await waitFor(() => text().includes('By agent'), 'the weekly report')
     expect(fallbacks).toBe(shownBefore)
     expect(container.firstElementChild).toBe(app)
+  })
+
+  test('a skeleton holds the page while Usage loads', async () => {
+    const { runtime, release } = fakeRuntime({ holdStatus: true })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(render(() => <UsageApp runtime={runtime} storage={storage} />, container))
+    await waitFor(
+      () => container.querySelectorAll('[data-slot="skeleton"]').length > 4,
+      'the skeleton'
+    )
+    expect(container.querySelector('main')!.getAttribute('aria-busy')).toBe('true')
+    release()
+    await waitFor(() => (container.textContent ?? '').includes('By agent'), 'the report')
+    expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0)
+  })
+
+  test('Sources switches take an agent off the chart and remember it', async () => {
+    const saved = new Map<string, string>()
+    const memory = {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => void saved.set(key, value),
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(() => <UsageApp runtime={fakeRuntime({}).runtime} storage={memory} />, container)
+    )
+    await waitFor(() => (container.textContent ?? '').includes('By agent'), 'the report')
+    const legend = () => container.querySelector('.dev-usage__legend')!.textContent
+    expect(legend()).toContain('Claude Code')
+    const toggle = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Show Claude Code on the chart"]'
+    )!
+    expect(toggle).toBeTruthy()
+    toggle.click()
+    await waitFor(() => !legend()?.includes('Claude Code'), 'Claude Code off the chart')
+    expect(JSON.parse(saved.get('adea.usage.preferences.v1')!).hiddenAgents).toEqual(['claude'])
+  })
+
+  test('unpriced models offer online prices, and the warning clears once they price them', async () => {
+    const view = mount(fakeRuntime({ unpriced: ['mimo-v2-flash'] }).runtime)
+    await waitFor(() => view.text().includes('1 model has no bundled price'), 'the warning')
+    view.button('Look up prices')?.click()
+    await waitFor(() => !view.text().includes('no bundled price'), 'the warning to clear')
+    expect(view.text()).not.toContain('no public price')
   })
 })

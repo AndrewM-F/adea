@@ -48,12 +48,14 @@ const aliases: Readonly<Record<string, string>> = {
   'xiaomi-token-plan-sgp': 'xiaomi',
   claude: 'anthropic',
   chatgpt: 'openai',
+  codex: 'openai',
 }
 
 const harnessMarks: Readonly<Record<string, string>> = {
   openai: 'codex',
   opencode: 'opencode',
   'opencode-go': 'opencode',
+  cursor: 'cursor',
 }
 
 /** The provider's company mark, sized by the caller's `class` (default 1rem). */

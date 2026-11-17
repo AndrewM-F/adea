@@ -483,6 +483,11 @@ export type WorkspacePlatformServices = Readonly<{
   defaultTerminal?: DefaultTerminalService
   /** Desktop-only scan for service command-line tools (Settings › Connections). */
   serviceClis?: ServiceClisService
+  /**
+   * Desktop-only plan usage left per subscription (Claude, ChatGPT, Cursor, OpenCode Go), read
+   * from the sign-ins on this machine: Home's Usage left and Settings › Providers › Usage limits.
+   */
+  usageLimits?: UsageLimitsService
   client?: AgentHqApiClient
   capabilities?: CapabilityProvider
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
@@ -602,6 +607,49 @@ export type DefaultEditorService = Readonly<{
   set(id: string | null): Promise<DefaultEditorState>
   /** Chooses the editor for one file type (`ts`), or null to use the default editor again. */
   setFileOpener(extension: string, id: string | null): Promise<DefaultEditorState>
+}>
+
+export type UsageLimitProvider = 'claude' | 'codex' | 'cursor' | 'opencode'
+
+/** One limit window of a plan: the 5-hour session, the week, the billing month. */
+export type UsageLimitWindow = Readonly<{
+  id: string
+  label: string
+  /** 0–100. */
+  usedPercent: number
+  resetsAt?: string
+}>
+
+/** One subscription as the desktop shell reads it (apps/desktop/shell/src/usage-limits.ts). */
+export type UsageLimitAccount = Readonly<{
+  provider: UsageLimitProvider
+  label: string
+  /** Where the sign-in comes from ("Claude Code sign-in", "API key"). */
+  source: string
+  /** A sign-in or key was found on this machine. */
+  detected: boolean
+  /** Read and shown on Home. */
+  connected: boolean
+  /** Reading needs a click first (a macOS Keychain prompt). */
+  needsConsent: boolean
+  /** A key or session cookie can be pasted. */
+  acceptsKey: boolean
+  hasKey: boolean
+  state: 'ok' | 'off' | 'missing' | 'expired' | 'error'
+  plan?: string
+  message?: string
+  windows: readonly UsageLimitWindow[]
+  fetchedAt?: string
+}>
+
+export type UsageLimitsService = Readonly<{
+  read(options?: Readonly<{ refresh?: boolean }>): Promise<readonly UsageLimitAccount[]>
+  /** Turns a provider on or off; a `key` string stores a pasted key, null removes it. */
+  connect(
+    provider: UsageLimitProvider,
+    connected: boolean,
+    key?: string | null
+  ): Promise<readonly UsageLimitAccount[]>
 }>
 
 /** A service's command-line tool found on this machine: the company, and the command typed. */
