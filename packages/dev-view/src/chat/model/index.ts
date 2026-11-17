@@ -474,7 +474,12 @@ export function createChatConversationModel(
       if (request.initial === undefined) {
         const launches = input.agentProfileId !== undefined || input.initialPrompt !== undefined
         let modelId: string | undefined
-        if (launches && input.modelId === undefined && options.initialModel) {
+        if (
+          launches &&
+          input.modelId === undefined &&
+          input.harnessDefaultModel !== true &&
+          options.initialModel
+        ) {
           const decision = await options.initialModel()
           if (decision.kind === 'blocked')
             throw new ChatRuntimeError({
@@ -562,7 +567,7 @@ export function createChatConversationModel(
         message: `Runtime session ${runtimeSessionId} was not found.`,
       })
     let modelId = input.modelId
-    if (modelId === undefined && options.initialModel) {
+    if (modelId === undefined && input.harnessDefaultModel !== true && options.initialModel) {
       const decision = await options.initialModel()
       if (decision.kind === 'blocked')
         throw new ChatRuntimeError({

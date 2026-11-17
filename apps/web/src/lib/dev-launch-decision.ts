@@ -379,10 +379,20 @@ export function launchSelectionWithEffort(
  * with no model named, so the workspace default applies at launch (see `deviceLaunchInput`). A
  * pick this machine no longer offers is dropped, never substituted.
  */
+export type DeviceLaunchChoice = Readonly<{
+  installation: LaunchInstallation
+  modelId?: string
+  /**
+   * Nothing was picked: the default harness (the top of Settings › Providers) with the workspace's
+   * default model. A picked harness with no model named runs on that harness's own default.
+   */
+  workspaceDefault?: true
+}>
+
 export function deviceLaunchChoice(
   installations: readonly LaunchInstallation[],
   selection: LaunchSelection
-): Readonly<{ installation: LaunchInstallation; modelId?: string }> | undefined {
+): DeviceLaunchChoice | undefined {
   const kept = rememberedLaunchSelection({ installations }, selection)
   // With two installations of one family, a named model launches on the one that offers it.
   const installation = kept.harnessId
@@ -395,7 +405,11 @@ export function deviceLaunchChoice(
         : undefined) ?? installations.find((candidate) => candidate.family === kept.harnessId))
     : preferredInstallation(installations)
   if (!installation) return undefined
-  return { installation, ...(kept.modelId ? { modelId: kept.modelId } : {}) }
+  return {
+    installation,
+    ...(kept.modelId ? { modelId: kept.modelId } : {}),
+    ...(kept.harnessId ? {} : { workspaceDefault: true as const }),
+  }
 }
 
 /**
@@ -416,7 +430,7 @@ export function deviceLaunchModelOptions(
 /** The launch the device panel asks the conversation model for, from the panel's choice. */
 export function deviceLaunchInput(
   facts: Pick<LaunchFacts, 'agent'>,
-  chosen: NonNullable<ReturnType<typeof deviceLaunchChoice>>,
+  chosen: DeviceLaunchChoice,
   initialPrompt: string,
   idempotencyKey: string
 ): ConversationLaunchInput {
@@ -428,6 +442,9 @@ export function deviceLaunchInput(
     // which is what lets the host credit usage and show Context (#246). No model named means
     // the workspace default, which the conversation model resolves at launch.
     ...(chosen.modelId ? { modelId: chosen.modelId } : {}),
+    // A harness picked without a model starts on its own default, never on the workspace's
+    // model, which may belong to another harness's provider.
+    ...(!chosen.modelId && !chosen.workspaceDefault ? { harnessDefaultModel: true } : {}),
     ...(initialPrompt ? { initialPrompt } : {}),
     // An ACP harness runs as its own process; any other runs in the session's terminal.
     attachTerminal: !chosen.installation.acp,

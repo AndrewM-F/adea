@@ -514,6 +514,22 @@ describe('ChatConversationModel', () => {
       ).toMatchObject({ modelId: 'chosen-model' })
     })
 
+    test('a harness picked for its own default model never takes the workspace default', async () => {
+      const { calls, service } = launchService()
+      let consulted = 0
+      const model = createChatConversationModel(service, SCOPE, {
+        initialModel: () => {
+          consulted += 1
+          return { kind: 'model', modelId: 'opencode-go/kimi-k2.6' }
+        },
+      })
+      await model.create({ ...input, harnessDefaultModel: true, idempotencyKey: 'k-own' })
+      expect(consulted).toBe(0)
+      const body = calls.find((call) => call.operation === 'dev.session.launchDefault')?.body
+      expect(body).not.toHaveProperty('modelId')
+      expect(body).not.toHaveProperty('harnessDefaultModel')
+    })
+
     test('a blocked default stops the create before any session exists', async () => {
       const { calls, service } = launchService()
       const model = createChatConversationModel(service, SCOPE, {

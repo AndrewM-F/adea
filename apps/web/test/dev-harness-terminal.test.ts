@@ -18,17 +18,32 @@ const installation = {
   models: [{ id: 'pi-model', displayName: 'Pi model', capabilities: [] }],
 }
 
+const opencode = {
+  id: 'inst-opencode',
+  scope,
+  family: 'opencode',
+  displayName: 'OpenCode',
+  eligibility: { eligible: true, blockers: [] },
+  models: [{ id: 'opencode/big-pickle', displayName: 'Big Pickle', capabilities: [] }],
+}
+
 /** A runtime that answers every operation, holding the ones named in `gates` until released. */
-function runtimeWith(gates: Partial<Record<string, Promise<void>>> = {}) {
+function runtimeWith(
+  gates: Partial<Record<string, Promise<void>>> = {},
+  installations: readonly unknown[] = [installation]
+) {
   const seen: string[] = []
+  const launched: Record<string, unknown>[] = []
   const runtime = {
     execute: async (command: DevCommand) => {
       seen.push(command.operation)
+      if (command.operation === 'dev.session.launchHarness')
+        launched.push(command.body as Record<string, unknown>)
       await gates[command.operation]
       const items =
         command.operation === 'dev.session.list'
           ? [{ id: runtimeSessionId, generation: 4 }]
-          : [installation]
+          : installations
       return {
         schemaVersion: 1,
         operation: command.operation,
@@ -45,7 +60,7 @@ function runtimeWith(gates: Partial<Record<string, Promise<void>>> = {}) {
       } as unknown as DevReply
     },
   } as unknown as DevRuntimeService
-  return { runtime, seen }
+  return { runtime, seen, launched }
 }
 const launch = (runtime: DevRuntimeService, signal?: AbortSignal) =>
   launchDefaultHarnessTerminal({
@@ -110,4 +125,32 @@ test('an already aborted signal reads nothing', async () => {
     message: 'it took too long',
   })
   expect(seen).toEqual([])
+})
+
+test('the default harness opens even when a chat last picked another harness', async () => {
+  const { runtime, launched } = runtimeWith({}, [opencode, installation])
+  const result = await launchDefaultHarnessTerminal({
+    client: { getWorkspace: async () => ({ agents: [] }) as never },
+    runtime,
+    workspaceId: scope.workspaceId,
+    target: { scope, projectId: 'p', runtimeSessionId },
+    selection: { harnessId: 'opencode', modelId: 'opencode/big-pickle' },
+  })
+  expect(result).toEqual({ ok: true, terminalId: 'term_1' })
+  // Pi is first in the default order; OpenCode's model does not ride along to it.
+  expect(launched[0]?.['harnessInstallationId']).toBe('inst-pi')
+  expect(launched[0]?.['modelId']).toBeUndefined()
+})
+
+test('a model last picked for the default harness rides along', async () => {
+  const { runtime, launched } = runtimeWith({}, [opencode, installation])
+  await launchDefaultHarnessTerminal({
+    client: { getWorkspace: async () => ({ agents: [] }) as never },
+    runtime,
+    workspaceId: scope.workspaceId,
+    target: { scope, projectId: 'p', runtimeSessionId },
+    selection: { harnessId: 'pi', modelId: 'pi-model' },
+  })
+  expect(launched[0]?.['harnessInstallationId']).toBe('inst-pi')
+  expect(launched[0]?.['modelId']).toBe('pi-model')
 })

@@ -7,8 +7,13 @@ import {
   apiKeyProviderOptions,
   connectedKeys,
   firstOpenProvider,
+  keyInUse,
+  keyName,
+  keyNameProblem,
   leadNoticeCurrent,
   needsLeadModel,
+  nextKeyName,
+  providerKeyGroups,
   signInRows,
   signInStatusText,
   startingModel,
@@ -44,13 +49,39 @@ describe('Add provider', () => {
       'anthropic',
       'google',
     ])
-    expect(options[0]).toEqual({ value: 'openai', label: 'OpenAI (connected)', disabled: true })
-    // A revoked key no longer blocks adding the provider again.
-    expect(options[2]!.disabled).toBeUndefined()
+    // A connected provider can take another key; it only says it is connected.
+    expect(options[0]).toEqual({ value: 'openai', label: 'OpenAI (connected)' })
+    expect(options[2]).toEqual({ value: 'google', label: 'Google Gemini' })
     expect(firstOpenProvider([key('openai')])).toBe('anthropic')
     // No Bedrock, Azure, Vertex or Cloudflare: each would need typed config.
     for (const id of ['amazon-bedrock', 'azure', 'google-vertex', 'cloudflare-workers-ai'])
       expect(options.some((option) => option.value === id)).toBe(false)
+  })
+
+  test('a further key of a provider is named, grouped with the first and picked between', () => {
+    const main = key('openai')
+    const work: ApiProviderKey = {
+      ...key('openai'),
+      credentialId: 'crd_work',
+      connectorRef: 'connector:openai:work',
+      createdAt: '2026-11-09T00:00:00.000Z',
+    }
+    expect(keyName(main)).toBe('Main')
+    expect(keyName(work)).toBe('work')
+    expect(nextKeyName([main], 'openai')).toBe('key-2')
+    expect(keyNameProblem([main, work], 'openai', 'Work')).toBe(
+      'Another key already has that name.'
+    )
+    expect(keyNameProblem([main], 'openai', 'two words')).toBeDefined()
+    expect(keyNameProblem([main], 'openai', 'work')).toBeUndefined()
+    const groups = providerKeyGroups([main, key('anthropic'), work])
+    expect(groups.map((entry) => entry.provider)).toEqual(['anthropic', 'openai'])
+    const group = groups[1]!
+    expect(group.keys.map((entry) => entry.credentialId)).toEqual(['crd_openai', 'crd_work'])
+    // Without a pick the newest key is in use: adding a key moves the provider onto it.
+    expect(keyInUse(group, null).credentialId).toBe('crd_work')
+    expect(keyInUse(group, 'crd_openai').credentialId).toBe('crd_openai')
+    expect(keyInUse(group, 'crd_gone').credentialId).toBe('crd_work')
   })
 
   test('lists held keys by provider name and hides revoked ones', () => {

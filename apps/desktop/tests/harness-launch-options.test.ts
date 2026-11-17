@@ -34,10 +34,10 @@ describe('harness launch flags', () => {
     expect(harnessLaunchArgs('pi', options)).toEqual(['--model', 'a-model', '--thinking', 'high'])
   })
 
-  test('a launch that names neither stays the bare harness, and opencode is given no flags', () => {
+  test('a launch that names neither stays the bare harness, and opencode takes only a model', () => {
     for (const family of ['claude-code', 'codex', 'pi', 'opencode'])
       expect(harnessLaunchArgs(family, {})).toEqual([])
-    expect(harnessLaunchArgs('opencode', { modelId: 'x/y' })).toEqual([])
+    expect(harnessLaunchArgs('opencode', { modelId: 'x/y' })).toEqual(['--model', 'x/y'])
     expect(harnessLaunchArgs(undefined, { modelId: 'x' })).toEqual([])
   })
 

@@ -42,6 +42,8 @@ const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const CREDENTIAL_ID = /^crd_[0-9A-HJKMNP-TV-Z]{26}$/
 const PROVIDER = /^[a-z][a-z0-9.-]{0,127}$/
+/** A second key's name: a short slug, which becomes part of its connector reference. */
+const KEY_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{16,96}$/
 const STATUSES = new Set(['active', 'expired', 'revoked', 'secret_required'])
 const ROUTE =
@@ -378,15 +380,20 @@ function connection(value: unknown, workspaceId: string): Connection {
 
 function parseCreate(body: Record<string, unknown>, now: number) {
   const keys = Object.keys(body)
-  if (!keys.every((key) => ['expiresAt', 'idempotencyKey', 'provider', 'secret'].includes(key)))
+  if (
+    !keys.every((key) =>
+      ['expiresAt', 'idempotencyKey', 'name', 'provider', 'secret'].includes(key)
+    )
+  )
     return null
-  const { idempotencyKey, provider, secret } = body
+  const { idempotencyKey, name, provider, secret } = body
   if (
     typeof provider !== 'string' ||
     !PROVIDER.test(provider) ||
     typeof idempotencyKey !== 'string' ||
     !IDEMPOTENCY_KEY.test(idempotencyKey) ||
-    !isSecret(secret)
+    !isSecret(secret) ||
+    (name !== undefined && (typeof name !== 'string' || !KEY_NAME.test(name)))
   )
     return null
   let expiresAt: string | undefined
@@ -396,8 +403,11 @@ function parseCreate(body: Record<string, unknown>, now: number) {
     if (!Number.isFinite(time) || time <= now) return null
     expiresAt = new Date(time).toISOString()
   }
-  // The connector reference is the provider's own; nobody names it.
-  return { connectorRef: `connector:${provider}`, idempotencyKey, provider, secret, expiresAt }
+  // The connector reference is the provider's own; a second key of one provider is told apart by
+  // its name (`connector:openai:work`), so the vault holds both and Settings picks which one is used.
+  const connectorRef =
+    name === undefined ? `connector:${provider}` : `connector:${provider}:${name.toLowerCase()}`
+  return { connectorRef, idempotencyKey, provider, secret, expiresAt }
 }
 
 function parseRotate(body: unknown) {

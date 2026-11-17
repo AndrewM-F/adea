@@ -33,6 +33,9 @@ type HarnessFamilyId =
  * curated list for a CLI that has none. A family with neither reports no models.
  * - `codex-catalog`: `codex debug models`, the offline JSON catalog Codex ships (entries it lists).
  * - `pi-table`: `pi --list-models`, a table of `provider model ...` rows; offered as `provider/model`.
+ * - `lines`: `opencode models`, one `provider/model` per line, the name `--model` takes.
+ * - `acp`: a harness with no listing command of its own, served over ACP: the models its
+ *   `session/new` answer offers (`models.availableModels`, or a `model` config option).
  * - `curated`: Claude Code has no listing command, so its `--model` aliases are fixed here.
  */
 export type HarnessModelSource =
@@ -41,8 +44,9 @@ export type HarnessModelSource =
       argv: readonly string[]
       /** Extra environment for the listing child, never a credential. */
       env?: Readonly<Record<string, string>>
-      format: 'codex-catalog' | 'pi-table'
+      format: 'codex-catalog' | 'pi-table' | 'lines'
     }>
+  | Readonly<{ kind: 'acp'; argv: readonly string[] }>
   | Readonly<{ kind: 'curated'; models: readonly Readonly<{ id: string; displayName: string }>[] }>
 
 /**
@@ -207,8 +211,9 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     acpArgv: ['acp'],
     npmPackage: 'opencode-ai',
     selfUpdateArgv: ['upgrade'],
-    // No `modelSource`: a launch passes opencode no model flag, so a listed model would be a choice
-    // the harness never receives. Its `opencode models` listing is unverified here.
+    // `opencode models` lists the configured providers' models as `provider/model`, the name its
+    // `--model` flag and its ACP `session/set_model` take (checked against opencode 1.19).
+    modelSource: { kind: 'cli', argv: ['models'], format: 'lines' },
   },
   {
     family: 'pi',
@@ -301,6 +306,8 @@ function acpHarness(options: {
     requiredCapabilities: ['acp'],
     acpServer: true,
     acpArgv: options.acpArgv,
+    // None of these has a listing command Adea knows; each names its models when a session opens.
+    modelSource: { kind: 'acp', argv: options.acpArgv },
     ...(options.npmPackage ? { npmPackage: options.npmPackage } : {}),
     ...(options.selfUpdateArgv ? { selfUpdateArgv: options.selfUpdateArgv } : {}),
   }

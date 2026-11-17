@@ -159,3 +159,9 @@ test('a Threads model pinned on this device stays pinned when the lead uses the 
   expect(threads.textContent).not.toContain('Same as lead')
   expect(threads.textContent).toContain('mimo-v2.6-flash')
 })
+
+test('a model names the harness it runs on beside its provider, so OpenCode Go reads as Pi’s', async () => {
+  mount({ revision: 5, lead: pick('mimo-v2.6-flash') }, 'active')
+  await settle()
+  expect(row('Lead').textContent).toContain('OpenCode Go · Pi')
+})

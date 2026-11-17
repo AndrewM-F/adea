@@ -67,7 +67,10 @@ export function controlPlaneSettingsClient(
         const provider = String(body?.provider)
         machine.sequence += 1
         const connection: FixtureKey = {
-          connectorRef: `connector:${provider}`,
+          connectorRef:
+            typeof body?.name === 'string'
+              ? `connector:${provider}:${body.name.toLowerCase()}`
+              : `connector:${provider}`,
           createdAt: '2026-10-06T13:00:00.000Z',
           credentialId: `crd_01JABCDEF0123456789ABCDE${String(machine.sequence).padStart(2, '0')}`,
           provider,

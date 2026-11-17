@@ -23,7 +23,10 @@ import { projectModelReadiness } from './lead-model-state'
 
 export type ProviderOption = Readonly<{ value: string; label: string; disabled?: boolean }>
 
-/** Every catalog provider, popular ones first; a provider already connected cannot be added twice. */
+/**
+ * Every catalog provider, popular ones first. A provider already connected can take another key
+ * (a work key beside a personal one), so it stays offered and says it is connected.
+ */
 export function apiKeyProviderOptions(keys: readonly ApiProviderKey[]): ProviderOption[] {
   const connected = new Set(
     keys.filter((key) => key.status !== 'revoked').map((key) => key.provider)
@@ -31,13 +34,68 @@ export function apiKeyProviderOptions(keys: readonly ApiProviderKey[]): Provider
   return apiKeyProvidersInOrder().map((provider) => ({
     value: provider.id,
     label: connected.has(provider.id) ? `${provider.name} (connected)` : provider.name,
-    ...(connected.has(provider.id) ? { disabled: true } : {}),
   }))
 }
 
 /** The first provider that is not connected yet: what the picker starts on. */
 export function firstOpenProvider(keys: readonly ApiProviderKey[]): string {
-  return apiKeyProviderOptions(keys).find((option) => !option.disabled)?.value ?? ''
+  const connected = new Set(connectedKeys(keys).map((key) => key.provider))
+  const options = apiKeyProviderOptions(keys)
+  return (options.find((option) => !connected.has(option.value)) ?? options[0])?.value ?? ''
+}
+
+/** A key's name: what its connector reference adds after the provider, or "Main" for the first. */
+export function keyName(key: Pick<ApiProviderKey, 'connectorRef' | 'provider'>): string {
+  const prefix = `connector:${key.provider}:`
+  return key.connectorRef.startsWith(prefix) ? key.connectorRef.slice(prefix.length) : 'Main'
+}
+
+/** The name a further key of `provider` is offered: `key-2`, `key-3`, … whichever is free. */
+export function nextKeyName(keys: readonly ApiProviderKey[], provider: string): string {
+  const taken = new Set(
+    connectedKeys(keys)
+      .filter((key) => key.provider === provider)
+      .map((key) => keyName(key).toLowerCase())
+  )
+  let index = 2
+  while (taken.has(`key-${index}`)) index += 1
+  return `key-${index}`
+}
+
+/** Whether `name` can name a further key: a short slug no key of the provider uses yet. */
+export function keyNameProblem(
+  keys: readonly ApiProviderKey[],
+  provider: string,
+  name: string
+): string | undefined {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name))
+    return 'Name the key with letters, numbers, dots or dashes.'
+  const taken = connectedKeys(keys).some(
+    (key) => key.provider === provider && keyName(key).toLowerCase() === name.toLowerCase()
+  )
+  return taken ? 'Another key already has that name.' : undefined
+}
+
+/** The saved keys of one provider. */
+export type ProviderKeyGroup = Readonly<{ provider: string; keys: readonly ApiProviderKey[] }>
+
+/** The listed keys, one group per provider, in the listing's order. */
+export function providerKeyGroups(keys: readonly ApiProviderKey[]): ProviderKeyGroup[] {
+  const groups = new Map<string, ApiProviderKey[]>()
+  for (const key of connectedKeys(keys)) {
+    const group = groups.get(key.provider)
+    if (group) group.push(key)
+    else groups.set(key.provider, [key])
+  }
+  return [...groups].map(([provider, own]) => ({ provider, keys: own }))
+}
+
+/** The key a provider uses: the picked one while it is still saved, else the newest. */
+export function keyInUse(group: ProviderKeyGroup, picked: string | null): ApiProviderKey {
+  return (
+    group.keys.find((key) => key.credentialId === picked) ??
+    group.keys.toSorted((left, right) => right.createdAt.localeCompare(left.createdAt))[0]!
+  )
 }
 
 /** The keys to list: everything the machine's vault still holds. */

@@ -804,6 +804,41 @@ test('Providers replaces and removes a key, then adds one picked from the list w
   expect(errors).toEqual([])
 })
 
+test('a second key of a provider is named, and the provider row picks which key is used', async ({
+  page,
+}) => {
+  const errors = await openControlPlaneHarness(page, 'scoped', 'providers')
+  const panel = settingsPanel(page, 'Providers')
+  // One key: no picker, only a way to add another.
+  await expect(panel.getByRole('combobox', { name: 'Key for OpenAI' })).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Add another OpenAI key' }).click()
+  const form = page.getByRole('dialog', { name: 'Add an API key' })
+  await expect(form.getByRole('combobox', { name: 'Provider' })).toHaveValue('openai')
+  const name = form.getByRole('textbox', { name: 'Name' })
+  await expect(name).toHaveValue('key-2')
+  await name.fill('work')
+  await form.getByLabel('API key', { exact: true }).fill(KEY_SECRET_CANARY)
+  await form.getByRole('button', { name: 'Connect' }).click()
+  await expect(page.getByRole('dialog', { name: 'Add an API key' })).toHaveCount(0)
+
+  // The new key is in use; the picker switches back to the first one.
+  const picker = panel.getByRole('combobox', { name: 'Key for OpenAI' })
+  await expect(picker.locator('option:checked')).toHaveText('work')
+  await picker.selectOption({ label: 'Main' })
+  await expect(
+    panel.getByRole('status').filter({ hasText: 'OpenAI now uses the Main key.' })
+  ).toBeVisible()
+  await expect(picker.locator('option:checked')).toHaveText('Main')
+  await expect.poll(async () => activeConnections(await modelState(page), 'openai').length).toBe(1)
+
+  const created = (await recordedRequests(page)).find(
+    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys')
+  )
+  expect(created?.body).toMatchObject({ provider: 'openai', name: 'work' })
+  expect(await page.content()).not.toContain(KEY_SECRET_CANARY)
+  expect(errors).toEqual([])
+})
+
 type ModelState = {
   connections: {
     connectionRef: string
@@ -1312,17 +1347,11 @@ test('harness accounts list the installed harnesses, reorder them and make one t
   expect(errors).toEqual([])
 })
 
-test('a harness account is picked from its row and saved for the workspace', async ({ page }) => {
+test('a harness row names no account: keys are picked under Providers', async ({ page }) => {
   const errors = await openWorkspaceSettingsHarness(page, 'providers', false, false, true)
   const panel = settingsPanel(page, 'Providers')
-  const account = panel.getByRole('combobox', { name: 'Account for Claude Code' })
-  await expect(account).toHaveValue('')
-  await account.selectOption({ label: 'Work' })
-  await expect(
-    panel.getByRole('status').filter({ hasText: 'now uses the selected account' })
-  ).toBeVisible()
-  await expect(account).toHaveValue('00000000-0000-4000-8000-0000000000d1')
-  // The page says almost nothing: no sentence repeats under each row.
-  await expect(panel.getByText('uses this device’s own sign-in')).toHaveCount(0)
+  await expect(panel.locator('[data-harness-id="claude-code"]')).toBeVisible()
+  await expect(panel.getByRole('combobox', { name: /^Account for / })).toHaveCount(0)
+  await expect(panel.getByText('Use device default')).toHaveCount(0)
   expect(errors).toEqual([])
 })

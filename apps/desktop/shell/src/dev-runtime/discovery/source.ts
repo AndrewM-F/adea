@@ -13,7 +13,7 @@ import { readdirSync, realpathSync, statSync } from 'node:fs'
 
 import { resolveAcpAdapter } from './acp-adapter'
 import { declaredCapabilities, type HarnessFamilySpec } from './families'
-import { readHarnessModels, type ModelListingRunner } from './models'
+import { readHarnessModels, type AcpModelProbe, type ModelListingRunner } from './models'
 import {
   compareVersions,
   resolveExecutable,
@@ -37,6 +37,8 @@ export type LocalDiscoverySourceOptions = {
   driverVersion?: string
   /** Runs a harness's model listing; tests inject a stub, the default spawns the CLI. */
   modelListing?: ModelListingRunner
+  /** Opens the ACP session an ACP harness's models are read from; tests inject a stub. */
+  acpModelProbe?: AcpModelProbe
   /**
    * Settles once `env` is complete; every scan waits for it. The desktop boot passes its login
    * shell PATH import, so a scan started by a GUI launch sees the PATH a terminal would.
@@ -186,6 +188,7 @@ export function createLocalExecutableDiscoverySource(
               executable: resolved.identity,
               env,
               run: options.modelListing,
+              ...(options.acpModelProbe ? { acpProbe: options.acpModelProbe } : {}),
             }).then((models) => ({ ...candidate, models }))
       )
     }
