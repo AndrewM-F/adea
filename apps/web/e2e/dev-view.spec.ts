@@ -934,9 +934,7 @@ test('a deep link with a missing session recovers visibly and the URL converges'
   await expect(page).toHaveURL(/sentinel=keep/)
 })
 
-test('an archived deep link recovers to a live session without hiding the shelf', async ({
-  page,
-}) => {
+test('an archived deep link recovers to a live session', async ({ page }) => {
   test.slow()
   await page.setViewportSize({ width: 1280, height: 900 })
   await openDevView(
@@ -966,108 +964,6 @@ test('projects render as one flat list in projection order without reorder affor
     await expect(row).not.toHaveAttribute('draggable', 'true')
     await expect(row).not.toHaveAttribute('aria-description', /Alt/)
   }
-})
-
-test('the archive shelf restores losslessly and deletes only behind an explicit handoff', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 900 })
-  await openDevView(page, '/?view=dev&devE2e=preserved')
-
-  await page.getByRole('button', { name: /Archived sessions/ }).click()
-  const archiveList = page.getByRole('list', { name: 'Archived sessions', exact: true })
-  const item = archiveList.getByRole('listitem').filter({ hasText: 'Archived discovery' })
-  await expect(item).toBeVisible()
-
-  // The shared row wraps its controls rather than clipping the label at the
-  // narrow viewport. Root-font enlargement is text reflow stress, not browser zoom.
-  for (const width of [1280, 390, 320]) {
-    await page.setViewportSize({ width, height: 900 })
-    if (width === 320) {
-      await page.evaluate(() => {
-        document.documentElement.style.fontSize = '200%'
-      })
-    }
-    const expand = page.getByRole('button', { name: 'Expand contextual sidebar', exact: true })
-    // The crossing can replace the toggle mid-click (the documented lost-click
-    // race), so reopen with bounded retries until the sheet answers and the
-    // row is back in view.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      await expand.click({ timeout: 2_000 }).catch(() => undefined)
-      try {
-        await expect(item).toBeVisible({ timeout: 4_000 })
-        break
-      } catch {
-        // Retry on the live node.
-      }
-    }
-    await expect(item).toBeVisible()
-    // The mobile sheet slides in before it rests; measure only the settled
-    // row so the slide never reads as a clipped label.
-    await expect
-      .poll(async () => (await item.boundingBox())?.x ?? Number.NEGATIVE_INFINITY)
-      .toBeGreaterThanOrEqual(0)
-    const bounds = await item.evaluate((element) => {
-      const row = element.getBoundingClientRect()
-      const controls = [...element.querySelectorAll('button')].map((button) => {
-        const box = button.getBoundingClientRect()
-        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom }
-      })
-      const label = element.querySelector('[data-slot="list-row-label"]')!.getBoundingClientRect()
-      return {
-        left: row.left,
-        right: row.right,
-        width: window.innerWidth,
-        labelWidth: label.width,
-        controls,
-      }
-    })
-    expect(bounds.left).toBeGreaterThanOrEqual(0)
-    expect(bounds.right).toBeLessThanOrEqual(bounds.width)
-    expect(bounds.labelWidth).toBeGreaterThanOrEqual(80)
-    for (const control of bounds.controls) {
-      expect(control.left).toBeGreaterThanOrEqual(bounds.left)
-      expect(control.right).toBeLessThanOrEqual(bounds.right)
-    }
-  }
-  await page.evaluate(() => {
-    document.documentElement.style.removeProperty('font-size')
-  })
-  await page.setViewportSize({ width: 1280, height: 900 })
-
-  // Delete is destructive: it stops at an explicit confirmation step.
-  await item.getByRole('button', { name: 'Delete…' }).click()
-  const confirm = page.getByRole('alertdialog', { name: 'Delete this archived session?' })
-  await expect(confirm).toContainText('Delete this archived session?')
-  await expect(confirm.getByRole('button', { name: 'Keep', exact: true })).toBeFocused()
-  await confirm.getByRole('button', { name: 'Keep' }).click()
-  await expect(item).toBeVisible()
-  await expect(item.getByRole('button', { name: 'Delete…' })).toBeFocused()
-
-  // Restore is lossless and needs no confirmation.
-  await page.keyboard.press('Shift+Tab')
-  await expect(item.getByRole('button', { name: 'Restore' })).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(archiveList.getByRole('listitem')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /Archived sessions/ })).toBeFocused()
-
-  // Re-archive by deep link, then delete: the commit reports the missing
-  // dev.session.delete host contract instead of pretending to succeed.
-  await page.goto('/?view=dev&devE2e=preserved&devSession=fixture-archived')
-  await expect(page.getByRole('region', { name: 'Developer workspace panes' })).toBeVisible({
-    timeout: 60_000,
-  })
-  await page.getByRole('button', { name: /Archived sessions/ }).click()
-  const again = archiveList.getByRole('listitem').filter({ hasText: 'Archived discovery' })
-  await again.getByRole('button', { name: 'Delete…' }).click()
-  await page
-    .getByRole('alertdialog', { name: 'Delete this archived session?' })
-    .getByRole('button', { name: 'Delete', exact: true })
-    .click()
-  await expect(again.getByRole('button', { name: 'Delete…' })).toBeFocused()
-  await expect(
-    page.getByRole('status').filter({ hasText: 'dev.session.delete host contract' }).first()
-  ).toBeVisible()
 })
 
 test('the Dev shell stays keyboard-operable at 200% zoom with reduced motion', async ({ page }) => {

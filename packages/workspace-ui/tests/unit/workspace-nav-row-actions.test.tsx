@@ -232,3 +232,39 @@ test("the first press on a host's placeholder opens its popover or menu", async 
   expect(item).toBeDefined()
   expect(opened).toEqual([])
 })
+
+const projectRow = (id: string) => document.querySelector<HTMLElement>(`[data-project-id="${id}"]`)!
+
+test('projects only: rows list no leaves, select the project and mark the selected one', async () => {
+  const selected: string[] = []
+  const [selectedProjectId, setSelectedProjectId] = createSignal<string | null>('p1')
+  dispose = render(
+    () => (
+      <WorkspaceNav
+        tree={tree}
+        groupBy="status"
+        onGroupByChange={() => undefined}
+        onSelectLeaf={() => undefined}
+        onCreateLeaf={(target) => created.push(target.id)}
+        projectsOnly
+        selectedProjectId={selectedProjectId()}
+        onSelectProject={(target) => {
+          selected.push(target.id)
+          setSelectedProjectId(target.id)
+        }}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  expect(document.querySelectorAll('[data-leaf-id]')).toHaveLength(0)
+  expect(document.querySelectorAll('[data-project-id]')).toHaveLength(10)
+  expect(document.querySelector('[data-slot="workspace-nav-group-by"]')).toBeNull()
+  expect(projectRow('p1').getAttribute('aria-selected')).toBe('true')
+  expect(projectRow('p3').getAttribute('aria-expanded')).toBeNull()
+  projectRow('p3').click()
+  await settle()
+  expect(selected).toEqual(['p3'])
+  expect(projectRow('p3').getAttribute('aria-selected')).toBe('true')
+  expect(projectRow('p1').getAttribute('aria-selected')).not.toBe('true')
+})

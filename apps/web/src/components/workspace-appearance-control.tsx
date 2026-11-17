@@ -10,7 +10,12 @@ const AppearanceControl = lazyComponent(
   { ssr: false, loading: () => <AppearanceLoading /> }
 )
 
-// The Terminal and Code rows load with the panel, not with the top bar.
+// The Global, Terminal and Code rows load with the panel, not with the top bar.
+const GlobalAppearanceRows = lazyComponent<Record<never, never>>(
+  () =>
+    import('@adea-ai/workspace-ui/appearance-rows').then((module) => module.GlobalAppearanceRows),
+  { ssr: false }
+)
 const TerminalAppearanceRows = lazyComponent<{ runtime?: DevRuntimeService }>(
   () =>
     import('@adea-ai/workspace-ui/appearance-rows').then((module) => module.TerminalAppearanceRows),
@@ -112,6 +117,7 @@ export function WorkspaceAppearanceControl() {
         onClose={() => setOpen(false)}
         tab={panelTab()}
         onTabChange={setPanelTab}
+        globalRows={<GlobalAppearanceRows />}
         terminalRows={<TerminalAppearanceRows runtime={panelRuntime()} />}
         codeRows={<CodeAppearanceRows />}
       />

@@ -303,6 +303,7 @@ export const devOperationMetadata = {
   'dev.session.cancelHarness': { capabilities: capabilities35, resource: resource10 },
   'dev.session.create': { capabilities: capabilities35, resource: null },
   'dev.session.attachRemote': { capabilities: capabilities36, resource: null },
+  'dev.session.delete': { capabilities: capabilities35, resource: resource10 },
   'dev.session.events': { capabilities: capabilities36, resource: resource10 },
   'dev.session.history': { capabilities: capabilities36, resource: resource10 },
   'dev.session.followUps': { capabilities: capabilities35, resource: resource10 },

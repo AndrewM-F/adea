@@ -42,6 +42,7 @@ describe('Adea settings sections', () => {
       'privacy-data',
       'device-sync',
       'permissions',
+      'archived-sessions',
     ])
     expect(Object.keys(workspaceScopedSettingsSections)).toEqual([
       'workspace-general',
@@ -67,6 +68,12 @@ describe('Adea settings sections', () => {
     expect(settingsSections.indexOf('device-sync')).toBe(
       settingsSections.indexOf('privacy-data') + 1
     )
+  })
+
+  test('Archived sessions closes Data & access, after Permissions', () => {
+    expect(settingsSectionGroups['archived-sessions']).toBe('Data & access')
+    expect(settingsSectionLabels['archived-sessions']).toBe('Archived sessions')
+    expect(settingsSections.at(-1)).toBe('archived-sessions')
   })
 
   test('Source control sits in Workflows, after Agents', () => {

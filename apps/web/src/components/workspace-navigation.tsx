@@ -56,6 +56,7 @@ import type { WorkspaceSummary } from '@adea-ai/types'
 import { AGENT_THREADS_OVERLAY_QUERY } from '@adea-ai/workspace-ui/agent-threads-layout'
 import type { DevHarnessTerminalLaunch } from '../lib/dev-harness-terminal'
 import { answerWorkspaceMembershipLocally } from '../lib/device-local-bootstrap'
+import { sessionNameFor } from '../lib/session-name'
 import type { DevSessionChatTarget } from './dev-session-chat'
 import type {
   UsageLimitAccount,
@@ -1478,6 +1479,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     active: () => view() === 'dev',
     onShareProject: projectShare.open,
   })
+  // Settings › Archived sessions names each project group from the same list.
+  const devProjectNames = createMemo(
+    () => new Map((devNavHost.projects ?? []).map((project) => [project.id, project.name]))
+  )
 
   // The active workspace's accent themes the whole app while it is active
   // (ADR 0011): it overrides the appearance accent, and a workspace without
@@ -2106,6 +2111,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
               onSignOut={() => void props.account.onSignOut()}
               onSwitchWorkspace={(next) => switchToWorkspace(next)}
               permissionsService={isDesktopRuntime() ? desktopMacPermissionsService : undefined}
+              projectNames={devProjectNames()}
+              sessionTitle={sessionNameFor}
               services={props.services}
               workspace={workspace()}
               workspaces={orderedWorkspaces()}

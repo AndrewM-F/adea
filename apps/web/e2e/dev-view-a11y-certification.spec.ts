@@ -107,7 +107,7 @@ test('cert 2.5.8: sidebar disclosure rows and drag strips meet the 24px target m
   // open it from the keyboard with its toolbar control; a click would be a no-op
   // or a collapse if the slot were already open.
   const leftToggle = page.getByRole('button', { name: 'Expand left utility sidebar' })
-  const leftStrip = page.getByRole('separator', { name: 'Resize left utility pane' })
+  const leftStrip = page.getByRole('separator', { name: 'Resize Projects and Files' })
   await expect(leftToggle).toHaveAttribute('aria-expanded', 'false')
   await expect(leftStrip).toHaveCount(0)
   await leftToggle.focus()
@@ -120,7 +120,7 @@ test('cert 2.5.8: sidebar disclosure rows and drag strips meet the 24px target m
 
   const strips = [
     { label: 'Resize workspace navigation', axis: 'width' as const },
-    { label: 'Resize left utility pane', axis: 'width' as const },
+    { label: 'Resize Projects and Files', axis: 'height' as const },
     { label: 'Resize right utility pane', axis: 'width' as const },
     { label: 'Resize workspace panes', axis: 'width' as const },
   ]
@@ -131,7 +131,7 @@ test('cert 2.5.8: sidebar disclosure rows and drag strips meet the 24px target m
       const style = getComputedStyle(element, '::after')
       const box = element.getBoundingClientRect()
       return {
-        lineWidth: Math.round(box.width),
+        lineWidth: Math.round(Math.min(box.width, box.height)),
         hitWidth: Number.parseFloat(style.width),
         hitHeight: Number.parseFloat(style.height),
       }
@@ -148,26 +148,14 @@ test('cert 2.5.8: narrow-viewport controls keep 24px targets without overlap', a
   await page.setViewportSize({ width: 320, height: 900 })
   await openDevView(page)
 
-  // At the narrow end the sidebar is a sheet overlay. Open it for the archive
-  // shelf check, then close it: while the sheet is up the topbar sits under
-  // the overlay legitimately (modal context), so the toggle's own geometry is
-  // measured with the sheet dismissed.
+  // At the narrow end the sidebar is a sheet overlay. Open it, then close it:
+  // while the sheet is up the topbar sits under the overlay legitimately (modal
+  // context), so the toggle's own geometry is measured with the sheet dismissed.
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   if (!(await sidebar.isVisible().catch(() => false))) {
     await page.getByRole('button', { name: /Expand contextual sidebar/ }).click()
     await expect(sidebar).toBeVisible()
   }
-
-  // The archive shelf's ghost disclosure is a published small size; the repo
-  // hook lifts it to the minimum.
-  const shelfToggle = page.getByRole('button', { name: /archived sessions/i })
-  await expect(shelfToggle).toBeVisible()
-  const shelfBox = await shelfToggle.boundingBox()
-  expect(shelfBox, 'archive shelf disclosure should render').not.toBeNull()
-  expect(
-    Math.min(shelfBox!.width, shelfBox!.height),
-    'archive shelf pointer target minimum'
-  ).toBeGreaterThanOrEqual(24)
 
   // Close the sheet and measure the topbar context toggle in the base state.
   await page.keyboard.press('Escape')

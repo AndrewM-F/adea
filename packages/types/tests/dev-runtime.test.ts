@@ -137,7 +137,7 @@ describe('Dev Runtime operation registry', () => {
     // The project picker adds dev.project.browse (folder typeahead) and dev.project.createNew (New
     // project), both ported from T3 Code.
     // Main adds six operations and quick open adds dev.files.find.
-    expect(devOperations).toHaveLength(279)
+    expect(devOperations).toHaveLength(280)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({

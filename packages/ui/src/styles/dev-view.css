@@ -81,13 +81,6 @@
   padding-block: 0.375rem;
 }
 
-/* WCAG 2.5.8 (24px minimum target): the archive shelf's ghost disclosure
-   button measures under 24px tall inside its row. Lift the hit target to the
-   minimum; the row keeps its rendered height. */
-.dev-sidebar [aria-controls='dev-archive-shelf-content'] {
-  min-block-size: 1.5rem;
-}
-
 .dev-center {
   /* The space around and between the center's surfaces, and their corner. Half
      the gap is the center's own padding and half belongs to each surface, so
@@ -181,33 +174,46 @@
   visibility: hidden;
 }
 
-/* Optional tabs (Appearance): the strip sits above the pane layout, which takes the rest. */
-.dev-center-panes[data-tabs] {
+/* The center and, in the horizontal layout, the selected project's session tabs above it. */
+.dev-center-column {
   display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
+  flex-direction: column;
+  background: var(--card);
 }
 
-.dev-center-panes[data-tabs] > [data-slot='split-layout'] {
-  flex: 1 1 0;
-  height: auto;
+.dev-workspace--right-full .dev-center-column {
+  display: none;
 }
 
-.dev-tab-strip {
+/* Session tabs (Appearance › Global › Horizontal). The panes below are cards with their own
+   border, so the strip draws no rule. */
+.dev-session-tabs {
   display: flex;
   flex: none;
   align-items: center;
   gap: 0.25rem;
   min-width: 0;
-  /* The panes below are cards with their own border, so the strip draws no rule. */
-  padding: 0.125rem 0.25rem 0.25rem;
+  padding: 0.375rem 0.375rem 0;
 }
 
-.dev-tab-strip > [data-slot='tabs'] {
+.dev-session-tabs > [data-slot='tabs'] {
+  min-width: 0;
+  overflow-x: auto;
   scrollbar-width: none;
+}
+
+.dev-session-tabs [data-slot='tabs-trigger'] {
+  max-width: 14rem;
+}
+
+.dev-session-tabs [data-slot='tabs-trigger'] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Domain icon/label composition inside the shared stable pane header. */
@@ -258,18 +264,6 @@
   overflow: visible;
 }
 
-.dev-utility--size-240 {
-  --dev-utility-size: 15rem;
-}
-
-.dev-utility--size-336 {
-  --dev-utility-size: 21rem;
-}
-
-.dev-utility--size-384 {
-  --dev-utility-size: 24rem;
-}
-
 .dev-utility--right {
   grid-template-columns: var(--rail-width, 3.5rem) minmax(0, 1fr);
   border-inline-start: 1px solid var(--border);
@@ -277,39 +271,13 @@
 
 /* The right pane resizes freely, with no widest width: it only gives way so the
    centre keeps a 6rem sliver (and the pane stays reachable), once the workspace
-   body, less the sidebar and an open left pane, has no more room. It stops at
+   body, less the sidebar, has no more room. It stops at
    15rem (the rail and a narrow body). Below 70rem the pane is an overlay with its
    own width. */
 @media (min-width: 70.0625rem) {
   .dev-utility--right {
-    --dev-left-utility-taken: 0rem;
-    max-width: max(
-      15rem,
-      calc(100% - var(--dev-context-sidebar-width, 13rem) - var(--dev-left-utility-taken) - 6rem)
-    );
+    max-width: max(15rem, calc(100% - var(--dev-context-sidebar-width, 13rem) - 6rem));
   }
-
-  .dev-utility--left.dev-utility--size-240 ~ .dev-utility--right {
-    --dev-left-utility-taken: 15rem;
-  }
-
-  .dev-utility--left.dev-utility--size-336 ~ .dev-utility--right {
-    --dev-left-utility-taken: 21rem;
-  }
-
-  .dev-utility--left.dev-utility--size-384 ~ .dev-utility--right {
-    --dev-left-utility-taken: 24rem;
-  }
-
-  .dev-utility--left:not(.dev-utility--size-240, .dev-utility--size-336, .dev-utility--size-384)
-    ~ .dev-utility--right {
-    --dev-left-utility-taken: 18rem;
-  }
-}
-
-.dev-utility--left {
-  grid-template-columns: minmax(0, 1fr);
-  border-inline-end: 1px solid var(--border);
 }
 
 .dev-utility > .dev-utility-splitter {
@@ -334,6 +302,64 @@
 .dev-sidebar [data-corvu-resizable-root] {
   z-index: var(--z-docked);
   cursor: pointer;
+}
+
+/* The Dev sidebar stacks Projects over Files / Source control in a vertical Resizable group (the
+   split is kept per device); each section scrolls on its own. Without the Files
+   section Projects fills the sidebar. */
+/* The split fills the sidebar's content slot edge to edge: each half pads and scrolls on its own.
+   The mobile sheet renders the same slot outside .dev-sidebar, so the rule keys on the split. */
+[data-slot='sidebar-nav-content']:has(> .dev-sidebar-split) {
+  overflow: hidden;
+  padding: 0;
+}
+
+.dev-sidebar-split {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.dev-sidebar-split__section {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.dev-sidebar-split__section[data-sidebar-section='projects'] {
+  overflow-y: auto;
+  padding: 0.5rem;
+}
+
+.dev-sidebar-split__section[data-sidebar-section='files'] {
+  overflow: hidden;
+}
+
+.dev-sidebar-files {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* The Files / Source control switch heads the section; the collapse button sits at its
+   trailing edge. */
+.dev-sidebar-files__heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.375rem;
+  border-block-end: 1px solid var(--border);
+}
+
+.dev-sidebar-files__heading > .dev-utility__selector {
+  min-width: 0;
+  flex: 1;
 }
 
 /* WCAG 2.5.8 (24px minimum target): every drag strip accepts the pointer
@@ -387,16 +413,8 @@
   overflow: hidden;
 }
 
-/* Files / Source control switcher: one opaque strip with borderless segments, after Terax's
-   sidebar rail. The active segment uses the side rail's accent tint. */
-.dev-utility__file-source-selector {
-  width: 100%;
-  flex: none;
-  padding: 0.25rem 0.375rem;
-  border-block-start: 1px solid var(--border);
-  background: var(--muted);
-}
-
+/* Files / Source control switch: borderless segments, after Terax's sidebar rail. The active
+   segment uses the side rail's accent tint. */
 .dev-utility__selector {
   display: flex;
   gap: 0.25rem;
@@ -516,7 +534,6 @@
 
 .dev-workspace--right-full .dev-sidebar,
 .dev-workspace--right-full .dev-center,
-.dev-workspace--right-full .dev-utility--left,
 .dev-workspace--right-full .dev-utility-splitter {
   display: none;
 }
@@ -543,12 +560,6 @@
   .dev-utility--right {
     inset-inline-end: 0;
     transform: translateX(105%);
-    box-shadow: var(--shadow-lg);
-  }
-
-  .dev-utility--left {
-    inset-inline-start: 0;
-    transform: translateX(-105%);
     box-shadow: var(--shadow-lg);
   }
 

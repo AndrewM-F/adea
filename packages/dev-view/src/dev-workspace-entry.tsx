@@ -11,12 +11,7 @@
  * See NOTICE and docs/research/dev-view-donor-audit.md.
  */
 import type { TerminalAgentTools } from './terminal/adea-view'
-import {
-  browserStorage,
-  useWorkspaceState,
-  workspaceStore,
-  wideViewportAtLoad,
-} from '@adea-ai/state'
+import { useWorkspaceState, workspaceStore, wideViewportAtLoad } from '@adea-ai/state'
 import type {
   DevCapability,
   DevUtilityPane,
@@ -51,6 +46,7 @@ import {
   getOwner,
   lazy,
   onCleanup,
+  on,
   onMount,
   runWithOwner,
   untrack,
@@ -82,27 +78,11 @@ import {
   type DevLayoutState,
 } from './layout/operations'
 import type { LayoutStorage } from './layout/storage'
-import {
-  MAX_DEV_TABS,
-  addTab,
-  closeTab as closeTabOf,
-  devTabsEnabled,
-  initialTabSet,
-  leavesOf,
-  neighborTabId,
-  readTabSet,
-  selectTab,
-  summarizeTab,
-  tabSetStorageKey,
-  writeTabSet,
-  type DevTabLayout,
-  type DevTabSet,
-} from './layout/tabs'
+import { devSessionTabsOn } from './layout/session-layout'
 import type { DevProjectNames, DevRuntimeService, DevWorkspaceProjection } from './platform'
 import type { CanonicalRuntimeBinding } from './utility-context'
 import { createSharedDevUtilityOwner, type SharedDevUtilityOwner } from './utility-owner'
-import { defaultLeftUtilitySize, utilityPaneById } from './utility-preferences'
-import { UtilityResizeHandle } from './utility-resize-handle'
+import { utilityPaneById } from './utility-preferences'
 import type { TerminalStreamSocket } from './terminal/transport'
 import type { ShellObservation } from './terminal/blocks'
 import type { OpenTerminalOptions } from './terminal/open-terminal'
@@ -128,7 +108,7 @@ import {
   type DevSelection,
   type DevSelectionReason,
 } from './selection'
-import { ArchiveShelf } from './sidebar/archive-shelf'
+import { archivedSessionsRevision } from './archived-sessions'
 import {
   devBindingsFromProjection,
   type DevNavBinding,
@@ -158,7 +138,12 @@ import {
   type EditorPanesState,
 } from './editor/editor-panes'
 import type { EditorTabsState } from './editor/editor-tabs'
-import { DevWorkspaceSidebar, type DevWorkspaceNavHost } from './sidebar/dev-workspace-sidebar'
+import {
+  DevWorkspaceSidebar,
+  type DevSessionTabsApi,
+  type DevWorkspaceNavHost,
+} from './sidebar/dev-workspace-sidebar'
+import { filesSection, setFilesSection } from './sidebar/files-section'
 import { agentPathMention, dispatchInsertText, findInsertTextReceiver } from './insert-text'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -166,9 +151,6 @@ import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 // Keep the sidebar and runtime controls independent of the central split
 // renderer. Its resize dependency is loaded when the panes actually mount.
-const DevTabStrip = lazy(() =>
-  import('./layout/tab-strip').then((module) => ({ default: module.DevTabStrip }))
-)
 const DevLayoutView = lazy(() =>
   import('./layout/layout-view').then((module) => ({ default: module.DevLayoutView }))
 )
@@ -645,35 +627,21 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
 
   onMount(() => {
-    if (props.projects !== undefined) {
-      utilityOwner.setArchiveShelfFixture(
-        props.projects.flatMap((project) =>
-          project.sessions
-            .filter((session) => session.state === 'archived')
-            .map((session) => ({
-              id: session.id,
-              projectId: project.id,
-              title: session.title,
-              archivedAt: 'fixture',
-              ...(typeof session.generation === 'number' ? { generation: session.generation } : {}),
-            }))
-        )
-      )
-      return
-    }
+    if (props.projects !== undefined) return
     const ready = props.runtime.ready
     if (ready) {
       void ready.then(() => {
         setRuntimeBindingReady(true)
-        void utilityOwner.refreshArchiveShelf()
         return loadProjection()
       })
     } else {
       setRuntimeBindingReady(true)
-      void utilityOwner.refreshArchiveShelf()
       void loadProjection()
     }
   })
+  // Settings › Archived sessions restores and deletes over the same runtime: a restored
+  // session shows up in the sidebar at once.
+  createEffect(on(archivedSessionsRevision, () => void loadProjection(), { defer: true }))
 
   const capabilityOf = (pane: DevUtilityPane) => capabilities().get(PANE_CAPABILITY[pane])
   /** The scope the capability map on screen was read for. */
@@ -928,6 +896,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
 
   const visiblePaneOf = (side: 'left' | 'right') =>
     utilityPreferences().find((item) => item.side === side && item.visible)
+  /** The sidebar's Files section: open and showing Files or Source control, kept per device. */
+  const filesPane = () => {
+    const section = filesSection()
+    return section.open
+      ? utilityPreferences().find((item) => item.side === 'left' && item.pane === section.pane)
+      : undefined
+  }
   const panesOfSide = (side: 'left' | 'right') =>
     utilityPreferences()
       .filter((item) => item.side === side)
@@ -961,167 +936,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     return next
   }
 
-  // ── Tabs (Appearance, off by default) ──────────────────────────────────────
-  // The layout above is always the showing tab's; the set keeps the others. With tabs off
-  // nothing below runs and the center is the one layout it always was.
-  const tabsOn = () => devTabsEnabled() && !fixtureMode()
-  const [tabSet, setTabSet] = createSignal<DevTabSet>(initialTabSet())
-  const tabStorage = (): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined =>
-    props.storage ?? browserStorage()
-  const tabStorageKey = createMemo(() => {
-    const scope = activeScope()
-    const projectId = selectedProject()
-    const runtimeSessionId = selectedSession()
-    return scope && projectId && runtimeSessionId
-      ? tabSetStorageKey(scope, projectId, runtimeSessionId)
-      : undefined
-  })
-  createEffect(() => {
-    const key = tabStorageKey()
-    const set = key && tabsOn() ? readTabSet(tabStorage(), key) : initialTabSet()
-    // New pane ids are numbered above every saved tab's, as they are above the showing layout's.
-    for (const tab of set.tabs)
-      if (tab.center)
-        nextPaneId = Math.max(
-          nextPaneId,
-          highestPaneIdNumber(createLayoutState<PaneLeaf>(tab.center))
-        )
-    setTabSet(set)
-  })
-  const liveTabLayout = (): DevTabLayout => ({
-    center: layout().center,
-    focusTargetId: layout().focusedLeafId,
-  })
-  const commitTabs = (set: DevTabSet, show?: DevTabLayout) => {
-    setTabSet(set)
-    const key = tabStorageKey()
-    if (key) writeTabSet(tabStorage(), key, set)
-    if (!show) return
-    const restored = normalizeLayout(createLayoutState<PaneLeaf>(show.center))
-    const next = { ...restored, focusedLeafId: show.focusTargetId ?? restored.focusedLeafId }
-    nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(next))
-    setLayout(next)
-    schedulePreferences(next)
-  }
-  /**
-   * A tab that stops showing loses its Reopen pane history, so the terminals only that history
-   * could bring back are ended, as they are when a split or move clears it.
-   */
-  const endUndoneTerminals = () => {
-    const live = layout()
-    if (live.closed.length > 0) endTerminalsLeftBehind(live, { ...live, closed: [] })
-  }
-  /**
-   * Opens a tab holding one pane and shows it. Returns the pane's id, or undefined at the limit.
-   * A terminal tab starts on the empty pane a new terminal fills.
-   */
-  const openTab = (pane: 'terminal' | 'editor' = 'terminal'): string | undefined => {
-    if (
-      firstUnsaved(
-        editorPanes(),
-        listLeaves(layout().center).map((leaf) => leaf.id)
-      )
-    ) {
-      setAnnouncement('Save or discard the open changes first')
-      return undefined
-    }
-    if (tabSet().tabs.length >= MAX_DEV_TABS) {
-      setAnnouncement('Close a tab to open another.')
-      return undefined
-    }
-    const suffix = ++nextPaneId
-    const id = pane === 'editor' ? `dev-editor-${suffix}` : `dev-placeholder-${suffix}`
-    endUndoneTerminals()
-    commitTabs(addTab(tabSet(), liveTabLayout()), { center: { kind: 'leaf', id, pane } })
-    setTerminalCloseOutcome(undefined)
-    return id
-  }
-  const showTab = (id: string): boolean => {
-    if (
-      firstUnsaved(
-        editorPanes(),
-        listLeaves(layout().center).map((leaf) => leaf.id)
-      )
-    ) {
-      setAnnouncement('Save or discard the open changes first')
-      return false
-    }
-    const change = selectTab(tabSet(), id, liveTabLayout())
-    if (!change) return false
-    endUndoneTerminals()
-    commitTabs(change.set, change.show)
-    setTerminalCloseOutcome(undefined)
-    focusPaneElement(layout().focusedLeafId, { typing: true })
-    return true
-  }
-  /** Closing a tab closes its panes one by one, under the same rule as closing them by hand. */
-  const closeTab = (id: string) => {
-    const live = layout()
-    const result = closeTabOf(tabSet(), id, liveTabLayout())
-    if (!result) return
-    const closed = result.closed
-      ? result.show
-        ? live
-        : createLayoutState<PaneLeaf>(result.closed)
-      : undefined
-    if (closed) {
-      const leaves = listLeaves(closed.center)
-      const unsaved = firstUnsaved(
-        editorPanes(),
-        leaves.map((leaf) => leaf.id)
-      )
-      if (unsaved) {
-        if (id !== tabSet().activeId && !showTab(id)) return
-        setEditorPanes((state) =>
-          updateEditorPane(state, unsaved.leafId, (tabs) => activateEditorTab(tabs, unsaved.key))
-        )
-        updateLayout((state) => focusPane(state, unsaved.leafId))
-        setAnnouncement('Save or discard the open changes first')
-        return
-      }
-      // The session's primary terminal ends under the last-pane rule.
-      let state = closed
-      for (const leaf of listLeaves(closed.center)) {
-        const before = state
-        state = closePane(state, leaf.id, () => `dev-placeholder-${++nextPaneId}`)
-        maybeTerminateClosedTerminal(before, leaf)
-      }
-    }
-    commitTabs(result.set, result.show)
-    // Every other terminal of the tab has no pane left anywhere, so it is ended too. The check
-    // runs after the tab is gone from the screen.
-    if (closed)
-      endTerminalsLeftBehind(
-        closed,
-        createLayoutState<PaneLeaf>({
-          kind: 'leaf',
-          id: `dev-placeholder-${++nextPaneId}`,
-          pane: 'terminal',
-        })
-      )
-    if (result.show) focusPaneElement(layout().focusedLeafId, { typing: true })
-    setAnnouncement('Tab closed')
-  }
-  const tabItems = createMemo(() => {
-    const set = tabSet()
-    return set.tabs.map((tab) => ({
-      id: tab.id,
-      summary:
-        tab.id === set.activeId || !tab.center
-          ? summarizeTab(layout().center, layout().focusedLeafId)
-          : summarizeTab(tab.center, tab.focusTargetId),
-    }))
-  })
-  /** This machine's CLI agents, for the New tab menu. */
-  const listTabHarnesses = async () => {
-    const scope = activeScope()
-    if (!scope) return []
-    const { listLaunchableHarnesses } = await import('./terminal/harness-launch')
-    return listLaunchableHarnesses({
-      execute: (command) => props.runtime.execute(command),
-      scope,
-    })
-  }
   /** A command to run in a terminal as it opens: the agent picked for a new tab. */
   const [initialCommands, setInitialCommands] = createSignal<ReadonlyMap<string, string>>(new Map())
   /**
@@ -1457,20 +1271,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (chatShown()) setSessionSurface(sessionId, 'terminal')
     return true
   }
-  /**
-   * Where a new terminal goes: the empty terminal pane when there is one; otherwise, with tabs
-   * on, a new tab; otherwise beside the focused pane (undefined). False when no tab can open.
-   */
-  const newTerminalLeafId = (): string | undefined | false => {
-    const empty = emptyTerminalLeafId()
-    if (empty || !tabsOn()) return empty
-    return openTab() ?? false
-  }
   const newTerminalFromShortcut = (direction?: 'row' | 'column', initialCommand?: string) => {
     if (!terminalFromShortcut()) return
-    // A split names its side, so it stays in the tab; a new terminal takes a tab of its own.
-    const leafId = direction ? emptyTerminalLeafId() : newTerminalLeafId()
-    if (leafId === false) return
+    const leafId = emptyTerminalLeafId()
     void startTerminal('device-default', leafId, leafId ? undefined : direction, initialCommand)
   }
   const newAgentTerminalFromShortcut = () => {
@@ -1478,8 +1281,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const projectId = selectedProject()
     const runtimeSessionId = selectedSession()
     if (!scope || !projectId || !runtimeSessionId || !terminalFromShortcut()) return
-    const leafId = newTerminalLeafId()
-    if (leafId === false) return
+    const leafId = emptyTerminalLeafId()
     void openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId)
   }
   /**
@@ -1556,38 +1358,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       if (moveFocus) focusPaneElement(target)
       return
     }
-    // With tabs on a file opens in a tab of its own: the tab that already holds the editor, or
-    // a new one. At the tab limit it opens beside the focused pane as before.
-    if (tabsOn()) {
-      const editorTab = tabSet().tabs.find(
-        (tab) => tab.center && leavesOf(tab.center).some((leaf) => leaf.pane === 'editor')
-      )
-      if (editorTab && showTab(editorTab.id)) {
-        const leaf = listLeaves(layout().center).find((candidate) => candidate.pane === 'editor')
-        if (leaf) {
-          setEditorPanes((state) =>
-            focusEditorPane(
-              updateEditorPane(state, leaf.id, (tabs) => openEditorTab(tabs, file, tabOptions)),
-              leaf.id
-            )
-          )
-          updateLayout((state) => focusPane(state, leaf.id))
-          focusPaneElement(leaf.id)
-        }
-        return
-      }
-      const leafId = openTab('editor')
-      if (leafId) {
-        setEditorPanes((state) =>
-          focusEditorPane(
-            updateEditorPane(state, leafId, (tabs) => openEditorTab(tabs, file, tabOptions)),
-            leafId
-          )
-        )
-        focusPaneElement(leafId)
-        return
-      }
-    }
     const suffix = ++nextPaneId
     const leafId = `dev-editor-${suffix}`
     setEditorPanes((state) =>
@@ -1614,14 +1384,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const editorLeafIds = listLeaves(layout().center)
       .filter((leaf) => leaf.pane === 'editor')
       .map((leaf) => leaf.id)
-    const retainedLeafIds = [...editorLeafIds]
-    for (const tab of tabSet().tabs) {
-      if (tab.center) {
-        retainedLeafIds.push(...listLeaves(tab.center).map((leaf) => leaf.id))
-      }
-    }
     setEditorPanes((state) => {
-      const live = pruneEditorPanes(state, retainedLeafIds)
+      const live = pruneEditorPanes(state, editorLeafIds)
       return editorLeafIds.includes(focusedId) ? focusEditorPane(live, focusedId) : live
     })
   })
@@ -1630,34 +1394,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const openEditorPathFor = (worktreeId: string | undefined): string | undefined => {
     const file = activeEditorFile()
     return file !== undefined && file.worktreeId === worktreeId ? file.relativePath : undefined
-  }
-  const collapseSide = (side: 'left' | 'right', options: { focusCenter?: boolean } = {}) => {
-    const expected = selectedCanonicalBinding() ?? null
-    if (side === 'right') utilityOwner.collapseRightUtility(expected)
-    else
-      utilityOwner.updateUtilityPreferences(
-        (items) => items.map((item) => (item.side === side ? { ...item, visible: false } : item)),
-        expected
-      )
-    setAnnouncement(`${side === 'left' ? 'Left' : 'Right'} utility slot collapsed`)
-    if (options.focusCenter !== false) {
-      requestAnimationFrame(() => document.getElementById('dev-center')?.focus())
-    }
-  }
-  /** One-click toolbar toggle: opens the group, switches to it, or collapses. */
-  const toggleUtilityGroup = (panes: readonly DevUtilityPane[]) => {
-    const side = utilityPaneById.get(panes[0]!)!.side
-    const current = visiblePaneOf(side)
-    if (!current) {
-      showPane(panes[0]!)
-      setAnnouncement(`${side === 'left' ? 'Left' : 'Right'} utility slot opened`)
-      return
-    }
-    if (panes.includes(current.pane)) {
-      collapseSide(side, { focusCenter: false })
-      return
-    }
-    showPane(panes.find((pane) => pane !== current.pane) ?? panes[0]!)
   }
   /**
    * The bundled utility sidebar's single toggle: browser, devices, agents,
@@ -1668,17 +1404,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const wasOpen = Boolean(visiblePaneOf('right'))
     utilityOwner.toggleRightUtility(selectedCanonicalBinding() ?? null)
     setAnnouncement(`Right utility slot ${wasOpen ? 'collapsed' : 'opened'}`)
-  }
-  const setPaneSize = (pane: DevUtilityPane, size: number) => {
-    utilityOwner.setUtilityPaneSize(pane, size, selectedCanonicalBinding() ?? null)
-  }
-
-  const restoreFromArchive = async (runtimeSessionId: string) => {
-    if (!(await utilityOwner.restoreArchivedSession(runtimeSessionId))) return
-    setAnnouncement(
-      fixtureMode() ? 'Archived session restored (fixtures)' : 'Archived session restored'
-    )
-    await loadProjection()
   }
 
   let restoredPreferenceRevision = 0
@@ -1776,19 +1501,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         newSession: () => {
           if (selectedProject()) openNewSessionPanel?.(selectedProject())
         },
-        focusNeighborTab: (step) => {
-          if (!tabsOn() || chatShown()) return false
-          const id = neighborTabId(tabSet(), step)
-          return id !== undefined && showTab(id)
-        },
-        focusTabAt: (index) => {
-          if (!tabsOn() || chatShown()) return false
-          const id = tabSet().tabs[index]?.id
-          if (id === undefined) return false
-          showTab(id)
-          return true
-        },
+        // In the horizontal layout the tabs are the selected project's sessions.
+        focusNeighborTab: (step) =>
+          devSessionTabsOn() ? (sessionTabs?.selectNeighbor(step) ?? false) : false,
+        focusTabAt: (index) =>
+          devSessionTabsOn() ? (sessionTabs?.selectAt(index) ?? false) : false,
         quickOpen: () => {
+          setFilesSection({ open: true, pane: 'files' })
           showPane('files')
           if (openQuickOpen) openQuickOpen()
           else quickOpenPending = true
@@ -1830,6 +1549,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   let openNewWorktree: (() => void) | undefined
   const addProjectFromEmptyState = () => openAddProjectPanel?.()
   let openNewSessionPanel: ((projectId: string) => void) | undefined
+  /** The horizontal layout's session tabs, registered by the sidebar that owns them. */
+  let sessionTabs: DevSessionTabsApi | undefined
+  const [sessionTabsMount, setSessionTabsMount] = createSignal<HTMLElement>()
+  /** The selected project's main checkout, which Files shows while no session is selected. */
+  const [projectCheckoutId, setProjectCheckoutId] = createSignal<string>()
+  /** The worktree Files and Source control show: the session's, else the project's checkout. */
+  const filesWorktreeId = () =>
+    selectedSessionWorktreeId() ?? (selectedSession() ? undefined : projectCheckoutId())
 
   // No project or session to run in: the center is the one standard placeholder,
   // not a terminal pane with chrome around an empty state. A runtime that is
@@ -2010,9 +1737,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
 
   const leftUtilityToggleControl = () => {
-    // Captures visiblePaneOf from the component scope.
+    // Captures filesPane from the component scope.
     // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const open = () => Boolean(visiblePaneOf('left'))
+    const open = () => Boolean(filesPane())
     return (
       <ActionButton
         type="button"
@@ -2022,7 +1749,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         tooltip={open() ? 'Collapse left utility sidebar' : 'Expand left utility sidebar'}
         aria-label={open() ? 'Collapse left utility sidebar' : 'Expand left utility sidebar'}
         aria-expanded={open()}
-        onClick={() => toggleUtilityGroup(['files', 'source_control'])}
+        onClick={() => setFilesSection({ open: !open() })}
       >
         <FolderTree aria-hidden="true" />
       </ActionButton>
@@ -2068,11 +1795,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     })
   }
   const closeLeaf = (leafId: string): string => {
-    // The last pane of a tab takes the tab with it, while another tab remains to show.
-    if (tabsOn() && tabSet().tabs.length > 1 && countLeaves(layout().center) === 1) {
-      closeTab(tabSet().activeId)
-      return layout().focusedLeafId
-    }
     const stateBefore = layout()
     const closedLeaf = listLeaves(stateBefore.center).find((leaf) => leaf.id === leafId)
     if (closedLeaf?.pane === 'editor') {
@@ -2271,21 +1993,35 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               </Text>
             ) : undefined
           }
-          footer={
-            <ArchiveShelf
-              state={utilityOwner.archiveShelf()}
-              onExpanded={(expanded) => {
-                // Opening the shelf is the moment to read it: a list that never finished (the
-                // runtime was still starting, or the scope moved) loads again here.
-                if (expanded && !fixtureMode() && utilityOwner.archiveShelf().status !== 'ready')
-                  void utilityOwner.refreshArchiveShelf()
-              }}
-              handoffMessage={utilityOwner.archiveHandoffMessage()}
-              onRestore={(id) => void restoreFromArchive(id)}
-              onRequestDelete={utilityOwner.requestArchiveDelete}
-              onCancelDelete={utilityOwner.cancelArchiveDelete}
-              onConfirmDelete={utilityOwner.confirmArchiveDelete}
-            />
+          filesPanel={
+            <Show when={filesPane()}>
+              <FileSourceControlSlot
+                panes={panesOfSide('left')}
+                visiblePane={filesPane()}
+                runtime={props.runtime}
+                runtimeSessionId={selectedSession() || undefined}
+                sessionWorktreeId={filesWorktreeId()}
+                location={selectedLocation()}
+                scope={activeScope()}
+                openPath={openEditorPathFor(filesWorktreeId())}
+                followFolder={focusedTerminalFolder()}
+                externalOpen={props.externalOpen}
+                capabilityOf={capabilityOf}
+                onShow={(pane) => {
+                  if (pane === 'files' || pane === 'source_control') setFilesSection({ pane })
+                  showPane(pane)
+                }}
+                onCollapse={() => {
+                  setFilesSection({ open: false })
+                  setAnnouncement('Files collapsed')
+                  requestAnimationFrame(() => document.getElementById('dev-center')?.focus())
+                }}
+                onOpenFile={openFileInEditorLeaf}
+                recentPaths={recentFiles().get(filesWorktreeId() ?? '') ?? []}
+                registerQuickOpen={registerQuickOpen}
+                onAddToAgent={addPathToAgent}
+              />
+            </Show>
           }
           pickFolder={props.pickFolder}
           openInEditor={props.openInEditor}
@@ -2305,187 +2041,155 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           registerNewSession={(open) => {
             openNewSessionPanel = open
           }}
+          sessionTabsMount={devSessionTabsOn() ? sessionTabsMount() : undefined}
+          registerSessionTabs={(api) => {
+            sessionTabs = api
+          }}
+          onProjectCheckoutChange={setProjectCheckoutId}
         />
 
-        <Show when={visiblePaneOf('left')}>
-          <FileSourceControlSlot
-            side="left"
-            panes={panesOfSide('left')}
-            visiblePane={visiblePaneOf('left')}
-            runtime={props.runtime}
-            runtimeSessionId={selectedSession() || undefined}
-            sessionWorktreeId={selectedSessionWorktreeId()}
-            location={selectedLocation()}
-            scope={activeScope()}
-            openPath={openEditorPathFor(selectedSessionWorktreeId())}
-            followFolder={focusedTerminalFolder()}
-            externalOpen={props.externalOpen}
-            capabilityOf={capabilityOf}
-            onShow={showPane}
-            onCollapse={() => collapseSide('left')}
-            onResize={setPaneSize}
-            onOpenFile={openFileInEditorLeaf}
-            recentPaths={recentFiles().get(selectedSessionWorktreeId() ?? '') ?? []}
-            registerQuickOpen={registerQuickOpen}
-            onAddToAgent={addPathToAgent}
-          />
-        </Show>
-        <section
-          class="dev-center"
-          data-center-empty={centerShowsNoTerminal() ? '' : undefined}
-          id="dev-center"
-          aria-label="Developer workspace panes"
-          tabIndex={-1}
-        >
-          <KeyringNotice
-            problem={(() => {
-              const state = runtimeState()
-              return state.status === 'unavailable' ? state.keyringProblem : undefined
-            })()}
-          />
-          <Show
-            when={selectedLocation()}
-            fallback={
-              <Show when={!centerHasNoSession()} fallback={centerPlaceholder()}>
-                <>
-                  <Show when={chatTarget()} keyed>
-                    {(target) => (
-                      <div class="dev-center-chat" data-dev-center-chat="">
-                        {props.renderSessionChat?.(target)}
-                      </div>
-                    )}
-                  </Show>
-                  {/* Covered, not unmounted or resized: the terminals keep their size, stream and
-                    scrollback while chat is in front, so the PTY never sees a resize. */}
-                  <div
-                    ref={(element) => {
-                      centerPanes = element
-                    }}
-                    class="dev-center-panes"
-                    data-tabs={tabsOn() ? '' : undefined}
-                    data-covered={chatShown() ? '' : undefined}
-                    inert={chatShown() || undefined}
-                    aria-hidden={chatShown() || undefined}
-                  >
-                    <Show when={tabsOn()}>
-                      <Suspense>
-                        <DevTabStrip
-                          tabs={tabItems()}
-                          activeId={tabSet().activeId}
-                          canAdd={tabSet().tabs.length < MAX_DEV_TABS}
-                          onSelect={(id) => void showTab(id)}
-                          onClose={closeTab}
-                          {...(selectedSession() && canManageTerminal()
-                            ? {
-                                onNewTerminal: () => newTerminalFromShortcut(),
-                                onNewAgent: newAgentTerminalFromShortcut,
-                                onLaunchHarness: (harness) =>
-                                  newTerminalFromShortcut(undefined, harness.command),
-                                listHarnesses: listTabHarnesses,
-                              }
-                            : {})}
-                        />
-                      </Suspense>
+        <div class="dev-center-column">
+          <Show when={devSessionTabsOn() && !fixtureMode()}>
+            <div class="dev-session-tabs-mount" ref={setSessionTabsMount} />
+          </Show>
+          <section
+            class="dev-center"
+            data-center-empty={centerShowsNoTerminal() ? '' : undefined}
+            id="dev-center"
+            aria-label="Developer workspace panes"
+            tabIndex={-1}
+          >
+            <KeyringNotice
+              problem={(() => {
+                const state = runtimeState()
+                return state.status === 'unavailable' ? state.keyringProblem : undefined
+              })()}
+            />
+            <Show
+              when={selectedLocation()}
+              fallback={
+                <Show when={!centerHasNoSession()} fallback={centerPlaceholder()}>
+                  <>
+                    <Show when={chatTarget()} keyed>
+                      {(target) => (
+                        <div class="dev-center-chat" data-dev-center-chat="">
+                          {props.renderSessionChat?.(target)}
+                        </div>
+                      )}
                     </Show>
-                    <Suspense
-                      fallback={<p class="dev-pane-state__line">Loading workspace panes…</p>}
+                    {/* Covered, not unmounted or resized: the terminals keep their size, stream and
+                    scrollback while chat is in front, so the PTY never sees a resize. */}
+                    <div
+                      ref={(element) => {
+                        centerPanes = element
+                      }}
+                      class="dev-center-panes"
+                      data-covered={chatShown() ? '' : undefined}
+                      inert={chatShown() || undefined}
+                      aria-hidden={chatShown() || undefined}
                     >
-                      <DevLayoutView
-                        state={layout()}
-                        unavailable={runtimeState().status === 'unavailable'}
-                        renderTerminalLeaf={(leaf) => {
-                          if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
+                      <Suspense
+                        fallback={<p class="dev-pane-state__line">Loading workspace panes…</p>}
+                      >
+                        <DevLayoutView
+                          state={layout()}
+                          unavailable={runtimeState().status === 'unavailable'}
+                          renderTerminalLeaf={(leaf) => {
+                            if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
+                              return (
+                                <Suspense
+                                  fallback={
+                                    <p class="dev-pane-state__line">Loading test terminal…</p>
+                                  }
+                                >
+                                  <FixtureTerminalPane
+                                    connect={createFixtureTerminalConnect()}
+                                    fromSequence="0"
+                                    subscribeToObservations={fixtureTerminalObservations}
+                                    write={() => true}
+                                    worktreeLabel="Example project"
+                                  />
+                                </Suspense>
+                              )
+
+                            return renderRuntimeTerminalLeaf(leaf)
+                          }}
+                          renderEditorLeaf={(leaf) => {
+                            // Only "is anything open here" re-runs this; the deck follows its tabs
+                            // itself, so a tab change never re-mounts the open editors.
+                            if (!editorPaneOpen(leaf.id)) return undefined
+                            const scope = props.runtime.preferenceScope?.()
+                            if (!scope) return undefined
+                            const update = (change: (tabs: EditorTabsState) => EditorTabsState) =>
+                              setEditorPanes((state) => updateEditorPane(state, leaf.id, change))
                             return (
                               <Suspense
-                                fallback={
-                                  <p class="dev-pane-state__line">Loading test terminal…</p>
-                                }
+                                fallback={<p class="dev-pane-state__line">Loading editor…</p>}
                               >
-                                <FixtureTerminalPane
-                                  connect={createFixtureTerminalConnect()}
-                                  fromSequence="0"
-                                  subscribeToObservations={fixtureTerminalObservations}
-                                  write={() => true}
-                                  worktreeLabel="Example project"
+                                <EditorDeck
+                                  runtime={props.runtime}
+                                  state={editorPaneTabs(editorPanes(), leaf.id)}
+                                  onActivate={(key) =>
+                                    update((tabs) => activateEditorTab(tabs, key))
+                                  }
+                                  onPin={(key) => update((tabs) => pinEditorTab(tabs, key))}
+                                  onClose={(key) => update((tabs) => closeEditorTab(tabs, key))}
+                                  onDirtyChange={(key, dirty) =>
+                                    update((tabs) => setEditorTabDirty(tabs, key, dirty))
+                                  }
                                 />
                               </Suspense>
                             )
-
-                          return renderRuntimeTerminalLeaf(leaf)
-                        }}
-                        renderEditorLeaf={(leaf) => {
-                          // Only "is anything open here" re-runs this; the deck follows its tabs
-                          // itself, so a tab change never re-mounts the open editors.
-                          if (!editorPaneOpen(leaf.id)) return undefined
-                          const scope = props.runtime.preferenceScope?.()
-                          if (!scope) return undefined
-                          const update = (change: (tabs: EditorTabsState) => EditorTabsState) =>
-                            setEditorPanes((state) => updateEditorPane(state, leaf.id, change))
-                          return (
-                            <Suspense
-                              fallback={<p class="dev-pane-state__line">Loading editor…</p>}
-                            >
-                              <EditorDeck
-                                runtime={props.runtime}
-                                state={editorPaneTabs(editorPanes(), leaf.id)}
-                                onActivate={(key) => update((tabs) => activateEditorTab(tabs, key))}
-                                onPin={(key) => update((tabs) => pinEditorTab(tabs, key))}
-                                onClose={(key) => update((tabs) => closeEditorTab(tabs, key))}
-                                onDirtyChange={(key, dirty) =>
-                                  update((tabs) => setEditorTabDirty(tabs, key, dirty))
-                                }
-                              />
-                            </Suspense>
-                          )
-                        }}
-                        onClose={closeLeaf}
-                        onFocus={(leafId) => updateLayout((state) => focusPane(state, leafId))}
-                        onResize={(splitId, ratio) =>
-                          updateLayout((state) =>
-                            resizeSplit(state, splitId, Math.round(ratio * 20) / 20)
-                          )
-                        }
-                        onMoveTo={(leafId, targetLeafId, placement, direction) => {
-                          const suffix = ++nextPaneId
-                          updateLayout((state) =>
-                            movePane(
-                              state,
-                              leafId,
-                              targetLeafId,
-                              placement,
-                              direction,
-                              `dev-move-${suffix}`
+                          }}
+                          onClose={closeLeaf}
+                          onFocus={(leafId) => updateLayout((state) => focusPane(state, leafId))}
+                          onResize={(splitId, ratio) =>
+                            updateLayout((state) =>
+                              resizeSplit(state, splitId, Math.round(ratio * 20) / 20)
                             )
-                          )
-                          focusPaneElement(leafId)
-                          setAnnouncement('Pane moved')
-                        }}
-                      />
-                    </Suspense>
-                  </div>
-                </>
-              </Show>
-            }
-          >
-            {(location) => (
-              <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
-                <Show when={activeScope()}>
-                  {(scope) => (
-                    <LocationTerminalPane
-                      runtime={props.runtime}
-                      scope={scope()}
-                      location={location()}
-                      capabilityStatus={capabilitySnapshotStatus()}
-                      canAttach={capabilities().get('dev.terminal.attach')?.granted}
-                      canInput={capabilities().get('dev.terminal.input')?.granted}
-                      canManage={capabilities().get('dev.machine.manage')?.granted}
-                    />
-                  )}
+                          }
+                          onMoveTo={(leafId, targetLeafId, placement, direction) => {
+                            const suffix = ++nextPaneId
+                            updateLayout((state) =>
+                              movePane(
+                                state,
+                                leafId,
+                                targetLeafId,
+                                placement,
+                                direction,
+                                `dev-move-${suffix}`
+                              )
+                            )
+                            focusPaneElement(leafId)
+                            setAnnouncement('Pane moved')
+                          }}
+                        />
+                      </Suspense>
+                    </div>
+                  </>
                 </Show>
-              </Suspense>
-            )}
-          </Show>
-        </section>
+              }
+            >
+              {(location) => (
+                <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
+                  <Show when={activeScope()}>
+                    {(scope) => (
+                      <LocationTerminalPane
+                        runtime={props.runtime}
+                        scope={scope()}
+                        location={location()}
+                        capabilityStatus={capabilitySnapshotStatus()}
+                        canAttach={capabilities().get('dev.terminal.attach')?.granted}
+                        canInput={capabilities().get('dev.terminal.input')?.granted}
+                        canManage={capabilities().get('dev.machine.manage')?.granted}
+                      />
+                    )}
+                  </Show>
+                </Suspense>
+              )}
+            </Show>
+          </section>
+        </div>
 
         <Show when={!props.utilityHostOwnedByShell && visiblePaneOf('right')}>
           <Suspense fallback={<p class="dev-pane-state__line">Loading workspace utilities…</p>}>
@@ -2537,7 +2241,6 @@ function PaneProviderState(props: {
 }
 
 function FileSourceControlSlot(props: {
-  side: 'left'
   panes: readonly DevUtilityPreference[]
   visiblePane: DevUtilityPreference | undefined
   runtime: DevRuntimeService
@@ -2570,16 +2273,13 @@ function FileSourceControlSlot(props: {
   registerQuickOpen(open: () => void): () => void
   onAddToAgent(relativePath: string): boolean
   onCollapse(): void
-  onResize(pane: DevUtilityPane, size: number): void
 }) {
   const visibleItem = () =>
     props.visiblePane ? utilityPaneById.get(props.visiblePane.pane) : undefined
-  const resizablePane = () => props.visiblePane
   // Memos, so a width change (a new preference object per resize step) never re-creates the pane.
   const runtimeReady = createMemo(() => props.runtime.state().status === 'ready')
   const shownPane = createMemo(() => props.visiblePane?.pane)
   const isFileSourceControlSlot = () =>
-    props.side === 'left' &&
     props.panes.some((item) => item.pane === 'files') &&
     props.panes.some((item) => item.pane === 'source_control')
   const paneBody = (pane: DevUtilityPane) => {
@@ -2654,89 +2354,66 @@ function FileSourceControlSlot(props: {
       />
     )
   }
+  // Files / Source control sits under Projects in the sidebar: the switch heads the section and
+  // the collapse button sits at its trailing edge. The sidebar's divider sizes it.
   return (
-    <aside
-      class={cn('dev-utility', {
-        'dev-utility--left': props.side === 'left',
-        'dev-utility--open': Boolean(props.visiblePane),
-        'dev-utility--size-240': props.visiblePane?.size === 240,
-        'dev-utility--size-336': props.visiblePane?.size === 336,
-        'dev-utility--size-384': props.visiblePane?.size === 384,
-      })}
-      id={`dev-utility-${props.side}`}
-      aria-label="Developer utilities (left)"
+    <section
+      id="dev-utility-panel-left"
+      aria-label={visibleItem()?.title ?? 'Files'}
+      class="dev-sidebar-files"
     >
-      <section
-        id={`dev-utility-panel-${props.side}`}
-        aria-labelledby={`dev-utility-heading-${props.side}`}
-        class="dev-utility-panel"
-      >
-        <div class="dev-utility-panel__heading">
-          <Heading
-            as="h2"
-            size="subsection"
-            id={`dev-utility-heading-${props.side}`}
-            data-utility-panel-title=""
-          >
-            {visibleItem()?.title}
-          </Heading>
-          <ActionButton
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            tooltip="Collapse left utility slot"
-            aria-label="Collapse left utility slot"
-            onClick={props.onCollapse}
-          >
-            <X aria-hidden="true" />
-          </ActionButton>
-        </div>
-        <div class="dev-utility-panel__content">
-          <Suspense fallback={<p class="dev-pane-state__line">Loading pane…</p>}>
-            {paneBody(shownPane()!)}
-          </Suspense>
-        </div>
-        <Show when={isFileSourceControlSlot()}>
-          <div class="dev-utility__file-source-selector">
-            <div class="dev-utility__selector" role="group" aria-label="Files and Source Control">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                class="min-w-0 flex-1"
-                aria-label="Files"
-                aria-pressed={props.visiblePane?.pane === 'files'}
-                onClick={() => props.onShow('files')}
-              >
-                <FolderTree aria-hidden="true" />
-                <span class="dev-utility__selector-label">Files</span>
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                class="min-w-0 flex-1"
-                aria-label="Source control"
-                aria-pressed={props.visiblePane?.pane === 'source_control'}
-                onClick={() => props.onShow('source_control')}
-              >
-                <GitBranch aria-hidden="true" />
-                <span class="dev-utility__selector-label">Source control</span>
-              </Button>
-            </div>
+      <div class="dev-sidebar-files__heading">
+        <Show
+          when={isFileSourceControlSlot()}
+          fallback={
+            <Heading as="h2" size="subsection" data-utility-panel-title="">
+              {visibleItem()?.title}
+            </Heading>
+          }
+        >
+          <div class="dev-utility__selector" role="group" aria-label="Files and Source Control">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="min-w-0 flex-1"
+              aria-label="Files"
+              aria-pressed={props.visiblePane?.pane === 'files'}
+              onClick={() => props.onShow('files')}
+            >
+              <FolderTree aria-hidden="true" />
+              <span class="dev-utility__selector-label">Files</span>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="min-w-0 flex-1"
+              aria-label="Source control"
+              aria-pressed={props.visiblePane?.pane === 'source_control'}
+              onClick={() => props.onShow('source_control')}
+            >
+              <GitBranch aria-hidden="true" />
+              <span class="dev-utility__selector-label">Source control</span>
+            </Button>
           </div>
         </Show>
-      </section>
-      <Show when={Boolean(resizablePane())}>
-        <UtilityResizeHandle
-          side={props.side}
-          size={resizablePane()?.size ?? defaultLeftUtilitySize}
-          onResize={(size) => {
-            const pane = resizablePane()
-            if (pane) props.onResize(pane.pane, size)
-          }}
-        />
-      </Show>
-    </aside>
+        <ActionButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tooltip="Collapse Files"
+          aria-label="Collapse left utility slot"
+          onClick={props.onCollapse}
+        >
+          <X aria-hidden="true" />
+        </ActionButton>
+      </div>
+      <div class="dev-utility-panel__content">
+        <Suspense fallback={<p class="dev-pane-state__line">Loading pane…</p>}>
+          {paneBody(shownPane()!)}
+        </Suspense>
+      </div>
+    </section>
   )
 }

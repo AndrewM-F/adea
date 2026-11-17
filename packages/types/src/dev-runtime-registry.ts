@@ -1688,6 +1688,13 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.session.delete': {
+    body: '{ runtimeSessionId: string; expectedGeneration: integer }',
+    capabilities: ['dev.session.manage'],
+    reply: 'RuntimeSession',
+    resource: { kind: 'runtime_session', idField: 'runtimeSessionId' },
+    stream: null,
+  },
   'dev.session.events': {
     body: "{ runtimeSessionId: string; expectedGeneration: integer; direction: 'read'; fromSequence?: uint64-string }",
     capabilities: ['dev.session.read'],

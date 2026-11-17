@@ -24,11 +24,6 @@ for (const window of MAC_WINDOWS) {
       await addProject.hover()
       await expect(page.getByRole('tooltip')).toHaveText('Start the runtime to add projects.')
 
-      await page.getByRole('button', { name: 'Archived sessions', exact: true }).click()
-      await expect(page.getByRole('status').filter({ hasText: 'Archived sessions' })).toContainText(
-        'once this device’s runtime is running'
-      )
-
       await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
       await expect(
         page.locator('.dev-pane-state__line', {

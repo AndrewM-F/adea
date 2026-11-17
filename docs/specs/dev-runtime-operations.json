@@ -1484,6 +1484,12 @@
       "body": "{ intentId: string; delegationId: string }",
       "reply": "RemoteRuntimeSession"
     },
+    "dev.session.delete": {
+      "capabilities": ["dev.session.manage"],
+      "resource": "runtime_session:required",
+      "body": "{ runtimeSessionId: string; expectedGeneration: integer }",
+      "reply": "RuntimeSession"
+    },
     "dev.session.events": {
       "capabilities": ["dev.session.read"],
       "resource": "runtime_session:required",

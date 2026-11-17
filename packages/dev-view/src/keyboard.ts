@@ -1,4 +1,4 @@
-import { devTabsEnabled } from './layout/tabs'
+import { devSessionTabsOn } from './layout/session-layout'
 import { matchShortcut, matchingShortcut } from './shortcuts'
 
 /**
@@ -30,9 +30,9 @@ export type DevShortcutActions = {
   focusNeighborPane(step: 1 | -1): void
   /** Opens New session for the selected project. */
   newSession(): void
-  /** Shows the next or previous tab, wrapping. Returns false while tabs are off or there is one. */
+  /** Selects the next or previous session tab, wrapping. False in the vertical layout or with one. */
   focusNeighborTab(step: 1 | -1): boolean
-  /** Shows the tab at `index` (0-based). Returns false while tabs are off or there is no such tab. */
+  /** Selects the session tab at `index` (0-based). False in the vertical layout or past the end. */
   focusTabAt(index: number): boolean
   /** Shows the Files pane and opens its quick-open box. */
   quickOpen(): void
@@ -81,11 +81,11 @@ export function isDevChordInTerminal(
 ): boolean {
   if (!terminalYieldsChord(event, mac)) return false
   const chord = matchingShortcut(event, 'dev')
-  // The tab chords are the program's own keys again while tabs are off.
+  // The tab chords are the program's own keys again in the vertical layout, which has no tabs.
   return (
     chord !== undefined &&
     chord.id !== 'dev.quick-open' &&
-    (!chord.id.startsWith('dev.tab-') || devTabsEnabled())
+    (!chord.id.startsWith('dev.tab-') || devSessionTabsOn())
   )
 }
 

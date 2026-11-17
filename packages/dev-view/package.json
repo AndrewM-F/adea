@@ -181,6 +181,12 @@
       "development": "./src/session-surface.ts",
       "import": "./dist/session-surface.js"
     },
+    "./archived-sessions": {
+      "types": "./dist/archived-sessions.d.ts",
+      "solid": "./src/archived-sessions.ts",
+      "development": "./src/archived-sessions.ts",
+      "import": "./dist/archived-sessions.js"
+    },
     "./utility-owner": {
       "types": "./dist/utility-owner.d.ts",
       "solid": "./src/utility-owner.ts",

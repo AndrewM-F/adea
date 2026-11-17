@@ -45,6 +45,13 @@ export type NavLeafTreeProps = {
   leafLeading?: (leaf: NavLeaf, project: NavProject) => JSX.Element | undefined
   /** Extra host actions on a project row, before the create button; see `WorkspaceNavProps`. */
   projectActions?: (project: NavProject, actions: RowActions) => JSX.Element
+  /**
+   * Projects only, with no leaves under them (Dev's horizontal layout, where sessions are tabs):
+   * a project row selects instead of expanding, and the selected one is marked.
+   */
+  projectsOnly?: boolean
+  selectedProjectId?: string | null
+  onSelectProject?: (project: NavProject) => void
 }
 
 const projectKey = (id: string) => `project:${id}`
@@ -75,9 +82,10 @@ export function NavLeafTree(props: NavLeafTreeProps) {
   })
 
   const isProjectExpanded = (id: string) =>
-    props.collapsedProjectIds
+    !props.projectsOnly &&
+    (props.collapsedProjectIds
       ? !props.collapsedProjectIds.has(id)
-      : !ownCollapsed().has(projectKey(id))
+      : !ownCollapsed().has(projectKey(id)))
   const isGroupExpanded = (status: LeafStatus) => !ownCollapsed().has(groupKey(status))
 
   const setOwn = (key: string, expanded: boolean) =>
@@ -113,7 +121,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
           id,
           parentId: null,
           level: 1,
-          expandable: projectLeaves.length > 0,
+          expandable: !props.projectsOnly && projectLeaves.length > 0,
           expanded,
         })
         if (!expanded) continue
@@ -173,6 +181,11 @@ export function NavLeafTree(props: NavLeafTreeProps) {
   }
 
   const activate = (id: string) => {
+    if (props.projectsOnly && id.startsWith('project:')) {
+      const project = projectsById().get(id.slice('project:'.length))
+      if (project) props.onSelectProject?.(project)
+      return
+    }
     const leaf = rows().leaves.get(id)
     if (leaf) {
       props.onSelectLeaf(leaf.leaf, leaf.project)
@@ -425,6 +438,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
               <>
                 <TreeRow
                   item={descriptor(projectKey(group.project.id))}
+                  selected={
+                    props.projectsOnly === true && props.selectedProjectId === group.project.id
+                  }
                   data-project-id={group.project.id}
                   data-pinned={group.project.pinned ? '' : undefined}
                   onContextMenu={(event) => {

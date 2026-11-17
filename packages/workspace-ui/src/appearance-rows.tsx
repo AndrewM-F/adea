@@ -1,3 +1,9 @@
+import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
+import {
+  devSessionLayout,
+  setDevSessionLayout,
+  type DevSessionLayout,
+} from '@adea-ai/dev-view/terminal-preferences'
 import {
   editorPreferences,
   setEditorPreferences,
@@ -5,10 +11,32 @@ import {
 } from '@adea-ai/dev-view/editor-preferences'
 import { AppearanceSettingsRow } from '@adea-ai/ui/components/composites/appearance-editor'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { Highlighter, ListOrdered, WrapText } from 'lucide-solid'
+import { Highlighter, ListOrdered, PanelsTopLeft, WrapText } from 'lucide-solid'
 import { createSignal, onCleanup } from 'solid-js'
 
 export { TerminalAppearanceRows } from './terminal-settings'
+
+const SESSION_LAYOUT_OPTIONS = [
+  { value: 'vertical', label: 'Vertical' },
+  { value: 'horizontal', label: 'Horizontal' },
+] as const satisfies ReadonlyArray<{ value: DevSessionLayout; label: string }>
+
+/**
+ * The app's rows closing Appearance › Global. Tabs: Vertical lists each project's sessions under
+ * it in the Dev sidebar; Horizontal lists projects only and shows sessions as tabs.
+ */
+export function GlobalAppearanceRows() {
+  return (
+    <AppearanceSettingsRow title="Tabs" icon={<PanelsTopLeft />}>
+      <ChoiceGroup
+        aria-label="Tabs"
+        value={devSessionLayout()}
+        options={SESSION_LAYOUT_OPTIONS}
+        onChange={setDevSessionLayout}
+      />
+    </AppearanceSettingsRow>
+  )
+}
 
 /**
  * The editor's rows in Appearance › Code, after the theme and the Code font: word wrap, line

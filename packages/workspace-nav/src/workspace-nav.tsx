@@ -100,6 +100,13 @@ export type WorkspaceNavProps = {
    * `rowActions`) until `actions.mounted()`, so the row builds no control nobody has used.
    */
   projectActions?: (project: NavProject, actions: RowActions) => JSX.Element
+  /**
+   * Projects only (Dev's horizontal layout, where a project's sessions are tabs): the rows list
+   * no leaves and select a project; grouping is by project, so its menu is hidden.
+   */
+  projectsOnly?: boolean
+  selectedProjectId?: string | null
+  onSelectProject?: (project: NavProject) => void
 }
 
 /**
@@ -164,50 +171,52 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             class="flex min-w-0 flex-1 items-center justify-end gap-0.5"
             data-slot="workspace-nav-actions"
           >
-            <DropdownMenu>
-              {/* The current grouping is visible text, not only a tooltip. */}
-              <DropdownMenuTrigger
-                as={Button}
-                variant="ghost"
-                size="xs"
-                aria-label={`Group by, currently ${groupLabel()}`}
-                data-slot="workspace-nav-group-by"
-                class="min-w-0"
-              >
-                <ListFilter aria-hidden="true" />
-                <span class="truncate">{groupLabel()}</span>
-                <ChevronDown aria-hidden="true" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                hideArrow
-                placement="bottom-end"
-                gutter={4}
-                portalMount={props.portalMount}
-              >
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>Group by</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={props.groupBy}
-                    onChange={(value) => props.onGroupByChange(value as NavGroupMode)}
-                  >
-                    <For each={navGroupModes}>
-                      {(entry) => (
-                        <Tooltip>
-                          <TooltipTrigger
-                            as={DropdownMenuRadioItem}
-                            value={entry.mode}
-                            closeOnSelect
-                          >
-                            {entry.label}
-                          </TooltipTrigger>
-                          <TooltipContent>{entry.description}</TooltipContent>
-                        </Tooltip>
-                      )}
-                    </For>
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <Show when={!props.projectsOnly}>
+              <DropdownMenu>
+                {/* The current grouping is visible text, not only a tooltip. */}
+                <DropdownMenuTrigger
+                  as={Button}
+                  variant="ghost"
+                  size="xs"
+                  aria-label={`Group by, currently ${groupLabel()}`}
+                  data-slot="workspace-nav-group-by"
+                  class="min-w-0"
+                >
+                  <ListFilter aria-hidden="true" />
+                  <span class="truncate">{groupLabel()}</span>
+                  <ChevronDown aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  hideArrow
+                  placement="bottom-end"
+                  gutter={4}
+                  portalMount={props.portalMount}
+                >
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>Group by</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={props.groupBy}
+                      onChange={(value) => props.onGroupByChange(value as NavGroupMode)}
+                    >
+                      <For each={navGroupModes}>
+                        {(entry) => (
+                          <Tooltip>
+                            <TooltipTrigger
+                              as={DropdownMenuRadioItem}
+                              value={entry.mode}
+                              closeOnSelect
+                            >
+                              {entry.label}
+                            </TooltipTrigger>
+                            <TooltipContent>{entry.description}</TooltipContent>
+                          </Tooltip>
+                        )}
+                      </For>
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </Show>
             <Show when={props.onCreateProject}>
               <ActionButton
                 variant="ghost"
@@ -252,8 +261,11 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             label={`${workspace()?.name ?? 'Workspace'} ${adapter().nouns.project.toLowerCase()}s`}
             projects={projects()}
             adapter={adapter()}
-            groupBy={props.groupBy}
+            groupBy={props.projectsOnly ? 'project' : props.groupBy}
             selectedLeafId={props.selectedLeafId}
+            projectsOnly={props.projectsOnly}
+            selectedProjectId={props.selectedProjectId}
+            onSelectProject={props.onSelectProject}
             onSelectLeaf={props.onSelectLeaf}
             onCreateLeaf={props.onCreateLeaf}
             onProjectMenuAction={props.onProjectMenuAction}
