@@ -3,7 +3,7 @@
 // sync on or off, the folder buttons reach the shell, and the web app (no service) shows only a
 // read-only note. The DOM is registered before the components load because Solid's browser build
 // decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 import { PreferenceSaveOutcomeUnknown } from '../../src/preferences'
@@ -18,19 +18,7 @@ import {
 
 GlobalRegistrator.register()
 
-// Outcomes such as a failed app icon save are toasts; record their titles.
-const notices: string[] = []
-const recordNotice = (title: string) => {
-  notices.push(title)
-}
-mock.module('@adea-ai/app-ui/lib/notify', () => ({
-  notifyError: recordNotice,
-  notifyWarning: recordNotice,
-  notifyInfo: recordNotice,
-  notifySuccess: recordNotice,
-  dismissNotice: () => undefined,
-  createNoticeToast: () => undefined,
-}))
+const { recordedTitles } = await import('./toast-recorder')
 
 const { render } = await import('solid-js/web')
 const { createSignal } = await import('solid-js')
@@ -476,7 +464,10 @@ describe('device sync settings', () => {
     )
 
     container.querySelector<HTMLButtonElement>('button[aria-label="Violet"]')!.click()
-    await waitFor(() => notices.includes('Could not save the app icon.'), 'the icon save failure')
+    await waitFor(
+      () => recordedTitles().includes('Could not save the app icon.'),
+      'the icon save failure'
+    )
     await waitFor(
       () =>
         container.querySelector('button[aria-label="Violet"]')?.getAttribute('aria-pressed') ===
