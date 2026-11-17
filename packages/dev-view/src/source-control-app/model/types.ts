@@ -92,3 +92,49 @@ const gitlabCapabilities: ProviderCapabilities = Object.freeze({
 export function capabilitiesOf(provider: ScmProvider): ProviderCapabilities {
   return provider === 'gitlab' ? gitlabCapabilities : githubCapabilities
 }
+
+/** What a provider calls a change request, everywhere the UI names one:
+ *  GitHub's pull requests (`#12`) and GitLab's merge requests (`!12`). */
+export type ChangeTerms = Readonly<{
+  noun: string
+  nouns: string
+  Noun: string
+  Nouns: string
+  /** The abbreviation: PR or MR. */
+  short: string
+}>
+
+const changeTerms: Readonly<Record<ScmProvider | 'mixed', ChangeTerms>> = Object.freeze({
+  github: Object.freeze({
+    noun: 'pull request',
+    nouns: 'pull requests',
+    Noun: 'Pull request',
+    Nouns: 'Pull requests',
+    short: 'PR',
+  }),
+  gitlab: Object.freeze({
+    noun: 'merge request',
+    nouns: 'merge requests',
+    Noun: 'Merge request',
+    Nouns: 'Merge requests',
+    short: 'MR',
+  }),
+  // Lists that span both providers (the shortcuts, search) name both.
+  mixed: Object.freeze({
+    noun: 'request',
+    nouns: 'pull and merge requests',
+    Noun: 'Request',
+    Nouns: 'Pull and merge requests',
+    short: 'PR/MR',
+  }),
+})
+
+/** The terms for one provider; GitHub's when the provider is unknown. */
+export function termsFor(provider: ScmProvider | 'mixed' | undefined): ChangeTerms {
+  return changeTerms[provider ?? 'github']
+}
+
+/** The terms for the provider hosting a pull or merge request. */
+export function termsOf(pullRequestId: string): ChangeTerms {
+  return changeTerms[providerOf(pullRequestId)]
+}

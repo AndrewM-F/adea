@@ -69,3 +69,9 @@ export function displayLogin(login: string): string {
 export function prRef(pr: Readonly<{ id: string; number: number }>): string {
   return `${pr.id.startsWith('gl:') ? '!' : '#'}${pr.number}`
 }
+
+/** The repository path a pull or merge request id names: `gh:owner/repo#12`
+ *  and `gl:group/subgroup/repo!12` both drop the provider and the number. */
+export function repoPathOf(pullRequestId: string): string {
+  return pullRequestId.replace(/^g[hl]:/, '').replace(/[#!]\d+$/, '')
+}

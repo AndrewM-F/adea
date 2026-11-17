@@ -30,6 +30,19 @@ export function optStr(value: unknown, path: string, max = 4096): string | undef
   return str(value, path, max)
 }
 
+/**
+ * A provider avatar URL, or undefined. Only https images pass: anything else
+ * (a `data:` or `javascript:` URL, plain http, oversize text) is dropped
+ * rather than failing the read it decorates. A host-relative path (GitLab
+ * serves uploaded avatars that way) resolves against `host`.
+ */
+export function avatarUrl(value: unknown, host?: string): string | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 1000) return undefined
+  if (value.startsWith('https://')) return value
+  if (host && value.startsWith('/') && !value.startsWith('//')) return `https://${host}${value}`
+  return undefined
+}
+
 export function num(value: unknown, path: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
     untrusted(path, 'non-negative integer')

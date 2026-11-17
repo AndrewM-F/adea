@@ -20,6 +20,7 @@ import type {
 } from '../../../../../../packages/types/src/dev-runtime'
 import {
   arr,
+  avatarUrl,
   bool,
   gitSha,
   isoTimestamp,
@@ -38,7 +39,7 @@ export const BODY_MAX = 65_536
 export const PATCH_MAX = 262_144
 const DIFF_HUNK_MAX = 16_384
 
-const ACTOR_FIELDS = `__typename login ... on User { name }`
+const ACTOR_FIELDS = `__typename login avatarUrl(size: 64) ... on User { name }`
 
 const SUMMARY_FIELDS = `
   id number title url state isDraft
@@ -47,13 +48,13 @@ const SUMMARY_FIELDS = `
   additions deletions changedFiles
   commits { totalCount }
   labels(first: 50) { nodes { name } }
-  assignees(first: 20) { nodes { login name } }
+  assignees(first: 20) { nodes { login name avatarUrl(size: 64) } }
   reviewRequests(first: 20) {
     nodes {
       requestedReviewer {
         __typename
-        ... on User { login name }
-        ... on Bot { login }
+        ... on User { login name avatarUrl(size: 64) }
+        ... on Bot { login avatarUrl(size: 64) }
         ... on Mannequin { login }
         ... on Team { combinedSlug name }
       }
@@ -128,7 +129,7 @@ export const TIMELINE_QUERY = `query($owner: String!, $name: String!, $number: I
             requestedReviewer {
               __typename
               ... on User { login }
-              ... on Bot { login }
+              ... on Bot { login avatarUrl(size: 64) }
               ... on Mannequin { login }
               ... on Team { combinedSlug }
             }
@@ -252,7 +253,13 @@ function mapActor(value: unknown, path: string): GitHubActor | undefined {
   if (login.length === 0) return undefined
   const name = optStr(item.name, `${path}.name`, 256)
   const kind = typename === 'Bot' || login.endsWith('[bot]') ? 'bot' : 'user'
-  return { login, kind, ...(name ? { name } : {}) }
+  const avatar = avatarUrl(item.avatarUrl)
+  return {
+    login,
+    kind,
+    ...(name ? { name } : {}),
+    ...(avatar ? { avatarUrl: avatar } : {}),
+  }
 }
 
 function nodes(value: unknown, path: string): readonly unknown[] {

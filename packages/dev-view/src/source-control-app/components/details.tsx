@@ -15,7 +15,7 @@ import { For, Show, createSignal, type JSX } from 'solid-js'
 import { errorText, type ScmClient } from '../client'
 import { displayLogin, relativeTime, shortSha } from '../model/format'
 import { sessionLifecycleLabel } from '../model/sessions'
-import { hostNameOf, type PullRequestView, type Tone } from '../model/types'
+import { hostNameOf, termsOf, type PullRequestView, type Tone } from '../model/types'
 import type { AppActions } from './actions'
 import { Person } from './bits'
 import { Picker, labelLoader, peopleLoader } from './picker'
@@ -78,7 +78,7 @@ export function DetailsPanel(props: {
     return [...seen.values()]
   }
   return (
-    <aside class="dev-scm__details" aria-label="Pull request details">
+    <aside class="dev-scm__details" aria-label={`${termsOf(props.pr.id).Noun} details`}>
       <section class="dev-scm-details__section" aria-labelledby="dev-scm-details-reviewers">
         <div class="dev-scm-details__head">
           <Text as="h2" variant="overline" id="dev-scm-details-reviewers">

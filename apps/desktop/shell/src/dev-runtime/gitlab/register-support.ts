@@ -35,6 +35,7 @@ import { gitChildEnv, resolveCliExecutable } from '../worktrees/git-run'
 import { BODY_MAX, PATCH_MAX, cleanText } from '../github/graphql'
 import {
   arr,
+  avatarUrl,
   gitSha,
   isoTimestamp,
   num,
@@ -204,7 +205,7 @@ export function parseGitLabRemote(
 
 // ─── GraphQL documents ──────────────────────────────────────────────────────
 
-const ACTOR = 'username name bot'
+const ACTOR = 'username name bot avatarUrl'
 
 const MR_FIELDS = `
   id iid title webUrl state draft
@@ -295,7 +296,14 @@ export function actorOf(value: unknown, path: string): GitHubActor | undefined {
   const login = str(item.username, `${path}.username`, 255)
   if (!login) return undefined
   const name = optStr(item.name, `${path}.name`, 256)
-  return { login, kind: item.bot === true ? 'bot' : 'user', ...(name ? { name } : {}) }
+  // Uploaded GitLab avatars arrive host-relative; gravatars arrive absolute.
+  const avatar = avatarUrl(item.avatarUrl ?? item.avatar_url, DEFAULT_HOST)
+  return {
+    login,
+    kind: item.bot === true ? 'bot' : 'user',
+    ...(name ? { name } : {}),
+    ...(avatar ? { avatarUrl: avatar } : {}),
+  }
 }
 
 export function nodes(value: unknown, path: string): readonly unknown[] {

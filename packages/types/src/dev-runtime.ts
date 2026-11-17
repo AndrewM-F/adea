@@ -52,7 +52,7 @@ export {
   decodeWorkspaceConnections,
   decodeWorktree,
 } from './dev-runtime-registry-dto'
-import { decodeGithubCollaborationDto } from './dev-runtime-github-dto'
+import { avatarUrlValue, decodeGithubCollaborationDto } from './dev-runtime-github-dto'
 import { decodeRuntimeEventHistoryPage } from './dev-runtime-history'
 export { decodeRuntimeEventHistoryPage } from './dev-runtime-history'
 export type { RuntimeEventHistoryPage } from './dev-runtime-history'
@@ -479,6 +479,8 @@ export type GitHubAccount = Readonly<{
   login: string
   name?: string
   profileUrl?: string
+  /** The provider's avatar image (https only). */
+  avatarUrl?: string
   observedAt: string
 }>
 
@@ -579,6 +581,8 @@ export type GitHubActor = Readonly<{
   login: string
   kind: 'user' | 'bot' | 'team'
   name?: string
+  /** The provider's avatar image (https only). */
+  avatarUrl?: string
 }>
 
 export type GitHubCheckRollupState = 'success' | 'failure' | 'pending' | 'none'
@@ -3773,12 +3777,18 @@ function namedType(name: string, value: unknown, path: string): unknown {
   // provider transport; unknowable provider facts stay absent.
   if (name === 'GitHubAccount') {
     const item = record(value, path)
-    exactKeys(item, ['provider', 'host', 'login', 'observedAt'], ['name', 'profileUrl'], path)
+    exactKeys(
+      item,
+      ['provider', 'host', 'login', 'observedAt'],
+      ['name', 'profileUrl', 'avatarUrl'],
+      path
+    )
     literal(item.provider, ['github', 'gitlab'], `${path}.provider`)
     stringValue(item.host, `${path}.host`, 1, 253)
     stringValue(item.login, `${path}.login`, 1, 100)
     if (item.name !== undefined) stringValue(item.name, `${path}.name`, 0, 256)
     if (item.profileUrl !== undefined) stringValue(item.profileUrl, `${path}.profileUrl`, 1, 512)
+    if (item.avatarUrl !== undefined) avatarUrlValue(item.avatarUrl, `${path}.avatarUrl`)
     timestamp(item.observedAt, `${path}.observedAt`)
     return value
   }

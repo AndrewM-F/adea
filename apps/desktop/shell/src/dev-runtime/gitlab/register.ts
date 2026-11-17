@@ -44,6 +44,7 @@ import { runGit } from '../worktrees/git-run'
 import { BODY_MAX, cleanText, graphqlData } from '../github/graphql'
 import {
   arr,
+  avatarUrl,
   gitSha,
   literal,
   num,
@@ -533,12 +534,14 @@ export function registerGitlabRuntime(input: GitLabRegistrarInput): {
       )
       const name = optStr(user.name, 'user.name', 256)
       const profileUrl = optStr(user.web_url, 'user.web_url', 512)
+      const avatar = avatarUrl(user.avatar_url, host)
       return {
         provider: 'gitlab',
         host,
         login: str(user.username, 'user.username', 100),
         ...(name ? { name } : {}),
         ...(profileUrl ? { profileUrl } : {}),
+        ...(avatar ? { avatarUrl: avatar } : {}),
         observedAt: iso(now()),
       } satisfies GitHubAccount
     },

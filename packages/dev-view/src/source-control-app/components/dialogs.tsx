@@ -28,9 +28,10 @@ import { createReadResource } from '../resource'
 import { errorText, type ScmClient } from '../client'
 import { plural } from '../model/format'
 import { mergeWhenReadyCopy } from '../model/merge-dock'
-import { providerLabel, type ScmProvider } from '../model/types'
+import { providerLabel, termsFor, type ScmProvider } from '../model/types'
 import type { AccountState } from '../state'
 import { ChangeCounts } from './bits'
+import { GitHostMark } from './host-mark'
 import { Picker, labelLoader, peopleLoader } from './picker'
 
 /** A readable default title from a branch name: `agent/juno/fix-login` → "Fix login". */
@@ -50,11 +51,14 @@ export function NewPullRequestDialog(props: {
   viewer?: string
   /** Where the pull request is created: GitHub or GitLab. */
   providerName: string
+  /** The host's provider, which names the change (pull or merge request). */
+  provider?: ScmProvider
   client: ScmClient
   onClose(): void
   onCreated(pullRequestId: string): void
   notify(message: string, tone?: 'success' | 'error'): void
 }): JSX.Element {
+  const terms = () => termsFor(props.provider)
   const [base, setBase] = createSignal('')
   const [head, setHead] = createSignal('')
   const [title, setTitle] = createSignal('')
@@ -167,10 +171,10 @@ export function NewPullRequestDialog(props: {
           .catch((error) => followUps.push(`merge when ready (${errorText(error)})`))
       props.notify(
         pr.reconciled
-          ? 'Opened the existing pull request.'
+          ? `Opened the existing ${terms().noun}.`
           : followUps.length > 0
-            ? `Pull request created, but some settings did not apply: ${followUps.join('; ')}.`
-            : 'Pull request created.',
+            ? `${terms().Noun} created, but some settings did not apply: ${followUps.join('; ')}.`
+            : `${terms().Noun} created.`,
         followUps.length > 0 ? 'error' : 'success'
       )
       props.onCreated(pr.id)
@@ -186,7 +190,7 @@ export function NewPullRequestDialog(props: {
     <ModalDialog
       open={props.open}
       onClose={() => props.onClose()}
-      title="New pull request"
+      title={`New ${terms().noun}`}
       description={props.repoLabel}
       class="max-h-full overflow-y-auto"
     >
@@ -330,7 +334,7 @@ export function NewPullRequestDialog(props: {
           label="Merge when ready"
           description={
             draft()
-              ? 'Available once the pull request is not a draft.'
+              ? `Available once the ${terms().noun} is not a draft.`
               : mergeWhenReadyCopy(props.mergeMethod)
           }
         />
@@ -341,7 +345,7 @@ export function NewPullRequestDialog(props: {
         </Show>
         <div class="dev-scm-form__footer">
           <span class="dev-scm-caption flex-1">
-            Creates the pull request on {props.providerName}.
+            Creates the {terms().noun} on {props.providerName}.
           </span>
           <Button type="button" variant="ghost" onClick={() => props.onClose()}>
             Cancel
@@ -353,7 +357,7 @@ export function NewPullRequestDialog(props: {
             disabled={!canCreate()}
             onClick={() => void create()}
           >
-            Create pull request
+            Create {terms().noun}
           </ActionButton>
         </div>
       </div>
@@ -363,14 +367,13 @@ export function NewPullRequestDialog(props: {
 
 type ProviderRow = Readonly<{
   provider: ScmProvider
-  mark: string
   cli: string
   login: string
 }>
 
 const PROVIDER_ROWS: readonly ProviderRow[] = [
-  { provider: 'github', mark: 'GH', cli: 'GitHub CLI', login: 'gh auth login' },
-  { provider: 'gitlab', mark: 'GL', cli: 'GitLab CLI', login: 'glab auth login' },
+  { provider: 'github', cli: 'GitHub CLI', login: 'gh auth login' },
+  { provider: 'gitlab', cli: 'GitLab CLI', login: 'glab auth login' },
 ]
 
 function ProviderAccountRow(props: {
@@ -417,8 +420,8 @@ function ProviderAccountRow(props: {
     <>
       <div class="dev-scm-card">
         <div class="dev-scm-provider-row">
-          <span class="dev-scm-mark dev-scm-mark--lg" aria-hidden="true">
-            {props.row.mark}
+          <span class="dev-scm-mark" aria-hidden="true">
+            <GitHostMark host={props.row.provider} class="size-6" />
           </span>
           <div class="dev-scm-provider-row__text">
             <span class="font-medium">{name()}</span>
@@ -504,7 +507,7 @@ export function ProvidersDialog(props: {
       open={props.open}
       onClose={() => props.onClose()}
       title="Git providers"
-      description="Checks the CLI sign-in ADEA uses for pull requests."
+      description="Checks the CLI sign-in ADEA uses for pull and merge requests."
       class="max-h-full overflow-y-auto"
     >
       <div class="dev-scm-form">

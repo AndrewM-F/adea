@@ -57,9 +57,13 @@ import { SourceControlSidebar } from './components/sidebar'
 import { prRef, relativeTime, shortSha } from './model/format'
 import { mergeMethodLabel, preferredMethod } from './model/merge-dock'
 import { createAppStorage, type KeyValueStorage } from './model/persistence'
+import type { TreeProject } from './model/tree'
 import {
   hostNameOf,
   providerLabel,
+  termsFor,
+  termsOf,
+  type ChangeTerms,
   type LinkedSession,
   type PullRequestView,
   type ScmProvider,
@@ -84,6 +88,8 @@ export type SourceControlAppProps = Readonly<{
   now?: () => number
   /** Cloud project names keyed by project id; the register stores none. */
   projectNames?: DevProjectNames
+  /** Opens Settings › Connections, where git-only hosts get credentials. */
+  onOpenGitHosting?: () => void
 }>
 
 function defaultStorage(): KeyValueStorage | undefined {
@@ -119,6 +125,19 @@ function notifyOf(message: string, tone: 'success' | 'error', region: string | u
 /** The pull-request search: the field plus its results popover. The host
  *  decides where it lives — centered in the top bar's title slot in the
  *  workspace shell, or leading the toolbar group in bare integrations. */
+/** The change noun for what the main area shows: the open pull or merge
+ *  request's provider, else the selected repository's, else the mix in use. */
+function contextTerms(state: SourceControlState): ChangeTerms {
+  const route = state.route()
+  if (route.view === 'pr') return termsOf(route.pullRequestId)
+  const selection = state.selection()
+  if (selection?.kind === 'project') {
+    const project = state.projectFor(selection.repoId)
+    if (project) return termsFor(project.provider)
+  }
+  return state.terms()
+}
+
 function TopBarSearch(props: { state: SourceControlState; actions: AppActions }): JSX.Element {
   const [query, setQuery] = createSignal('')
   const matches = createMemo(() => {
@@ -144,8 +163,8 @@ function TopBarSearch(props: { state: SourceControlState; actions: AppActions })
           </InputGroupAddon>
           <InputGroupInput
             type="search"
-            placeholder="Search pull requests"
-            aria-label="Search pull requests and branches"
+            placeholder={`Search ${props.state.terms().nouns}`}
+            aria-label={`Search ${props.state.terms().nouns} and branches`}
             aria-keyshortcuts={searchShortcutKeyshortcuts}
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
@@ -222,18 +241,19 @@ function TopBarControls(props: { state: SourceControlState; actions: AppActions 
           label={props.state.syncing() ? 'Syncing' : synced()}
         />
       </span>
-      <ActionButton
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        tooltip="Sync pull requests now"
-        aria-label="Sync now"
-        busy={props.state.syncing()}
-        busyLabel="Syncing"
-        onClick={() => void props.state.sync()}
-      >
-        <RefreshCw aria-hidden="true" />
-      </ActionButton>
+      {/* While a sync runs the chip says so; the control comes back after. */}
+      <Show when={!props.state.syncing()}>
+        <ActionButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tooltip={`Sync ${contextTerms(props.state).nouns} now`}
+          aria-label="Sync now"
+          onClick={() => void props.state.sync(true)}
+        >
+          <RefreshCw aria-hidden="true" />
+        </ActionButton>
+      </Show>
     </div>
   )
 }
@@ -249,7 +269,7 @@ export function SourceControlApp(props: SourceControlAppProps): JSX.Element {
             title="Source control needs the ADEA desktop runtime"
             description={
               props.runtime.state().status === 'unavailable'
-                ? 'Open ADEA Desktop to review pull requests.'
+                ? 'Open ADEA Desktop to review pull and merge requests.'
                 : 'Connecting to the runtime…'
             }
           />
@@ -419,6 +439,23 @@ function ConnectedApp(
     }
   }
 
+  const [cloning, setCloning] = createSignal(false)
+  const cloneSelected = async (project: TreeProject) => {
+    setCloning(true)
+    try {
+      const cloned = await state.cloneRemote(project)
+      notify(
+        cloned
+          ? `Cloned ${project.remote?.nameWithOwner ?? project.name}.`
+          : `Cloned ${project.remote?.nameWithOwner ?? project.name}. It shows here after the next sync.`
+      )
+    } catch (error) {
+      notify(errorText(error), 'error')
+    } finally {
+      setCloning(false)
+    }
+  }
+
   const newPrProject = () => {
     const target = newPr()
     return target ? state.projectFor(target.repoId) : undefined
@@ -439,6 +476,7 @@ function ConnectedApp(
           open={sidebarOpen()}
           onOpenChange={(open) => workspaceStore.getState().setMobileSidebarOpen(open)}
           onConnect={() => setProvidersOpen(true)}
+          {...(props.onOpenGitHosting ? { onGitHosting: props.onOpenGitHosting } : {})}
         />
         <div class="dev-scm__main">
           <Switch>
@@ -494,13 +532,30 @@ function ConnectedApp(
                 />
               )}
             </Match>
+            <Match when={selectedProject()?.remote && selectedProject()}>
+              {(project) => (
+                <StateMessage
+                  title={`${project().name} isn’t cloned yet`}
+                  description={`Clone ${project().remote!.nameWithOwner} to see its ${termsFor(project().provider).nouns} and CI.`}
+                >
+                  <ActionButton
+                    type="button"
+                    busy={cloning()}
+                    busyLabel="Cloning"
+                    onClick={() => void cloneSelected(project())}
+                  >
+                    Clone
+                  </ActionButton>
+                </StateMessage>
+              )}
+            </Match>
             <Match when={selectedProject()}>
               {(project) => <ProjectInbox project={project()} state={state} actions={actions} />}
             </Match>
             <Match when={state.catalogLoaded()}>
               <StateMessage
                 title="No GitHub or GitLab projects yet"
-                description="Add a GitHub or GitLab project in Dev to see its PRs."
+                description="Add a GitHub or GitLab project in Dev to see its PRs and MRs."
               />
             </Match>
           </Switch>
@@ -530,12 +585,12 @@ function ConnectedApp(
             </>
           )}
         </Show>
-        <Show when={!statusPr() && statusProject()}>
+        <Show when={!statusPr() && !statusProject()?.remote && statusProject()}>
           {(project) => (
             <StatusBarItem>
               {project().openCount === undefined
-                ? 'Loading pull requests'
-                : `${project().openCount}${project().openCountMore ? '+' : ''} open pull requests`}
+                ? `Loading ${termsFor(project().provider).nouns}`
+                : `${project().openCount}${project().openCountMore ? '+' : ''} open ${termsFor(project().provider).nouns}`}
             </StatusBarItem>
           )}
         </Show>
@@ -572,6 +627,7 @@ function ConnectedApp(
               ? { viewer: state.viewer(state.repoProvider(target().repoId))! }
               : {})}
             providerName={providerLabel[state.repoProvider(target().repoId) ?? 'github']}
+            provider={state.repoProvider(target().repoId) ?? 'github'}
             client={client}
             onClose={() => setNewPr(undefined)}
             onCreated={(pullRequestId) => {

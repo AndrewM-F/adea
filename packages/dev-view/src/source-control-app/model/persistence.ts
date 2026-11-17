@@ -31,6 +31,12 @@ export type AppPreferences = Readonly<{
    * grouping, and drag or controls both write this one set.
    */
   hiddenRepoIds: readonly string[]
+  /**
+   * Account repositories not cloned into Adea that the viewer moved above
+   * their group's show-more line. Those repositories sit below it by default,
+   * so this is the opposite set: ids are `remote:` keys.
+   */
+  shownRepoIds: readonly string[]
 }>
 
 export const defaultPreferences: AppPreferences = {
@@ -38,6 +44,7 @@ export const defaultPreferences: AppPreferences = {
   diffLayout: 'unified',
   deleteBranch: true,
   hiddenRepoIds: [],
+  shownRepoIds: [],
 }
 
 export type PendingComment = Readonly<{
@@ -89,6 +96,17 @@ const isString = (value: unknown, max = 512): value is string =>
 const isMethod = (value: unknown): value is GitHubMergeMethod =>
   value === 'merge' || value === 'squash' || value === 'rebase'
 
+/** A bounded set of ids; anything unreadable is dropped rather than guessed. */
+function idSet(entries: unknown, max: number): string[] {
+  const ids: string[] = []
+  if (Array.isArray(entries))
+    for (const entry of entries) {
+      if (typeof entry === 'string' && isString(entry, max)) ids.push(entry)
+      if (ids.length >= 512) break
+    }
+  return ids
+}
+
 export function decodePreferences(value: unknown): AppPreferences {
   if (!isRecord(value)) return defaultPreferences
   let selection: Selection | undefined
@@ -105,12 +123,8 @@ export function decodePreferences(value: unknown): AppPreferences {
       if (typeof value.details[tab] === 'boolean') details[tab] = value.details[tab] as boolean
   // A bounded set of repo ids; anything unreadable falls back to the default
   // (visible) rather than guessing.
-  const hiddenRepoIds: string[] = []
-  if (Array.isArray(value.hiddenRepoIds))
-    for (const entry of value.hiddenRepoIds) {
-      if (typeof entry === 'string' && isString(entry, 128)) hiddenRepoIds.push(entry)
-      if (hiddenRepoIds.length >= 512) break
-    }
+  const hiddenRepoIds = idSet(value.hiddenRepoIds, 128)
+  const shownRepoIds = idSet(value.shownRepoIds, 512)
   return {
     ...(selection ? { selection } : {}),
     details,
@@ -118,6 +132,7 @@ export function decodePreferences(value: unknown): AppPreferences {
     diffLayout: value.diffLayout === 'split' ? 'split' : 'unified',
     deleteBranch: value.deleteBranch !== false,
     hiddenRepoIds,
+    shownRepoIds,
   }
 }
 

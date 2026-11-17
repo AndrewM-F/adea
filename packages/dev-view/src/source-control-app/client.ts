@@ -21,6 +21,7 @@ import type {
   GitHubPullRequest,
   GitHubPullRequestSummary,
   GitHubRepository,
+  GitHubRepositorySummary,
   GitHubReviewCommentInput,
   GitHubTimelineItem,
   MutationPlan,
@@ -162,6 +163,13 @@ export function createScmClient(runtime: DevRuntimeService, scope: Scope) {
     // ── Provider reads (GitHub, or GitLab's mirror) ──
     account: (provider: ScmProvider = 'github') =>
       call<GitHubAccount>(`dev.${provider}.account` as Operation, {}),
+    /** Every repository the signed-in account can reach (owned, member and
+     *  organization repositories), newest-updated first: one bounded read. */
+    accountRepositories: (provider: ScmProvider) =>
+      call<GitHubRepositorySummary[]>(`dev.${provider}.repositories` as Operation, { limit: 200 }),
+    /** Clone a provider repository into a new managed Adea project. */
+    cloneRepository: (body: Readonly<Record<string, unknown>>) =>
+      call<Project>('dev.project.clone', { ...body }),
     repository: (repoId: string, refresh = false) =>
       call<GitHubRepository>(
         op('repository', repoId),

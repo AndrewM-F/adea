@@ -63,12 +63,20 @@ function list(value: unknown, path: string, max: number): readonly unknown[] {
   return value
 }
 
+/** A provider avatar: an https URL only, so a page never loads a `data:`,
+ *  `javascript:` or plain-http image from provider text. */
+export function avatarUrlValue(value: unknown, path: string): void {
+  stringValue(value, path, 9, 1024)
+  if (!(value as string).startsWith('https://')) fail(path, 'expected an https URL')
+}
+
 function actor(value: unknown, path: string): void {
   const item = record(value, path)
-  exactKeys(item, ['login', 'kind'], ['name'], path)
+  exactKeys(item, ['login', 'kind'], ['name', 'avatarUrl'], path)
   stringValue(item.login, `${path}.login`, 1, 201)
   literal(item.kind, ['user', 'bot', 'team'], `${path}.kind`)
   if (item.name !== undefined) stringValue(item.name, `${path}.name`, 0, 256)
+  if (item.avatarUrl !== undefined) avatarUrlValue(item.avatarUrl, `${path}.avatarUrl`)
 }
 
 function optionalActor(value: unknown, path: string): void {

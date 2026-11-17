@@ -1,7 +1,10 @@
 /*
- * The sidebar tree: GitHub and GitLab owners (organizations, groups and
- * the viewer's own account) at the top level, each labelled with its
- * provider, and the Adea projects whose repository lives there underneath.
+ * The sidebar tree: GitHub and GitLab namespaces at the top level (a GitHub
+ * organization or account; a GitLab group, or its subgroup when the
+ * repository lives in one, so `adea-ai/ade/adea` and `adea-ai/ade/cortana`
+ * share the `adea-ai/ade` group), each marked with its provider, and the
+ * repositories that live there underneath: the Adea projects first, then the
+ * account's other repositories (listed by the provider, not cloned yet).
  * Projects without a GitHub or GitLab repository are not source control
  * destinations and are left out; projects whose repository bindings have no
  * registry record (imported but never adopted) are counted separately so the
@@ -28,9 +31,23 @@ export type RepoFact = Readonly<{
   displayUrl: string
 }>
 
+/** An account repository the provider lists that no Adea project binds. */
+export type RemoteRepoFact = Readonly<{
+  provider: ScmProvider
+  host: string
+  /** `owner/repo`, or `group/subgroup/repo` on GitLab. */
+  nameWithOwner: string
+}>
+
 export type TreeProject = Readonly<{
   /** Stable row key: one row per project repository. */
   key: string
+  /**
+   * A repository the account can reach that is not cloned into Adea yet: it
+   * has no runtime record (its `repoId` is a `remote:` key and `projectId` is
+   * empty), so it shows no pull requests or CI until it is cloned.
+   */
+  remote?: Readonly<{ nameWithOwner: string }>
   projectId: string
   repoId: string
   owner: string
@@ -45,7 +62,7 @@ export type TreeProject = Readonly<{
   ci?: GitHubCheckRollupState
 }>
 
-type TreeOwner = Readonly<{
+export type TreeOwner = Readonly<{
   key: string
   owner: string
   host: string
@@ -81,12 +98,39 @@ export function repositoryName(displayUrl: string): string {
   return segment.length > 0 ? segment : displayUrl
 }
 
+/** The namespace a repository lives in: its path without the repository. */
+export function namespaceOf(path: string): string {
+  const trimmed = path.replace(/\/+$/, '').replace(/\.git$/, '')
+  const separator = trimmed.lastIndexOf('/')
+  return separator > 0 ? trimmed.slice(0, separator) : trimmed
+}
+
+/** The id a not-yet-cloned repository goes by in selection and preferences. */
+export function remoteRepoId(provider: ScmProvider, host: string, nameWithOwner: string): string {
+  return `remote:${provider}:${host}/${nameWithOwner}`.toLowerCase()
+}
+
+/** A remote's repository path (`adea-ai/ade/adea`) from its display URL,
+ *  which is `https://host/path` or the SCP-like `host:path`. */
+export function repoPathOf(displayUrl: string): string {
+  const withoutScheme = displayUrl.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+\//i, '')
+  const path = withoutScheme === displayUrl ? withoutScheme.replace(/^[^/:]+:/, '') : withoutScheme
+  return path.replace(/\/+$/, '').replace(/\.git$/, '')
+}
+
+export const isRemoteRepoId = (repoId: string): boolean => repoId.startsWith('remote:')
+
+const groupKey = (provider: ScmProvider, host: string, namespace: string) =>
+  `${provider}:${host}/${namespace}`.toLowerCase()
+
 export function buildTree(
   projects: readonly ProjectFact[],
   repos: readonly RepoFact[],
   stats: ReadonlyMap<string, RepoStats>,
   /** The signed-in login on each provider. */
-  viewers: Readonly<Partial<Record<ScmProvider, string>>>
+  viewers: Readonly<Partial<Record<ScmProvider, string>>>,
+  /** The account repositories each provider lists; cloned ones are skipped. */
+  remotes: readonly RemoteRepoFact[] = []
 ): SourceControlTree {
   const repoById = new Map(repos.map((repo) => [repo.id, repo]))
   const owners = new Map<
@@ -138,9 +182,13 @@ export function buildTree(
         archived.push(row)
         continue
       }
-      const key = `${repo.provider}:${repo.host}/${repo.ownerPath}`.toLowerCase()
+      // The group is the repository's path without its name: the registry's
+      // owner path is the whole path (`adea-ai/ade/adea`), so read it from
+      // the display URL, which always ends in the repository.
+      const namespace = namespaceOf(repoPathOf(repo.displayUrl))
+      const key = groupKey(repo.provider, repo.host, namespace)
       const group = owners.get(key) ?? {
-        owner: repo.ownerPath,
+        owner: namespace,
         host: repo.host,
         provider: repo.provider,
         projects: [],
@@ -148,6 +196,45 @@ export function buildTree(
       group.projects.push(row)
       owners.set(key, group)
     }
+  }
+  // The account's other repositories join their namespace's group, after
+  // the cloned ones; a repository any project binds is never listed twice.
+  const cloned = new Set(
+    repos.map((repo) =>
+      `${repo.provider}:${repo.host}/${repoPathOf(repo.displayUrl)}`.toLowerCase()
+    )
+  )
+  const remoteRows = new Map<string, TreeProject[]>()
+  for (const remote of remotes) {
+    const path = remote.nameWithOwner.replace(/\/+$/, '')
+    if (cloned.has(`${remote.provider}:${remote.host}/${path}`.toLowerCase())) continue
+    const namespace = namespaceOf(path)
+    if (namespace === path) continue
+    const key = groupKey(remote.provider, remote.host, namespace)
+    const repoId = remoteRepoId(remote.provider, remote.host, path)
+    const rows = remoteRows.get(key) ?? []
+    if (rows.some((row) => row.repoId === repoId)) continue
+    rows.push({
+      key: repoId,
+      remote: { nameWithOwner: path },
+      projectId: '',
+      repoId,
+      owner: namespace,
+      name: path.slice(namespace.length + 1),
+      projectName: path,
+      host: remote.host,
+      provider: remote.provider,
+      archived: false,
+      openCountMore: false,
+    })
+    remoteRows.set(key, rows)
+    if (!owners.has(key))
+      owners.set(key, {
+        owner: namespace,
+        host: remote.host,
+        provider: remote.provider,
+        projects: [],
+      })
   }
   const isViewer = (owner: string, provider: ScmProvider) => {
     const viewer = viewers[provider]
@@ -161,12 +248,20 @@ export function buildTree(
       provider: group.provider,
       providerName: providerLabel[group.provider],
       isViewer: isViewer(group.owner, group.provider),
-      projects: group.projects.toSorted((a, b) => a.name.localeCompare(b.name)),
+      projects: [
+        ...group.projects.toSorted((a, b) => a.name.localeCompare(b.name)),
+        ...(remoteRows.get(key) ?? []).toSorted((a, b) => a.name.localeCompare(b.name)),
+      ],
     }))
-    // Organizations first, alphabetically; the viewer's own account last.
-    .toSorted((a, b) =>
-      a.isViewer === b.isViewer ? a.owner.localeCompare(b.owner) : a.isViewer ? 1 : -1
-    )
+    // Groups with Adea projects first, then organizations alphabetically;
+    // the viewer's own account last.
+    .toSorted((a, b) => {
+      const aCloned = a.projects.some((row) => !row.remote)
+      const bCloned = b.projects.some((row) => !row.remote)
+      if (aCloned !== bCloned) return aCloned ? -1 : 1
+      if (a.isViewer !== b.isViewer) return a.isViewer ? 1 : -1
+      return a.owner.localeCompare(b.owner)
+    })
   return {
     owners: ordered,
     archived: archived.toSorted((a, b) => a.name.localeCompare(b.name)),

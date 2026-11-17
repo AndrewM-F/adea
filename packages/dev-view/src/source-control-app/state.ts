@@ -19,9 +19,17 @@ import { classifyPullRequest, needsViewer } from './model/inbox'
 import type { AppPreferences, AppStorage, PrTab, Selection } from './model/persistence'
 import { keepEqual } from './model/keep-equal'
 import { indexSessions, linkPullRequest } from './model/sessions'
-import { buildTree, type RepoStats, type TreeProject } from './model/tree'
+import {
+  buildTree,
+  isRemoteRepoId,
+  type RemoteRepoFact,
+  type RepoStats,
+  type TreeProject,
+} from './model/tree'
+import { managedCloneBodyFor } from '../sidebar/github-import-model'
 import {
   providerOf,
+  termsFor,
   type LinkedSession,
   type PullRequestView,
   type ScmProvider,
@@ -31,6 +39,15 @@ const SYNC_INTERVAL_MS = 60_000
 // Each repository costs two provider reads (its open pull requests and its
 // metadata); six in flight fills a ten-project sidebar in two rounds.
 const CONCURRENCY = 6
+// The account's repository listing changes rarely and costs a few provider
+// pages: it is re-read at most this often, and on a manual sync.
+const REMOTES_TTL_MS = 10 * 60_000
+const FOCUS_RESYNC_MS = 30_000
+
+type RemoteListing = Readonly<{
+  items: readonly RemoteRepoFact[]
+  loadedAt: number
+}>
 
 /**
  * What the last sync read, kept for the life of the app window per runtime
@@ -46,6 +63,7 @@ type Snapshot = Readonly<{
   sessionIndex: ReadonlyMap<string, LinkedSession>
   pulls: ReadonlyMap<string, RepoPulls>
   repoMeta: ReadonlyMap<string, GitHubRepository>
+  remotes: ReadonlyMap<ScmProvider, RemoteListing>
   syncedAt: number | undefined
 }>
 const snapshots = new Map<string, Snapshot>()
@@ -123,6 +141,9 @@ export function createSourceControlState(options: {
   const [repoMeta, setRepoMeta] = createSignal<ReadonlyMap<string, GitHubRepository>>(
     cached?.repoMeta ?? new Map()
   )
+  const [remotes, setRemotes] = createSignal<ReadonlyMap<ScmProvider, RemoteListing>>(
+    cached?.remotes ?? new Map()
+  )
   const [catalogError, setCatalogError] = createSignal<string>()
   const [catalogLoaded, setCatalogLoaded] = createSignal(cached !== undefined)
   const [syncing, setSyncing] = createSignal(false)
@@ -170,6 +191,13 @@ export function createSourceControlState(options: {
       if (repo.remote?.provider === 'github' || repo.remote?.provider === 'gitlab')
         used.add(repo.remote.provider)
     return used.size === 0 ? ['github'] : (['github', 'gitlab'] as const).filter((p) => used.has(p))
+  })
+
+  /** How lists that span every project name a change: the one provider's
+   *  word when only one is in use, both otherwise. */
+  const terms = createMemo(() => {
+    const used = providers()
+    return termsFor(used.length === 1 ? used[0] : 'mixed')
   })
 
   /** Disconnected only when no provider in use is connected; the first such
@@ -225,7 +253,8 @@ export function createSourceControlState(options: {
       {
         ...(viewer('github') ? { github: viewer('github')! } : {}),
         ...(viewer('gitlab') ? { gitlab: viewer('gitlab')! } : {}),
-      }
+      },
+      [...remotes().values()].flatMap((listing) => listing.items)
     )
     return keepEqual(previous, built)
   })
@@ -240,19 +269,24 @@ export function createSourceControlState(options: {
    * lands above the line because membership is an explicit set.
    */
   const hiddenRepoIds = createMemo(() => new Set(preferences().hiddenRepoIds))
-  const isRepoHidden = (repoId: string): boolean => hiddenRepoIds().has(repoId)
+  // Repositories not cloned yet start below their group's line; this set is
+  // the ones the viewer moved above it.
+  const shownRepoIds = createMemo(() => new Set(preferences().shownRepoIds))
+  const isRepoHidden = (repoId: string): boolean =>
+    isRemoteRepoId(repoId) ? !shownRepoIds().has(repoId) : hiddenRepoIds().has(repoId)
 
   const setRepoHidden = (repoId: string, hidden: boolean) =>
-    setPreferences((current) => ({
-      ...current,
-      hiddenRepoIds: hidden
-        ? [...new Set([...current.hiddenRepoIds, repoId])]
-        : current.hiddenRepoIds.filter((entry) => entry !== repoId),
-    }))
+    setPreferences((current) => {
+      const toggle = (ids: readonly string[], present: boolean) =>
+        present ? [...new Set([...ids, repoId])] : ids.filter((entry) => entry !== repoId)
+      return isRemoteRepoId(repoId)
+        ? { ...current, shownRepoIds: toggle(current.shownRepoIds, !hidden) }
+        : { ...current, hiddenRepoIds: toggle(current.hiddenRepoIds, hidden) }
+    })
 
-  /** Active rows above the show-more line: what the shortcuts count. */
+  /** Active Adea projects above the show-more lines: what the shortcuts count. */
   const visibleProjects = createMemo(() =>
-    activeProjects().filter((row) => !hiddenRepoIds().has(row.repoId))
+    activeProjects().filter((row) => !row.remote && !hiddenRepoIds().has(row.repoId))
   )
 
   const projectFor = (repoId: string): TreeProject | undefined =>
@@ -300,7 +334,7 @@ export function createSourceControlState(options: {
     if (stored?.kind === 'shortcut') return stored
     if (stored?.kind === 'project' && projectFor(stored.repoId)) return stored
     // A hidden repository is never the default: the first visible row wins.
-    const first = visibleProjects()[0] ?? activeProjects()[0]
+    const first = visibleProjects()[0] ?? activeProjects().find((row) => !row.remote)
     return first ? { kind: 'project', repoId: first.repoId, projectId: first.projectId } : stored
   })
 
@@ -385,15 +419,20 @@ export function createSourceControlState(options: {
       sessionIndex: sessionIndex(),
       pulls: pulls(),
       repoMeta: repoMeta(),
+      remotes: remotes(),
       syncedAt: syncedAt(),
     })
   }
 
   let inFlight: Promise<void> | undefined
-  async function loadAccount(provider: ScmProvider): Promise<void> {
-    // Flip to an explicit checking state first: the providers dialog's rows
-    // and chips read this, and "checking" must never render as "not checked".
-    setAccounts((current) => new Map(current).set(provider, { status: 'loading' }))
+  async function loadAccount(provider: ScmProvider, explicit = false): Promise<void> {
+    // An explicit check flips to a checking state first: the providers
+    // dialog's rows and chips read this, and "checking" must never render as
+    // "not checked". A background sync keeps the settled verdict on screen
+    // until the new one lands, so the status bar does not flash "Checking"
+    // every minute.
+    if (explicit || !accounts().has(provider))
+      setAccounts((current) => new Map(current).set(provider, { status: 'loading' }))
     let next: AccountState
     try {
       next = { status: 'connected', account: await client.account(provider) }
@@ -411,35 +450,73 @@ export function createSourceControlState(options: {
   async function checkProvider(
     provider: ScmProvider
   ): Promise<Extract<AccountState, { status: 'connected' | 'disconnected' }>> {
-    await loadAccount(provider)
+    await loadAccount(provider, true)
     const settled = account(provider)
     if (settled.status === 'loading') throw new Error('account check did not settle')
     return settled
   }
 
-  /** Re-read the accounts, catalog, and every active repository. */
-  function sync(): Promise<void> {
+  /** Re-read each connected provider's repository listing when it is stale
+   *  (or on a manual sync). A failed listing keeps the last one: the sidebar
+   *  only loses rows when the provider says they are gone. */
+  async function loadRemotes(force: boolean): Promise<void> {
+    const due = (['github', 'gitlab'] as const).filter((provider) => {
+      if (account(provider).status !== 'connected') return false
+      const last = remotes().get(provider)?.loadedAt
+      return force || last === undefined || options.now() - last > REMOTES_TTL_MS
+    })
+    await Promise.all(
+      due.map(async (provider) => {
+        try {
+          const items = await client.accountRepositories(provider)
+          const facts: RemoteRepoFact[] = []
+          for (const item of items) {
+            let host: string
+            try {
+              host = new URL(item.url).host.toLowerCase()
+            } catch {
+              continue
+            }
+            facts.push({ provider, host, nameWithOwner: item.nameWithOwner })
+          }
+          setRemotes((current) =>
+            new Map(current).set(provider, {
+              items: keepEqual(current.get(provider)?.items, facts),
+              loadedAt: options.now(),
+            })
+          )
+        } catch {
+          // Keep the last listing.
+        }
+      })
+    )
+  }
+
+  /** Re-read the accounts, catalog, and every active repository. A manual
+   *  sync (`force`) also re-reads the account repository listings. */
+  function sync(force = false): Promise<void> {
     if (inFlight) return inFlight
     inFlight = (async () => {
       setSyncing(true)
       try {
         const github = loadAccount('github')
+        const gitlab = loadAccount('gitlab')
         try {
           await loadCatalog()
         } catch (error) {
           setCatalogError(errorText(error))
           setCatalogLoaded(true)
-          await github
+          await Promise.all([github, gitlab])
           return
         }
-        await Promise.all([
-          github,
-          ...(providers().includes('gitlab') ? [loadAccount('gitlab')] : []),
-        ])
+        await Promise.all([github, gitlab])
+        // The listing runs beside the repository reads, never ahead of them.
+        const listings = loadRemotes(force)
         // A provider that is not signed in explains itself on its projects.
         setPulls((current) => {
           const next = new Map(current)
           for (const row of activeProjects()) {
+            if (row.remote) continue
             const state = account(row.provider)
             if (state.status === 'disconnected')
               next.set(row.repoId, { items: [], more: false, error: state.reason })
@@ -447,7 +524,7 @@ export function createSourceControlState(options: {
           return next
         })
         const queue = activeProjects()
-          .filter((row) => account(row.provider).status === 'connected')
+          .filter((row) => !row.remote && account(row.provider).status === 'connected')
           .map((row) => row.repoId)
         // The open project first: its inbox is what the viewer is looking at.
         const current = selection()
@@ -459,7 +536,7 @@ export function createSourceControlState(options: {
           for (let next = unique.shift(); next !== undefined; next = unique.shift())
             await loadRepo(next)
         })
-        await Promise.all(workers)
+        await Promise.all([...workers, listings])
         setSyncedAt(options.now())
         remember()
       } finally {
@@ -468,6 +545,40 @@ export function createSourceControlState(options: {
       }
     })()
     return inFlight
+  }
+
+  /**
+   * Clone an account repository that is not in ADEA yet into a new managed
+   * project, re-sync, and select its row. Resolves the new project's row, or
+   * undefined when the clone landed but the catalog does not list it yet.
+   */
+  async function cloneRemote(row: TreeProject): Promise<TreeProject | undefined> {
+    const remote = row.remote
+    if (!remote) return row
+    const body = managedCloneBodyFor(remote, crypto.randomUUID(), row.provider)
+    if (!body || body.remote.host !== row.host)
+      throw new Error(
+        `${remote.nameWithOwner} is on ${row.host}, which ADEA cannot clone from here.`
+      )
+    await client.cloneRepository(body)
+    // A sync already running read the catalog before the clone: wait it out,
+    // then read again.
+    if (inFlight) await inFlight
+    await sync()
+    const path = remote.nameWithOwner.toLowerCase()
+    const cloned = activeProjects().find(
+      (candidate) =>
+        !candidate.remote &&
+        candidate.provider === row.provider &&
+        `${candidate.owner}/${candidate.name}`.toLowerCase() === path
+    )
+    if (cloned)
+      select({
+        kind: 'project',
+        repoId: cloned.repoId,
+        projectId: cloned.projectId,
+      })
+    return cloned
   }
 
   /** Re-read one pull request after a mutation and fold it into its list. */
@@ -492,10 +603,11 @@ export function createSourceControlState(options: {
     remember()
   }
 
-  /** Re-sync on focus unless the last sync is recent. */
+  /** Re-sync on focus unless the last sync is recent: every sync spawns two
+   *  provider reads per repository, so switching windows must not repeat it. */
   const onFocus = () => {
     const last = syncedAt()
-    if (last === undefined || options.now() - last > 10_000) void sync()
+    if (last === undefined || options.now() - last > FOCUS_RESYNC_MS) void sync()
   }
 
   /**
@@ -519,6 +631,7 @@ export function createSourceControlState(options: {
     viewerFor,
     repoProvider,
     providers,
+    terms,
     disconnected,
     tree,
     activeProjects,
@@ -546,6 +659,7 @@ export function createSourceControlState(options: {
     sync,
     checkProvider,
     loadRepo,
+    cloneRemote,
     absorb,
     startPolling,
   }
