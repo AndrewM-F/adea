@@ -69,7 +69,25 @@ test('the main view shows tiles, the chart, the agent table and the ccusage cred
     'href',
     'https://github.com/ccusage/ccusage'
   )
-  await expect(page.getByText('1 models have no bundled price')).toBeVisible()
+  await expect(page.getByText('1 model has no bundled price')).toBeVisible()
+})
+
+test('a month of bars keeps the chart height, and Sources switches take an agent off it', async ({
+  page,
+}) => {
+  await openHarness(page)
+  await page.getByRole('group', { name: 'Group by' }).getByRole('button', { name: 'Month' }).click()
+  const chart = page.getByRole('img', { name: /stacked by agent/ })
+  await expect(chart).toBeVisible()
+  expect((await chart.boundingBox())?.height).toBe(240)
+  // The Sources card is exactly as wide as the Today tile above it.
+  const today = await page.getByText('Today', { exact: true }).locator('..').boundingBox()
+  const sources = await page.getByRole('heading', { name: 'Sources' }).locator('..').boundingBox()
+  expect(Math.round(sources!.width)).toBe(Math.round(today!.width))
+  const legend = page.locator('figcaption')
+  await expect(legend).toContainText('Claude Code')
+  await page.getByRole('switch', { name: 'Show Claude Code on the chart' }).click()
+  await expect(legend).not.toContainText('Claude Code')
 })
 
 test('session and 5-hour block views', async ({ page }) => {

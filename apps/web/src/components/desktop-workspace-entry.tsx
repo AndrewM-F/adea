@@ -34,6 +34,7 @@ import {
   createDesktopNativeSessionInventoryDiagnosticService,
 } from '../lib/desktop-dev-runtime'
 import { desktopServiceClisService } from '../lib/desktop-service-clis'
+import { desktopUsageLimitsService } from '../lib/desktop-usage-limits'
 import { createDesktopWorkspaceConnectionsService } from '../lib/desktop-workspace-connections'
 import {
   createDesktopDevScopeSelector,
@@ -853,6 +854,7 @@ function DesktopWorkspace(props: {
     defaultEditor: desktopDefaultEditorService,
     defaultTerminal: desktopDefaultTerminalService,
     serviceClis: desktopServiceClisService,
+    usageLimits: desktopUsageLimitsService,
     capabilities: desktopCapabilityProvider,
     client: props.client,
     connections,

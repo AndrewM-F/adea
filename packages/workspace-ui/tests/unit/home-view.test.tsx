@@ -41,7 +41,7 @@ test('Home draws the scene, greeting and empty widget states', async () => {
   expect(text()).toContain(', Andrew')
   expect(text()).toContain('All clear')
   expect(text()).toContain('Nothing running')
-  expect(text()).toContain('Not set up')
+  expect(text()).toContain('No accounts connected')
   expect(text()).not.toContain('Recent sessions')
 })
 
@@ -281,7 +281,7 @@ test('Usage left draws one ring per subscription, switches to bars and remembers
     ['stroke-primary', 'stroke-primary', 'stroke-warning']
   )
   meters[0]!.closest('button')!.click()
-  expect(opened).toEqual(['usage'])
+  expect(opened).toEqual(['providers'])
   expect(button('Rings')!.getAttribute('aria-pressed')).toBe('true')
   button('Bars')!.click()
   await settle()

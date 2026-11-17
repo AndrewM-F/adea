@@ -58,6 +58,7 @@ import type { DevHarnessTerminalLaunch } from '../lib/dev-harness-terminal'
 import { answerWorkspaceMembershipLocally } from '../lib/device-local-bootstrap'
 import type { DevSessionChatTarget } from './dev-session-chat'
 import type {
+  UsageLimitAccount,
   WorkspacePlatformServices,
   WorkspacePluginsProvider,
 } from '@adea-ai/workspace-ui/platform'
@@ -1773,8 +1774,28 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       clearInterval(timer)
     })
   })
+  // Usage left: each connected subscription's plan usage, from the desktop shell. It caches for a
+  // couple of minutes and answers from its last reading at once, so this poll stays cheap.
+  const [homeLimits, setHomeLimits] = createSignal<readonly UsageLimitAccount[]>()
+  createEffect(() => {
+    const service = props.services.usageLimits
+    if (!homeOpen() || !service) return
+    let cancelled = false
+    const read = () =>
+      void service
+        .read()
+        .then((accounts) => !cancelled && setHomeLimits(accounts))
+        .catch(() => undefined)
+    read()
+    const timer = setInterval(read, 30_000)
+    onCleanup(() => {
+      cancelled = true
+      clearInterval(timer)
+    })
+  })
   const homeLiveData = createMemo(() =>
     homeData({
+      limits: homeLimits(),
       dev: homeDev(),
       relay: relayApprovals.approvals(),
       memories: memoryProposals.proposals(),
@@ -2526,6 +2547,10 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                       }
                       onOpenRow={(widget, id) => openHomeTarget(homeRowOpen(widget, id, homeDev()))}
                       onOpenApp={(destination) => {
+                        if (destination === 'providers') {
+                          openSettings('workspace-providers')
+                          return
+                        }
                         const id =
                           destination === 'inbox'
                             ? 'agent'

@@ -70,6 +70,26 @@ function report(granularity: UsageReport['granularity']): UsageReport {
         const cost = agents.reduce((sum, agent) => sum + Number(agent.costMicros), 0) / 1_000_000
         return { period: day(offset), ...counts(total, cost), agents }
       })
+  // Months group the days, as the host does: two weeks span one or two months, a few bars only.
+  const monthly =
+    granularity === 'monthly'
+      ? [...new Set(rows.map((row) => row.period.slice(0, 7)))].map((period) => {
+          const days = rows.filter((row) => row.period.startsWith(period))
+          const agents = SAMPLE.map(([agent]) => {
+            const parts = days.flatMap((row) => row.agents.filter((item) => item.agent === agent))
+            const tokens = parts.reduce((sum, item) => sum + Number(item.totalTokens), 0)
+            const cost = parts.reduce((sum, item) => sum + Number(item.costMicros), 0) / 1_000_000
+            return {
+              agent,
+              ...counts(tokens, cost),
+              models: [{ model: `${agent}-model`, ...counts(tokens, cost) }],
+            }
+          })
+          const tokens = agents.reduce((sum, agent) => sum + Number(agent.totalTokens), 0)
+          const cost = agents.reduce((sum, agent) => sum + Number(agent.costMicros), 0) / 1_000_000
+          return { period, ...counts(tokens, cost), agents }
+        })
+      : undefined
   const totalTokens = rows.reduce((sum, row) => sum + Number(row.totalTokens), 0)
   const totalCost = rows.reduce((sum, row) => sum + Number(row.costMicros), 0) / 1_000_000
   const sessionRows =
@@ -91,7 +111,7 @@ function report(granularity: UsageReport['granularity']): UsageReport {
     since: day(13),
     until: day(0),
     agents: empty ? [] : SAMPLE.map(([agent]) => agent),
-    rows: granularity === 'blocks' ? [] : (sessionRows ?? rows),
+    rows: granularity === 'blocks' ? [] : (sessionRows ?? monthly ?? rows),
     omittedRows: 0,
     totals: counts(totalTokens, totalCost),
     unpricedModels: empty ? [] : ['example-free-model'],

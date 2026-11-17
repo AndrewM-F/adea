@@ -3,8 +3,6 @@ import type {
   GitHubPullRequestSummary,
   HarnessRun,
   RuntimeSession,
-  UsageAppState,
-  UsageBlock,
   Worktree,
 } from '@adea-ai/types/dev-runtime'
 import {
@@ -13,7 +11,6 @@ import {
   homePullRequestRows,
   homeRecentRows,
   homeRunningRows,
-  homeUsageRows,
 } from '../src/home-sources'
 
 const NOW = Date.parse('2026-11-13T12:00:00Z')
@@ -156,42 +153,6 @@ describe('pull requests', () => {
       )[0]!.status
     ).toBe('Checks failing')
     expect(homePullRequestRows([pr({})], new Map())).toEqual([])
-  })
-})
-
-const block = (endTime: string, active = true) =>
-  ({ id: 'b', startTime: '', endTime, active, gap: false }) as unknown as UsageBlock
-
-describe('usage', () => {
-  const ready = {
-    enabled: true,
-    engine: { name: 'ccusage', version: '17', state: 'ready' },
-    sources: [],
-  } as UsageAppState
-
-  test('the active 5-hour window shows the share left and when it resets', () => {
-    expect(homeUsageRows(ready, [block('2026-11-13T13:30:00Z')], NOW)).toEqual([
-      {
-        id: 'claude-5h',
-        label: 'Claude Code · 5-hour',
-        percentLeft: 30,
-        resets: 'resets in 1 h 30 min',
-      },
-    ])
-  })
-
-  test('no active window means a fresh one', () => {
-    expect(homeUsageRows(ready, [block('2026-11-13T09:00:00Z', false)], NOW)![0]!.percentLeft).toBe(
-      100
-    )
-  })
-
-  test('off, missing ccusage or no report draw the Set up state', () => {
-    expect(homeUsageRows({ ...ready, enabled: false }, [], NOW)).toBeUndefined()
-    expect(
-      homeUsageRows({ ...ready, engine: { ...ready.engine, state: 'missing' } }, [], NOW)
-    ).toBeUndefined()
-    expect(homeUsageRows(ready, undefined, NOW)).toBeUndefined()
   })
 })
 

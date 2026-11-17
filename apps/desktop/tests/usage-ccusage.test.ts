@@ -15,6 +15,13 @@ import {
   UsageHostError,
   type CcusageRun,
 } from '../shell/src/dev-runtime/usage/ccusage'
+import {
+  catalogPrices,
+  createOnlinePrices,
+  normalizeModel,
+  priceRow,
+  type OnlinePrices,
+} from '../shell/src/dev-runtime/usage/online-prices'
 import { decodeUsageAppState, decodeUsageReport } from '../../../packages/types/src/dev-runtime'
 
 const fixtures = join(import.meta.dir, '..', 'shell', 'src', 'dev-runtime', 'usage', 'fixtures')
@@ -32,7 +39,10 @@ afterEach(() => {
 })
 
 function fakeInstaller(
-  state: { verified?: () => string | undefined; install?: () => Promise<string> } = {}
+  state: {
+    verified?: () => string | undefined
+    install?: () => Promise<string>
+  } = {}
 ): CcusageInstaller & { removed: number } {
   let installed = false
   const fake = {
@@ -54,14 +64,24 @@ function fakeInstaller(
 }
 
 function host(
-  options: { run?: CcusageRun; installer?: CcusageInstaller; now?: () => number } = {}
+  options: {
+    run?: CcusageRun
+    installer?: CcusageInstaller
+    now?: () => number
+    scanDir?: string
+    onlinePrices?: OnlinePrices
+  } = {}
 ) {
   const calls: string[][] = []
   const run: CcusageRun =
     options.run ??
     (async (_binary, args) => {
       calls.push([...args])
-      return { exitCode: 0, stdout: args[0] === 'blocks' ? blocks : sections, stderr: '' }
+      return {
+        exitCode: 0,
+        stdout: args[0] === 'blocks' ? blocks : sections,
+        stderr: '',
+      }
     })
   const created = createCcusageHost({
     installer: options.installer ?? fakeInstaller(),
@@ -69,6 +89,8 @@ function host(
     run,
     now: options.now ?? (() => Date.parse('2026-11-10T08:00:00Z')),
     defaultTimezone: () => 'Europe/London',
+    ...(options.scanDir ? { scanDir: options.scanDir } : {}),
+    ...(options.onlinePrices ? { onlinePrices: options.onlinePrices } : {}),
   })
   return { ...created, calls }
 }
@@ -129,7 +151,11 @@ describe('the Usage host', () => {
     const usage = host()
     await usage.setEnabled(true)
     const report = decodeUsageReport(
-      await usage.report({ granularity: 'daily', since: '2026-10-28', until: '2026-11-10' })
+      await usage.report({
+        granularity: 'daily',
+        since: '2026-10-28',
+        until: '2026-11-10',
+      })
     )
     expect(report.basis).toBe('local_transcript_estimate')
     expect(report.offlinePrices).toBe(true)
@@ -146,22 +172,152 @@ describe('the Usage host', () => {
       'daily,weekly,monthly,session',
     ])
     // Another granularity over the same range is served from the same scan.
-    await usage.report({ granularity: 'session', since: '2026-10-28', until: '2026-11-10' })
+    await usage.report({
+      granularity: 'session',
+      since: '2026-10-28',
+      until: '2026-11-10',
+    })
     expect(usage.calls).toHaveLength(1)
   })
 
-  test('online prices are opt-in and drop --offline', async () => {
-    const usage = host()
+  test('online prices price the models the bundled list lacks, without a rescan', async () => {
+    const catalog = {
+      acme: {
+        models: { 'example-free-model': { cost: { input: 1, output: 2 } } },
+      },
+    }
+    const usage = host({
+      onlinePrices: { lookup: async () => catalogPrices(catalog) },
+    })
     await usage.setEnabled(true)
-    const report = await usage.report({ granularity: 'monthly', onlinePrices: true })
-    expect(report.offlinePrices).toBe(false)
-    expect(usage.calls[0]).not.toContain('--offline')
+    const offline = await usage.report({ granularity: 'daily' })
+    expect(offline.unpricedModels).toEqual(['example-free-model'])
+    const online = decodeUsageReport(
+      await usage.report({ granularity: 'daily', onlinePrices: true })
+    )
+    expect(online.offlinePrices).toBe(false)
+    expect(online.unpricedModels).toEqual([])
+    expect(online.totals.costMicros).toBe(offline.totals.costMicros)
+    // Still one offline scan: prices never cost a rescan.
+    expect(usage.calls).toHaveLength(1)
+    expect(usage.calls[0]).toContain('--offline')
+  })
+
+  test('a saved scan answers at once after a restart, and an old one refreshes behind it', async () => {
+    const scanDir = join(tempDir(), 'scans')
+    let clock = Date.parse('2026-11-10T08:00:00Z')
+    const statePath = join(tempDir(), 'usage', 'ccusage.json')
+    const calls: string[][] = []
+    const make = () =>
+      createCcusageHost({
+        installer: fakeInstaller({ verified: () => '/bin/ccusage' }),
+        statePath,
+        scanDir,
+        run: async (_binary, args) => {
+          calls.push([...args])
+          return { exitCode: 0, stdout: sections, stderr: '' }
+        },
+        now: () => clock,
+        defaultTimezone: () => 'Europe/London',
+      })
+    const first = make()
+    await first.setEnabled(true)
+    const scanned = await first.report({ granularity: 'daily' })
+    expect(calls).toHaveLength(1)
+    // A new process: the saved scan answers without running ccusage.
+    clock += 60_000
+    const second = make()
+    const saved = await second.report({ granularity: 'daily' })
+    expect(calls).toHaveLength(1)
+    expect(saved.generatedAt).toBe(scanned.generatedAt)
+    // Past the cache window the old scan still answers at once while a new one runs.
+    clock += 10 * 60_000
+    const stale = await second.report({ granularity: 'daily' })
+    expect(stale.generatedAt).toBe(scanned.generatedAt)
+    await Bun.sleep(5)
+    expect(calls).toHaveLength(2)
+    const fresh = await second.report({ granularity: 'daily' })
+    expect(fresh.generatedAt).not.toBe(scanned.generatedAt)
+    // Turning Usage off deletes what was saved.
+    await second.setEnabled(false)
+    expect(existsSync(scanDir)).toBe(false)
+  })
+
+  test('an unpriced model is priced from its tokens and its agent and row add it up', () => {
+    const counts = {
+      inputTokens: '1000000',
+      outputTokens: '500000',
+      cacheCreationTokens: '0',
+      cacheReadTokens: '2000000',
+      totalTokens: '3500000',
+    }
+    const row = {
+      period: '2026-11-10',
+      ...counts,
+      costMicros: '1000000',
+      agents: [
+        {
+          agent: 'opencode',
+          ...counts,
+          costMicros: '1000000',
+          models: [
+            { model: 'priced', ...counts, costMicros: '1000000' },
+            { model: 'kimi-k2.5', ...counts, costMicros: '0' },
+          ],
+        },
+      ],
+    }
+    const lookup = catalogPrices({
+      m: {
+        models: {
+          'kimi-k2.5': { cost: { input: 1, output: 4, cache_read: 0.1 } },
+        },
+      },
+    })
+    const { row: out, added } = priceRow(row, new Set(['kimi-k2.5']), lookup)
+    // 1M × $1 + 0.5M × $4 + 2M × $0.10 = $3.20
+    expect(added).toBe(3_200_000n)
+    expect(out.costMicros).toBe('4200000')
+    expect(out.agents[0]!.costMicros).toBe('4200000')
+    expect(out.agents[0]!.models[1]!.costMicros).toBe('3200000')
+  })
+
+  test('the models.dev catalog is read once a day and normalizes model names', async () => {
+    expect(normalizeModel('openrouter/moonshotai/Kimi-K2.5')).toBe('kimi-k2.5')
+    expect(normalizeModel('claude-sonnet-4-5-20250929')).toBe('claude-sonnet-4-5')
+    let downloads = 0
+    const cachePath = join(tempDir(), 'models-dev.json')
+    const prices = createOnlinePrices({
+      cachePath,
+      fetch: async () => {
+        downloads += 1
+        return JSON.stringify({
+          p: {
+            models: { 'mimo-v2-flash': { cost: { input: 0.1, output: 0.3 } } },
+          },
+        })
+      },
+    })
+    expect((await prices.lookup())?.('xiaomi/mimo-v2-flash')?.output).toBe(0.3)
+    await prices.lookup()
+    expect(downloads).toBe(1)
+    // Saved: a new process reads the file instead of downloading.
+    const again = createOnlinePrices({
+      cachePath,
+      fetch: async () => {
+        throw new Error('offline')
+      },
+    })
+    expect((await again.lookup())?.('mimo-v2-flash')?.input).toBe(0.1)
   })
 
   test('filters to the chosen agents and re-totals', async () => {
     const usage = host()
     await usage.setEnabled(true)
-    const report = await usage.report({ granularity: 'daily', agents: ['codex'] })
+    const report = await usage.report({
+      granularity: 'daily',
+      agents: ['codex'],
+    })
     expect(report.agents).toEqual(['codex'])
     for (const row of report.rows)
       expect(row.agents.every((agent) => agent.agent === 'codex')).toBe(true)
@@ -188,7 +344,9 @@ describe('the Usage host', () => {
         },
       }),
     })
-    await expect(usage.setEnabled(true)).rejects.toMatchObject({ code: 'capability_unavailable' })
+    await expect(usage.setEnabled(true)).rejects.toMatchObject({
+      code: 'capability_unavailable',
+    })
     expect(usage.status().enabled).toBe(false)
     expect(usage.calls).toHaveLength(0)
   })
@@ -332,7 +490,9 @@ describe('installing the pinned ccusage', () => {
       exitCode: 1,
       output: 'error: Integrity check failed for tarball: @ccusage/ccusage-linux-x64',
     }))
-    await expect(ccusage.install()).rejects.toMatchObject({ code: 'ccusage_digest_mismatch' })
+    await expect(ccusage.install()).rejects.toMatchObject({
+      code: 'ccusage_digest_mismatch',
+    })
     expect(existsSync(root)).toBe(false)
     expect(ccusage.verified()).toBeUndefined()
   })

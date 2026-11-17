@@ -107,7 +107,7 @@ export type HomeUsage = Readonly<{
 
 /**
  * What Home shows. A host fills what it knows; a missing list draws that
- * widget's empty state, and `usage: undefined` draws its "Set up" state.
+ * widget's empty state, and `usage: undefined` draws its "Connect" state.
  */
 export type HomeData = Readonly<{
   approvals?: readonly HomeApproval[]
@@ -121,7 +121,14 @@ export type HomeData = Readonly<{
 }>
 
 /** Where a widget's header link goes; the host maps each to its surface. */
-export type HomeDestination = 'inbox' | 'sessions' | 'source-control' | 'usage' | 'kanban'
+export type HomeDestination =
+  | 'inbox'
+  | 'sessions'
+  | 'source-control'
+  | 'usage'
+  | 'kanban'
+  /** Settings › Providers, where the subscriptions behind Usage left are connected. */
+  | 'providers'
 
 export type HomeViewProps = {
   data?: HomeData
@@ -991,8 +998,8 @@ export function HomeView(props: HomeViewProps) {
             title="Usage left"
             icon={<Gauge aria-hidden="true" />}
             hidden={hidden(id, props.data?.usage?.length ?? 0)}
-            opens="Usage"
-            onOpen={() => props.onOpenApp?.('usage')}
+            opens="Providers"
+            onOpen={() => props.onOpenApp?.('providers')}
             drag={drag}
             action={
               <Show when={props.data?.usage?.length}>
@@ -1025,14 +1032,14 @@ export function HomeView(props: HomeViewProps) {
               when={props.data?.usage}
               fallback={
                 <div class="flex min-w-0 items-center gap-2">
-                  <Empty>Not set up</Empty>
+                  <Empty>No accounts connected</Empty>
                   <Button
                     class="ms-auto"
                     size="xs"
                     variant="outline"
-                    onClick={() => props.onOpenApp?.('usage')}
+                    onClick={() => props.onOpenApp?.('providers')}
                   >
-                    Set up
+                    Connect
                   </Button>
                 </div>
               }
@@ -1065,7 +1072,10 @@ export function HomeView(props: HomeViewProps) {
                       <div class={cn('grid gap-2', GAUGE_GRID[homeGaugeColumns(usage().length)])}>
                         <For each={row}>
                           {(gauge) => (
-                            <UsageGauge usage={gauge} onOpen={() => props.onOpenApp?.('usage')} />
+                            <UsageGauge
+                              usage={gauge}
+                              onOpen={() => props.onOpenApp?.('providers')}
+                            />
                           )}
                         </For>
                       </div>

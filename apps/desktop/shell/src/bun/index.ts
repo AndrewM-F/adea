@@ -107,7 +107,12 @@ import {
   nativeWindowProfileOptions,
 } from '../native-profile-isolation'
 import { reconcileSupervisionAtBoot } from './boot-supervision'
-import { ACTIVE_DESKTOP_PROFILE, assertProfileDataDir } from '../desktop-profile'
+import {
+  ACTIVE_DESKTOP_PROFILE,
+  assertProfileDataDir,
+  credentialServiceName,
+} from '../desktop-profile'
+import { createUsageLimitsHost } from '../usage-limits'
 import { createAppCoreHost } from '../herdr-core'
 import { shippedCcusageDir } from '../ccusage/install'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
@@ -400,7 +405,10 @@ if (packagedManifest.ok) {
 // app's own Core session (starting it when none runs), keeps a live mirror of
 // its terminals, and reconnects when the connection drops; the terminals
 // themselves live in Core and outlive this process.
-const coreHost = createAppCoreHost({ entryDir: import.meta.dir, env: process.env })
+const coreHost = createAppCoreHost({
+  entryDir: import.meta.dir,
+  env: process.env,
+})
 coreHost.onState((state) => {
   if (state.status === 'unavailable')
     console.error(`desktop shell: Herdr Core is unavailable (${state.kind}: ${state.message})`)
@@ -422,7 +430,9 @@ const approvalVerifier = createOwnerApprovalVerifier({ dataDir: DATA_DIR })
 // the vault refuses every operation instead of the shell dying with an
 // unhandled rejection before its window exists. The reason is fixed and
 // secret-free (see boot-credential-store.ts).
-const bootCredentialStore = await resolveBootCredentialStore({ runtimeVersion: Bun.version })
+const bootCredentialStore = await resolveBootCredentialStore({
+  runtimeVersion: Bun.version,
+})
 startupMark('credential-store')
 const credentialStore = bootCredentialStore.store
 if (bootCredentialStore.degraded) {
@@ -444,7 +454,10 @@ const identityVerifier = createCloudIdentityVerifier({
 // The one auth store: the client saves its signed-in session through the command surface into the
 // Keychain, and every identity consumer reads it back through this same loader. No session is local
 // mode; a Keychain failure fails closed.
-const authStore = createDesktopAuthStore({ dataDir: DATA_DIR, port: createSystemKeychainPort() })
+const authStore = createDesktopAuthStore({
+  dataDir: DATA_DIR,
+  port: createSystemKeychainPort(),
+})
 const loadDesktopSession = createDesktopSessionLoader(authStore)
 const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,
@@ -605,7 +618,21 @@ const localAgent = createDeviceLocalAgent({
     Boolean(workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
   ),
 })
+// Home's Usage left: each subscription's plan usage, read from the sign-ins already on this Mac.
+// Pasted keys (OpenCode, a Cursor cookie) live in the OS credential store, never in a file.
+const usageLimitKeys = createSystemKeychainPort({
+  service: credentialServiceName('com.adea.usage-limits', ACTIVE_DESKTOP_PROFILE),
+})
+const usageLimits = createUsageLimitsHost({
+  stateDir: join(DATA_DIR, 'usage'),
+  keys: {
+    get: (provider) => usageLimitKeys.get(provider),
+    set: (provider, value) => usageLimitKeys.set(provider, value),
+    delete: (provider) => usageLimitKeys.delete(provider),
+  },
+})
 const baseInvoke = createCommandSurface(DATA_DIR, {
+  usageLimits,
   authStore,
   appVersion: APP_VERSION,
   localAgent,
@@ -711,7 +738,11 @@ async function invoke(cmd: string, args?: Record<string, unknown>): Promise<Brid
   return baseInvoke(cmd, args)
 }
 
-const gateway = createChannelGateway({ authority, invoke, shellOrigin: SHELL_ORIGIN })
+const gateway = createChannelGateway({
+  authority,
+  invoke,
+  shellOrigin: SHELL_ORIGIN,
+})
 
 // The receiver half of the packaged deep link: validate the callback strictly,
 // bind it to the pending PKCE attempt, then queue it into the existing handoff
@@ -756,7 +787,10 @@ const authCallbackReceiver = createDesktopAuthCallbackReceiver({
   },
 })
 authCallbackChannel.attach((rawUrl) => {
-  void authCallbackReceiver.receive({ rawUrl, targetInstanceId: authCallbackInstanceId })
+  void authCallbackReceiver.receive({
+    rawUrl,
+    targetInstanceId: authCallbackInstanceId,
+  })
 })
 
 // The renderer's bulk-stream attach relay (#399 residue): provider
@@ -784,7 +818,10 @@ const gatewayView: ChannelGateway = {
 // Owns what each Dev Runtime host composition registers on the long-lived
 // authority and gateway, so a recomposition (or a failed one) never leaves the
 // previous runtime's providers callable.
-const runtimeRegistrar = createRuntimeRegistrar({ authority, gateway: gatewayView })
+const runtimeRegistrar = createRuntimeRegistrar({
+  authority,
+  gateway: gatewayView,
+})
 const fileStreamRelay = createFileStreamRelay({
   authority,
   providerFor: (protocol) => hostStreamProviders.get(protocol),
@@ -804,7 +841,10 @@ function relayIdentity(args?: Record<string, unknown>) {
 }
 const streamRelayCommands: Record<string, (args?: Record<string, unknown>) => unknown> = {
   desktop_file_stream_open: (args) =>
-    fileStreamRelay.open({ identity: relayIdentity(args), attach: args?.attach }),
+    fileStreamRelay.open({
+      identity: relayIdentity(args),
+      attach: args?.attach,
+    }),
   desktop_file_stream_frame: (args) =>
     fileStreamRelay.frame({
       identity: relayIdentity(args),
@@ -1042,14 +1082,22 @@ workspaceCleanup = createWorkspaceCleanup({
     return () => recomposeHost()
   },
   planData(scope) {
-    workspaceLocalData({ dataDir: DATA_DIR, scope, memory: memoryStore }).plan()
+    workspaceLocalData({
+      dataDir: DATA_DIR,
+      scope,
+      memory: memoryStore,
+    }).plan()
   },
   archiveSessions() {
     host?.projectSession?.archiveWorkspaceForDeletion(false)
   },
   async purgeData(scope) {
     const sessions = host?.projectSession?.workspaceDeletionSessions() ?? []
-    const localData = workspaceLocalData({ dataDir: DATA_DIR, scope, memory: memoryStore })
+    const localData = workspaceLocalData({
+      dataDir: DATA_DIR,
+      scope,
+      memory: memoryStore,
+    })
     localData.plan()
     for (const project of host?.projectSession?.workspaceDeletionProjects() ?? []) {
       if (!project.repos?.some((repo) => repo.layout === 'bare_managed')) continue

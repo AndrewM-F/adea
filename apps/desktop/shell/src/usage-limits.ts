@@ -1,0 +1,866 @@
+// Plan usage left for the coding subscriptions on this machine (Home › Usage left, Settings ›
+// Providers › Usage limits). Each provider is read the way its own tool reads it, from the sign-in
+// that tool already keeps here, and asked only of that provider:
+//
+// - Claude: Claude Code's OAuth sign-in (the "Claude Code-credentials" Keychain item on macOS,
+//   `~/.claude/.credentials.json` elsewhere) → api.anthropic.com/api/oauth/usage.
+// - ChatGPT: Codex's sign-in (`~/.codex/auth.json`) → chatgpt.com/backend-api/wham/usage, falling
+//   back to the rate limits Codex wrote into its newest session log.
+// - Cursor: the Cursor app's sign-in (`state.vscdb`, `cursorAuth/accessToken`) or a pasted session
+//   cookie → cursor.com/api/usage-summary.
+// - OpenCode Go: a pasted key, `OPENCODE_API_KEY` or OpenCode's own login (`auth.json`) →
+//   opencode.ai/zen/go/v1/usage.
+//
+// Nothing is refreshed or rewritten: an expired sign-in says so and the provider's own tool renews
+// it. Reading the Claude Keychain item shows a macOS prompt, so Claude waits for a Connect click
+// there; file sign-ins are read once found, and each provider can be turned off. Results (never
+// credentials) are cached in memory and on disk so Home draws at once after a restart.
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+export const USAGE_LIMIT_PROVIDERS = ['claude', 'codex', 'cursor', 'opencode'] as const
+export type UsageLimitProvider = (typeof USAGE_LIMIT_PROVIDERS)[number]
+
+export type UsageLimitWindow = Readonly<{
+  /** `5h`, `week`, `month`, `week-opus`, … */
+  id: string
+  label: string
+  /** 0–100. */
+  usedPercent: number
+  resetsAt?: string
+}>
+
+type UsageLimitState = 'ok' | 'off' | 'missing' | 'expired' | 'error'
+
+/** One provider's row; the renderer's `UsageLimitAccount` (workspace-ui platform.ts) matches it. */
+type UsageLimitAccount = Readonly<{
+  provider: UsageLimitProvider
+  label: string
+  /** Where the sign-in comes from, as the person knows it. */
+  source: string
+  /** A sign-in or key was found on this machine. */
+  detected: boolean
+  /** Shown on Home (read). */
+  connected: boolean
+  /** Reading needs a click first (a Keychain prompt). */
+  needsConsent: boolean
+  /** A key or cookie can be pasted in Settings. */
+  acceptsKey: boolean
+  /** A pasted key is stored for this provider. */
+  hasKey: boolean
+  state: UsageLimitState
+  plan?: string
+  message?: string
+  windows: readonly UsageLimitWindow[]
+  fetchedAt?: string
+}>
+
+type Reading = Readonly<{
+  state: UsageLimitState
+  plan?: string
+  message?: string
+  windows: readonly UsageLimitWindow[]
+}>
+
+export type UsageLimitsFetch = (
+  url: string,
+  init: Readonly<{ headers: Record<string, string>; signal: AbortSignal }>
+) => Promise<Readonly<{ status: number; json(): Promise<unknown> }>>
+
+/** A small secret store for pasted keys (the OS credential store in production). */
+type UsageLimitsKeyStore = Readonly<{
+  get(provider: UsageLimitProvider): string | undefined
+  set(provider: UsageLimitProvider, value: string): void
+  delete(provider: UsageLimitProvider): void
+}>
+
+export type UsageLimitsInput = Readonly<{
+  /** `<data>/usage`: the connect choices and the last results (no credentials). */
+  stateDir: string
+  home?: string
+  platform?: NodeJS.Platform
+  env?: Readonly<Record<string, string | undefined>>
+  fetch?: UsageLimitsFetch
+  now?: () => number
+  keys?: UsageLimitsKeyStore
+  /** Whether a macOS Keychain item exists, without reading its secret (no prompt). */
+  keychainHas?: (service: string) => Promise<boolean>
+  /** Reads a macOS Keychain item's secret (may prompt the person). */
+  keychainRead?: (service: string) => Promise<string | null>
+  /** Reads one value from a SQLite `ItemTable` (Cursor's state.vscdb), read-only. */
+  sqliteItem?: (path: string, key: string) => string | undefined
+}>
+
+export type UsageLimitsHost = Readonly<{
+  read(options?: Readonly<{ refresh?: boolean }>): Promise<readonly UsageLimitAccount[]>
+  connect(
+    provider: UsageLimitProvider,
+    connected: boolean,
+    key?: string | null
+  ): Promise<readonly UsageLimitAccount[]>
+}>
+
+const CACHE_MS = 2 * 60_000
+const REQUEST_TIMEOUT_MS = 10_000
+const CLAUDE_KEYCHAIN = 'Claude Code-credentials'
+
+const LABELS: Record<UsageLimitProvider, string> = {
+  claude: 'Claude',
+  codex: 'ChatGPT',
+  cursor: 'Cursor',
+  opencode: 'OpenCode Go',
+}
+
+// ---------- small parsing helpers ----------
+
+type Json = Record<string, unknown>
+const isObject = (value: unknown): value is Json =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+const numberOf = (value: unknown): number | undefined => {
+  const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value
+  return typeof n === 'number' && Number.isFinite(n) ? n : undefined
+}
+const clampPercent = (value: number) => Math.max(0, Math.min(100, value))
+/** A timestamp as ISO: unix seconds, unix ms or a date string. */
+function isoOf(value: unknown): string | undefined {
+  const n = numberOf(value)
+  if (n !== undefined && typeof value !== 'string') {
+    const ms = n < 1e12 ? n * 1000 : n
+    return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : undefined
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const at = Date.parse(value)
+    if (!Number.isNaN(at)) return new Date(at).toISOString()
+    if (n !== undefined) return isoOf(n)
+  }
+  return undefined
+}
+function first(item: Json, keys: readonly string[]): unknown {
+  for (const key of keys) if (item[key] !== undefined && item[key] !== null) return item[key]
+  return undefined
+}
+
+/** The label a window of this length goes by. */
+function windowLabel(seconds: number | undefined, fallback: string): string {
+  if (seconds === undefined) return fallback
+  const hours = seconds / 3600
+  if (Math.abs(hours - 5) < 0.5) return '5-hour'
+  if (Math.abs(hours - 24) < 1) return 'Day'
+  if (Math.abs(hours - 168) < 2) return 'Week'
+  if (hours >= 24 * 27 && hours <= 24 * 32) return 'Month'
+  return hours < 48 ? `${Math.round(hours)}-hour` : `${Math.round(hours / 24)}-day`
+}
+const windowId = (label: string) => label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+
+function decodeJwt(token: string): Json | undefined {
+  const part = token.split('.')[1]
+  if (!part) return undefined
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'))
+    return isObject(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readJsonFile(path: string): Json | undefined {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    return isObject(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// ---------- provider response parsers (pure, tested on fixtures) ----------
+
+/** api.anthropic.com/api/oauth/usage: `utilization` is a percent (0–100). */
+export function parseClaudeUsage(body: unknown): UsageLimitWindow[] {
+  if (!isObject(body)) return []
+  const lanes: readonly [string, string, string][] = [
+    ['five_hour', '5h', '5-hour'],
+    ['seven_day', 'week', 'Week'],
+    ['seven_day_opus', 'week-opus', 'Opus week'],
+    ['seven_day_sonnet', 'week-sonnet', 'Sonnet week'],
+  ]
+  const windows: UsageLimitWindow[] = []
+  for (const [key, id, label] of lanes) {
+    const lane = body[key]
+    if (!isObject(lane)) continue
+    const used = numberOf(lane.utilization)
+    if (used === undefined) continue
+    const resetsAt = isoOf(lane.resets_at)
+    windows.push({
+      id,
+      label,
+      usedPercent: clampPercent(used),
+      ...(resetsAt ? { resetsAt } : {}),
+    })
+  }
+  return windows
+}
+
+function codexWindow(
+  lane: unknown,
+  fallback: string,
+  now: number,
+  keys: { seconds: readonly string[]; minutes: readonly string[] }
+): UsageLimitWindow | undefined {
+  if (!isObject(lane)) return undefined
+  const used = numberOf(first(lane, ['used_percent', 'usedPercent']))
+  if (used === undefined) return undefined
+  const minutes = numberOf(first(lane, keys.minutes))
+  const seconds = numberOf(first(lane, keys.seconds)) ?? (minutes ? minutes * 60 : undefined)
+  const label = windowLabel(seconds, fallback)
+  const after = numberOf(first(lane, ['reset_after_seconds', 'resets_in_seconds']))
+  const resetsAt =
+    isoOf(first(lane, ['reset_at', 'resets_at'])) ??
+    (after !== undefined ? new Date(now + after * 1000).toISOString() : undefined)
+  return {
+    id: windowId(label),
+    label,
+    usedPercent: clampPercent(used),
+    ...(resetsAt ? { resetsAt } : {}),
+  }
+}
+
+/** chatgpt.com/backend-api/wham/usage. */
+export function parseCodexUsage(body: unknown, now: number): Reading {
+  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const limits = isObject(body.rate_limit) ? body.rate_limit : {}
+  const keys = {
+    seconds: ['limit_window_seconds'],
+    minutes: ['window_minutes'],
+  }
+  const windows = [
+    codexWindow(limits.primary_window, '5-hour', now, keys),
+    codexWindow(limits.secondary_window, 'Week', now, keys),
+  ].filter((window): window is UsageLimitWindow => window !== undefined)
+  const plan = typeof body.plan_type === 'string' ? planName(body.plan_type) : undefined
+  return { state: 'ok', ...(plan ? { plan } : {}), windows }
+}
+
+/** A Codex session log's `token_count` event (`payload.rate_limits`). */
+export function parseCodexRateLimits(limits: unknown, now: number): UsageLimitWindow[] {
+  if (!isObject(limits)) return []
+  const keys = { seconds: ['window_seconds'], minutes: ['window_minutes'] }
+  return [
+    codexWindow(limits.primary, '5-hour', now, keys),
+    codexWindow(limits.secondary, 'Week', now, keys),
+  ].filter((window): window is UsageLimitWindow => window !== undefined)
+}
+
+/** cursor.com/api/usage-summary: the included plan's share of the billing cycle. */
+export function parseCursorUsage(body: unknown): Reading {
+  if (!isObject(body)) return { state: 'error', message: 'Unexpected reply', windows: [] }
+  const plan = typeof body.membershipType === 'string' ? planName(body.membershipType) : undefined
+  const individual = isObject(body.individualUsage) ? body.individualUsage : {}
+  const included = isObject(individual.plan) ? individual.plan : undefined
+  const resetsAt = isoOf(body.billingCycleEnd)
+  let used: number | undefined
+  if (included) {
+    used = numberOf(included.totalPercentUsed)
+    const spent = numberOf(included.used)
+    const limit = numberOf(included.limit)
+    if (used === undefined && spent !== undefined && limit !== undefined && limit > 0)
+      used = (spent / limit) * 100
+  }
+  if (body.isUnlimited === true && used === undefined) used = 0
+  const windows: UsageLimitWindow[] =
+    used === undefined
+      ? []
+      : [
+          {
+            id: 'month',
+            label: 'Month',
+            usedPercent: clampPercent(used),
+            ...(resetsAt ? { resetsAt } : {}),
+          },
+        ]
+  return { state: 'ok', ...(plan ? { plan } : {}), windows }
+}
+
+/** opencode.ai/zen/go/v1/usage: rolling (5-hour), weekly and monthly windows. */
+export function parseOpenCodeUsage(body: unknown, now: number): UsageLimitWindow[] {
+  if (!isObject(body)) return []
+  const usage = isObject(body.usage) ? body.usage : body
+  const lanes: readonly [string[], string, string][] = [
+    [['rolling', 'rollingUsage', 'fiveHour'], '5h', '5-hour'],
+    [['weekly', 'weeklyUsage', 'week'], 'week', 'Week'],
+    [['monthly', 'monthlyUsage', 'month'], 'month', 'Month'],
+  ]
+  const windows: UsageLimitWindow[] = []
+  for (const [keys, id, label] of lanes) {
+    const lane = first(usage, keys)
+    if (!isObject(lane)) continue
+    let used = numberOf(first(lane, ['percent', 'usagePercent', 'usedPercent', 'used_percent']))
+    if (used === undefined) {
+      const spent = numberOf(first(lane, ['used', 'usedMicroCents', 'usage', 'consumed']))
+      const limit = numberOf(first(lane, ['limit', 'limitMicroCents', 'total', 'quota', 'max']))
+      if (spent !== undefined && limit !== undefined && limit > 0) used = (spent / limit) * 100
+    }
+    if (used === undefined) continue
+    const inSeconds = numberOf(first(lane, ['resetInSec', 'resetIn', 'reset_in_seconds']))
+    const resetsAt =
+      isoOf(first(lane, ['resetAt', 'resetsAt', 'reset_at'])) ??
+      (inSeconds !== undefined ? new Date(now + inSeconds * 1000).toISOString() : undefined)
+    windows.push({
+      id,
+      label,
+      usedPercent: clampPercent(used),
+      ...(resetsAt ? { resetsAt } : {}),
+    })
+  }
+  return windows
+}
+
+function planName(value: string): string | undefined {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed === 'free_trial') return trimmed ? 'Trial' : undefined
+  return trimmed
+    .split(/[_\s-]+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+}
+
+// ---------- the host ----------
+
+type Stored = {
+  connected?: Partial<Record<UsageLimitProvider, boolean>>
+}
+
+type Cached = { reading: Reading; fetchedAt: number }
+
+function defaultSqliteItem(path: string, key: string): string | undefined {
+  try {
+    // bun:sqlite exists in the shell's Bun; required lazily so this module loads in plain tests.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { Database } = require('bun:sqlite') as typeof import('bun:sqlite')
+    const db = new Database(path, { readonly: true })
+    try {
+      const row = db.query('SELECT value FROM ItemTable WHERE key = ?').get(key) as
+        | { value?: unknown }
+        | undefined
+      const value = row?.value
+      if (typeof value === 'string') return value
+      if (value instanceof Uint8Array) return Buffer.from(value).toString('utf8')
+      return undefined
+    } finally {
+      db.close()
+    }
+  } catch {
+    return undefined
+  }
+}
+
+async function securityRun(args: readonly string[]): Promise<{ code: number; out: string }> {
+  try {
+    const proc = Bun.spawn(['/usr/bin/security', ...args], {
+      stdout: 'pipe',
+      stderr: 'ignore',
+      stdin: 'ignore',
+      timeout: 120_000,
+    })
+    const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
+    return { code, out }
+  } catch {
+    return { code: -1, out: '' }
+  }
+}
+
+const defaultKeychainHas = async (service: string) =>
+  (await securityRun(['find-generic-password', '-s', service])).code === 0
+const defaultKeychainRead = async (service: string) => {
+  const run = await securityRun(['find-generic-password', '-w', '-s', service])
+  const secret = run.out.trim()
+  return run.code === 0 && secret ? secret : null
+}
+
+const defaultFetch: UsageLimitsFetch = async (url, init) => {
+  const response = await fetch(url, {
+    headers: init.headers,
+    signal: init.signal,
+  })
+  return {
+    status: response.status,
+    json: () => response.json() as Promise<unknown>,
+  }
+}
+
+const writeFile = (path: string, value: unknown) => {
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    writeFileSync(path, `${JSON.stringify(value)}\n`, { mode: 0o600 })
+  } catch {
+    // A cache or preference that cannot be written is re-read next time.
+  }
+}
+
+const failure = (status: number, signIn: string): Reading =>
+  status === 401 || status === 403
+    ? { state: 'expired', message: signIn, windows: [] }
+    : { state: 'error', message: `The provider answered ${status}`, windows: [] }
+
+const newest = (dir: string): string[] => {
+  try {
+    return readdirSync(dir).toSorted().toReversed()
+  } catch {
+    return []
+  }
+}
+
+const mtime = (path: string) => {
+  try {
+    return statSync(path).mtimeMs
+  } catch {
+    return 0
+  }
+}
+
+const pick = (reading: Reading) => (reading.plan ? { plan: reading.plan } : {})
+
+export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost {
+  const home = input.home ?? homedir()
+  const platform = input.platform ?? process.platform
+  const env = input.env ?? process.env
+  const now = input.now ?? Date.now
+  const http = input.fetch ?? defaultFetch
+  const keychainHas = input.keychainHas ?? defaultKeychainHas
+  const keychainRead = input.keychainRead ?? defaultKeychainRead
+  const sqliteItem = input.sqliteItem ?? defaultSqliteItem
+  const statePath = join(input.stateDir, 'limits.json')
+  const cachePath = join(input.stateDir, 'limits-cache.json')
+  const cache = new Map<UsageLimitProvider, Cached>()
+  const inFlight = new Map<UsageLimitProvider, Promise<Cached>>()
+
+  // Last results from disk, so Home draws before the first network round trip.
+  {
+    const stored = readJsonFile(cachePath)
+    for (const provider of USAGE_LIMIT_PROVIDERS) {
+      const entry = stored?.[provider]
+      if (!isObject(entry) || !isObject(entry.reading)) continue
+      const fetchedAt = numberOf(entry.fetchedAt)
+      const reading = entry.reading as Reading
+      if (fetchedAt !== undefined && Array.isArray(reading.windows))
+        cache.set(provider, { reading, fetchedAt })
+    }
+  }
+
+  const readStored = (): Stored => (readJsonFile(statePath) as Stored | undefined) ?? {}
+  const persistCache = () =>
+    writeFile(
+      cachePath,
+      Object.fromEntries([...cache].map(([provider, entry]) => [provider, entry]))
+    )
+
+  const storedKey = (provider: UsageLimitProvider): string | undefined => {
+    try {
+      return input.keys?.get(provider)
+    } catch {
+      return undefined
+    }
+  }
+
+  // ----- where each sign-in lives -----
+
+  const claudeFile = () => join(env.CLAUDE_CONFIG_DIR ?? join(home, '.claude'), '.credentials.json')
+  const codexAuth = () => join(env.CODEX_HOME ?? join(home, '.codex'), 'auth.json')
+  const codexSessions = () => join(env.CODEX_HOME ?? join(home, '.codex'), 'sessions')
+  const cursorDb = () =>
+    platform === 'darwin'
+      ? join(
+          home,
+          'Library',
+          'Application Support',
+          'Cursor',
+          'User',
+          'globalStorage',
+          'state.vscdb'
+        )
+      : platform === 'win32'
+        ? join(
+            env.APPDATA ?? join(home, 'AppData', 'Roaming'),
+            'Cursor',
+            'User',
+            'globalStorage',
+            'state.vscdb'
+          )
+        : join(
+            env.XDG_CONFIG_HOME ?? join(home, '.config'),
+            'Cursor',
+            'User',
+            'globalStorage',
+            'state.vscdb'
+          )
+  const openCodeAuth = () =>
+    join(env.XDG_DATA_HOME ?? join(home, '.local', 'share'), 'opencode', 'auth.json')
+
+  const usesKeychain = () => platform === 'darwin' && !existsSync(claudeFile())
+
+  async function detected(provider: UsageLimitProvider): Promise<boolean> {
+    switch (provider) {
+      case 'claude':
+        return usesKeychain() ? keychainHas(CLAUDE_KEYCHAIN) : existsSync(claudeFile())
+      case 'codex':
+        return existsSync(codexAuth())
+      case 'cursor':
+        return storedKey('cursor') !== undefined || existsSync(cursorDb())
+      case 'opencode':
+        return openCodeKey() !== undefined
+    }
+  }
+
+  function openCodeKey(): string | undefined {
+    const pasted = storedKey('opencode')
+    if (pasted) return pasted
+    const fromEnv = env.OPENCODE_API_KEY?.trim()
+    if (fromEnv) return fromEnv
+    const auth = readJsonFile(openCodeAuth())
+    if (!auth) return undefined
+    for (const name of ['opencode-go', 'opencode']) {
+      const entry = auth[name]
+      if (isObject(entry) && typeof entry.key === 'string' && entry.key.trim())
+        return entry.key.trim()
+    }
+    return undefined
+  }
+
+  /** Connected unless turned off; Claude through the Keychain waits for a click. */
+  function isConnected(provider: UsageLimitProvider, stored: Stored): boolean {
+    const choice = stored.connected?.[provider]
+    if (choice !== undefined) return choice
+    return !(provider === 'claude' && usesKeychain())
+  }
+
+  // ----- requests -----
+
+  async function getJson(
+    url: string,
+    headers: Record<string, string>
+  ): Promise<{ status: number; body?: unknown }> {
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS)
+    try {
+      const response = await http(url, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'ADEA',
+          ...headers,
+        },
+        signal: abort.signal,
+      })
+      if (response.status < 200 || response.status >= 300) return { status: response.status }
+      return { status: response.status, body: await response.json() }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async function readClaude(): Promise<Reading> {
+    const secret = usesKeychain()
+      ? await keychainRead(CLAUDE_KEYCHAIN)
+      : existsSync(claudeFile())
+        ? readFileSync(claudeFile(), 'utf8')
+        : null
+    if (!secret)
+      return {
+        state: 'missing',
+        message: 'Sign in to Claude Code',
+        windows: [],
+      }
+    let oauth: Json | undefined
+    try {
+      const parsed: unknown = JSON.parse(secret)
+      oauth = isObject(parsed) && isObject(parsed.claudeAiOauth) ? parsed.claudeAiOauth : undefined
+    } catch {
+      oauth = undefined
+    }
+    const token = typeof oauth?.accessToken === 'string' ? oauth.accessToken : undefined
+    if (!token)
+      return {
+        state: 'missing',
+        message: 'Sign in to Claude Code',
+        windows: [],
+      }
+    const plan =
+      typeof oauth?.subscriptionType === 'string' ? planName(oauth.subscriptionType) : undefined
+    const expires = numberOf(oauth?.expiresAt)
+    if (expires !== undefined && expires < now())
+      return {
+        state: 'expired',
+        message: 'Open Claude Code to renew its sign-in',
+        ...(plan ? { plan } : {}),
+        windows: [],
+      }
+    const reply = await getJson('https://api.anthropic.com/api/oauth/usage', {
+      Authorization: `Bearer ${token}`,
+      'anthropic-beta': 'oauth-2025-04-20',
+    })
+    if (reply.body === undefined)
+      return {
+        ...failure(reply.status, 'Open Claude Code to renew its sign-in'),
+        ...(plan ? { plan } : {}),
+      }
+    return {
+      state: 'ok',
+      ...(plan ? { plan } : {}),
+      windows: parseClaudeUsage(reply.body),
+    }
+  }
+
+  /** The newest Codex session log that recorded rate limits (the offline fallback). */
+  function codexFromLogs(): UsageLimitWindow[] {
+    const root = codexSessions()
+    let checked = 0
+    for (const year of newest(root))
+      for (const month of newest(join(root, year)))
+        for (const day of newest(join(root, year, month))) {
+          const dir = join(root, year, month, day)
+          const files = newest(dir)
+            .filter((name) => name.endsWith('.jsonl'))
+            .map((name) => join(dir, name))
+            .toSorted((a, b) => mtime(b) - mtime(a))
+          for (const file of files) {
+            if (++checked > 12) return []
+            const windows = lastRateLimits(file)
+            if (windows.length > 0) return windows
+          }
+        }
+    return []
+  }
+  function lastRateLimits(file: string): UsageLimitWindow[] {
+    let text: string
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch {
+      return []
+    }
+    const lines = text.split('\n')
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const line = lines[index]!
+      if (!line.includes('"rate_limits"')) continue
+      try {
+        const event: unknown = JSON.parse(line)
+        const payload = isObject(event) && isObject(event.payload) ? event.payload : undefined
+        const windows = parseCodexRateLimits(payload?.rate_limits, now())
+        // A window that already reset says nothing about now.
+        if (windows.length > 0)
+          return windows.map((window) =>
+            window.resetsAt && Date.parse(window.resetsAt) < now()
+              ? { ...window, usedPercent: 0 }
+              : window
+          )
+      } catch {
+        // A torn last line while Codex writes: keep looking.
+      }
+    }
+    return []
+  }
+
+  async function readCodex(): Promise<Reading> {
+    const auth = readJsonFile(codexAuth())
+    const tokens = isObject(auth?.tokens) ? auth.tokens : undefined
+    const token = typeof tokens?.access_token === 'string' ? tokens.access_token : undefined
+    const account = typeof tokens?.account_id === 'string' ? tokens.account_id : undefined
+    const fromLogs = (message: string): Reading => {
+      const windows = codexFromLogs()
+      return windows.length > 0
+        ? { state: 'ok', message: 'From your last Codex session', windows }
+        : { state: token ? 'expired' : 'missing', message, windows: [] }
+    }
+    if (!token) return fromLogs('Sign in to Codex with ChatGPT')
+    try {
+      const reply = await getJson('https://chatgpt.com/backend-api/wham/usage', {
+        Authorization: `Bearer ${token}`,
+        ...(account ? { 'ChatGPT-Account-Id': account } : {}),
+      })
+      if (reply.body === undefined) return fromLogs('Open Codex to renew its sign-in')
+      const reading = parseCodexUsage(reply.body, now())
+      return reading.windows.length > 0 ? reading : { ...fromLogs(''), ...pick(reading) }
+    } catch {
+      return fromLogs("Couldn't reach ChatGPT")
+    }
+  }
+
+  async function readCursor(): Promise<Reading> {
+    const pasted = storedKey('cursor')
+    let cookie: string | undefined
+    if (pasted) {
+      const value = pasted.replace(/^WorkosCursorSessionToken=/, '').trim()
+      cookie = value.includes('%3A%3A') || value.includes('::') ? value : sessionCookie(value)
+    } else {
+      const token = sqliteItem(cursorDb(), 'cursorAuth/accessToken')?.trim()
+      if (!token) return { state: 'missing', message: 'Sign in to Cursor', windows: [] }
+      if (!token.includes('.'))
+        return {
+          state: 'error',
+          message: 'Paste a cursor.com session cookie',
+          windows: [],
+        }
+      const exp = numberOf(decodeJwt(token)?.exp)
+      if (exp !== undefined && exp * 1000 < now())
+        return {
+          state: 'expired',
+          message: 'Open Cursor to renew its sign-in',
+          windows: [],
+        }
+      cookie = sessionCookie(token)
+    }
+    if (!cookie)
+      return {
+        state: 'error',
+        message: 'Paste a cursor.com session cookie',
+        windows: [],
+      }
+    const reply = await getJson('https://cursor.com/api/usage-summary', {
+      Cookie: `WorkosCursorSessionToken=${cookie}`,
+    })
+    if (reply.body === undefined) return failure(reply.status, 'Open Cursor to renew its sign-in')
+    return parseCursorUsage(reply.body)
+  }
+
+  async function readOpenCode(): Promise<Reading> {
+    const key = openCodeKey()
+    if (!key) return { state: 'missing', message: 'Add an OpenCode key', windows: [] }
+    const reply = await getJson('https://opencode.ai/zen/go/v1/usage', {
+      Authorization: `Bearer ${key}`,
+    })
+    if (reply.body === undefined)
+      return reply.status === 404
+        ? {
+            state: 'error',
+            message: 'No OpenCode Go plan on this key',
+            windows: [],
+          }
+        : failure(reply.status, 'OpenCode rejected the key')
+    return { state: 'ok', windows: parseOpenCodeUsage(reply.body, now()) }
+  }
+
+  const readers: Record<UsageLimitProvider, () => Promise<Reading>> = {
+    claude: readClaude,
+    codex: readCodex,
+    cursor: readCursor,
+    opencode: readOpenCode,
+  }
+
+  function fetchProvider(provider: UsageLimitProvider): Promise<Cached> {
+    const running = inFlight.get(provider)
+    if (running) return running
+    const job = readers[provider]()
+      .catch((error): Reading => ({
+        state: 'error',
+        message:
+          error instanceof Error && error.name === 'AbortError'
+            ? 'The provider did not answer in time'
+            : "Couldn't reach the provider",
+        windows: [],
+      }))
+      .then((reading) => {
+        const entry = { reading, fetchedAt: now() }
+        // Keep the last good windows when a read fails for a moment.
+        const previous = cache.get(provider)
+        if (reading.state === 'error' && previous?.reading.state === 'ok') return previous
+        cache.set(provider, entry)
+        persistCache()
+        return entry
+      })
+      .finally(() => inFlight.delete(provider))
+    inFlight.set(provider, job)
+    return job
+  }
+
+  async function read(options?: Readonly<{ refresh?: boolean }>) {
+    const stored = readStored()
+    return Promise.all(
+      USAGE_LIMIT_PROVIDERS.map(async (provider): Promise<UsageLimitAccount> => {
+        const found = await detected(provider)
+        const connected = isConnected(provider, stored)
+        const base = {
+          provider,
+          label: LABELS[provider],
+          source: sourceLabel(provider),
+          detected: found,
+          connected,
+          needsConsent:
+            provider === 'claude' && usesKeychain() && stored.connected?.claude !== true,
+          acceptsKey: provider === 'cursor' || provider === 'opencode',
+          hasKey: storedKey(provider) !== undefined,
+        }
+        if (!found)
+          return {
+            ...base,
+            state: 'missing',
+            message: missingText(provider),
+            windows: [],
+          }
+        if (!connected) return { ...base, state: 'off', windows: [] }
+        let entry = cache.get(provider)
+        const stale = !entry || now() - entry.fetchedAt >= CACHE_MS
+        if (stale) {
+          const job = fetchProvider(provider)
+          // Stale but present: answer now and let the next read pick up the new figures.
+          if (!entry || options?.refresh) entry = await job
+        }
+        return {
+          ...base,
+          state: entry!.reading.state,
+          ...(entry!.reading.plan ? { plan: entry!.reading.plan } : {}),
+          ...(entry!.reading.message ? { message: entry!.reading.message } : {}),
+          windows: entry!.reading.windows,
+          fetchedAt: new Date(entry!.fetchedAt).toISOString(),
+        }
+      })
+    )
+  }
+
+  function sourceLabel(provider: UsageLimitProvider): string {
+    if (provider === 'cursor' && storedKey('cursor')) return 'Session cookie'
+    if (provider === 'opencode' && storedKey('opencode')) return 'API key'
+    return {
+      claude: 'Claude Code sign-in',
+      codex: 'Codex sign-in',
+      cursor: 'Cursor sign-in',
+      opencode: 'OpenCode sign-in',
+    }[provider]
+  }
+
+  function missingText(provider: UsageLimitProvider): string {
+    return {
+      claude: 'Sign in to Claude Code',
+      codex: 'Sign in to Codex with ChatGPT',
+      cursor: 'Sign in to Cursor',
+      opencode: 'Add an OpenCode key',
+    }[provider]
+  }
+
+  async function connect(provider: UsageLimitProvider, connected: boolean, key?: string | null) {
+    if (!USAGE_LIMIT_PROVIDERS.includes(provider)) throw new Error('unknown provider')
+    if (key !== undefined) {
+      if (provider !== 'cursor' && provider !== 'opencode') throw new Error('no key for provider')
+      if (!input.keys) throw new Error('key store unavailable')
+      const trimmed = key?.trim() ?? ''
+      if (trimmed.length > 8192) throw new Error('key too long')
+      if (trimmed) input.keys.set(provider, trimmed)
+      else input.keys.delete(provider)
+    }
+    const stored = readStored()
+    writeFile(statePath, {
+      ...stored,
+      connected: { ...stored.connected, [provider]: connected },
+    })
+    cache.delete(provider)
+    persistCache()
+    return read({ refresh: true })
+  }
+
+  return { read, connect }
+}
+
+/** `<userId>%3A%3A<token>`: the cookie cursor.com sets, rebuilt from the app's access token. */
+function sessionCookie(token: string): string | undefined {
+  const sub = decodeJwt(token)?.sub
+  if (typeof sub !== 'string') return undefined
+  const user = sub.split('|').pop()
+  return user ? `${user}%3A%3A${token}` : undefined
+}
