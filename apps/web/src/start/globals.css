@@ -212,3 +212,18 @@ html {
 [role='dialog'][aria-label^='About '] {
   max-width: 18rem;
 }
+
+/* A side sheet that holds focus says so with the focus ring around the whole panel. */
+[role='dialog'][data-variant='inset']:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+
+/* Nerd Font icons (Symbols Nerd Font Mono, MIT) for the Dev terminal: only the private use area,
+   so it never replaces a letter of the chosen typeface. See NOTICE. */
+@font-face {
+  font-family: 'ADEA Symbols';
+  src: url('/fonts/symbols-nerd-font-mono.ttf') format('truetype');
+  font-display: swap;
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}

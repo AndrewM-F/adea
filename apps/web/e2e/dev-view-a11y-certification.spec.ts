@@ -95,7 +95,7 @@ test('cert 2.5.8: sidebar disclosure rows and drag strips meet the 24px target m
 
   // Drag strips: the visible line stays 1px, the ::after pointer extension
   // reaches 24px on the drag axis.
-  await page.getByRole('button', { name: 'Split right', exact: true }).click()
+  await page.getByRole('button', { name: 'Split right', exact: true }).first().click()
   await expect(page.getByRole('separator', { name: 'Resize workspace panes' })).toHaveCount(1)
   await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
   await expect(
@@ -210,7 +210,7 @@ test('cert 2.4.7: keyboard focus stays visible across the sidebar and toolbar wa
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await openDevView(page)
-  await page.getByRole('button', { name: 'Split right', exact: true }).click()
+  await page.getByRole('button', { name: 'Split right', exact: true }).first().click()
 
   // Wait for the lazy SplitLayout controller so the first keyboard stop is
   // the live separator rather than its disabled geometry placeholder.
@@ -533,7 +533,7 @@ test('cert 1.3.1/2.1.1: splitter geometry and pane regions are exposed and opera
   await openDevView(page)
 
   await expect(page.getByRole('region', { name: 'terminal pane' })).toBeVisible()
-  await page.getByRole('button', { name: 'Split right', exact: true }).click()
+  await page.getByRole('button', { name: 'Split right', exact: true }).first().click()
   await expect(page.getByRole('region', { name: 'terminal pane' })).toHaveCount(2)
 
   const separator = page.getByRole('separator', { name: 'Resize workspace panes' })

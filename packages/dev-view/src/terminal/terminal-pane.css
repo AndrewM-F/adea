@@ -9,7 +9,9 @@
  * picked, and an older shared stylesheet without the terminal axis falls back the same way.
  */
 :root {
-  --dev-terminal-font: var(--font-terminal, var(--font-code, var(--font-mono)));
+  /* ADEA Symbols (Nerd Font icons, private use area only) draws the file and folder icons that
+     tools like eza, lsd and Starship print, whatever the chosen typeface. */
+  --dev-terminal-font: var(--font-terminal, var(--font-code, var(--font-mono))), 'ADEA Symbols';
   /* The grid's size is the Terminal font's size, not the UI's caption size. */
   --dev-terminal-font-size: var(--font-terminal-size, var(--font-code-size, var(--text-xs)));
 }
@@ -268,42 +270,42 @@
   font-size: var(--text-xs);
 }
 
-/* One row, one baseline: a left group and a right group the person arranges. */
+/* One row, one baseline. Top: the chips above the command input, left-aligned. Bottom: the
+   person's items on the left and the toolbar settings button fixed at the right end. */
 .dev-terminal-agent-toolbar {
   flex: none;
   flex-wrap: nowrap;
-  justify-content: space-between;
   gap: 0.75rem;
   padding: 0.375rem 0.625rem;
 }
 
-.dev-terminal-agent-toolbar-side {
+.dev-terminal-agent-toolbar[data-placement='top'] {
+  padding-block-end: 0;
+}
+
+/* A top row whose chips have nothing to show yet takes no space. */
+.dev-terminal-agent-toolbar[data-placement='top']:has(> .dev-terminal-agent-toolbar-items:empty) {
+  display: none;
+}
+
+/* The items scroll sideways when they do not fit; the settings button never moves. */
+.dev-terminal-agent-toolbar-items {
   display: flex;
+  flex: 1 1 auto;
   min-width: 0;
   align-items: center;
   gap: 0.375rem;
-}
-
-/* The left group (the agent or launch menu first) always shows whole, however narrow the pane.
-   The right group takes what is left and scrolls sideways when its chips do not fit. */
-.dev-terminal-agent-toolbar-side[data-side='left'] {
-  flex: none;
-}
-
-.dev-terminal-agent-toolbar-side[data-side='right'] {
-  flex: 1 1 auto;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
 }
 
-.dev-terminal-agent-toolbar-side[data-side='right']::-webkit-scrollbar {
+.dev-terminal-agent-toolbar-items::-webkit-scrollbar {
   display: none;
 }
 
-/* Right-aligned while it fits; once it overflows, scrolling starts from its first chip. */
-.dev-terminal-agent-toolbar-side[data-side='right'] > :first-child {
-  margin-inline-start: auto;
+.dev-terminal-agent-toolbar-items > * {
+  flex: none;
 }
 
 .dev-terminal-agent-mark {
@@ -317,7 +319,35 @@
   color: var(--foreground);
 }
 
-.dev-terminal-agent-mark > [class*='rounded-full'] {
+.dev-terminal-agent-mark__logo {
+  position: relative;
+  display: inline-flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 120ms ease;
+}
+
+/* Hover or focus dims the logo and shows the end button over it. */
+.dev-terminal-agent-mark__end {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+}
+
+.dev-terminal-agent-mark[data-endable]:is(:hover, :focus-within) .dev-terminal-agent-mark__logo {
+  opacity: 0.25;
+}
+
+.dev-terminal-agent-mark[data-endable]:is(:hover, :focus-within) .dev-terminal-agent-mark__end {
+  opacity: 1;
+}
+
+.dev-terminal-agent-mark__logo > [class*='rounded-full'] {
   position: absolute;
   inset-block-end: 0.125rem;
   inset-inline-end: 0.125rem;
@@ -352,6 +382,8 @@
 
 .dev-terminal-chip--expanding > button {
   max-width: 24rem;
+  /* A click copies the path or branch. */
+  cursor: copy;
   border-radius: 999px;
   font-family: var(--dev-terminal-font);
   font-size: var(--text-xs);
@@ -396,6 +428,22 @@
   flex: none;
   width: 0.875rem;
   height: 0.875rem;
+  color: var(--muted-foreground);
+}
+
+.dev-terminal-chip-link {
+  display: inline-flex;
+  flex: none;
+}
+
+/* The pull or merge request chip opens its page. */
+.dev-terminal-chip-link > button {
+  border-radius: 999px;
+  font-family: var(--dev-terminal-font);
+  font-size: var(--text-xs);
+}
+
+.dev-terminal-chip-link svg {
   color: var(--muted-foreground);
 }
 

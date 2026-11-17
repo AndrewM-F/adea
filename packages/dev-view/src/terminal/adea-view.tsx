@@ -22,20 +22,35 @@ import {
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { toast } from '@adea-ai/ui/components/ui/toast'
 import {
+  Boxes,
+  Calendar,
   CircleStop,
+  Clock,
   Copy,
   CornerDownLeft,
+  FileDiff,
   FileOutput,
   Folder,
   GitBranch,
+  GitCompareArrows,
+  GitFork,
+  GitMerge,
+  GitPullRequest,
+  Globe,
   Hexagon,
+  Laptop,
+  Layers,
   MessageSquareText,
   Mic,
   MicOff,
+  Package,
   Plus,
   Share2,
+  Ship,
   SlidersHorizontal,
   Timer,
+  User,
+  X,
 } from 'lucide-solid'
 import {
   createEffect,
@@ -52,7 +67,8 @@ import {
   applyCompletion,
   commonPrefix,
   completionsAt,
-  ghostSuggestion,
+  inlineSuggestion,
+  pathSuggestion,
   wantsPathCompletion,
   type CompletionRequest,
 } from './completions'
@@ -62,6 +78,16 @@ import { LaunchMenu, type TerminalLaunchOptions } from './toolbar-menus'
 import { isImeComposing } from './pane-keys'
 import { agentToolbarSide, toolbarPreferences, type AgentToolbarItem } from './toolbar-preferences'
 import { displayPath, folderName, formatDuration, type BlockSnapshot } from './command-blocks'
+import {
+  formatClock,
+  gitDiffSummary,
+  gitStatusSummary,
+  otherVcs,
+  remoteLogin,
+  reviewRequest,
+  subshell,
+  type PromptContext,
+} from './prompt-context'
 
 /** Where Settings opens on the terminal section. */
 const TERMINAL_SETTINGS_HASH = '#settings/terminal'
@@ -203,8 +229,40 @@ export function CommandInput(props: {
   let textarea: HTMLTextAreaElement | undefined
   const [menu, setMenu] = createSignal<CompletionRequest | undefined>()
   const [active, setActive] = createSignal(0)
-  const ghost = createMemo(() => (menu() ? '' : ghostSuggestion(props.draft, props.history)))
+  // A path word asks the host for its files and folders, a beat after the last keystroke.
+  const [pathGhost, setPathGhost] = createSignal<{ draft: string; rest: string }>()
+  const ghost = createMemo(() => {
+    if (menu() || props.busy) return ''
+    const inline = inlineSuggestion(props.draft, props.history)
+    if (inline) return inline
+    const fromPath = pathGhost()
+    return fromPath?.draft === props.draft ? fromPath.rest : ''
+  })
   const caretAtEnd = () => !textarea || textarea.selectionStart === props.draft.length
+  let pathTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(pathTimer))
+  createEffect(
+    on(
+      () => props.draft,
+      (draft) => {
+        clearTimeout(pathTimer)
+        const completePath = props.completePath
+        if (!completePath || draft.includes('\n') || inlineSuggestion(draft, props.history)) return
+        const request = completionsAt(draft, draft.length, { history: props.history })
+        if (request.word === '' || !wantsPathCompletion(request, draft)) return
+        pathTimer = setTimeout(() => {
+          void completePath(request.word).then(
+            (paths) => {
+              // The person kept typing: this answer is for a word that is gone.
+              if (props.draft !== draft) return
+              setPathGhost({ draft, rest: pathSuggestion(request.word, paths) })
+            },
+            () => {}
+          )
+        }, 120)
+      }
+    )
+  )
 
   // Any edit closes the menu; Tab opens it again for the new word.
   createEffect(
@@ -486,6 +544,11 @@ function ExpandingChip(props: {
 }
 
 export type AgentToolbarProps = {
+  /**
+   * Top: the row above the command input, left-aligned. Bottom (default): the toolbar under it,
+   * with the toolbar settings button always at its right end.
+   */
+  placement?: 'top' | 'bottom'
   /** The CLI agent running in the terminal, when one is. */
   agent?: CliAgent
   /** The shell's name, for the logo slot when no agent runs. */
@@ -497,6 +560,14 @@ export type AgentToolbarProps = {
   branch?: string
   /** The Node.js version on the shell's PATH, for the optional Node chip. */
   nodeVersion?: string
+  /** What the shell wrapper reports about where the shell is, for the prompt chips. */
+  context?: PromptContext
+  /** The command running now, for the remote login and subshell chips. */
+  runningCommand?: string
+  /** Opens a pull or merge request in the browser. */
+  onOpenLink?: (url: string) => void
+  /** Quits the agent started at the shell prompt; absent when ending it would end the terminal. */
+  onEndAgent?: (agent: CliAgent) => void
   onCompose: (text: string) => void
   onInterrupt: () => void
   /** Types text into the agent's input without pressing Enter. */
@@ -523,8 +594,37 @@ function agentTone(status: AgentToolbarProps['status']): StatusTone {
   }
 }
 
+/** A chip that only says something: an icon, a short value, and its meaning on hover. */
+function InfoChip(props: {
+  chip: string
+  icon: JSX.Element
+  title: string
+  children: JSX.Element
+}) {
+  return (
+    <span class="dev-terminal-chip" data-chip={props.chip} title={props.title}>
+      {props.icon}
+      {props.children}
+    </span>
+  )
+}
+
+/** The clock for the date and time chips, ticking only while one of them shows. */
+function createToolbarClock(): () => Date {
+  const [now, setNow] = createSignal(new Date())
+  createEffect(() => {
+    const items = toolbarPreferences().agentToolbar
+    if (!items.some((item) => item === 'date' || item === 'time12' || item === 'time24')) return
+    setNow(new Date())
+    const timer = setInterval(() => setNow(new Date()), 15_000)
+    onCleanup(() => clearInterval(timer))
+  })
+  return now
+}
+
 export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
   const [composing, setComposing] = createSignal(false)
+  const now = createToolbarClock()
   const [voice, setVoice] = createSignal<'idle' | 'listening' | 'error'>('idle')
   const [voiceNote, setVoiceNote] = createSignal('')
   let voiceSession: { cancel(): void } | null = null
@@ -590,13 +690,37 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
                 class="dev-terminal-agent-mark"
                 data-chip="agent"
                 data-state={props.status?.state}
-                title={props.status ? `${agent().name} · ${props.status.state}` : agent().name}
-                role="img"
-                aria-label={props.status ? `${agent().name}, ${props.status.state}` : agent().name}
+                data-endable={props.onEndAgent ? '' : undefined}
               >
-                <HarnessMark harnessId={agent().id} name={agent().name} class="size-4" />
-                <Show when={props.status}>
-                  <span class={statusDotVariants({ tone: agentTone(props.status) })} />
+                <span
+                  class="dev-terminal-agent-mark__logo"
+                  title={props.status ? `${agent().name} · ${props.status.state}` : agent().name}
+                  role="img"
+                  aria-label={
+                    props.status ? `${agent().name}, ${props.status.state}` : agent().name
+                  }
+                >
+                  <HarnessMark harnessId={agent().id} name={agent().name} class="size-4" />
+                  <Show when={props.status}>
+                    <span class={statusDotVariants({ tone: agentTone(props.status) })} />
+                  </Show>
+                </span>
+                {/* Hovering the logo offers to quit the agent and go back to the shell. */}
+                <Show when={props.onEndAgent}>
+                  {(end) => (
+                    <span class="dev-terminal-agent-mark__end">
+                      <ActionButton
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        tooltip={`End ${agent().name}`}
+                        aria-label={`End ${agent().name}`}
+                        onClick={() => end()(agent())}
+                      >
+                        <X aria-hidden="true" />
+                      </ActionButton>
+                    </span>
+                  )}
                 </Show>
               </span>
             )}
@@ -671,6 +795,168 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             )}
           </Show>
         )
+      case 'gitstatus':
+        return (
+          <Show when={gitStatusSummary(props.context?.gitstatus)}>
+            {(status) => (
+              <InfoChip
+                chip="gitstatus"
+                icon={<GitCompareArrows aria-hidden="true" />}
+                title={`${status().ahead} ahead, ${status().behind} behind, ${status().changed} changed`}
+              >
+                {status().label}
+              </InfoChip>
+            )}
+          </Show>
+        )
+      case 'gitdiff':
+        return (
+          <Show when={gitDiffSummary(props.context?.gitdiff)}>
+            {(diff) => (
+              <InfoChip
+                chip="gitdiff"
+                icon={<FileDiff aria-hidden="true" />}
+                title={`${diff().files} files changed`}
+              >
+                {diff().label}
+              </InfoChip>
+            )}
+          </Show>
+        )
+      case 'pr':
+        return (
+          <Show when={reviewRequest(props.context?.pr)}>
+            {(review) => {
+              const name = () =>
+                `${review().kind === 'pull' ? 'Pull request' : 'Merge request'} ${review().label}`
+              return (
+                <span class="dev-terminal-chip-link" data-chip="pr">
+                  <ActionButton
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    tooltip={`Open ${name().replace(/^./, (first) => first.toLowerCase())}`}
+                    aria-label={`Open ${name()}`}
+                    disabled={!review().href || !props.onOpenLink}
+                    onClick={() => {
+                      const href = review().href
+                      if (href) props.onOpenLink?.(href)
+                    }}
+                  >
+                    {review().kind === 'pull' ? (
+                      <GitPullRequest aria-hidden="true" />
+                    ) : (
+                      <GitMerge aria-hidden="true" />
+                    )}
+                    {review().label}
+                  </ActionButton>
+                </span>
+              )
+            }}
+          </Show>
+        )
+      case 'vcs':
+        return (
+          <Show when={otherVcs(props.context?.vcs)}>
+            {(vcs) => (
+              <InfoChip
+                chip="vcs"
+                icon={<GitFork aria-hidden="true" />}
+                title={{ jj: 'Jujutsu', hg: 'Mercurial', svn: 'Subversion' }[vcs().tool]}
+              >
+                {vcs().label}
+              </InfoChip>
+            )}
+          </Show>
+        )
+      case 'venv':
+        return (
+          <Show when={props.context?.venv}>
+            {(venv) => (
+              <InfoChip chip="venv" icon={<Package aria-hidden="true" />} title="Python virtualenv">
+                {venv()}
+              </InfoChip>
+            )}
+          </Show>
+        )
+      case 'conda':
+        return (
+          <Show when={props.context?.conda}>
+            {(conda) => (
+              <InfoChip chip="conda" icon={<Boxes aria-hidden="true" />} title="Conda environment">
+                {conda()}
+              </InfoChip>
+            )}
+          </Show>
+        )
+      case 'k8s':
+        return (
+          <Show when={props.context?.k8s}>
+            {(context) => (
+              <InfoChip chip="k8s" icon={<Ship aria-hidden="true" />} title="Kubernetes context">
+                {context()}
+              </InfoChip>
+            )}
+          </Show>
+        )
+      case 'remote':
+        return (
+          <Show
+            when={
+              remoteLogin(props.runningCommand) ??
+              (props.context?.ssh ? (props.context.host ?? 'SSH') : undefined)
+            }
+          >
+            {(host) => (
+              <InfoChip chip="remote" icon={<Globe aria-hidden="true" />} title="Remote login">
+                {host()}
+              </InfoChip>
+            )}
+          </Show>
+        )
+      case 'subshell':
+        return (
+          <Show when={subshell(props.runningCommand)}>
+            {(shell) => (
+              <InfoChip chip="subshell" icon={<Layers aria-hidden="true" />} title="Subshell">
+                {shell()}
+              </InfoChip>
+            )}
+          </Show>
+        )
+      case 'user':
+        return (
+          <Show when={props.context?.user}>
+            {(user) => (
+              <InfoChip chip="user" icon={<User aria-hidden="true" />} title="User">
+                {user()}
+              </InfoChip>
+            )}
+          </Show>
+        )
+      case 'host':
+        return (
+          <Show when={props.context?.host}>
+            {(host) => (
+              <InfoChip chip="host" icon={<Laptop aria-hidden="true" />} title="Host">
+                {host()}
+              </InfoChip>
+            )}
+          </Show>
+        )
+      case 'date':
+        return (
+          <InfoChip chip="date" icon={<Calendar aria-hidden="true" />} title="Date">
+            {formatClock(now(), 'date')}
+          </InfoChip>
+        )
+      case 'time12':
+      case 'time24':
+        return (
+          <InfoChip chip={item} icon={<Clock aria-hidden="true" />} title="Time">
+            {formatClock(now(), item)}
+          </InfoChip>
+        )
       case 'node':
         return (
           <Show when={props.nodeVersion}>
@@ -719,35 +1005,37 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
             <CircleStop aria-hidden="true" />
           </ActionButton>
         )
-      case 'settings':
-        return (
-          <ActionButton
-            type="button"
-            variant="outline"
-            size="icon-xs"
-            tooltip="Toolbar settings"
-            aria-label="Toolbar settings"
-            onClick={openTerminalSettings}
-          >
-            <SlidersHorizontal aria-hidden="true" />
-          </ActionButton>
-        )
     }
   }
+
+  const placement = () => props.placement ?? 'bottom'
+  const owner = () => props.agent?.name ?? 'Terminal'
 
   return (
     <div
       class="dev-terminal-agent-toolbar"
       role="toolbar"
-      aria-label={props.agent ? `${props.agent.name} toolbar` : 'Terminal toolbar'}
-      data-terminal-agent-toolbar=""
+      aria-label={placement() === 'top' ? `${owner()} chips` : `${owner()} toolbar`}
+      data-placement={placement()}
+      data-terminal-agent-toolbar={placement()}
     >
-      <div class="dev-terminal-agent-toolbar-side" data-side="left">
-        <For each={agentToolbarSide(toolbarPreferences(), 'left')}>{(item) => render(item)}</For>
+      <div class="dev-terminal-agent-toolbar-items">
+        <For each={agentToolbarSide(toolbarPreferences(), placement())}>
+          {(item) => render(item)}
+        </For>
       </div>
-      <div class="dev-terminal-agent-toolbar-side" data-side="right">
-        <For each={agentToolbarSide(toolbarPreferences(), 'right')}>{(item) => render(item)}</For>
-      </div>
+      <Show when={placement() === 'bottom'}>
+        <ActionButton
+          type="button"
+          variant="outline"
+          size="icon-xs"
+          tooltip="Toolbar settings"
+          aria-label="Toolbar settings"
+          onClick={openTerminalSettings}
+        >
+          <SlidersHorizontal aria-hidden="true" />
+        </ActionButton>
+      </Show>
       <Dialog open={composing()} onOpenChange={setComposing}>
         <DialogContent>
           <DialogHeader>

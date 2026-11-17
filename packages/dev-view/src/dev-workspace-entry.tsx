@@ -24,8 +24,6 @@ import '@adea-ai/app-ui/dev-view.css'
 import { notifyInfo } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
-  Columns2,
-  Rows2,
   FolderTree,
   MessageSquareText,
   TerminalSquare,
@@ -77,6 +75,7 @@ import {
   movePane,
   type DevLayoutState,
 } from './layout/operations'
+import type { DevPaneActionHandlers } from './layout/layout-view'
 import type { LayoutStorage } from './layout/storage'
 import { devSessionTabsOn } from './layout/session-layout'
 import type { DevProjectNames, DevRuntimeService, DevWorkspaceProjection } from './platform'
@@ -145,7 +144,18 @@ import {
 } from './sidebar/dev-workspace-sidebar'
 import { filesSection, setFilesSection } from './sidebar/files-section'
 import { agentPathMention, dispatchInsertText, findInsertTextReceiver } from './insert-text'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@adea-ai/ui/components/ui/alert-dialog'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { runningTerminalCommand } from './terminal/running-agents'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
@@ -1476,10 +1486,17 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             newTerminalFromShortcut(direction)
           else splitFocusedPane(direction)
         },
+        toggleFloatPane: () => toggleFloatPane(layout().focusedLeafId),
+        toggleZoomPane: () => toggleZoomPane(layout().focusedLeafId),
         closeFocusedPane: () => {
           if (chatShown() || centerShowsNoTerminal()) return
-          focusPaneElement(closeLeaf(layout().focusedLeafId), { typing: true })
-          setAnnouncement('Pane closed')
+          if (zoomedLeaf()?.id === layout().focusedLeafId) setZoomedLeafId(undefined)
+          if (floatingLeaf()?.id === layout().focusedLeafId) setFloatingLeafId(undefined)
+          const leafId = layout().focusedLeafId
+          guardClose([leafId], () => {
+            focusPaneElement(closeLeaf(leafId), { typing: true })
+            setAnnouncement('Pane closed')
+          })
         },
         reopenClosedPane: () => {
           if (chatShown() || layout().closed.length === 0) return
@@ -1650,6 +1667,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     worktreeId={current.worktreeId}
                     terminalId={current.terminalId}
                     worktreeLabel={selectedProjectLabel()}
+                    branch={
+                      selectedBreadcrumb()?.projectId === selectedProject()
+                        ? selectedBreadcrumb()?.branch
+                        : undefined
+                    }
                     capabilityStatus={capabilitySnapshotStatus()}
                     canAttach={capabilities().get('dev.terminal.attach')?.granted}
                     canInput={capabilities().get('dev.terminal.input')?.granted}
@@ -1794,6 +1816,22 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       return splitPane(state, state.focusedLeafId, { ...input, direction })
     })
   }
+  /**
+   * Closing a terminal pane ends its terminal and whatever runs in it (an agent, a server). When
+   * one of the panes is running something, the close asks first; an idle prompt closes at once.
+   */
+  const [pendingClose, setPendingClose] =
+    createSignal<Readonly<{ running: string; count: number; run: () => void }>>()
+  const runningInLeaf = (leafId: string): string | undefined => {
+    const leaf = listLeaves(layout().center).find((candidate) => candidate.id === leafId)
+    if (leaf?.pane !== 'terminal') return undefined
+    return runningTerminalCommand(leaf.resourceId ?? selectedSessionRecord()?.terminalId)
+  }
+  const guardClose = (leafIds: readonly string[], run: () => void) => {
+    const running = leafIds.flatMap((leafId) => runningInLeaf(leafId) ?? [])
+    if (running.length === 0) return run()
+    setPendingClose({ running: running[0]!, count: running.length, run })
+  }
   const closeLeaf = (leafId: string): string => {
     const stateBefore = layout()
     const closedLeaf = listLeaves(stateBefore.center).find((leaf) => leaf.id === leafId)
@@ -1818,6 +1856,94 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     maybeTerminateClosedTerminal(stateBefore, closedLeaf)
     focusPaneElement(nextFocusId)
     return nextFocusId
+  }
+  // Float Pane and Zoom Pane are views of the layout, not edits to it: the floating pane stays in
+  // the saved tree (a reload docks it again) and a zoomed pane only covers its neighbours.
+  const [floatingLeafId, setFloatingLeafId] = createSignal<string>()
+  const [zoomedLeafId, setZoomedLeafId] = createSignal<string>()
+  const leafById = (leafId: string | undefined) =>
+    leafId === undefined
+      ? undefined
+      : listLeaves(layout().center).find((leaf) => leaf.id === leafId)
+  const floatingLeaf = createMemo(() =>
+    countLeaves(layout().center) > 1 ? leafById(floatingLeafId()) : undefined
+  )
+  const zoomedLeaf = createMemo(() => leafById(zoomedLeafId()))
+  /** The tree the panes are laid out from: everything but the floating pane. */
+  const gridLayout = createMemo((): DevLayoutState => {
+    const state = layout()
+    const floating = floatingLeaf()
+    if (!floating) return state
+    const without = closePane(state, floating.id, () => 'dev-float-placeholder')
+    return { ...without, closed: state.closed, focusedLeafId: state.focusedLeafId }
+  })
+  const paneCount = () => countLeaves(layout().center)
+  const toggleFloatPane = (leafId: string) => {
+    if (chatShown()) return
+    if (floatingLeaf()?.id === leafId) {
+      setFloatingLeafId(undefined)
+      setAnnouncement('Pane docked')
+    } else {
+      if (paneCount() < 2) {
+        setAnnouncement('Split the pane first: a floating pane needs another to float over')
+        return
+      }
+      if (zoomedLeaf()?.id === leafId) setZoomedLeafId(undefined)
+      setFloatingLeafId(leafId)
+      setAnnouncement('Pane floating')
+    }
+    updateLayout((state) => focusPane(state, leafId))
+    focusPaneElement(leafId, { typing: true })
+  }
+  const toggleZoomPane = (leafId: string) => {
+    if (chatShown()) return
+    if (zoomedLeaf()?.id === leafId) {
+      setZoomedLeafId(undefined)
+      setAnnouncement('Pane restored')
+    } else {
+      if (paneCount() < 2) return
+      if (floatingLeaf()?.id === leafId) setFloatingLeafId(undefined)
+      setZoomedLeafId(leafId)
+      setAnnouncement('Pane zoomed')
+    }
+    updateLayout((state) => focusPane(state, leafId))
+    focusPaneElement(leafId, { typing: true })
+  }
+  // The zoomed pane covers the center; its neighbours keep their size, stream and scrollback.
+  createEffect(() => {
+    const zoomed = zoomedLeaf()?.id
+    gridLayout()
+    const panes = centerPanes
+    if (!panes) return
+    panes.toggleAttribute('data-zoom', zoomed !== undefined)
+    for (const section of panes.querySelectorAll<HTMLElement>(
+      "[data-slot='split-layout'] section[data-pane-id]"
+    ))
+      section.toggleAttribute('data-zoomed', section.dataset.paneId === zoomed)
+  })
+  const paneActionHandlers: DevPaneActionHandlers = {
+    floatingLeafId: () => floatingLeaf()?.id,
+    zoomedLeafId: () => zoomedLeaf()?.id,
+    canFloat: () => paneCount() > 1,
+    canZoom: () => paneCount() > 1,
+    canSplit: () => !splitPaneDisabled(paneCount(), selectedProject()),
+    split: (leafId, direction) => {
+      if (floatingLeaf()?.id === leafId) setFloatingLeafId(undefined)
+      setZoomedLeafId(undefined)
+      updateLayout((state) => focusPane(state, leafId))
+      const focused = leafById(leafId)
+      // A terminal splits into a new terminal; its empty pane is filled instead of split.
+      if (focused?.pane === 'terminal' && emptyTerminalLeafId()) newTerminalFromShortcut(direction)
+      else splitFocusedPane(direction)
+    },
+    float: toggleFloatPane,
+    zoom: toggleZoomPane,
+    close: (leafId) =>
+      guardClose([leafId], () => {
+        if (zoomedLeaf()?.id === leafId) setZoomedLeafId(undefined)
+        if (floatingLeaf()?.id === leafId) setFloatingLeafId(undefined)
+        focusPaneElement(closeLeaf(leafId), { typing: true })
+      }),
   }
   const devPaneActions = () => (
     <>
@@ -1847,31 +1973,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       </Show>
       {/* Splitting, closing and reopening panes are terminal-view tools; chat has no panes. */}
       <Show when={!chatShown()}>
-        {/* Each button names its side: the split never guesses from the pane's width. */}
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          tooltip="Split right"
-          aria-label="Split right"
-          data-split="row"
-          disabled={splitPaneDisabled(countLeaves(layout().center), selectedProject())}
-          onClick={() => splitFocusedPane('row')}
-        >
-          <Columns2 aria-hidden="true" />
-        </ActionButton>
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          tooltip="Split down"
-          aria-label="Split down"
-          data-split="column"
-          disabled={splitPaneDisabled(countLeaves(layout().center), selectedProject())}
-          onClick={() => splitFocusedPane('column')}
-        >
-          <Rows2 aria-hidden="true" />
-        </ActionButton>
+        {/* Split, float, zoom and close are on each pane's own header (PaneActions). */}
         <ActionButton
           type="button"
           variant="ghost"
@@ -1880,44 +1982,50 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           tooltip="Close all panes"
           aria-label="Close all panes"
           disabled={countLeaves(layout().center) <= 1}
-          onClick={() => {
-            const leaves = listLeaves(layout().center)
-            const unsaved = firstUnsaved(
-              editorPanes(),
-              leaves.map((leaf) => leaf.id)
-            )
-            if (unsaved) {
-              setEditorPanes((state) =>
-                updateEditorPane(state, unsaved.leafId, (tabs) =>
-                  activateEditorTab(tabs, unsaved.key)
+          onClick={() =>
+            guardClose(
+              listLeaves(layout().center).map((leaf) => leaf.id),
+              () => {
+                const leaves = listLeaves(layout().center)
+                const unsaved = firstUnsaved(
+                  editorPanes(),
+                  leaves.map((leaf) => leaf.id)
                 )
-              )
-              updateLayout((state) => focusPane(state, unsaved.leafId))
-              setAnnouncement('Save or discard the open changes first')
-              return
-            }
-            let nextFocusId = layout().focusedLeafId
-            const closes: Array<{ before: DevLayoutState; closedLeaf: PaneLeaf }> = []
-            updateLayout((state) => {
-              let next = state
-              for (const leaf of listLeaves(next.center)) {
-                const before = next
-                next = closePane(next, leaf.id, () => `dev-placeholder-${++nextPaneId}`)
-                closes.push({ before, closedLeaf: leaf })
+                if (unsaved) {
+                  setEditorPanes((state) =>
+                    updateEditorPane(state, unsaved.leafId, (tabs) =>
+                      activateEditorTab(tabs, unsaved.key)
+                    )
+                  )
+                  updateLayout((state) => focusPane(state, unsaved.leafId))
+                  setAnnouncement('Save or discard the open changes first')
+                  return
+                }
+                let nextFocusId = layout().focusedLeafId
+                const closes: Array<{ before: DevLayoutState; closedLeaf: PaneLeaf }> = []
+                updateLayout((state) => {
+                  let next = state
+                  for (const leaf of listLeaves(next.center)) {
+                    const before = next
+                    next = closePane(next, leaf.id, () => `dev-placeholder-${++nextPaneId}`)
+                    closes.push({ before, closedLeaf: leaf })
+                  }
+                  nextFocusId = next.focusedLeafId
+                  return next
+                })
+                setTerminalCloseOutcome(undefined)
+                // The final close empties the center onto the placeholder; the same
+                // last-leaf terminate decision applies to it as to a single close.
+                for (const close of closes)
+                  maybeTerminateClosedTerminal(close.before, close.closedLeaf)
+                setEditorPanes((state) =>
+                  leaves.reduce((next, leaf) => dropEditorPane(next, leaf.id), state)
+                )
+                focusPaneElement(nextFocusId)
+                setAnnouncement('All panes closed')
               }
-              nextFocusId = next.focusedLeafId
-              return next
-            })
-            setTerminalCloseOutcome(undefined)
-            // The final close empties the center onto the placeholder; the same
-            // last-leaf terminate decision applies to it as to a single close.
-            for (const close of closes) maybeTerminateClosedTerminal(close.before, close.closedLeaf)
-            setEditorPanes((state) =>
-              leaves.reduce((next, leaf) => dropEditorPane(next, leaf.id), state)
             )
-            focusPaneElement(nextFocusId)
-            setAnnouncement('All panes closed')
-          }}
+          }
         >
           <SquareX aria-hidden="true" />
         </ActionButton>
@@ -2092,7 +2200,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         fallback={<p class="dev-pane-state__line">Loading workspace panes…</p>}
                       >
                         <DevLayoutView
-                          state={layout()}
+                          state={gridLayout()}
+                          floating={floatingLeaf()}
+                          paneActions={paneActionHandlers}
                           unavailable={runtimeState().status === 'unavailable'}
                           renderTerminalLeaf={(leaf) => {
                             if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
@@ -2206,6 +2316,42 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       <p class="sr-only" aria-live="polite">
         {announcement()}
       </p>
+      <AlertDialog
+        open={pendingClose() !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setPendingClose(undefined)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {pendingClose()?.count === 1 ? 'Close pane?' : 'Close panes?'}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingClose()?.count === 1
+                ? `${pendingClose()?.running} is still running. Closing ends it.`
+                : `${pendingClose()?.count} terminals are still running. Closing ends them.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel as={Button} type="button" variant="outline">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              as={Button}
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                const pending = pendingClose()
+                setPendingClose(undefined)
+                pending?.run()
+              }}
+            >
+              Close
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   )
 }

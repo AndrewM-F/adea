@@ -15,6 +15,7 @@ import {
   onCleanup,
   onMount,
   Show,
+  type JSX,
 } from 'solid-js'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { Terminal } from '@xterm/xterm'
@@ -72,8 +73,8 @@ import {
 } from './transport'
 import { terminalConnectionErrorMessage } from './connection-errors'
 import type { LaunchableHarness } from './harness-launch'
-import { toolbarPreferences } from './toolbar-preferences'
-import { cliAgentNamed, detectCliAgent, type CliAgent } from './agents'
+import { agentToolbarSide, toolbarPreferences } from './toolbar-preferences'
+import { agentExitInput, cliAgentNamed, detectCliAgent, type CliAgent } from './agents'
 import { rememberCommand } from './completions'
 import {
   blockMarkdown,
@@ -142,6 +143,8 @@ export type TerminalPaneProps = {
   /** Per-worktree identity for the pane header and DOM (tab identity). */
   worktreeId?: string
   worktreeLabel?: string
+  /** The branch checked out in this worktree; the branch chip shows it until the shell reports one. */
+  branch?: string | undefined
   /**
    * Host-advertised shell profiles (each backed by an installed wrapper).
    * Provided together with `onShellProfileSelected`, they power the typed
@@ -162,6 +165,10 @@ export type TerminalPaneProps = {
    * cannot create terminals; the launch menu then has no such row.
    */
   onNewTerminal?: () => void
+  /** Told whenever the CLI agent the toolbar shows changes (undefined: a plain shell again). */
+  onAgent?: (agent: CliAgent | undefined) => void
+  /** What runs at the prompt now (the agent's name, else the command), undefined when idle. */
+  onRunningCommand?: (running: string | undefined) => void
   /** Told each time the stream to the terminal closes for good, as it does when the terminal exits. */
   onConnectionClosed?: () => void
   /** Reports the user's confirmed shell choice; never called automatically. */
@@ -331,6 +338,16 @@ export function TerminalPane(props: TerminalPaneProps) {
       runningAgent() ??
       (!gridBlocks() || currentBlock()?.state === 'running' ? hintedAgent() : undefined)
   )
+  createEffect(() => props.onAgent?.(toolbarAgent()))
+  onCleanup(() => props.onAgent?.(undefined))
+  createEffect(() =>
+    props.onRunningCommand?.(
+      gridBlocks() && currentBlock()?.state === 'running'
+        ? (toolbarAgent()?.name ?? currentBlock()?.command?.trim() ?? undefined) || undefined
+        : undefined
+    )
+  )
+  onCleanup(() => props.onRunningCommand?.(undefined))
   // Keys typed straight into the terminal, kept only to read the command line at Enter.
   let typedLine = ''
   let lastInterruptAt = 0
@@ -625,6 +642,17 @@ export function TerminalPane(props: TerminalPaneProps) {
   function sendToAgent(text: string): void {
     transport.write(ENCODER.encode(`\x1b[200~${text}\x1b[201~`))
     // Enter goes separately so the agent sees a finished paste first.
+    setTimeout(() => transport.write(ENCODER.encode('\r')), 30)
+  }
+
+  /** Quits the agent running at the shell prompt, so the pane is back at its shell. */
+  function endAgent(agent: CliAgent): void {
+    const input = agentExitInput(agent.id)
+    if (!input.endsWith('\r')) {
+      transport.write(ENCODER.encode(input))
+      return
+    }
+    transport.write(ENCODER.encode(input.slice(0, -1)))
     setTimeout(() => transport.write(ENCODER.encode('\r')), 30)
   }
 
@@ -1152,12 +1180,47 @@ export function TerminalPane(props: TerminalPaneProps) {
   })
   const toolbarBranch = createMemo(() => {
     blockVersion()
-    return blockTracker.latestBranch()
+    // Until the shell reports one, the branch the workspace has checked out here.
+    return blockTracker.latestBranch() ?? props.branch
   })
   const toolbarNodeVersion = createMemo(() => {
     blockVersion()
     return blockTracker.nodeVersion()
   })
+  const toolbarContext = createMemo(() => {
+    blockVersion()
+    return blockTracker.context()
+  })
+
+  const agentToolbar = (placement: 'top' | 'bottom'): JSX.Element => (
+    <AgentToolbar
+      placement={placement}
+      {...(toolbarAgent() ? { agent: toolbarAgent()! } : {})}
+      shell={blockTracker.shell()?.shell ?? shellLabel()}
+      {...(toolbarAgent() && props.agentStatus ? { status: props.agentStatus } : {})}
+      {...(currentBlock()?.state === 'running' && currentBlock()?.startedAt !== undefined
+        ? { startedAt: currentBlock()!.startedAt! }
+        : {})}
+      cwd={toolbarCwd()}
+      branch={toolbarBranch()}
+      nodeVersion={toolbarNodeVersion()}
+      context={toolbarContext()}
+      {...(currentBlock()?.state === 'running' && currentBlock()?.command
+        ? { runningCommand: currentBlock()!.command! }
+        : {})}
+      onOpenLink={(url) => void openWithConsent(url)}
+      {...(gridBlocks() && currentBlock()?.state === 'running' ? { onEndAgent: endAgent } : {})}
+      onCompose={sendToAgent}
+      onInterrupt={interruptTerminal}
+      onInsert={insertFromToolbar}
+      {...(props.agentTools ? { tools: props.agentTools } : {})}
+      launch={{
+        ...(props.listHarnesses ? { listHarnesses: props.listHarnesses } : {}),
+        ...(showCommandInput() && !inputBusy() ? { onLaunchHarness: launchHarness } : {}),
+        ...(props.onNewTerminal ? { onNewTerminal: props.onNewTerminal } : {}),
+      }}
+    />
+  )
 
   return (
     <section
@@ -1324,6 +1387,10 @@ export function TerminalPane(props: TerminalPaneProps) {
           </AlertDialogContent>
         </AlertDialog>
       </div>
+      {/* ADEA view: the chips row above the command input (folder and branch by default). */}
+      <Show when={view() === 'adea' && agentToolbarSide(toolbarPreferences(), 'top').length > 0}>
+        {agentToolbar('top')}
+      </Show>
       <Show when={showCommandInput()}>
         <div class="dev-terminal-command-bottom">
           <CommandInput
@@ -1351,30 +1418,9 @@ export function TerminalPane(props: TerminalPaneProps) {
           />
         </div>
       </Show>
-      {/* ADEA view: the bottom toolbar under every terminal, with the agent's logo while one runs
+      {/* ADEA view: the toolbar under every terminal, with the agent's logo while one runs
           and the terminal icon (its launch menu) otherwise. Shell view is a plain terminal. */}
-      <Show when={view() === 'adea'}>
-        <AgentToolbar
-          {...(toolbarAgent() ? { agent: toolbarAgent()! } : {})}
-          shell={blockTracker.shell()?.shell ?? shellLabel()}
-          {...(toolbarAgent() && props.agentStatus ? { status: props.agentStatus } : {})}
-          {...(currentBlock()?.state === 'running' && currentBlock()?.startedAt !== undefined
-            ? { startedAt: currentBlock()!.startedAt! }
-            : {})}
-          cwd={toolbarCwd()}
-          branch={toolbarBranch()}
-          nodeVersion={toolbarNodeVersion()}
-          onCompose={sendToAgent}
-          onInterrupt={interruptTerminal}
-          onInsert={insertFromToolbar}
-          {...(props.agentTools ? { tools: props.agentTools } : {})}
-          launch={{
-            ...(props.listHarnesses ? { listHarnesses: props.listHarnesses } : {}),
-            ...(showCommandInput() && !inputBusy() ? { onLaunchHarness: launchHarness } : {}),
-            ...(props.onNewTerminal ? { onNewTerminal: props.onNewTerminal } : {}),
-          }}
-        />
-      </Show>
+      <Show when={view() === 'adea'}>{agentToolbar('bottom')}</Show>
       <Show when={shellPresent().showChooser}>
         <div class="dev-terminal-shell-chooser" role="group" aria-label={shellPresent().heading}>
           <Heading as="h2" size="subsection">

@@ -59,15 +59,25 @@ export type ResourcesSheetProps = {
   /** Focuses a runtime session in Dev; the sheet closes first so the
    * session is visible. */
   onOpenSession?: (target: { runtimeSessionId: string; projectId?: string }) => void
+  /**
+   * Where focus goes when the sheet closes: the element that had it before the top bar button
+   * was pressed (a Dev terminal keeps its focus), not the button.
+   */
+  restoreFocusTo?: HTMLElement | undefined
   onClose(): void
 }
 
 /** The same panel shape as the loaded pane, without its state: the sheet is
  * visible (and dismissible) from the first frame, the title band never jumps,
  * and the body explains the wait. */
-function ResourcesSheetPending() {
+function ResourcesSheetPending(props: { restoreFocusTo?: HTMLElement | undefined }) {
   return (
-    <SheetContent side="end" class="w-150" closeLabel="Close runtime resources">
+    <SheetContent
+      side="end"
+      class="w-150"
+      closeLabel="Close runtime resources"
+      restoreFocusRef={() => props.restoreFocusTo}
+    >
       <SheetHeader>
         <SheetTitle>Runtime resources</SheetTitle>
       </SheetHeader>
@@ -89,9 +99,10 @@ export function ResourcesSheet(props: ResourcesSheetProps) {
         if (!open) props.onClose()
       }}
     >
-      <Suspense fallback={<ResourcesSheetPending />}>
+      <Suspense fallback={<ResourcesSheetPending restoreFocusTo={props.restoreFocusTo} />}>
         <ResourcesPane
           runtime={props.runtime ?? unavailableRuntime}
+          restoreFocusTo={props.restoreFocusTo}
           runtimeSessionId={props.runtimeSessionId}
           openExternal={props.openExternal}
           {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}

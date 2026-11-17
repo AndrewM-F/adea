@@ -35,7 +35,10 @@ export const DEFAULT_APPEARANCE: TerminalAppearance = {
   blockDensity: 'comfortable',
 }
 
-/** Every chip the agent toolbar can show while a CLI agent runs, in catalog order. */
+/**
+ * Every chip the terminal toolbar can show, in catalog order. The toolbar settings button is not
+ * one of them: it always sits at the bottom right.
+ */
 export const AGENT_TOOLBAR_ITEMS = [
   'agent',
   'attach',
@@ -46,15 +49,50 @@ export const AGENT_TOOLBAR_ITEMS = [
   'node',
   'cwd',
   'branch',
-  'settings',
+  'gitstatus',
+  'gitdiff',
+  'pr',
+  'vcs',
+  'venv',
+  'conda',
+  'k8s',
+  'remote',
+  'subshell',
+  'user',
+  'host',
+  'date',
+  'time12',
+  'time24',
 ] as const
 export type AgentToolbarItem = (typeof AGENT_TOOLBAR_ITEMS)[number]
 
-export type AgentToolbarSide = 'left' | 'right'
+/** Chips about where the shell is (prompt context); turned on, they join the top row. */
+const PROMPT_CHIPS: ReadonlySet<AgentToolbarItem> = new Set([
+  'cwd',
+  'branch',
+  'gitstatus',
+  'gitdiff',
+  'pr',
+  'vcs',
+  'venv',
+  'conda',
+  'k8s',
+  'remote',
+  'subshell',
+  'user',
+  'host',
+  'date',
+  'time12',
+  'time24',
+])
+
+/** Top: the row above the command input, left-aligned. Bottom: the toolbar under it. */
+export type AgentToolbarSide = 'top' | 'bottom'
+export const AGENT_TOOLBAR_SIDES: readonly AgentToolbarSide[] = ['top', 'bottom']
 
 /**
- * The default layout. Left: the agent's logo, attach files, voice input. Right (reading inward
- * from the edge): settings, git branch, working directory. The other chips are opt-in.
+ * The default layout. Top: working directory, git branch. Bottom: the agent's logo, attach
+ * files, voice input (and the settings button at the right). The other chips are opt-in.
  */
 const DEFAULT_AGENT_TOOLBAR: readonly AgentToolbarItem[] = [
   'agent',
@@ -62,11 +100,21 @@ const DEFAULT_AGENT_TOOLBAR: readonly AgentToolbarItem[] = [
   'voice',
   'cwd',
   'branch',
-  'settings',
+  'gitstatus',
+  'pr',
+  'venv',
+  'conda',
 ]
 
-/** Items that sit on the right of the agent toolbar unless moved. */
-const DEFAULT_AGENT_TOOLBAR_RIGHT: readonly AgentToolbarItem[] = ['cwd', 'branch', 'settings']
+/** Items that sit in the top row unless moved. Each chip shows only while it has something to say. */
+const DEFAULT_AGENT_TOOLBAR_TOP: readonly AgentToolbarItem[] = [
+  'cwd',
+  'branch',
+  'gitstatus',
+  'pr',
+  'venv',
+  'conda',
+]
 
 export const AGENT_TOOLBAR_LABELS: Readonly<Record<AgentToolbarItem, string>> = {
   agent: 'Agent or shell logo',
@@ -78,7 +126,20 @@ export const AGENT_TOOLBAR_LABELS: Readonly<Record<AgentToolbarItem, string>> = 
   'rich-input': 'Compose prompt',
   interrupt: 'Interrupt',
   node: 'Node.js version',
-  settings: 'Toolbar settings',
+  gitstatus: 'Git status',
+  gitdiff: 'Git diff stats',
+  pr: 'Pull or merge request',
+  vcs: 'Jujutsu, Mercurial or SVN',
+  venv: 'Python virtualenv',
+  conda: 'Conda environment',
+  k8s: 'Kubernetes context',
+  remote: 'Remote login',
+  subshell: 'Subshell',
+  user: 'User',
+  host: 'Host',
+  date: 'Date',
+  time12: 'Time (12-hour)',
+  time24: 'Time (24-hour)',
 }
 
 export type TerminalToolbarPreferences = Readonly<{
@@ -88,15 +149,25 @@ export type TerminalToolbarPreferences = Readonly<{
   appearance: TerminalAppearance
   /** The agent toolbar's visible items, in order. */
   agentToolbar: readonly AgentToolbarItem[]
-  /** Items placed in the toolbar's right group; the rest sit on the left. */
-  agentToolbarRight: readonly AgentToolbarItem[]
+  /** Items placed in the top row, above the command input; the rest sit in the bottom toolbar. */
+  agentToolbarTop: readonly AgentToolbarItem[]
+  /** Which set of default chips a saved layout has seen, so later defaults reach it once. */
+  agentToolbarRevision?: number
 }>
+
+/** Bumped when chips join the default layout; each entry lists the chips that revision added. */
+const AGENT_TOOLBAR_REVISIONS: readonly (readonly AgentToolbarItem[])[] = [
+  [],
+  ['gitstatus', 'pr', 'venv', 'conda'],
+]
+const AGENT_TOOLBAR_REVISION = AGENT_TOOLBAR_REVISIONS.length - 1
 
 export const DEFAULT_TOOLBAR_PREFERENCES: TerminalToolbarPreferences = {
   view: 'adea',
   appearance: DEFAULT_APPEARANCE,
   agentToolbar: DEFAULT_AGENT_TOOLBAR,
-  agentToolbarRight: DEFAULT_AGENT_TOOLBAR_RIGHT,
+  agentToolbarTop: DEFAULT_AGENT_TOOLBAR_TOP,
+  agentToolbarRevision: AGENT_TOOLBAR_REVISION,
 }
 
 const CURSOR_STYLES: readonly TerminalCursorStyle[] = ['block', 'bar', 'underline']
@@ -158,14 +229,28 @@ export function parseToolbarPreferences(
     PROFILE_ID.test(record.defaultShellProfileId)
       ? record.defaultShellProfileId
       : undefined
+  let agentToolbar = parseAgentToolbar(record.agentToolbar, DEFAULT_AGENT_TOOLBAR)
+  // Earlier builds kept a right group; its chips (the folder and branch by default) move to the
+  // top row, which took over that role.
+  let agentToolbarTop = parseAgentToolbar(
+    record.agentToolbarTop ?? record.agentToolbarRight,
+    DEFAULT_AGENT_TOOLBAR_TOP
+  )
+  // Chips that joined the defaults after this layout was saved show up once, in the top row.
+  const revision = typeof record.agentToolbarRevision === 'number' ? record.agentToolbarRevision : 0
+  for (const added of AGENT_TOOLBAR_REVISIONS.slice(revision + 1).flat()) {
+    if (!agentToolbar.includes(added)) agentToolbar = [...agentToolbar, added]
+    if (!agentToolbarTop.includes(added)) agentToolbarTop = [...agentToolbarTop, added]
+  }
   return {
     ...(defaultShellProfileId !== undefined ? { defaultShellProfileId } : {}),
     view: TERMINAL_VIEWS.includes(record.view as TerminalView)
       ? (record.view as TerminalView)
       : DEFAULT_TOOLBAR_PREFERENCES.view,
     appearance: parseAppearance(record.appearance),
-    agentToolbar: parseAgentToolbar(record.agentToolbar, DEFAULT_AGENT_TOOLBAR),
-    agentToolbarRight: parseAgentToolbar(record.agentToolbarRight, DEFAULT_AGENT_TOOLBAR_RIGHT),
+    agentToolbar,
+    agentToolbarTop,
+    agentToolbarRevision: AGENT_TOOLBAR_REVISION,
   }
 }
 
@@ -197,7 +282,12 @@ export function setAgentToolbarItem(
   const index = current.findIndex((entry) => AGENT_TOOLBAR_ITEMS.indexOf(entry) > order)
   const next = [...current]
   next.splice(index < 0 ? next.length : index, 0, item)
-  return { ...preferences, agentToolbar: next }
+  // A prompt chip turned on for the first time joins the top row with the folder and branch.
+  const top =
+    PROMPT_CHIPS.has(item) && !preferences.agentToolbarTop.includes(item)
+      ? [...preferences.agentToolbarTop, item]
+      : preferences.agentToolbarTop
+  return { ...preferences, agentToolbar: next, agentToolbarTop: top }
 }
 
 /** Restores the agent toolbar's default chips, order and sides. */
@@ -207,7 +297,7 @@ export function resetAgentToolbar(
   return {
     ...preferences,
     agentToolbar: DEFAULT_AGENT_TOOLBAR,
-    agentToolbarRight: DEFAULT_AGENT_TOOLBAR_RIGHT,
+    agentToolbarTop: DEFAULT_AGENT_TOOLBAR_TOP,
   }
 }
 
@@ -215,19 +305,19 @@ export function resetAgentToolbar(
 export function isDefaultAgentToolbar(preferences: TerminalToolbarPreferences): boolean {
   return (
     preferences.agentToolbar.join() === DEFAULT_AGENT_TOOLBAR.join() &&
-    [...preferences.agentToolbarRight].toSorted().join() ===
-      [...DEFAULT_AGENT_TOOLBAR_RIGHT].toSorted().join()
+    [...preferences.agentToolbarTop].toSorted().join() ===
+      [...DEFAULT_AGENT_TOOLBAR_TOP].toSorted().join()
   )
 }
 
-/** Puts an agent toolbar item in the left or right group. */
+/** Puts a toolbar item in the top row or the bottom toolbar. */
 export function setAgentToolbarSide(
   preferences: TerminalToolbarPreferences,
   item: AgentToolbarItem,
   side: AgentToolbarSide
 ): TerminalToolbarPreferences {
-  const right = preferences.agentToolbarRight.filter((entry) => entry !== item)
-  return { ...preferences, agentToolbarRight: side === 'right' ? [...right, item] : right }
+  const top = preferences.agentToolbarTop.filter((entry) => entry !== item)
+  return { ...preferences, agentToolbarTop: side === 'top' ? [...top, item] : top }
 }
 
 /**
@@ -240,11 +330,11 @@ export function placeAgentToolbarItem(
   side: AgentToolbarSide,
   index: number
 ): TerminalToolbarPreferences {
-  const left = agentToolbarSide(preferences, 'left').filter((entry) => entry !== item)
-  const right = agentToolbarSide(preferences, 'right').filter((entry) => entry !== item)
-  const target = side === 'right' ? right : left
+  const top = agentToolbarSide(preferences, 'top').filter((entry) => entry !== item)
+  const bottom = agentToolbarSide(preferences, 'bottom').filter((entry) => entry !== item)
+  const target = side === 'top' ? top : bottom
   target.splice(Math.max(0, Math.min(index, target.length)), 0, item)
-  return { ...preferences, agentToolbar: [...left, ...right], agentToolbarRight: right }
+  return { ...preferences, agentToolbar: [...top, ...bottom], agentToolbarTop: top }
 }
 
 /** The visible items of one side, in order. */
@@ -253,7 +343,7 @@ export function agentToolbarSide(
   side: AgentToolbarSide
 ): readonly AgentToolbarItem[] {
   return preferences.agentToolbar.filter(
-    (item) => preferences.agentToolbarRight.includes(item) === (side === 'right')
+    (item) => preferences.agentToolbarTop.includes(item) === (side === 'top')
   )
 }
 
@@ -263,7 +353,7 @@ export function moveAgentToolbarItem(
   item: AgentToolbarItem,
   direction: -1 | 1
 ): TerminalToolbarPreferences {
-  const side: AgentToolbarSide = preferences.agentToolbarRight.includes(item) ? 'right' : 'left'
+  const side: AgentToolbarSide = preferences.agentToolbarTop.includes(item) ? 'top' : 'bottom'
   const peers = agentToolbarSide(preferences, side)
   const at = peers.indexOf(item)
   const neighbour = peers[at + direction]

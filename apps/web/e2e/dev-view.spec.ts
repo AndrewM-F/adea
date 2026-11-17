@@ -204,7 +204,8 @@ async function expectDevToolbarHost(page: Page, width: number) {
   const host = page.locator('.workspace-topbar__view-actions')
   await expect(host).toBeVisible()
   await expect(devLeftUtilityToggle(page)).toBeVisible()
-  await expect(devToolbarControl(page, 'Split right')).toBeVisible()
+  // Split, float, zoom and close are on each pane's header now, not in the top bar.
+  await expect(devToolbarControl(page, 'Split right')).toHaveCount(0)
   await expect(devToolbarControl(page, 'Reopen closed pane')).toBeVisible()
   // Close-all is a wide-shell convenience: below the shared 48rem breakpoint
   // the top bar has no room for a fourth pane action, and the per-pane close
@@ -342,7 +343,7 @@ test('the developer utilities sit beside Dev only; Agent and Virtual show Thread
 async function expectDevTopbarBoundary(page: Page, width: number) {
   const navigation = page.locator('[data-slot="shell-top-bar-leading"]')
   const divider = page.locator('[data-slot="shell-top-bar-divider"]')
-  const actionGroup = devToolbarControl(page, 'Split right').locator('..').locator('..')
+  const actionGroup = devToolbarControl(page, 'Reopen closed pane').locator('..').locator('..')
   const rightUtilityToggle = devSidebarControl(page, 'Expand utility sidebar')
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   const rail = page.locator('[data-slot="shell-rail"]')
@@ -548,7 +549,7 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
 
   await expect(page.locator('[data-pane-id]')).toHaveCount(1)
   await expect(page.getByRole('region', { name: 'editor pane' })).toHaveCount(0)
-  const splitPane = page.getByRole('button', { name: 'Split right', exact: true })
+  const splitPane = page.getByRole('button', { name: 'Split right', exact: true }).first()
   await expectPointerHitsButton(page, splitPane, 'Split right')
   await splitPane.click()
   // Splitting retains the focused pane's kind (docs/specs/dev-runtime.md), so
@@ -566,7 +567,7 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await expect(separator).toHaveAttribute('aria-valuenow', '55')
   await expect(separator).toBeFocused()
 
-  await page.getByRole('button', { name: 'Split right' }).click()
+  await page.getByRole('button', { name: 'Split right' }).first().click()
   await expect(page.getByRole('separator', { name: 'Resize workspace panes' })).toHaveCount(2)
   // The balanced automatic split recomputes ratios (docs/specs/dev-runtime.md),
   // so the parked 55% row gives way to equal shares; the resize below proves a
@@ -748,7 +749,7 @@ test('center panes move by keyboard while keeping one primary session', async ({
 
   const panes = page.locator('[data-pane-id]')
   await expect(panes).toHaveCount(1, { timeout: 30_000 })
-  const splitPane = page.getByRole('button', { name: 'Split right', exact: true })
+  const splitPane = page.getByRole('button', { name: 'Split right', exact: true }).first()
   await expectPointerHitsButton(page, splitPane, 'Split right')
   await splitPane.click()
   await expect(panes).toHaveCount(2)
@@ -774,7 +775,7 @@ test('the active pane resize handle keeps resizing after its layout callback upd
 
   const panes = page.locator('[data-pane-id]')
   await expect(panes).toHaveCount(1)
-  await page.getByRole('button', { name: 'Split right', exact: true }).click()
+  await page.getByRole('button', { name: 'Split right', exact: true }).first().click()
 
   const separator = page.getByRole('separator', { name: 'Resize workspace panes' })
   await expect(separator).toHaveCount(1)
@@ -801,7 +802,7 @@ test('the Dev shell restores the session layout document after a reload', async 
   await openDevView(page, '/?view=dev&devE2e=preserved')
 
   await expect(page.locator('[data-pane-id]')).toHaveCount(1)
-  const splitPane = page.getByRole('button', { name: 'Split right', exact: true })
+  const splitPane = page.getByRole('button', { name: 'Split right', exact: true }).first()
   await expectPointerHitsButton(page, splitPane, 'Split right')
   await splitPane.click()
   const separator = page.getByRole('separator', { name: 'Resize workspace panes' })

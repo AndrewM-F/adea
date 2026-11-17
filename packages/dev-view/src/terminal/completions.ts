@@ -163,6 +163,33 @@ export function ghostSuggestion(draft: string, history: readonly string[]): stri
   return ''
 }
 
+/**
+ * The grey text after the caret as the person types: the rest of a remembered command, or else
+ * the rest of the word under the caret (a command, a subcommand, a word used there before).
+ * Tab or → takes it. A word that is still empty suggests nothing, so a space never fills itself.
+ */
+export function inlineSuggestion(draft: string, history: readonly string[]): string {
+  const remembered = ghostSuggestion(draft, history)
+  if (remembered || draft.includes('\n')) return remembered
+  const request = completionsAt(draft, draft.length, { history })
+  const best = request.items[0]
+  if (request.word === '' || !best) return ''
+  return best.value.slice(request.word.length)
+}
+
+/** The rest of a path word, from the first file or folder that completes it ("/" for a folder). */
+export function pathSuggestion(
+  word: string,
+  paths: readonly { value: string; directory: boolean }[]
+): string {
+  if (word === '') return ''
+  for (const path of paths) {
+    const value = path.directory && !path.value.endsWith('/') ? `${path.value}/` : path.value
+    if (value.length > word.length && value.startsWith(word)) return value.slice(word.length)
+  }
+  return ''
+}
+
 export type CompletionContext = Readonly<{
   /** Newest first. */
   history: readonly string[]

@@ -36,7 +36,10 @@ import { TERMINAL_LIMITS } from './limits'
 import {
   createShellEventFilter,
   createShellIntegration,
+  encodeShellState,
   integratedShell,
+  isShellStateEvent,
+  rememberShellState,
   type PromptMode,
   type ShellIntegration,
 } from './shell-integration'
@@ -202,6 +205,8 @@ export function registerTerminalRuntime(
   const shellDetection = input.shellDetection ?? nodeShellDetectionDeps()
   /** The cwd each terminal's shell last reported through the verified wrapper. */
   const terminalCwds = new Map<string, string>()
+  /** Each terminal's last verified shell state events (S, P, G, N), replayed to a new viewer. */
+  const terminalShellState = new Map<string, Map<string, string>>()
   let shellIntegration: ShellIntegration | null | undefined = input.shellIntegration
   /** Installed on first use; a failed install leaves shells running without the wrapper. */
   function integration(): ShellIntegration | null {
@@ -791,10 +796,27 @@ export function registerTerminalRuntime(
       (event) => {
         if (event.kind === 'P' && event.payload.startsWith('/'))
           terminalCwds.set(terminalId, event.payload)
+        if (isShellStateEvent(event.kind)) {
+          const latest = terminalShellState.get(terminalId) ?? new Map<string, string>()
+          rememberShellState(latest, event)
+          terminalShellState.set(terminalId, latest)
+        }
       },
       // The terminal starts in its worktree's root, so the Files tree can follow `cd`.
       entry.core.cwd
     )
+    // Core repaints only the screen on attach: the shell's state goes first, so a reattached pane
+    // shows its folder, branch and prompt mode before the shell next reports them.
+    const knownState = terminalShellState.get(terminalId)
+    if (knownState && knownState.size > 0) {
+      const sequence = state.nextSequence.toString()
+      state.nextSequence += 1n
+      session.send({
+        type: 'data',
+        sequence,
+        bytes: encodeShellState(knownState, entry.core.cwd),
+      })
+    }
     session.onClose = () => {
       if (readSessions.get(grant.grantId) !== state) return
       readSessions.delete(grant.grantId)

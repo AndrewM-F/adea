@@ -44,6 +44,8 @@ describe('rebinding shortcuts', () => {
       'dev.new-agent-terminal',
       'dev.split-right',
       'dev.split-down',
+      'dev.float-pane',
+      'dev.zoom-pane',
       'dev.close-pane',
       'dev.reopen-pane',
       'dev.new-session',

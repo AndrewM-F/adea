@@ -32,7 +32,7 @@ const LOGIN_SHELL = ''
 
 const VIEW_OPTIONS = [
   { value: 'adea', label: 'ADEA' },
-  { value: 'shell', label: 'Shell' },
+  { value: 'shell', label: 'Shell (PS1)' },
 ] as const satisfies ReadonlyArray<{ value: TerminalView; label: string }>
 
 const CURSOR_OPTIONS = [
@@ -161,7 +161,7 @@ export function TerminalAppearanceRows(props: { runtime?: DevRuntimeService }) {
           }
         />
       </AppearanceSettingsRow>
-      <AppearanceSettingsRow title="Bottom toolbar" icon={<PanelBottom />} stacked>
+      <AppearanceSettingsRow title="Toolbar" icon={<PanelBottom />} stacked>
         <TerminalToolbarChips />
       </AppearanceSettingsRow>
     </>

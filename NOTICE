@@ -331,3 +331,11 @@ the selected harness's models) follows bb's `ModelReasoningPicker.tsx`
 `7d57800665179cc13d3dabe3f7147e6cfea68140`:
 Copyright (c) 2026 Michael Yong
 Licensed under the MIT License; the MIT permission notice given above applies.
+
+The Dev terminal bundles Symbols Nerd Font Mono from Nerd Fonts
+(https://github.com/ryanoasis/nerd-fonts) v3.4.0, unmodified, as
+apps/web/public/fonts/symbols-nerd-font-mono.ttf:
+Copyright (c) 2014 Ryan L McIntyre
+Licensed under the MIT License (the same terms as the bb and Muxy portions above).
+The glyphs it collects keep their own licenses, listed at
+https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE.

@@ -528,22 +528,22 @@ describe('terminals whose pane is gone for good', () => {
   // Cmd+W on the harness pane: the layout before it is kept, so Reopen pane can bring it back.
   const closed = { center: shell, closed: [{ center: open.center }] }
 
-  test('a closed pane keeps its terminal while it can still be reopened', () => {
+  test('closing a pane ends its terminal, even while the pane can be reopened', () => {
     expect(
       terminalsLeftBehind({ before: open, after: closed, primaryTerminalId: undefined })
-    ).toEqual([])
-    // Reopening restores the pane; nothing was lost on the way.
+    ).toEqual(['harness'])
+    // Reopening brings the pane back; nothing more is ended.
     expect(
       terminalsLeftBehind({ before: closed, after: open, primaryTerminalId: undefined })
     ).toEqual([])
   })
 
-  test('the terminal is listed once a split clears the undo history', () => {
+  test('a split after the close lists nothing again', () => {
     const fresh = boundLeaf('dev-terminal-3', 'fresh')
     const split = { center: rowOf('dev-split-3', shell, fresh), closed: [] }
     expect(
       terminalsLeftBehind({ before: closed, after: split, primaryTerminalId: undefined })
-    ).toEqual(['harness'])
+    ).toEqual([])
   })
 
   test('a terminal still shown in another pane, and the primary terminal, are never listed', () => {
@@ -585,13 +585,15 @@ describe('terminals whose pane is gone for good', () => {
   })
 
   test('a queued cleanup is dropped when the terminal has a pane again before it is sent', async () => {
-    // Cmd+W on the harness pane, then a split: the undo entry is gone and the cleanup is queued.
-    const fresh = boundLeaf('dev-terminal-3', 'fresh')
-    const split = { center: rowOf('dev-split-3', shell, fresh), closed: [] }
-    let layout: { center: PaneNode; closed: { center: PaneNode }[] } = split
+    // Cmd+W on the harness pane queues its cleanup.
+    let layout: { center: PaneNode; closed: { center: PaneNode }[] } = closed
     expect(
-      terminalsLeftBehind({ before: closed, after: split, primaryTerminalId: undefined })
+      terminalsLeftBehind({ before: open, after: closed, primaryTerminalId: undefined })
     ).toEqual(['harness'])
+    const split = {
+      center: rowOf('dev-split-3', shell, boundLeaf('dev-terminal-3', 'fresh')),
+      closed: [],
+    }
 
     const commands: DevCommand[] = []
     let answerList!: (reply: DevReply) => void

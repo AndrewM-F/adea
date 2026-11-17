@@ -25,6 +25,10 @@ export type DevShortcutActions = {
   /** Splits the focused pane: `row` puts the new pane to the right, `column` below. */
   splitFocusedPane(direction: 'row' | 'column'): void
   closeFocusedPane(): void
+  /** Floats the focused pane over the others, or puts a floating pane back. */
+  toggleFloatPane(): void
+  /** Fills the center with the focused pane, or restores the layout. */
+  toggleZoomPane(): void
   reopenClosedPane(): void
   /** Moves focus to the next or previous pane in reading order, wrapping at the ends. */
   focusNeighborPane(step: 1 | -1): void
@@ -151,6 +155,8 @@ export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[
     bind('dev.new-agent-terminal', () => actions.newAgentTerminal()),
     bind('dev.split-right', () => actions.splitFocusedPane('row')),
     bind('dev.split-down', () => actions.splitFocusedPane('column')),
+    bind('dev.float-pane', () => actions.toggleFloatPane()),
+    bind('dev.zoom-pane', () => actions.toggleZoomPane()),
     bind('dev.close-pane', () => actions.closeFocusedPane()),
     bind('dev.reopen-pane', () => actions.reopenClosedPane()),
     bind('dev.pane-next', () => actions.focusNeighborPane(1)),

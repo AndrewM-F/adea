@@ -52,25 +52,26 @@ function boundTerminalIds(node: PaneNode, into: Set<string>): void {
   for (const child of node.children) boundTerminalIds(child, into)
 }
 
-/** Every split terminal a layout can still show: in a pane now, or in a pane that can be reopened. */
+/**
+ * Every split terminal a layout shows in a pane now. A closed pane's terminal is not kept for
+ * Reopen: closing a pane ends what runs in it (the close asks first when something runs), and a
+ * reopened pane starts a new shell in its place.
+ */
 function reachableTerminalIds(state: LayoutSnapshot): Set<string> {
   const ids = new Set<string>()
   boundTerminalIds(state.center, ids)
-  for (const entry of state.closed) boundTerminalIds(entry.center, ids)
   return ids
 }
 
-/** Whether a layout still shows this terminal in a pane, or can reopen a pane that does. */
+/** Whether a layout still shows this terminal in a pane. */
 export function terminalReachable(state: LayoutSnapshot, terminalId: string): boolean {
   return reachableTerminalIds(state).has(terminalId)
 }
 
 /**
- * The split terminals a layout change left with no way back: shown or reopenable before, neither
- * after. A closed pane stays reopenable until the next split or move clears the undo history, so
- * its terminal lives until then; after that nothing in the app shows it and it would run unseen
- * for good, so the caller ends it. The session's primary terminal is never listed: the last-pane
- * close owns it (`terminatesOnLastClose`).
+ * The split terminals a layout change took out of every pane: shown before, not after. The caller
+ * ends them, so closing a pane ends its terminal and everything running in it. The session's
+ * primary terminal is never listed: the last-pane close owns it (`terminatesOnLastClose`).
  */
 export function terminalsLeftBehind(input: {
   before: LayoutSnapshot

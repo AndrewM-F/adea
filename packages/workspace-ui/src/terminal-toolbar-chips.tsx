@@ -15,25 +15,37 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   Bot,
+  Boxes,
+  Calendar,
   CircleStop,
+  Clock,
+  FileDiff,
   FolderOpen,
   GitBranch,
+  GitCompareArrows,
+  GitFork,
+  GitPullRequest,
+  Globe,
   Hexagon,
+  Laptop,
+  Layers,
   Mic,
+  Package,
   Paperclip,
-  Settings2,
+  Ship,
   SquarePen,
   Timer,
+  User,
 } from 'lucide-solid'
 import { createSignal, For, Show, type Component } from 'solid-js'
 
 type Zone = AgentToolbarSide | 'hidden'
 
-const ZONES: readonly Zone[] = ['left', 'right', 'hidden']
+const ZONES: readonly Zone[] = ['top', 'bottom', 'hidden']
 
 const ZONE_LABELS: Readonly<Record<Zone, string>> = {
-  left: 'Left',
-  right: 'Right',
+  top: 'Top',
+  bottom: 'Bottom',
   hidden: 'Hidden',
 }
 
@@ -48,7 +60,20 @@ const CHIP_LABELS: Readonly<Record<AgentToolbarItem, string>> = {
   node: 'Node',
   cwd: 'Folder',
   branch: 'Branch',
-  settings: 'Settings',
+  gitstatus: 'Status',
+  gitdiff: 'Diff',
+  pr: 'PR / MR',
+  vcs: 'jj / hg / svn',
+  venv: 'venv',
+  conda: 'Conda',
+  k8s: 'Kubernetes',
+  remote: 'Remote',
+  subshell: 'Subshell',
+  user: 'User',
+  host: 'Host',
+  date: 'Date',
+  time12: '12h',
+  time24: '24h',
 }
 
 const CHIP_ICONS: Readonly<Record<AgentToolbarItem, Component<{ class?: string }>>> = {
@@ -61,7 +86,20 @@ const CHIP_ICONS: Readonly<Record<AgentToolbarItem, Component<{ class?: string }
   node: Hexagon,
   cwd: FolderOpen,
   branch: GitBranch,
-  settings: Settings2,
+  gitstatus: GitCompareArrows,
+  gitdiff: FileDiff,
+  pr: GitPullRequest,
+  vcs: GitFork,
+  venv: Package,
+  conda: Boxes,
+  k8s: Ship,
+  remote: Globe,
+  subshell: Layers,
+  user: User,
+  host: Laptop,
+  date: Calendar,
+  time12: Clock,
+  time24: Clock,
 }
 
 const DRAG_TYPE = 'application/x-adea-toolbar-chip'
@@ -86,11 +124,12 @@ export function chipDropIndex(
 }
 
 /**
- * The bottom toolbar's chips as the toolbar draws them: a left group, a right group and the
- * chips left out. Drag a chip to move it within a group, across to the other side, or out.
+ * The terminal toolbar's chips as the terminal draws them: the top row above the command input,
+ * the bottom toolbar under it, and the chips left out. Drag a chip to move it within a row,
+ * across to the other row, or out. The settings button is not a chip: it stays bottom right.
  *
  * From the keyboard a focused chip moves with the arrow keys: Left and Right step through the
- * groups in order (past the end of one is the start of the next), Delete hides it.
+ * rows in order (past the end of one is the start of the next), Delete hides it.
  */
 export function TerminalToolbarChips() {
   const preferences = toolbarPreferences
@@ -140,13 +179,10 @@ export function TerminalToolbarChips() {
             <span class="w-12 shrink-0 text-xs text-muted-foreground">{ZONE_LABELS[zone]}</span>
             <ul
               ref={(element) => zoneElements.set(zone, element)}
-              aria-label={`Bottom toolbar, ${ZONE_LABELS[zone].toLowerCase()}`}
+              aria-label={`Toolbar, ${ZONE_LABELS[zone].toLowerCase()}`}
               data-toolbar-zone={zone}
               data-drop-active={target()?.zone === zone ? '' : undefined}
-              class={cn(
-                'flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-1 rounded-lg border border-dashed border-border p-1 data-drop-active:border-primary data-drop-active:bg-surface-hover',
-                { 'justify-end': zone === 'right' }
-              )}
+              class="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-1 rounded-lg border border-dashed border-border p-1 data-drop-active:border-primary data-drop-active:bg-surface-hover"
               onDragOver={(event) => {
                 if (!event.dataTransfer?.types.includes(DRAG_TYPE)) return
                 event.preventDefault()

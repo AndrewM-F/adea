@@ -67,7 +67,7 @@ test('terminal reconnects after a bounded transport flap and survives a split', 
   expect(originalTerminal).not.toBeNull()
   const originalOutput = await terminal.getByLabel('Terminal output').textContent()
 
-  await page.getByRole('button', { name: 'Split right' }).click()
+  await page.getByRole('button', { name: 'Split right' }).first().click()
   const terminals = page.getByRole('region', { name: /Integrated terminal/ })
   await expect(terminals).toHaveCount(2)
   const retainedTerminal = page

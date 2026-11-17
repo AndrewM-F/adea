@@ -23,6 +23,7 @@ import { completeTerminalPath } from './path-completion'
 import { listLaunchableHarnesses } from './harness-launch'
 import type { TerminalAgentTools } from './adea-view'
 import { cachedShellProfiles } from './shell-profiles'
+import { reportTerminalAgent, reportTerminalCommand } from './running-agents'
 import { resolveSelectedTerminal } from './selected-terminal'
 
 // The new-terminal flow ships with the pane chunk so the Dev View shell stays
@@ -57,6 +58,8 @@ export type RuntimeTerminalPaneProps = Readonly<{
   /** Missing for an unbound split leaf; the primary is resolved by the caller. */
   terminalId?: string
   worktreeLabel?: string
+  /** The branch checked out in this worktree; the branch chip shows it until the shell reports one. */
+  branch?: string | undefined
   capabilityStatus: 'loading' | 'ready' | 'unavailable'
   canAttach?: boolean
   canInput?: boolean
@@ -359,6 +362,9 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             resizeEnabled={props.canManage === true}
             worktreeId={ready().terminal.worktreeId}
             worktreeLabel={props.worktreeLabel}
+            onAgent={(agent) => reportTerminalAgent(ready().terminal.id, agent)}
+            onRunningCommand={(running) => reportTerminalCommand(ready().terminal.id, running)}
+            branch={props.branch}
             shellProfiles={shellProfiles()}
             currentShellProfileId={ready().terminal.shellProfileId}
             started
