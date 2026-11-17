@@ -123,7 +123,8 @@ export function createRelayModelConnections(
       if (
         input.override &&
         (selection.connectionRef !== input.override.connectionRef ||
-          selection.providerModel !== input.override.providerModel)
+          selection.providerModel !== input.override.providerModel ||
+          selection.thinkingLevel !== input.override.thinkingLevel)
       )
         throw new ModelMetadataUnavailable()
       return { selection }

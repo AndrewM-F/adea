@@ -1,5 +1,5 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import type { ApiModelChoice } from '@adea-ai/api-client/model-connections'
+import type { ApiModelChoice, ApiModelThinkingLevel } from '@adea-ai/api-client/model-connections'
 import { settledData } from '@adea-ai/data'
 import {
   useModelConnectionsQuery,
@@ -17,9 +17,10 @@ import {
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { DropdownMenuTrigger } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
-import { ChevronDown, CreditCard } from 'lucide-solid'
+import { ChevronDown, CreditCard, Users } from 'lucide-solid'
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 import { readCostLatencyPreference } from './cost-latency-preference'
+import { HarnessMark } from './harness-mark'
 import { modelCostLatencyHint, rankSelectableModels } from './lead-model-ranking'
 import {
   projectModelReadiness,
@@ -29,12 +30,18 @@ import {
 } from './lead-model-state'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { payerConflict, payerLabel, payerOptions } from './lead-payer'
+import { ProviderMark } from './provider-mark'
 
 type Role = 'lead' | 'child'
 const DEFAULT = 'default'
 const ANY_PAYER = 'any'
 
 const choiceId = (choice: ApiModelChoice) => `${choice.connectionRef}\u0000${choice.providerModel}`
+
+/** Effort names for the levels a bare capitalised id would get wrong. */
+const EFFORT_LABELS: Partial<Record<ApiModelThinkingLevel, string>> = { xhigh: 'Extra high' }
+const effortOptions = (levels: readonly ApiModelThinkingLevel[] | undefined) =>
+  levels?.map((id) => ({ id, label: EFFORT_LABELS[id] ?? id[0]!.toUpperCase() + id.slice(1) }))
 
 /**
  * The lead conversation's model controls, drawn as compact dropdowns in the composer bar: the lead
@@ -112,9 +119,21 @@ function LeadTurnModelChoicesForClient(props: {
     else {
       const model = models().find((item) => choiceId(item.choice) === id)
       if (!model) return
-      next[role] = model.choice
+      // An effort carries over only to a model that can run at it; otherwise the harness default.
+      const level = props.choices[role]?.thinkingLevel
+      next[role] =
+        level && model.thinkingLevels?.includes(level)
+          ? { ...model.choice, thinkingLevel: level }
+          : model.choice
     }
     props.onChange(next)
+  }
+  const pickEffort = (role: Role, effort: string) => {
+    const chosen = props.choices[role]
+    const model = chosen && models().find((item) => choiceId(item.choice) === choiceId(chosen))
+    const level = model?.thinkingLevels?.find((item) => item === effort)
+    if (!model || !level) return
+    props.onChange({ ...props.choices, [role]: { ...model.choice, thinkingLevel: level } })
   }
   /** The model the next lead turn asks for: the pick, else the workspace default. */
   const effective = (role: Role): SelectableModel | null => {
@@ -151,6 +170,7 @@ function LeadTurnModelChoicesForClient(props: {
       label: model.choice.providerModel,
       provider: providerName(model.provider),
       description: modelCostLatencyHint(model.costLatency) ?? model.accountRef,
+      ...(model.thinkingLevels ? { efforts: effortOptions(model.thinkingLevels)! } : {}),
     })),
     ...unready().map((model) => ({
       id: `unready:${model.id}`,
@@ -159,17 +179,42 @@ function LeadTurnModelChoicesForClient(props: {
       disabledReason: model.reason,
     })),
   ]
+  /** Provider names back to ids, so each row and trigger draws the provider's mark. */
+  const providerIds = createMemo(
+    () => new Map(models().map((model) => [providerName(model.provider), model.provider]))
+  )
+  // The same marks as the Dev chat picker. The workspace default runs on Pi Durable, so it wears Pi's.
+  const providerIcon = (provider: string) =>
+    provider === 'Workspace' ? (
+      <HarnessMark harnessId="pi" name="Pi Durable" class="size-4" />
+    ) : (
+      <ProviderMark
+        providerId={providerIds().get(provider) ?? provider}
+        name={provider}
+        class="size-4"
+      />
+    )
   const modelPicker = (role: Role) => (
     <span
       class="flex min-w-0 items-center"
       title={role === 'lead' ? 'Lead model' : 'Model for delegated agents'}
     >
+      {/* Delegated agents get their own mark, so this reads as a second role, not as effort. */}
+      <Show when={role === 'child'}>
+        <Users aria-hidden="true" class="text-muted-foreground ml-1.5 size-3.5 shrink-0" />
+      </Show>
       <ModelSelector
         label={role === 'lead' ? 'Lead model' : 'Model for delegated agents'}
+        providerIcon={providerIcon}
         models={modelOptions(role)}
         value={props.choices[role] ? choiceId(props.choices[role]!) : DEFAULT}
+        // Effort shows only for a model the lead's harness can run at more than one level.
+        {...(props.choices[role]?.thinkingLevel
+          ? { effort: props.choices[role]!.thinkingLevel }
+          : {})}
         searchThreshold={0}
         onChange={(id) => pick(role, id)}
+        onEffortChange={(effort) => pickEffort(role, effort)}
         {...(!models().length && inventory.isFetching
           ? { disabledReason: 'Checking models…' }
           : {})}

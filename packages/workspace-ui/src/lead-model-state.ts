@@ -6,10 +6,12 @@ import type {
   ApiModelFundingSource,
   ApiModelFundingView,
   ApiModelRole,
+  ApiModelThinkingLevel,
   ApiWorkspaceModelDefaults,
 } from '@adea-ai/api-client/model-connections'
 import {
   MODEL_READINESS_REASON_CODES,
+  thinkingLevelsProjection,
   type ModelReadinessReasonCode,
   type ModelReadinessRemedyAction,
 } from '@adea-ai/api-client/model-projections'
@@ -33,6 +35,8 @@ export type SelectableModel = Readonly<{
   fundingSource: ApiModelFundingSource
   /** Price and speed for ranking, when the machine has them; never guessed when it does not. */
   costLatency?: ApiModelCostLatency
+  /** The effort levels the lead's harness can run this model at; absent offers no effort. */
+  thinkingLevels?: readonly ApiModelThinkingLevel[]
 }>
 export type ModelFundingScope = Readonly<{ workspaceId: string }> & ApiModelFundingBinding
 export type ModelFundingFreshness = Readonly<{ current: boolean; now: number }>
@@ -222,6 +226,7 @@ export function projectSelectableModels(value: unknown): readonly SelectableMode
       )
         continue
       const costLatency = projectCostLatency(model.costLatency)
+      const thinkingLevels = thinkingLevelsProjection(model.thinkingLevels)
       selectable.push({
         choice: { connectionRef: connection.connectionRef, providerModel: model.providerModel },
         provider: connection.provider,
@@ -229,6 +234,7 @@ export function projectSelectableModels(value: unknown): readonly SelectableMode
         authKind: connection.authKind,
         fundingSource: connection.fundingSource,
         ...(costLatency ? { costLatency } : {}),
+        ...(thinkingLevels ? { thinkingLevels } : {}),
       })
     }
   }

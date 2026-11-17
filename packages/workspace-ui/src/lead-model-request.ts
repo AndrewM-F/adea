@@ -69,6 +69,7 @@ export function createLeadModelRequestResolver(client: AgentHqModelConnectionsCl
           selection.selectionRevision < 1 ||
           selection.connectionRef !== choice.connectionRef ||
           selection.providerModel !== choice.providerModel ||
+          selection.thinkingLevel !== choice.thinkingLevel ||
           (['location', 'harness', 'harnessVersion', 'providerBinding'] as const).some(
             (field) => selection.target?.[field] !== inventory.target?.[field]
           )
