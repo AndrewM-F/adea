@@ -87,6 +87,8 @@ import './resources-pane.css'
 
 export type ResourcesPaneProps = {
   runtime: DevRuntimeService
+  /** Where focus goes when the sheet closes, when that is not its opener (the Dev terminal). */
+  restoreFocusTo?: HTMLElement | undefined
   runtimeSessionId?: string
   /** Opens a link outside the app (the desktop shell's external-link
    * handoff); without it the browser opens a new tab. */
@@ -496,7 +498,12 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     // The panel geometry (edge docking, overlay z-order, the pinned bands)
     // belongs to the shared Sheet; the host only widens the inset panel so the
     // server table fits. The published inset cap keeps it inside the window.
-    <SheetContent side="end" class="w-150" closeLabel="Close runtime resources">
+    <SheetContent
+      side="end"
+      class="w-150"
+      closeLabel="Close runtime resources"
+      restoreFocusRef={() => props.restoreFocusTo}
+    >
       {/* Pinned title band (#1082's muted header): the title, the coverage
           line, and the refresh and settings actions. The refresh action
           belongs beside the title, vertically centered with it, not pushed to

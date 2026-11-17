@@ -34,6 +34,12 @@ export function terminalFontFromStyles(
   return { fontFamily, fontSize: Number.isFinite(size) && size > 0 ? size : undefined }
 }
 
+/**
+ * The text a font load covers: Latin, and one file-icon glyph so the bundled symbols face (Nerd
+ * Font icons in the private use area, see globals.css) is ready before xterm paints `ls` icons.
+ */
+export const TERMINAL_FONT_SAMPLE = `a${String.fromCodePoint(0xf07b)}`
+
 /** Wait for a selected web font before xterm measures and caches its glyphs. */
 export function createTerminalFontBinding(
   fonts: Pick<FontFaceSet, 'check' | 'load'>,
@@ -56,10 +62,10 @@ export function createTerminalFontBinding(
       const commit = () => {
         if (!disposed && currentRevision === revision) apply({ fontFamily, fontSize })
       }
-      if (fonts.check(description)) commit()
+      if (fonts.check(description, TERMINAL_FONT_SAMPLE)) commit()
       // A failed optional font still uses its declared system fallback. A late
       // completion cannot undo a newer choice or touch a disposed terminal.
-      else void fonts.load(description).then(commit, commit)
+      else void fonts.load(description, TERMINAL_FONT_SAMPLE).then(commit, commit)
     },
     dispose() {
       disposed = true

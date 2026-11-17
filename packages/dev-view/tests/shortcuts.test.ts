@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  chordCaps,
   TOAST_REGION_HOTKEY,
   matchShortcut,
   matchingShortcut,
@@ -58,6 +59,13 @@ describe('shortcut registry', () => {
       },
       { id: 'dev.split-right', label: 'Split right', keys: ['⌘', 'D'], conflicts: [] },
       { id: 'dev.split-down', label: 'Split down', keys: ['⌘', '⇧', 'D'], conflicts: [] },
+      {
+        id: 'dev.float-pane',
+        label: 'Float the focused pane',
+        keys: ['⌘', 'Alt', '↩'],
+        conflicts: [],
+      },
+      { id: 'dev.zoom-pane', label: 'Zoom the focused pane', keys: ['⌘', '⇧', '↩'], conflicts: [] },
       { id: 'dev.close-pane', label: 'Close the focused pane', keys: ['⌘', 'W'], conflicts: [] },
       {
         id: 'dev.reopen-pane',
@@ -140,4 +148,11 @@ describe('toast region hotkey', () => {
     expect(toastHotkeyFires(chord)).toBe(false)
     expect(toastHotkeyFires({ ...chord, metaKey: false, shiftKey: true })).toBe(true)
   })
+})
+
+test('a pane action tooltip draws its chord in the platform order', () => {
+  expect(chordCaps('dev.split-down', '⌘')).toEqual(['⇧', '⌘', 'D'])
+  expect(chordCaps('dev.float-pane', '⌘')).toEqual(['⌥', '⌘', '↩'])
+  expect(chordCaps('dev.zoom-pane', '⌘')).toEqual(['⇧', '⌘', '↩'])
+  expect(chordCaps('dev.close-pane', 'Ctrl')).toEqual(['Ctrl', 'W'])
 })

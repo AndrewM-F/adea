@@ -10,6 +10,8 @@
 // was on when it arrived, which is exactly where the block begins and ends.
 import type { IDecoration, IMarker, Terminal } from '@xterm/xterm'
 
+import { isPromptContextField, type PromptContext, type PromptContextField } from './prompt-context'
+
 export type ShellEvent =
   | { kind: 'S'; shell: string; promptMode: string }
   | { kind: 'A' }
@@ -18,6 +20,8 @@ export type ShellEvent =
   | { kind: 'P'; cwd: string }
   | { kind: 'G'; branch: string }
   | { kind: 'N'; version: string }
+  /** Prompt context for the toolbar chips: one field and its new value ('' when it has none). */
+  | { kind: 'X'; field: PromptContextField; value: string }
   /** The host's own event: the working directory relative to the worktree root, after each P. */
   | { kind: 'W'; relativePath: string | undefined }
 
@@ -45,6 +49,13 @@ export function parseShellEvent(data: string): ShellEvent | null {
       return { kind, branch: payload.trim() }
     case 'N':
       return { kind, version: payload.trim() }
+    case 'X': {
+      const equals = payload.indexOf('=')
+      const field = payload.slice(0, Math.max(0, equals))
+      return equals > 0 && isPromptContextField(field)
+        ? { kind, field, value: payload.slice(equals + 1).trim() }
+        : null
+    }
     case 'W':
       // '' is outside the worktree, '.' its root, anything else a relative path.
       if (payload === '') return { kind, relativePath: undefined }
@@ -115,6 +126,8 @@ export type BlockTracker = {
   latestBranch(): string | undefined
   /** The Node.js version on the shell's PATH, when it has one. */
   nodeVersion(): string | undefined
+  /** The prompt context the wrapper last reported (environments, git status, cluster, …). */
+  context(): PromptContext
   shell(): { shell: string; promptMode: string } | undefined
   dispose(): void
 }
@@ -131,6 +144,7 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
   let cwd: string | undefined
   let branch: string | undefined
   let nodeVersion: string | undefined
+  let context: PromptContext = {}
   let shell: { shell: string; promptMode: string } | undefined
   let selected: number | undefined
   let framesVisible = true
@@ -187,7 +201,12 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
     if (!framesVisible) return
     const top = lineOf(block.prompt)
     if (top < 0) return
-    const bottom = bottomOf(block, index)
+    // ADEA view's wrapper leaves one blank row after each finished block. Each frame takes half of
+    // the row above it and half of the row below it, so the space over the command equals the space
+    // under the output, and two frames meet in the middle of the row between them.
+    const adea = shell?.promptMode === 'adea'
+    const closed = adea && block.state === 'done' && lineOf(block.end) >= 0
+    const bottom = bottomOf(block, index) + (closed ? 1 : 0)
     const height = Math.max(1, Math.min(bottom - top, 1000))
     const decoration = terminal.registerDecoration({
       marker: block.prompt,
@@ -197,12 +216,9 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
     })
     if (!decoration) return
     block.decoration = decoration
-    // ADEA view's wrapper leaves one blank row after each finished block. The frame sits half a row
-    // higher, so that row splits into space under the last block's output and above this command.
-    const padded = shell?.promptMode === 'adea' && index > 0 && blocks[index - 1]?.state === 'done'
     decoration.onRender((element) => {
       const rowPx = Number.parseFloat(element.style.height) / height
-      element.style.translate = padded && rowPx > 0 ? `0 ${-(rowPx / 2)}px` : ''
+      element.style.translate = adea && rowPx > 0 ? `0 ${-(rowPx / 2)}px` : ''
       element.classList.add('dev-terminal-block-frame')
       element.dataset.state = block.state
       element.dataset.exit =
@@ -247,6 +263,13 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
         case 'N':
           nodeVersion = /^v?\d+\.\d+/.test(event.version) ? event.version : undefined
           return false
+        case 'X': {
+          const rest = Object.fromEntries(
+            Object.entries(context).filter(([field]) => field !== event.field)
+          ) as PromptContext
+          context = event.value === '' ? rest : { ...rest, [event.field]: event.value }
+          return false
+        }
         case 'W':
           return false
         case 'A': {
@@ -334,6 +357,7 @@ export function createBlockTracker(terminal: BlockTerminal): BlockTracker {
     latestCwd: () => cwd,
     latestBranch: () => branch,
     nodeVersion: () => nodeVersion,
+    context: () => context,
     shell: () => shell,
     dispose() {
       for (const block of blocks) {

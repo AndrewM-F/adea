@@ -31,7 +31,7 @@
     },
     "apps/desktop": {
       "name": "@adea-ai/desktop",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-framework": "0.46.1",
@@ -45,7 +45,7 @@
     },
     "apps/mobile": {
       "name": "@adea-ai/mobile",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@capacitor/android": "8.6.0",
         "@capacitor/core": "8.6.0",
@@ -58,7 +58,7 @@
     },
     "apps/web": {
       "name": "@adea-ai/web",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",
@@ -102,7 +102,7 @@
     },
     "packages/api-client": {
       "name": "@adea-ai/api-client",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/runtime-gateway-protocol": "1.18.0",
         "@adea-ai/types": "workspace:*",
@@ -113,7 +113,7 @@
     },
     "packages/app-core": {
       "name": "@adea-ai/app-core",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -121,7 +121,7 @@
     },
     "packages/audio": {
       "name": "@adea-ai/audio",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/ui": "0.159.1",
         "lucide-solid": "^1.71.0",
@@ -134,7 +134,7 @@
     },
     "packages/auth": {
       "name": "@adea-ai/auth",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/types": "workspace:*",
         "better-auth": "1.7.22",
@@ -147,11 +147,11 @@
     },
     "packages/config": {
       "name": "@adea-ai/config",
-      "version": "0.139.0",
+      "version": "0.140.0",
     },
     "packages/data": {
       "name": "@adea-ai/data",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -166,7 +166,7 @@
     },
     "packages/db": {
       "name": "@adea-ai/db",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -180,7 +180,7 @@
     },
     "packages/dev-view": {
       "name": "@adea-ai/dev-view",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -220,11 +220,11 @@
     },
     "packages/spatial": {
       "name": "@adea-ai/spatial",
-      "version": "0.139.0",
+      "version": "0.140.0",
     },
     "packages/state": {
       "name": "@adea-ai/state",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/types": "workspace:*",
         "solid-js": "^1.9.19",
@@ -232,14 +232,14 @@
     },
     "packages/types": {
       "name": "@adea-ai/types",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@noble/hashes": "2.4.0",
       },
     },
     "packages/ui": {
       "name": "@adea-ai/app-ui",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/ui": "0.159.1",
         "lucide-solid": "^1.71.0",
@@ -253,7 +253,7 @@
     },
     "packages/workspace-nav": {
       "name": "@adea-ai/workspace-nav",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -268,7 +268,7 @@
     },
     "packages/workspace-ui": {
       "name": "@adea-ai/workspace-ui",
-      "version": "0.139.0",
+      "version": "0.140.0",
       "dependencies": {
         "@adea-ai/api-client": "workspace:*",
         "@adea-ai/app-core": "workspace:*",

@@ -185,8 +185,10 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Cursor', ['cursor style', 'caret', 'blink', 'bar', 'block', 'underline'], { flash: false }],
     ['Block style', ['blocks', 'dividers', 'density', 'compact'], { flash: false }],
     [
-      'Bottom toolbar',
+      'Toolbar',
       [
+        'bottom toolbar',
+        'top',
         'agent toolbar',
         'chips',
         'cli agent',

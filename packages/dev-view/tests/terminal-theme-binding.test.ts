@@ -3,6 +3,7 @@ import {
   terminalThemeFromStyles,
   terminalFontFromStyles,
   createTerminalFontBinding,
+  TERMINAL_FONT_SAMPLE,
   observeTerminalTheme,
 } from '../src/terminal/theme-binding'
 
@@ -164,4 +165,25 @@ test('an ancestor restyle that leaves the terminal roles and font alone applies 
   flush()
   expect(applied).toHaveLength(3)
   stop()
+})
+
+test('the font load covers a file-icon glyph, so the bundled symbols face is ready', () => {
+  const texts: (string | undefined)[] = []
+  const binding = createTerminalFontBinding(
+    {
+      check: (_description, text) => {
+        texts.push(text)
+        return false
+      },
+      load: (_description, text) => {
+        texts.push(text)
+        return new Promise<FontFace[]>(() => {})
+      },
+    },
+    () => {}
+  )
+  binding.update({ fontFamily: "JetBrains Mono, 'ADEA Symbols'", fontSize: '13px' })
+  expect(texts).toEqual([TERMINAL_FONT_SAMPLE, TERMINAL_FONT_SAMPLE])
+  expect(TERMINAL_FONT_SAMPLE.codePointAt(1)).toBeGreaterThanOrEqual(0xe000)
+  binding.dispose()
 })

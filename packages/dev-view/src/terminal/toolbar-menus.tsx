@@ -3,11 +3,11 @@
 // terminal (the default shell is chosen in Settings). It only lists what the
 // host reported; picking an agent types its command at the prompt.
 import { SquareTerminal } from 'lucide-solid'
-import { createResource, createSignal, For, Show, type JSX } from 'solid-js'
+import { createSignal, For, Show, type JSX } from 'solid-js'
 
 import { HarnessMark } from '../harness-mark'
 import { effectiveShortcuts, shortcutRows } from '../shortcuts'
-import type { LaunchableHarness } from './harness-launch'
+import { createHarnessList, type LaunchableHarness } from './harness-launch'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   DropdownMenu,
@@ -31,10 +31,7 @@ export type TerminalLaunchOptions = Readonly<{
 
 export function LaunchMenu(props: TerminalLaunchOptions & { shell?: string }): JSX.Element {
   const [open, setOpen] = createSignal(false)
-  const [harnesses] = createResource(
-    () => (open() && props.listHarnesses ? props.listHarnesses : undefined),
-    (load) => load().catch(() => [] as readonly LaunchableHarness[])
-  )
+  const { harnesses, loading } = createHarnessList(open, () => props.listHarnesses)
   // The chord as the person has it bound, in the platform's own symbols.
   const newTerminalKeys = () => {
     open()
@@ -50,7 +47,8 @@ export function LaunchMenu(props: TerminalLaunchOptions & { shell?: string }): J
       <DropdownMenuTrigger
         as={ActionButton}
         type="button"
-        variant="ghost"
+        // Outlined so it reads as a button; the running agent's mark in its place stays plain.
+        variant="outline"
         size="icon-xs"
         tooltip={label()}
         aria-label={label()}
@@ -66,7 +64,7 @@ export function LaunchMenu(props: TerminalLaunchOptions & { shell?: string }): J
             when={(harnesses() ?? []).length > 0}
             fallback={
               <DropdownMenuItem disabled>
-                {harnesses.loading ? 'Finding agents…' : 'No agents found on this machine'}
+                {loading() ? 'Finding agents…' : 'No agents found on this machine'}
               </DropdownMenuItem>
             }
           >

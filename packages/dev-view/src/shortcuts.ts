@@ -105,6 +105,22 @@ export const shortcutRegistry: readonly ShortcutEntry[] = [
     shift: true,
     key: 'd',
   },
+  {
+    id: 'dev.float-pane',
+    label: 'Float the focused pane',
+    scope: 'dev',
+    mod: true,
+    alt: true,
+    key: 'enter',
+  },
+  {
+    id: 'dev.zoom-pane',
+    label: 'Zoom the focused pane',
+    scope: 'dev',
+    mod: true,
+    shift: true,
+    key: 'enter',
+  },
   { id: 'dev.close-pane', label: 'Close the focused pane', scope: 'dev', mod: true, key: 'w' },
   {
     id: 'dev.reopen-pane',
@@ -440,9 +456,27 @@ const keyLabels: Readonly<Record<string, string>> = {
   arrowdown: '↓',
   arrowleft: '←',
   arrowright: '→',
+  enter: '↩',
   // With Shift held the bracket keys report their braces; the row names the key.
   '{': '[',
   '}': ']',
+}
+
+/**
+ * A chord as the keys a tooltip draws, in the platform's order: ⌥⇧⌘D on a Mac (`modLabel` ⌘),
+ * Ctrl Shift Alt D elsewhere. Reads the person's own binding when they changed it.
+ */
+export function chordCaps(id: string, modLabel: string): string[] {
+  const entry = effectiveShortcuts().find((candidate) => candidate.id === id) ?? shortcutEntry(id)
+  const key = keyLabel(entry)
+  if (modLabel === '⌘')
+    return [
+      ...(entry.alt ? ['⌥'] : []),
+      ...(entry.shift ? ['⇧'] : []),
+      ...(entry.mod ? ['⌘'] : []),
+      key,
+    ]
+  return chordKeys(entry, modLabel, key)
 }
 
 function keyLabel(entry: ShortcutEntry): string {

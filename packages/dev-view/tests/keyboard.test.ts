@@ -26,6 +26,8 @@ function recordingActions(): DevShortcutActions & { calls: string[] } {
     newAgentTerminal: () => calls.push('agent-terminal'),
     splitFocusedPane: (direction) => calls.push(`split:${direction}`),
     closeFocusedPane: () => calls.push('close'),
+    toggleFloatPane: () => calls.push('float'),
+    toggleZoomPane: () => calls.push('zoom'),
     reopenClosedPane: () => calls.push('reopen'),
     focusNeighborPane: (step) => calls.push(`focus:${step}`),
     newSession: () => calls.push('session'),

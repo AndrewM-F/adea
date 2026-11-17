@@ -1,0 +1,112 @@
+/*
+ * A center pane floated over the others (Float Pane, ⌥⌘↩). Drag its header to move it, drag its
+ * corner to resize it; Float Pane again puts it back where it was in the layout.
+ */
+import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import type { Accessor, JSX } from 'solid-js'
+import { onCleanup, onMount } from 'solid-js'
+
+const EDGE_GAP = 12
+
+export function FloatingPane(props: {
+  leaf: Accessor<PaneLeaf>
+  label: string
+  focused: boolean
+  title: JSX.Element
+  actions: JSX.Element
+  children: JSX.Element
+  onFocus(): void
+}) {
+  let frame: HTMLElement | undefined
+  let gesture: { id: number; x: number; y: number; left: number; top: number } | undefined
+
+  /** Keeps the window inside the center, an edge gap clear of every side. */
+  const place = (left: number, top: number) => {
+    const bounds = (frame?.offsetParent as HTMLElement | null)?.getBoundingClientRect()
+    if (!frame || !bounds) return
+    const maxLeft = Math.max(EDGE_GAP, bounds.width - frame.offsetWidth - EDGE_GAP)
+    const maxTop = Math.max(EDGE_GAP, bounds.height - frame.offsetHeight - EDGE_GAP)
+    frame.style.setProperty('left', `${Math.min(Math.max(left, EDGE_GAP), maxLeft)}px`)
+    frame.style.setProperty('top', `${Math.min(Math.max(top, EDGE_GAP), maxTop)}px`)
+  }
+
+  onMount(() => {
+    // It opens at the top right of the center, over the panes it left.
+    const bounds = (frame?.offsetParent as HTMLElement | null)?.getBoundingClientRect()
+    if (frame && bounds) place(bounds.width - frame.offsetWidth - EDGE_GAP, EDGE_GAP)
+    const parent = frame?.offsetParent as HTMLElement | null
+    if (!parent || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (frame) place(frame.offsetLeft, frame.offsetTop)
+    })
+    observer.observe(parent)
+    onCleanup(() => observer.disconnect())
+  })
+
+  const start = (event: PointerEvent) => {
+    if (!frame) return
+    gesture = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      left: frame.offsetLeft,
+      top: frame.offsetTop,
+    }
+    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+  }
+  const move = (event: PointerEvent) => {
+    if (!gesture || gesture.id !== event.pointerId) return
+    place(gesture.left + event.clientX - gesture.x, gesture.top + event.clientY - gesture.y)
+  }
+  const end = (event: PointerEvent) => {
+    if (gesture?.id === event.pointerId) gesture = undefined
+  }
+
+  const nudge = (event: KeyboardEvent) => {
+    const step = {
+      ArrowLeft: [-16, 0],
+      ArrowRight: [16, 0],
+      ArrowUp: [0, -16],
+      ArrowDown: [0, 16],
+    }[event.key]
+    if (!step || !frame) return
+    event.preventDefault()
+    place(frame.offsetLeft + step[0]!, frame.offsetTop + step[1]!)
+  }
+
+  return (
+    <section
+      ref={(element) => (frame = element)}
+      class="dev-floating-pane"
+      role="region"
+      aria-label={`${props.label}, floating`}
+      data-pane-id={props.leaf().id}
+      data-floating=""
+      data-focused={props.focused ? '' : undefined}
+      onFocusIn={() => props.onFocus()}
+    >
+      <header class="dev-floating-pane__header">
+        <span class="dev-floating-pane__title">
+          <ActionButton
+            type="button"
+            variant="ghost"
+            size="xs"
+            aria-label={`Move ${props.label}`}
+            tooltip="Drag to move. Arrow keys move it too."
+            onPointerDown={start}
+            onPointerMove={move}
+            onPointerUp={end}
+            onPointerCancel={end}
+            onLostPointerCapture={end}
+            onKeyDown={nudge}
+          >
+            {props.title}
+          </ActionButton>
+        </span>
+        {props.actions}
+      </header>
+      <div class="dev-floating-pane__body">{props.children}</div>
+    </section>
+  )
+}

@@ -38,7 +38,7 @@ function sh(strings: TemplateStringsArray, ...values: unknown[]): string {
 export type PromptMode = 'adea' | 'shell'
 
 /** Event kinds the wrapper sends. */
-const EVENT_KINDS = ['S', 'A', 'C', 'D', 'P', 'G', 'N'] as const
+const EVENT_KINDS = ['S', 'A', 'C', 'D', 'P', 'G', 'N', 'X'] as const
 type ShellEventKind = (typeof EVENT_KINDS)[number]
 
 export function integratedShell(kind: ShellKind): kind is 'zsh' | 'bash' | 'fish' {
@@ -50,9 +50,11 @@ export function integratedShell(kind: ShellKind): kind is 'zsh' | 'bash' | 'fish
 
 const ZSH_HOOKS = sh`
  _adea_key="$(<"$ADEA_SHELL_KEY_FILE")" 2>/dev/null
- builtin unset ADEA_SHELL_KEY_FILE
+ typeset -g _adea_helpers="$ADEA_SHELL_HELPERS" _adea_cache="$ADEA_SHELL_CACHE"
+ builtin unset ADEA_SHELL_KEY_FILE ADEA_SHELL_HELPERS ADEA_SHELL_CACHE
  if [[ -n "$_adea_key" ]]; then
   typeset -gi _adea_n=0 _adea_running=0
+  zmodload -F zsh/datetime p:EPOCHSECONDS 2>/dev/null
   typeset -g _adea_mode="$ADEA_PROMPT_MODE"
   _adea_emit() { (( ++_adea_n )); builtin printf '\e]6973;%s;%d;%s;%s\a' "$_adea_key" $_adea_n "$1" "\${2//[[:cntrl:]]/ }"; }
   _adea_branch() { command git symbolic-ref --short -q HEAD 2>/dev/null || command git rev-parse --short -q HEAD 2>/dev/null; }
@@ -61,16 +63,58 @@ const ZSH_HOOKS = sh`
    _adea_node_path="$PATH"
    if (( $+commands[node] )); then _adea_emit N "$(command node --version 2>/dev/null)"; else _adea_emit N ""; fi
   }
+  # Prompt context for the toolbar chips (X events), each sent only when it changes.
+  _adea_x() { local v="_adea_x_$1"; [[ "\${(P)v-}" == "$2" ]] && return; typeset -g "$v"="$2"; _adea_emit X "$1=$2"; }
+  _adea_context() {
+   local b="$1" kc="\${KUBECONFIG%%:*}" d="$PWD" vcs="" line ab="" st="" t="" url="" num="" f="" now
+   integer n=0
+   _adea_x conda "$CONDA_DEFAULT_ENV"
+   _adea_x venv "\${VIRTUAL_ENV:t}"
+   _adea_x ssh "\${SSH_CONNECTION:+1}"
+   _adea_x user "$USER"
+   _adea_x host "\${HOST%%.*}"
+   [[ -z "$kc" ]] && kc="$HOME/.kube/config"
+   if [[ -r "$kc" ]]; then _adea_x k8s "$(command sed -n 's/^current-context:[[:space:]]*//p' "$kc" 2>/dev/null | command head -n 1)"; else _adea_x k8s ""; fi
+   while [[ -n "$d" ]]; do
+    if [[ -d "$d/.jj" ]]; then vcs="jj:$(command jj log -r @ --no-graph --ignore-working-copy --color=never -T 'separate(" ", bookmarks, change_id.shortest(8))' 2>/dev/null)"; break
+    elif [[ -e "$d/.git" ]]; then break
+    elif [[ -d "$d/.hg" ]]; then line=default; [[ -r "$d/.hg/branch" ]] && line="$(<"$d/.hg/branch")"; vcs="hg:$line"; break
+    elif [[ -d "$d/.svn" ]]; then vcs="svn:$(command svn info --show-item relative-url 2>/dev/null)"; break
+    fi
+    d="\${d%/*}"
+   done
+   _adea_x vcs "$vcs"
+   if [[ -z "$b" ]]; then _adea_x gitstatus ""; _adea_x gitdiff ""; _adea_x pr ""; return; fi
+   st="$(GIT_OPTIONAL_LOCKS=0 command git status --porcelain=v2 --branch 2>/dev/null)"
+   for line in "\${(@f)st}"; do
+    case "$line" in '# branch.ab '*) ab="\${line:12}" ;; '#'*) ;; ?*) n+=1 ;; esac
+   done
+   _adea_x gitstatus "$ab $n"
+   _adea_x gitdiff "$(GIT_OPTIONAL_LOCKS=0 command git diff --shortstat HEAD 2>/dev/null)"
+   [[ -n "$_adea_cache" ]] || return
+   if [[ "$PWD" != "$_adea_top_pwd" ]]; then _adea_top_pwd="$PWD"; _adea_top="$(command git rev-parse --show-toplevel 2>/dev/null)"; fi
+   f="$_adea_cache/\${_adea_top//\//%}@\${b//\//%}"
+   now="\${EPOCHSECONDS:-$(command date +%s)}"
+   [[ -r "$f" ]] && { IFS= read -r t; IFS= read -r url; IFS= read -r num; } < "$f"
+   _adea_x pr "\${num:+$url|$num}"
+   [[ "$t" == <-> ]] || t=0
+   if (( now - t > 120 )); then
+    builtin printf '%s\n%s\n%s\n' "$now" "$url" "$num" >| "$f"
+    ( command sh "$_adea_helpers/pr.sh" "$_adea_top" "$b" "$f" >/dev/null 2>&1 & )
+   fi
+  }
   _adea_precmd() {
-   local s=$?
+   local s=$? b
    if (( _adea_running )); then
     _adea_emit D $s; _adea_running=0
     # ADEA view: one blank row after the output, the space between two command blocks.
     [[ "$_adea_mode" == adea ]] && builtin printf '\n'
    fi
    _adea_emit P "$PWD"
-   _adea_emit G "$(_adea_branch)"
+   b="$(_adea_branch)"
+   _adea_emit G "$b"
    _adea_node
+   _adea_context "$b"
    _adea_emit A ""
   }
   _adea_preexec() { _adea_running=1; _adea_emit C "$1"; }
@@ -121,7 +165,8 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
  fi
  builtin unset ADEA_SHELL_LOGIN
  _adea_key="$(< "$ADEA_SHELL_KEY_FILE")" 2>/dev/null
- builtin unset ADEA_SHELL_KEY_FILE
+ _adea_helpers="$ADEA_SHELL_HELPERS"; _adea_cache="$ADEA_SHELL_CACHE"
+ builtin unset ADEA_SHELL_KEY_FILE ADEA_SHELL_HELPERS ADEA_SHELL_CACHE
  if [[ -n "$_adea_key" ]]; then
   _adea_n=0; _adea_running=0; _adea_ready=0; _adea_mode="$ADEA_PROMPT_MODE"
   _adea_emit() { _adea_n=$((_adea_n + 1)); local p="$2"; p="\${p//[[:cntrl:]]/ }"; builtin printf '\e]6973;%s;%d;%s;%s\a' "$_adea_key" "$_adea_n" "$1" "$p"; }
@@ -134,9 +179,51 @@ const BASH_INIT = sh`# Adea shell integration. Your own files load unchanged.
     [[ "$_adea_mode" == adea ]] && builtin printf '\n'
    fi
    _adea_emit P "$PWD"
-   _adea_emit G "$(_adea_branch)"
+   local b; b="$(_adea_branch)"
+   _adea_emit G "$b"
    _adea_node
+   _adea_context "$b"
    return $s
+  }
+  # Prompt context for the toolbar chips (X events), each sent only when it changes.
+  _adea_x() { local v="_adea_x_$1"; [[ "\${!v-}" == "$2" ]] && return 0; builtin printf -v "$v" '%s' "$2"; _adea_emit X "$1=$2"; }
+  _adea_context() {
+   local b="$1" kc="\${KUBECONFIG%%:*}" d="$PWD" vcs="" line ab="" st="" t="" url="" num="" f="" now n=0
+   _adea_x conda "$CONDA_DEFAULT_ENV"
+   _adea_x venv "\${VIRTUAL_ENV##*/}"
+   _adea_x ssh "\${SSH_CONNECTION:+1}"
+   _adea_x user "$USER"
+   _adea_x host "\${HOSTNAME%%.*}"
+   [[ -z "$kc" ]] && kc="$HOME/.kube/config"
+   if [[ -r "$kc" ]]; then _adea_x k8s "$(command sed -n 's/^current-context:[[:space:]]*//p' "$kc" 2>/dev/null | command head -n 1)"; else _adea_x k8s ""; fi
+   while [[ -n "$d" ]]; do
+    if [[ -d "$d/.jj" ]]; then vcs="jj:$(command jj log -r @ --no-graph --ignore-working-copy --color=never -T 'separate(" ", bookmarks, change_id.shortest(8))' 2>/dev/null)"; break
+    elif [[ -e "$d/.git" ]]; then break
+    elif [[ -d "$d/.hg" ]]; then line=default; [[ -r "$d/.hg/branch" ]] && line="$(< "$d/.hg/branch")"; vcs="hg:$line"; break
+    elif [[ -d "$d/.svn" ]]; then vcs="svn:$(command svn info --show-item relative-url 2>/dev/null)"; break
+    fi
+    d="\${d%/*}"
+   done
+   _adea_x vcs "$vcs"
+   if [[ -z "$b" ]]; then _adea_x gitstatus ""; _adea_x gitdiff ""; _adea_x pr ""; return 0; fi
+   st="$(GIT_OPTIONAL_LOCKS=0 command git status --porcelain=v2 --branch 2>/dev/null)"
+   while IFS= read -r line; do
+    case "$line" in '# branch.ab '*) ab="\${line:12}" ;; '#'*) ;; ?*) n=$((n + 1)) ;; esac
+   done <<< "$st"
+   _adea_x gitstatus "$ab $n"
+   _adea_x gitdiff "$(GIT_OPTIONAL_LOCKS=0 command git diff --shortstat HEAD 2>/dev/null)"
+   [[ -n "$_adea_cache" ]] || return 0
+   if [[ "$PWD" != "$_adea_top_pwd" ]]; then _adea_top_pwd="$PWD"; _adea_top="$(command git rev-parse --show-toplevel 2>/dev/null)"; fi
+   f="$_adea_cache/\${_adea_top//\//%}@\${b//\//%}"
+   now="\${EPOCHSECONDS:-$(command date +%s)}"
+   [[ -r "$f" ]] && { IFS= read -r t; IFS= read -r url; IFS= read -r num; } < "$f"
+   _adea_x pr "\${num:+$url|$num}"
+   [[ "$t" =~ ^[0-9]+$ ]] || t=0
+   if (( now - t > 120 )); then
+    builtin printf '%s\n%s\n%s\n' "$now" "$url" "$num" >| "$f"
+    ( command sh "$_adea_helpers/pr.sh" "$_adea_top" "$b" "$f" >/dev/null 2>&1 & )
+   fi
+   return 0
   }
   _adea_node() {
    [[ "$PATH" == "$_adea_node_path" ]] && return
@@ -196,7 +283,9 @@ const FISH_INIT = sh`# Adea shell integration. Your own config has already loade
 if test -r "$ADEA_SHELL_KEY_FILE"
     read -g __adea_key < "$ADEA_SHELL_KEY_FILE"
 end
-set -e ADEA_SHELL_KEY_FILE
+set -g __adea_helpers "$ADEA_SHELL_HELPERS"
+set -g __adea_cache "$ADEA_SHELL_CACHE"
+set -e ADEA_SHELL_KEY_FILE ADEA_SHELL_HELPERS ADEA_SHELL_CACHE
 if test -n "$__adea_key"
     set -g __adea_n 0
     set -g __adea_running 0
@@ -218,6 +307,98 @@ if test -n "$__adea_key"
         set -g __adea_running 1
         __adea_emit C "$argv[1]"
     end
+    # Prompt context for the toolbar chips (X events), each sent only when it changes.
+    function __adea_x
+        set -l v __adea_x_$argv[1]
+        if set -q $v; and test "$$v" = "$argv[2]"
+            return
+        end
+        # Like zsh and bash, a field that starts out empty is not sent.
+        if not set -q $v; and test -z "$argv[2]"
+            set -g $v ""
+            return
+        end
+        set -g $v "$argv[2]"
+        __adea_emit X "$argv[1]=$argv[2]"
+    end
+    function __adea_context
+        set -l b "$argv[1]"
+        __adea_x conda "$CONDA_DEFAULT_ENV"
+        __adea_x venv (string replace -r '.*/' '' -- "$VIRTUAL_ENV")
+        set -l ssh ""
+        test -n "$SSH_CONNECTION"; and set ssh 1
+        __adea_x ssh "$ssh"
+        __adea_x user "$USER"
+        __adea_x host (prompt_hostname)
+        set -l kc (string split -m1 : -- "$KUBECONFIG")[1]
+        test -z "$kc"; and set kc "$HOME/.kube/config"
+        set -l k8s ""
+        if test -r "$kc"
+            set k8s (command sed -n 's/^current-context:[[:space:]]*//p' "$kc" 2>/dev/null | command head -n 1)
+        end
+        __adea_x k8s "$k8s"
+        set -l d "$PWD"
+        set -l vcs ""
+        while test -n "$d"
+            if test -d "$d/.jj"
+                set -l out (command jj log -r @ --no-graph --ignore-working-copy --color=never -T 'separate(" ", bookmarks, change_id.shortest(8))' 2>/dev/null | string collect)
+                set vcs "jj:$out"
+                break
+            else if test -e "$d/.git"
+                break
+            else if test -d "$d/.hg"
+                set -l hb default
+                test -r "$d/.hg/branch"; and read hb < "$d/.hg/branch"
+                set vcs "hg:$hb"
+                break
+            else if test -d "$d/.svn"
+                set -l out (command svn info --show-item relative-url 2>/dev/null | string collect)
+                set vcs "svn:$out"
+                break
+            end
+            set d (string replace -r '/[^/]*$' '' -- "$d")
+        end
+        __adea_x vcs "$vcs"
+        if test -z "$b"
+            __adea_x gitstatus ""
+            __adea_x gitdiff ""
+            __adea_x pr ""
+            return
+        end
+        set -l st (GIT_OPTIONAL_LOCKS=0 command git status --porcelain=v2 --branch 2>/dev/null)
+        set -l ab (string replace -rf '^# branch\.ab ' '' -- $st)
+        set -l n (string match -v -- '#*' $st | count)
+        __adea_x gitstatus "$ab $n"
+        __adea_x gitdiff (GIT_OPTIONAL_LOCKS=0 command git diff --shortstat HEAD 2>/dev/null | string trim | string collect)
+        test -n "$__adea_cache"; or return
+        if test "$PWD" != "$__adea_top_pwd"
+            set -g __adea_top_pwd "$PWD"
+            set -g __adea_top (command git rev-parse --show-toplevel 2>/dev/null | string collect)
+        end
+        set -l f "$__adea_cache/"(string replace -a / % -- "$__adea_top" | string collect)"@"(string replace -a / % -- "$b" | string collect)
+        set -l now (command date +%s)
+        set -l t 0
+        set -l url ""
+        set -l num ""
+        if test -r "$f"
+            begin
+                read t
+                read url
+                read num
+            end < "$f"
+        end
+        if test -n "$num"
+            __adea_x pr "$url|$num"
+        else
+            __adea_x pr ""
+        end
+        string match -qr '^[0-9]+$' -- "$t"; or set t 0
+        if test (math $now - $t) -gt 120
+            printf '%s\n%s\n%s\n' $now "$url" "$num" > "$f"
+            command sh "$__adea_helpers/pr.sh" "$__adea_top" "$b" "$f" >/dev/null 2>&1 &
+            disown 2>/dev/null
+        end
+    end
     function __adea_prompt --on-event fish_prompt
         __adea_emit P "$PWD"
         set -l branch (command git symbolic-ref --short -q HEAD 2>/dev/null; or command git rev-parse --short -q HEAD 2>/dev/null)
@@ -230,6 +411,7 @@ if test -n "$__adea_key"
                 __adea_emit N ""
             end
         end
+        __adea_context "$branch"
         __adea_emit A ""
     end
     if test "$ADEA_PROMPT_MODE" = adea
@@ -242,6 +424,29 @@ end
 set -e ADEA_PROMPT_MODE
 `
 
+/**
+ * Looks up the open pull request (GitHub, gh) or merge request (GitLab, glab) for a branch, in the
+ * background so a prompt never waits on the network. Writes "<time>\n<remote>\n<number>" for the
+ * wrapper to read at its next prompt; nothing when the CLI is missing or not signed in.
+ */
+const PR_LOOKUP = sh`# Adea shell integration: the pull or merge request for a branch.
+root="$1"; branch="$2"; out="$3"
+url="$(command git -C "$root" remote get-url origin 2>/dev/null)"
+number=""
+case "$url" in
+ *github.com[:/]*)
+  if command -v gh >/dev/null 2>&1; then
+   number="$(cd "$root" && GH_PROMPT_DISABLED=1 command gh pr view "$branch" --json number,state --jq 'select(.state == "OPEN") | .number' 2>/dev/null)"
+  fi ;;
+ *gitlab*)
+  if command -v glab >/dev/null 2>&1; then
+   number="$(cd "$root" && command glab mr list --source-branch "$branch" --output json 2>/dev/null | command grep -o '"iid": *[0-9]*' | command head -n 1 | command sed 's/[^0-9]//g')"
+  fi ;;
+esac
+case "$number" in *[!0-9]*) number="" ;; esac
+command printf '%s\n%s\n%s\n' "$(command date +%s)" "$url" "$number" > "$out.$$" && command mv -f "$out.$$" "$out"
+`
+
 const FILES: ReadonlyArray<readonly [string, string]> = [
   ['zsh/.zshenv', zshFile('.zshenv')],
   ['zsh/.zprofile', zshFile('.zprofile')],
@@ -249,6 +454,7 @@ const FILES: ReadonlyArray<readonly [string, string]> = [
   ['zsh/.zlogin', zshFile('.zlogin')],
   ['bash/init.bash', BASH_INIT],
   ['fish/init.fish', FISH_INIT],
+  ['pr.sh', PR_LOOKUP],
 ]
 
 /** The wrapper files by relative path (exported for tests). */
@@ -313,6 +519,9 @@ export function createShellIntegration(runtimeRoot: string): ShellIntegration {
   }
   const keysDir = join(root, 'keys')
   ownerOnlyDir(keysDir)
+  // The wrapper's own small caches (the pull request for a branch), never anything secret.
+  const cacheDir = join(root, 'cache')
+  ownerOnlyDir(cacheDir)
   const keyFor = (terminalId: string) =>
     createHmac('sha256', secret).update(`adea.terminal:${terminalId}`).digest('hex').slice(0, 32)
   const keyPath = (terminalId: string) => join(keysDir, terminalId.replace(/[^0-9a-f-]/gi, ''))
@@ -326,7 +535,12 @@ export function createShellIntegration(runtimeRoot: string): ShellIntegration {
       if (!integratedShell(kind)) return null
       const path = keyPath(terminalId)
       writeOwnerOnly(path, `${keyFor(terminalId)}\n`)
-      const common = { ADEA_SHELL_KEY_FILE: path, ADEA_PROMPT_MODE: promptMode }
+      const common = {
+        ADEA_SHELL_KEY_FILE: path,
+        ADEA_PROMPT_MODE: promptMode,
+        ADEA_SHELL_HELPERS: dir,
+        ADEA_SHELL_CACHE: cacheDir,
+      }
       if (kind === 'zsh') {
         const userZdotdir = env.ZDOTDIR
         return {
@@ -395,6 +609,61 @@ function keysMatch(expected: string, actual: string): boolean {
   const a = Buffer.from(expected)
   const b = Buffer.from(actual)
   return a.length === b.length && timingSafeEqual(a, b)
+}
+
+/** The event kinds that describe the shell's state rather than a moment in its output. */
+const STATE_EVENT_KINDS = ['S', 'P', 'G', 'N'] as const
+
+/**
+ * The shell's last reported state (shell and prompt mode, folder, branch, Node version), as the
+ * verified sequences a renderer receives. Core repaints only the current screen when a viewer
+ * attaches, so the wrapper's events from before the attach are gone; a renderer attaching again
+ * gets these first, so its toolbar and Files tree know where the shell is before the next prompt.
+ */
+export function encodeShellState(
+  latest: ReadonlyMap<string, string>,
+  worktreeRoot?: string
+): Uint8Array {
+  const parts: Uint8Array[] = []
+  for (const kind of STATE_EVENT_KINDS) {
+    const payload = latest.get(kind)
+    if (payload === undefined) continue
+    parts.push(encodeVerifiedEvent({ kind, payload }))
+    if (kind === 'P' && worktreeRoot !== undefined && payload.startsWith('/'))
+      parts.push(
+        encodeVerifiedEvent({ kind: 'W', payload: worktreeRelativeCwd(payload, worktreeRoot) })
+      )
+  }
+  // Prompt context (X) is kept per field, under "X:<field>".
+  for (const [key, value] of latest)
+    if (key.startsWith('X:'))
+      parts.push(encodeVerifiedEvent({ kind: 'X', payload: `${key.slice(2)}=${value}` }))
+  const out = new Uint8Array(parts.reduce((size, part) => size + part.length, 0))
+  let offset = 0
+  for (const part of parts) {
+    out.set(part, offset)
+    offset += part.length
+  }
+  return out
+}
+
+/** Whether a verified event is one `encodeShellState` keeps. */
+export function isShellStateEvent(kind: string): boolean {
+  return kind === 'X' || (STATE_EVENT_KINDS as readonly string[]).includes(kind)
+}
+
+/** Records a state event in the map `encodeShellState` reads: prompt context per field. */
+export function rememberShellState(latest: Map<string, string>, event: VerifiedShellEvent): void {
+  if (event.kind !== 'X') {
+    latest.set(event.kind, event.payload)
+    return
+  }
+  const separator = event.payload.indexOf('=')
+  if (separator <= 0) return
+  const field = event.payload.slice(0, separator)
+  const value = event.payload.slice(separator + 1)
+  if (value === '') latest.delete(`X:${field}`)
+  else latest.set(`X:${field}`, value)
 }
 
 /**

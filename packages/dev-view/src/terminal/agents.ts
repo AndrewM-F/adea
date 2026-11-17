@@ -37,6 +37,26 @@ export function cliAgentNamed(name: string): CliAgent {
   )
 }
 
+/**
+ * The command each agent quits on. Most CLIs quit on Ctrl+D at an empty prompt; these take a
+ * slash command instead (or need Ctrl+D twice), so they get the command they document.
+ */
+const EXIT_COMMANDS: Readonly<Record<string, string>> = {
+  aider: '/exit',
+  'claude-code': '/exit',
+  codex: '/quit',
+  gemini: '/quit',
+  goose: '/exit',
+  opencode: '/exit',
+  qwen: '/quit',
+}
+
+/** What to type to end an agent session and get back to the shell. */
+export function agentExitInput(id: string): string {
+  const command = EXIT_COMMANDS[id]
+  return command ? `${command}\r` : '\x04'
+}
+
 /** The command that starts a harness family in a shell, such as `claude` for claude-code. */
 export function harnessCommand(id: string): string | undefined {
   return Object.entries(AGENTS).find(([, agent]) => agent.id === id)?.[0]

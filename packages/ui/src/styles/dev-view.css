@@ -644,3 +644,107 @@
 .dev-fitted-scroll:empty {
   display: none;
 }
+
+/* Pane actions (Split Right, Split Down, Float Pane, Zoom Pane, Close Pane) at each pane's top
+   right. Their tooltip names the action, then its chord as keys. */
+.dev-pane-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.dev-pane-action-tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  white-space: nowrap;
+}
+
+/* A pane without focus is dimmed; the focused one keeps full strength and its accent border. */
+.dev-center-panes [data-slot='split-layout'] > section[data-pane-id] > *,
+.dev-floating-pane > * {
+  transition: opacity 120ms ease;
+}
+
+.dev-center-panes [data-slot='split-layout'] > section[data-pane-id]:not([data-focused]) > *,
+.dev-floating-pane:not([data-focused]) > * {
+  opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dev-center-panes [data-slot='split-layout'] > section[data-pane-id] > *,
+  .dev-floating-pane > * {
+    transition: none;
+  }
+}
+
+/* Zoom Pane: the zoomed pane covers the whole center. The others stay mounted underneath, so
+   their terminals keep their size, stream and scrollback. */
+.dev-center-panes[data-zoom] [data-slot='split-layout'] > section[data-pane-id]:not([data-zoomed]),
+.dev-center-panes[data-zoom] [data-slot='split-layout'] [role='separator'] {
+  visibility: hidden;
+}
+
+.dev-center-panes[data-zoom] [data-slot='split-layout'] > section[data-zoomed] {
+  z-index: var(--z-docked);
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Float Pane: a window over the other panes. Drag the header to move it, the corner to resize. */
+.dev-floating-pane {
+  position: absolute;
+  z-index: var(--z-docked);
+  display: flex;
+  width: min(60%, 48rem);
+  min-width: 16rem;
+  height: min(60%, 32rem);
+  min-height: 10rem;
+  flex-direction: column;
+  overflow: hidden;
+  resize: both;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--background);
+  box-shadow: var(--shadow-lg);
+}
+
+.dev-floating-pane[data-focused] {
+  border-color: var(--primary);
+}
+
+.dev-floating-pane:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.dev-floating-pane__header {
+  display: flex;
+  min-width: 0;
+  flex: none;
+  align-items: center;
+  min-height: 2rem;
+  gap: 0.5rem;
+  padding-inline: 0.5rem;
+  background: var(--surface);
+}
+
+.dev-floating-pane__title {
+  display: flex;
+  min-width: 0;
+  cursor: grab;
+  touch-action: none;
+  flex: 1 1 auto;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.dev-floating-pane__body {
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+}

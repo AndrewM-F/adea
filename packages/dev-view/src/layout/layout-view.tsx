@@ -6,6 +6,8 @@ import { Files, TerminalSquare } from 'lucide-solid'
 import { Show, createMemo } from 'solid-js'
 
 import { countLeaves, type DevLayoutState } from './operations'
+import { FloatingPane } from './floating-pane'
+import { PaneActions } from './pane-actions'
 
 export type DevLayoutViewProps = Readonly<{
   state: DevLayoutState
@@ -15,7 +17,12 @@ export type DevLayoutViewProps = Readonly<{
   renderEditorLeaf?(leaf: PaneLeaf): JSX.Element | undefined
   /** Renders an attached terminal when an authenticated stream is available. */
   renderTerminalLeaf?(leaf: PaneLeaf): JSX.Element | undefined
+  /** With pane actions, Close Pane is one of them and the shared header's own close drops out. */
   onClose(leafId: string): string
+  /** The buttons at the top right of each pane (see `PaneActions`). */
+  paneActions?: DevPaneActionHandlers
+  /** The pane floated over the others; it is not in `state`'s tree while it floats. */
+  floating?: PaneLeaf | undefined
   onFocus(leafId: string): void
   onResize(splitId: string, ratio: number): void
   onMoveTo(
@@ -24,6 +31,19 @@ export type DevLayoutViewProps = Readonly<{
     placement: 'before' | 'after',
     direction: 'row' | 'column'
   ): void
+}>
+
+/** What the pane actions read and do; the workspace owns float, zoom and the layout. */
+export type DevPaneActionHandlers = Readonly<{
+  floatingLeafId: Accessor<string | undefined>
+  zoomedLeafId: Accessor<string | undefined>
+  canFloat: Accessor<boolean>
+  canZoom: Accessor<boolean>
+  canSplit: Accessor<boolean>
+  split(leafId: string, direction: 'row' | 'column'): void
+  float(leafId: string): void
+  zoom(leafId: string): void
+  close(leafId: string): void
 }>
 
 /** Domain content only; shared UI owns stable pane owners, drag, separators and focus return. */
@@ -84,46 +104,97 @@ function PanePlaceholder(props: { terminal: boolean; unavailable: boolean }) {
   )
 }
 
-const paneName = (leaf: PaneLeaf) => (leaf.pane !== 'terminal' ? 'Editor' : 'Terminal')
+export const paneName = (leaf: PaneLeaf) => (leaf.pane !== 'terminal' ? 'Editor' : 'Terminal')
+
+function paneLabel(leaf: Accessor<PaneLeaf>) {
+  return (
+    <span class="dev-center-pane-label">
+      <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
+        <TerminalSquare aria-hidden="true" />
+      </Show>
+      <span>{paneName(leaf())}</span>
+    </span>
+  )
+}
 
 export function DevLayoutView(props: DevLayoutViewProps) {
+  const actionsFor = (leaf: Accessor<PaneLeaf>) => {
+    const actions = props.paneActions!
+    return (
+      <PaneActions
+        paneName={paneName(leaf()).toLowerCase()}
+        floating={actions.floatingLeafId() === leaf().id}
+        zoomed={actions.zoomedLeafId() === leaf().id}
+        canFloat={actions.canFloat()}
+        canZoom={actions.canZoom()}
+        canSplit={actions.canSplit()}
+        onSplit={(direction) => actions.split(leaf().id, direction)}
+        onFloat={() => actions.float(leaf().id)}
+        onZoom={() => actions.zoom(leaf().id)}
+        onClose={() => actions.close(leaf().id)}
+      />
+    )
+  }
   // Moving a pane needs a target leaf; with a single leaf the shared drag is
   // already a no-op, so the drag affordance (grip icon, draggable, grab
   // cursor) drops out by not forwarding onMove until a second pane exists.
   // SplitLayout reads this prop reactively, so the grip returns live when an
   // editor split appears.
   return (
-    <SplitLayout
-      state={props.state}
-      label="Developer center panes"
-      labelForLeaf={(leaf) => `${paneName(leaf).toLowerCase()} pane`}
-      labelForSeparator={() => 'Resize workspace panes'}
-      paneTabIndex={0}
-      renderPaneLabel={(leaf) => (
-        <span class="dev-center-pane-label">
-          <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
-            <TerminalSquare aria-hidden="true" />
-          </Show>
-          <span>{paneName(leaf())}</span>
-        </span>
-      )}
-      renderLeaf={(leaf) => (
-        <PaneContent
-          leaf={leaf}
-          unavailable={props.unavailable}
-          renderEditorLeaf={props.renderEditorLeaf}
-          renderTerminalLeaf={props.renderTerminalLeaf}
-        />
-      )}
-      onClose={props.onClose}
-      onFocus={props.onFocus}
-      onResize={props.onResize}
-      onMove={
-        countLeaves(props.state.center) > 1
-          ? (leafId, targetId, intent) =>
-              props.onMoveTo(leafId, targetId, intent.placement, intent.direction)
-          : undefined
-      }
-    />
+    <>
+      <SplitLayout
+        state={props.state}
+        label="Developer center panes"
+        labelForLeaf={(leaf) => `${paneName(leaf).toLowerCase()} pane`}
+        labelForSeparator={() => 'Resize workspace panes'}
+        paneTabIndex={0}
+        renderPaneLabel={paneLabel}
+        renderLeaf={(leaf) => (
+          <PaneContent
+            leaf={leaf}
+            unavailable={props.unavailable}
+            renderEditorLeaf={props.renderEditorLeaf}
+            renderTerminalLeaf={props.renderTerminalLeaf}
+          />
+        )}
+        {...(props.paneActions ? { renderPaneActions: actionsFor } : { onClose: props.onClose })}
+        onFocus={props.onFocus}
+        onResize={props.onResize}
+        onMove={
+          countLeaves(props.state.center) > 1
+            ? (leafId, targetId, intent) =>
+                props.onMoveTo(leafId, targetId, intent.placement, intent.direction)
+            : undefined
+        }
+      />
+      {/* Keyed by id: another pane floating is another window; this one's payload stays live. */}
+      <Show when={props.floating?.id} keyed>
+        {(id) => {
+          let last = props.floating!
+          const leaf = createMemo(() => {
+            const current = props.floating
+            if (current?.id === id) last = current
+            return last
+          })
+          return (
+            <FloatingPane
+              leaf={leaf}
+              label={`${paneName(leaf()).toLowerCase()} pane`}
+              focused={props.state.focusedLeafId === id}
+              title={paneLabel(leaf)}
+              actions={props.paneActions ? actionsFor(leaf) : undefined}
+              onFocus={() => props.onFocus(id)}
+            >
+              <PaneContent
+                leaf={leaf}
+                unavailable={props.unavailable}
+                renderEditorLeaf={props.renderEditorLeaf}
+                renderTerminalLeaf={props.renderTerminalLeaf}
+              />
+            </FloatingPane>
+          )
+        }}
+      </Show>
+    </>
   )
 }

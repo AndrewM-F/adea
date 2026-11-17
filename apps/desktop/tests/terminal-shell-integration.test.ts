@@ -18,7 +18,10 @@ import { join } from 'node:path'
 import {
   createShellEventFilter,
   createShellIntegration,
+  encodeShellState,
+  rememberShellState,
   encodeVerifiedEvent,
+  isShellStateEvent,
   worktreeRelativeCwd,
   wrapperFiles,
 } from '../shell/src/dev-runtime/terminal/shell-integration'
@@ -129,6 +132,36 @@ describe('shell event filter', () => {
     // Without a root nothing is added.
     const plain = createShellEventFilter(key)
     expect(text(plain.filter(bytes(event(1, 'P', '/repo/src'))))).toBe('\x1b]6974;P;/repo/src\x07')
+  })
+
+  test('a new viewer gets the shell state first, in a fixed order, with its worktree folder', () => {
+    const latest = new Map([
+      ['G', 'main'],
+      ['P', '/repo/src'],
+      ['S', 'zsh;adea'],
+    ])
+    expect(text(encodeShellState(latest, '/repo'))).toBe(
+      '\x1b]6974;S;zsh;adea\x07\x1b]6974;P;/repo/src\x07\x1b]6974;W;src\x07\x1b]6974;G;main\x07'
+    )
+    expect(text(encodeShellState(new Map()))).toBe('')
+    expect(['S', 'P', 'G', 'N'].every(isShellStateEvent)).toBe(true)
+    expect(['A', 'C', 'D', 'W'].some(isShellStateEvent)).toBe(false)
+  })
+
+  test('prompt context is kept per field and replayed after the other state', () => {
+    const latest = new Map<string, string>()
+    rememberShellState(latest, { kind: 'G', payload: 'main' })
+    rememberShellState(latest, { kind: 'X', payload: 'conda=base' })
+    rememberShellState(latest, { kind: 'X', payload: 'k8s=dev=east' })
+    rememberShellState(latest, { kind: 'X', payload: 'venv=app' })
+    // An empty value clears the field; a payload without a field name is ignored.
+    rememberShellState(latest, { kind: 'X', payload: 'venv=' })
+    rememberShellState(latest, { kind: 'X', payload: '=x' })
+    expect([...latest.keys()]).toEqual(['G', 'X:conda', 'X:k8s'])
+    expect(text(encodeShellState(latest))).toBe(
+      '\x1b]6974;G;main\x07\x1b]6974;X;conda=base\x07\x1b]6974;X;k8s=dev=east\x07'
+    )
+    expect(isShellStateEvent('X')).toBe(true)
   })
 
   test('worktree-relative folders never leave the root', () => {
@@ -261,7 +294,8 @@ async function runShell(
   kind: 'zsh' | 'bash' | 'fish',
   path: string,
   home: string,
-  lines: readonly string[]
+  lines: readonly string[],
+  extraEnv: Readonly<Record<string, string>> = {}
 ): Promise<Session> {
   const root = tempRoot()
   const integration = createShellIntegration(root)
@@ -280,6 +314,7 @@ async function runShell(
     LANG: 'en_US.UTF-8',
     XDG_CONFIG_HOME: join(home, '.config'),
     XDG_DATA_HOME: join(home, '.local', 'share'),
+    ...extraEnv,
     ...launch.env,
   }
   const filter = createShellEventFilter(integration.keyFor(terminalId))
@@ -375,6 +410,47 @@ describe.each(shells)('%s wrapper', (kind, path) => {
     expect(cwds.at(-1)).toMatch(/\/tmp$/)
     // The wrapper never touched the person's files.
     expect(snapshot(home)).toEqual(before)
+  })
+})
+
+describe.each(shells)('%s wrapper prompt context', (kind, path) => {
+  test('reports environments, cluster, git status and other version control as X events', async () => {
+    const home = tempRoot()
+    const repo = join(home, 'repo')
+    mkdirSync(repo)
+    const git = (...args: string[]) =>
+      Bun.spawnSync(['git', '-C', repo, ...args], {
+        env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1' },
+      })
+    git('init', '-q', '-b', 'main')
+    git('-c', 'user.email=a@b.c', '-c', 'user.name=A', 'commit', '-q', '--allow-empty', '-m', 'one')
+    writeFileSync(join(repo, 'new.txt'), 'x\n')
+    mkdirSync(join(home, 'hg', '.hg'), { recursive: true })
+    writeFileSync(join(home, 'hg', '.hg', 'branch'), 'feature\n')
+    mkdirSync(join(home, '.kube'))
+    writeFileSync(join(home, '.kube', 'config'), 'apiVersion: v1\ncurrent-context: dev-cluster\n')
+    const session = await runShell(kind, path, home, ['cd repo', 'cd ../hg', 'exit'], {
+      CONDA_DEFAULT_ENV: 'base',
+      VIRTUAL_ENV: join(home, 'proj', '.venv'),
+      USER: 'tester',
+    })
+    const context = new Map<string, string[]>()
+    for (const event of session.events.filter((entry) => entry.kind === 'X')) {
+      const separator = event.payload.indexOf('=')
+      const field = event.payload.slice(0, separator)
+      context.set(field, [...(context.get(field) ?? []), event.payload.slice(separator + 1)])
+    }
+    expect(context.get('conda')).toEqual(['base'])
+    expect(context.get('venv')).toEqual(['.venv'])
+    // fish sets $USER from the account itself.
+    if (kind === 'fish') expect(context.get('user')).toHaveLength(1)
+    else expect(context.get('user')).toEqual(['tester'])
+    expect(context.get('k8s')).toEqual(['dev-cluster'])
+    // In the repo: no upstream, one untracked file. Then the Mercurial folder.
+    expect(context.get('gitstatus')).toContain(' 1')
+    expect(context.get('vcs')).toContain('hg:feature')
+    // Each field is sent when it changes, not at every prompt.
+    expect(session.events.filter((event) => event.payload === 'conda=base')).toHaveLength(1)
   })
 })
 

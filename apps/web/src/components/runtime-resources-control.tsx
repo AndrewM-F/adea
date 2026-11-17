@@ -46,6 +46,17 @@ export function RuntimeResourcesControl(props: {
   // instantly re-open it. Swallow clicks for a beat after a dismissal — the
   // dismissing click already said "close".
   let dismissedAtMs = 0
+  // What had focus before the button was pressed: a pointer press focuses the button first, so
+  // the sheet would hand focus back to it on close and a Dev terminal would lose it.
+  const [returnFocus, setReturnFocus] = createSignal<HTMLElement | undefined>()
+  const notePriorFocus = (event: PointerEvent) => {
+    const active = document.activeElement
+    setReturnFocus(
+      active instanceof HTMLElement && active !== document.body && active !== event.currentTarget
+        ? active
+        : undefined
+    )
+  }
   const close = () => {
     dismissedAtMs = Date.now()
     setOpen(false)
@@ -67,6 +78,8 @@ export function RuntimeResourcesControl(props: {
         aria-pressed={open()}
         aria-expanded={open()}
         onClick={toggle}
+        onPointerDown={notePriorFocus}
+        onKeyDown={() => setReturnFocus(undefined)}
         onPointerEnter={prefetchResourcesSheet}
         onFocus={prefetchResourcesSheet}
       >
@@ -79,6 +92,7 @@ export function RuntimeResourcesControl(props: {
           openExternal={props.openExternal}
           pickFolder={props.pickFolder}
           onOpenSession={props.onOpenSession}
+          restoreFocusTo={returnFocus()}
           onClose={close}
         />
       </Show>

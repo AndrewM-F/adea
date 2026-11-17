@@ -9,6 +9,8 @@ import {
   commonPrefix,
   completionsAt,
   ghostSuggestion,
+  inlineSuggestion,
+  pathSuggestion,
   rememberCommand,
 } from '../src/terminal/completions'
 import {
@@ -60,6 +62,26 @@ describe('input suggestions', () => {
     expect(ghostSuggestion('git status', history)).toBe('')
     expect(ghostSuggestion('', history)).toBe('')
     expect(ghostSuggestion('a\nb', ['a\nbc'])).toBe('')
+  })
+
+  test('without a remembered command, the word under the caret completes inline', () => {
+    // History first, then commands and subcommands nobody has typed here yet.
+    expect(inlineSuggestion('git p', history)).toBe('ush -u origin main')
+    expect(inlineSuggestion('dock', [])).toBe('er')
+    expect(inlineSuggestion('git rebas', [])).toBe('e')
+    // An empty word or a finished one suggests nothing.
+    expect(inlineSuggestion('git ', [])).toBe('')
+    expect(inlineSuggestion('', [])).toBe('')
+  })
+
+  test('a path word completes to the first matching file or folder', () => {
+    const paths = [
+      { value: 'src/terminal', directory: true },
+      { value: 'src/term.ts', directory: false },
+    ]
+    expect(pathSuggestion('src/te', paths)).toBe('rminal/')
+    expect(pathSuggestion('src/term.', paths)).toBe('ts')
+    expect(pathSuggestion('', paths)).toBe('')
   })
 
   test('first words complete to commands, later words to subcommands and history', () => {
@@ -165,6 +187,14 @@ function fakeTerminal(lines: string[]) {
 }
 
 describe('block tracker', () => {
+  test('prompt context fields are set by X events and cleared by an empty value', () => {
+    const tracker = createBlockTracker(fakeTerminal(['']).terminal)
+    tracker.apply({ kind: 'X', field: 'conda', value: 'base' })
+    tracker.apply({ kind: 'X', field: 'venv', value: 'app' })
+    tracker.apply({ kind: 'X', field: 'venv', value: '' })
+    expect(tracker.context()).toEqual({ conda: 'base' })
+  })
+
   test('a prompt, a command and its exit make one block with its output', () => {
     const fake = fakeTerminal(['', 'ls', 'a.txt', 'b.txt', '', ''])
     const tracker = createBlockTracker(fake.terminal)
@@ -195,7 +225,7 @@ describe('block tracker', () => {
     expect(frame.element.dataset.exit).toBe('ok')
   })
 
-  test('in ADEA prompt mode a block after a finished one sits half a row higher', () => {
+  test('in ADEA prompt mode each frame has half a row of space above and below', () => {
     const fake = fakeTerminal(['ls', 'a.txt', '', 'pwd', '/x', '', ''])
     const tracker = createBlockTracker(fake.terminal)
     tracker.apply({ kind: 'S', shell: 'zsh', promptMode: 'adea' })
@@ -209,7 +239,11 @@ describe('block tracker', () => {
     fake.moveTo(3)
     tracker.apply({ kind: 'A' })
     const [first, second] = fake.live()
-    expect(first!.element.style.translate).toBe('')
+    // Lines 0-1 plus the blank row, half a row up: half a row above "ls", half under "a.txt".
+    expect(first!.height).toBe(3)
+    expect(first!.element.style.translate).toBe('0 -9px')
+    // The next frame starts where the first ends, in the middle of the blank row.
+    expect(second!.line - 0.5).toBe(first!.line + first!.height - 0.5)
     expect(second!.element.style.translate).toBe('0 -9px')
   })
 
@@ -300,6 +334,7 @@ describe('terminal preferences', () => {
         view: 'nope',
         appearance: { fontFamily: 'x;}', fontSize: 99, lineHeight: 1.4, cursorStyle: 'block' },
         agentToolbar: ['cwd', 'agent', 'cwd', 'bogus'],
+        agentToolbarRevision: 1,
       })
     )
     expect(parsed.view).toBe('adea')
@@ -321,29 +356,34 @@ describe('terminal preferences', () => {
     expect(
       Object.keys(setTerminalAppearance(preferences, { fontFamily: 'JetBrains Mono' }).appearance)
     ).not.toContain('fontFamily')
-    // The default layout: logo, attach, voice on the left; folder, branch, settings on the right.
-    expect(agentToolbarSide(DEFAULT_TOOLBAR_PREFERENCES, 'left')).toEqual([
+    // The default layout: folder, branch and prompt context on top; logo, attach, voice below.
+    expect(agentToolbarSide(DEFAULT_TOOLBAR_PREFERENCES, 'top')).toEqual([
+      'cwd',
+      'branch',
+      'gitstatus',
+      'pr',
+      'venv',
+      'conda',
+    ])
+    expect(agentToolbarSide(DEFAULT_TOOLBAR_PREFERENCES, 'bottom')).toEqual([
       'agent',
       'attach',
       'voice',
     ])
-    expect(agentToolbarSide(DEFAULT_TOOLBAR_PREFERENCES, 'right')).toEqual([
-      'cwd',
-      'branch',
-      'settings',
-    ])
     preferences = setAgentToolbarItem(preferences, 'branch', false)
     expect(preferences.agentToolbar).not.toContain('branch')
     preferences = setAgentToolbarItem(preferences, 'branch', true)
-    expect(agentToolbarSide(preferences, 'right')).toEqual(['cwd', 'branch', 'settings'])
-    // An added chip lands on the left in catalog order.
+    expect(agentToolbarSide(preferences, 'top').slice(0, 2)).toEqual(['cwd', 'branch'])
+    // A prompt chip turned on joins the top row.
+    expect(agentToolbarSide(setAgentToolbarItem(preferences, 'k8s', true), 'top')).toContain('k8s')
+    // An added chip lands on the bottom in catalog order.
     preferences = setAgentToolbarItem(preferences, 'elapsed', true)
-    expect(agentToolbarSide(preferences, 'left')).toEqual(['agent', 'attach', 'voice', 'elapsed'])
+    expect(agentToolbarSide(preferences, 'bottom')).toEqual(['agent', 'attach', 'voice', 'elapsed'])
     preferences = moveAgentToolbarItem(preferences, 'agent', 1)
-    expect(agentToolbarSide(preferences, 'left').slice(0, 2)).toEqual(['attach', 'agent'])
+    expect(agentToolbarSide(preferences, 'bottom').slice(0, 2)).toEqual(['attach', 'agent'])
     expect(moveAgentToolbarItem(preferences, 'cwd', -1)).toBe(preferences)
-    preferences = setAgentToolbarSide(preferences, 'elapsed', 'right')
-    expect(agentToolbarSide(preferences, 'right')).toContain('elapsed')
+    preferences = setAgentToolbarSide(preferences, 'elapsed', 'top')
+    expect(agentToolbarSide(preferences, 'top')).toContain('elapsed')
     expect(isDefaultAgentToolbar(preferences)).toBe(false)
     expect(isDefaultAgentToolbar(resetAgentToolbar(preferences))).toBe(true)
     // Restoring the toolbar keeps the view.
@@ -351,21 +391,47 @@ describe('terminal preferences', () => {
   })
 
   test('a dragged chip lands where it is dropped', () => {
-    // Across sides, at a place among that side's chips.
-    let preferences = placeAgentToolbarItem(DEFAULT_TOOLBAR_PREFERENCES, 'voice', 'right', 1)
-    expect(agentToolbarSide(preferences, 'left')).toEqual(['agent', 'attach'])
-    expect(agentToolbarSide(preferences, 'right')).toEqual(['cwd', 'voice', 'branch', 'settings'])
-    // Within a side.
-    preferences = placeAgentToolbarItem(preferences, 'settings', 'right', 0)
-    expect(agentToolbarSide(preferences, 'right')).toEqual(['settings', 'cwd', 'voice', 'branch'])
+    // Across rows, at a place among that row's chips.
+    const start = {
+      ...DEFAULT_TOOLBAR_PREFERENCES,
+      agentToolbar: ['agent', 'attach', 'voice', 'cwd', 'branch'] as const,
+      agentToolbarTop: ['cwd', 'branch'] as const,
+    }
+    let preferences = placeAgentToolbarItem(start, 'voice', 'top', 1)
+    expect(agentToolbarSide(preferences, 'bottom')).toEqual(['agent', 'attach'])
+    expect(agentToolbarSide(preferences, 'top')).toEqual(['cwd', 'voice', 'branch'])
+    // Within a row.
+    preferences = placeAgentToolbarItem(preferences, 'branch', 'top', 0)
+    expect(agentToolbarSide(preferences, 'top')).toEqual(['branch', 'cwd', 'voice'])
     // A hidden chip becomes visible where it is dropped; an index past the end appends.
-    preferences = placeAgentToolbarItem(preferences, 'elapsed', 'left', 99)
-    expect(agentToolbarSide(preferences, 'left')).toEqual(['agent', 'attach', 'elapsed'])
-    expect(preferences.agentToolbarRight).not.toContain('elapsed')
+    preferences = placeAgentToolbarItem(preferences, 'elapsed', 'bottom', 99)
+    expect(agentToolbarSide(preferences, 'bottom')).toEqual(['agent', 'attach', 'elapsed'])
+    expect(preferences.agentToolbarTop).not.toContain('elapsed')
     // Dropping a chip on its own place changes nothing a reader would see.
-    const same = placeAgentToolbarItem(preferences, 'agent', 'left', 0)
-    expect(agentToolbarSide(same, 'left')).toEqual(agentToolbarSide(preferences, 'left'))
-    expect(agentToolbarSide(same, 'right')).toEqual(agentToolbarSide(preferences, 'right'))
+    const same = placeAgentToolbarItem(preferences, 'agent', 'bottom', 0)
+    expect(agentToolbarSide(same, 'bottom')).toEqual(agentToolbarSide(preferences, 'bottom'))
+    expect(agentToolbarSide(same, 'top')).toEqual(agentToolbarSide(preferences, 'top'))
+  })
+
+  test('a saved left/right layout reads as bottom/top, and settings is no longer a chip', () => {
+    const parsed = parseToolbarPreferences(
+      JSON.stringify({
+        agentToolbar: ['agent', 'voice', 'cwd', 'branch', 'settings'],
+        agentToolbarRight: ['cwd', 'branch', 'settings'],
+      })
+    )
+    // An older layout also picks up the prompt-context chips that joined the defaults, once.
+    expect(agentToolbarSide(parsed, 'top')).toEqual([
+      'cwd',
+      'branch',
+      'gitstatus',
+      'pr',
+      'venv',
+      'conda',
+    ])
+    expect(agentToolbarSide(parsed, 'bottom')).toEqual(['agent', 'voice'])
+    const hidden = setAgentToolbarItem(parsed, 'conda', false)
+    expect(parseToolbarPreferences(JSON.stringify(hidden)).agentToolbar).not.toContain('conda')
   })
 })
 
