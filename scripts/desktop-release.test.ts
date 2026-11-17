@@ -47,10 +47,9 @@ describe('CircleCI desktop release', () => {
     expect(existsSync(resolve(root, '.gitlab/desktop-qualify.yml'))).toBe(false)
   })
 
-  test('holds release jobs and requires release tags, one release job at a time', () => {
+  test('requires release tags, one release job at a time', () => {
     expect(workflow.when).toEqual({
       and: [
-        { equal: [true, false] },
         { matches: { pattern: '^v[0-9]+\\.[0-9]+\\.[0-9]+$', value: '<< pipeline.git.tag >>' } },
       ],
     })
