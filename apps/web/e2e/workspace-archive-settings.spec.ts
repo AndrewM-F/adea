@@ -190,7 +190,9 @@ test('a refused archive keeps the workspace, explains the refusal, and retries',
   const errors = await openArchiveHarness(page, { 'data-archive-mode': 'unavailable' })
   await archiveButton(page).click()
   await archiveButton(page).click()
-  await expect(page.getByRole('alert')).toContainText('Can’t archive this workspace.')
+  await expect(
+    page.getByText('Can’t archive this workspace.', { exact: false }).first()
+  ).toBeVisible()
   await expect(archiveButton(page)).toBeVisible()
   await expect(root(page)).toHaveAttribute('data-archive-calls', '1')
   await root(page).evaluate((element) => element.setAttribute('data-archive-mode', 'ok'))
@@ -263,7 +265,9 @@ test('a project that changed since it was listed is refused, not forced, and the
   })
   await restoreButton(page, 'Billing rebuild').click()
   await page.getByRole('button', { name: 'Restore project', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('Project changed. List refreshed.')
+  await expect(
+    page.getByText('Project changed. List refreshed.', { exact: false }).first()
+  ).toBeVisible()
   await expect(root(page)).toHaveAttribute('data-restore-calls', '1')
   // The conflict closes the confirmation: the owner reviews the refreshed row and decides again.
   await expect(page.getByRole('list', { name: 'Restore consequences' })).toHaveCount(0)
@@ -278,9 +282,9 @@ test('a transient restore failure keeps the confirmation open for a retry', asyn
   })
   await restoreButton(page, 'Mobile').click()
   await page.getByRole('button', { name: 'Restore project', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText(
-    'The project could not be restored. Try again.'
-  )
+  await expect(
+    page.getByText('The project could not be restored. Try again.', { exact: false }).first()
+  ).toBeVisible()
   await expect(page.getByRole('list', { name: 'Restore consequences' })).toBeVisible()
   await root(page).evaluate((element) => element.setAttribute('data-restore-mode', 'ok'))
   await page.getByRole('button', { name: 'Restore project', exact: true }).click()

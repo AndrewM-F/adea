@@ -30,6 +30,7 @@ export { default as AlertCircle } from 'lucide-solid/icons/circle-exclamation-po
 export { default as Timer } from 'lucide-solid/icons/timer'
 export { default as TriangleAlert } from 'lucide-solid/icons/triangle-exclamation-point'
 export { default as Archive } from 'lucide-solid/icons/archive'
+export { default as ArchiveRestore } from 'lucide-solid/icons/archive-arrow-up'
 export { default as CreditCard } from 'lucide-solid/icons/credit-card'
 export { default as ArrowDown } from 'lucide-solid/icons/arrow-down'
 export { default as ArrowDownUp } from 'lucide-solid/icons/arrow-down-up'

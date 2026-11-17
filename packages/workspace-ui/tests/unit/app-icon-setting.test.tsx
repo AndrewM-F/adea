@@ -2,24 +2,12 @@
 // persisted: a failed save keeps its error, never asks the shell to change the icon, and never
 // reads as saved. The DOM is registered before the components load because Solid's browser build
 // decides what it is when it is imported.
-import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-// Outcomes are toasts; record them instead of mounting a toaster.
-const notices: { tone: string; title: string }[] = []
-const note = (tone: string) => (title: string) => {
-  notices.push({ tone, title })
-}
-mock.module('@adea-ai/app-ui/lib/notify', () => ({
-  notifyError: note('error'),
-  notifyWarning: note('warning'),
-  notifyInfo: note('info'),
-  notifySuccess: note('success'),
-  dismissNotice: () => undefined,
-  createNoticeToast: () => undefined,
-}))
+const { recordedToasts: notices, clearRecordedToasts } = await import('./toast-recorder')
 
 const { render } = await import('solid-js/web')
 const { AppIconSetting } = await import('../../src/app-icon-picker')
@@ -28,10 +16,11 @@ type Variant = 'white' | 'violet' | 'black'
 
 const disposers: Array<() => void> = []
 
+beforeEach(() => clearRecordedToasts())
+
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
-  notices.length = 0
 })
 
 afterAll(async () => {
