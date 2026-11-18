@@ -4,6 +4,7 @@
 // needs — rides a lazy chunk that loads on the first open, so the top bar
 // pays only this button.
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Gauge } from 'lucide-solid'
 import { createSignal, Show } from 'solid-js'
@@ -65,6 +66,8 @@ export function RuntimeResourcesControl(props: {
     if (!open() && Date.now() - dismissedAtMs < 300) return
     setOpen(!open())
   }
+  // Opening Appearance or Customize Home closes this sheet, and opening this one closes them.
+  exclusiveSideSheet(open, () => setOpen(false))
   return (
     <>
       <ActionButton

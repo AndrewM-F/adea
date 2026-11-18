@@ -73,6 +73,16 @@ function fakeRuntime() {
         case 'dev.session.delete':
           rows.splice(rows.indexOf(found!), 1)
           return { ok: true, value: { ...found, version: 2 } }
+        case 'dev.worktree.list':
+          return {
+            ok: true,
+            value: {
+              items: [
+                { id: 'w-s1', branchRef: 'refs/heads/fix/toasts' },
+                { id: 'w-s3', headRef: 'relay-pin' },
+              ],
+            },
+          }
         default:
           throw new Error(command.operation)
       }
@@ -131,6 +141,25 @@ test('groups by project, newest first, and the search narrows the list', async (
   search.dispatchEvent(new Event('input', { bubbles: true }))
   await settle()
   expect(host.textContent).toContain('No matches.')
+})
+
+test('each row names its branch and how it ended, and the search finds a branch', async () => {
+  const { runtime, rows } = fakeRuntime()
+  ;(rows[0] as { lifecycle?: string }).lifecycle = 'failed'
+  const host = mount(runtime)
+  await settle()
+  const detail = (id: string) =>
+    host
+      .querySelector(`[data-archived-session="${id}"] [data-archived-session-detail]`)
+      ?.textContent?.trim()
+  expect(detail('s1')).toBe('fix/toastsFailed')
+  expect(detail('s3')).toBe('relay-pin')
+  expect(detail('s2')).toBe('')
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!
+  search.value = 'fix/'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await settle()
+  expect(sessionIds(host)).toEqual(['s1'])
 })
 
 test('Unarchive restores a session and Delete asks before removing it', async () => {

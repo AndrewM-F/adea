@@ -1,3 +1,4 @@
+import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Palette } from 'lucide-solid'
@@ -77,6 +78,13 @@ export function provideAppearanceRuntime(runtime: DevRuntimeService | undefined)
 export function WorkspaceAppearanceControl() {
   const [accessed, setAccessed] = createSignal(false)
   const [open, setOpen] = createSignal(false)
+  // Another side sheet taking the edge closes this one as if it were dismissed: the panel is
+  // mounted afresh, which reverts an unsaved preview the way Cancel does.
+  const [instance, setInstance] = createSignal(1)
+  exclusiveSideSheet(open, () => {
+    setOpen(false)
+    setInstance((count) => count + 1)
+  })
   createEffect(
     on(
       openRequests,
@@ -108,19 +116,21 @@ export function WorkspaceAppearanceControl() {
         </ActionButton>
       }
     >
-      <AppearanceControl
-        open={open()}
-        onOpen={() => {
-          setPanelTab('global')
-          setOpen(true)
-        }}
-        onClose={() => setOpen(false)}
-        tab={panelTab()}
-        onTabChange={setPanelTab}
-        globalRows={<GlobalAppearanceRows />}
-        terminalRows={<TerminalAppearanceRows runtime={panelRuntime()} />}
-        codeRows={<CodeAppearanceRows />}
-      />
+      <Show when={instance()} keyed>
+        <AppearanceControl
+          open={open()}
+          onOpen={() => {
+            setPanelTab('global')
+            setOpen(true)
+          }}
+          onClose={() => setOpen(false)}
+          tab={panelTab()}
+          onTabChange={setPanelTab}
+          globalRows={<GlobalAppearanceRows />}
+          terminalRows={<TerminalAppearanceRows runtime={panelRuntime()} />}
+          codeRows={<CodeAppearanceRows />}
+        />
+      </Show>
     </Show>
   )
 }

@@ -81,6 +81,12 @@ function runtimeSessionFromArchiveRow(
       typeof value.displayName === 'string' && value.displayName ? value.displayName : value.id,
     archivedAt: typeof value.archivedAt === 'string' ? value.archivedAt : 'legacy',
     generation: value.generation,
+    ...(typeof value.worktreeId === 'string' && value.worktreeId
+      ? { worktreeId: value.worktreeId }
+      : {}),
+    ...(typeof value.lifecycle === 'string' && value.lifecycle
+      ? { lifecycle: value.lifecycle }
+      : {}),
   }
 }
 

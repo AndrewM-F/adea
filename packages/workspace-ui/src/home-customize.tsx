@@ -1,5 +1,6 @@
 import { notifyError } from '@adea-ai/app-ui/lib/notify'
 import { cn } from '@adea-ai/app-ui/lib/utils'
+import { AccentPicker } from '@adea-ai/ui/components/composites/accent-picker'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -47,6 +48,14 @@ import {
 
 const ROTATE = 'rotate'
 
+/** The theme grounds as swatches painted from the theme's own variables, light and dark alike. */
+const HOME_COLOR_OPTIONS = HOME_COLORS.map((color) => ({
+  id: color.id,
+  label: color.label,
+  light: `var(${color.token})`,
+  dark: `var(${color.token})`,
+}))
+
 const UPLOAD = 'upload'
 
 /**
@@ -67,9 +76,9 @@ function ImageRow(props: {
 }) {
   const [dragging, setDragging] = createSignal(false)
   return (
-    // Every tile is one 16:9 box, and hover, focus and the pick are a ring on that box
-    // (`[data-home-picker]` in conventional-workspace.css), never a fill behind it.
-    <div class="flex flex-wrap items-start gap-2" data-home-picker>
+    // Every tile is one 16:9 box sharing the row's width, and hover, focus and the pick are a
+    // ring on that box (`[data-home-picker]` in conventional-workspace.css), never a fill behind it.
+    <div data-home-picker>
       <ToggleGroup
         variant="outline"
         aria-label="Image"
@@ -298,29 +307,17 @@ export function HomeCustomizeSheet(props: {
                   </Show>
                 </Match>
                 <Match when={props.settings.background === 'color'}>
-                  <ToggleGroup
-                    variant="outline"
-                    aria-label="Color"
+                  {/* The Appearance panel's accent control: the theme grounds as swatches, then
+                      Custom, which opens the same color picker anchored under it. */}
+                  <AccentPicker
+                    label="Color"
+                    inherit={false}
+                    options={HOME_COLOR_OPTIONS}
                     value={props.settings.color}
-                    onChange={(value: string | null) =>
-                      value && set({ color: value as HomeColorId })
+                    onValueChange={(value) =>
+                      set({ color: (value ?? defaultHomeSettings.color) as HomeColorId })
                     }
-                  >
-                    <For each={HOME_COLORS}>
-                      {(color) => (
-                        <ToggleGroupItem
-                          value={color.id}
-                          aria-label={color.label}
-                          title={color.label}
-                        >
-                          <span
-                            aria-hidden="true"
-                            class={cn('size-5 rounded-full border border-border', color.swatch)}
-                          />
-                        </ToggleGroupItem>
-                      )}
-                    </For>
-                  </ToggleGroup>
+                  />
                 </Match>
               </Branch>
             </SettingsSection>

@@ -7,6 +7,7 @@ import {
   homeGaugeLabel,
   homeGaugeRows,
   homeUsageShown,
+  isDarkHomeColor,
   defaultHomeLayout,
   defaultHomeSettings,
   moveHomeWidget,
@@ -262,6 +263,29 @@ describe('home background', () => {
       kind: 'color',
       swatch: 'bg-muted',
     })
+  })
+
+  test('a custom color is stored lowercase and paints inline', () => {
+    const settings = normalizeHomeSettings({
+      ...defaultHomeSettings,
+      background: 'color',
+      color: '#1E3A8A',
+    })
+    expect(settings.color).toBe('#1e3a8a')
+    expect(resolveHomeBackground(settings, context('light'))).toEqual({
+      kind: 'color',
+      swatch: 'bg-background',
+      custom: '#1e3a8a',
+    })
+    expect(normalizeHomeSettings({ ...defaultHomeSettings, color: '#12345' }).color).toBe('theme')
+    expect(normalizeHomeSettings({ ...defaultHomeSettings, color: 'plum' }).color).toBe('theme')
+  })
+
+  test('a dark custom color takes the light header text, a light one keeps the theme text', () => {
+    expect(isDarkHomeColor('#1e3a8a')).toBe(true)
+    expect(isDarkHomeColor('#000000')).toBe(true)
+    expect(isDarkHomeColor('#fde68a')).toBe(false)
+    expect(isDarkHomeColor('#ffffff')).toBe(false)
   })
 
   test('upload mode needs a stored upload', () => {

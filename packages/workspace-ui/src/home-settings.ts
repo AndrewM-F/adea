@@ -30,16 +30,47 @@ export const defaultHomeLayout: HomeLayout = Object.freeze([
   Object.freeze(['needs-you', 'reminders', 'recent']),
 ]) as HomeLayout
 
-/** Plain colors: the theme's own background first, then a few muted theme grounds. */
+/**
+ * Plain colors: the theme's own background first, then a few muted theme grounds. `token` is the
+ * CSS variable the swatch in Customize paints, so it shows the color in the current theme.
+ */
 export const HOME_COLORS = [
-  { id: 'theme', label: 'Theme', swatch: 'bg-background' },
-  { id: 'muted', label: 'Muted', swatch: 'bg-muted' },
-  { id: 'card', label: 'Card', swatch: 'bg-card' },
-  { id: 'secondary', label: 'Secondary', swatch: 'bg-secondary' },
-  { id: 'accent', label: 'Accent', swatch: 'bg-accent' },
+  { id: 'theme', label: 'Theme', swatch: 'bg-background', token: '--background' },
+  { id: 'muted', label: 'Muted', swatch: 'bg-muted', token: '--muted' },
+  { id: 'card', label: 'Card', swatch: 'bg-card', token: '--card' },
+  { id: 'secondary', label: 'Secondary', swatch: 'bg-secondary', token: '--secondary' },
+  { id: 'accent', label: 'Accent', swatch: 'bg-accent', token: '--accent' },
 ] as const
 
-export type HomeColorId = (typeof HOME_COLORS)[number]['id']
+export type HomeThemeColorId = (typeof HOME_COLORS)[number]['id']
+/** A theme ground by id, or a custom color as a lowercase `#rrggbb`. */
+export type HomeColorId = HomeThemeColorId | `#${string}`
+
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+
+/** Whether a stored Home color is a custom `#rrggbb` rather than one of the theme grounds. */
+export function isCustomHomeColor(color: string): color is `#${string}` {
+  return HEX_COLOR.test(color)
+}
+
+/**
+ * Whether a custom color is dark enough that Home's header reads in the light scrim foreground,
+ * as it does over a scene. Relative luminance under 0.18 sits past the midpoint between black
+ * and white text contrast.
+ */
+export function isDarkHomeColor(color: `#${string}`): boolean {
+  const channel = (offset: number) => {
+    const value = Number.parseInt(color.slice(offset, offset + 2), 16) / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5) < 0.18
+}
+
+function normalizeHomeColor(value: unknown, fallback: HomeColorId): HomeColorId {
+  if (typeof value !== 'string') return fallback
+  if (isCustomHomeColor(value)) return value.toLowerCase() as `#${string}`
+  return HOME_COLORS.some((color) => color.id === value) ? (value as HomeThemeColorId) : fallback
+}
 
 export type HomeSettingsV1 = Readonly<{
   version: 1
@@ -125,11 +156,7 @@ export function normalizeHomeSettings(raw: unknown): HomeSettingsV1 {
     version: 1,
     background: pick(r.background, MODES, d.background),
     catalog: normalizeHomeCatalogPick(r),
-    color: pick(
-      r.color,
-      HOME_COLORS.map((c) => c.id),
-      d.color
-    ),
+    color: normalizeHomeColor(r.color, d.color),
     rotate: Object.freeze(rotate),
     rotation: pick(r.rotation, ROTATIONS, d.rotation),
     dim: Math.min(80, Math.max(0, Math.round(dim / 5) * 5)),
@@ -266,7 +293,7 @@ export function homeOpensOnLaunch(storage: () => StorageLike | undefined): boole
 export type HomeBackground =
   | Readonly<{ kind: 'image'; src: string; name: string }>
   | Readonly<{ kind: 'upload' }>
-  | Readonly<{ kind: 'color'; swatch: string }>
+  | Readonly<{ kind: 'color'; swatch: string; custom?: `#${string}` }>
 
 const themeColor = { kind: 'color', swatch: 'bg-background' } as const
 
@@ -287,6 +314,8 @@ export function resolveHomeBackground(
 ): HomeBackground {
   switch (settings.background) {
     case 'color': {
+      if (isCustomHomeColor(settings.color))
+        return { kind: 'color', swatch: 'bg-background', custom: settings.color }
       const color = HOME_COLORS.find((c) => c.id === settings.color) ?? HOME_COLORS[0]
       return { kind: 'color', swatch: color.swatch }
     }

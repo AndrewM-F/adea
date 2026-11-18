@@ -23,7 +23,7 @@ test('shows and rescans skills installed on this device', async () => {
               name: 'Review',
               description: 'Review changes',
               path: '/skills/review',
-              source: 'user',
+              source: 'Agents',
             },
           ]
         }}
@@ -62,7 +62,7 @@ test('groups skills as Global then by harness, listing each name once', async ()
   ])
 })
 
-test('each group is its own section with a count', async () => {
+test('Global is the first tab and the one shown; each harness is a tab with its mark', async () => {
   const root = document.createElement('div')
   document.body.append(root)
   const dispose = render(
@@ -71,18 +71,40 @@ test('each group is its own section with a count', async () => {
         read={async () => [
           { name: 'Review', path: '/a', source: 'Agents' },
           { name: 'Plan', path: '/b', source: 'Codex' },
+          { name: 'Ship', path: '/c', source: 'Pi' },
         ]}
       />
     ),
     root
   )
   await new Promise((resolve) => setTimeout(resolve, 10))
-  const titles = [...root.querySelectorAll('[data-skill-group]')].map((section) =>
-    section.getAttribute('data-skill-group')
-  )
-  expect(titles).toEqual(['Global', 'Codex'])
-  expect(root.textContent).toContain('Global · 1')
+  const tabs = [...root.querySelectorAll<HTMLElement>('[role="tab"]')]
+  expect(tabs.map((tab) => tab.getAttribute('aria-label'))).toEqual([
+    'Global, 1',
+    'Codex, 1',
+    'Pi, 1',
+  ])
+  expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
+  expect(tabs[1]!.querySelector('[data-harness-mark="codex"]')).not.toBeNull()
+  expect(tabs[2]!.querySelector('[data-harness-mark="pi"]')).not.toBeNull()
+  expect(root.querySelector('[data-skill-group="Global"]')?.textContent).toContain('Review')
+  expect(root.textContent).not.toContain('Plan')
   expect(root.querySelectorAll('[aria-label="Rescan installed skills"]')).toHaveLength(1)
+  dispose()
+  root.remove()
+})
+
+test('Global stays the first tab when only harness folders hold skills', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(
+    () => <SkillsPane read={async () => [{ name: 'Plan', path: '/b', source: 'Codex' }]} />,
+    root
+  )
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  const tabs = [...root.querySelectorAll<HTMLElement>('[role="tab"]')]
+  expect(tabs.map((tab) => tab.dataset.skillTab)).toEqual(['Global', 'Codex'])
+  expect(root.textContent).toContain('No skills shared by every harness.')
   dispose()
   root.remove()
 })

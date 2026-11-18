@@ -1328,10 +1328,26 @@
   border-radius: 9999px;
 }
 
-/* Home › Customize › Image: scenes, Rotate, your image and Upload are one 16:9 tile size. Hover,
-   focus and the pick draw a ring on the tile's own rounded box instead of a fill behind it. */
+/* Home › Customize › Image: scenes, Rotate, your image and Upload are one 16:9 tile size, sharing
+   the panel's full width in one row (the toggle group's own box steps aside so its tiles and the
+   Upload button are columns of the same grid). The padding keeps the pick and focus rings, which
+   draw outside each tile, clear of the panel's edge. Hover, focus and the pick draw a ring on the
+   tile's own rounded box instead of a fill behind it. */
+[data-home-picker] {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.375rem;
+}
+
+[data-home-picker] > [data-slot='toggle-group'] {
+  display: contents;
+}
+
 [data-home-picker] [data-home-tile] {
-  inline-size: 5rem;
+  inline-size: 100%;
+  min-inline-size: 0;
   block-size: auto;
   aspect-ratio: 16 / 9;
   padding: 0;

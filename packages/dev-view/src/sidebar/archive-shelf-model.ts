@@ -16,6 +16,10 @@ export type ArchivedSessionSummary = Readonly<{
   archivedAt: string
   /** Current session generation for resource-bound restore commands. */
   generation?: number
+  /** The session's worktree, so Settings can name its branch. */
+  worktreeId?: string
+  /** How the session last stood before it was archived (`completed`, `failed`, ...). */
+  lifecycle?: string
 }>
 
 export type ArchiveShelfState = Readonly<{

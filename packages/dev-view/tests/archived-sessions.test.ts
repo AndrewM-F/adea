@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 
 import type { DevCommand, Scope } from '@adea-ai/types/dev-runtime'
 import {
+  archivedSessionOutcome,
   archivedSessionProjects,
   archivedSessionsRevision,
   createArchivedSessionsClient,
@@ -100,6 +101,17 @@ test('the client lists, deletes and restores over the runtime and bumps the revi
           return { ok: true, value: { ...row, version: 2 } } as never
         case 'dev.session.get':
           return { ok: true, value: row } as never
+        case 'dev.worktree.list':
+          return {
+            ok: true,
+            value: {
+              items: [
+                { id: 'w1', branchRef: 'refs/heads/feat/toasts' },
+                { id: 'w2', headRef: 'main' },
+                { id: 'w3' },
+              ],
+            },
+          } as never
         case 'dev.session.unarchive':
           return {
             ok: true,
@@ -125,8 +137,14 @@ test('the client lists, deletes and restores over the runtime and bumps the revi
       title: 'Fix toasts',
       archivedAt: '2026-11-10T10:00:00Z',
       generation: 3,
+      worktreeId: 'w1',
     },
   ])
+  expect([...(await client.branches())]).toEqual([
+    ['w1', 'feat/toasts'],
+    ['w2', 'main'],
+  ])
+  expect(commands.at(-1)?.body).toEqual({ limit: 500 })
   const before = archivedSessionsRevision()
   await client.remove(listed[0]!)
   expect(commands.at(-1)?.operation).toBe('dev.session.delete')
@@ -134,6 +152,21 @@ test('the client lists, deletes and restores over the runtime and bumps the revi
   await client.restore(listed[0]!)
   expect(commands.at(-1)?.operation).toBe('dev.session.unarchive')
   expect(archivedSessionsRevision()).toBe(before + 2)
+})
+
+test('search matches a branch, and an outcome names only a session that did not just stop', () => {
+  const withWorktrees = items.map((item, index) => ({ ...item, worktreeId: `w${index}` }))
+  const branches = new Map([['w2', 'relay/pin-fix']])
+  expect(
+    groupArchivedSessions(withWorktrees, { names, branches, query: 'pin-fix' }).flatMap((g) =>
+      g.items.map((i) => i.id)
+    )
+  ).toEqual(['s3'])
+  expect(archivedSessionOutcome('completed')).toBe('Done')
+  expect(archivedSessionOutcome('failed')).toBe('Failed')
+  expect(archivedSessionOutcome('cancelled')).toBe('Stopped')
+  expect(archivedSessionOutcome('disconnected')).toBeUndefined()
+  expect(archivedSessionOutcome(undefined)).toBeUndefined()
 })
 
 test('without a bound runtime the client refuses instead of guessing a scope', async () => {
