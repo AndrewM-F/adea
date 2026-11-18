@@ -38,6 +38,8 @@ const SHELL =
   '/Applications/ADEs/Adea (Dev).app/Contents/MacOS/bun /Applications/ADEs/Adea (Dev).app/Contents/MacOS/../Resources/main.js'
 const HELPER =
   '/Applications/ADEs/Adea (Dev).app/Contents/Resources/app/herdr-core/herdr-core serve'
+/** The runner owns an instance; without one, whatever the bundle runs is left over. */
+const RUNNER = '/repo/apps/desktop/scripts/live.mjs --hosted'
 
 describe('developer app preflight', () => {
   describe('target tracking', () => {
@@ -139,19 +141,30 @@ describe('developer app preflight', () => {
       ])
     })
 
-    test('helpers of a dead instance are reaped, a running shell is left alone', () => {
-      const dead = parseProcessTable(psTable([700, 1, HELPER], [701, 1, 'unrelated']))
-      expect(staleInstancePids(dead)).toEqual([700])
-
-      const alive = parseProcessTable(psTable([600, 1, SHELL], [700, 600, HELPER]))
-      expect(staleInstancePids(alive)).toEqual([])
+    test('a running runner means nothing is stale', () => {
+      expect(
+        staleInstancePids(
+          parseProcessTable(psTable([700, 1, RUNNER], [701, 700, SHELL], [702, 701, HELPER]))
+        )
+      ).toEqual([])
+      expect(
+        liveInstanceRunning({
+          run: fakeRun({ ps: psTable([700, 1, RUNNER]) }).run,
+          checkout: '/repo',
+        })
+      ).toBe(true)
     })
 
-    test('a running instance is reported as running', () => {
-      const alive = fakeRun({ ps: psTable([600, 1, SHELL]) })
-      expect(liveInstanceRunning({ run: alive.run, checkout: '/repo' })).toBe(true)
-      const dead = fakeRun({ ps: psTable([700, 1, HELPER]) })
-      expect(liveInstanceRunning({ run: dead.run, checkout: '/repo' })).toBe(false)
+    test('a shell without its runner is left over, and is reaped with the helpers', () => {
+      const rows = parseProcessTable(psTable([701, 1, SHELL], [702, 701, HELPER]))
+      expect(staleInstancePids(rows)).toEqual([701, 702])
+      const { run } = fakeRun({ ps: psTable([701, 1, SHELL], [702, 701, HELPER]) })
+      expect(liveInstanceRunning({ run, checkout: '/repo' })).toBe(false)
+    })
+
+    test('a runner belonging to this process is not a second instance', () => {
+      const { run } = fakeRun({ ps: psTable([process.pid, 1, RUNNER]) })
+      expect(liveInstanceRunning({ run, checkout: '/repo' })).toBe(false)
     })
 
     test('reaping is idempotent and tolerates already-dead pids', () => {
@@ -314,19 +327,20 @@ describe('developer app preflight', () => {
   })
 
   describe('launcher exit', () => {
-    test('every bundle pid is reaped, even while a live shell still exists', () => {
-      const { run } = fakeRun({
-        ps: psTable(
-          [700, 1, SHELL],
-          [701, 700, HELPER],
-          [900, 1, '/Applications/Adea.app/Contents/MacOS/bun']
-        ),
-      })
-      expect(bundlePids({ run, checkout: '/repo' })).toEqual([700, 701])
-      // The stale-only view deliberately says "nothing to do" while that shell lives.
-      expect(
-        staleInstancePids(parseProcessTable(psTable([700, 1, SHELL], [701, 700, HELPER])))
-      ).toEqual([])
+    test('every bundle pid is reaped on exit, and none is stale while a runner lives', () => {
+      const live = psTable(
+        [700, 1, '/repo/apps/desktop/scripts/live.mjs'],
+        [701, 700, SHELL],
+        [702, 701, HELPER],
+        [900, 1, '/Applications/Adea.app/Contents/MacOS/bun']
+      )
+      expect(bundlePids({ run: fakeRun({ ps: live }).run, checkout: '/repo' })).toEqual([701, 702])
+      // While the runner lives, nothing of the instance is considered left over.
+      expect(staleInstancePids(parseProcessTable(live))).toEqual([])
+
+      // Without it, the detached shell and its helpers are exactly what must not survive.
+      const orphaned = psTable([701, 1, SHELL], [702, 701, HELPER])
+      expect(staleInstancePids(parseProcessTable(orphaned))).toEqual([701, 702])
     })
   })
 
@@ -360,7 +374,7 @@ describe('developer app preflight', () => {
   describe('single instance', () => {
     test('a live instance is left alone: no pull, no reap, no install', () => {
       const { run, calls } = fakeRun({
-        ps: psTable([700, 1, SHELL], [701, 700, HELPER]),
+        ps: psTable([700, 1, RUNNER], [701, 700, SHELL], [702, 701, HELPER]),
         'git rev-parse --abbrev-ref main@{upstream}': 'origin/main',
         'but pull --check': 'Up to date',
         'but pull': '',

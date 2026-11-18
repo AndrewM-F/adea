@@ -99,19 +99,17 @@ export function parseProcessTable(text) {
 }
 
 /**
- * Helpers left behind by a dead instance: processes running from the developer app bundle
- * whose parent (launchd) is not the app itself.
+ * Processes left behind by a dead instance.
  *
- * A live instance is recognised by its shell (`Contents/MacOS/bun …/Resources/main.js`) —
- * when one is running, nothing is reaped, so a healthy instance is never disturbed.
+ * The shell is spawned detached so it can restart without the launcher, which means it outlives a
+ * launcher that was killed outright (a closed terminal, a test harness). The runner (`live.mjs`) is
+ * the thing that owns an instance: with no runner alive, everything the bundle is running is stale,
+ * helpers and shell alike, and a new launch has to reap it or it can never become the owner.
  */
 export function staleInstancePids(rows, { bundleFragment = 'Adea (Dev).app' } = {}) {
   const inBundle = rows.filter((row) => row.command.includes(bundleFragment))
-  const liveMain = inBundle.some((row) =>
-    /Contents\/MacOS\/bun\b.*Resources\/main\.js/.test(row.command)
-  )
-  if (liveMain) return []
-  // Anything else from the bundle belongs to an instance that no longer has a shell.
+  const runnerAlive = rows.some((row) => row.command.includes('apps/desktop/scripts/live.mjs'))
+  if (runnerAlive) return []
   return inBundle.map((row) => row.pid)
 }
 
@@ -132,37 +130,21 @@ export function reapProcesses({ pids, kill = process.kill.bind(process), log = (
 }
 
 /** Whether a healthy instance is running (its shell process exists). */
-export function liveInstanceRunning({
-  run,
-  checkout,
-  bundleFragment = 'Adea (Dev).app',
-  selfPid = process.pid,
-}) {
+export function liveInstanceRunning({ run, checkout, selfPid = process.pid }) {
   const result = run('ps', ['-Ao', 'pid=,ppid=,command='], checkout)
   if (result.status !== 0) return false
-  const rows = parseProcessTable(result.output)
-  const shell = rows.some(
-    (row) =>
-      row.command.includes(bundleFragment) &&
-      /Contents\/MacOS\/bun\b.*Resources\/main\.js/.test(row.command)
-  )
-  if (shell) return true
-  // Also a runner that is still starting: before its shell exists nothing else marks it, and two
-  // launches would race for the Vite port and the CEF profile.
-  return rows.some(
-    (row) =>
-      row.pid !== selfPid &&
-      row.command.includes('apps/desktop/scripts/live.mjs') &&
-      row.command.includes(checkout)
+  // A runner owns the instance, whether or not its shell exists yet: it holds the ports, the CEF
+  // profile and the lease, and a second one would race it.
+  return parseProcessTable(result.output).some(
+    (row) => row.pid !== selfPid && row.command.includes('apps/desktop/scripts/live.mjs')
   )
 }
 
 /**
  * Every pid running from the developer app bundle, live or not.
  *
- * The launcher's own exit uses this: by then the decision "leave a healthy instance alone" no
- * longer applies, and a helper that outlives the launcher holds the lease and the CEF profile,
- * which is what stops the next launch from becoming the owner.
+ * The launcher's own exit uses this: by then "leave a healthy instance alone" no longer applies, and
+ * a shell or helper that outlives the launcher holds the lease and the CEF profile.
  */
 export function bundlePids({ run, checkout, bundleFragment = 'Adea (Dev).app' }) {
   const result = run('ps', ['-Ao', 'pid=,ppid=,command='], checkout)
