@@ -10,6 +10,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { For, Show, createSignal, onMount } from 'solid-js'
 
@@ -53,6 +54,21 @@ export function UsageLimitsPane(props: { service: UsageLimitsService }) {
       .then(setAccounts)
       .catch(() => setError('Usage limits are unavailable.'))
   })
+
+  const [renewing, setRenewing] = createSignal<UsageLimitProvider>()
+  const renew = async (account: UsageLimitAccount) => {
+    const run = props.service.renew
+    if (!run || renewing()) return
+    setRenewing(account.provider)
+    setError(undefined)
+    try {
+      setAccounts(await run(account.provider))
+    } catch {
+      setError(`Signing in to ${account.label} did not finish. Try again.`)
+    } finally {
+      setRenewing(undefined)
+    }
+  }
 
   const change = async (
     provider: UsageLimitProvider,
@@ -134,7 +150,36 @@ export function UsageLimitsPane(props: { service: UsageLimitsService }) {
                   </div>
                 </div>
                 <div class="flex shrink-0 items-center gap-2">
-                  <Show when={account.acceptsKey && (!account.detected || account.hasKey)}>
+                  <Show when={props.service.renew && account.renew}>
+                    {(kind) => (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-usage-renew={account.provider}
+                        disabled={renewing() !== undefined}
+                        title={
+                          kind() === 'renew'
+                            ? `${account.label} renews its sign-in by itself`
+                            : `Opens the ${account.label} sign-in in your browser`
+                        }
+                        onClick={() => void renew(account)}
+                      >
+                        <Show when={renewing() === account.provider}>
+                          <Spinner label={false} />
+                        </Show>
+                        {kind() === 'renew' ? 'Renew sign-in' : 'Sign in'}
+                      </Button>
+                    )}
+                  </Show>
+                  <Show
+                    when={
+                      account.acceptsKey &&
+                      (!account.detected ||
+                        account.hasKey ||
+                        account.state === 'expired' ||
+                        account.state === 'error')
+                    }
+                  >
                     <Button
                       size="sm"
                       variant="outline"
@@ -149,7 +194,7 @@ export function UsageLimitsPane(props: { service: UsageLimitsService }) {
                   <Show
                     when={account.detected}
                     fallback={
-                      <Show when={!account.acceptsKey}>
+                      <Show when={!account.acceptsKey && !account.renew}>
                         <span class="text-sm text-muted-foreground">Not signed in</span>
                       </Show>
                     }

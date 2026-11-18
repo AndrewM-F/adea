@@ -108,3 +108,50 @@ test('Claude connects with one click; OpenCode takes a pasted key', async () => 
   await settle()
   expect(calls[1]).toEqual(['opencode', true, 'oc-123'])
 })
+
+test('an expired sign-in shows one button that has the tool renew it, then the new reading', async () => {
+  const renewed: string[] = []
+  let accounts: readonly Account[] = [
+    account({
+      connected: true,
+      needsConsent: false,
+      state: 'expired',
+      renew: 'renew',
+      message: 'Sign-in expired',
+    }),
+    account({
+      provider: 'codex',
+      label: 'ChatGPT',
+      source: 'Codex sign-in',
+      detected: false,
+      needsConsent: false,
+      state: 'missing',
+      renew: 'sign_in',
+    }),
+  ]
+  const service = {
+    read: async () => accounts,
+    connect: async () => accounts,
+    renew: async (provider: Account['provider']) => {
+      renewed.push(provider)
+      accounts = accounts.map((entry) =>
+        entry.provider === provider
+          ? { ...entry, state: 'ok' as const, renew: undefined, windows: [] }
+          : entry
+      )
+      return accounts
+    },
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  dispose = render(() => <UsageLimitsPane service={service} />, host)
+  await settle()
+  const renew = buttons().find((button) => button.textContent?.includes('Renew sign-in'))!
+  expect(buttons().some((button) => button.textContent?.trim() === 'Sign in')).toBe(true)
+  // The codex row offers Sign in instead of a "Not signed in" caption.
+  expect(document.body.textContent).not.toContain('Not signed in')
+  renew.click()
+  await settle()
+  expect(renewed).toEqual(['claude'])
+  expect(buttons().some((button) => button.textContent?.includes('Renew sign-in'))).toBe(false)
+})

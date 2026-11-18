@@ -44,6 +44,10 @@ export type LocalDiscoverySourceOptions = {
    * shell PATH import, so a scan started by a GUI launch sees the PATH a terminal would.
    */
   ready?: () => Promise<unknown>
+  /** Whether a macOS Keychain item exists, without reading its secret; tests inject a stub. */
+  keychainHas?: (service: string) => Promise<boolean>
+  /** Defaults to this process's platform; the Keychain is consulted only on `darwin`. */
+  platform?: NodeJS.Platform
 }
 
 const LOCAL_EXECUTABLE_DRIVER_ID = 'local-executable'
@@ -79,6 +83,21 @@ export function defaultPathProbe(): PathProbe {
         return []
       }
     },
+  }
+}
+
+/** Asks `security` whether an item exists; without `-w` it prints attributes only, no secret. */
+async function defaultKeychainHas(service: string): Promise<boolean> {
+  try {
+    const proc = Bun.spawn(['/usr/bin/security', 'find-generic-password', '-s', service], {
+      stdout: 'ignore',
+      stderr: 'ignore',
+      stdin: 'ignore',
+      timeout: 10_000,
+    })
+    return (await proc.exited) === 0
+  } catch {
+    return false
   }
 }
 
@@ -151,7 +170,20 @@ export function createLocalExecutableDiscoverySource(
         })
       }
 
-      const auth = classifyAuth(spec, env, probe)
+      let auth = classifyAuth(spec, env, probe)
+      if (
+        auth.state !== 'ready' &&
+        !auth.permissionDenied &&
+        (options.platform ?? process.platform) === 'darwin' &&
+        spec.authKeychainServices?.length
+      ) {
+        const has = options.keychainHas ?? defaultKeychainHas
+        for (const service of spec.authKeychainServices)
+          if (await has(service).catch(() => false)) {
+            auth = { state: 'ready' }
+            break
+          }
+      }
       if (auth.permissionDenied) {
         diagnostics.push({
           family: spec.family,

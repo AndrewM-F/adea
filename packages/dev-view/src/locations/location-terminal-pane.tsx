@@ -15,6 +15,7 @@ import { DevEmptyView } from '../dev-empty-view'
 import type { DevRuntimeService } from '../platform'
 import type { DevNavLocationTarget, DevNavMachineConnection } from '../sidebar/dev-nav-model'
 import { createLocationController, terminalStatusLabel } from './location-controller'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 const RuntimeTerminalPane = lazy(() =>
   import('../terminal/runtime-terminal-pane').then((module) => ({
@@ -164,7 +165,7 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
         }
       >
         {(terminalId) => (
-          <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
+          <Suspense fallback={<LoadingIndicator label="Loading terminal" />}>
             <RuntimeTerminalPane
               runtime={props.runtime}
               scope={props.scope}

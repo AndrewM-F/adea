@@ -27,6 +27,7 @@ import type { SharedDevUtilityOwner } from './utility-owner'
 import { defaultRightUtilitySize, utilityItems } from './utility-model'
 import { UtilityResizeHandle } from './utility-resize-handle'
 import type { HistorySessionTarget } from './history/session-history-section'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 const BrowserPane = lazy(() =>
   import('./browser/browser-pane').then((module) => ({ default: module.BrowserPane }))
@@ -289,7 +290,7 @@ export function SharedDevUtilityHost(props: {
               </Show>
             </Alert>
           </Show>
-          <Suspense fallback={<p class="dev-pane-state__line">Loading pane…</p>}>
+          <Suspense fallback={<LoadingIndicator label="Loading pane" />}>
             {paneBody(selected())}
           </Suspense>
         </div>

@@ -11,6 +11,7 @@ import { WorkspaceArchiveSettings } from './workspace-archive-settings'
 import { WorkspaceArchivedProjectsSettings } from './workspace-archived-projects-settings'
 import { WorkspaceArchivedSettings } from './workspace-archived-settings'
 import { WorkspaceExportSettings, WorkspaceRestoreSettings } from './workspace-portable-settings'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 // The panes load when their section opens, never with the dialog chrome — the
 // same lazy boundaries the app Settings dialog used for them.
@@ -133,10 +134,10 @@ export function WorkspaceSettingsSectionBody(props: {
         <MemoryPane service={props.services?.memory} workspaceId={props.workspace.id} />
       </Show>
       <Show when={props.open && props.section === 'providers'}>
-        <Suspense fallback={<p role="status">Loading harnesses…</p>}>
+        <Suspense fallback={<LoadingIndicator label="Loading harnesses" />}>
           <ConnectionsPane part="harnesses" service={props.services?.connections} />
         </Suspense>
-        <Suspense fallback={<p role="status">Loading providers…</p>}>
+        <Suspense fallback={<LoadingIndicator label="Loading providers" />}>
           <ProvidersPane
             client={deviceClient()}
             workspaceId={props.workspace.id}
@@ -155,7 +156,7 @@ export function WorkspaceSettingsSectionBody(props: {
         </Suspense>
       </Show>
       <Show when={props.open && props.section === 'machines'}>
-        <Suspense fallback={<p role="status">Loading machines…</p>}>
+        <Suspense fallback={<LoadingIndicator label="Loading machines" />}>
           <RuntimeNodesPane
             client={deviceClient()}
             nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
@@ -165,7 +166,7 @@ export function WorkspaceSettingsSectionBody(props: {
         </Suspense>
       </Show>
       <Show when={props.open && props.section === 'connections'}>
-        <Suspense fallback={<p role="status">Loading connections…</p>}>
+        <Suspense fallback={<LoadingIndicator label="Loading connections" />}>
           <ConnectionsPane part="git" service={props.services?.connections} />
           <Show when={props.services?.serviceClis}>
             {(serviceClis) => <ServiceClisSection service={serviceClis()} />}

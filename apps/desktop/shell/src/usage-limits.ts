@@ -11,13 +11,20 @@
 // - OpenCode Go: a pasted key, `OPENCODE_API_KEY` or OpenCode's own login (`auth.json`) →
 //   opencode.ai/zen/go/v1/usage.
 //
-// Nothing is refreshed or rewritten: an expired sign-in says so and the provider's own tool renews
-// it. Reading the Claude Keychain item shows a macOS prompt, so Claude waits for a Connect click
-// there; file sign-ins are read once found, and each provider can be turned off. Results (never
-// credentials) are cached in memory and on disk so Home draws at once after a restart.
+// Adea never refreshes or rewrites another tool's sign-in. An expired one offers a button that asks
+// the tool itself to renew it: Claude Code refreshes its own token on its next request (a one-line
+// `claude -p` on Haiku), and when that cannot work the tool's own browser sign-in opens
+// (`claude auth login`, `codex login`). Reading the Claude Keychain item shows a macOS prompt, so
+// Claude waits for a Connect click there; file sign-ins are read once found, and each provider can
+// be turned off. Results (never credentials) are cached in memory and on disk so Home draws at once
+// after a restart.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+
+import { harnessFamilySpec } from './dev-runtime/discovery/families'
+import { resolveExecutable } from './dev-runtime/discovery/probe'
+import { defaultPathProbe } from './dev-runtime/discovery/source'
 
 export const USAGE_LIMIT_PROVIDERS = ['claude', 'codex', 'cursor', 'opencode'] as const
 export type UsageLimitProvider = (typeof USAGE_LIMIT_PROVIDERS)[number]
@@ -50,11 +57,18 @@ type UsageLimitAccount = Readonly<{
   /** A pasted key is stored for this provider. */
   hasKey: boolean
   state: UsageLimitState
+  /** What the row's sign-in button does: renew an expired sign-in, or sign in from scratch. */
+  renew?: UsageLimitRenew
   plan?: string
   message?: string
   windows: readonly UsageLimitWindow[]
   fetchedAt?: string
 }>
+
+type UsageLimitRenew = 'renew' | 'sign_in'
+/** The providers whose own command-line tool can renew or redo their sign-in. */
+const RENEWABLE = { claude: 'claude-code', codex: 'codex' } as const
+type RenewableProvider = keyof typeof RENEWABLE
 
 type Reading = Readonly<{
   state: UsageLimitState
@@ -90,6 +104,10 @@ export type UsageLimitsInput = Readonly<{
   keychainRead?: (service: string) => Promise<string | null>
   /** Reads one value from a SQLite `ItemTable` (Cursor's state.vscdb), read-only. */
   sqliteItem?: (path: string, key: string) => string | undefined
+  /** Finds a provider's own command-line tool (`claude`, `codex`) on this machine. */
+  findCli?: (provider: RenewableProvider) => string | undefined
+  /** Runs that tool with a fixed argv and resolves its exit code; tests pass their own. */
+  runCli?: (argv: readonly string[], timeoutMs: number) => Promise<number>
 }>
 
 export type UsageLimitsHost = Readonly<{
@@ -99,11 +117,20 @@ export type UsageLimitsHost = Readonly<{
     connected: boolean,
     key?: string | null
   ): Promise<readonly UsageLimitAccount[]>
+  /**
+   * Asks the provider's own tool to renew its sign-in (Claude), or opens its browser sign-in
+   * (Claude when renewing cannot work, Codex). Resolves the accounts read afterwards.
+   */
+  renew(provider: UsageLimitProvider): Promise<readonly UsageLimitAccount[]>
 }>
 
 const CACHE_MS = 2 * 60_000
 const REQUEST_TIMEOUT_MS = 10_000
 const CLAUDE_KEYCHAIN = 'Claude Code-credentials'
+/** Long enough for one short Haiku answer on a slow network. */
+const RENEW_TIMEOUT_MS = 90_000
+/** How long a browser sign-in may stay open. */
+const SIGN_IN_TIMEOUT_MS = 10 * 60_000
 
 const LABELS: Record<UsageLimitProvider, string> = {
   claude: 'Claude',
@@ -420,6 +447,34 @@ const mtime = (path: string) => {
 
 const pick = (reading: Reading) => (reading.plan ? { plan: reading.plan } : {})
 
+function defaultFindCli(provider: RenewableProvider): string | undefined {
+  const spec = harnessFamilySpec(RENEWABLE[provider])
+  if (!spec) return undefined
+  const found = resolveExecutable({ spec, env: process.env, probe: defaultPathProbe() })
+  return found.found ? found.identity : undefined
+}
+
+async function defaultRunCli(argv: readonly string[], timeoutMs: number): Promise<number> {
+  const [program] = argv
+  if (!program) return -1
+  // The tool's own subscription sign-in, never a key from this process's environment.
+  const { ANTHROPIC_API_KEY: _key, ANTHROPIC_AUTH_TOKEN: _token, ...env } = process.env
+  try {
+    const proc = Bun.spawn([...argv], {
+      cwd: homedir(),
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+      timeout: timeoutMs,
+      // A GUI launch has no shell PATH: the tool's own folder carries its runtime.
+      env: { ...env, PATH: [dirname(program), env.PATH].filter(Boolean).join(':') },
+    })
+    return await proc.exited
+  } catch {
+    return -1
+  }
+}
+
 export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost {
   const home = input.home ?? homedir()
   const platform = input.platform ?? process.platform
@@ -429,6 +484,8 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   const keychainHas = input.keychainHas ?? defaultKeychainHas
   const keychainRead = input.keychainRead ?? defaultKeychainRead
   const sqliteItem = input.sqliteItem ?? defaultSqliteItem
+  const findCli = input.findCli ?? defaultFindCli
+  const runCli = input.runCli ?? defaultRunCli
   const statePath = join(input.stateDir, 'limits.json')
   const cachePath = join(input.stateDir, 'limits-cache.json')
   const cache = new Map<UsageLimitProvider, Cached>()
@@ -511,20 +568,29 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     }
   }
 
-  function openCodeKey(): string | undefined {
-    const pasted = storedKey('opencode')
-    if (pasted) return pasted
-    const fromEnv = env.OPENCODE_API_KEY?.trim()
-    if (fromEnv) return fromEnv
-    const auth = readJsonFile(openCodeAuth())
-    if (!auth) return undefined
-    for (const name of ['opencode-go', 'opencode']) {
-      const entry = auth[name]
-      if (isObject(entry) && typeof entry.key === 'string' && entry.key.trim())
-        return entry.key.trim()
+  /**
+   * Every OpenCode key on this machine, in the order tried: a pasted one, the environment, then
+   * OpenCode's own login (its Go key before its Zen key). The usage endpoint answers only a key of
+   * a workspace with Go, so each is tried until one is accepted.
+   */
+  function openCodeKeys(): string[] {
+    const keys: string[] = []
+    const add = (value: unknown) => {
+      const key = typeof value === 'string' ? value.trim() : ''
+      if (key && !keys.includes(key)) keys.push(key)
     }
-    return undefined
+    add(storedKey('opencode'))
+    add(env.OPENCODE_GO_API_KEY)
+    add(env.OPENCODE_API_KEY)
+    add(env.OPENCODE_ZEN_API_KEY)
+    const auth = readJsonFile(openCodeAuth())
+    for (const name of ['opencode-go', 'opencode']) {
+      const entry = auth?.[name]
+      if (isObject(entry)) add(entry.key)
+    }
+    return keys
   }
+  const openCodeKey = (): string | undefined => openCodeKeys()[0]
 
   /** Connected unless turned off; Claude through the Keychain waits for a click. */
   function isConnected(provider: UsageLimitProvider, stored: Stored): boolean {
@@ -589,7 +655,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     if (expires !== undefined && expires < now())
       return {
         state: 'expired',
-        message: 'Open Claude Code to renew its sign-in',
+        message: 'Sign-in expired',
         ...(plan ? { plan } : {}),
         windows: [],
       }
@@ -599,7 +665,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     })
     if (reply.body === undefined)
       return {
-        ...failure(reply.status, 'Open Claude Code to renew its sign-in'),
+        ...failure(reply.status, 'Sign-in expired'),
         ...(plan ? { plan } : {}),
       }
     return {
@@ -675,7 +741,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         Authorization: `Bearer ${token}`,
         ...(account ? { 'ChatGPT-Account-Id': account } : {}),
       })
-      if (reply.body === undefined) return fromLogs('Open Codex to renew its sign-in')
+      if (reply.body === undefined) return fromLogs('Sign-in expired')
       const reading = parseCodexUsage(reply.body, now())
       return reading.windows.length > 0 ? reading : { ...fromLogs(''), ...pick(reading) }
     } catch {
@@ -721,20 +787,30 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
   }
 
   async function readOpenCode(): Promise<Reading> {
-    const key = openCodeKey()
-    if (!key) return { state: 'missing', message: 'Add an OpenCode key', windows: [] }
-    const reply = await getJson('https://opencode.ai/zen/go/v1/usage', {
-      Authorization: `Bearer ${key}`,
-    })
-    if (reply.body === undefined)
-      return reply.status === 404
-        ? {
-            state: 'error',
-            message: 'No OpenCode Go plan on this key',
-            windows: [],
-          }
-        : failure(reply.status, 'OpenCode rejected the key')
-    return { state: 'ok', windows: parseOpenCodeUsage(reply.body, now()) }
+    const keys = openCodeKeys()
+    if (keys.length === 0) return { state: 'missing', message: 'Add an OpenCode key', windows: [] }
+    const statuses: number[] = []
+    for (const key of keys) {
+      const reply = await getJson('https://opencode.ai/zen/go/v1/usage', {
+        Authorization: `Bearer ${key}`,
+      })
+      if (reply.body !== undefined)
+        return { state: 'ok', windows: parseOpenCodeUsage(reply.body, now()) }
+      statuses.push(reply.status)
+    }
+    // 403 and 404: a valid key of a workspace without Go. 401: no key here is a valid one.
+    if (statuses.some((status) => status === 403 || status === 404))
+      return { state: 'error', message: 'No OpenCode Go plan on this key', windows: [] }
+    if (statuses.every((status) => status === 401))
+      return {
+        state: 'expired',
+        message: 'OpenCode no longer accepts this key. Add a key from opencode.ai/console',
+        windows: [],
+      }
+    return failure(
+      statuses.at(-1) ?? 500,
+      'OpenCode no longer accepts this key. Add a key from opencode.ai/console'
+    )
   }
 
   const readers: Record<UsageLimitProvider, () => Promise<Reading>> = {
@@ -791,6 +867,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
           return {
             ...base,
             state: 'missing',
+            ...renewOffer(provider, 'missing'),
             message: missingText(provider),
             windows: [],
           }
@@ -805,6 +882,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         return {
           ...base,
           state: entry!.reading.state,
+          ...renewOffer(provider, entry!.reading.state),
           ...(entry!.reading.plan ? { plan: entry!.reading.plan } : {}),
           ...(entry!.reading.message ? { message: entry!.reading.message } : {}),
           windows: entry!.reading.windows,
@@ -812,6 +890,43 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         }
       })
     )
+  }
+
+  /** The sign-in button a row offers: only for a tool found here that can renew or sign in. */
+  function renewOffer(
+    provider: UsageLimitProvider,
+    state: UsageLimitState
+  ): { renew?: UsageLimitRenew } {
+    if (!(provider in RENEWABLE) || (state !== 'expired' && state !== 'missing')) return {}
+    if (!findCli(provider as RenewableProvider)) return {}
+    // Claude Code renews an expired token by itself; anything else needs its browser sign-in.
+    return { renew: provider === 'claude' && state === 'expired' ? 'renew' : 'sign_in' }
+  }
+
+  async function renew(provider: UsageLimitProvider) {
+    if (!(provider in RENEWABLE)) throw new Error('no sign-in for provider')
+    const cli = findCli(provider as RenewableProvider)
+    if (!cli) throw new Error('cli_not_found')
+    const fresh = async () => {
+      cache.delete(provider)
+      return (await fetchProvider(provider)).reading.state
+    }
+    if (provider === 'claude') {
+      // Claude Code refreshes its own token before any request, and keeps the new one where it
+      // keeps the old. One tiny answer on Haiku is the lightest request it makes.
+      if ((cache.get(provider)?.reading.state ?? 'expired') === 'expired') {
+        await runCli(
+          [cli, '-p', '--model', 'haiku', '--max-turns', '1', 'Reply OK'],
+          RENEW_TIMEOUT_MS
+        )
+        if ((await fresh()) === 'ok') return read()
+      }
+      await runCli([cli, 'auth', 'login'], SIGN_IN_TIMEOUT_MS)
+    } else {
+      await runCli([cli, 'login'], SIGN_IN_TIMEOUT_MS)
+    }
+    await fresh()
+    return read()
   }
 
   function sourceLabel(provider: UsageLimitProvider): string {
@@ -854,7 +969,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
     return read({ refresh: true })
   }
 
-  return { read, connect }
+  return { read, connect, renew }
 }
 
 /** `<userId>%3A%3A<token>`: the cookie cursor.com sets, rebuilt from the app's access token. */

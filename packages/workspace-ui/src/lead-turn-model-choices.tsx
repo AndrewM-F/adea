@@ -17,7 +17,7 @@ import {
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { DropdownMenuTrigger } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
-import { ChevronDown, CreditCard, Users } from 'lucide-solid'
+import { Brain, ChevronDown, CreditCard } from 'lucide-solid'
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 import { readCostLatencyPreference } from './cost-latency-preference'
 import { HarnessMark } from './harness-mark'
@@ -45,7 +45,7 @@ const effortOptions = (levels: readonly ApiModelThinkingLevel[] | undefined) =>
 
 /**
  * The lead conversation's model controls, drawn as compact dropdowns in the composer bar: the lead
- * model, the model delegated agents use, and who pays. A pick applies to the next saved message
+ * model, its reasoning effort, and who pays. A pick applies to the next saved message
  * only. It never changes workspace defaults or authorizes a model call: a payer pick is a request
  * Adea enforces at prepare, and the exact payer is still shown for review before the lead starts.
  */
@@ -128,11 +128,22 @@ function LeadTurnModelChoicesForClient(props: {
     }
     props.onChange(next)
   }
+  /**
+   * Sets the lead's reasoning effort. On the workspace default it pins the default's model with
+   * that effort for the next turn; "Harness default" drops the effort and keeps the model.
+   */
   const pickEffort = (role: Role, effort: string) => {
-    const chosen = props.choices[role]
-    const model = chosen && models().find((item) => choiceId(item.choice) === choiceId(chosen))
-    const level = model?.thinkingLevels?.find((item) => item === effort)
-    if (!model || !level) return
+    const model = effective(role)
+    if (!model) return
+    if (effort === DEFAULT) {
+      const chosen = props.choices[role]
+      if (!chosen?.thinkingLevel) return
+      const { thinkingLevel: _dropped, ...rest } = chosen
+      props.onChange({ ...props.choices, [role]: rest })
+      return
+    }
+    const level = model.thinkingLevels?.find((item) => item === effort)
+    if (!level) return
     props.onChange({ ...props.choices, [role]: { ...model.choice, thinkingLevel: level } })
   }
   /** The model the next lead turn asks for: the pick, else the workspace default. */
@@ -170,7 +181,6 @@ function LeadTurnModelChoicesForClient(props: {
       label: model.choice.providerModel,
       provider: providerName(model.provider),
       description: modelCostLatencyHint(model.costLatency) ?? model.accountRef,
-      ...(model.thinkingLevels ? { efforts: effortOptions(model.thinkingLevels)! } : {}),
     })),
     ...unready().map((model) => ({
       id: `unready:${model.id}`,
@@ -194,33 +204,13 @@ function LeadTurnModelChoicesForClient(props: {
         class="size-4"
       />
     )
-  const modelPicker = (role: Role) => (
-    <span
-      class="flex min-w-0 items-center"
-      title={role === 'lead' ? 'Lead model' : 'Model for delegated agents'}
-    >
-      {/* Delegated agents get their own mark, so this reads as a second role, not as effort. */}
-      <Show when={role === 'child'}>
-        <Users aria-hidden="true" class="text-muted-foreground ml-1.5 size-3.5 shrink-0" />
-      </Show>
-      <ModelSelector
-        label={role === 'lead' ? 'Lead model' : 'Model for delegated agents'}
-        providerIcon={providerIcon}
-        models={modelOptions(role)}
-        value={props.choices[role] ? choiceId(props.choices[role]!) : DEFAULT}
-        // Effort shows only for a model the lead's harness can run at more than one level.
-        {...(props.choices[role]?.thinkingLevel
-          ? { effort: props.choices[role]!.thinkingLevel }
-          : {})}
-        searchThreshold={0}
-        onChange={(id) => pick(role, id)}
-        onEffortChange={(effort) => pickEffort(role, effort)}
-        {...(!models().length && inventory.isFetching
-          ? { disabledReason: 'Checking models…' }
-          : {})}
-      />
-    </span>
-  )
+  // The same controls as the Dev chat composer: one model selector with each provider's mark, then
+  // Reasoning as its own pill with the Dev composer's icon. Delegated agents use the workspace's model for them
+  // (Settings › Agent models), so the composer has no second model selector.
+  const leadEfforts = () => effortOptions(effective('lead')?.thinkingLevels) ?? []
+  const leadEffort = () => props.choices.lead?.thinkingLevel
+  const leadEffortLabel = () =>
+    leadEfforts().find((option) => option.id === leadEffort())?.label ?? 'Harness default'
   return (
     <div
       role="group"
@@ -228,8 +218,44 @@ function LeadTurnModelChoicesForClient(props: {
       class="flex min-w-0 items-center gap-0.5"
     >
       <Show when={!props.payerOnly}>
-        {modelPicker('lead')}
-        {modelPicker('child')}
+        <ModelSelector
+          label="Lead model"
+          providerIcon={providerIcon}
+          models={modelOptions('lead')}
+          value={props.choices.lead ? choiceId(props.choices.lead) : DEFAULT}
+          searchThreshold={0}
+          onChange={(id) => pick('lead', id)}
+          {...(!models().length && inventory.isFetching
+            ? { disabledReason: 'Checking models…' }
+            : {})}
+        />
+        <Show when={leadEfforts().length > 0}>
+          <ComposerPicker
+            label="Reasoning"
+            text={leadEffortLabel()}
+            icon={<Brain aria-hidden="true" />}
+            active={Boolean(leadEffort())}
+          >
+            <DropdownMenuRadioGroup
+              value={leadEffort() ?? DEFAULT}
+              onChange={(value: unknown) => typeof value === 'string' && pickEffort('lead', value)}
+            >
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Reasoning</DropdownMenuLabel>
+                <DropdownMenuRadioItem closeOnSelect value={DEFAULT}>
+                  <OptionText name="Harness default" />
+                </DropdownMenuRadioItem>
+                <For each={leadEfforts()}>
+                  {(option) => (
+                    <DropdownMenuRadioItem closeOnSelect value={option.id}>
+                      <OptionText name={option.label} />
+                    </DropdownMenuRadioItem>
+                  )}
+                </For>
+              </DropdownMenuGroup>
+            </DropdownMenuRadioGroup>
+          </ComposerPicker>
+        </Show>
       </Show>
       <ComposerPicker
         label="Who pays"

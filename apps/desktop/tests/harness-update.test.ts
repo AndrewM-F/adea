@@ -26,6 +26,26 @@ describe('the update command for an install', () => {
     expect(update?.npmPackage).toBe('@openai/codex')
   })
 
+  test("bun's cache-linked and isolated globals update through bun too", () => {
+    // Codex as bun 1.3+ links it from its cache.
+    const codex = resolveHarnessUpdate({
+      executable:
+        '/Users/a/.bun/install/cache/links/@openai+codex@0.169.0-abc/node_modules/@openai/codex/bin/codex.js',
+      exists: (path) => path === '/Users/a/.bun/bin/bun',
+    })
+    expect(codex?.plan).toEqual({ manager: 'bun', command: 'bun add -g @openai/codex@latest' })
+    expect(codex?.argv[0]).toBe('/Users/a/.bun/bin/bun')
+    expect(codex?.npmPackage).toBe('@openai/codex')
+    // OpenCode in bun's isolated store: `.bun` is a folder, never a package.
+    const opencode = resolveHarnessUpdate({
+      executable:
+        '/Users/a/.bun/install/global/node_modules/.bun/@opencode+cli@2.3.0/node_modules/@opencode/cli/bin/opencode.exe',
+      exists: none,
+    })
+    expect(opencode?.plan).toEqual({ manager: 'bun', command: 'bun add -g @opencode/cli@latest' })
+    expect(opencode?.npmPackage).toBe('@opencode/cli')
+  })
+
   test('an npm global updates with the npm beside the Node that owns it', () => {
     const prefix = '/Users/a/.local/share/mise/installs/node/24.22.2'
     const update = resolveHarnessUpdate({
@@ -82,6 +102,13 @@ describe('the update command for an install', () => {
     expect(npmPackageOfPath('/x/node_modules/name/a.js')).toBe('name')
     expect(npmPackageOfPath('/x/node_modules/$(rm -rf)/a.js')).toBeUndefined()
     expect(npmPackageOfPath('/usr/local/bin/claude')).toBeUndefined()
+    expect(npmPackageOfPath('/x/node_modules/.pnpm/a@1/node_modules/a/bin/a')).toBe('a')
+    // The platform build a wrapper pulls in is updated through the wrapper.
+    expect(
+      npmPackageOfPath(
+        '/x/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/codex'
+      )
+    ).toBe('@openai/codex')
   })
 
   test('newer compares versions, not strings', () => {

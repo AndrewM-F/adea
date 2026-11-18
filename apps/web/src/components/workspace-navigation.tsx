@@ -208,6 +208,7 @@ import {
 import { readHomeLeadApprovals, type HomeLeadApproval } from '../lib/home-lead'
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
 import type { WorkspaceShellProps } from './workspace-shell'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 /** A greeting name: the label's first word, unless the label is an email address. */
 function homeFirstName(label: string | undefined): string | undefined {
@@ -466,7 +467,7 @@ const WorkspaceSettingsPanel = lazyComponent(
     import('@adea-ai/workspace-ui/workspace-settings').then(
       ({ WorkspaceSettingsPanel: Panel }) => Panel
     ),
-  { ssr: false, loading: () => <p role="status">Loading settings…</p> }
+  { ssr: false, loading: () => <LoadingIndicator label="Loading settings" /> }
 )
 
 // The name-only create dialog the top bar's workspace switcher and Settings
@@ -2084,7 +2085,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     >
       <Show when={settingsWorkspace()}>
         {(workspace) => (
-          <Suspense fallback={<p role="status">Loading settings…</p>}>
+          <Suspense fallback={<LoadingIndicator label="Loading settings" />}>
             <WorkspaceSettingsSection
               section={section}
               accountAuthenticated={props.account.authenticated}

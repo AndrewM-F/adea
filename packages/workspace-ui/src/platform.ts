@@ -636,6 +636,8 @@ export type UsageLimitAccount = Readonly<{
   acceptsKey: boolean
   hasKey: boolean
   state: 'ok' | 'off' | 'missing' | 'expired' | 'error'
+  /** The row's sign-in button: renew an expired sign-in, or sign in from scratch. */
+  renew?: 'renew' | 'sign_in'
   plan?: string
   message?: string
   windows: readonly UsageLimitWindow[]
@@ -650,6 +652,8 @@ export type UsageLimitsService = Readonly<{
     connected: boolean,
     key?: string | null
   ): Promise<readonly UsageLimitAccount[]>
+  /** Has the provider's own tool renew its sign-in, or open its browser sign-in. */
+  renew?(provider: UsageLimitProvider): Promise<readonly UsageLimitAccount[]>
 }>
 
 /** A service's command-line tool found on this machine: the company, and the command typed. */

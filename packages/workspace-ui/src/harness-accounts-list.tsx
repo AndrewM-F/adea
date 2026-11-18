@@ -1,12 +1,12 @@
 // The harnesses installed on this machine, in the order the person set: the top one starts new
 // sessions. Drag a row, or focus its handle and use the arrow keys, to reorder; "Make default"
-// lifts a row to the top. Each row shows the installed version, offers the update when a newer
-// one is published. Which API key a provider uses is chosen under Providers, not per harness.
+// lifts a row to the top. Each row shows the installed version and, only when a newer one is
+// published, a green "Update to <version>" button. Which API key a provider uses is chosen under Providers, not per harness.
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { GripVertical, RefreshCw } from 'lucide-solid'
+import { GripVertical } from 'lucide-solid'
 import { createSignal, For, Show } from 'solid-js'
 
 import type { HarnessAccountRow } from './connections-model'
@@ -131,50 +131,24 @@ export function HarnessAccountsList(props: {
                   </Show>
                 </div>
                 <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                  <Show when={props.onUpdate && row.update && row.outdated !== false}>
-                    <Show
-                      when={row.outdated}
-                      fallback={
-                        // The newest version is unknown (no registry lists it): the harness's own
-                        // updater decides whether there is anything to do.
-                        <ActionButton
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          tooltip={`Update · ${row.update!.command}`}
-                          aria-label={`Update ${row.displayName}`}
-                          data-harness-update={row.harnessId}
-                          disabled={props.busy}
-                          onClick={() => props.onUpdate?.(row)}
-                        >
-                          <Show
-                            when={props.updating === row.harnessId}
-                            fallback={<RefreshCw aria-hidden="true" />}
-                          >
-                            <Spinner aria-hidden="true" />
-                          </Show>
-                        </ActionButton>
-                      }
+                  {/* Only an install with a newer published version offers an update: an up-to-date
+                      one, or one whose newest version is unknown, shows nothing here. */}
+                  <Show when={props.onUpdate && row.update && row.outdated === true}>
+                    <ActionButton
+                      type="button"
+                      size="sm"
+                      variant="success"
+                      tooltip={`${row.version} → ${row.latestVersion} · ${row.update!.command}`}
+                      aria-label={`Update ${row.displayName} to ${row.latestVersion}`}
+                      data-harness-update={row.harnessId}
+                      disabled={props.busy}
+                      onClick={() => props.onUpdate?.(row)}
                     >
-                      <ActionButton
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        tooltip={`${row.version} → ${row.latestVersion} · ${row.update!.command}`}
-                        aria-label={`Update ${row.displayName} to ${row.latestVersion}`}
-                        data-harness-update={row.harnessId}
-                        disabled={props.busy}
-                        onClick={() => props.onUpdate?.(row)}
-                      >
-                        <Show
-                          when={props.updating === row.harnessId}
-                          fallback={<RefreshCw aria-hidden="true" />}
-                        >
-                          <Spinner aria-hidden="true" />
-                        </Show>
-                        Update
-                      </ActionButton>
-                    </Show>
+                      <Show when={props.updating === row.harnessId}>
+                        <Spinner label={false} />
+                      </Show>
+                      Update to {row.latestVersion}
+                    </ActionButton>
                   </Show>
                   <Show when={index() > 0}>
                     <Button

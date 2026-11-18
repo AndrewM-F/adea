@@ -15,7 +15,6 @@ import {
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
-import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createEffect, createMemo } from 'solid-js'
 
 import {
@@ -27,6 +26,7 @@ import { projectWorkspaceNavigation, reconcileWorkspaceChannelSelection } from '
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { requestNewConversation } from './new-conversation-intent'
 import { useViewActive } from './view-active'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 export function VirtualRoomControls(props: {
   client?: AgentHqApiClient
@@ -187,7 +187,7 @@ export function VirtualRoomControls(props: {
     if (bootstrap.isPending)
       return (
         <div class="px-3">
-          <EmptyDescription role="status">Loading workspace…</EmptyDescription>
+          <LoadingIndicator label="Loading workspace" />
         </div>
       )
     return undefined

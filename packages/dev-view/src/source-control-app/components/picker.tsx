@@ -10,6 +10,7 @@ import { For, Show, createSignal, type JSX } from 'solid-js'
 
 import { createReadResource } from '../resource'
 import { errorText } from '../client'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 export type PickerOption = Readonly<{ value: string; hint?: string }>
 
@@ -79,7 +80,7 @@ export function Picker(props: {
           <div class="dev-scm-picker__list" role="group" aria-label={`Choose ${props.noun}`}>
             {/* A refetch keeps the rendered list mounted and updates it in
                 place: `options()` holds the previous page while `loading`, so
-                the Loading… caption is only for the first load — swapping the
+                the loading indicator is only for the first load — swapping the
                 menu for it on every keystroke read as the menu flickering. */}
             <Show when={options.error}>
               <span class="dev-scm-caption" role="alert">
@@ -99,7 +100,7 @@ export function Picker(props: {
               when={!options.error && options() !== undefined}
               fallback={
                 <Show when={!options.error}>
-                  <span class="dev-scm-caption">Loading…</span>
+                  <LoadingIndicator label="Loading" />
                 </Show>
               }
             >

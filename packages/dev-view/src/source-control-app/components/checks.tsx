@@ -8,6 +8,7 @@ import type { GitHubCheck, GitHubCommitSummary } from '@adea-ai/types/dev-runtim
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
@@ -245,11 +246,10 @@ export function ChecksView(props: {
               ]
                 .filter(Boolean)
                 .join(', ') ||
-                (checks.error
-                  ? 'Checks unavailable'
-                  : checks.loading
-                    ? 'Loading checks…'
-                    : 'No checks')}
+                (checks.error ? 'Checks unavailable' : checks.loading ? 'Checks' : 'No checks')}
+              <Show when={checks.loading && !checks.error}>
+                <Spinner size="sm" class="ml-2 inline-block align-middle" label="Loading checks" />
+              </Show>
             </Heading>
             <span class="dev-scm-caption">
               On <span class="dev-scm-mono">{shortSha(sha())}</span>

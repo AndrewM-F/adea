@@ -93,6 +93,12 @@ export type HarnessFamilySpec = Readonly<{
    */
   authMarkers: readonly string[]
   /**
+   * macOS Keychain items (by service name) that mean the harness is signed in, for a harness that
+   * keeps its sign-in there instead of in a marker file. Only the item's existence is checked; its
+   * secret is never read, so no Keychain prompt appears.
+   */
+  authKeychainServices?: readonly string[]
+  /**
    * The harness signs in by itself (in its terminal, or through ACP `authenticate`) and keeps no
    * marker Adea can observe: it classifies `auth: 'ready'` so it is offered, and its own first run
    * asks for the sign-in it needs.
@@ -147,6 +153,8 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     absolutePaths: ['/opt/homebrew/bin', '/usr/local/bin'],
     versionArgv: ['--version'],
     authMarkers: ['.claude/.credentials.json'],
+    // On macOS Claude Code keeps its sign-in in the Keychain, not in the file above.
+    authKeychainServices: ['Claude Code-credentials'],
     capabilities: ['native', 'models', 'slash_commands', 'resume'],
     // The stream driver waits for Claude to exit when a run is stopped. It does not map Claude's
     // usage figures, so no `usage`.

@@ -20,11 +20,12 @@ test.afterAll(async () => {
   await harness?.close()
 })
 
-type PickerLabel = 'Lead model' | 'Model for delegated agents' | 'Who pays'
+type PickerLabel = 'Lead model' | 'Who pays'
 
 /**
- * The composer-bar control for a role. The model roles are the shared ModelSelector, a group named
+ * The composer-bar control for a role. The lead model is the shared ModelSelector, a group named
  * for the role whose trigger reads "Model: <current pick>"; Who pays is a pill named "Who pays: <pick>".
+ * Delegated agents use the workspace's model for them, so the composer has no picker for it.
  */
 const picker = (page: Page, label: PickerLabel) =>
   label === 'Who pays'
@@ -44,24 +45,22 @@ async function pick(page: Page, label: PickerLabel, name: string) {
 }
 
 // Scripted HTTP tests real chooser/composer/client transport, independently of CP execution.
-test('distinct role choices reach canonical admission and lost-ACK retry keeps the same refs', async ({
+test('a lead choice reaches canonical admission and lost-ACK retry keeps the same ref', async ({
   page,
 }) => {
   await page.goto(url)
   await pick(page, 'Lead model', 'model-a')
-  await pick(page, 'Model for delegated agents', 'model-b')
+  // One model selector only: delegated agents follow the workspace default.
+  await expect(page.getByRole('group', { name: 'Model for delegated agents' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Saved choices')).toHaveText(
-    JSON.stringify({
-      lead: { selectionRef: `msel_${'a'.repeat(32)}`, selectionRevision: 1 },
-      child: { selectionRef: `msel_${'b'.repeat(32)}`, selectionRevision: 1 },
-    })
+    JSON.stringify({ lead: { selectionRef: `msel_${'a'.repeat(32)}`, selectionRevision: 1 } })
   )
   await expect(page.getByLabel('Message posts')).toHaveText('1')
-  await expect(page.getByLabel('Selection resolutions')).toHaveText('2')
+  await expect(page.getByLabel('Selection resolutions')).toHaveText('1')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Message posts')).toHaveText('2')
-  await expect(page.getByLabel('Selection resolutions')).toHaveText('2')
+  await expect(page.getByLabel('Selection resolutions')).toHaveText('1')
   await expect(page.getByRole('textbox')).toHaveValue('Unsent lead question')
 })
 test('revoked choice blocks before message admission and retains the independent draft', async ({
@@ -77,21 +76,11 @@ test('revoked choice blocks before message admission and retains the independent
   await expect(page.getByRole('textbox')).toHaveValue('Unsent lead question')
 })
 
-test('child-only override stays separate and audience invalidation resets choices without losing draft', async ({
-  page,
-}) => {
+test('audience invalidation resets choices without losing draft', async ({ page }) => {
   await page.goto(url)
-  await pick(page, 'Model for delegated agents', 'model-b')
-  await page.getByRole('button', { name: 'Send message', exact: true }).click()
-  await expect(page.getByLabel('Saved choices')).toHaveText(
-    JSON.stringify({ child: { selectionRef: `msel_${'b'.repeat(32)}`, selectionRevision: 1 } })
-  )
-  await expect(page.getByLabel('Selection resolutions')).toHaveText('1')
+  await pick(page, 'Lead model', 'model-b')
   await page.getByRole('button', { name: 'Invalidate audience', exact: true }).click()
   await expect(picker(page, 'Lead model')).toHaveAccessibleName('Model: Workspace default')
-  await expect(picker(page, 'Model for delegated agents')).toHaveAccessibleName(
-    'Model: Workspace default'
-  )
   await expect(page.getByRole('textbox')).toHaveValue('Unsent lead question')
 })
 
@@ -235,22 +224,19 @@ test('choosing any payer again sends none', async ({ page }) => {
   await expect(page.getByLabel('Saved payer')).toHaveText('null')
 })
 
-test('a model that can think harder offers effort, and the chosen level goes with the lead pick', async ({
+test('a model that can think harder offers Reasoning, and the chosen level goes with the lead pick', async ({
   page,
 }) => {
   await page.goto(`${url}?effort`)
-  const lead = page.getByRole('group', { name: 'Lead model', exact: true })
-  // The workspace default and a model with no levels offer no effort control.
-  await expect(lead.getByRole('button')).toHaveCount(1)
-  await pick(page, 'Model for delegated agents', 'model-b')
-  await expect(
-    page.getByRole('group', { name: 'Model for delegated agents', exact: true }).getByRole('button')
-  ).toHaveCount(1)
-  await lead.getByRole('button').click()
-  await option(page, 'model-a').click()
-  await expect(lead.getByRole('button')).toHaveCount(2)
-  await lead.getByRole('button').nth(1).click()
+  const reasoning = page.getByRole('button', { name: /^Reasoning: / })
+  // A model with no levels offers no Reasoning pill.
+  await pick(page, 'Lead model', 'model-b')
+  await expect(reasoning).toHaveCount(0)
+  await pick(page, 'Lead model', 'model-a')
+  await expect(reasoning).toHaveAccessibleName('Reasoning: Harness default')
+  await reasoning.click()
   await page.getByRole('menuitemradio', { name: 'High' }).click()
+  await expect(reasoning).toHaveAccessibleName('Reasoning: High')
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
-  await expect(page.getByLabel('Resolved efforts')).toHaveText('lead:high,child:default')
+  await expect(page.getByLabel('Resolved efforts')).toHaveText('lead:high')
 })

@@ -328,3 +328,12 @@
   align-items: center;
   gap: 0.5rem;
 }
+
+/* The loading layout: the skeleton keeps the page's own gaps, and its shimmer runs in step with the
+   page clock (app.tsx, shimmerPhase) so a skeleton that replaces another never restarts the sweep. */
+.dev-usage__skeleton {
+  display: contents;
+}
+.dev-usage__skeleton [data-slot='skeleton'] {
+  animation-delay: var(--usage-shimmer-phase, 0ms);
+}
