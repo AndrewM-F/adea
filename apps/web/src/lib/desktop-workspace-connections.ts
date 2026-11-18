@@ -21,6 +21,7 @@ import {
   decodeHarnessAccountProfile,
   decodeWorkspaceConnections,
 } from '@adea-ai/types/dev-runtime-registry-dto'
+import { decodeHarnessInstallStatus } from '@adea-ai/types/dev-runtime'
 import type { WorkspaceConnectionsService } from '@adea-ai/workspace-ui/platform'
 
 /** Bounded page walk: a device vault and profile store are small by design. */
@@ -139,6 +140,12 @@ export function createDesktopWorkspaceConnectionsService(
         decodeWorkspaceConnections,
         await execute('dev.harness.update', { harnessId: input.harnessId })
       )
+    },
+    installHarness: {
+      install: async (harnessId) =>
+        decodeHarnessInstallStatus(await execute('dev.harness.install', { harnessId })),
+      status: async (harnessId) =>
+        decodeHarnessInstallStatus(await execute('dev.harness.installStatus', { harnessId })),
     },
   })
 }

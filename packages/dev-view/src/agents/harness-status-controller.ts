@@ -10,7 +10,6 @@ import type {
   HarnessDeviceDefault,
   HarnessPreference,
   HarnessRun,
-  ManagedPiStatus,
   RuntimeConnectionInventorySnapshot,
 } from '@adea-ai/types/dev-runtime'
 import { createMemo, createSignal, onCleanup } from 'solid-js'
@@ -217,31 +216,6 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
     },
     sameKey
   )
-  const [managedPi] = createShownResource(
-    staticKey,
-    async ({ key }) => {
-      const fence = fenceFor(key)
-      if (!fence) return undefined
-      return guarded(
-        key!,
-        'the managed Pi status',
-        async () => {
-          const status = await readDevUtilityCommand<ManagedPiStatus>(
-            fence,
-            'dev.harness.managedPiStatus',
-            {}
-          )
-          return {
-            status:
-              status && sameDevUtilityScope(status.scope, fence.context.scope) ? status : undefined,
-          }
-        },
-        { status: undefined }
-      )
-    },
-    sameKey
-  )
-
   const currentPreferences = (): readonly HarnessPreference[] =>
     preferences()?.contextKey === contextKey()
       ? (preferences()?.items ?? []).filter(
@@ -250,15 +224,12 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
             (preference.projectId === undefined || preference.projectId === context().projectId)
         )
       : []
-  const currentManagedPi = () =>
-    managedPi()?.contextKey === contextKey() ? managedPi()?.status : undefined
   const currentDeviceDefault = (): HarnessDeviceDefault | undefined =>
     deviceDefault()?.contextKey === contextKey() ? deviceDefault()?.value : undefined
   const inventoryRows = createMemo(() =>
     buildHarnessInventoryRows({
       inventory: inventory()?.contextKey === contextKey() ? inventory()?.snapshot : undefined,
       preferences: currentPreferences(),
-      managedPi: currentManagedPi(),
       deviceDefaultFamily: currentDeviceDefault()?.family,
     })
   )
@@ -267,19 +238,16 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
       rows: inventoryRows(),
       preferences: currentPreferences(),
       deviceDefaultFamily: currentDeviceDefault()?.family,
-      managedPi: currentManagedPi(),
     })
   )
 
   // Each failed read says so in the pane, once, with a single retry.
   const readErrors = createMemo((): readonly string[] => {
     const key = contextKey()
-    const failures = [runs(), preferences(), inventory(), deviceDefault(), managedPi()].flatMap(
-      (read) => {
-        const result = read as { contextKey?: string; failure?: string } | undefined
-        return result?.contextKey === key && result?.failure !== undefined ? [result.failure] : []
-      }
-    )
+    const failures = [runs(), preferences(), inventory(), deviceDefault()].flatMap((read) => {
+      const result = read as { contextKey?: string; failure?: string } | undefined
+      return result?.contextKey === key && result?.failure !== undefined ? [result.failure] : []
+    })
     return [...new Set(failures)]
   })
   const inventoryChecked = () =>
@@ -380,7 +348,6 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
           )
         : [],
     preferences: currentPreferences,
-    managedPi: currentManagedPi,
     inventoryRows,
     inventoryChecked,
     defaultSummary,

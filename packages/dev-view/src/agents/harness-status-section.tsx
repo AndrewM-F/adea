@@ -1,7 +1,7 @@
 /*
  * Agents pane status section (#400): binds the harness controller (canonical
- * run records, the preference overlay, the inventory, the device default and
- * the managed-Pi status read through the gate) to the pure HarnessStatusPane.
+ * run records, the preference overlay, the inventory and the device default
+ * read through the gate) to the pure HarnessStatusPane.
  * The section owns no authority and fabricates nothing: an unavailable
  * runtime renders the typed state, and empty runs render idle.
  */
@@ -37,7 +37,6 @@ export function HarnessStatusSection(props: HarnessStatusSectionProps) {
         <HarnessStatusPane
           runs={harness.runs()}
           preferences={harness.preferences()}
-          managedPi={harness.managedPi()}
           inventoryRows={harness.inventoryRows()}
           inventoryChecked={harness.inventoryChecked()}
           readErrors={harness.readErrors()}

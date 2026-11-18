@@ -39,7 +39,7 @@ import {
 } from '../shell/src/dev-runtime/channel/identity'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
-import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
+import { testPiHostOptions, waitForPiReady } from './fixtures/pi-install'
 import { startTestCore, writeStdinRecorder, type TestCore } from './fixtures/real-core'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import {
@@ -166,10 +166,7 @@ async function boot(options: { recorder?: boolean } = {}) {
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createTestManagedPiDriver({
-      scope: SCOPE_A,
-      installRoot: join(dataDir, 'managed-pi-install'),
-    }),
+    ...testPiHostOptions(join(dataDir, 'pi-install')),
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
 
@@ -262,7 +259,10 @@ async function readySession(shell: Boot): Promise<{ id: string; generation: numb
       })
     )
   ) as unknown as { id: string; generation: number }
-  okValue(await shell.execute(commandFor('dev.harness.managedPiInstall', {})))
+  okValue(await shell.execute(commandFor('dev.harness.install', { harnessId: 'pi' })))
+  await waitForPiReady(() =>
+    shell.execute(commandFor('dev.harness.installStatus', { harnessId: 'pi' }))
+  )
   return session
 }
 
@@ -271,7 +271,7 @@ function launchCommand(
   session: { id: string; generation: number },
   options: { initialPrompt?: string; attachTerminal?: boolean } = {}
 ): DevCommand {
-  const installationId = shell.host.harness!.managedPi.status().installationId!
+  const installationId = shell.host.harness!.installer.status('pi').installationId!
   return commandFor(
     'dev.session.launchHarness',
     {
@@ -363,7 +363,7 @@ describe('the provider key stays off every observable surface', () => {
     )
     // The harness records its environment (so the key provably arrived) and prints a banner
     // so the terminal screen is not empty.
-    const executable = shell.host.harness!.managedPi.status().executableIdentity!
+    const executable = join(shell.dataDir, 'pi-install', 'bin', 'pi')
     writeFileSync(
       executable,
       `#!/bin/sh\necho pi-seam-banner\nenv > '${envDump}.tmp' && mv '${envDump}.tmp' '${envDump}'\nexec sleep 300\n`,

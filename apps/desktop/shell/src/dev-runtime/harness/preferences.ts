@@ -2,18 +2,19 @@
 //
 // The user-expressed preference overlay on a runtime node, plus the
 // resolution order the launch transaction consumes. Owner decision
-// (2026-09-16): on a CLEAN desktop — no stored preference of any kind — the
-// effective list synthesizes managed Pi as the enabled global default.
+// (2026-09-16, revised 2026-11-18): on a CLEAN desktop — no stored preference
+// of any kind — the effective list synthesizes the person's own Pi, when one
+// is installed, as the enabled global default. ADEA bundles no harness.
 // Discovered user-installed harnesses enter the ordering only through user
 // action (enable / reorder / set-default), and reset-to-discovered clears the
-// stored overlay so the managed-Pi-first projection returns.
+// stored overlay so the Pi-first projection returns.
 //
 // Preferences reference installations by stable ID and never store credential
 // values — there is no credential field in the model. A disabled preference
 // is never auto-launched. An explicit default (project, then global) is
 // AUTHORITATIVE: when the installation it names exists but is not
 // launch-eligible, resolution refuses with the typed reason instead of
-// silently launching a different harness. The managed-Pi root default applies
+// silently launching a different harness. The Pi root default applies
 // only when the user expressed no global default.
 import { join } from 'node:path'
 
@@ -49,7 +50,7 @@ export type HarnessPreferenceAuthority = Readonly<{
   clear(projectId?: string): void
   /**
    * Resolves the launch candidate: an explicit project default, then an
-   * explicit global default, then the managed-Pi root default. `undefined`
+   * explicit global default, then the Pi root default. `undefined`
    * means nothing is launchable — the caller reports the typed gap.
    */
   resolveDefault(projectId: string | undefined): PreferenceResolution | undefined
@@ -63,9 +64,9 @@ export type HarnessPreferenceAuthority = Readonly<{
 export function createHarnessPreferenceAuthority(input: {
   dataDir: string
   scope: Scope
-  /** The root-default anchor: the person's own Pi when installed, else the ready managed Pi. */
+  /** The root-default anchor: the person's own Pi when installed. */
   rootInstallationId: () => string | undefined
-  /** True when the device-wide default names a family. The managed-Pi root
+  /** True when the device-wide default names a family. The Pi root
    * default then yields to it (the register resolves the family to an
    * installation), so the effective list never shows both as the default. */
   deviceDefaultActive?: () => boolean

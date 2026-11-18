@@ -31,8 +31,6 @@
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*",
     "@adea-ai/runtime-gateway-protocol": "1.18.0",
-    "@adea-ai/types": "workspace:*",
-    "tar": "7.5.22",
-    "yauzl": "3.4.0"
+    "@adea-ai/types": "workspace:*"
   }
 }

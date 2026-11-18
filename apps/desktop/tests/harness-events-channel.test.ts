@@ -42,7 +42,7 @@ import {
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { encodeStreamFrame, parseStreamFrame } from '../shell/src/dev-runtime/channel/wire'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
-import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
+import { testPiHostOptions, waitForPiReady } from './fixtures/pi-install'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { commandFor, okValue } from './fixtures/dev-runtime-commands'
 
@@ -146,10 +146,7 @@ beforeAll(async () => {
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createTestManagedPiDriver({
-      scope: SCOPE_A,
-      installRoot: join(dataDir, 'managed-pi-install'),
-    }),
+    ...testPiHostOptions(join(dataDir, 'pi-install')),
     streamReplayLimit: REPLAY_LIMIT,
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
@@ -330,7 +327,12 @@ describe('runtime-events-v1 over the channel gateway (#400 residue)', () => {
           })
         )
       ) as unknown as { id: string; generation: number }
-      okValue(await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {})))
+      okValue(
+        await channel.execute(commandFor('dev.harness.install', SCOPE_A, { harnessId: 'pi' }))
+      )
+      await waitForPiReady(() =>
+        channel.execute(commandFor('dev.harness.installStatus', SCOPE_A, { harnessId: 'pi' }))
+      )
       okValue(
         await channel.execute(
           commandFor(
@@ -631,7 +633,10 @@ describe('runtime-events-v1 over the channel gateway (#400 residue)', () => {
         })
       )
     ) as unknown as { id: string; generation: number }
-    okValue(await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {})))
+    okValue(await channel.execute(commandFor('dev.harness.install', SCOPE_A, { harnessId: 'pi' })))
+    await waitForPiReady(() =>
+      channel.execute(commandFor('dev.harness.installStatus', SCOPE_A, { harnessId: 'pi' }))
+    )
     const run = okValue(
       await channel.execute(
         commandFor(

@@ -18,7 +18,6 @@
 }
 
 .dev-onboarding__message,
-.dev-onboarding__install,
 .dev-onboarding__notice {
   margin: 0;
 }
@@ -27,13 +26,6 @@
   font-family: var(--font-content, var(--font-sans));
   font-size: var(--text-content);
   line-height: 1.5;
-}
-
-.dev-onboarding__install {
-  padding-block: 0.5rem;
-  border-block: 1px solid var(--border);
-  color: var(--muted-foreground);
-  font-size: var(--text-sm);
 }
 
 .dev-onboarding__actions {

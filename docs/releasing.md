@@ -176,8 +176,7 @@ carry the `dev.adea.cli` identity, so the desktop updater never accepts one.
 - `release:qualify` then runs the framework's installer qualification with the CEF
   renderer: it installs into an isolated profile, launches the installed app
   offline and requires the visible recovery surface (`offlinePolicy`), allowing
-  only the reads listed in `offlineExpectedReads`. The pinned managed-Pi entries
-  cover supported targets; each installer uses its own target's archive.
+  only the reads listed in `offlineExpectedReads`.
 
 Then the descriptors are signed with the update key (`DESKTOP_UPDATE_SIGNING_KEY_B64`) and the
 inspected bytes are published. There is no merge request installer lane.
@@ -255,8 +254,7 @@ data folder with the app's own Bun the first time the user turns Usage on. Renov
 files as an ordinary npm dependency in its own `ccusage` group; the `bundled-pins` job installs them
 frozen and runs the binary.
 
-Managed Pi uses the standalone release pins in
-`apps/desktop/shell/src/dev-runtime/harness/managed-pi-pin.json`. The updater checks the
-upstream checksums and refreshes the executable and resource-tree digests. macOS and Linux
-payloads contain the pinned archive. Managed Pi is unsupported on Windows: Windows payloads
-contain no managed Pi archive, and release inspection enforces that contract.
+No harness is bundled. Pi, Claude Code, Codex and the others install from the dev view or
+Settings with each project's own official installer (the list is
+`packages/types/src/harness-catalog.ts`), so a release payload carries no harness archive and no
+harness pin.

@@ -19,7 +19,7 @@ export type DesktopFirstRunResolution = Readonly<{
 
 type ResolutionInput = Readonly<{
   temporary: boolean
-  managedPi: FirstRunFacts['managedPi']
+  harness: FirstRunFacts['harness']
   projection: DevWorkspaceProjection
   worktrees: readonly DesktopFirstRunWorktree[]
   agents: readonly AgentSummary[]
@@ -83,7 +83,7 @@ export function resolveDesktopFirstRun(input: ResolutionInput): DesktopFirstRunR
   return {
     facts: {
       identity: input.temporary ? 'guest' : 'signed_in',
-      managedPi: input.managedPi,
+      harness: input.harness,
       modelAccess: 'byok',
       projectReady,
       ...(project !== undefined && !projectReady ? { repositoryReady: true } : {}),

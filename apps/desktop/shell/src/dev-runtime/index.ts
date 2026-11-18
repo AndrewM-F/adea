@@ -58,7 +58,7 @@ import type { CheckpointRestoreAdapter } from './harness/checkpoints'
 import type { AcpLaneDriver } from './harness/acp-lane'
 import type { MemoryStore } from '../memory/store'
 import type { MemoryAgentTrace } from '../memory/provenance'
-import type { ManagedPiDriver } from './harness/managed-pi-driver'
+import type { HarnessInstallRunner } from './harness/install'
 import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './terminal/register'
 import type { ShellDetectionDeps } from './terminal/shells'
 import { createMachineRoots } from '../herdr-core/machine-roots'
@@ -228,29 +228,10 @@ export type CreateDevRuntimeHostInput = {
   publish?: (event: string, payload: unknown) => void
   /** Test seams: inject constructed subsystems instead of production ones. */
   worktreeService?: WorktreeService
-  /** Overrides the managed Pi driver (#31; tests inject scripted archives). */
-  managedPi?: ManagedPiDriver
-  /**
-   * #31: overrides the DEFAULT managed Pi driver's archive source chain
-   * (tests script bundled/cache/network sources without replacing the
-   * driver). Ignored when `managedPi` is injected.
-   */
-  managedPiArchiveResolver?: (version: string) => Promise<Uint8Array | null>
+  /** Overrides the harness installer runner (tests script it; production runs the official installer). */
+  harnessInstallRunner?: HarnessInstallRunner
   /** Overrides the harness attach replay bound (tests only; production replays the newest 500). */
   streamReplayLimit?: number
-  /**
-   * #31: the fire-and-forget managed-Pi boot warm. When true, the composition
-   * runs one discovery scan and, only when it finds no harness on this
-   * machine (or the managed Pi is already installed), starts ONE best-effort
-   * `ensureInstalled` after the harness register is up (single-flight inside the driver dedupes it with any explicit install
-   * command): on a clean supported desktop the managed Pi becomes ready with
-   * no manual step, and every failure mode — no source, network refused,
-   * checksum mismatch, version drift — is recorded as the driver's typed
-   * durable failure state while the shell boots unaffected. The warm never
-   * runs for an injected driver (a scripted test driver must never fetch),
-   * and the shell must never await it.
-   */
-  managedPiAutoInstall?: boolean
   /**
    * M10 #30: the discovery sources the explicit rescan
    * (`dev.harness.inventoryRefresh`) probes. The shipped shell passes the
@@ -719,10 +700,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           projectSession?.getCheckpointRestoreCommit(restoreId),
         publish,
         ...(input.gateway ? { gateway: input.gateway } : {}),
-        ...(input.managedPi ? { managedPi: input.managedPi } : {}),
-        ...(input.managedPiArchiveResolver
-          ? { managedPiArchiveResolver: input.managedPiArchiveResolver }
-          : {}),
+        ...(input.harnessInstallRunner ? { harnessInstallRunner: input.harnessInstallRunner } : {}),
         ...(input.acpDriver
           ? {
               acpDriver: withGitButlerSessions(input.acpDriver, {
@@ -774,13 +752,6 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         })
       : undefined
   attachmentReader = attachments
-  // #31 consumer zero-config: the opted-in boot warm never breaks the boot —
-  // it is fire-and-forget, its every failure mode is a typed durable driver
-  // state, and it is skipped entirely for a scripted (injected) driver. It
-  // installs the managed Pi only on a machine with no harness of its own.
-  if (harness && input.managedPiAutoInstall === true && !input.managedPi) {
-    void harness.warmManagedPiWhenNoHarness()
-  }
 
   const browserDevices = registerBrowserDeviceRuntime({
     authority: input.authority,

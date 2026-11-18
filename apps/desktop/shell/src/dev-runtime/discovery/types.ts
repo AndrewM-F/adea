@@ -73,9 +73,9 @@ export type HarnessSourceReport = Readonly<{
   diagnostics: readonly DiscoveryDiagnostic[]
 }>
 
-// A discovery source is one driver's observation pass. The managed Pi driver
-// (M10 #31) and the ACP driver (M10 #32) plug in here; the built-in local
-// source covers user-managed executable detection.
+// A discovery source is one driver's observation pass. The ACP driver
+// (M10 #32) plugs in here; the built-in local source covers user-managed
+// executable detection.
 export type HarnessDiscoverySource = Readonly<{
   driverId: string
   driverVersion: string

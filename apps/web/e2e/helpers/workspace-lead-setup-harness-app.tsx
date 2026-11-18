@@ -12,6 +12,10 @@ import {
 import { markWorkspaceLeadChanged } from '../../../../packages/workspace-ui/src/workspace-lead-revision'
 import { WorkspaceLeadStatus } from '../../../../packages/workspace-ui/src/workspace-lead-status'
 
+/** A harness install that is already done, for a host whose harness is ready. */
+const readyHarness = (harnessId: string) =>
+  ({ harnessId, state: 'ready', observedAt: new Date().toISOString() }) as never
+
 type Lead = Record<string, unknown> | null
 type Fixture = {
   lead: Lead
@@ -214,7 +218,7 @@ for (const [workspaceId, ws] of Object.entries(workspaces))
 
 const facts: FirstRunFacts = {
   identity: 'signed_in',
-  managedPi: { state: 'ready' },
+  harness: { state: 'ready' },
   modelAccess: 'byok',
   projectReady: true,
   agentProfileReady: true,
@@ -223,7 +227,8 @@ const facts: FirstRunFacts = {
 let conversations = 0
 let signIns = 0
 const port = {
-  installManagedPi: async () => ({ state: 'ready' as const }),
+  installHarness: async (harnessId: string) => readyHarness(harnessId),
+  harnessInstallStatus: async (harnessId: string) => readyHarness(harnessId),
   createConversation: async (): Promise<FirstRunConversation> => ({
     runtimeSessionId: `direct-${conversations + 1}`,
   }),

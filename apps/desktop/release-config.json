@@ -19,14 +19,7 @@
     "marker": "Couldn’t reach ADEA.",
     "path": "/api/workspaces/bootstrap"
   },
-  "offlineExpectedReads": [
-    "https://adea.dev/releases/adea/channels/stable.json",
-    "https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-darwin-arm64.tar.gz",
-    "https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-darwin-x64.tar.gz",
-    "https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-linux-arm64.tar.gz",
-    "https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-linux-x64.tar.gz",
-    "https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-windows-x64.zip"
-  ],
+  "offlineExpectedReads": ["https://adea.dev/releases/adea/channels/stable.json"],
   "platforms": {
     "macos-arm64": ["Adea-{tag}-macos-arm64.dmg", "Adea-{tag}-macos-arm64.app.tar.zst"],
     "windows-x64": ["Adea-{tag}-windows-x64-Setup.zip", "Adea-{tag}-windows-x64.tar.zst"],

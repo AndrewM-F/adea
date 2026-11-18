@@ -42,7 +42,7 @@ import {
   writeStdinRecorder,
   type TestCore,
 } from './fixtures/real-core'
-import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
+import { testPiHostOptions, waitForPiReady } from './fixtures/pi-install'
 import type {
   AcpLaneDriver,
   AcpPromptDeliveryResult,
@@ -226,10 +226,7 @@ async function boot(
     shellDetection: testShellDetection(recorder.shell),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createTestManagedPiDriver({
-      scope: SCOPE_A,
-      installRoot: join(dataDir, 'managed-pi-install'),
-    }),
+    ...testPiHostOptions(join(dataDir, 'pi-install')),
     ...(options.acpDriver ? { acpDriver: options.acpDriver } : {}),
     checkpointRestoreAdapter: options.checkpointRestoreAdapter,
     checkpointRestoreTimeoutMs: options.checkpointRestoreTimeoutMs,
@@ -308,10 +305,14 @@ function sessionResource(session: { id: string; generation: number }) {
   return { kind: 'runtime_session', id: session.id, generation: session.generation }
 }
 
-/** Registers the project, creates a session, installs managed Pi. */
+/**
+ * Registers the project, creates a session, installs Pi. A test that seeded its own installation
+ * skips the install, whose rescan would replace the seeded inventory.
+ */
 async function sessionReady(
   shell: Awaited<ReturnType<typeof boot>>,
-  channel: Awaited<ReturnType<ReturnType<typeof boot>['openChannel']>>
+  channel: Awaited<ReturnType<ReturnType<typeof boot>['openChannel']>>,
+  options: { installPi?: boolean } = {}
 ) {
   shell.host().projectSession?.upsertProject({
     id: PROJECT_ID,
@@ -329,7 +330,11 @@ async function sessionReady(
       })
     )
   ) as unknown as { id: string; generation: number }
-  okValue(await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {})))
+  if (options.installPi === false) return created
+  okValue(await channel.execute(commandFor('dev.harness.install', SCOPE_A, { harnessId: 'pi' })))
+  await waitForPiReady(() =>
+    channel.execute(commandFor('dev.harness.installStatus', SCOPE_A, { harnessId: 'pi' }))
+  )
   return created
 }
 
@@ -397,7 +402,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
       await createTerminal(shell, channel, session.id)
-      const installation = shell.host().harness!.managedPi.status().installationId!
+      const installation = shell.host().harness!.installer.status('pi').installationId!
       okValue(
         await channel.execute(
           launchCommand(
@@ -434,7 +439,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
       const terminal = await createTerminal(shell, channel, session.id)
-      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const installationId = shell.host().harness!.installer.status('pi').installationId!
 
       const launched = okValue(
         await channel.execute(launchCommand(session, installationId, 'ship the residue'))
@@ -488,7 +493,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const installationId = shell.host().harness!.installer.status('pi').installationId!
       const launched = okValue(
         await channel.execute(launchCommand(session, installationId, 'no terminal here'))
       )
@@ -554,7 +559,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
         })
       )
       const channel = await shell.openChannel()
-      const session = await sessionReady(shell, channel)
+      const session = await sessionReady(shell, channel, { installPi: false })
       const terminal = await createTerminal(shell, channel, session.id)
 
       // The ACP lane connects to the SAME canonical session: from here the
@@ -681,7 +686,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
     try {
       await seedAcpInstallation(shell, installationId)
       const channel = await shell.openChannel()
-      const session = await sessionReady(shell, channel)
+      const session = await sessionReady(shell, channel, { installPi: false })
       await createTerminal(shell, channel, session.id)
       const connection = await connectLane(channel, session, installationId)
 
@@ -762,7 +767,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
     try {
       await seedAcpInstallation(shell, installationId, 'claude-code')
       const channel = await shell.openChannel()
-      const session = await sessionReady(shell, channel)
+      const session = await sessionReady(shell, channel, { installPi: false })
 
       // A level this harness does not take refuses before anything is spawned or recorded.
       const refused = await channel.execute(
@@ -815,7 +820,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
     try {
       await seedAcpInstallation(shell, installationId)
       const channel = await shell.openChannel()
-      const session = await sessionReady(shell, channel)
+      const session = await sessionReady(shell, channel, { installPi: false })
       await createTerminal(shell, channel, session.id)
       await connectLane(channel, session, installationId)
       okValue(await channel.execute(launchCommand(session, installationId, 'hello')))
@@ -853,7 +858,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
     try {
       await seedAcpInstallation(shell, installationId)
       const channel = await shell.openChannel()
-      const session = await sessionReady(shell, channel)
+      const session = await sessionReady(shell, channel, { installPi: false })
       await createTerminal(shell, channel, session.id)
       await connectLane(channel, session, installationId)
       okValue(await channel.execute(launchCommand(session, installationId, 'hello')))
@@ -899,7 +904,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
     try {
       await seedAcpInstallation(shell, installationId)
       const channel = await shell.openChannel()
-      const session = await sessionReady(shell, channel)
+      const session = await sessionReady(shell, channel, { installPi: false })
       await createTerminal(shell, channel, session.id)
       await connectLane(channel, session, installationId)
       const launched = okValue(
@@ -935,7 +940,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
     try {
       await seedAcpInstallation(shell, installationId)
       const channel = await shell.openChannel()
-      const session = await sessionReady(shell, channel)
+      const session = await sessionReady(shell, channel, { installPi: false })
       const reply = await channel.execute(launchCommand(session, installationId, 'lost prompt'))
       expect(reply).toMatchObject({ ok: false, error: { code: 'spawn_failed' } })
       expect(JSON.stringify(reply)).toContain('did not open a session')
@@ -1168,7 +1173,7 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
         const channel = await shell.openChannel()
         const session = await sessionReady(shell, channel)
         const terminal = await createTerminal(shell, channel, session.id)
-        installationId = shell.host().harness!.managedPi.status().installationId!
+        installationId = shell.host().harness!.installer.status('pi').installationId!
         okValue(await channel.execute(launchCommand(session, installationId)))
         const launchedSession = shell.host().projectSession!.getSession(session.id)!
         const current = {

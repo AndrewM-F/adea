@@ -37,7 +37,7 @@ describe('desktop first-run authority projection', () => {
   test('binds launch context only from matching canonical project, worktree, and profile records', () => {
     const resolved = resolveDesktopFirstRun({
       temporary: false,
-      managedPi: { state: 'ready' },
+      harness: { state: 'ready' },
       projection,
       worktrees: [worktree],
       agents: [agent],
@@ -45,7 +45,7 @@ describe('desktop first-run authority projection', () => {
 
     expect(resolved.facts).toEqual({
       identity: 'signed_in',
-      managedPi: { state: 'ready' },
+      harness: { state: 'ready' },
       modelAccess: 'byok',
       projectReady: true,
       agentProfileReady: true,
@@ -62,14 +62,14 @@ describe('desktop first-run authority projection', () => {
   test('does not fabricate a context when the worktree or profile authority is missing', () => {
     const withoutWorktree = resolveDesktopFirstRun({
       temporary: false,
-      managedPi: { state: 'resolving' },
+      harness: { state: 'checking' },
       projection,
       worktrees: [],
       agents: [agent],
     })
     const withoutProfile = resolveDesktopFirstRun({
       temporary: false,
-      managedPi: { state: 'resolving' },
+      harness: { state: 'checking' },
       projection,
       worktrees: [worktree],
       agents: [],
@@ -89,7 +89,7 @@ describe('desktop first-run authority projection', () => {
     const { deviceLeadAgent } = await import('../src/lib/desktop-first-run-chat')
     const resolved = resolveDesktopFirstRun({
       temporary: true,
-      managedPi: { state: 'ready' },
+      harness: { state: 'ready' },
       projection,
       worktrees: [worktree],
       agents: [deviceLeadAgent()],
@@ -105,7 +105,7 @@ describe('desktop first-run authority projection', () => {
   test('a guest traverses onboarding identically: BYOK is the model path, never a gate', () => {
     const resolved = resolveDesktopFirstRun({
       temporary: true,
-      managedPi: { state: 'ready' },
+      harness: { state: 'ready' },
       projection,
       worktrees: [worktree],
       agents: [agent],

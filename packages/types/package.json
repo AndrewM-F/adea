@@ -21,6 +21,11 @@
       "development": "./src/index.ts",
       "import": "./dist/index.js"
     },
+    "./harness-catalog": {
+      "types": "./dist/harness-catalog.d.ts",
+      "development": "./src/harness-catalog.ts",
+      "import": "./dist/harness-catalog.js"
+    },
     "./model-providers": {
       "types": "./dist/model-providers.d.ts",
       "development": "./src/model-providers.ts",

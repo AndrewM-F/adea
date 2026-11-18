@@ -23,7 +23,6 @@ export const devRuntimeQueryKeys = Object.freeze({
     [...scopeKey(scope), 'sessions', runtimeSessionId] as const,
   capabilities: (scope: Scope) => [...scopeKey(scope), 'capabilities'] as const,
   // #31/#32 harness-runtime substrate read models.
-  managedPi: (scope: Scope) => [...scopeKey(scope), 'harness', 'managedPi'] as const,
   acpConnections: (scope: Scope, runtimeSessionId?: string) =>
     [
       ...scopeKey(scope),

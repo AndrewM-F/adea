@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js'
 
 /**
  * The harnesses an order is kept for, in the order Adea prefers them until the person chooses
- * their own: the managed Pi first, then the coding harnesses.
+ * their own: Pi first, then the coding harnesses.
  */
 export const harnessFamilyOrder = [
   'pi',

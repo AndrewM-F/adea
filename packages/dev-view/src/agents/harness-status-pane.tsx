@@ -19,7 +19,7 @@ import {
   type InstallationDisplayState,
   type HarnessStatusTone,
 } from './harness-status-model'
-import type { HarnessPreference, HarnessRun, ManagedPiStatus } from '@adea-ai/types/dev-runtime'
+import type { HarnessPreference, HarnessRun } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
@@ -33,10 +33,15 @@ const SHARED_STATUS_TONES: Record<HarnessStatusTone, StatusTone> = {
   unknown: 'unknown',
 }
 
+const preferenceState = (preference: HarnessPreference): InstallationDisplayState =>
+  installationDisplayState({
+    preference,
+    installationId: preference.harnessInstallationId,
+  })
+
 export function HarnessStatusPane(props: {
   runs: readonly HarnessRun[]
   preferences: readonly HarnessPreference[]
-  managedPi?: Pick<ManagedPiStatus, 'state' | 'installationId' | 'executableLabel'>
   /** The backend-confirmed installations (`dev.harness.inventory`). */
   inventoryRows?: readonly HarnessInventoryRow[]
   /** True once the installed-harness read succeeded, so an empty list is real. */
@@ -73,19 +78,9 @@ export function HarnessStatusPane(props: {
       }
       return props.defaultSummary.name ?? 'No default set'
     }
-    if (!preference) return props.managedPi?.executableLabel ?? 'No default set'
-    if (props.managedPi?.installationId === preference.harnessInstallationId) {
-      return props.managedPi.executableLabel ?? 'Managed Pi'
-    }
+    if (!preference) return 'No default set'
     return 'Discovered harness'
   }
-
-  const preferenceState = (preference: HarnessPreference): InstallationDisplayState =>
-    installationDisplayState({
-      preference,
-      managedPi: props.managedPi,
-      installationId: preference.harnessInstallationId,
-    })
 
   const rows = (): JSX.Element => (
     <For each={props.preferences}>

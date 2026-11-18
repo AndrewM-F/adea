@@ -147,6 +147,13 @@
       "import": "./dist/harness-mark.js",
       "default": "./dist/harness-mark.js"
     },
+    "./harness-install": {
+      "types": "./dist/harness-install-picker.d.ts",
+      "solid": "./src/harness-install-picker.tsx",
+      "development": "./src/harness-install-picker.tsx",
+      "import": "./dist/harness-install-picker.js",
+      "default": "./dist/harness-install-picker.js"
+    },
     "./terminal-preferences": {
       "types": "./dist/terminal/terminal-preferences.d.ts",
       "solid": "./src/terminal/terminal-preferences.ts",

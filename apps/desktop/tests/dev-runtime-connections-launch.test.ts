@@ -43,7 +43,7 @@ import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
 import type { GhRunner } from '../shell/src/dev-runtime/github/register'
 import type { HarnessDiscoverySource } from '../shell/src/dev-runtime/discovery/types'
-import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
+import { createTestPiInstall, waitForPiReady } from './fixtures/pi-install'
 import { startTestCore, type TestCore } from './fixtures/real-core'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import {
@@ -126,6 +126,7 @@ async function boot(
   options: { runGh?: GhRunner; discoverySources?: readonly HarnessDiscoverySource[] } = {}
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-connections-launch-'))
+  const pi = createTestPiInstall({ root: join(dataDir, 'pi-install') })
   const stateDir = join(dataDir, 'desktop-state')
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const deviceKey = randomBytes(32)
@@ -173,11 +174,8 @@ async function boot(
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
     ...(options.runGh ? { runGh: options.runGh } : {}),
-    ...(options.discoverySources ? { discoverySources: options.discoverySources } : {}),
-    managedPi: createTestManagedPiDriver({
-      scope: SCOPE_A,
-      installRoot: join(dataDir, 'managed-pi-install'),
-    }),
+    discoverySources: [...(options.discoverySources ?? []), pi.source],
+    harnessInstallRunner: pi.run,
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
 
@@ -240,14 +238,17 @@ async function readySession(shell: Shell): Promise<{ id: string; generation: num
       })
     )
   ) as unknown as { id: string; generation: number }
-  okValue(await shell.execute(commandFor('dev.harness.managedPiInstall', {})))
-  // The pinned archive is a placeholder: run a real stub in its place.
-  writeEnvStub(shell.host.harness!.managedPi.status().executableIdentity!)
+  okValue(await shell.execute(commandFor('dev.harness.install', { harnessId: 'pi' })))
+  await waitForPiReady(() =>
+    shell.execute(commandFor('dev.harness.installStatus', { harnessId: 'pi' }))
+  )
+  // The installed stub only exits: run one that records its environment in its place.
+  writeEnvStub(join(shell.dataDir, 'pi-install', 'bin', 'pi'))
   return session
 }
 
 function launch(shell: Shell, session: { id: string; generation: number }) {
-  const installationId = shell.host.harness!.managedPi.status().installationId!
+  const installationId = shell.host.harness!.installer.status('pi').installationId!
   return shell.execute(
     commandFor(
       'dev.session.launchHarness',
@@ -298,7 +299,7 @@ describe('workspace harness accounts at launch', () => {
       shell.enroll('api.anthropic.com', OTHER_SECRET, 'other')
       await bindAccount(shell, API_SECRET)
 
-      // The connections view still lists the managed Pi family as connectable.
+      // The connections view still lists the installed Pi family as connectable.
       const view = okValue(await shell.execute(commandFor('dev.connections.get', {})))
       expect(view.availableHarnesses).toContainEqual(
         expect.objectContaining({

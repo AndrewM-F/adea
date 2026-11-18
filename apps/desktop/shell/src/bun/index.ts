@@ -941,10 +941,6 @@ function composeHost(scope = identity.currentScope()): {
         ...(supervisionAdapter ? { supervisionAdapter } : {}),
         // The terminal lane runs on Herdr Core.
         core: coreHost,
-        // #31 consumer zero-config (the handoff the managed-Pi lane pinned): the
-        // production boot opts into the managed Pi warm — fire-and-forget, every
-        // failure a typed durable driver state, skipped for injected drivers.
-        managedPiAutoInstall: !workspaceCleanup?.isPaused(scope),
         // M10 #30: the harness selector's explicit rescan probes this machine's
         // installed harness executables (fixed-argv version probes, no shell).
         discoverySources: [

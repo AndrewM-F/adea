@@ -11,6 +11,7 @@ import type {
   WorkspaceMemorySnapshot,
 } from '@adea-ai/types'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import type { HarnessInstallPort } from '@adea-ai/dev-view/harness-install'
 import type {
   CredentialRef,
   HarnessAccountFamily,
@@ -440,6 +441,11 @@ export type WorkspaceConnectionsService = Readonly<{
    * resolves with the re-read connections once it exits.
    */
   updateHarness?(input: Readonly<{ harnessId: string }>): Promise<WorkspaceConnections>
+  /**
+   * Installs a harness with its own official installer (Claude Code, Codex, Pi and more). Absent
+   * on a host that cannot install.
+   */
+  installHarness?: HarnessInstallPort
 }>
 
 export type WorkspacePlatformServices = Readonly<{

@@ -1391,10 +1391,10 @@ export type RuntimeConnectionInventorySnapshot = Readonly<{
   observedAt: string
 }>
 
-// ─── Harness runtime substrate (#31 managed Pi / #32 ACP lane) ──────────────
+// ─── Harness runtime substrate (harness install / #32 ACP lane) ─────────────
 //
 // Wire DTOs for the harness-runtime substrate that #400 launches through. The
-// substrate owns the managed-Pi installation lifecycle and the ACP lane
+// substrate owns the harness install for a machine with none and the ACP lane
 // connection; it never fabricates a session or a run, and it performs no
 // model-facing harness engineering (no compaction, no prompt rewriting, no
 // task planning — harnesses own their internal loops).
@@ -1465,33 +1465,35 @@ export type MemoryProposalReceipt = Readonly<{
   createdAt: string
 }>
 
-export type ManagedPiInstallState = 'absent' | 'resolving' | 'installing' | 'ready' | 'failed'
+/** A harness family ADEA can install (see `HARNESS_CATALOG`): `pi`, `codex`, `claude-code`… */
+export type InstallableHarnessId = string
 
-export type ManagedPiStatus = Readonly<{
+export type HarnessInstallState = 'absent' | 'installing' | 'ready' | 'failed'
+
+/**
+ * A harness installed the way its own project installs it (its official installer or npm
+ * package), so it is an ordinary user install: discovered, launched and updated like any other.
+ * ADEA pins and bundles nothing.
+ */
+export type HarnessInstallStatus = Readonly<{
   scope: Scope
-  driverId: string
-  driverVersion: string
-  /** The build-time pinned version; never resolved from the network. */
-  pinnedVersion: string
-  state: ManagedPiInstallState
-  /** Stable installation identity once ready (joins to launch/resume). */
+  harnessId: InstallableHarnessId
+  /** `ready` once discovery finds the harness installed and launchable on this machine. */
+  state: HarnessInstallState
+  /** The discovered installation once ready (joins to launch/resume). */
   installationId?: string
-  /** The version actually observed after install; equals pinnedVersion on success. */
-  resolvedVersion?: string
-  executableIdentity?: string
-  executableLabel?: string
+  version?: string
   lastErrorCode?: DevErrorCode
   lastError?: string
   observedAt: string
-  generation: number
 }>
 
 // One user-expressed harness preference on a runtime node (#400), versioned
 // per account/workspace/runtime node. Preferences reference installations by
 // stable ID and never store credential values. A disabled preference is never
 // auto-launched. On a clean desktop the STORED list is empty: the effective
-// projection synthesizes the managed-Pi-first root default until the user
-// expresses a preference (owner decision, 2026-09-16).
+// projection synthesizes a Pi-first root default (the person's own Pi, when
+// installed) until the user expresses a preference.
 export type HarnessPreference = Readonly<{
   scope: Scope
   harnessInstallationId: string
@@ -4360,40 +4362,25 @@ function namedType(name: string, value: unknown, path: string): unknown {
     timestamp(item.createdAt, `${path}.createdAt`)
     return value
   }
-  if (name === 'ManagedPiStatus') {
+  if (name === 'HarnessInstallStatus') {
     const item = record(value, path)
     exactKeys(
       item,
-      ['scope', 'driverId', 'driverVersion', 'pinnedVersion', 'state', 'observedAt', 'generation'],
-      [
-        'installationId',
-        'resolvedVersion',
-        'executableIdentity',
-        'executableLabel',
-        'lastErrorCode',
-        'lastError',
-      ],
+      ['scope', 'harnessId', 'state', 'observedAt'],
+      ['installationId', 'version', 'lastErrorCode', 'lastError'],
       path
     )
     decodeScope(item.scope, `${path}.scope`)
-    stringValue(item.driverId, `${path}.driverId`, 1, 128)
-    stringValue(item.driverVersion, `${path}.driverVersion`, 1, 64)
-    stringValue(item.pinnedVersion, `${path}.pinnedVersion`, 1, 128)
-    literal(item.state, ['absent', 'resolving', 'installing', 'ready', 'failed'], `${path}.state`)
+    stringValue(item.harnessId, `${path}.harnessId`, 1, 64)
+    literal(item.state, ['absent', 'installing', 'ready', 'failed'], `${path}.state`)
     if (item.installationId !== undefined)
       if (!uuidPattern.test(stringValue(item.installationId, `${path}.installationId`)))
         fail(`${path}.installationId`, 'expected lowercase UUID')
-    if (item.resolvedVersion !== undefined)
-      stringValue(item.resolvedVersion, `${path}.resolvedVersion`, 1, 128)
-    if (item.executableIdentity !== undefined)
-      stringValue(item.executableIdentity, `${path}.executableIdentity`, 1, 4096)
-    if (item.executableLabel !== undefined)
-      stringValue(item.executableLabel, `${path}.executableLabel`, 1, 256)
+    if (item.version !== undefined) stringValue(item.version, `${path}.version`, 1, 128)
     if (item.lastErrorCode !== undefined)
       literal(item.lastErrorCode, devErrorCodes, `${path}.lastErrorCode`)
     if (item.lastError !== undefined) stringValue(item.lastError, `${path}.lastError`, 1, 512)
     timestamp(item.observedAt, `${path}.observedAt`)
-    integerValue(item.generation, `${path}.generation`, 0)
     return value
   }
   if (name === 'AcpConnection') {
@@ -4864,9 +4851,9 @@ export function decodeHarnessRun(value: unknown): HarnessRun {
 }
 
 /** Strict decoder for the managed-Pi installation status (#31). */
-export function decodeManagedPiStatus(value: unknown): ManagedPiStatus {
-  namedType('ManagedPiStatus', value, 'managedPiStatus')
-  return value as ManagedPiStatus
+export function decodeHarnessInstallStatus(value: unknown): HarnessInstallStatus {
+  namedType('HarnessInstallStatus', value, 'harnessInstallStatus')
+  return value as HarnessInstallStatus
 }
 
 /** Strict decoder for one ACP lane connection (#32). */
@@ -5533,8 +5520,8 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
     namedType('HarnessDeviceDefault', value, 'reply.value'),
   'dev.harness.inventory': (value) => decodeRuntimeConnectionInventorySnapshot(value),
   'dev.harness.inventoryRefresh': (value) => decodeRuntimeConnectionInventorySnapshot(value),
-  'dev.harness.managedPiInstall': (value) => decodeManagedPiStatus(value),
-  'dev.harness.managedPiStatus': (value) => decodeManagedPiStatus(value),
+  'dev.harness.install': (value) => decodeHarnessInstallStatus(value),
+  'dev.harness.installStatus': (value) => decodeHarnessInstallStatus(value),
   'dev.harness.runs': (value) =>
     decodeDevRuntimePage((item, path) => namedType('HarnessRun', item, path), value, 'reply.value'),
   'dev.session.cancelHarness': (value) => decodeHarnessRun(value),

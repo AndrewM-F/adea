@@ -10,7 +10,6 @@ import { desktopWorkspaceFailureMessage } from '../../web/src/lib/desktop-worksp
 import desktopPackage from '../package.json'
 import releaseConfig from '../release-config.json'
 import shellConfig from '../shell/electrobun.config'
-import managedPiPin from '../shell/src/dev-runtime/harness/managed-pi-pin.json'
 
 const root = resolve(import.meta.dir, '..', '..', '..')
 
@@ -108,10 +107,10 @@ test('the offline marker and bootstrap path are the ones the client really uses'
   expect(releaseConfig.offlinePolicy.path).toBe('/api/workspaces/bootstrap')
 })
 
-test('offline launch may read only the update check and the pinned managed agent archives', () => {
+test('offline launch may read only the update check', () => {
+  // No harness is bundled or fetched at launch: the person installs one from the dev view.
   expect(releaseConfig.offlineExpectedReads).toEqual([
     'https://adea.dev/releases/adea/channels/stable.json',
-    ...Object.values(managedPiPin.targets).map((target) => target.url),
   ])
 })
 

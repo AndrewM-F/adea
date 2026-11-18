@@ -1,11 +1,10 @@
-// Harness-runtime substrate acceptance (#31 managed Pi, #32 ACP lane).
+// Harness-runtime substrate acceptance (#32 ACP lane).
 //
 // Boots the real composition graph (channel authority → identity authority →
 // gateway → Dev Runtime host with the harness registrar) and drives every
 // claim through the M10 gate with signed frames:
-// - managed Pi installs with zero manual steps (pinned, digest-verified,
-//   deterministic) and genuine host absence returns typed
-//   `capability_unavailable` — never a fake session;
+// - Pi installs through `dev.harness.install` (its official installer, stubbed
+//   here) before any launch names it;
 // - the ACP lane negotiates capabilities, maps onto the canonical
 //   RuntimeSession, refuses required-unsupported capabilities, and fences
 //   close by generation;
@@ -14,16 +13,8 @@
 // - unauthenticated callers, foreign scopes, and stale generations fail
 //   closed before any provider runs.
 import { describe, expect, test } from 'bun:test'
-import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -48,16 +39,11 @@ import {
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
-import {
-  createManagedPiDriver,
-  MANAGED_PI_PINNED_VERSION,
-  MANAGED_PI_PINNED_ARCHIVE_SHA256,
-} from '../shell/src/dev-runtime/harness/managed-pi-driver'
 import type { HarnessDiscoverySource } from '../shell/src/dev-runtime/discovery/types'
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { commandFor, okValue } from './fixtures/dev-runtime-commands'
-import { pinnedManagedPiArchive } from './fixtures/managed-pi-release'
+import { inventoryPiRunner, waitForPiReady } from './fixtures/pi-install'
 import {
   readSessionEventRecords,
   sessionEventsFile,
@@ -85,8 +71,8 @@ const SESSION = {
   expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
 }
 
-const PINNED_ARCHIVE = await pinnedManagedPiArchive()
-const MANAGED_PI_EXECUTABLE = process.platform === 'win32' ? 'pi.exe' : 'pi'
+/** The id the stubbed installer records Pi under. */
+const PI_INSTALLATION_ID = '00000000-0000-4000-8000-0000000000f1'
 
 function fakeCloudVerifier(): DesktopIdentityVerifier {
   return {
@@ -157,8 +143,6 @@ function seedInventoryConnection(
 }
 
 type HarnessBootOptions = {
-  archiveResolver?: (version: string) => Promise<Uint8Array | null>
-  probeHost?: () => Promise<{ supported: boolean; reason?: string }>
   acpDriver?: AcpLaneDriver
   publish?: (event: string, payload: unknown) => void
   discoverySources?: readonly HarnessDiscoverySource[]
@@ -172,11 +156,7 @@ type Boot = {
   authority: ReturnType<typeof createChannelAuthority>
   host(): DevRuntimeHost
   dataDir: string
-  managedPiStatus: () => ReturnType<
-    DevRuntimeHost['harness'] extends undefined
-      ? never
-      : NonNullable<DevRuntimeHost['harness']>['managedPi']['status']
-  >
+  piStatus: () => ReturnType<NonNullable<DevRuntimeHost['harness']>['installer']['status']>
   openChannel(): Promise<{
     channelId: string
     clientCredentialId: string
@@ -226,13 +206,11 @@ async function boot(options: HarnessBootOptions = {}): Promise<Boot> {
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createManagedPiDriver({
-      scope: SCOPE_A,
+    harnessInstallRunner: inventoryPiRunner({
       dataDir,
-      installRoot: join(dataDir, 'managed-pi-install'),
-      ...(options.archiveResolver ? { resolvePinnedArchive: options.archiveResolver } : {}),
-      ...(options.probeHost ? { probeHost: options.probeHost } : {}),
-    }),
+      scope: SCOPE_A,
+      installationId: PI_INSTALLATION_ID,
+    }).run,
     ...(options.acpDriver ? { acpDriver: options.acpDriver } : {}),
     ...(options.publish ? { publish: options.publish } : {}),
     ...(options.discoverySources ? { discoverySources: options.discoverySources } : {}),
@@ -243,7 +221,7 @@ async function boot(options: HarnessBootOptions = {}): Promise<Boot> {
     authority,
     host: () => host,
     dataDir,
-    managedPiStatus: () => host.harness!.managedPi.status(),
+    piStatus: () => host.harness!.installer.status('pi'),
     async openChannel() {
       const handshakeReply = authority.handshake(
         {
@@ -361,158 +339,36 @@ function scriptedAcpDriver(handshake: Record<string, unknown>): AcpLaneDriver {
   }
 }
 
-const DEFAULT_ARCHIVE = () => Promise.resolve(PINNED_ARCHIVE)
-
-describe('managed Pi driver (#31)', () => {
-  test('a clean desktop installs the pinned managed Pi with no manual steps', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
-    try {
-      const channel = await shell.openChannel()
-      // Before install: a truthful absent status.
-      const before = await channel.execute(commandFor('dev.harness.managedPiStatus', SCOPE_A, {}))
-      expect(okValue(before)).toMatchObject({
-        state: 'absent',
-        pinnedVersion: MANAGED_PI_PINNED_VERSION,
-      })
-
-      // One install command: deterministic pinned version, digest-verified.
-      const installed = okValue(
-        await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      )
-      expect(installed).toMatchObject({
-        state: 'ready',
-        resolvedVersion: MANAGED_PI_PINNED_VERSION,
-        driverId: 'managed-pi',
-        executableLabel: `managed Pi ${MANAGED_PI_PINNED_VERSION}`,
-      })
-      expect(typeof installed.installationId).toBe('string')
-      expect(String(installed.executableLabel)).toContain('managed Pi')
-      // The install root holds the verified payload and its manifest only.
-      const installDir = join(shell.dataDir, 'managed-pi-install', MANAGED_PI_PINNED_VERSION)
-      expect(existsSync(join(installDir, MANAGED_PI_EXECUTABLE))).toBe(true)
-      expect(existsSync(join(installDir, 'manifest.json'))).toBe(true)
-
-      // Idempotent re-install is cache-hit: no writes, same record.
-      const again = okValue(
-        await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      )
-      expect(again).toMatchObject({ state: 'ready', installationId: installed.installationId })
-      expect(existsSync(join(installDir, MANAGED_PI_EXECUTABLE))).toBe(true)
-    } finally {
-      rmSync(shell.dataDir, { recursive: true, force: true })
-    }
-  }, 60_000)
-
-  test('genuine host absence is typed capability_unavailable, never a fake install', async () => {
-    const shell = await boot({
-      archiveResolver: () => Promise.resolve(null),
-      probeHost: () => Promise.resolve({ supported: false, reason: 'no toolchain on this host' }),
-    })
-    try {
-      const channel = await shell.openChannel()
-      const refused = await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      expect(errorCode(refused)).toBe('capability_unavailable')
-      if (!refused.ok) expect(refused.error.message).toContain('no toolchain on this host')
-      // The status store records the failure truthfully; no install exists.
-      expect(shell.managedPiStatus()).toMatchObject({
-        state: 'failed',
-        lastErrorCode: 'capability_unavailable',
-      })
-      // A cache-miss on a supported host is the same typed unavailability.
-      const cacheMiss = await boot({ archiveResolver: () => Promise.resolve(null) })
-      try {
-        const missChannel = await cacheMiss.openChannel()
-        expect(
-          errorCode(
-            await missChannel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-          )
-        ).toBe('capability_unavailable')
-      } finally {
-        rmSync(cacheMiss.dataDir, { recursive: true, force: true })
-      }
-    } finally {
-      rmSync(shell.dataDir, { recursive: true, force: true })
-    }
-  }, 60_000)
-
-  test('a digest mismatch refuses before anything reaches the install root', async () => {
-    let resolverReturned = false
-    const shell = await boot({
-      archiveResolver: () => {
-        resolverReturned = true
-        return Promise.resolve(new TextEncoder().encode('tampered'))
-      },
-    })
-    try {
-      const channel = await shell.openChannel()
-      const refused = await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      expect(errorCode(refused)).toBe('corrupt_state')
-      expect(resolverReturned).toBe(true)
-      expect(existsSync(join(shell.dataDir, 'managed-pi-install', MANAGED_PI_PINNED_VERSION))).toBe(
-        false
-      )
-      expect(shell.managedPiStatus()).toMatchObject({
-        state: 'failed',
-        lastErrorCode: 'corrupt_state',
-      })
-    } finally {
-      rmSync(shell.dataDir, { recursive: true, force: true })
-    }
-  }, 60_000)
-
-  test('a failed re-install rolls back and keeps the ready installation', async () => {
-    // Install a real version first.
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
-    try {
-      const channel = await shell.openChannel()
-      expect(
-        okValue(await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {})))
-      ).toMatchObject({ state: 'ready' })
-      const installDir = join(shell.dataDir, 'managed-pi-install', MANAGED_PI_PINNED_VERSION)
-      // Force a re-install by corrupting the store's readiness marker: the
-      // atomic swap must restore the previous installation on failure.
-      const statusBefore = shell.managedPiStatus()
-      expect(statusBefore.state).toBe('ready')
-      // Simulate a swap failure by making the target directory undeletable:
-      // install a directory where the payload write will fail (read-only).
-      const driver = shell.host().harness!.managedPi
-      // Re-ensure on the SAME driver is a cache hit; instead prove rollback
-      // by re-running ensure with the previous installation removed from the
-      // store through a fresh driver bound to the same install root.
-      const forced = createManagedPiDriver({
-        scope: SCOPE_A,
-        dataDir: shell.dataDir,
-        installRoot: join(shell.dataDir, 'managed-pi-install'),
-        resolvePinnedArchive: () => Promise.resolve(PINNED_ARCHIVE),
-      })
-      expect((await forced.ensureInstalled()).state).toBe('ready')
-      expect(existsSync(join(installDir, MANAGED_PI_EXECUTABLE))).toBe(true)
-      // No staging or previous directories survive a successful swap.
-      const entries = readdirSync(join(shell.dataDir, 'managed-pi-install'))
-      expect(entries.filter((entry) => entry.startsWith('.'))).toEqual([])
-      void driver
-    } finally {
-      rmSync(shell.dataDir, { recursive: true, force: true })
-    }
-  }, 60_000)
-})
+/** Installs Pi the way the dev view does, and answers its installation id once ready. */
+async function installPi(channel: {
+  execute(command: DevCommand): Promise<DevReply>
+}): Promise<string> {
+  const started = await channel.execute(
+    commandFor('dev.harness.install', SCOPE_A, { harnessId: 'pi' })
+  )
+  if (!started.ok) throw new Error(`install refused: ${started.error.message}`)
+  const ready = await waitForPiReady(() =>
+    channel.execute(commandFor('dev.harness.installStatus', SCOPE_A, { harnessId: 'pi' }))
+  )
+  return ready.installationId
+}
 
 describe('harness substrate behind the M10 gate', () => {
   test('unauthenticated callers and foreign scopes fail before the providers', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const foreign = await channel.execute(
-        commandFor('dev.harness.managedPiStatus', OTHER_SCOPE, {})
+        commandFor('dev.harness.installStatus', OTHER_SCOPE, { harnessId: 'pi' })
       )
       expect(errorCode(foreign)).toBe('channel_unauthorized')
       // A forged capability set is refused at the frame decoder before any
       // dispatch can run (the types tests pin the exact decoder behavior).
       const wrongCaps = await channel.execute(
         commandFor(
-          'dev.harness.managedPiStatus',
+          'dev.harness.installStatus',
           SCOPE_A,
-          {},
+          { harnessId: 'pi' },
           {
             capabilities: ['dev.harness.manage'],
           }
@@ -520,7 +376,7 @@ describe('harness substrate behind the M10 gate', () => {
       )
       expect(errorCode(wrongCaps)).toBe('invalid_state')
       // The provider never saw the foreign command: status stays absent.
-      expect(shell.managedPiStatus().state).toBe('absent')
+      expect(shell.piStatus().state).toBe('absent')
     } finally {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
@@ -529,18 +385,14 @@ describe('harness substrate behind the M10 gate', () => {
   test('launch is generation-fenced and binds the run to the canonical session', async () => {
     const events: Array<{ event: string; payload: Record<string, unknown> }> = []
     const shell = await boot({
-      archiveResolver: DEFAULT_ARCHIVE,
       publish: (event, payload) =>
         events.push({ event, payload: payload as Record<string, unknown> }),
     })
     try {
       const channel = await shell.openChannel()
       const session = await createSession(shell.host(), channel)
-      // Install first: the managed installation id only exists once ready.
-      const installed = okValue(
-        await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      )
-      const installationId = String(installed.installationId)
+      // Install first: the Pi installation id only exists once ready.
+      const installationId = await installPi(channel)
       expect(installationId).toHaveLength(36)
 
       // Stale generation refuses before the provider mutates anything.
@@ -607,13 +459,12 @@ describe('harness substrate behind the M10 gate', () => {
   }, 60_000)
 
   test('quarantine refusals round trip on both dispatch lanes; explicit resume recovers in one command', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const session = await createSession(shell.host(), channel)
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
       const launched = okValue(
-        await channel.execute(launchCommand(session, shell.managedPiStatus().installationId!))
+        await channel.execute(launchCommand(session, await installPi(channel)))
       )
       const generation = session.generation + 1
       const stored = readSessionEventRecords(shell.dataDir)
@@ -786,13 +637,12 @@ describe('harness substrate behind the M10 gate', () => {
   })
 
   test('quarantine refusals round trip on both dispatch lanes; explicit resume recovers in one command', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const session = await createSession(shell.host(), channel)
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
       const launched = okValue(
-        await channel.execute(launchCommand(session, shell.managedPiStatus().installationId!))
+        await channel.execute(launchCommand(session, await installPi(channel)))
       )
       const generation = session.generation + 1
       const stored = readSessionEventRecords(shell.dataDir)
@@ -871,12 +721,11 @@ describe('harness substrate behind the M10 gate', () => {
   })
 
   test('resume creates a new run generation; cancel terminates and fences', async () => {
-    const shell = await boot({ archiveResolver: DEFAULT_ARCHIVE })
+    const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const session = await createSession(shell.host(), channel)
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      const installationId = shell.managedPiStatus().installationId!
+      const installationId = await installPi(channel)
       const launched = okValue(await channel.execute(launchCommand(session, installationId)))
 
       // Resume under the SAME session, at the post-launch generation.
@@ -923,7 +772,7 @@ describe('harness substrate behind the M10 gate', () => {
           )
         )
       )
-      // Managed Pi runs in no lane that could confirm the stop: it is requested, then let go.
+      // Pi runs in no lane that could confirm the stop: it is requested, then let go.
       expect(cancelled).toMatchObject({ state: 'disconnected' })
       expect(typeof cancelled.finishedAt).toBe('string')
 
@@ -1263,7 +1112,6 @@ describe('ACP lane (#32)', () => {
         async close() {},
       },
       seedAcpInstallation: { id: installationId },
-      archiveResolver: DEFAULT_ARCHIVE,
     })
     try {
       const channel = await shell.openChannel()
@@ -1283,9 +1131,8 @@ describe('ACP lane (#32)', () => {
       expect(errorCode(refused)).toBe('spawn_failed')
       if (!refused.ok) expect(refused.error.message).toContain('exited immediately')
 
-      // The managed Pi installation never speaks ACP: typed unsupported.
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      const managedId = shell.managedPiStatus().installationId!
+      // The Pi installation never speaks ACP: typed unsupported.
+      const piId = await installPi(channel)
       const notAcp = await channel.execute(
         commandFor(
           'dev.harness.acpConnect',
@@ -1293,7 +1140,7 @@ describe('ACP lane (#32)', () => {
           {
             runtimeSessionId: session.id,
             expectedGeneration: session.generation,
-            harnessInstallationId: managedId,
+            harnessInstallationId: piId,
           },
           { resource: sessionResource(session) }
         )
@@ -1437,11 +1284,4 @@ describe('ACP lane (#32)', () => {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
-})
-
-describe('harness digest anchors', () => {
-  test('the pinned archive digest matches the production pin', () => {
-    const digest = createHash('sha256').update(PINNED_ARCHIVE).digest('hex')
-    expect(digest).toBe(MANAGED_PI_PINNED_ARCHIVE_SHA256)
-  })
 })

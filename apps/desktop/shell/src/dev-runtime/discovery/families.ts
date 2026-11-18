@@ -229,7 +229,8 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     executableNames: ['pi'],
     protocol: 'native',
     envOverride: 'ADEA_HARNESS_PI_EXECUTABLE',
-    homeRelativePaths: ['.local/bin'],
+    // Pi's official installer links `pi` from the first of these on PATH, else `~/.pi/agent/bin`.
+    homeRelativePaths: ['.local/bin', '.pi/agent/bin', 'bin', '.bin', 'local/bin'],
     absolutePaths: ['/opt/homebrew/bin', '/usr/local/bin'],
     versionArgv: ['--version'],
     // Pi keeps its provider sign-ins in its own agent directory. Like the other
@@ -242,7 +243,7 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
     laneCapabilities: ['usage', 'cancel_confirmed'],
     sessionOperations: [...NATIVE_SESSION_OPERATIONS],
     entitlementHints: ['user_managed'],
-    limitations: ['history_is_native_not_adea', 'managed_lifecycle_owned_by_m10_31'],
+    limitations: ['history_is_native_not_adea'],
     requiredCapabilities: ['native'],
     // Pi has no ACP mode of its own; `pi-acp` serves it over `pi --mode rpc`, so a Pi turn streams
     // its replies, tools and context usage like any ACP harness. Without it Pi runs in a terminal.
@@ -259,6 +260,9 @@ const nativeHarnessSpecs: readonly HarnessFamilySpec[] = [
       scripts: ['.pi/pi-acp/dist/index.js', '.pi/pi-acp/node_modules/pi-acp/dist/index.js'],
       harnessCommandEnv: 'PI_ACP_PI_COMMAND',
     },
+    // `pi update` updates an install by the official installer; an npm install updates with npm.
+    npmPackage: '@earendil-works/pi-coding-agent',
+    selfUpdateArgv: ['update'],
     // Offline: list what is configured, never refresh from the network.
     modelSource: {
       kind: 'cli',

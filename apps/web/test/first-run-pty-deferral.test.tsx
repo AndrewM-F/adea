@@ -16,7 +16,7 @@ const scope = {
 }
 const facts = {
   identity: 'signed_in',
-  managedPi: { state: 'ready' },
+  harness: { state: 'ready' },
   modelAccess: 'byok',
   projectReady: true,
   agentProfileReady: true,

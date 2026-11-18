@@ -15,6 +15,10 @@ import { render } from 'solid-js/web'
 import LeadModelPane from '../../../../packages/workspace-ui/src/lead-model-pane'
 import ProvidersPane from '../../../../packages/workspace-ui/src/providers-pane'
 
+/** A harness install that is already done, for a host whose harness is ready. */
+const readyHarness = (harnessId: string) =>
+  ({ harnessId, state: 'ready', observedAt: new Date().toISOString() }) as never
+
 /**
  * Before-key readiness and key-revoke no-fallback (#1214, #1211) on the machine-relay path.
  *
@@ -297,13 +301,14 @@ client.useMachineModelConnections(ADEA_WORKSPACE_ID, state.approved ? machineMod
 
 const facts: FirstRunFacts = {
   identity: 'signed_in',
-  managedPi: { state: 'ready' },
+  harness: { state: 'ready' },
   modelAccess: 'byok',
   projectReady: true,
   agentProfileReady: true,
 }
 const port = {
-  installManagedPi: async () => ({ state: 'ready' as const }),
+  installHarness: async (harnessId: string) => readyHarness(harnessId),
+  harnessInstallStatus: async (harnessId: string) => readyHarness(harnessId),
   createConversation: async (): Promise<FirstRunConversation> => ({
     runtimeSessionId: `direct-${state.conversations + 1}`,
   }),

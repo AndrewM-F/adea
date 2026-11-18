@@ -750,7 +750,7 @@ type FirstRunState = Readonly<{
 }>
 
 /**
- * Dev view's first run on the desktop: identity, the managed Pi install, model
+ * Dev view's first run on the desktop: identity, a harness to run on, model
  * access, a project and an agent, then the first conversation. It shows only
  * while the runtime has no session; the attached conversation opens as chat.
  */
@@ -800,17 +800,17 @@ export function DevFirstRun(
       const projection = await runtime.projection?.(scope)
       if (!projection || !lifecycle.isCurrent(request)) return undefined
       const port = createFirstRunRuntimePort(runtime, scope, model)
-      const [worktreePage, workspace, managedPi] = await Promise.all([
+      const [worktreePage, workspace, harness] = await Promise.all([
         readWorktrees(runtime, scope),
         // The hosted workspace is optional: a machine with no account or no network launches as
         // its own lead profile instead of showing no conversation at all.
         client.getWorkspace(workspaceId).catch(() => undefined),
-        port.readManagedPi(),
+        port.readHarness().catch(() => ({ state: 'none' as const })),
       ])
       const resolve = (agents: Parameters<typeof resolveDesktopFirstRun>[0]['agents']) =>
         resolveDesktopFirstRun({
           temporary,
-          managedPi,
+          harness,
           projection,
           worktrees: worktreePage.items,
           agents,
@@ -832,7 +832,7 @@ export function DevFirstRun(
           await readInstallations(runtime, scope).catch(() => []),
           launchSelectionMemory().last
         )
-        // The built-in Pi may not be runnable here; a named installed harness always is.
+        // A named installed harness always runs; the workspace default may name none here.
         if (choice)
           context = {
             ...context,
@@ -871,12 +871,19 @@ export function DevFirstRun(
                   const projectId = onboarding().sessionProjectId
                   if (projectId) props.onNewSession?.(projectId)
                 }
-                if (kind === 'retry_access' || kind === 'update_app') {
+                if (kind === 'retry_access') {
                   const nextRequest = lifecycle.begin()
                   setState(undefined)
                   const next = await load(nextRequest)
                   if (lifecycle.isCurrent(nextRequest) && next) setState(next)
                 }
+              }}
+              onHarnessInstalled={() => {
+                // The new harness is discovered: re-read the facts so the launch names it.
+                const nextRequest = lifecycle.begin()
+                void load(nextRequest).then((next) => {
+                  if (lifecycle.isCurrent(nextRequest) && next) setState(next)
+                })
               }}
               onConversation={createFirstRunConversationHandler({
                 currentModel: () => state()?.model,

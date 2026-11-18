@@ -8,7 +8,7 @@ import { DevFirstRun } from '../../src/components/dev-session-chat'
 import { createDesktopChatModelHost } from '../../src/lib/desktop-chat-host'
 
 // Mounts the production DevFirstRun (Dev with no runtime sessions)
-// with a fake runtime and client. The managed Pi status and the lead route are
+// with a fake runtime and client. Whether a harness is installed and the lead route are
 // controlled per test so the proof can show direct onboarding never depends on
 // lead configuration.
 const scope: Scope = {
@@ -36,9 +36,30 @@ const runtime: DevRuntimeService = {
   },
   execute: async (command: DevCommand) => {
     let value: unknown
-    if (command.operation === 'dev.harness.managedPiStatus')
-      value = { state: piState, updatedAt: '2026-10-09T00:00:00Z' }
-    else if (command.operation === 'dev.worktree.list')
+    if (
+      command.operation === 'dev.harness.inventory' ||
+      command.operation === 'dev.harness.inventoryRefresh'
+    ) {
+      const items =
+        piState === 'ready'
+          ? [
+              {
+                id: '00000000-0000-4000-8000-000000000009',
+                family: 'pi',
+                displayName: 'Pi',
+                acpAvailability: 'unavailable',
+                eligibility: { eligible: true, blockers: [] },
+                models: [],
+              },
+            ]
+          : []
+      value = {
+        scope,
+        items,
+        freshness: items.map(() => 'fresh'),
+        observedAt: '2026-10-09T00:00:00Z',
+      }
+    } else if (command.operation === 'dev.worktree.list')
       value = {
         items: [
           {

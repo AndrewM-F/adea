@@ -1976,16 +1976,18 @@ onboarding projects `byok` for both and never shows a sign-in wall to start a
 conversation. Onboarding never invents cloud-provided model access or displays
 a raw credential field; a typed `none` projection still carries one safe
 recovery action, and a future CP-provisioned entitlement (#552's client-facing
-projection) is additive — it may grant cloud models, never a gate. Managed-Pi install state is a
-separate visible status while identity is resolving. Typed driver errors map to
-one safe action (retry the install or update the app), and raw diagnostic
-details do not render. An unresolved project or AgentProfile remains a visible
+projection) is additive — it may grant cloud models, never a gate. When the
+device has no harness, onboarding shows the harness install picker (Claude
+Code, Codex and Pi up front, the rest behind Discover more) as a dialog the
+person can close; it encourages an install and never forces one. A failed
+install shows plain words with Try again, and raw installer output does not
+render. An unresolved project or AgentProfile remains a visible
 setup gate rather than a fabricated default. Once ready, onboarding creates a
 canonical Chat conversation with the initial prompt and a stable idempotency
 key across transport retries. It sends no harness or model pin, leaving the
 root-default policy and the existing staged launch transaction authoritative.
 The adapter exposes `dev.harness.preferenceReset` for explicit reset-to-
-discovered; the host's effective projection then returns managed Pi first.
+discovered; the host's effective projection then returns the person's Pi first.
 The initial UI projection and adapter are implemented in
 `packages/dev-view/src/chat/onboarding/`. The desktop Chat entry mounts that
 surface only after the authenticated runtime projection, ready worktree list,
@@ -1995,7 +1997,7 @@ synthetic launch context. Returning desktop Chat instead attaches the selected l
 from the authenticated runtime projection and paged session registry. It shares
 Dev's project/session selection and the donor contextual hierarchy, including
 its common collapse state. It does not require first-run worktrees, workspace
-AgentProfiles or managed-Pi install facts to read an existing conversation.
+AgentProfiles or harness install facts to read an existing conversation.
 Selection, scope replacement and unmount fence every deferred attachment;
 failures keep a visible canonical retry state rather than silently substituting
 team chat. View switches use read/stream operations only and cannot create,
@@ -2407,7 +2409,7 @@ type DevOperation =
   | `dev.worktree.${'list' | 'create' | 'retryBootstrap' | 'lease' | 'releaseLease' | 'mergePlan' | 'mergeCommit' | 'archive' | 'unarchive' | 'cleanupPlan' | 'cleanupCommit' | 'cleanupResume' | 'cleanupJobs'}`
   | `dev.terminal.${'create' | 'attach' | 'detach' | 'input' | 'resize' | 'signal' | 'terminate' | 'search' | 'list' | 'shellProfiles'}`
   | `dev.session.${'create' | 'get' | 'list' | 'launchDefault' | 'launchHarness' | 'resumeHarness' | 'restoreCheckpoint' | 'cancelHarness' | 'events' | 'transferInput' | 'archive' | 'unarchive'}`
-  | `dev.harness.${'managedPiStatus' | 'managedPiInstall' | 'acpConnect' | 'acpConnections' | 'acpClose' | 'preferences' | 'preferenceUpdate' | 'preferenceReset' | 'runStatus' | 'runs'}`
+  | `dev.harness.${'install' | 'installStatus' | 'acpConnect' | 'acpConnections' | 'acpClose' | 'preferences' | 'preferenceUpdate' | 'preferenceReset' | 'runStatus' | 'runs'}`
   | `dev.harness.accountProfiles.${'list' | 'create' | 'delete'}`
   | `dev.files.${'list' | 'stat' | 'read' | 'write' | 'create' | 'rename' | 'delete' | 'copy' | 'search' | 'openExternal' | 'readStream' | 'writeStream' | 'renameOverwritePlan' | 'renameOverwriteCommit' | 'deleteTreePlan' | 'deleteTreeCommit' | 'copyTreePlan' | 'copyTreeCommit'}`
   | `dev.git.${'status' | 'history' | 'diff' | 'stage' | 'unstage' | 'discardPlan' | 'discardCommit' | 'commit' | 'fetch' | 'checkpoint' | 'restorePlan' | 'restoreCommit'}`
@@ -2853,7 +2855,7 @@ audit classification, and deny-by-default tests in the same change.
 | `dev.terminal`               | `create`, `attach`, `detach`, `input`, `resize`, `signal`, `terminate`, `search`, `list`, `shellProfiles`                                                                                                                                                                                                              |
 | `dev.session`                | `attachmentUpload`, `attachmentOpen`, `attachmentRemove`, `create`, `get`, `list`, `launchDefault`, `launchHarness`, `resumeHarness`, `cancelHarness`, `events`, `transferInput`, `archive`, `unarchive`                                                                                                               |
 | `dev.summary`                | `workspaces`                                                                                                                                                                                                                                                                                                           |
-| `dev.harness`                | `managedPiStatus`, `managedPiInstall`, `acpConnect`, `acpConnections`, `acpClose`, `preferences`, `preferenceUpdate`, `preferenceReset`, `runStatus`, `runs`, `accountProfiles.list`, `accountProfiles.create`, `accountProfiles.delete`                                                                               |
+| `dev.harness`                | `install`, `installStatus`, `acpConnect`, `acpConnections`, `acpClose`, `preferences`, `preferenceUpdate`, `preferenceReset`, `runStatus`, `runs`, `accountProfiles.list`, `accountProfiles.create`, `accountProfiles.delete`                                                                                          |
 | `dev.memory`                 | `propose`                                                                                                                                                                                                                                                                                                              |
 | `dev.files`                  | `list`, `stat`, `read`, `write`, `create`, `rename`, `delete`, `copy`, `search`, `openExternal`, `readStream`, `writeStream`, `renameOverwritePlan`, `renameOverwriteCommit`, `deleteTreePlan`, `deleteTreeCommit`, `copyTreePlan`, `copyTreeCommit`                                                                   |
 | `dev.git`                    | `status`, `history`, `diff`, `stage`, `unstage`, `discardPlan`, `discardCommit`, `commit`, `fetch`, `checkpoint`, `restorePlan`, `restoreCommit`                                                                                                                                                                       |
@@ -3260,7 +3262,7 @@ transfer remains a takeover. The host restore seam requires this witness
 facility as well as a verified adapter. Neither capability is fabricated from
 a renderer callback.
 
-There is currently no verified managed-Pi or ACP conversation restore API wired
+There is currently no verified Pi or ACP conversation restore API wired
 to this seam. Production therefore emits unsupported checkpoint evidence and
 refuses an admitted restore with `capability_unavailable`, preserving session
 state and one canonical failed outcome. Real restoration remains blocked on a
@@ -4457,7 +4459,7 @@ weaker mode:
 ### Local stack supervision
 
 The desktop shell is the one supervisor for the bundled local stack (M10
-#185): Control Plane, managed Pi, optional Cortana, local drivers, and the
+#185): Control Plane, optional Cortana, local drivers, and the
 and local drivers register with the lifecycle below; M12 adapters never
 supervise their own processes and M12 adds no second supervisor. The
 bundled **component manifest** records, per component, the exact product
@@ -4473,7 +4475,7 @@ a `managed-data-dir` label is data-dir-relative under the owner-only data
 root and resolves with truthful-absence semantics: the artifact is installed
 at runtime by its owning lifecycle and may legitimately be absent before the
 first ensure — absence is a typed resolution state, never a boot failure and
-never fabricated as present (the managed Pi is the registered instance). Its
+never fabricated as present. Its
 strict decoder returns
 `unsupported_version`/`corrupt_state` instead of guessing; optional
 components never gate baseline readiness; incompatible platform, arch, or
@@ -4577,8 +4579,7 @@ emission and crash-storm bound tests),
 `apps/desktop/tests/dev-runtime-vault-key-roles.test.ts`,
 `apps/desktop/tests/shell-injection-adversarial.test.ts`, and
 `apps/desktop/tests/desktop-updates.test.ts`; the packaged supervision
-smoke's proofs 5 and 6 prove the same bound and the managed-Pi registration
-on real processes.
+smoke's proofs 5 and 6 prove the same bound on real processes.
 
 The one-supervisor wiring is the packaged shell entry's: it loads the bundled
 component manifest at boot (strict packaging-lane resolution over the running
@@ -5389,7 +5390,7 @@ triple (`unauthorized` otherwise):
 
 - `dev.connections.get {}` — the active partition's document (version 0 and
   no bindings when never written) plus the harness families this node can
-  launch (managed Pi when ready, then discovered inventory families).
+  launch (discovered inventory families, Pi first).
 - `dev.connections.setGitHosting { host, credentialRefId | null, expectedVersion }`
   — `host` must be a bare lowercase hostname (`invalid_state`); the version
   must equal the document's (`stale_version` with `currentVersion`). A non-null
@@ -6469,92 +6470,37 @@ workspace. Its reply, `MemoryProposalReceipt { memoryEntryId, status:
 outcome only. A proposal becomes memory only when the user accepts it in
 Workspace settings › Memory.
 
-### The managed Pi installation lifecycle
+### Harness installs
 
-The managed Pi driver (issue #31) owns exactly one thing: putting a verified,
-pinned managed Pi installation into an Adea-owned location under the app
-data dir so a clean supported desktop reaches a healthy managed Pi
-RuntimeConnection with NO manual Pi installation required — and reporting that
-installation truthfully. It owns no model routing, no profiles, no prompt
-handling, no compaction, no context injection, and no task planning: those are
-decision-layer (control-plane) concerns; the harness retains only its internal
-loop and local context/tools. The driver's public surface is `status()` (a pure
-projection of the durable record — it never probes or mutates) and
-`ensureInstalled()` (idempotent install-or-verify); anything else on the wire
-is a decision-layer authority this lane does not carry.
+ADEA bundles and pins no harness. Pi, Claude Code, Codex and the rest are
+ordinary user installs: discovery finds them, the person can run them from
+their own terminal, and they update from Settings like any other harness. The
+list of harnesses ADEA can install, each with its project's own official
+installer, is `HARNESS_CATALOG` in `packages/types/src/harness-catalog.ts`.
 
-Pinning is deterministic and build-time: the pinned version, its archive
-SHA-256 digest, and the release URL are constants replaced together by the
-packaging lane (the Runtime Compatibility Matrix records the combination).
-The URL embeds the exact pinned version — the driver never asks a server what
-"latest" is. Source resolution is strictly ordered: "already installed at the
-pinned version" → bundled archive (packaged app dir) → data-dir cache → one
-bounded fetch of the pinned URL. A network download is hard-capped, deadline-
-bounded, and persisted into the cache only AFTER it passes digest
-verification. The 128 MiB cap matches the archive installer, and the deadline
-covers response headers and the complete body; a stalled request or body is
-cancelled and reported as a retryable timeout. The cache holds only verified pinned archives and a
-re-ensure never refetches. The standalone distribution is extracted only after path/type and expansion-limit validation, its pinned resource-tree manifest is checked, and a bounded offline executable version probe must match the pin before readiness. Managed Pi is supported on pinned macOS and Linux targets, using their tarballs and `pi`. Windows is explicitly unsupported: the installer reports the capability unavailable, Windows staging contains no managed Pi archive, and release inspection rejects an archive there while retaining every other payload check. The Windows pin and ZIP validation remain for future native qualification and do not enable installation. Every install writes a staging directory and
-atomically renames into place; a failed install/update rolls back to the
-previous managed installation, and user-managed Pi locations are never read
-or written.
+`dev.harness.install { harnessId }` starts that installer and answers at once
+with the `installing` status; `dev.harness.installStatus { harnessId }` reads
+it until it settles. A POSIX installer runs as `curl -fsSL <url> | sh|bash`
+in a PTY, so a yes/no prompt is answered; Windows runs the PowerShell
+installer where the project publishes one; an npm harness runs
+`npm install -g <package>@latest` with the person's own npm. Installs are
+single-flight per harness and bounded to ten minutes. After the installer
+exits the host rescans, and the install is `ready` only when the inventory
+holds that family; the reply then carries its installation id and version.
 
-The typed failure matrix (every failure is a recorded durable driver state
-carrying the contract code — never a crash, a fabricated installation, or a
-fake success):
+Every failure is a typed status, never installer output:
 
-| Condition                                                       | Code                     | Retryable |
-| --------------------------------------------------------------- | ------------------------ | --------- |
-| Host has no managed Pi build                                    | `capability_unavailable` | no        |
-| No source at all (no bundle, no cache, nothing to fetch)        | `capability_unavailable` | yes       |
-| Network refused / unreachable / empty body                      | `unavailable`            | yes       |
-| Pinned endpoint answered non-OK                                 | `remote_unavailable`     | yes       |
-| Download exceeded its deadline                                  | `timeout`                | yes       |
-| Download exceeded the hard byte cap                             | `limit_exceeded`         | no        |
-| Archive bytes failed the pinned digest                          | `corrupt_state`          | no        |
-| Source declared a version other than the pin                    | `incompatible`           | no        |
-| Bun runtime older than the desktop lane floor (fetch path only) | `incompatible`           | no        |
-| Install write failed                                            | `unavailable`            | yes       |
+| Condition                                             | Code                     |
+| ----------------------------------------------------- | ------------------------ |
+| No unattended installer for this harness on this host | `capability_unavailable` |
+| npm harness and npm is missing                        | `capability_unavailable` |
+| The installer ran past its deadline                   | `timeout`                |
+| The installer finished but discovery found nothing    | `not_found`              |
+| The installer failed                                  | `unavailable`            |
 
-The Bun runtime-version guard (adea#490) applies to the network fetch path
-only: the fetch refuses to run on an older or unknown runtime, while bundled
-and cached sources still install.
-
-Version drift is detected, never assumed away: a `ready` record is a cache
-hit only when the on-disk installation still declares the pinned version in
-its manifest (a missing or mismatched manifest is drift). A drifted
-installation is healed by reinstalling at the pin; a failed heal is a typed
-refusal naming the drift (`incompatible` when no verified source is
-available), and the record never keeps claiming `ready` through a failed
-heal.
-
-The driver never breaks the shell boot: construction is synchronous and
-non-throwing, every `ensureInstalled` failure is typed, concurrent calls
-share one in-flight install (single-flight), and the composition-level boot
-warm is an explicit opt-in that fires one best-effort `ensureInstalled` after
-the harness register is up — never awaited, its every failure recorded as the
-driver's durable typed state. The warm never runs for a scripted (injected)
-driver. `dev.harness.managedPiInstall` remains the explicit command path with
-the same typed contract; the launch path treats a non-ready managed
-installation as the typed gap carrying the install remediation.
-
-The managed Pi is also a registered **component of the packaged manifest**
-(#185 follow-up, "Local stack supervision"): the manifest entry carries the
-driver's build-time pin (pinned version, pinned archive digest — the
-installed executable has a separate SHA-256 from its standalone distribution archive),
-a `managed-data-dir` install kind with the data-dir-relative install label,
-the process health probe over the engine's own launch, startup phase 1, no
-adoption protocol (the driver owns install and the launch path, so there is
-nothing for the sidecar handshake to adopt), and the optional flag — it never
-gates baseline readiness. The ownership boundary is unchanged: the DRIVER
-owns install (the engine never installs, never fetches, never touches
-user-managed Pi locations); the ENGINE observes and starts per policy. Before
-the first successful ensure the component is truthfully ABSENT — its
-install-location resolution reports typed absence, the engine holds and
-reports it like any component, and a start attempt fails typed
-(`spawn_failed`) without burning the crash-loop budget (spawn failures never
-count as crashes). A drifted on-disk artifact is surfaced truthfully as a
-digest mismatch in the resolution; healing stays the driver's job.
+The dev view, the terminal's agent menu and Settings › Harnesses all install
+through these two operations. A harness without an unattended installer on the
+platform links to its homepage instead.
 
 ### Launch orchestration, preferences, and the root default
 
@@ -6567,21 +6513,21 @@ disabled harness is never auto-launched.
 
 Root-default policy (owner decision, 2026-09-16): on a **clean desktop** — no
 stored preference of any kind — the effective preference list synthesizes
-**managed Pi as the enabled global default** from the ready managed
-installation; nothing is written until the user expresses a preference.
+**the person's own Pi as the enabled global default** when discovery found
+an enabled Pi; nothing is written until the user expresses a preference.
 Discovered user-installed harnesses enter the ordering only through user
 action. `dev.harness.preferenceReset` clears the stored overlay (scope-wide,
-or per project), so the managed-Pi-first projection returns.
+or per project), so the Pi-first projection returns.
 
 `dev.session.launchDefault` resolves the launch candidate in strict order —
-project default (enabled), then global default (enabled), then the managed-Pi
+project default (enabled), then global default (enabled), then the Pi
 root default — and requires an explicit AgentProfile from the caller; the
 model resolves as explicit body → preference default → the harness's own
 default. An explicit default that names an existing but unlaunchable
 installation (auth not ready, unhealthy, missing) refuses with that typed
 reason and never silently launches a different harness; with no resolvable
-default the typed `capability_unavailable` carries the managed-Pi install
-remediation. Launch is idempotent (the same installation/profile on a live run
+default the typed `capability_unavailable` carries the
+`dev.harness.install` remediation. Launch is idempotent (the same installation/profile on a live run
 returns that run), fenced to one active run per session, and emits
 `run.created`/`run.starting` canonical events. `dev.harness.preferenceUpdate`
 creates records addressed as version 0 and fences updates by optimistic
@@ -8000,7 +7946,7 @@ runtime node (optionally per project), not per workspace.
 ### Default harness: device and workspace
 
 A new session with no explicit harness starts with the first of: the project
-default, the workspace default, the device default, the managed-Pi root
+default, the workspace default, the device default, the Pi root
 default. The project and workspace defaults are `HarnessPreference` records
 (`default: true`, scoped to the active account, workspace and runtime node);
 setting one through `dev.harness.preferenceUpdate` is the per-workspace
@@ -8018,7 +7964,7 @@ names a family, not an installation, because installation ids are bound to one
 workspace scope. The update is fenced by `expectedVersion` (0 when never set,
 `stale_version` with the current version otherwise); omitting `family` clears
 it; an unknown family is `invalid_state`. While a device default is set the
-managed-Pi root default is not synthesized into `dev.harness.preferences`.
+Pi root default is not synthesized into `dev.harness.preferences`.
 
 `dev.session.launchDefault` resolves the device default family to a
 launch-eligible installation in the active workspace (scanning once when the
@@ -8039,7 +7985,7 @@ the session's derived run state (idle stays idle, `unknown` stays unknown, a
 fallback-only transport offers jump-to-terminal instead of implying structured
 events), the effective default harness, and the preference rows with their
 installation display states, all projected through the pure status model from
-`dev.harness.runs` / `dev.harness.preferences` / `dev.harness.managedPiStatus`.
+`dev.harness.runs` / `dev.harness.preferences`.
 The History pane mounts the bounded run-history rows (newest-first,
 redacted by construction, resume/jump affordances through caller-owned
 callbacks only). Both ride their own lazy chunks inside the Dev boundary and
@@ -9150,6 +9096,16 @@ explicit spawn timeout for the same reason.
 Post-baseline contract changes are recorded here so issue mirrors and audits
 can distinguish intentional spec evolution from drift:
 
+- **2026-11-18 — Harnesses install with their own installers; no managed Pi.**
+  `dev.harness.managedPiStatus` and `dev.harness.managedPiInstall` are removed
+  with the bundled, pinned Pi CLI and its packaged manifest component. Pi is an
+  ordinary user install like Claude Code and Codex. `dev.harness.install` and
+  `dev.harness.installStatus` run a harness's own official installer and report
+  it until discovery finds it ("Harness installs"). The root default is the
+  person's own enabled Pi, and the no-harness remediation is
+  `dev.harness.install`. Pinned by
+  `apps/desktop/tests/dev-runtime-harness-launch.test.ts` and
+  `packages/types/tests/harness-catalog.test.ts`.
 - **2026-11-01 — SSH machines.** Seven `dev.machine.*` operations (`list`,
   `scanHostKeys`, `trustHostKey`, `add`, `reconnect`, `rename`, `remove`) let a
   runtime node reach ssh machines through Herdr Core. Nine more
@@ -10249,7 +10205,7 @@ files in the same commit:
   scope-before-dispatch gate ordering, revocation and refused-rebind
   behavior, and the typed-unavailable host capability results;
 - `apps/desktop/tests/dev-runtime-harness-launch.test.ts` pins the #400
-  launch orchestration: the clean-desktop managed-Pi root default, user
+  launch orchestration: the clean-desktop Pi root default, user
   preference authority (version fencing, default exclusivity, disabled-never-
   auto-launched), typed refusals for unlaunchable explicit defaults, the
   launchDefault resolution order with the install remediation gap, and the

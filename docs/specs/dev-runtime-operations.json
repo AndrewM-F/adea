@@ -1040,6 +1040,18 @@
       "body": "{ family?: string(1..64); expectedVersion: integer(0..2147483647) }",
       "reply": "HarnessDeviceDefault"
     },
+    "dev.harness.install": {
+      "capabilities": ["dev.harness.manage"],
+      "resource": null,
+      "body": "{ harnessId: string(1..64) }",
+      "reply": "HarnessInstallStatus"
+    },
+    "dev.harness.installStatus": {
+      "capabilities": ["dev.harness.read"],
+      "resource": null,
+      "body": "{ harnessId: string(1..64) }",
+      "reply": "HarnessInstallStatus"
+    },
     "dev.harness.inventory": {
       "capabilities": ["dev.harness.read"],
       "resource": null,
@@ -1052,18 +1064,7 @@
       "body": "{}",
       "reply": "RuntimeConnectionInventorySnapshot"
     },
-    "dev.harness.managedPiInstall": {
-      "capabilities": ["dev.harness.manage"],
-      "resource": null,
-      "body": "{}",
-      "reply": "ManagedPiStatus"
-    },
-    "dev.harness.managedPiStatus": {
-      "capabilities": ["dev.harness.read"],
-      "resource": null,
-      "body": "{}",
-      "reply": "ManagedPiStatus"
-    },
+
     "dev.harness.preferenceReset": {
       "capabilities": ["dev.harness.manage"],
       "resource": null,
