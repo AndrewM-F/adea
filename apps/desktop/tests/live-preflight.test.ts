@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  bundlePids,
+  changedFileProblems,
+  mainWorktreeState,
   ensureTargetTracking,
   liveInstanceRunning,
   lockfileState,
@@ -241,6 +244,53 @@ describe('developer app preflight', () => {
     })
   })
 
+  describe('checkout syntax gate', () => {
+    const lintOutput = (...lines: string[]) => lines.join('\n')
+
+    test('a duplicate declaration is reported, a style rule is not', () => {
+      const run = (command: string, _args: string[]) =>
+        command === 'git'
+          ? { status: 0, output: 'packages/workspace-ui/src/home-settings.ts\nREADME.md\n' }
+          : {
+              status: 1,
+              output: lintOutput(
+                'packages/workspace-ui/src/home-settings.ts:78:9: error: Identifier `HEX_COLOR` has already been declared',
+                'packages/workspace-ui/src/home-settings.ts:12:3: error: eslint(no-unused-vars): unused'
+              ),
+            }
+      expect(changedFileProblems({ run, checkout: '/tmp' })).toEqual([
+        {
+          file: 'packages/workspace-ui/src/home-settings.ts',
+          line: 78,
+          message: 'Identifier `HEX_COLOR` has already been declared',
+        },
+      ])
+    })
+
+    test('mismatched JSX is reported', () => {
+      const run = (command: string) =>
+        command === 'git'
+          ? { status: 0, output: 'packages/dev-view/src/usage-app/app.tsx\n' }
+          : {
+              status: 1,
+              output: lintOutput(
+                "packages/dev-view/src/usage-app/app.tsx:431:15: error: Expected corresponding JSX closing tag for 'Match'."
+              ),
+            }
+      expect(changedFileProblems({ run, checkout: '/tmp' })[0]).toMatchObject({ line: 431 })
+    })
+
+    test('a clean checkout reports nothing, and non-code files are not linted', () => {
+      const calls: string[][] = []
+      const run = (command: string, args: string[]) => {
+        calls.push([command, ...args])
+        return command === 'git' ? { status: 0, output: 'README.md\n' } : { status: 0, output: '' }
+      }
+      expect(changedFileProblems({ run, checkout: '/tmp' })).toEqual([])
+      expect(calls.map((call) => call[0])).toEqual(['git'])
+    })
+  })
+
   describe('dependency overrides', () => {
     test('a matching exact pin is not drift', () => {
       expect(
@@ -260,6 +310,73 @@ describe('developer app preflight', () => {
         installedVersion: (name) => (name === 'esbuild' ? '0.27.0' : undefined),
       })
       expect(drift).toEqual([])
+    })
+  })
+
+  describe('launcher exit', () => {
+    test('every bundle pid is reaped, even while a live shell still exists', () => {
+      const { run } = fakeRun({
+        ps: psTable(
+          [700, 1, SHELL],
+          [701, 700, HELPER],
+          [900, 1, '/Applications/Adea.app/Contents/MacOS/bun']
+        ),
+      })
+      expect(bundlePids({ run, checkout: '/repo' })).toEqual([700, 701])
+      // The stale-only view deliberately says "nothing to do" while that shell lives.
+      expect(
+        staleInstancePids(parseProcessTable(psTable([700, 1, SHELL], [701, 700, HELPER])))
+      ).toEqual([])
+    })
+  })
+
+  describe('main worktree', () => {
+    test('reports absence, head, local edits and distance from origin/main', () => {
+      const absent = mainWorktreeState({
+        run: () => ({ status: 1, output: '' }),
+        worktreePath: '/nope',
+      })
+      expect(absent).toEqual({ exists: false })
+
+      const run = (command: string, args: string[]) => {
+        const key = [command, ...args].join(' ')
+        if (key === 'git rev-parse --short HEAD') return { status: 0, output: 'abc1234\n' }
+        if (key === 'git status --porcelain') return { status: 0, output: '' }
+        if (key === 'git rev-list --count HEAD..origin/main') return { status: 0, output: '2\n' }
+        if (key === 'git rev-list --count origin/main..HEAD') return { status: 0, output: '0\n' }
+        return { status: 1, output: '' }
+      }
+      expect(mainWorktreeState({ run, worktreePath: process.cwd() })).toEqual({
+        exists: true,
+        readable: true,
+        head: 'abc1234',
+        dirty: false,
+        behind: 2,
+        ahead: 0,
+      })
+    })
+  })
+
+  describe('single instance', () => {
+    test('a live instance is left alone: no pull, no reap, no install', () => {
+      const { run, calls } = fakeRun({
+        ps: psTable([700, 1, SHELL], [701, 700, HELPER]),
+        'git rev-parse --abbrev-ref main@{upstream}': 'origin/main',
+        'but pull --check': 'Up to date',
+        'but pull': '',
+        'bun install': '',
+      })
+      const result = runPreflight({
+        run,
+        checkout: '/repo',
+        dataDir: '/data',
+        log: () => {},
+        kill: () => {},
+      })
+      expect(result.alreadyRunning).toBe(true)
+      expect(result.reaped).toEqual([])
+      expect(calls.filter((call) => call.startsWith('but '))).toEqual([])
+      expect(calls.filter((call) => call.startsWith('bun install'))).toEqual([])
     })
   })
 

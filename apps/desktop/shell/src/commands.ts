@@ -37,6 +37,7 @@ import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
 import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
+import { defaultRun, pullLatestMain } from './dev-pull'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
 import {
   cortanaWorkspaceLane,
@@ -1050,6 +1051,15 @@ export function createCommandSurface(
     desktop_update_install: (args) => updates.install(parseUpdateInstall(args)),
     desktop_update_channel: () => updates.channel(),
     desktop_update_channel_save: (args) => updates.saveChannel(parseUpdateChannel(args)),
+    // Adea (Dev) only: the managed worktree pulls origin/main without a relaunch
+    // (dev-pull.ts). The launcher's ADEA_DEV_WORKTREE=1 is the guard, so a build from
+    // the GitButler workspace can never reset a checkout, and local changes refuse.
+    desktop_dev_pull: () =>
+      pullLatestMain({
+        run: defaultRun,
+        checkout: process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd(),
+        env: process.env,
+      }),
     // Local capability health. The shell has no native prerequisites to probe
     // in this lane yet, so the snapshot is an honest empty result.
     capability_snapshot: () => ({

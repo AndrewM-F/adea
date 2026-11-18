@@ -13,6 +13,11 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const repositoryRoot = dirname(dirname(dirname(here)))
 const local = process.argv.includes('--local')
+// --main installs the launcher the way a maintainer runs the app day to day: from a worktree that
+// tracks origin/main and is fast-forwarded on every launch, so the window is always CI-verified
+// code rather than the local workspace's merge of applied branches. `desktop:live` still runs the
+// workspace when a branch needs previewing in the app.
+const mainWorktree = process.argv.includes('--main')
 
 const { app, log } = installDeveloperAppLauncher({
   config: {
@@ -22,8 +27,14 @@ const { app, log } = installDeveloperAppLauncher({
     icon: join(repositoryRoot, 'apps/desktop/shell/resources/app-icons/violet.png'),
   },
   checkout: repositoryRoot,
-  command: ['bun', 'run', 'desktop:live', ...(local ? [] : ['--hosted'])],
+  command: mainWorktree
+    ? ['bun', 'run', 'desktop:main', ...(local ? [] : ['--hosted'])]
+    : ['bun', 'run', 'desktop:live', ...(local ? [] : ['--hosted'])],
   directory: process.env.ADEA_LIVE_APP_DIR,
 })
 
-console.log(`Installed ${app} (${local ? 'local' : 'hosted'} cloud). Logs: ${log}`)
+console.log(
+  `Installed ${app} (${mainWorktree ? 'main worktree, fast-forwarded on launch' : 'live workspace'}, ${
+    local ? 'local' : 'hosted'
+  } cloud). Logs: ${log}`
+)

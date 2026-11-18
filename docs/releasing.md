@@ -86,10 +86,23 @@ runs the desktop shell straight from the checkout, with the UI on a Vite dev ser
 - Shell edits (`apps/desktop/shell/src`) restart the shell.
 - It uses its own data folder (`~/Library/Application Support/Adea Live`) and
   port (4799), so it runs beside an installed Adea.
-- `bun run desktop:live:install` adds an Adea (Dev) launcher to `/Applications`
-  (Spotlight, Launchpad, Dock) that runs `desktop:live --hosted`; logs go to
-  `~/Library/Logs/Adea (Dev).log`. Developers clone the repo, run it once, and keep
-  the app pointed at their GitButler workspace.
+- `bun run desktop:live` follows the GitButler workspace: the newest main with every
+  applied branch merged in. That is what preview a branch, and what a bad merge
+  resolution breaks, so it is not what the installed app runs.
+- `bun run desktop:live:install --main` instead adds an Adea (Dev) launcher to
+  `/Applications/ADEs` (Spotlight, Launchpad, Dock) whose app runs `desktop:main`:
+  a git worktree (`Adea (Dev)`, beside the checkout) checked out at `origin/main`,
+  fast-forwarded on every launch (`git fetch origin main`, then
+  `git reset --hard origin/main`). It never discards local edits in that worktree,
+  installs dependencies only when `bun.lock` moves, and builds the workspace
+  packages the client imports when they are missing. Logs go to
+  `~/Library/Logs/Adea (Dev).log`.
+- From inside the app, Version & updates (`⌘K` then "Version & updates") has a
+  **Pull latest changes** action that does the same fast-forward without a relaunch.
+  It is offered only by the managed worktree, and refuses when that worktree has
+  local changes.
+- `bun run desktop:live:install` without `--main` keeps the older behaviour: the
+  launcher runs the workspace itself, for a machine whose job is to preview branches.
 - `--hosted` targets the hosted cloud (`https://octy.ink`); without it, the local
   web dev server (`http://localhost:3000`).
 
