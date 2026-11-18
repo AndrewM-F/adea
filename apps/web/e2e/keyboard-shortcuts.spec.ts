@@ -7,9 +7,11 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
  * the page responsive afterwards.
  */
 
+// `hasFieldOnOpen`: the view shows a text field before any conversation opens. Only Dev
+// does, so the focused-field case is declared for Dev alone instead of skipped at run time.
 const VIEWS = [
-  { name: 'Dev', url: '/?view=dev&devE2e=preserved' },
-  { name: 'Agent', url: '/?view=agent&scene=home' },
+  { name: 'Dev', url: '/?view=dev&devE2e=preserved', hasFieldOnOpen: true },
+  { name: 'Agent', url: '/?view=agent&scene=home', hasFieldOnOpen: false },
 ] as const
 
 async function openView(page: Page, url: string) {
@@ -64,21 +66,22 @@ for (const view of VIEWS) {
       })
     }
 
-    test('the chords work with focus inside a text field', async ({ page }) => {
-      test.skip(view.name !== 'Dev', 'only the Dev view shows a field before a conversation opens')
-      const errors = await openView(page, view.url)
-      await page.getByRole('main').locator('input, textarea').first().focus()
-      await pressUntilVisible(page, 'Meta+,', page.getByRole('dialog', { name: 'Settings' }))
-      await page.keyboard.press('Escape')
-      await expect(page.getByRole('dialog', { name: 'Settings' })).toBeHidden()
-      await pressUntilVisible(
-        page,
-        'Meta+k',
-        page.getByRole('dialog', { name: 'Search workspace' })
-      )
-      await expectResponsive(page)
-      expect(errors).toEqual([])
-    })
+    if (view.hasFieldOnOpen) {
+      test('the chords work with focus inside a text field', async ({ page }) => {
+        const errors = await openView(page, view.url)
+        await page.getByRole('main').locator('input, textarea').first().focus()
+        await pressUntilVisible(page, 'Meta+,', page.getByRole('dialog', { name: 'Settings' }))
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('dialog', { name: 'Settings' })).toBeHidden()
+        await pressUntilVisible(
+          page,
+          'Meta+k',
+          page.getByRole('dialog', { name: 'Search workspace' })
+        )
+        await expectResponsive(page)
+        expect(errors).toEqual([])
+      })
+    }
 
     test('the native Settings… item (a #settings link) opens Settings, repeatedly, without freezing', async ({
       page,
