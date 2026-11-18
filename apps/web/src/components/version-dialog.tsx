@@ -1,4 +1,5 @@
 import { OCTY_FACE_SRC } from '@adea-ai/app-ui/lib/octy'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import type { Accessor } from 'solid-js'
 import { createEffect, createSignal, Show } from 'solid-js'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -7,6 +8,7 @@ import type { UpdatesService } from '@adea-ai/workspace-ui/platform'
 import lazyComponent from './lazy-component'
 
 import { createDesktopUpdateAdapter } from '../lib/desktop-update'
+import { pullLatestDev, type DevPullResult } from '../lib/dev-pull'
 import { version as packageVersion } from '../../package.json'
 
 // Deferred like the dialog itself: the boot graph only carries the badge seed
@@ -24,31 +26,67 @@ const channelLabels = { 'pre-release': 'Daily' } as const
 
 // Defined only by the desktop build (vite.desktop.config.ts); absent from the web build.
 declare const __ADEA_DEVELOPER_APP__: boolean | undefined
-/** Adea (Dev): the shell runs from the checkout with the UI on the Vite dev server. */
+/** Adea (Dev): the shell runs from the main worktree with the UI on the Vite dev server. */
 const developerApp = typeof __ADEA_DEVELOPER_APP__ !== 'undefined' && __ADEA_DEVELOPER_APP__
 
+/** Long enough for the dev server to notice the new files before the document reloads. */
+const RELOAD_DELAY_MS = 1_200
+
 /**
- * Adea (Dev) has no release channel to pick and nothing to install: it follows the
- * GitButler workspace (latest main plus the applied branches) and reloads as it changes.
+ * Adea (Dev) has no release channel to pick and nothing to install: its worktree tracks
+ * `origin/main`, re-pulls on every launch, and reloads as files change. The one action
+ * here is the in-app pull, so the app can reach main without a relaunch.
  */
 function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; open?: boolean }) {
+  const [busy, setBusy] = createSignal(false)
+  const [result, setResult] = createSignal<DevPullResult>()
+
+  const pull = async () => {
+    if (busy()) return
+    setBusy(true)
+    setResult(undefined)
+    try {
+      const answer = await pullLatestDev()
+      setResult(answer)
+      // The files under the dev server were just replaced: let hot reload settle,
+      // then reload so the dialog comes back over a clean document.
+      if (answer.ok) setTimeout(() => window.location.reload(), RELOAD_DELAY_MS)
+      else setBusy(false)
+    } catch {
+      setResult({ ok: false, message: 'The desktop shell could not pull; try again.' })
+      setBusy(false)
+    }
+  }
+
   return (
     <ModalDialog
       open={props.open ?? false}
       onClose={() => props.onOpenChange?.(false)}
       title="Adea (Dev)"
-      description={`Version ${packageVersion} · Dev (auto)`}
+      description={`Version ${packageVersion} · Dev (main worktree)`}
     >
       <div class="flex flex-col gap-3 text-sm text-muted-foreground">
         <p>
-          This app runs from your GitButler workspace: the latest main plus every branch you have
-          applied. It updates the workspace from main every few minutes, and edits reload in this
-          window, so there is nothing to build or install.
+          This app runs from a git worktree of main: it pulls origin/main on every launch, and edits
+          reload in this window. There is nothing to build or install here.
         </p>
-        <p>
-          A branch that conflicts with main is unapplied and announced in a notification. Rebase it,
-          then apply it again in GitButler.
-        </p>
+        <Show when={result()}>
+          {(answer) => (
+            <p
+              role={answer().ok ? 'status' : 'alert'}
+              class={answer().ok ? 'text-sm' : 'text-sm text-destructive'}
+            >
+              {answer().ok
+                ? `Updated to ${(answer().to ?? '').slice(0, 7)} (${answer().commits ?? 0} commits)`
+                : answer().message}
+            </p>
+          )}
+        </Show>
+        <div class="flex justify-end">
+          <Button variant="outline" disabled={busy()} onClick={() => void pull()}>
+            {busy() ? 'Pulling latest changes…' : 'Pull latest changes'}
+          </Button>
+        </div>
       </div>
     </ModalDialog>
   )

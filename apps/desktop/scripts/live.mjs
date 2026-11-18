@@ -34,7 +34,7 @@ import {
   createGroupDrainer,
   restartLiveShell,
 } from './live-workspace.mjs'
-import { runPreflight } from './live-preflight.mjs'
+import { bundlePids, changedFileProblems, runPreflight } from './live-preflight.mjs'
 import { stageShellBuildInputs } from './stage-shell.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -71,15 +71,27 @@ mkdirSync(join(webRoot, 'dist-desktop', 'client'), { recursive: true })
 // branch, the previous instance's helpers gone, and dependencies installed before we
 // build. Without the tracking step below, `but pull` cannot fetch and the app silently
 // builds a stale workspace (see live-preflight.mjs).
-runPreflight({
-  run: (command, args, cwd) => {
-    const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 300_000 })
-    return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
-  },
+// The managed main worktree is not a GitButler workspace. `but` resolves to the repository's
+// workspace from anywhere inside it, so following would pull and rebase the other checkout's
+// branches while this app runs main; live-main.mjs does the fetching for this mode.
+const mainWorktree = process.env.ADEA_LIVE_MAIN_WORKTREE === '1'
+
+const preflight = runPreflight({
+  run: runSync,
   checkout: repositoryRoot,
   dataDir,
   log: console.log,
+  followWorkspaceTarget: !mainWorktree,
 })
+
+if (preflight.alreadyRunning) {
+  // One checkout, one live app: raise the window that is already there rather than starting a
+  // second Vite and shell against the same ports, lease and CEF profile.
+  spawnSync('open', ['-b', 'dev.adea.desktop.live'], { stdio: 'ignore' })
+  console.log('desktop live: already running; nothing else was started')
+  // Nothing was started yet, so there is nothing to shut down.
+  process.exit(0)
+}
 
 if (!existsSync(join(shellRoot, 'node_modules', 'electrobun'))) {
   console.log('installing shell dependencies…')
@@ -106,6 +118,12 @@ for (const size of [16, 32, 128, 256, 512]) {
   }
 }
 
+/** Run a command to completion; every caller wants { status, output } and none wants a Buffer array. */
+function runSync(command, args, cwd) {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 300_000 })
+  return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
+}
+
 const groups = new Set()
 const drainGroup = createGroupDrainer(groups)
 // Each child leads its own process group, so stopping it also stops what it
@@ -126,16 +144,23 @@ function start(command, args, options) {
 }
 
 const lifecycle = createLiveWorkspaceLifecycle({
-  followWorkspace,
+  // In the main worktree there is nothing to follow: live-main.mjs refreshes the checkout before
+  // this process starts, and watching the workspace would act on the other checkout.
+  followWorkspace: mainWorktree ? () => () => {} : followWorkspace,
   restartExitCode: DEVELOPER_APP_RESTART_EXIT_CODE,
   checkout: repositoryRoot,
-  run: (command, args, cwd) => {
-    const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 300_000 })
-    return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
-  },
+  run: runSync,
   stopChildren: async () => {
     shellWatcher?.close()
-    await Promise.all([...groups].map((group) => drainGroup(group)))
+    // A group that will not drain is not an error on its own: the exit reap takes whatever is left,
+    // so the log does not cry "shutdown failed" for a shutdown that cleaned up after itself.
+    await Promise.all(
+      [...groups].map((group) =>
+        drainGroup(group).catch(() => {
+          // Left to the bundle reap below.
+        })
+      )
+    )
   },
   install: () => spawnSync('bun', ['install'], { cwd: repositoryRoot, stdio: 'inherit' }).status,
   exit: (code) => process.exit(code),
@@ -223,8 +248,32 @@ shellWatcher = watch(
 function shutdown(code) {
   void lifecycle.shutdown(code)
 }
+// A closed terminal sends SIGHUP: without this handler Node exits at once and leaves the app's
+// helpers holding the lease and the CEF profile, which is what stops the next launch.
 process.on('SIGINT', () => shutdown(0))
 process.on('SIGTERM', () => shutdown(0))
+process.on('SIGHUP', () => shutdown(0))
+process.on('SIGQUIT', () => shutdown(0))
+
+/** Whatever ends the launcher, no child group or developer-app helper outlives it. */
+function reapOnExit() {
+  for (const child of groups) {
+    if (!child.pid) continue
+    try {
+      process.kill(-child.pid, 'SIGKILL')
+    } catch {
+      // already gone
+    }
+  }
+  for (const pid of bundlePids({ run: runSync, checkout: repositoryRoot })) {
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // already gone
+    }
+  }
+}
+process.on('exit', reapOnExit)
 
 // The window opens on the shell at once, so wait until Vite answers first (its
 // first start scans the whole UI and can take a minute).
@@ -244,6 +293,18 @@ async function waitForVite() {
     () => undefined
   )
 }
+// A checkout that does not parse cannot build: say which file and stop, rather than letting Vite
+// fail on the first transform or run out of memory retrying it.
+const problems = changedFileProblems({ run: runSync, checkout: repositoryRoot })
+if (problems.length > 0) {
+  console.error('desktop live: the checkout does not parse; nothing was started:')
+  for (const problem of problems.slice(0, 10))
+    console.error(`  ${problem.file}:${problem.line}: ${problem.message}`)
+  if (problems.length > 10) console.error(`  ... and ${problems.length - 10} more`)
+  console.error('desktop live: fix these (a merge that kept both sides of a conflict does this)')
+  await lifecycle.shutdown(1)
+}
+
 console.log('desktop live: starting the Vite dev server…')
 await waitForVite()
 

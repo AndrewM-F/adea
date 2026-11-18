@@ -15,6 +15,7 @@
     "build:cloudflare": "bun scripts/build-cloudflare.mjs",
     "dev": "bun run --cwd apps/web dev",
     "desktop:live": "bun apps/desktop/scripts/live.mjs",
+    "desktop:main": "bun apps/desktop/scripts/live-main.mjs",
     "desktop:live:install": "bun apps/desktop/scripts/live-install.mjs",
     "desktop:doctor": "bun apps/desktop/scripts/doctor.mjs",
     "fmt": "oxfmt .",

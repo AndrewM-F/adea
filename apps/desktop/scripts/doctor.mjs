@@ -6,12 +6,13 @@
 // command that fixes it, and exits non-zero when something needs attention.
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   devBundlePids,
   liveInstanceRunning,
   lockfileState,
+  mainWorktreeState,
   overrideDrift,
   targetTracking,
 } from './live-preflight.mjs'
@@ -106,6 +107,33 @@ if (drift.length)
   )
 else ok('dependency overrides', 'installed versions match the exact pins')
 
+// 4c. The installed app runs a worktree at origin/main (desktop:main), so report the state of the
+//     one this checkout owns: absent means the app runs the workspace (desktop:live) instead.
+const worktreePath =
+  process.env.ADEA_DEV_WORKTREE_PATH ?? join(dirname(repositoryRoot), 'Adea (Dev)')
+const worktree = mainWorktreeState({ run, worktreePath })
+if (!worktree.exists)
+  ok('main worktree', `none at ${worktreePath} (the app would run the live workspace)`)
+else if (!worktree.readable)
+  warn(
+    'main worktree',
+    `cannot read ${worktreePath}: ${worktree.detail}`,
+    'git worktree add --detach "<path>" origin/main'
+  )
+else if (worktree.dirty)
+  warn(
+    'main worktree has local changes',
+    worktreePath,
+    'commit or discard them; desktop:main refuses to reset them'
+  )
+else if (worktree.behind > 0)
+  warn(
+    'main worktree behind origin/main',
+    `${worktree.behind} commit(s) at ${worktree.head}`,
+    'bun run desktop:main (it fast-forwards), or Pull latest changes in the app'
+  )
+else ok('main worktree', `${worktree.head} at origin/main`)
+
 // 5. Ports the live app needs. Held by the app itself is the normal, healthy case.
 const running = liveInstanceRunning({ run, checkout: repositoryRoot })
 for (const port of [5179, 4799]) {
@@ -122,9 +150,14 @@ for (const port of [5179, 4799]) {
 }
 
 // 6. Where the launcher writes, so "no log at all" never has to be guessed again.
-const log = join(process.env.HOME ?? '.', 'Library/Logs/Adea Live.log')
-if (existsSync(log)) ok('launcher log', log)
-else warn('launcher log missing', log, 'open "/Applications/ADEs/Adea (Dev).app"')
+// The installed launcher logs beside the app it starts: `Adea (Dev).log` for the
+// framework's launcher, `Adea Live.log` for one written by an older install.
+const logs = ['Adea (Dev).log', 'Adea Live.log'].map((name) =>
+  join(process.env.HOME ?? '.', 'Library/Logs', name)
+)
+const log = logs.find((path) => existsSync(path))
+if (log) ok('launcher log', log)
+else warn('launcher log missing', logs[0], 'open "/Applications/ADEs/Adea (Dev).app"')
 
 console.log(
   problems === 0

@@ -142,6 +142,21 @@ export function liveInstanceRunning({ run, checkout, bundleFragment = 'Adea (Dev
   )
 }
 
+/**
+ * Every pid running from the developer app bundle, live or not.
+ *
+ * The launcher's own exit uses this: by then the decision "leave a healthy instance alone" no
+ * longer applies, and a helper that outlives the launcher holds the lease and the CEF profile,
+ * which is what stops the next launch from becoming the owner.
+ */
+export function bundlePids({ run, checkout, bundleFragment = 'Adea (Dev).app' }) {
+  const result = run('ps', ['-Ao', 'pid=,ppid=,command='], checkout)
+  if (result.status !== 0) return []
+  return parseProcessTable(result.output)
+    .filter((row) => row.command.includes(bundleFragment))
+    .map((row) => row.pid)
+}
+
 /** The pids of the developer app bundle currently running, from a live `ps` snapshot. */
 export function devBundlePids({ run, checkout, bundleFragment = 'Adea (Dev).app' }) {
   const result = run('ps', ['-Ao', 'pid=,ppid=,command='], checkout)
@@ -199,6 +214,66 @@ export function overrideDrift({ overrides, installedVersion }) {
   return drift
 }
 
+/**
+ * The managed main worktree's state, for `desktop:doctor`: whether it exists, whether it has
+ * local edits, and how far it is behind `origin/main` (`desktop:main` fast-forwards it on launch).
+ */
+export function mainWorktreeState({ run, worktreePath, target = 'origin/main' }) {
+  if (!existsSync(worktreePath)) return { exists: false }
+  const head = run('git', ['rev-parse', '--short', 'HEAD'], worktreePath)
+  if (head.status !== 0) return { exists: true, readable: false, detail: head.output.trim() }
+  const dirty = run('git', ['status', '--porcelain'], worktreePath)
+  const behind = run('git', ['rev-list', '--count', `HEAD..${target}`], worktreePath)
+  const ahead = run('git', ['rev-list', '--count', `${target}..HEAD`], worktreePath)
+  return {
+    exists: true,
+    readable: true,
+    head: head.output.trim(),
+    dirty: dirty.status === 0 && dirty.output.trim() !== '',
+    behind: Number.parseInt(behind.output.trim(), 10) || 0,
+    ahead: Number.parseInt(ahead.output.trim(), 10) || 0,
+  }
+}
+
+/**
+ * The checkout's own syntax errors, from the files that differ from the target branch.
+ *
+ * A merge that kept both sides of a conflict leaves duplicate declarations and mismatched JSX. Vite
+ * then dies on its first Babel parse, or (worse) exhausts its heap retrying, minutes after the
+ * launch looks healthy. oxlint parses the same files in about a second, so the launcher can refuse
+ * to start instead of failing obscurely: only syntax-level errors count, never style rules.
+ */
+export function changedFileProblems({ run, checkout, limit = 200 }) {
+  const diff = run(
+    'git',
+    ['diff', '--name-only', '--diff-filter=ACM', 'origin/main', '--'],
+    checkout
+  )
+  if (diff.status !== 0) return []
+  const files = (diff.output ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /\.(c|m)?(t|j)sx?$/.test(line))
+    .slice(0, limit)
+  if (files.length === 0) return []
+  const lint = run('bunx', ['oxlint', '--deny-warnings', ...files], checkout)
+  const problems = []
+  for (const raw of (lint.output ?? '').split('\n')) {
+    const line = raw.replace(/^.*?oxlint\s*/, '').trim()
+    const match = /^([^\s:][^:]*):(\d+):(\d+): (?:error|Error)\s*(.*)$/.exec(line)
+    if (!match) continue
+    const [, file, row, , message] = match
+    if (
+      !/already been declared|Expected corresponding|Unexpected token|Unexpected character|Parse error|SyntaxError|Unterminated/i.test(
+        message
+      )
+    )
+      continue
+    problems.push({ file, line: Number(row), message: message.replace(/^:\s*/, '').trim() })
+  }
+  return problems
+}
+
 /** Records the installed lockfile hash; returns whether it wrote. */
 export function recordLockfile({ markerPath, hash, write = writeFileSync }) {
   if (!hash) return false
@@ -218,9 +293,30 @@ export function runPreflight({
   dataDir,
   log = () => {},
   kill = process.kill.bind(process),
+  followWorkspaceTarget = true,
 }) {
-  const tracking = ensureTargetTracking({ run, checkout, log })
-  const workspace = updateWorkspace({ run, checkout, log })
+  // A healthy instance owns the ports, the CEF profile and the lease. A second launch must not
+  // pull, reinstall or reap beneath it, and must not start a competing Vite and shell: that is
+  // how one window ends up half-working while another is still starting.
+  if (liveInstanceRunning({ run, checkout })) {
+    return {
+      alreadyRunning: true,
+      tracking: { tracked: true, changed: false },
+      workspace: { applied: false },
+      reaped: [],
+      lockfile: { changed: false },
+    }
+  }
+
+  // A checkout that is not the GitButler workspace must leave it alone: `but` resolves to the
+  // repository's workspace even from inside a plain worktree, so a pull here would move the
+  // branches the other checkout is working on. live-main.mjs refreshes that worktree itself.
+  const tracking = followWorkspaceTarget
+    ? ensureTargetTracking({ run, checkout, log })
+    : { tracked: true, changed: false }
+  const workspace = followWorkspaceTarget
+    ? updateWorkspace({ run, checkout, log })
+    : { applied: false }
 
   const pids = devBundlePids({ run, checkout })
   const reaped = pids.length ? reapProcesses({ pids, kill, log }) : []
@@ -243,5 +339,11 @@ export function runPreflight({
     recordLockfile({ markerPath, hash: lockfile.hash })
   }
 
-  return { tracking, workspace, reaped, lockfile: { changed: lockfile.changed } }
+  return {
+    alreadyRunning: false,
+    tracking,
+    workspace,
+    reaped,
+    lockfile: { changed: lockfile.changed },
+  }
 }
