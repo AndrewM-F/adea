@@ -486,6 +486,79 @@ describe('provider keys stay on the machine', () => {
   })
 })
 
+describe("Settings › Providers names the host's reason and can start it", () => {
+  const START = `${KEYS}/host/start`
+  const control = (status: string | undefined, after = status) => {
+    const starts: string[] = []
+    return {
+      starts,
+      control: {
+        status: () => status,
+        start: async () => {
+          starts.push('start')
+          return after ?? 'idle'
+        },
+      },
+    }
+  }
+
+  test('a refusal carries the reason the manager reports, and nothing else', async () => {
+    const h = harness({ running: false })
+    const named = await handlePiDeviceCredentialRequest(request(KEYS, { method: 'GET' }), {
+      ...h.context,
+      control: control('no_bundle').control,
+    })
+    expect(named?.status).toBe(503)
+    expect(await named!.json()).toMatchObject({
+      code: 'pi_device_unavailable',
+      reason: 'no_bundle',
+    })
+    // A status that is not a plain name is never handed to the window.
+    const odd = await handlePiDeviceCredentialRequest(request(KEYS, { method: 'GET' }), {
+      ...h.context,
+      control: control('<b>x</b>').control,
+    })
+    expect((await odd!.json()).reason).toBeUndefined()
+  })
+
+  test('Start asks the manager, and answers the status it reached', async () => {
+    const h = harness({ running: false })
+    const up = control('host_not_ready', 'running')
+    const started = await handlePiDeviceCredentialRequest(request(START, { method: 'POST' }), {
+      ...h.context,
+      control: up.control,
+    })
+    expect(started?.status).toBe(200)
+    expect(await started!.json()).toEqual({ status: 'running' })
+    expect(up.starts).toEqual(['start'])
+    expectOnlyManagerCheck(h.cloudCalls)
+
+    const stuck = control('idle', 'no_bundle')
+    const refused = await handlePiDeviceCredentialRequest(request(START, { method: 'POST' }), {
+      ...h.context,
+      control: stuck.control,
+    })
+    expect(refused?.status).toBe(503)
+    expect(await refused!.json()).toMatchObject({ reason: 'no_bundle' })
+  })
+
+  test('only a manager may start the host, and only with POST', async () => {
+    const outsider = harness({ running: false, manager: false })
+    const asked = control('host_not_ready', 'running')
+    const forbidden = await handlePiDeviceCredentialRequest(request(START, { method: 'POST' }), {
+      ...outsider.context,
+      control: asked.control,
+    })
+    expect(forbidden?.status).toBe(403)
+    const got = await handlePiDeviceCredentialRequest(request(START, { method: 'GET' }), {
+      ...outsider.context,
+      control: asked.control,
+    })
+    expect(got?.status).toBe(405)
+    expect(asked.starts).toEqual([])
+  })
+})
+
 describe('request bodies on loopback', () => {
   test('a chunked body with no declared length is cut off at the cap, not buffered whole', async () => {
     let pulled = 0

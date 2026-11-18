@@ -29,7 +29,9 @@ import type {
 import type { PiDeviceIdentity } from '../pi-device/identity'
 import {
   handlePiDeviceCredentialRequest,
+  hostUnavailableReason,
   type PiDeviceLocalHost,
+  type PiHostControl,
 } from '../pi-device/local-credentials'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import type { PiDevicePairing } from '../pi-device/pairing'
@@ -87,6 +89,8 @@ export type LocalAgentOptions = Readonly<{
   host: () => (LocalHostTarget & Readonly<{ ready(): boolean }>) | undefined
   /** The same host with what its provider-key calls need; absent, provider keys are unavailable. */
   keyHost?: () => PiDeviceLocalHost | undefined
+  /** The host's manager: why the host is not serving, and Settings › Providers' Start. */
+  keyHostControl?: PiHostControl
   boundProjects?: () => readonly Project[]
   authorizeProjects?: LocalProjectAuthorization
   authorizeProjectConversations?: ProjectConversationAuthorization
@@ -718,13 +722,24 @@ export function createLocalAgent(options: LocalAgentOptions) {
   async function ownerHostRequest(
     request: LocalAgentRequest,
     segments: readonly string[],
-    handle: typeof handlePiDeviceCredentialRequest | typeof handlePiDeviceDecisionRequest
+    handle: typeof handlePiDeviceCredentialRequest | typeof handlePiDeviceDecisionRequest,
+    workspaceId?: string
   ): Promise<LocalAgentResponse> {
     const running = options.keyHost?.()
-    if (!running) return { handled: true, status: 503, body: { code: 'pi_device_unavailable' } }
+    // Start is the one call that needs no running host: it is how the person starts it.
+    const hostStart = segments.join('/') === 'provider-keys/host/start'
+    const target = running?.workspaceId ?? (hostStart ? workspaceId : undefined)
+    if (!target) {
+      const reason = hostUnavailableReason(options.keyHostControl)
+      return {
+        handled: true,
+        status: 503,
+        body: { code: 'pi_device_unavailable', ...(reason ? { reason } : {}) },
+      }
+    }
     const path = segments.map(encodeURIComponent).join('/')
     const answer = await handle(
-      new Request(`${LOCAL_PATH_BASE}/api/workspaces/${running.workspaceId}/${path}`, {
+      new Request(`${LOCAL_PATH_BASE}/api/workspaces/${target}/${path}`, {
         method: request.method.toUpperCase(),
         headers: new Headers({ 'content-type': 'application/json', accept: 'application/json' }),
         ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
@@ -733,6 +748,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         host: () => running,
         // The shell's own bridge already authenticated this call as the machine's owner.
         localOwner: true,
+        ...(options.keyHostControl ? { control: options.keyHostControl } : {}),
         session: () => null,
         cloud: () => Promise.reject(new Error('NO_CLOUD')),
       }
@@ -766,7 +782,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
       // Provider keys: the machine's owner manages the keys of the machine's own host, so this
       // needs no account and no cloud check. The key goes from the window to the host's vault.
       if (head === 'provider-keys')
-        return await ownerHostRequest(request, segments, handlePiDeviceCredentialRequest)
+        return await ownerHostRequest(
+          request,
+          segments,
+          handlePiDeviceCredentialRequest,
+          workspaceId
+        )
       if (head === 'decisions' && second === 'resolve')
         return await ownerHostRequest(
           request,

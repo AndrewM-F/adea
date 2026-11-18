@@ -55,6 +55,7 @@ import {
   connectionStatusLabel,
   connectionStatusTone,
   controlPlaneActionNotice,
+  piHostStartable,
   providerKeysLoadNotice,
   secretProblem,
 } from './control-plane-settings-model'
@@ -173,6 +174,19 @@ function ProvidersContent(props: {
   const [harnesses, setHarnesses] = createSignal<readonly ConnectableHarness[]>()
   const [signingIn, setSigningIn] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
+  const [starting, setStarting] = createSignal(false)
+  /** The Pi host holds the keys: Start asks the desktop to start it, then lists them again. */
+  const startHost = async () => {
+    setStarting(true)
+    try {
+      await props.client.startPiHost(props.workspaceId)
+    } catch {
+      // The refetch below reads the host's reason again.
+    } finally {
+      await keys.refetch()
+      setStarting(false)
+    }
+  }
 
   const page = () => settledData(keys)
   const canManage = () => Boolean(page()?.canManage)
@@ -463,9 +477,22 @@ function ProvidersContent(props: {
           when={page()}
           fallback={
             <Show when={!keys.isPending} fallback={<LoadingIndicator label="Loading providers" />}>
-              <EmptyDescription role="status">
-                {providerKeysLoadNotice(keys.error)}
-              </EmptyDescription>
+              <div class="flex items-center justify-between gap-3">
+                <EmptyDescription role="status">
+                  {providerKeysLoadNotice(keys.error)}
+                </EmptyDescription>
+                <Show when={piHostStartable(keys.error)}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={starting()}
+                    onClick={() => void startHost()}
+                  >
+                    {starting() ? 'Starting…' : 'Start'}
+                  </Button>
+                </Show>
+              </div>
             </Show>
           }
         >

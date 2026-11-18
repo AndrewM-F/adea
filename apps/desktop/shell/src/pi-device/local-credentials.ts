@@ -48,6 +48,18 @@ const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{16,96}$/
 const STATUSES = new Set(['active', 'expired', 'revoked', 'secret_required'])
 const ROUTE =
   /^\/api\/workspaces\/([0-9a-f-]{36})\/provider-keys(?:\/([A-Za-z0-9_]{1,64})\/(rotate|revoke))?$/
+/** Settings › Providers' Start button. */
+const HOST_START_ROUTE = /^\/api\/workspaces\/([0-9a-f-]{36})\/provider-keys\/host\/start$/
+/** A host status as the manager names it (`PiDeviceStatus`), safe to hand to the window. */
+const HOST_STATUS = /^[a-z][a-z_]{0,63}$/
+
+/** This machine's Pi host manager, as Settings › Providers sees it. */
+export type PiHostControl = Readonly<{
+  /** Why the host is or is not serving (`PiDeviceStatus`), or undefined before it first answered. */
+  status: () => string | undefined
+  /** Starts the host when it is not serving, and answers its status after. */
+  start: () => Promise<string>
+}>
 
 /** The Pi host this machine runs for one workspace, while it runs. */
 export type PiDeviceLocalHost = Readonly<{
@@ -72,6 +84,8 @@ export type LocalCredentialContext = Readonly<{
    * bridge), so no session or cloud answer is asked for. Never set for a request from the proxy.
    */
   localOwner?: boolean
+  /** The host's manager: its status names why keys are unavailable, and Start asks it to start. */
+  control?: PiHostControl
   fetchImpl?: typeof fetch
   now?: () => number
 }>
@@ -87,6 +101,8 @@ export async function handlePiDeviceCredentialRequest(
   context: LocalCredentialContext
 ): Promise<Response | undefined> {
   const url = new URL(request.url)
+  const hostStart = HOST_START_ROUTE.exec(url.pathname)
+  if (hostStart) return startHost(request, hostStart[1]!, context)
   const route = ROUTE.exec(url.pathname)
   if (!route) return undefined
   const [, workspaceId, credentialId, action] = route
@@ -110,7 +126,7 @@ export async function handlePiDeviceCredentialRequest(
   const running = context.host()
   const host =
     running && running.workspaceId === workspaceId && UUID.test(workspaceId!) ? running : undefined
-  if (!host || !host.ready()) return failure(503, 'pi_device_unavailable')
+  if (!host || !host.ready()) return hostUnavailable(context)
   const client = hostClient(host, context)
 
   if (listing) {
@@ -122,7 +138,7 @@ export async function handlePiDeviceCredentialRequest(
         { headers: { 'cache-control': 'private, no-store' } }
       )
     } catch {
-      return failure(503, 'pi_device_unavailable')
+      return hostUnavailable(context)
     }
   }
 
@@ -176,6 +192,45 @@ export async function handlePiDeviceCredentialRequest(
     target,
     200
   )
+}
+
+/** Why the host is not serving, when the manager says and the name is plain. */
+export function hostUnavailableReason(
+  control: PiHostControl | undefined,
+  status = control?.status()
+): string | undefined {
+  return status && HOST_STATUS.test(status) ? status : undefined
+}
+
+/** The host is not serving: the refusal names why (`reason`), when the manager says. */
+function hostUnavailable(
+  context: Pick<LocalCredentialContext, 'control'>,
+  status?: string
+): Response {
+  const reason = hostUnavailableReason(context.control, status ?? context.control?.status())
+  return failure(503, 'pi_device_unavailable', undefined, reason ? { reason } : undefined)
+}
+
+/** Start: only the workspace's managers may ask, as for any key change. */
+async function startHost(
+  request: Request,
+  workspaceId: string,
+  context: LocalCredentialContext
+): Promise<Response> {
+  if (request.method !== 'POST') return failure(405, 'method_not_allowed')
+  await request.body?.cancel()
+  if (!context.control) return hostUnavailable(context)
+  const access = await managerAccess(request, workspaceId, context)
+  if (access instanceof Response) return access
+  if (!access) return failure(403, 'forbidden')
+  let status: string
+  try {
+    status = await context.control.start()
+  } catch {
+    return hostUnavailable(context)
+  }
+  if (status !== 'running' && status !== 'host_starting') return hostUnavailable(context, status)
+  return Response.json({ status }, { headers: { 'cache-control': 'private, no-store' } })
 }
 
 /**
@@ -477,10 +532,11 @@ export function machineSession(
 export function failure(
   status: number,
   code: string,
-  message = 'This machine could not complete the request'
+  message = 'This machine could not complete the request',
+  extra?: Readonly<Record<string, string>>
 ): Response {
   return Response.json(
-    { code, message },
+    { ...extra, code, message },
     { status, headers: { 'cache-control': 'private, no-store' } }
   )
 }
