@@ -2,14 +2,16 @@ import { createSignal } from 'solid-js'
 
 /**
  * Whether the sidebar's Files section is open, and which of Files / Source control it shows. It
- * is kept per device, not per session, so switching sessions never hides it. It starts closed
- * (#1168): the toolbar's Files control opens it.
+ * is kept per device, not per session, so switching sessions never hides it. It starts open on
+ * Files; the toolbar's Files control closes and reopens it.
  */
 export type FilesSectionPane = 'files' | 'source_control'
 export type FilesSectionState = { open: boolean; pane: FilesSectionPane }
 
-export const FILES_SECTION_STORAGE_KEY = 'adea.dev-sidebar.files.v1'
-export const FILES_SECTION_DEFAULT: FilesSectionState = { open: false, pane: 'files' }
+export const FILES_SECTION_STORAGE_KEY = 'adea.dev-sidebar.files.v2'
+/** v1 started closed; a device that saved it keeps its pane and opens once on the new default. */
+export const LEGACY_FILES_SECTION_STORAGE_KEY = 'adea.dev-sidebar.files.v1'
+export const FILES_SECTION_DEFAULT: FilesSectionState = { open: true, pane: 'files' }
 
 type SectionStorage = Pick<Storage, 'getItem' | 'setItem'>
 
@@ -23,11 +25,14 @@ function storage(): SectionStorage | undefined {
 
 export function readFilesSection(from: SectionStorage | undefined = storage()): FilesSectionState {
   try {
-    const saved = JSON.parse(from?.getItem(FILES_SECTION_STORAGE_KEY) ?? 'null') as unknown
+    const current = from?.getItem(FILES_SECTION_STORAGE_KEY) ?? null
+    const legacy =
+      current === null ? (from?.getItem(LEGACY_FILES_SECTION_STORAGE_KEY) ?? null) : null
+    const saved = JSON.parse(current ?? legacy ?? 'null') as unknown
     if (!saved || typeof saved !== 'object') return FILES_SECTION_DEFAULT
     const { open, pane } = saved as Partial<FilesSectionState>
     return {
-      open: typeof open === 'boolean' ? open : FILES_SECTION_DEFAULT.open,
+      open: current !== null && typeof open === 'boolean' ? open : FILES_SECTION_DEFAULT.open,
       pane: pane === 'source_control' ? 'source_control' : 'files',
     }
   } catch {

@@ -54,6 +54,8 @@ export function BrowserViewport(props: {
   attach: BrowserViewportAttach
   /** Fits the lane's viewport to the pane; off while a responsive preset owns the size. */
   fitViewport?: (size: Readonly<{ width: number; height: number }>) => void
+  /** A responsive preset owns the page's size: it is centred instead of filling the pane. */
+  responsive?: boolean
   /** Shown over an empty page, such as the dev servers to open. */
   blank?: () => JSX.Element
   /** Each change refits the page to the pane's size, even when the pane did not resize. */
@@ -267,6 +269,7 @@ export function BrowserViewport(props: {
       class="dev-browser__viewport"
       ref={(element) => (frameBox = element)}
       data-state={state()}
+      data-fit={props.responsive ? undefined : ''}
       data-picking={props.picker ? '' : undefined}
     >
       <canvas

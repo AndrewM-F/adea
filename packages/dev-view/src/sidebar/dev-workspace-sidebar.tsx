@@ -44,6 +44,7 @@ import { stabilizeNavTree, type NavLeaf, type NavProject } from '@adea-ai/worksp
 import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
 import { RowActionPlaceholder, type RowActions } from '@adea-ai/workspace-nav/row-actions'
 import { WorkspaceNav } from '@adea-ai/workspace-nav/workspace-nav'
+import { FileTypeIcon } from '../file-icons/file-icon'
 import {
   For,
   Show,
@@ -213,6 +214,12 @@ export type DevWorkspaceSidebarProps = Readonly<{
   /** E2E/development fixtures: no runtime reads, statuses from session badges. */
   fixture?: boolean
   bindings: readonly DevNavBinding[]
+  /**
+   * False until the runtime's project register has been read. Before that every cloud project
+   * looks like one without code on this device, so New session waits for the read instead of
+   * offering to add code.
+   */
+  bindingsLoaded?: boolean
   host?: DevWorkspaceNavHost
   projectNames?: DevProjectNames
   selectedProjectId: string
@@ -322,6 +329,8 @@ type DialogState =
       projectId: string
       name: string
       path?: string
+      /** Open straight on the device's folders (New session on a project with no code). */
+      browse?: boolean
     }>
   | Readonly<{ kind: 'new-project' }>
 
@@ -1016,12 +1025,30 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     return { kind: 'new-worktree', project, repoId, baseRef, baseRefs }
   }
 
-  const createLeaf = (project: NavProject) => {
+  const createLeaf = (project: NavProject, afterReload = false) => {
     const next = newWorktreeFor(project)
     if (!next) {
-      // A session runs in a checkout, so a project needs a repository first.
+      // Before the register is read no project has its repository yet: read it, then decide.
+      if (production() && props.bindingsLoaded === false) {
+        if (afterReload) {
+          fail(`${project.name}'s repository is still loading. Try again in a moment.`)
+          return
+        }
+        props.announce(`Loading ${project.name}…`)
+        void Promise.resolve(props.onBindingsChanged()).then(() => {
+          const current = activeProjects().find((candidate) => candidate.id === project.id)
+          if (current) createLeaf(current, true)
+        })
+        return
+      }
+      // A session runs in a checkout, so a project needs a repository first: pick its folder.
       if (production())
-        setDialog({ kind: 'add-repository', projectId: project.id, name: project.name })
+        setDialog({
+          kind: 'add-repository',
+          projectId: project.id,
+          name: project.name,
+          browse: true,
+        })
       else fail(`${project.name} has no local repository on this device.`)
       return
     }
@@ -1566,6 +1593,19 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                         ? (project, actions) => projectNewWorktree(project, actions)
                         : undefined
                     }
+                    fileRows
+                    projectLeading={(project, expanded) =>
+                      // A project is a folder, drawn as Files draws one; a chosen icon stays.
+                      !project.machine &&
+                      (!project.iconKey || project.iconKey === DEFAULT_PROJECT_ICON_KEY) ? (
+                        <FileTypeIcon
+                          path=""
+                          folder
+                          open={expanded}
+                          class="dev-sidebar-folder-icon"
+                        />
+                      ) : undefined
+                    }
                     collapsedProjectIds={collapsed()}
                     onProjectExpandedChange={(projectId, expanded) => {
                       if (expanded === collapsed().has(projectId))
@@ -1833,8 +1873,8 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                   : props.host?.onCreateProject
                     ? { onCreateProject: props.host.onCreateProject }
                     : {})}
-                {...(state.kind === 'add-repository' && state.path
-                  ? { initialQuery: state.path }
+                {...(state.kind === 'add-repository' && (state.path || state.browse)
+                  ? { initialQuery: state.path || '~/' }
                   : {})}
                 onImported={(projectId) => void onRepositoryImported(projectId)}
                 onCreated={() => void props.onBindingsChanged()}

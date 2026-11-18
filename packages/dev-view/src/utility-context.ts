@@ -168,3 +168,21 @@ export function createDevUtilityFenceSource(read: () => DevUtilityContext) {
     },
   }
 }
+
+/** The project id a session-less browser lane is filed under. */
+export const STANDALONE_BROWSER_PROJECT_ID = 'adea:browser'
+
+/**
+ * The browser works without a running session: with a scope but no session, its lanes belong to
+ * a standing owner id for the workspace on this device, so they survive session changes and open
+ * before any session starts. A context that already has a session is returned unchanged.
+ */
+export function withStandaloneBrowserSession(context: DevUtilityContext): DevUtilityContext {
+  if (hasDevUtilitySession(context) || !context.scope) return context
+  return {
+    ...context,
+    projectId: context.projectId ?? STANDALONE_BROWSER_PROJECT_ID,
+    runtimeSessionId: `browser:${context.scope.workspaceId}`.slice(0, 256),
+    sessionGeneration: 1,
+  }
+}

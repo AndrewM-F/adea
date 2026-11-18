@@ -17,7 +17,18 @@ import type {
   Scope,
 } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { ChevronRight, Download, GitBranch, Minus, Plus, RefreshCw, Undo2, X } from 'lucide-solid'
+import {
+  ChevronRight,
+  Copy,
+  Download,
+  FileDiff,
+  GitBranch,
+  Minus,
+  Plus,
+  RefreshCw,
+  Undo2,
+  X,
+} from 'lucide-solid'
 import {
   For,
   Show,
@@ -963,18 +974,26 @@ function ChangeRow(props: {
           />
         </ContextMenuTrigger>
         <ContextMenuContent>
-          <ContextMenuItem onSelect={() => props.onDiff()}>Open diff</ContextMenuItem>
+          <ContextMenuItem onSelect={() => props.onDiff()}>
+            <FileDiff aria-hidden="true" />
+            Open diff
+          </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuItem disabled={props.busy} onSelect={() => props.onToggleStage()}>
+            <Show when={staged()} fallback={<Plus aria-hidden="true" />}>
+              <Minus aria-hidden="true" />
+            </Show>
             {staged() ? 'Unstage' : 'Stage'}
           </ContextMenuItem>
           <Show when={props.row.discardable}>
             <ContextMenuItem variant="destructive" onSelect={() => props.onDiscard()}>
+              <Undo2 aria-hidden="true" />
               Discard changes
             </ContextMenuItem>
           </Show>
           <ContextMenuSeparator />
           <ContextMenuItem onSelect={() => void navigator.clipboard?.writeText(props.row.path)}>
+            <Copy aria-hidden="true" />
             Copy path
           </ContextMenuItem>
         </ContextMenuContent>

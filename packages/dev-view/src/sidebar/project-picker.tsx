@@ -19,7 +19,9 @@
  * `dev.github.repositories` / `dev.gitlab.repositories` + `dev.project.clone` add a
  * hosted repository, and
  * `dev.project.createNew` starts New project's Git repository on the host. Folders
- * this device already authorized are offered first, so a search finds them.
+ * this device already authorized are offered first, then folders found under home and the
+ * usual code folders (./folder-discovery.ts), so a plain search finds a folder on disk. A path
+ * pasted from Finder or a shell replaces the query (T3's resolvePastedPath).
  *
  * The project is named after what was picked: a folder by its last path
  * segment, a repository by its name. Without a workspace service (or when it
@@ -77,6 +79,7 @@ import {
   type PickerRemote,
 } from './project-picker-model'
 import { bookmarkRows, importBodyFor, type ScanBookmarkRow } from './scan-preview-model'
+import { discoverFolders, searchDiscoveredFolders, type DiscoveredFolder } from './folder-discovery'
 import {
   appendBrowsePathSegment,
   filterFilesystemBrowseEntries,
@@ -86,6 +89,7 @@ import {
   hasTrailingPathSeparator,
   inferProjectTitleFromPath,
   normalizePastedCloneUrl,
+  resolvePastedPath,
   type FilesystemBrowseEntry,
 } from './t3-browse-path'
 
@@ -305,7 +309,32 @@ export function ProjectPicker(props: ProjectPickerProps) {
     put({ status: 'ready', rows: value.entries, parentPath: value.parentPath })
   }
 
-  onMount(() => void loadFolders())
+  /** Folders found under home and the usual code folders, for a plain search. */
+  const [discovered, setDiscovered] = createSignal<readonly DiscoveredFolder[]>([])
+  const homePath = () => {
+    const home = browseCache().get('~/')
+    return home?.status === 'ready' ? home.parentPath : undefined
+  }
+  const discover = async () => {
+    const found = await discoverFolders(async (directoryPath) => {
+      // Home goes through the browse cache, so Local folder opens on it without a wait.
+      if (directoryPath === '~/') {
+        await loadDirectory(directoryPath)
+        const home = untrack(browseCache).get(directoryPath)
+        return home?.status === 'ready' ? home.rows : undefined
+      }
+      const reply = await run('dev.project.browse', { partialPath: directoryPath })
+      return reply.ok
+        ? (reply.value as { entries: readonly FilesystemBrowseEntry[] }).entries
+        : undefined
+    })
+    if (!disposed) setDiscovered(found)
+  }
+
+  onMount(() => {
+    void loadFolders()
+    void discover()
+  })
 
   // ── Browse state (T3's getFilesystemBrowsePath over the current query) ──────
   const browsePath = createMemo(() => getFilesystemBrowsePath(query(), navigator.platform))
@@ -502,6 +531,22 @@ export function ProjectPicker(props: ProjectPickerProps) {
     const state = folders()
     return state.status === 'ready' && !isBrowsing() ? filterFolders(state.rows, query()) : []
   })
+  /** Folders on this device that match a plain search and are not already a recent folder. */
+  const matchingDiscovered = createMemo(() => {
+    if (view() !== 'sources' || isBrowsing() || typedRemote()) return []
+    const state = folders()
+    const recent = new Set(
+      state.status === 'ready' ? state.rows.map((row) => row.canonicalRoot) : []
+    )
+    return searchDiscoveredFolders(discovered(), query(), { exclude: recent })
+  })
+  /** A found folder's place, home shortened to ~. */
+  const displayPath = (fullPath: string) => {
+    const home = homePath()
+    return home && (fullPath === home || fullPath.startsWith(`${home}/`))
+      ? `~${fullPath.slice(home.length)}`
+      : fullPath
+  }
   const matchingRepositories = createMemo(() => {
     const state = repositories()
     return state?.status === 'ready' ? filterRepositories(state.rows, query()) : []
@@ -670,7 +715,8 @@ export function ProjectPicker(props: ProjectPickerProps) {
       <CommandInput
         value={query()}
         onValueChange={(value) => {
-          setQuery(value)
+          // A path pasted from Finder or a shell replaces what was typed (T3's resolvePastedPath).
+          setQuery(view() === 'sources' ? resolvePastedPath(query(), value) : value)
           setMoved(false)
           setError('')
         }}
@@ -743,8 +789,23 @@ export function ProjectPicker(props: ProjectPickerProps) {
                     value={`folder:${folder.id}`}
                     icon={<Folder class={ITEM_ICON} aria-hidden="true" />}
                     title={inferProjectTitleFromPath(folder.canonicalRoot) || folder.label}
-                    description={folder.canonicalRoot}
+                    description={displayPath(folder.canonicalRoot)}
                     onSelect={() => void addAuthorizedFolder(folder)}
+                  />
+                )}
+              </For>
+            </CommandGroup>
+          </Show>
+          <Show when={matchingDiscovered().length > 0}>
+            <CommandGroup heading="On this device">
+              <For each={matchingDiscovered()}>
+                {(folder) => (
+                  <PickerItem
+                    value={`found:${folder.fullPath}`}
+                    icon={<Folder class={ITEM_ICON} aria-hidden="true" />}
+                    title={folder.name}
+                    description={displayPath(folder.fullPath)}
+                    onSelect={() => void addFolder(folder.fullPath)}
                   />
                 )}
               </For>
@@ -819,7 +880,8 @@ export function ProjectPicker(props: ProjectPickerProps) {
                 query().trim() !== '' &&
                 !typedRemote() &&
                 sources().length === 0 &&
-                matchingFolders().length === 0
+                matchingFolders().length === 0 &&
+                matchingDiscovered().length === 0
               }
             >
               <CommandStatus role="status">
