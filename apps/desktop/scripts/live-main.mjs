@@ -116,6 +116,17 @@ const child = spawn(
     },
   }
 )
+// A killed wrapper must take the runner with it: the runner is what reaps the shell and its helpers,
+// so leaving it orphaned is how a window ends up alive with no launcher behind it.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(signal, () => {
+    try {
+      child.kill(signal)
+    } catch {
+      // already gone
+    }
+  })
+}
 child.on('error', (error) => fail(`could not start the live runner: ${error.message}`))
 child.on('exit', (code, signal) => {
   if (signal) process.kill(process.pid, signal)
