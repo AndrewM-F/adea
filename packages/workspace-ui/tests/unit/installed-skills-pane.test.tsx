@@ -108,3 +108,42 @@ test('Global stays the first tab when only harness folders hold skills', async (
   dispose()
   root.remove()
 })
+
+test('skills are cards in a two-column grid; a card opens the skill in full', async () => {
+  const description = 'Review changes. '.repeat(40).trim()
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(
+    () => (
+      <SkillsPane
+        read={async () => [
+          { name: 'Review', description, path: '/skills/review/SKILL.md', source: 'Agents' },
+          { name: 'Plan', path: '/skills/plan/SKILL.md', source: 'Agents' },
+        ]}
+      />
+    ),
+    root
+  )
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  const grid = root.querySelector('[role="list"]')!
+  expect(grid.className).toContain('md:grid-cols-2')
+  const cards = [...root.querySelectorAll<HTMLButtonElement>('[data-skill-card]')]
+  expect(cards.map((card) => card.dataset.skillCard)).toEqual(['Plan', 'Review'])
+  expect(cards[1]!.querySelector('.line-clamp-2')?.textContent).toBe(description)
+  cards[1]!.click()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  const detail = root.querySelector('[data-skill-detail="Review"]')!
+  expect(detail.textContent).toContain(description)
+  expect(detail.textContent).toContain('/skills/review/SKILL.md')
+  expect(detail.textContent).toContain('From Agents')
+  expect(root.querySelector('[role="tab"]')).toBeNull()
+  const back = [...detail.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('Back to skills')
+  )!
+  back.click()
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  expect(root.querySelector('[data-skill-detail]')).toBeNull()
+  expect(root.querySelectorAll('[data-skill-card]')).toHaveLength(2)
+  dispose()
+  root.remove()
+})

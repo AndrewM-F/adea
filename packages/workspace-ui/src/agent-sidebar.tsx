@@ -7,9 +7,17 @@ import type {
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@adea-ai/ui/components/ui/context-menu'
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Kbd, KbdGroup } from '@adea-ai/ui/components/ui/kbd'
@@ -20,7 +28,7 @@ import {
   SidebarNavRow,
   SidebarNavSection,
 } from '@adea-ai/ui/components/layout/sidebar-nav'
-import { Bot, Ellipsis, FolderSync, Link2, MessageCircle, Plus, Users, X } from 'lucide-solid'
+import { Bot, Ellipsis, FolderSync, MessageCircle, Plus, Users, X } from 'lucide-solid'
 import {
   createMemo,
   createRenderEffect,
@@ -42,6 +50,8 @@ import { type ContextualSidebarRenderContext } from '@adea-ai/ui/components/layo
 import { useWorkspaceState, wideViewportAtLoad } from '@adea-ai/state'
 import { WorkspaceSidebar } from '@adea-ai/workspace-nav/workspace-sidebar'
 
+import type { NavMenuItem, NavMenuItemId } from '@adea-ai/workspace-nav/adapters'
+import { NavMenuItems } from '@adea-ai/workspace-nav/nav-row-menu'
 import { createRowActions, RowActionPlaceholder } from '@adea-ai/workspace-nav/row-actions'
 import { AgentAvatarMark, agentAvatarSrc } from './agent-avatars'
 import { keyedRows } from './keyed-rows'
@@ -84,12 +94,42 @@ export type WorkspaceNavHost = Readonly<{
   registerBreadcrumbs?: (crumbs: Accessor<readonly WorkspaceBreadcrumb[]>) => () => void
 }>
 
+/**
+ * A conversation's options, in its ⋯ menu and its right-click menu alike, laid out like a Dev view
+ * row's menu: each item leads with its icon, and Delete comes last.
+ */
+const CONVERSATION_MENU: readonly NavMenuItem[] = [
+  { id: 'rename', label: 'Rename' },
+  { id: 'copy-link', label: 'Copy link' },
+  { id: 'delete', label: 'Delete', destructive: true, separatorBefore: true },
+]
+
+type ConversationActions = Readonly<{
+  onArchive: (channel: ChannelSummary) => void
+  onCopyLink: (channel: ChannelSummary) => void
+  onRename: (channel: ChannelSummary) => void
+}>
+
+/** Runs a conversation menu item on `channel`. */
+function runConversationAction(
+  id: NavMenuItemId,
+  channel: ChannelSummary,
+  actions: ConversationActions
+): void {
+  if (id === 'rename') actions.onRename(channel)
+  else if (id === 'copy-link') actions.onCopyLink(channel)
+  else if (id === 'delete') actions.onArchive(channel)
+}
+
 /** A conversation row's real menu and delete button, mounted on first use of the row. */
 function ConversationRowControls(props: {
   channel: Accessor<ChannelSummary>
   deleteLabel: string
   /** A press on the menu's placeholder mounted these controls: open the menu. */
   openMenu: boolean
+  /** The menu's open state, shared with the row's right-click in the mobile sheet. */
+  menuOpen: boolean
+  onMenuOpenChange: (open: boolean) => void
   optionsLabel: string
   onArchive: (channel: ChannelSummary) => void
   onCopyLink: (channel: ChannelSummary) => void
@@ -99,10 +139,12 @@ function ConversationRowControls(props: {
   touchTarget?: 'comfortable'
 }) {
   // Read once: the menu opens as it mounts, never again from this flag.
-  const openMenu = untrack(() => props.openMenu)
+  onMount(() => {
+    if (untrack(() => props.openMenu)) props.onMenuOpenChange(true)
+  })
   return (
     <>
-      <DropdownMenu defaultOpen={openMenu}>
+      <DropdownMenu open={props.menuOpen} onOpenChange={props.onMenuOpenChange}>
         <DropdownMenuTrigger
           as={ActionButton}
           variant="ghost"
@@ -121,13 +163,12 @@ function ConversationRowControls(props: {
           portalMount={props.portalMount}
           class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto"
         >
-          <DropdownMenuItem onSelect={() => props.onRename(props.channel())}>
-            Rename
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => props.onCopyLink(props.channel())}>
-            <Link2 aria-hidden="true" />
-            Copy link
-          </DropdownMenuItem>
+          <NavMenuItems
+            items={CONVERSATION_MENU}
+            onSelect={(id) => runConversationAction(id, props.channel(), props)}
+            Item={DropdownMenuItem}
+            Separator={DropdownMenuSeparator}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
       <ActionButton
@@ -155,6 +196,11 @@ function ConversationChannelRow(props: {
   onIntent?: () => void
   onRename: (channel: ChannelSummary) => void
   onSelect: () => void
+  /**
+   * A right-click on the row: names the row for the list's context menu, or (in the mobile
+   * sheet, where that menu would portal outside the focus trap) calls `openRowMenu`.
+   */
+  onContextMenu?: (event: MouseEvent, openRowMenu: () => void) => void
   selected: Accessor<boolean>
   unread: Accessor<JSX.Element>
   /** Row menus mount inside the mobile sheet so they stay in its a11y tree. */
@@ -174,6 +220,7 @@ function ConversationChannelRow(props: {
   // The menu, tooltips and their poppers mount when the row is first used;
   // until then each action is a look-alike placeholder (see row-actions).
   const actions = createRowActions()
+  const [menuOpen, setMenuOpen] = createSignal(false)
   // Made once and handed over as a value: SidebarNavRow reads `actions` twice
   // (to test it and to insert it), and a JSX prop is a getter that would build
   // every control again on each read.
@@ -209,6 +256,8 @@ function ConversationChannelRow(props: {
         channel={props.channel}
         deleteLabel={deleteLabel()}
         openMenu={actions.takePress('options')}
+        menuOpen={menuOpen()}
+        onMenuOpenChange={setMenuOpen}
         optionsLabel={optionsLabel()}
         onArchive={props.onArchive}
         onCopyLink={props.onCopyLink}
@@ -224,6 +273,12 @@ function ConversationChannelRow(props: {
       class="conventional-conversation-row"
       onPointerOver={actions.onPointerOver}
       onFocusIn={actions.onFocusIn}
+      onContextMenu={(event) =>
+        props.onContextMenu?.(event, () => {
+          actions.mount()
+          setMenuOpen(true)
+        })
+      }
     >
       <SidebarNavRow actions={controls}>
         <SidebarNavItem
@@ -364,6 +419,22 @@ function ConversationsSection(props: {
     return count > 99 ? '99+' : count ? String(count) : '•'
   }
   const isSelected = createSelector(() => props.selectedChannelId)
+  /*
+   * A right-click opens the conversation's options at the pointer, as a Dev view row does. The
+   * row names itself while the event bubbles; the list's one context menu then opens for it.
+   * Inside the mobile sheet (`portalMount`) the row's own ⋯ menu opens instead, since the context
+   * menu portals to the body, outside the sheet's focus trap.
+   */
+  let pendingMenuChannel: ChannelSummary | undefined
+  const [menuChannel, setMenuChannel] = createSignal<ChannelSummary>()
+  const rowContextMenu = (channel: ChannelSummary, event: MouseEvent, openRowMenu: () => void) => {
+    if (props.portalMount) {
+      event.preventDefault()
+      openRowMenu()
+      return
+    }
+    pendingMenuChannel = channel
+  }
   // `label` is a getter so a row renames when the agent list settles.
   const row = (
     channel: Accessor<ChannelSummary>,
@@ -393,6 +464,7 @@ function ConversationsSection(props: {
         onRename={props.onRename}
         onIntent={() => props.onIntent?.(channel().id)}
         onSelect={() => props.onSelect(channel().id)}
+        onContextMenu={(event, openRowMenu) => rowContextMenu(channel(), event, openRowMenu)}
         selected={() => isSelected(channel().id)}
         unread={() => badge}
         portalMount={props.portalMount}
@@ -440,26 +512,52 @@ function ConversationsSection(props: {
         </ActionButton>
       }
     >
-      <div class="conventional-sidebar__nav-nested">
-        <Show when={props.newConversationActive}>
-          <SidebarNavRow>
-            <SidebarNavItem
-              as="button"
-              type="button"
-              active
-              aria-current="page"
-              data-conventional-nav-item=""
-              data-new-conversation-row=""
-              onClick={() => props.onCreateConversation()}
-            >
-              <MessageCircle aria-hidden="true" />
-              <SidebarNavLabel>New conversation</SidebarNavLabel>
-            </SidebarNavItem>
-          </SidebarNavRow>
-        </Show>
-        <For each={directChannelRows()}>{(entry) => renderLocalChannel(entry.item)}</For>
-        <For each={groupChannelRows()}>{(entry) => renderLocalChannel(entry.item)}</For>
-      </div>
+      <ContextMenu>
+        <ContextMenuTrigger
+          class="contents"
+          data-conversation-menu=""
+          onContextMenu={(event: MouseEvent) => {
+            const channel = pendingMenuChannel
+            pendingMenuChannel = undefined
+            // Outside a conversation there is nothing to offer: no menu, and no browser menu.
+            if (!channel) event.preventDefault()
+            else setMenuChannel(channel)
+          }}
+        >
+          <div class="conventional-sidebar__nav-nested">
+            <Show when={props.newConversationActive}>
+              <SidebarNavRow>
+                <SidebarNavItem
+                  as="button"
+                  type="button"
+                  active
+                  aria-current="page"
+                  data-conventional-nav-item=""
+                  data-new-conversation-row=""
+                  onClick={() => props.onCreateConversation()}
+                >
+                  <MessageCircle aria-hidden="true" />
+                  <SidebarNavLabel>New conversation</SidebarNavLabel>
+                </SidebarNavItem>
+              </SidebarNavRow>
+            </Show>
+            <For each={directChannelRows()}>{(entry) => renderLocalChannel(entry.item)}</For>
+            <For each={groupChannelRows()}>{(entry) => renderLocalChannel(entry.item)}</For>
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto">
+          <Show when={menuChannel()}>
+            {(channel) => (
+              <NavMenuItems
+                items={CONVERSATION_MENU}
+                onSelect={(id) => runConversationAction(id, channel(), props)}
+                Item={ContextMenuItem}
+                Separator={ContextMenuSeparator}
+              />
+            )}
+          </Show>
+        </ContextMenuContent>
+      </ContextMenu>
       <Show when={!props.directChannels.length && !props.groupChannels.length}>
         <SidebarNavButton type="button" onClick={() => props.onOpenAgents()}>
           <MessageCircle aria-hidden="true" />
