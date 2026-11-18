@@ -3,6 +3,7 @@
 // Delete removes it for good, one session, one project or the whole archive at a time.
 import { notifyError, notifySuccess } from '@adea-ai/app-ui/lib/notify'
 import {
+  archivedSessionOutcome,
   archivedSessionProjects,
   archiveTimeLabel,
   createArchivedSessionsClient,
@@ -33,7 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@adea-ai/ui/components/ui/select'
-import { ArchiveRestore, Trash2 } from 'lucide-solid'
+import { ArchiveRestore, GitBranch, Trash2 } from 'lucide-solid'
 import { createMemo, createSignal, For, onMount, Show } from 'solid-js'
 
 /** What a pending Delete removes: one session, one project's sessions, or every listed one. */
@@ -78,6 +79,29 @@ function IconAction(props: {
   )
 }
 
+/**
+ * The muted detail after a session's title, on the same line: the branch it worked on and, when
+ * it did not just stop, how it ended. Either can be missing; with neither the title stands alone.
+ */
+function ArchivedSessionDetail(props: { branch?: string; outcome?: string }) {
+  return (
+    <span
+      class="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+      data-archived-session-detail
+    >
+      <Show when={props.branch}>
+        {(branch) => (
+          <span class="flex min-w-0 items-center gap-1" title={branch()}>
+            <GitBranch class="size-3 shrink-0" aria-hidden="true" />
+            <span class="truncate">{branch()}</span>
+          </span>
+        )}
+      </Show>
+      <Show when={props.outcome}>{(outcome) => <span class="shrink-0">{outcome()}</span>}</Show>
+    </span>
+  )
+}
+
 export type ArchivedSessionsSettingsProps = {
   /** The local Dev Runtime; omitted on the web, which has none. */
   runtime?: DevRuntimeService
@@ -118,6 +142,7 @@ function ArchivedSessionsPanel(props: {
   const [status, setStatus] = createSignal<'loading' | 'ready' | 'error'>('loading')
   const [loadError, setLoadError] = createSignal('')
   const [localNames, setLocalNames] = createSignal<ReadonlyMap<string, string>>(new Map())
+  const [branches, setBranches] = createSignal<ReadonlyMap<string, string>>(new Map())
   const [query, setQuery] = createSignal('')
   const [projectId, setProjectId] = createSignal('')
   const [busy, setBusy] = createSignal<ReadonlySet<string>>(new Set())
@@ -132,9 +157,11 @@ function ArchivedSessionsPanel(props: {
   const load = async () => {
     setStatus((current) => (current === 'ready' ? current : 'loading'))
     try {
-      const [listed, local] = await Promise.all([
+      const [listed, local, worktreeBranches] = await Promise.all([
         client.list(),
         client.localProjectNames().catch(() => new Map<string, string>()),
+        // The branch is a detail: without it a row still lists, with its title alone.
+        client.branches().catch(() => new Map<string, string>()),
       ])
       // A session that was never renamed reads as it did in the sidebar, not as its id.
       const titled = (item: ArchivedSessionSummary) =>
@@ -143,6 +170,7 @@ function ArchivedSessionsPanel(props: {
           : item
       setItems(listed.map(titled))
       setLocalNames(local)
+      setBranches(worktreeBranches)
       setStatus('ready')
     } catch (error) {
       setLoadError(errorText(error))
@@ -164,6 +192,7 @@ function ArchivedSessionsPanel(props: {
       query: query(),
       projectId: activeProjectId(),
       names: names(),
+      branches: branches(),
     })
   )
   const visible = createMemo(() => groups().flatMap((group) => group.items))
@@ -308,7 +337,13 @@ function ArchivedSessionsPanel(props: {
                   class="flex min-h-11 items-center gap-2 px-4 py-1.5"
                   data-archived-session={item.id}
                 >
-                  <span class="min-w-0 flex-1 truncate text-sm">{item.title}</span>
+                  <span class="flex min-w-0 flex-1 items-baseline gap-2">
+                    <span class="min-w-0 shrink truncate text-sm">{item.title}</span>
+                    <ArchivedSessionDetail
+                      branch={item.worktreeId ? branches().get(item.worktreeId) : undefined}
+                      outcome={archivedSessionOutcome(item.lifecycle)}
+                    />
+                  </span>
                   <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
                     {archiveTimeLabel(item.archivedAt)}
                   </span>

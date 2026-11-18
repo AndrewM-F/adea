@@ -209,6 +209,38 @@ test('Customize offers Image and Color, with Rotate and Upload as cards in the i
   expect(button('Koi garden')).toBeUndefined()
 })
 
+test('the Color tab is the Appearance accent control: theme grounds, then Custom', async () => {
+  const { HomeCustomizeSheet } = await import('../../src/home-customize')
+  let latest = { ...defaultHomeSettings, background: 'color' as const }
+  dispose = render(
+    () => (
+      <HomeCustomizeSheet
+        open
+        onOpenChange={() => {}}
+        settings={latest}
+        theme="dark"
+        onChange={(next) => (latest = next as typeof latest)}
+        hasUpload={false}
+        onUploaded={() => {}}
+      />
+    ),
+    document.body
+  )
+  await settle()
+  const options = [...document.querySelectorAll('[data-accent-option]')].map((node) =>
+    node.getAttribute('data-accent-option')
+  )
+  expect(options).toEqual(['theme', 'muted', 'card', 'secondary', 'accent'])
+  expect(document.querySelector('[data-slot="swatch-custom"]')).not.toBeNull()
+  const native = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Custom accent color"]'
+  )!
+  native.value = '#1e3a8a'
+  native.dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+  expect(latest.color).toBe('#1e3a8a')
+})
+
 test('an uploaded image is a card in the image row, and Upload replaces it', async () => {
   const { HomeCustomizeSheet } = await import('../../src/home-customize')
   let latest = defaultHomeSettings

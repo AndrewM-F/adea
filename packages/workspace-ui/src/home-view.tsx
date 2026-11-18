@@ -1,3 +1,4 @@
+import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { ListRow } from '@adea-ai/ui/components/composites/list-row'
@@ -52,6 +53,7 @@ import {
   homeGreeting,
   homeReminderDue,
   homeReminderDueLabel,
+  isDarkHomeColor,
   moveHomeWidget,
   stepHomeWidget,
   readHomeSettings,
@@ -630,6 +632,8 @@ export function HomeView(props: HomeViewProps) {
     writeHomeSettings(storage, next)
   }
   const [customizing, setCustomizing] = createSignal(false)
+  // Customize Home is a side sheet like Appearance and Runtime resources: one open at a time.
+  exclusiveSideSheet(customizing, () => setCustomizing(false))
   const [focusMode, setFocusMode] = createSignal(false)
   const [reminders, setReminders] = createSignal<Reminder[]>(
     readReminders(remindersKey(props.storageScope))
@@ -682,7 +686,26 @@ export function HomeView(props: HomeViewProps) {
     const bg = background()
     return bg.kind === 'color' ? bg.swatch : 'bg-background'
   }
-  const onScene = () => background().kind !== 'color'
+  /** A custom color paints inline; the theme grounds are classes. */
+  const customColor = () => {
+    const bg = background()
+    return bg.kind === 'color' ? bg.custom : undefined
+  }
+  // The picked color is a runtime value, not a token, so it reaches CSS as a custom property.
+  const [homeRoot, setHomeRoot] = createSignal<HTMLDivElement>()
+  createEffect(() => {
+    const element = homeRoot()
+    const color = customColor()
+    if (!element) return
+    if (color) element.style.setProperty('--home-custom-color', color)
+    else element.style.removeProperty('--home-custom-color')
+  })
+  // A dark custom color reads like a scene: the header switches to the light scrim foreground.
+  const onScene = () => {
+    const bg = background()
+    if (bg.kind !== 'color') return true
+    return bg.custom !== undefined && isDarkHomeColor(bg.custom)
+  }
   const pending = () =>
     (props.data?.approvals ?? []).filter((approval) => !(approval.id in answered()))
   const openReminders = () => reminders().filter((r) => !r.done).length
@@ -1264,7 +1287,13 @@ export function HomeView(props: HomeViewProps) {
   }
 
   return (
-    <div class={cn('relative isolate size-full min-h-0 overflow-hidden', colorClass())}>
+    <div
+      ref={setHomeRoot}
+      class={cn(
+        'relative isolate size-full min-h-0 overflow-hidden',
+        customColor() ? 'bg-(--home-custom-color)' : colorClass()
+      )}
+    >
       <Show when={imageSrc()}>
         {(src) => (
           <div aria-hidden="true" class="absolute inset-0 -z-10">
