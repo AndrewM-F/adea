@@ -78,7 +78,7 @@ if (lockHash && (installed !== lockHash || !existsSync(join(worktree, 'node_modu
   writeFileSync(markerPath, `${lockHash}\n`, 'utf8')
 }
 
-// The dev server imports built workspace packages (`@adea-ai/db/config` and friends), which a fresh
+// The dev server imports built workspace packages (the database config and friends), which a fresh
 // worktree does not have: build them, letting the orchestrator's cache make later launches cheap.
 console.log('desktop main: building the packages the client imports')
 const built = spawnSync('bun', ['run', 'build:desktop-client-deps'], {

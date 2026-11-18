@@ -59,6 +59,9 @@ export function SidebarSplit(props: {
   // The group lays out once the sidebar has a height: mounted while hidden or before its styles
   // load, it measured nothing and squeezed Projects to the smallest share, then kept that.
   const [measured, setMeasured] = createSignal(false)
+  // Observed, and it has no height (hidden, or on a page without the app's styles). The split
+  // cannot lay out yet, but the sidebar must not sit empty: Projects shows unsplit meanwhile.
+  const [unsized, setUnsized] = createSignal(false)
   // Only a drag or an arrow key on the divider is the person's choice; a size the group settles
   // on by itself (a window resize, a section mounting) is never written over it.
   let chosen = false
@@ -80,7 +83,7 @@ export function SidebarSplit(props: {
       if (element.clientHeight > 0) {
         setMeasured(true)
         observer.disconnect()
-      }
+      } else setUnsized(true)
     })
     observer.observe(element)
     onCleanup(() => observer.disconnect())
@@ -98,7 +101,16 @@ export function SidebarSplit(props: {
     >
       {(bottom) => (
         <div class="dev-sidebar-split" data-split="" ref={observe}>
-          <Show when={measured()}>
+          <Show
+            when={measured()}
+            fallback={
+              <Show when={unsized()}>
+                <div class="dev-sidebar-split__section" data-sidebar-section="projects">
+                  {props.top}
+                </div>
+              </Show>
+            }
+          >
             <ResizablePanelGroup
               orientation="vertical"
               initialSizes={[initial, 1 - initial]}

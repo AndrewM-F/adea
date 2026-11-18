@@ -375,12 +375,7 @@ test('a workspace with no selected project asks for one instead of reporting a r
   // Centred in the area, not pinned to a pane's top strip.
   expect(heading!.x + heading!.width / 2).toBeGreaterThan(box!.x + box!.width * 0.4)
   expect(heading!.x + heading!.width / 2).toBeLessThan(box!.x + box!.width * 0.6)
-  // The Files slot starts collapsed; open it to see the files pane's own
-  // ask-for-a-project state.
-  await page
-    .locator('.dev-toolbar')
-    .getByRole('button', { name: 'Expand left utility sidebar', exact: true })
-    .click()
+  // The Files section starts open under Projects and shows its own ask-for-a-project state.
   await expect(page.getByText('Select a project to browse files.')).toBeVisible()
   const addProject = page.getByRole('button', { name: 'Add project' })
   await expect(addProject.first()).toBeVisible()

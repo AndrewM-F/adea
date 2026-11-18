@@ -198,7 +198,7 @@ test('closing cancels discovery and late results cannot populate a reopened insp
 }) => {
   const errors = await openInventory(page, 'delayed')
   await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
-  await expect(page.getByText('Loading runtimes…', { exact: true })).toBeVisible()
+  await expect(page.getByRole('status', { name: 'Loading runtimes', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.locator('#harness-root')).toHaveAttribute('data-runtime-aborted', 'true')
   await page.evaluate(() => window.dispatchEvent(new Event('runtime-fixture-release')))
@@ -225,7 +225,7 @@ for (const detail of [{ workspaceId: 'other-workspace' }, { replaceClient: true 
   test(`scope replacement cancels old discovery ${JSON.stringify(detail)}`, async ({ page }) => {
     const errors = await openInventory(page, 'delayed')
     await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
-    await expect(page.getByText('Loading runtimes…', { exact: true })).toBeVisible()
+    await expect(page.getByRole('status', { name: 'Loading runtimes', exact: true })).toBeVisible()
     await page
       .locator('#harness-root')
       .evaluate((root) => root.setAttribute('data-runtime-inventory', 'inventory'))

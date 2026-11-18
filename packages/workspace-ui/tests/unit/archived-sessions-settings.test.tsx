@@ -1,19 +1,14 @@
 // Settings › Archived sessions over a fake runtime: groups by project, the search and project
 // filter narrow the list, Unarchive and Delete call the runtime, and each Delete all asks first.
-import { afterAll, afterEach, expect, mock, test } from 'bun:test'
+import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import type { DevCommand, Scope } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
-const toasts: string[] = []
-const shown = (title: string) => {
-  toasts.push(title)
-  return toasts.length
-}
-mock.module('@adea-ai/ui/components/ui/toast', () => ({
-  toast: { error: shown, warning: shown, info: shown, success: shown, dismiss: () => undefined },
-}))
+// Toasts go to the shared recorder: a module mock is process-wide, so a mock of this file's own
+// would take the toasts of every test file that runs after it.
+await import('./toast-recorder')
 
 const { render } = await import('solid-js/web')
 const { ArchivedSessionsSettings } = await import('../../src/archived-sessions-settings')
