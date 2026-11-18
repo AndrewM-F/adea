@@ -252,7 +252,6 @@ export function TerminalPane(props: TerminalPaneProps) {
   const [hasSelection, setHasSelection] = createSignal(false)
   const [surfacePaste, setSurfacePaste] = createSignal<string | undefined>(undefined)
   const [announcement, setAnnouncement] = createSignal('')
-  const [linkStatus, setLinkStatus] = createSignal('')
   const [shellSelection, setShellSelection] = createSignal(
     createShellSelection({
       preferredShell: props.preferredShell,
@@ -727,17 +726,19 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   // ── Consented external links (OSC 8 + URL detection) ─────────────────────
 
+  // Link outcomes share the one live region with the other announcements, so the latest one is
+  // read: a standing announcement (shell integration turning on, say) must not hide them.
   async function openWithConsent(url: string): Promise<void> {
     if (!/^https?:\/\//i.test(url)) {
-      setLinkStatus('Link not opened: only http and https links are supported')
+      setAnnouncement('Link not opened: only http and https links are supported')
       return
     }
     if (!props.openExternal) {
-      setLinkStatus('Link not opened: no external-open permission is bound')
+      setAnnouncement('Link not opened: no external-open permission is bound')
       return
     }
     const outcome = await props.openExternal(url)
-    setLinkStatus(
+    setAnnouncement(
       outcome === 'granted'
         ? `Opened link: ${url}`
         : outcome === 'denied'
@@ -1457,7 +1458,7 @@ export function TerminalPane(props: TerminalPaneProps) {
         </div>
       </Show>
       <span class="dev-terminal-sr" aria-live="polite">
-        {connectionError()?.message || announcement() || linkStatus() || clipboardPresent().hint}
+        {connectionError()?.message || announcement() || clipboardPresent().hint}
       </span>
     </section>
   )
