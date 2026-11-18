@@ -12,7 +12,13 @@
         "fixtures/**/*.js",
         "*.config.ts",
       ],
-      "project": ["scripts/**/*.{ts,mts,mjs,js}", "!scripts/unit-gate-fixtures/**", "*.config.ts"],
+      // The root declares @tailwindcss/postcss for the workspace postcss configs, so knip has a
+      // stylesheet compiler in this workspace and expects css in the project globs.
+      "project": [
+        "scripts/**/*.{ts,mts,mjs,js,css}",
+        "!scripts/unit-gate-fixtures/**",
+        "*.config.ts",
+      ],
       "ignoreDependencies": [
         // Code Foundry is the CI runtime, invoked by the workflows.
         "code-foundry",
@@ -48,9 +54,7 @@
       "vite": false,
       "playwright": false,
       "ignoreDependencies": [
-        // Runtime modules supplied by the Workers runtime (cloudflare:workers)
-        // and the sim host bundler (sim:frame-bootstrap).
-        "cloudflare",
+        // Runtime module supplied by the sim host bundler (sim:frame-bootstrap).
         "sim",
       ],
     },
@@ -74,11 +78,7 @@
       "entry": ["src/index.ts"],
     },
     "packages/db": {
-      "entry": [
-        "tests/**/*.{ts,tsx,mjs}",
-        // The "Sim allowlist" workflow runs it by path.
-        "src/sim-allowlist-run.ts",
-      ],
+      "entry": ["tests/**/*.{ts,tsx,mjs}"],
       "project": ["src/**/*.{ts,tsx}"],
     },
     "packages/app-core": { "project": ["src/**/*.{ts,tsx}"] },
@@ -130,7 +130,7 @@
     "apps/web/src/start/routeTree.gen.ts": ["types"],
   },
   // System tools that tests and scripts spawn.
-  "ignoreBinaries": ["openssl", "mkfifo", "du", "pkill", "sips"],
+  "ignoreBinaries": ["openssl", "mkfifo", "sips"],
   "ignore": [
     // scripts/setup-source-contract-tests.mjs generates this fixture's modules
     // and its zod install before the tests run; a clean checkout lacks them.

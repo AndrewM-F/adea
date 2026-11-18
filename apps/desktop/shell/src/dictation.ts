@@ -30,7 +30,7 @@ type DictationStatus = Readonly<{ available: boolean; label: string }>
  * would be picked, and whether the on-device model is installed. Probed at runtime by the
  * helper, never inferred from the OS version.
  */
-export type DictationCapabilities = Readonly<{
+type DictationCapabilities = Readonly<{
   locale: string
   analyzer: string
   legacy: string
