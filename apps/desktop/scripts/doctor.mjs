@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import {
   devBundlePids,
   liveInstanceRunning,
+  lockMarkerPath,
   lockfileState,
   mainWorktreeState,
   overrideDrift,
@@ -79,7 +80,7 @@ else ok('no stale helpers')
 // 4. Dependencies installed from this lockfile.
 const lockfile = lockfileState({
   lockfilePath: join(repositoryRoot, 'bun.lock'),
-  markerPath: join(dataDir, 'installed-lockfile.sha256'),
+  markerPath: lockMarkerPath({ dataDir, checkout: repositoryRoot }),
   nodeModulesPath: join(repositoryRoot, 'node_modules'),
 })
 if (lockfile.changed)
