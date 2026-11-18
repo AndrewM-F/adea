@@ -117,6 +117,9 @@ export function LeadTurnControls(props: {
   const funding = createMemo(() => {
     const binding = leadFundingBinding(view().turn)
     if (!binding) return null
+    // An expired preparation never asks who pays, so it has no payer to report.
+    if (view().turn?.state === 'prepared' && !leadPreparationCurrent(view().turn, now()))
+      return null
     // The controller already projected a block with its bounded reason; projecting it again
     // would discard that reason, and a block never needs a freshness proof.
     const stored = view().funding
