@@ -280,6 +280,7 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
             // Provider keys are answered here, by this machine's Pi host, and never reach the cloud.
             const localContext = {
               host: () => piDevice.localHost(),
+              control: piHostControl,
               session: loadDesktopSession,
               cloud,
             }
@@ -602,10 +603,16 @@ const cortanaAddOn = createCortanaAddOnHost({
 })
 // This machine's own conversations (local-agent/): the personal workspace's Agent view needs no
 // account. `piDevice` is declared below; the host is only read once a command runs.
+// Settings › Providers names why the Pi host is not serving, and its Start button starts it.
+const piHostControl = {
+  status: () => piDevice.status(),
+  start: () => piDevice.start(),
+}
 const localAgent = createDeviceLocalAgent({
   dataDir: DATA_DIR,
   credentialStore,
   host: () => piDevice.localHost(),
+  hostControl: piHostControl,
   boundProjects: () => {
     const projects = host?.projectSession?.workspaceDeletionProjects() ?? []
     for (const project of projects) identity.assertCommandScope(project.scope)

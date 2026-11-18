@@ -285,6 +285,8 @@ export type HarnessRuntimeRegistration = Readonly<{
   checkpoints: ReturnType<typeof createConversationCheckpointRuntime>
   commands: readonly DevOperation[]
   managedPi: ManagedPiDriver
+  /** The boot warm: installs the managed Pi only when this machine has no harness of its own. */
+  warmManagedPiWhenNoHarness(): Promise<void>
   lane: AcpLane
   /** Canonical event log backing dev.session.events (test/ops seam). */
   events: SessionEventLog
@@ -399,17 +401,46 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     structuredDelivery: input.acpDriver?.deliverPrompt !== undefined,
     ...(input.readAttachments ? { readAttachments: input.readAttachments } : {}),
   })
+  /**
+   * The person's own Pi when one is installed here and nothing blocks it. It always comes before
+   * the managed copy, which is only a fallback for a machine with no Pi of its own.
+   */
+  function userPiInstallationId(projectId?: string): string | undefined {
+    try {
+      return inventory
+        .read(input.scope)
+        .connections.find(
+          (entry) =>
+            entry.family === 'pi' &&
+            entry.provenance === 'user_managed' &&
+            entry.eligibility.blockers.length === 0 &&
+            !preferences.isDisabled(entry.id, projectId)
+        )?.id
+    } catch {
+      // An unreadable inventory has no user Pi to offer (fail closed).
+      return undefined
+    }
+  }
+
+  /** The ready managed installation's id, or undefined. */
+  function readyManagedPiId(): string | undefined {
+    const status = managedPi.status()
+    return status.state === 'ready' ? status.installationId : undefined
+  }
+
+  /** What the root default launches: the person's own Pi first, else the ready managed Pi. */
+  function rootDefaultInstallationId(): string | undefined {
+    return userPiInstallationId() ?? readyManagedPiId()
+  }
+
   const deviceDefault = createHarnessDeviceDefaultAuthority({ dataDir: input.dataDir })
   const preferences = createHarnessPreferenceAuthority({
     dataDir: input.dataDir,
     scope: input.scope,
     deviceDefaultActive: () => deviceDefault.read().family !== undefined,
-    // The root default anchors to the READY managed installation only; a
-    // clean desktop without it has no auto-launch candidate at all.
-    managedInstallationId: () => {
-      const status = managedPi.status()
-      return status.state === 'ready' ? status.installationId : undefined
-    },
+    // The root default is the person's own Pi when they have one, else the READY managed
+    // installation; a desktop with neither has no auto-launch candidate at all.
+    rootInstallationId: rootDefaultInstallationId,
   })
 
   function iso(): string {
@@ -544,13 +575,6 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       string,
       { displayName: string; auth: HarnessAuthState; version?: string; executable?: string }
     >()
-    const managedStatus = managedPi.status()
-    if (managedStatus.state === 'ready' && managedStatus.installationId)
-      families.set('pi', {
-        displayName: harnessFamilySpec('pi')?.displayName ?? 'Pi',
-        auth: 'ready',
-        ...(managedStatus.resolvedVersion ? { version: managedStatus.resolvedVersion } : {}),
-      })
     try {
       for (const entry of inventory.read(input.scope).connections) {
         const known = families.get(entry.family)
@@ -568,6 +592,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     } catch {
       // An unreadable inventory projects no discovered families (fail closed).
     }
+    // The managed Pi stands in for Pi only when this machine has no Pi of its own, so the version
+    // shown is always the one that runs.
+    const managedStatus = managedPi.status()
+    if (!families.has('pi') && managedStatus.state === 'ready' && managedStatus.installationId)
+      families.set('pi', {
+        displayName: harnessFamilySpec('pi')?.displayName ?? 'Pi',
+        auth: 'ready',
+        ...(managedStatus.resolvedVersion ? { version: managedStatus.resolvedVersion } : {}),
+      })
     return [...families].map(([harnessId, family]) => ({ harnessId, ...family }))
   }
 
@@ -1818,8 +1851,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
   refreshInBackground()
 
-  /** The launch-eligible installation of `family` in this scope: the ready
-   * managed Pi for `pi`, else a discovered installation. Eligibility is the
+  /** The launch-eligible installation of `family` in this scope: a discovered
+   * installation first, and for `pi` the ready managed Pi only when none is. Eligibility is the
    * launch gate itself: an installation the user disabled never qualifies, and
    * a missing native login counts as satisfied when the workspace's own
    * account for the family will be delivered into this launch
@@ -1838,18 +1871,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       )
     }
     const find = (): string | undefined => {
-      const managed = managedPi.status()
-      if (
-        family === 'pi' &&
-        managed.state === 'ready' &&
-        managed.installationId &&
-        !preferences.isDisabled(managed.installationId, options.projectId)
-      ) {
-        return managed.installationId
-      }
-      return inventory
+      const discovered = inventory
         .read(input.scope)
         .connections.find((entry) => entry.family === family && launchable(entry))?.id
+      if (discovered !== undefined) return discovered
+      const managed = readyManagedPiId()
+      if (family === 'pi' && managed && !preferences.isDisabled(managed, options.projectId))
+        return managed
+      return undefined
     }
     const known = find()
     if (known !== undefined || (input.discoverySources?.length ?? 0) === 0) return known
@@ -2241,7 +2270,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           } satisfies DevError
         }
       } else if (resolution?.kind === 'root_default') {
-        installationId = managedPi.status().installationId
+        installationId = rootDefaultInstallationId()
       } else if (resolution?.kind === 'preference') {
         installationId = resolution.preference.harnessInstallationId
       }
@@ -2537,10 +2566,28 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     })
   }
 
+  /**
+   * Installs the managed Pi only for a machine with no harness of its own. One discovery scan
+   * runs first when there is a source to scan; a machine that already has the managed Pi keeps it
+   * current. Never throws: every failure is the driver's typed state.
+   */
+  async function warmManagedPiWhenNoHarness(): Promise<void> {
+    try {
+      if (managedPi.status().state !== 'ready') {
+        if ((input.discoverySources?.length ?? 0) > 0) await runRescan()
+        if (inventory.read(input.scope).connections.length > 0) return
+      }
+      await managedPi.ensureInstalled()
+    } catch {
+      // A failed scan or install leaves its typed state; the boot carries on.
+    }
+  }
+
   return {
     commands: [...Object.keys(providers), 'dev.session.followUps'] as DevOperation[],
     checkpoints,
     managedPi,
+    warmManagedPiWhenNoHarness,
     lane,
     events,
     preferences,

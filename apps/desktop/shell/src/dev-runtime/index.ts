@@ -240,8 +240,9 @@ export type CreateDevRuntimeHostInput = {
   streamReplayLimit?: number
   /**
    * #31: the fire-and-forget managed-Pi boot warm. When true, the composition
-   * starts ONE best-effort `ensureInstalled` after the harness register is
-   * up (single-flight inside the driver dedupes it with any explicit install
+   * runs one discovery scan and, only when it finds no harness on this
+   * machine (or the managed Pi is already installed), starts ONE best-effort
+   * `ensureInstalled` after the harness register is up (single-flight inside the driver dedupes it with any explicit install
    * command): on a clean supported desktop the managed Pi becomes ready with
    * no manual step, and every failure mode — no source, network refused,
    * checksum mismatch, version drift — is recorded as the driver's typed
@@ -775,9 +776,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   attachmentReader = attachments
   // #31 consumer zero-config: the opted-in boot warm never breaks the boot —
   // it is fire-and-forget, its every failure mode is a typed durable driver
-  // state, and it is skipped entirely for a scripted (injected) driver.
+  // state, and it is skipped entirely for a scripted (injected) driver. It
+  // installs the managed Pi only on a machine with no harness of its own.
   if (harness && input.managedPiAutoInstall === true && !input.managedPi) {
-    void harness.managedPi.ensureInstalled().catch(() => undefined)
+    void harness.warmManagedPiWhenNoHarness()
   }
 
   const browserDevices = registerBrowserDeviceRuntime({

@@ -8,6 +8,7 @@ import {
   connectionStatusLabel,
   connectionStatusTone,
   controlPlaneActionNotice,
+  piHostStartable,
   secretProblem,
 } from '../../src/control-plane-settings-model'
 
@@ -19,6 +20,8 @@ const connection: ApiProviderKey = {
   revision: 1,
   status: 'active',
 }
+
+const down = (reason?: string) => ({ code: 'pi_device_unavailable', status: 503, reason })
 
 describe('provider keys presentation', () => {
   test('describes status and history without secret material', () => {
@@ -45,6 +48,24 @@ describe('provider keys presentation', () => {
     expect(secretProblem('short')).toContain('at least 8')
     expect(secretProblem('line\nbreak-secret')).toContain('control characters')
     expect(secretProblem('x'.repeat(65_537))).toContain('too long')
+  })
+
+  test('names why the Pi host is not serving, and offers Start only where it helps', () => {
+    // A stopped host, or one whose reason is unknown, can be started.
+    expect(providerKeysLoadNotice(down())).toBe("Pi host isn't running.")
+    expect(piHostStartable(down())).toBe(true)
+    expect(piHostStartable(down('host_not_ready'))).toBe(true)
+    expect(piHostStartable(down('something_new'))).toBe(true)
+    // A build without the host, or a starting one, says so and offers nothing to press.
+    expect(providerKeysLoadNotice(down('no_bundle'))).toContain('no Pi host')
+    expect(piHostStartable(down('no_bundle'))).toBe(false)
+    expect(providerKeysLoadNotice(down('host_starting'))).toBe('Pi host is starting.')
+    expect(piHostStartable(down('host_starting'))).toBe(false)
+    expect(providerKeysLoadNotice(down('credential_store_unavailable'))).toContain('Keychain')
+    expect(piHostStartable(down('credential_store_unavailable'))).toBe(true)
+    // Any other failure is not the host's.
+    expect(piHostStartable({ status: 404 })).toBe(false)
+    expect(piHostStartable(null)).toBe(false)
   })
 
   test('maps failures to fixed text that never echoes the server', () => {

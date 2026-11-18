@@ -63,8 +63,8 @@ export type HarnessPreferenceAuthority = Readonly<{
 export function createHarnessPreferenceAuthority(input: {
   dataDir: string
   scope: Scope
-  /** The managed installation id when ready; the root-default anchor. */
-  managedInstallationId: () => string | undefined
+  /** The root-default anchor: the person's own Pi when installed, else the ready managed Pi. */
+  rootInstallationId: () => string | undefined
   /** True when the device-wide default names a family. The managed-Pi root
    * default then yields to it (the register resolves the family to an
    * installation), so the effective list never shows both as the default. */
@@ -84,9 +84,9 @@ export function createHarnessPreferenceAuthority(input: {
 
   const save = (records: readonly HarnessPreferenceRecord[]): void => store.save([...records])
 
-  /** The synthesized managed-Pi-first root default: present exactly when no
-   * stored ENABLED global default exists and the managed installation is
-   * ready. A disabled stored default never blocks the root default — that is
+  /** The synthesized Pi-first root default: present exactly when no stored
+   * ENABLED global default exists and a Pi is ready (the person's own, else
+   * the managed installation). A disabled stored default never blocks the root default — that is
    * the fallback chain, and a disabled harness is itself never auto-launched. */
   function rootDefault(): HarnessPreference | undefined {
     if (
@@ -97,11 +97,11 @@ export function createHarnessPreferenceAuthority(input: {
       return undefined
     }
     if (input.deviceDefaultActive?.()) return undefined
-    const managedId = input.managedInstallationId()
-    if (!managedId) return undefined
+    const rootId = input.rootInstallationId()
+    if (!rootId) return undefined
     return {
       scope: input.scope,
-      harnessInstallationId: managedId,
+      harnessInstallationId: rootId,
       enabled: true,
       sortKey: sortKeyFor(0),
       default: true,

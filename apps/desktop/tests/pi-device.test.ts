@@ -1682,6 +1682,27 @@ describe('Pi device manager', () => {
     instance.stop()
   })
 
+  test('Start replaces a host that stopped being ready, and leaves a serving one alone', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    const host = { ready: true }
+    const { instance, hostInputs } = manager({ credentialStore: store }, host)
+    expect(instance.status()).toBeUndefined()
+    expect(await instance.reconcile()).toBe('running')
+    expect(instance.status()).toBe('running')
+    // A serving host is not restarted.
+    expect(await instance.start()).toBe('running')
+    expect(hostInputs).toHaveLength(1)
+    // One that stopped answering is stopped, and a fresh one starts.
+    host.ready = false
+    hostInputs[0]!.onState!('not_ready')
+    expect(instance.status()).toBe('host_not_ready')
+    host.ready = true
+    expect(await instance.start()).toBe('running')
+    expect(hostInputs).toHaveLength(2)
+    instance.stop()
+  })
+
   test('passes a runtime override to the host, and none by default', async () => {
     const store = createInMemoryVaultKeyStore()
     store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)

@@ -3,9 +3,9 @@
 // Boots the real composition graph and drives the preference/launch surface
 // through the M10 gate with signed frames (fake drivers only — no real Pi
 // download, no real ACP harness):
-// - the clean-desktop root default: managed Pi is the effective enabled
-//   global default before any user preference exists (owner decision), and
-//   `dev.session.launchDefault` launches it;
+// - the clean-desktop root default: the person's own Pi, else the managed
+//   Pi, is the effective enabled global default before any user preference
+//   exists (owner decision), and `dev.session.launchDefault` launches it;
 // - discovered user-installed harnesses enter the ordering only through user
 //   action (`dev.harness.preferenceUpdate`), and an explicit default is
 //   authoritative — an unlaunchable one refuses with its typed reason instead
@@ -343,6 +343,47 @@ describe('harness preferences and the root default (#400)', () => {
       expect(items[0]!.projectId).toBeUndefined()
     } finally {
       rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test("the person's own Pi is the root default even when the managed Pi is ready", async () => {
+    const ownPi = randomUUID()
+    const shell = await boot({ seedAcpInstallation: { id: ownPi, family: 'pi' } })
+    try {
+      const channel = await shell.openChannel()
+      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+      expect(shell.managedPiStatus()).toMatchObject({ state: 'ready' })
+      const prefs = okValue(
+        await channel.execute(commandFor('dev.harness.preferences', SCOPE_A, {}))
+      )
+      const items = prefs.items as Array<Record<string, unknown>>
+      expect(items).toHaveLength(1)
+      expect(items[0]).toMatchObject({ harnessInstallationId: ownPi, rootDefault: true })
+      // The Pi family reads as the person's own (seeded) installation, not the managed copy.
+      const pi = shell
+        .host()
+        .harness!.discoveredFamilies()
+        .find((family) => family.harnessId === 'pi')
+      expect(pi?.executable).toBe('/opt/homebrew/bin/claude')
+    } finally {
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('the boot warm installs the managed Pi only on a machine with no harness', async () => {
+    const withHarness = await boot({ seedAcpInstallation: { id: randomUUID() } })
+    try {
+      await withHarness.host().harness!.warmManagedPiWhenNoHarness()
+      expect(withHarness.managedPiStatus().installationId).toBeUndefined()
+    } finally {
+      rmSync(withHarness.dataDir, { recursive: true, force: true })
+    }
+    const bare = await boot()
+    try {
+      await bare.host().harness!.warmManagedPiWhenNoHarness()
+      expect(bare.managedPiStatus()).toMatchObject({ state: 'ready' })
+    } finally {
+      rmSync(bare.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
 

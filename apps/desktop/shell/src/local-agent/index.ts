@@ -5,7 +5,7 @@ import type { Project } from '../../../../../packages/types/src/dev-runtime'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from '../pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
-import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
+import type { PiDeviceLocalHost, PiHostControl } from '../pi-device/local-credentials'
 import type { LocalHostTarget } from './host-session'
 import { createLocalAgent, type LocalContentScope } from './service'
 import type { LocalProjectAuthorization } from './projects'
@@ -26,6 +26,8 @@ export function createDeviceLocalAgent(
     dataDir: string
     credentialStore: VaultKeyStore
     host: () => (PiDeviceLocalHost & LocalHostTarget) | undefined
+    /** The host's manager: why it is not serving, and Settings › Providers' Start. */
+    hostControl?: PiHostControl
     boundProjects?: () => readonly Project[]
     authorizeProjects?: LocalProjectAuthorization
     authorizeProjectConversations?: ProjectConversationAuthorization
@@ -53,6 +55,7 @@ export function createDeviceLocalAgent(
     },
     host: options.host,
     keyHost: options.host,
+    ...(options.hostControl ? { keyHostControl: options.hostControl } : {}),
     boundProjects: options.boundProjects,
     authorizeProjects: options.authorizeProjects,
     authorizeProjectConversations: options.authorizeProjectConversations,

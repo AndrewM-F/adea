@@ -745,6 +745,14 @@ export class AgentHqApiClient {
     return this.request(controlPlanePath(workspaceId, 'provider-keys'))
   }
 
+  /**
+   * Starts the machine's Pi host, which holds the provider keys. A host that still cannot serve
+   * fails `pi_device_unavailable` with its `reason`.
+   */
+  async startPiHost(workspaceId: string): Promise<Readonly<{ status: string }>> {
+    return this.postJson(controlPlanePath(workspaceId, 'provider-keys/host/start'), {})
+  }
+
   /** The secret travels in the body only, once; the response never carries it. */
   async createProviderKey(
     workspaceId: string,

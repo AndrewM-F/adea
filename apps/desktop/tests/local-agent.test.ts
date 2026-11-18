@@ -780,6 +780,36 @@ describe('provider keys on this machine', () => {
     const listed = await local.request({ method: 'GET', path: '/workspaces/wrk/provider-keys' })
     expect(listed).toEqual({ handled: true, status: 503, body: { code: 'pi_device_unavailable' } })
   })
+
+  test('name why no host runs, and Start reaches the manager with no host running', async () => {
+    const starts: string[] = []
+    const local = createDeviceLocalAgent({
+      dataDir: tempDir(),
+      credentialStore: createInMemoryVaultKeyStore(),
+      host: () => undefined,
+      hostControl: {
+        status: () => 'host_not_ready',
+        start: async () => {
+          starts.push('start')
+          return 'running'
+        },
+      },
+    })
+    const id = '00000000-0000-4000-8000-0000000000aa'
+    const listed = await local.request({ method: 'GET', path: `/workspaces/${id}/provider-keys` })
+    expect(listed).toEqual({
+      handled: true,
+      status: 503,
+      body: { code: 'pi_device_unavailable', reason: 'host_not_ready' },
+    })
+    const started = await local.request({
+      method: 'POST',
+      path: `/workspaces/${id}/provider-keys/host/start`,
+      body: {},
+    })
+    expect(started).toEqual({ handled: true, status: 200, body: { status: 'running' } })
+    expect(starts).toEqual(['start'])
+  })
 })
 
 describe('launch decisions on this machine', () => {

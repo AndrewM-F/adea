@@ -1,7 +1,8 @@
-// The machine's durable Pi agent: while the desktop is signed in and a cloud workspace is
-// selected, this machine is paired to that workspace as a runtime node, runs its own Pi host on
-// loopback, and holds the relay socket Adea routes that workspace's Pi turns through. Turns, tools
-// and model keys stay on the machine; Adea only routes.
+// The machine's durable Pi agent. It always runs its own Pi host on loopback, on a device-local
+// pairing that needs no account. While the desktop is signed in and a cloud workspace is selected,
+// this machine pairs to that workspace as a runtime node instead and holds the relay socket Adea
+// routes that workspace's Pi turns through. Turns, tools and model keys stay on the machine; Adea
+// only routes.
 //
 // It reconciles on every sign-in or workspace change: the same session and workspace keep what is
 // running, anything else stops it before the next one starts. A machine that cannot pair, has no
@@ -133,6 +134,9 @@ export const PAIRING_RECHECK_MS = 60 * 60_000
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
+/** Host states Start replaces with a fresh host: it exited, or it never became ready. */
+const STOPPED_HOST_STATES: ReadonlySet<PiHostState> = new Set(['exited', 'not_ready', 'unverified'])
+
 export function createPiDeviceManager(
   options: Readonly<{
     dataDir: string
@@ -203,6 +207,13 @@ export function createPiDeviceManager(
   }>
 ): {
   reconcile(): Promise<PiDeviceStatus>
+  /** The latest reconcile's status, or undefined before the first one answered. */
+  status(): PiDeviceStatus | undefined
+  /**
+   * Settings › Providers' Start: a host that exited or never became ready is stopped first, so the
+   * reconcile that follows starts a fresh one. A host that is up is left as it is.
+   */
+  start(): Promise<PiDeviceStatus>
   /** The Pi host running for the current workspace, for the keys entered on this machine. */
   localHost(): PiDeviceLocalHost | undefined
   /** The loopback port this machine's Pi host runs on, or will start on. */
@@ -748,21 +759,36 @@ export function createPiDeviceManager(
       : undefined
   }
 
+  function reconcile(): Promise<PiDeviceStatus> {
+    if (managerStopped) return Promise.resolve('idle')
+    // Serialized: one machine runs one host, so reconciles never overlap.
+    const requestedGeneration = generation
+    const reconcileCurrent = () =>
+      requestedGeneration === generation ? reconcileOnce(requestedGeneration) : 'idle'
+    queue = queue.then(reconcileCurrent, reconcileCurrent).then((status) => {
+      // A host's readiness may have changed since reconcileOnce answered.
+      // A relay pin mismatch stays reported while the device-local host keeps the agent running.
+      const current = running && status !== 'relay_primary_changed' ? hostStatus(running) : status
+      emit(current)
+      return current
+    })
+    return queue
+  }
+
+  /** Start's first step: a host that exited or never became ready is stopped. */
+  const clearStopped = async (): Promise<PiDeviceStatus> => {
+    if (running && STOPPED_HOST_STATES.has(running.state)) await stopRunning()
+    return lastStatus ?? 'idle'
+  }
+
   return {
-    reconcile() {
+    reconcile,
+    status: () => lastStatus,
+    start() {
       if (managerStopped) return Promise.resolve('idle')
-      // Serialized: one machine runs one host, so reconciles never overlap.
-      const requestedGeneration = generation
-      const reconcileCurrent = () =>
-        requestedGeneration === generation ? reconcileOnce(requestedGeneration) : 'idle'
-      queue = queue.then(reconcileCurrent, reconcileCurrent).then((status) => {
-        // A host's readiness may have changed since reconcileOnce answered.
-        // A relay pin mismatch stays reported while the device-local host keeps the agent running.
-        const current = running && status !== 'relay_primary_changed' ? hostStatus(running) : status
-        emit(current)
-        return current
-      })
-      return queue
+      // In the reconcile queue, so the stop never overlaps a reconcile.
+      queue = queue.then(clearStopped, clearStopped)
+      return reconcile()
     },
     localHost: () => running?.local,
     hostPort: () => port,
