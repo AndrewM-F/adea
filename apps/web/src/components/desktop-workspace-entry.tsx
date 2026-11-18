@@ -23,6 +23,7 @@ import type {
   UpdateChannelSetting,
 } from '@adea-ai/workspace-ui/platform'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
+import type { StartSurfaceSettingsProps } from '@adea-ai/workspace-ui/start-surface-settings'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { invoke, listen, openExternalUrl, pickDesktopFolder } from '../lib/desktop-bridge'
 import {
@@ -68,6 +69,7 @@ import {
 // desktop-only, so registering here never arms the mirror on the web lane.
 registerDesktopWindowSurfaceMirror()
 import { desktopRuntime } from '../lib/desktop-runtime'
+import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import {
   bootstrapDesktopWorkspace,
   openDesktopWorkspaceForStartup,
@@ -121,6 +123,12 @@ const WorkspaceEmpty = lazyComponent(
   { loading: () => <WorkspaceEntryLoading /> }
 )
 const prefetchDevSessionChat = () => void DevSessionChat.preload()
+// Settings from the start surface: loaded when the person first opens it, never with the entry.
+const StartSurfaceSettings = lazyComponent(() =>
+  import('@adea-ai/workspace-ui/start-surface-settings').then(
+    (module) => module.StartSurfaceSettings
+  )
+)
 
 type AppStatus =
   | 'authenticated'
@@ -539,6 +547,10 @@ export function DesktopWorkspaceEntry(props: {
                 message={message()}
                 onRetry={() => void openWorkspace(session())}
                 status={status()}
+                settings={{
+                  deviceSync: desktopDeviceSyncService,
+                  permissionsService: desktopMacPermissionsService,
+                }}
               />
             }
           >
@@ -1026,7 +1038,14 @@ export function DesktopStartSurface(props: {
   message: string
   onRetry(): void
   status: AppStatus
+  /** This device's services for the Settings the surface opens when no workspace could. */
+  settings?: Pick<StartSurfaceSettingsProps, 'deviceSync' | 'permissionsService'>
 }) {
+  const [settingsOpen, setSettingsOpen] = createSignal(false)
+  // Mounted from the first open on, so the dialog closes with its own exit rather than vanishing.
+  const [settingsMounted, setSettingsMounted] = createSignal(false)
+  const [settingsOpener, setSettingsOpener] = createSignal<HTMLButtonElement>()
+  const recoverable = () => props.status === 'offline' || props.status === 'failed'
   return (
     <main class="auth-shell">
       <section class="auth-panel" aria-labelledby="desktop-title" aria-busy={props.busy}>
@@ -1045,13 +1064,38 @@ export function DesktopStartSurface(props: {
         </div>
 
         <div class="auth-actions">
-          <Show when={props.status === 'offline' || props.status === 'failed'}>
+          <Show when={recoverable()}>
             <Button type="button" onClick={() => props.onRetry()}>
               Try again
             </Button>
+            {/* Settings that need no workspace stay in reach when none could open. */}
+            <Show when={props.settings}>
+              <Button
+                ref={setSettingsOpener}
+                type="button"
+                variant="outline"
+                aria-haspopup="dialog"
+                onPointerEnter={() => void StartSurfaceSettings.preload()}
+                onFocus={() => void StartSurfaceSettings.preload()}
+                onClick={() => {
+                  setSettingsMounted(true)
+                  setSettingsOpen(true)
+                }}
+              >
+                Settings
+              </Button>
+            </Show>
           </Show>
         </div>
       </section>
+      <Show when={props.settings && settingsMounted()}>
+        <StartSurfaceSettings
+          {...props.settings}
+          open={settingsOpen() && recoverable()}
+          onClose={() => setSettingsOpen(false)}
+          opener={settingsOpener}
+        />
+      </Show>
     </main>
   )
 }

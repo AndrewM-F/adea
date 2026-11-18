@@ -172,6 +172,13 @@
       "import": "./dist/workspace-settings-sections.js",
       "default": "./dist/workspace-settings-sections.js"
     },
+    "./start-surface-settings": {
+      "types": "./dist/start-surface-settings.d.ts",
+      "solid": "./src/start-surface-settings.tsx",
+      "development": "./src/start-surface-settings.tsx",
+      "import": "./dist/start-surface-settings.js",
+      "default": "./dist/start-surface-settings.js"
+    },
     "./conventional-workspace-shell": {
       "types": "./dist/conventional-workspace-shell.d.ts",
       "solid": "./src/conventional-workspace-shell.tsx",
