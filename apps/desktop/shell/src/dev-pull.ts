@@ -77,7 +77,23 @@ export function pullLatestMain(input: {
   if (env.ADEA_DEV_WORKTREE !== '1')
     return { ok: false, message: 'This build is not the managed developer app.' }
 
-  // Refuse before anything moves: `reset --hard` is only safe in a clean worktree.
+  // The worktree must be the linked checkout the launcher manages, never the person's main
+  // checkout: `git dir` and `common dir` are the same directory only in a primary worktree.
+  const gitDir = run('git', ['rev-parse', '--absolute-git-dir'], checkout)
+  const commonDir = run(
+    'git',
+    ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+    checkout
+  )
+  if (gitDir.status !== 0 || commonDir.status !== 0)
+    return { ok: false, message: `Could not read the checkout: ${lastLine(gitDir.output)}` }
+  if (gitDir.output.trim() === commonDir.output.trim())
+    return {
+      ok: false,
+      message: 'This is not the managed worktree; pulling here would move the checkout itself.',
+    }
+
+  // Local changes refuse first: a merge would either fail halfway or overwrite them.
   const dirty = run('git', ['status', '--porcelain'], checkout)
   if (dirty.status !== 0)
     return {
@@ -90,23 +106,27 @@ export function pullLatestMain(input: {
       message: 'The checkout has local changes; commit or discard them first.',
     }
 
-  const before = run('git', ['rev-parse', 'origin/main'], checkout)
-  if (before.status !== 0)
-    return { ok: false, message: `Could not read origin/main: ${lastLine(before.output)}` }
-  const from = before.output.trim()
-  // What the app is running now; the count below is the range git actually moved.
-  const head = run('git', ['rev-parse', 'HEAD'], checkout).output.trim()
-
   const fetched = run('git', ['fetch', 'origin', 'main'], checkout)
   if (fetched.status !== 0)
     return { ok: false, message: `Fetch failed: ${lastLine(fetched.output)}` }
 
-  const reset = run('git', ['reset', '--hard', 'origin/main'], checkout)
-  if (reset.status !== 0)
-    return { ok: false, message: `Could not move to origin/main: ${lastLine(reset.output)}` }
+  // A clean checkout can still hold commits of its own (or a diverged history), and a reset would
+  // move HEAD off them. Updates are fast-forwards only: the current HEAD must be an ancestor of
+  // what was fetched, and `merge --ff-only` is what actually moves the checkout.
+  const ancestor = run('git', ['merge-base', '--is-ancestor', 'HEAD', 'origin/main'], checkout)
+  if (ancestor.status !== 0)
+    return {
+      ok: false,
+      message:
+        'The checkout has commits that are not on origin/main; nothing was moved. Reset it in the worktree if they are not wanted.',
+    }
+
+  const from = run('git', ['rev-parse', 'HEAD'], checkout).output.trim()
+  const merged = run('git', ['merge', '--ff-only', 'origin/main'], checkout)
+  if (merged.status !== 0)
+    return { ok: false, message: `Could not fast-forward: ${lastLine(merged.output)}` }
   const to = run('git', ['rev-parse', 'HEAD'], checkout).output.trim()
 
-  // How far the checkout moved: the old origin/main tip to what is checked out now.
   const counted = run('git', ['rev-list', '--count', `${from}..${to}`], checkout)
   const commits = Number.parseInt(counted.output.trim(), 10) || 0
 
@@ -129,7 +149,7 @@ export function pullLatestMain(input: {
     installed,
     message:
       commits === 0
-        ? `Already at origin/main (${short(head || to)}).`
+        ? `Already at origin/main (${short(to)}).`
         : `Updated ${short(from)}..${short(to)} (${commits} commit${commits === 1 ? '' : 's'}).`,
   }
 }

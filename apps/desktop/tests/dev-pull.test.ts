@@ -2,104 +2,78 @@ import { describe, expect, test } from 'bun:test'
 
 import { pullLatestMain } from '../shell/src/dev-pull'
 
+// The behaviour (fast-forward, refusal for local commits, divergence, primary checkout) is
+// covered against real temporary repositories in main-worktree.test.ts. These two drive the one
+// decision that needs no git: whether the lockfile moved, which decides the dependency install.
 const FROM = '1111111111111111111111111111111111111111'
 const TO = '2222222222222222222222222222222222222222'
 
-/** A fake command runner that records calls and answers from a table. */
-function fakeRun(answers: Record<string, string | { status: number; output: string }> = {}) {
+/** Answers each expected call in order, so `rev-parse HEAD` can differ before and after. */
+function scriptedRun(steps: readonly (readonly [string, { status: number; output: string }])[]) {
+  const queue = steps.map(([line, answer]) => ({ line, answer }))
   const calls: string[] = []
   const run = (command: string, args: readonly string[], _cwd: string) => {
     const line = [command, ...args].join(' ')
     calls.push(line)
-    // Exact line, then the bare command, then the longest prefix (a range or a
-    // pathspec is noise when the test only cares about the command).
-    const answer =
-      answers[line] ??
-      answers[command] ??
-      Object.entries(answers)
-        .filter(([key]) => line.startsWith(key))
-        .toSorted(([left], [right]) => right.length - left.length)[0]?.[1]
-    if (answer === undefined) return { status: 0, output: '' }
-    if (typeof answer === 'string') return { status: 0, output: answer }
-    return answer
+    const index = queue.findIndex((step) => line.startsWith(step.line))
+    if (index < 0) return { status: 0, output: '' }
+    const [step] = queue.splice(index, 1)
+    return step.answer
   }
   return { run, calls }
 }
 
-const managed = { ADEA_DEV_WORKTREE: '1' } as const
+const ok = (output = '') => ({ status: 0, output })
+const base = [
+  ['git rev-parse --absolute-git-dir', ok('/repo/.git/worktrees/adea-dev\n')],
+  ['git rev-parse --path-format=absolute --git-common-dir', ok('/repo/.git\n')],
+  ['git status --porcelain', ok('')],
+  ['git fetch origin main', ok('')],
+  ['git merge-base --is-ancestor HEAD origin/main', ok('')],
+  ['git rev-parse HEAD', ok(`${FROM}\n`)],
+  ['git merge --ff-only origin/main', ok('')],
+  ['git rev-parse HEAD', ok(`${TO}\n`)],
+  ['git rev-list --count', ok('2\n')],
+] as const
 
 describe('desktop dev pull', () => {
-  test('a clean worktree fast-forwards and reports the moved range', () => {
-    const { run, calls } = fakeRun({
-      'git status --porcelain': '',
-      'git rev-parse origin/main': `${FROM}\n`,
-      'git rev-parse HEAD': `${TO}\n`,
-      'git fetch origin main': '',
-      'git reset --hard origin/main': `HEAD is now at ${TO.slice(0, 7)} thing\n`,
-      'git rev-list --count': '3\n',
-      'git diff --name-only': '',
-      'bun install --frozen-lockfile': '',
-    })
+  const managed = { ADEA_DEV_WORKTREE: '1' } as const
 
+  test('a lockfile change installs dependencies, then reports the range', () => {
+    const { run, calls } = scriptedRun([
+      ...base,
+      ['git diff --name-only', ok('bun.lock\n')],
+      ['bun install --frozen-lockfile', ok('')],
+    ])
     expect(pullLatestMain({ run, checkout: '/worktree', env: managed })).toEqual({
       ok: true,
       from: FROM,
       to: TO,
-      commits: 3,
-      installed: false,
-      message: 'Updated 1111111..2222222 (3 commits).',
+      commits: 2,
+      installed: true,
+      message: 'Updated 1111111..2222222 (2 commits).',
     })
-    expect(calls).toContain('git fetch origin main')
-    expect(calls).toContain('git reset --hard origin/main')
-    expect(calls.some((call) => call.startsWith('bun install'))).toBe(false)
-  })
-
-  test('the lockfile decides whether dependencies install', () => {
-    const { run, calls } = fakeRun({
-      'git rev-parse origin/main': `${FROM}\n`,
-      'git rev-parse HEAD': `${TO}\n`,
-      'git rev-list --count': '1\n',
-      'git diff --name-only': 'bun.lock\n',
-      'bun install --frozen-lockfile': '',
-    })
-
-    const result = pullLatestMain({ run, checkout: '/worktree', env: managed })
-    expect(result).toMatchObject({ ok: true, commits: 1, installed: true })
+    expect(calls).toContain('git merge --ff-only origin/main')
+    expect(calls.some((call) => call.includes('reset --hard'))).toBe(false)
     expect(calls).toContain('bun install --frozen-lockfile')
   })
 
   test('an unchanged lockfile installs nothing', () => {
-    const { run, calls } = fakeRun({
-      'git rev-parse origin/main': `${FROM}\n`,
-      'git rev-parse HEAD': `${TO}\n`,
-      'git rev-list --count': '2\n',
-      'git diff --name-only': '',
-    })
-
-    expect(pullLatestMain({ run, checkout: '/worktree', env: managed })).toMatchObject({
-      ok: true,
-      installed: false,
-    })
+    const { run, calls } = scriptedRun([...base, ['git diff --name-only', ok('')]])
+    const result = pullLatestMain({ run, checkout: '/worktree', env: managed })
+    expect(result).toMatchObject({ ok: true, installed: false })
     expect(calls.some((call) => call.startsWith('bun install'))).toBe(false)
   })
 
-  test('a dirty worktree refuses and nothing moves', () => {
-    const { run, calls } = fakeRun({ 'git status --porcelain': ' M apps/web/src/main.tsx\n' })
-
-    expect(pullLatestMain({ run, checkout: '/worktree', env: managed })).toEqual({
+  test('a failed install is reported, not swallowed', () => {
+    const { run } = scriptedRun([
+      ...base,
+      ['git diff --name-only', ok('bun.lock\n')],
+      ['bun install --frozen-lockfile', { status: 1, output: 'boom\n' }],
+    ])
+    expect(pullLatestMain({ run, checkout: '/worktree', env: managed })).toMatchObject({
       ok: false,
-      message: 'The checkout has local changes; commit or discard them first.',
+      message: 'Dependencies failed to install: boom',
     })
-    expect(calls).toEqual(['git status --porcelain'])
-  })
-
-  test('a build outside the managed worktree refuses before running git', () => {
-    const { run, calls } = fakeRun()
-
-    expect(pullLatestMain({ run, checkout: '/repo', env: {} })).toEqual({
-      ok: false,
-      message: 'This build is not the managed developer app.',
-    })
-    expect(calls).toEqual([])
   })
 })

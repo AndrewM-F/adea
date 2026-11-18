@@ -14,8 +14,10 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { isWorktreeOf, updateMainWorktree } from './main-worktree.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repositoryRoot = dirname(dirname(dirname(here)))
@@ -34,22 +36,8 @@ function fail(message) {
   process.exit(1)
 }
 
-/** Whether `dir` is already a worktree of this repository, from `git worktree list`. */
-function isWorktreeOfThisRepository(dir) {
-  const listed = run('git', ['worktree', 'list', '--porcelain'], repositoryRoot)
-  if (listed.status !== 0) return false
-  const wanted = relative(repositoryRoot, dir) || '.'
-  return listed.output
-    .split('\n')
-    .filter((line) => line.startsWith('worktree '))
-    .some((line) => {
-      const path = line.slice('worktree '.length).trim()
-      return path === dir || path.endsWith(`/${wanted}`)
-    })
-}
-
 // A worktree that already exists but is not ours (a stray clone, say) is left alone.
-if (existsSync(worktree) && !isWorktreeOfThisRepository(worktree))
+if (existsSync(worktree) && !isWorktreeOf({ run, checkout: repositoryRoot, dir: worktree }))
   fail(
     `${worktree} exists and is not a worktree of this repository; move it away or set ADEA_DEV_WORKTREE_PATH`
   )
@@ -65,24 +53,11 @@ if (!existsSync(worktree)) {
   if (added.status !== 0) fail(`could not create the worktree: ${added.output.trim()}`)
 }
 
-// Never throw away someone's edits: reset --hard is only safe in a clean worktree.
-const dirty = run('git', ['status', '--porcelain'], worktree)
-if (dirty.status !== 0) fail(`could not read ${worktree}: ${dirty.output.trim()}`)
-if (dirty.output.trim() !== '')
-  fail(`${worktree} has local changes; commit or discard them, then launch again`)
-
-const before = run('git', ['rev-parse', 'HEAD'], worktree).output.trim()
-const fetched = run('git', ['fetch', '--prune', REMOTE, BRANCH], worktree)
-if (fetched.status !== 0) fail(`fetch failed: ${fetched.output.trim()}`)
-const reset = run('git', ['reset', '--hard', `${REMOTE}/${BRANCH}`], worktree)
-if (reset.status !== 0) fail(`could not move to ${REMOTE}/${BRANCH}: ${reset.output.trim()}`)
-const after = run('git', ['rev-parse', 'HEAD'], worktree).output.trim()
-if (before !== after) {
-  const count = run('git', ['rev-list', '--count', `${before}..${after}`], worktree).output.trim()
-  console.log(
-    `desktop main: ${BRANCH} moved ${before.slice(0, 7)}..${after.slice(0, 7)} (${count} commit(s))`
-  )
-}
+// Fast-forward only: a clean worktree can still hold commits of its own, and this must never move
+// HEAD off them (see main-worktree.mjs).
+const updated = updateMainWorktree({ run, worktreePath: worktree, remote: REMOTE, branch: BRANCH })
+if (!updated.ok) fail(updated.message)
+if (updated.commits > 0) console.log(`desktop main: ${BRANCH} ${updated.message}`)
 
 // Dependencies follow the lockfile, not the clock. The marker lives in the worktree's node_modules,
 // which is ignored by git, so a fresh worktree installs once and every later launch is a hash compare.
@@ -125,7 +100,7 @@ const supportsMainWorktree =
   existsSync(runner) && readFileSync(runner, 'utf8').includes('ADEA_LIVE_MAIN_WORKTREE')
 if (!supportsMainWorktree)
   fail(
-    `${worktree} is at ${after.slice(0, 7)}, which predates main-worktree support; land the launcher change on main (or point ADEA_DEV_WORKTREE_PATH at a checkout that has it) and launch again`
+    `${worktree} predates main-worktree support (${run('git', ['rev-parse', '--short', 'HEAD'], worktree).output.trim()}); land the launcher change on main, or point ADEA_DEV_WORKTREE_PATH at a checkout that has it, and launch again`
   )
 const child = spawn(
   process.execPath,
