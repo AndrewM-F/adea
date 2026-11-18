@@ -34,6 +34,7 @@ import {
   createGroupDrainer,
   restartLiveShell,
 } from './live-workspace.mjs'
+import { runPreflight } from './live-preflight.mjs'
 import { stageShellBuildInputs } from './stage-shell.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -65,6 +66,20 @@ mkdirSync(liveRoot, { recursive: true })
 writeFileSync(join(liveRoot, DESKTOP_TARGET_FILE), serializeDesktopTarget(target))
 // The shell bundle copies the built client; an empty one is enough here.
 mkdirSync(join(webRoot, 'dist-desktop', 'client'), { recursive: true })
+
+// Current first: the checkout *is* the app, so the workspace has to be at the target
+// branch, the previous instance's helpers gone, and dependencies installed before we
+// build. Without the tracking step below, `but pull` cannot fetch and the app silently
+// builds a stale workspace (see live-preflight.mjs).
+runPreflight({
+  run: (command, args, cwd) => {
+    const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 300_000 })
+    return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}` }
+  },
+  checkout: repositoryRoot,
+  dataDir,
+  log: console.log,
+})
 
 if (!existsSync(join(shellRoot, 'node_modules', 'electrobun'))) {
   console.log('installing shell dependencies…')

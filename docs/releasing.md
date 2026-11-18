@@ -93,6 +93,18 @@ runs the desktop shell straight from the checkout, with the UI on a Vite dev ser
 - `--hosted` targets the hosted cloud (`https://octy.ink`); without it, the local
   web dev server (`http://localhost:3000`).
 
+Launching the app runs a preflight first (`apps/desktop/scripts/live-preflight.mjs`):
+the target branch gets an upstream if it has none (without one, `but pull` cannot fetch
+and the workspace silently stays behind), the workspace is pulled to the target branch,
+helpers left behind by a dead instance are stopped, and dependencies are installed when
+`bun.lock` changed since the last launch. While the app runs, the App Framework's
+workspace follower repeats the pull every few minutes and restarts on dependency changes.
+
+If the app looks stale, refuses to launch, or a window shows old code, run
+`bun run desktop:doctor`: it checks remote/tracking, how far behind the workspace is,
+stale helpers, dependency drift, the two dev ports and the launcher log, and prints the
+command that fixes each problem.
+
 With GitButler the checkout is every applied branch merged together, uncommitted
 edits included, so this window shows all parallel work at once. The shell only
 proxies to a loopback dev server, and refuses to for a release build

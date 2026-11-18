@@ -33,6 +33,7 @@ import type { MergePlan as ServiceMergePlan } from './merge'
 import { ensureManagedWorktreeBase } from '../repos/managed'
 import { ensureWorktreeBaseDir } from './base-dir'
 import { browseFolders } from '../projects/browse'
+import { findFolders } from '../projects/find-folders'
 
 const PLAN_TTL_MS = 10 * 60_000
 
@@ -626,6 +627,16 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
     'dev.project.browse': async (command) => {
       const body = devOperationDecoders['dev.project.browse'].request(command.body)
       return browseFolders(body.partialPath as string)
+    },
+
+    'dev.project.findFolders': async (command) => {
+      const body = devOperationDecoders['dev.project.findFolders'].request(command.body)
+      // No spread here: it would build a fresh object for a single optional field, which
+      // unicorn/no-useless-spread rejects (and it failed `static` on main).
+      return findFolders(
+        body.query as string,
+        body.limit === undefined ? {} : { limit: body.limit as number }
+      )
     },
 
     'dev.project.bookmarks': (command) => {
