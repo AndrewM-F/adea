@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.141.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.140.0...v0.141.0) (2026-11-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **dev-view:** terminal round 2, pane actions, prompt context chips, end agent, close warning
+* default harness for ⌘⌥T, OpenCode and ACP models, Workspace default footer, key picker per provider
+* Dev sidebar rework (Projects over Files, horizontal session tabs, Settings archived sessions)
+
+### Features
+
+* adopt the Apple-native dictation helper protocol ([b445e0b](https://gitlab.com/adea-ai/ade/adea/commit/b445e0bd912269502a777fe79cc20143e202c32a))
+* default harness for ⌘⌥T, OpenCode and ACP models, Workspace default footer, key picker per provider ([efff79a](https://gitlab.com/adea-ai/ade/adea/commit/efff79afd22b0ae298bc46a977079f47a0dae60e))
+* Dev sidebar rework (Projects over Files, horizontal session tabs, Settings archived sessions) ([233c478](https://gitlab.com/adea-ai/ade/adea/commit/233c47881889668fb324a1d9f0e4a6414e109185))
+* **dev-view:** terminal round 2, pane actions, prompt context chips, end agent, close warning ([9be9f29](https://gitlab.com/adea-ai/ade/adea/commit/9be9f29e29c4d48ee0c1112706404f8682410b76)), refs [#123](https://gitlab.com/adea-ai/ade/adea/issues/123)
+* keep the developer app pointed at the live workspace ([7fba5ab](https://gitlab.com/adea-ai/ade/adea/commit/7fba5ab2b1f9f68f276b27bfd9cf0c5527ad0c43))
+
+
+### Bug Fixes
+
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([b329097](https://gitlab.com/adea-ai/ade/adea/commit/b329097dfcc013549173feb008b987e2707d10ab))
+
+
+### Documentation
+
+* **agents:** send test writing to test-suite ([99a612f](https://gitlab.com/adea-ai/ade/adea/commit/99a612ffe49276026136da707d21d83f0cf14607))
+
+
+### Tests
+
+* **desktop:** re-pin the acceptance entry and list the Usage origins ([f5e1be0](https://gitlab.com/adea-ai/ade/adea/commit/f5e1be0208950fa7f605e2d628f7e99fe85877da))
+
+
+### CI
+
+* cache the release toolchain and skip Java in desktop releases ([43be7ac](https://gitlab.com/adea-ai/ade/adea/commit/43be7ac026ce2bd6e764d53bf2f4e185b99369f0))
+* pin shared ci-templates to the current commit ([b18c3af](https://gitlab.com/adea-ai/ade/adea/commit/b18c3afd17a58faed38a18a6f4d411f984b22cfb))
+* **release:** pin the release tooling to a ci-templates commit ([0f4b825](https://gitlab.com/adea-ai/ade/adea/commit/0f4b825da15019432ecd6eca1a781d71a00a5606))
+
 ## [0.140.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.139.0...v0.140.0) (2026-11-17)
 
 
