@@ -556,6 +556,14 @@ export function ConversationSurface(props: {
       ? props.agents.find(({ id }) => id === props.channel?.agentId)
       : undefined
   )
+  // What a send is keyed by: the group's recipients, or the lead's requested choices. An accessor
+  // rather than a conditional prop: the composer reads it while sending, outside any root.
+  const submissionContext = () =>
+    isActiveGroup()
+      ? recipientsSubmissionContext(addressing()?.recipients() ?? [], requestedChoices().payer)
+      : isWorkspaceLeadConversation(props.channel, directAgent())
+        ? leadRequestedChoicesKey(requestedChoices())
+        : undefined
   const conversationPeople = createMemo(() =>
     props.channel ? peopleForConversation(props.channel, props.agents, directAgent()) : []
   )
@@ -903,16 +911,7 @@ export function ConversationSurface(props: {
                     : undefined
                 }
                 onRetainedSettled={() => props.onSubmissionSettled?.(openChannelId())}
-                submissionContext={
-                  isActiveGroup()
-                    ? recipientsSubmissionContext(
-                        addressing()?.recipients() ?? [],
-                        requestedChoices().payer
-                      )
-                    : isWorkspaceLeadConversation(channel(), directAgent())
-                      ? leadRequestedChoicesKey(requestedChoices())
-                      : undefined
-                }
+                submissionContext={submissionContext()}
                 transcription={props.transcription}
                 controls={
                   <Show

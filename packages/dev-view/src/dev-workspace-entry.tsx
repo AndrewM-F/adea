@@ -631,6 +631,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   })
   /** Whether a projection read has settled (or none can run), so the sidebar stops waiting. */
   const [projectionSettled, setProjectionSettled] = createSignal(false)
+  // Accessors, not conditional props: the sidebar reads them from click handlers, where a
+  // conditional prop would create an unowned computation on every read.
+  const sidebarScope = () => (fixtureMode() ? undefined : activeScope())
+  const bindingsLoaded = () =>
+    fixtureMode() ||
+    props.projects !== undefined ||
+    projection() !== undefined ||
+    projectionSettled()
   const loadProjection = async () => {
     if (props.projects !== undefined) return
     const scope = activeScope()
@@ -2097,15 +2105,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       <div class="dev-workspace__body">
         <DevWorkspaceSidebar
           runtime={props.runtime}
-          scope={fixtureMode() ? undefined : activeScope()}
+          scope={sidebarScope()}
           fixture={fixtureMode()}
           bindings={projects()}
-          bindingsLoaded={
-            fixtureMode() ||
-            props.projects !== undefined ||
-            projection() !== undefined ||
-            projectionSettled()
-          }
+          bindingsLoaded={bindingsLoaded()}
           host={props.workspaceNav}
           projectNames={projectNames()}
           selectedProjectId={selectedProject()}
