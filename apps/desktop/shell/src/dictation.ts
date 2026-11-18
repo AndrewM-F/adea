@@ -5,9 +5,15 @@
 // recognizes on this device only. The helper speaks one JSON object per line on stdout:
 //
 //   {"event":"listening"}                      the microphone is open
+//   {"event":"partial","text":"…"}             live text; a later partial REPLACES it
 //   {"event":"final","text":"…"}               the person stopped talking; this is what they said
 //   {"event":"error","code":"denied"|…}        it could not run (see `HelperErrorCode`)
 //   {"event":"permission","state":"granted"|"denied"|"prompt"|"unavailable"}   answer to --permission
+//   {"event":"status",…}                       answer to --status (capabilities + model assets)
+//
+// The helper is the Apple-native `adea-voice-helper` (adea-ai/misc/voice) or the legacy
+// single-file build of the same protocol: this module only depends on the lines above, so
+// either binary works and a partial/status-unaware helper still behaves exactly as before.
 //
 // The renderer names nothing but a language preference; argv is fixed here. Where there is no helper
 // (not a Mac, a development shell, a build that could not compile it) `status()` says unavailable and
@@ -19,10 +25,29 @@ type DictationPermission = 'granted' | 'denied' | 'prompt' | 'unavailable'
 
 type DictationStatus = Readonly<{ available: boolean; label: string }>
 
+/**
+ * What the helper's `--status` reports for one language: which engines can run, which one
+ * would be picked, and whether the on-device model is installed. Probed at runtime by the
+ * helper, never inferred from the OS version.
+ */
+export type DictationCapabilities = Readonly<{
+  locale: string
+  analyzer: string
+  legacy: string
+  recommendedEngine: 'analyzer' | 'legacy' | 'none'
+  assetStatus: string
+  canInstall: boolean
+}>
+
 export type Dictation = Readonly<{
   status(): DictationStatus
   /** Asks (when `request` is set) or reads the microphone and speech-recognition permissions. */
   permission(request: boolean): Promise<DictationPermission>
+  /**
+   * The runtime capability snapshot for the saved language, or undefined when this shell
+   * has no helper (or the helper predates `--status`). Never throws.
+   */
+  capabilities(): Promise<DictationCapabilities | undefined>
   /** Listens until the person stops talking; resolves with the recognized text. */
   start(): Promise<Readonly<{ text: string }>>
   /** Stops the current listen without a result; its `start` rejects with `dictation_cancelled`. */
@@ -44,7 +69,18 @@ const HELPER_ERRORS = new Set([
   'no_speech',
   'language_unsupported',
   'failed',
+  // The Apple-native helper's additions. An older helper never sends them; an older shell
+  // that did not know them would have collapsed each to `failed`.
+  'busy',
+  'cancelled',
+  'assets_missing',
+  'assets_install_failed',
+  'assets_locale_limit',
+  'insufficient_storage',
 ])
+
+/** A helper line longer than this is not a protocol event; drop it instead of buffering. */
+const MAX_EVENT_LINE = 1_000_000
 
 /** The longest a single listen may run before the shell stops it, even if the helper does not. */
 const MAX_LISTEN_MS = 75_000
@@ -69,7 +105,11 @@ export function readDictationLocale(dataDir: string): string | undefined {
 }
 
 function bunDictationSpawn(argv: readonly string[]): DictationProcess {
-  const child = Bun.spawn([...argv], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' })
+  const child = Bun.spawn([...argv], {
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'ignore',
+  })
   async function* lines(): AsyncGenerator<string> {
     const decoder = new TextDecoder()
     let buffered = ''
@@ -106,6 +146,11 @@ export function createDictation(options: {
   helperPath: string | undefined
   /** The saved language, read at each listen so a Settings change applies to the next one. */
   locale: () => string | undefined
+  /**
+   * Live text while the person speaks. Each call REPLACES the previous text (a revision can
+   * drop words), so render it as the in-progress run rather than appending.
+   */
+  onPartial?: (text: string) => void
   spawn?: DictationSpawn
   maxListenMs?: number
 }): Dictation {
@@ -122,6 +167,34 @@ export function createDictation(options: {
 
   return {
     status: () => ({ available: available(), label: DICTATION_LABEL }),
+
+    async capabilities() {
+      if (!available()) return undefined
+      const locale = options.locale()
+      const process = helper(locale ? ['--status', '--locale', locale] : ['--status'])
+      try {
+        for await (const line of process.lines) {
+          if (line.length > MAX_EVENT_LINE) continue
+          const event = parseEvent(line)
+          if (event?.event !== 'status') continue
+          const recommended = event.recommendedEngine
+          return {
+            locale: typeof event.locale === 'string' ? event.locale : (locale ?? ''),
+            analyzer: typeof event.analyzer === 'string' ? event.analyzer : 'unavailable',
+            legacy: typeof event.legacy === 'string' ? event.legacy : 'unavailable',
+            recommendedEngine:
+              recommended === 'analyzer' || recommended === 'legacy' ? recommended : 'none',
+            assetStatus: typeof event.assetStatus === 'string' ? event.assetStatus : 'unsupported',
+            canInstall: event.canInstall === true,
+          }
+        }
+      } catch {
+        return undefined
+      } finally {
+        process.kill()
+      }
+      return undefined
+    },
 
     async permission(request) {
       if (!available()) return 'unavailable'
@@ -151,8 +224,12 @@ export function createDictation(options: {
         let text: string | undefined
         let failure: string | undefined
         for await (const line of process.lines) {
+          if (line.length > MAX_EVENT_LINE) continue
           const event = parseEvent(line)
-          if (event?.event === 'final') text = typeof event.text === 'string' ? event.text : ''
+          if (event?.event === 'partial') {
+            if (options.onPartial && typeof event.text === 'string') options.onPartial(event.text)
+          } else if (event?.event === 'final')
+            text = typeof event.text === 'string' ? event.text : ''
           else if (event?.event === 'error')
             failure =
               typeof event.code === 'string' && HELPER_ERRORS.has(event.code)

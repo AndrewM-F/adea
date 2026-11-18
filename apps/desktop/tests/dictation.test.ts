@@ -80,7 +80,10 @@ describe('desktop dictation', () => {
         locale: () => 'es-PR',
         spawn: helper.spawn,
       })
-      expect(dictation.status()).toEqual({ available: true, label: 'on-device dictation' })
+      expect(dictation.status()).toEqual({
+        available: true,
+        label: 'on-device dictation',
+      })
       expect(await dictation.start()).toEqual({ text: 'hello there' })
       expect(helper.calls[0]!.argv).toEqual([helperPath, '--listen', '--locale', 'es-PR'])
       expect(helper.calls[0]!.killed).toBe(true)
@@ -96,7 +99,9 @@ describe('desktop dictation', () => {
           locale: () => undefined,
           spawn: scripted(lines).spawn,
         }).start()
-      expect(await run(['{"event":"error","code":"no_speech"}'])).toEqual({ text: '' })
+      expect(await run(['{"event":"error","code":"no_speech"}'])).toEqual({
+        text: '',
+      })
       await expect(run(['{"event":"error","code":"denied"}'])).rejects.toThrow('dictation_denied')
       await expect(run(['{"event":"error","code":"rm -rf"}'])).rejects.toThrow('dictation_failed')
       await expect(run(['not json', '{"event":"listening"}'])).rejects.toThrow('dictation_failed')
@@ -201,7 +206,10 @@ describe('desktop dictation', () => {
         ok: true,
         value: { available: false, label: 'on-device dictation' },
       })
-      expect(await bare('dictation_start')).toEqual({ ok: false, error: 'dictation_unavailable' })
+      expect(await bare('dictation_start')).toEqual({
+        ok: false,
+        error: 'dictation_unavailable',
+      })
       expect(await bare('dictation_permission', { request: true })).toEqual({
         ok: false,
         error: 'dictation_unavailable',
@@ -226,11 +234,129 @@ describe('desktop dictation', () => {
       })
       // Only an explicit `true` asks; anything else just reads.
       await invoke('dictation_permission', { request: 'yes' })
-      expect(await invoke('dictation_start')).toEqual({ ok: true, value: { text: 'dictated' } })
+      expect(await invoke('dictation_start')).toEqual({
+        ok: true,
+        value: { text: 'dictated' },
+      })
       await invoke('dictation_cancel')
       expect(seen).toEqual(['permission:true', 'permission:false', 'cancel'])
     } finally {
       rmSync(dataDir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('desktop dictation over the Apple-native helper protocol', () => {
+  test('partials replace live text and never leak into the final result', async () => {
+    // The Apple-native helper streams revisions; the finished text is the `final` event.
+    const { spawn } = scripted([
+      '{"event":"listening","engine":"analyzer","locale":"en-US"}',
+      '{"event":"partial","text":"Helo"}',
+      '{"event":"partial","text":"Hello wor"}',
+      '{"event":"final","text":"Hello world"}',
+    ])
+    const partials: string[] = []
+    await withHelper(async (helperPath) => {
+      const dictation = createDictation({
+        platform: 'darwin',
+        helperPath,
+        locale: () => undefined,
+        onPartial: (text) => partials.push(text),
+        spawn,
+      })
+      await expect(dictation.start()).resolves.toEqual({ text: 'Hello world' })
+    })
+    expect(partials).toEqual(['Helo', 'Hello wor'])
+  })
+
+  test('capabilities reads the status event and degrades to undefined without a helper', async () => {
+    const { spawn } = scripted([
+      '{"event":"status","locale":"de-DE","analyzer":"needsAssetInstall","legacy":"available","recommendedEngine":"legacy","assetStatus":"notInstalled","canInstall":true}',
+    ])
+    await withHelper(async (helperPath) => {
+      const dictation = createDictation({
+        platform: 'darwin',
+        helperPath,
+        locale: () => 'de-DE',
+        spawn,
+      })
+      await expect(dictation.capabilities()).resolves.toEqual({
+        locale: 'de-DE',
+        analyzer: 'needsAssetInstall',
+        legacy: 'available',
+        recommendedEngine: 'legacy',
+        assetStatus: 'notInstalled',
+        canInstall: true,
+      })
+    })
+    const absent = createDictation({
+      platform: 'linux',
+      helperPath: undefined,
+      locale: () => undefined,
+    })
+    await expect(absent.capabilities()).resolves.toBeUndefined()
+  })
+
+  test('capabilities tolerates a helper that predates --status', async () => {
+    // A legacy helper answers an unknown argument with usage text on stderr and no events.
+    const { spawn } = scripted(['{"event":"permission","state":"granted"}'])
+    await withHelper(async (helperPath) => {
+      const dictation = createDictation({
+        platform: 'darwin',
+        helperPath,
+        locale: () => undefined,
+        spawn,
+      })
+      await expect(dictation.capabilities()).resolves.toBeUndefined()
+    })
+  })
+
+  test('the Apple-native error codes survive, while unknown codes still degrade to failed', async () => {
+    for (const code of [
+      'assets_missing',
+      'assets_install_failed',
+      'assets_locale_limit',
+      'busy',
+      'insufficient_storage',
+    ]) {
+      const { spawn } = scripted([`{"event":"error","code":"${code}"}`])
+      await withHelper(async (helperPath) => {
+        const dictation = createDictation({
+          platform: 'darwin',
+          helperPath,
+          locale: () => undefined,
+          spawn,
+        })
+        await expect(dictation.start()).rejects.toThrow(`dictation_${code}`)
+      })
+    }
+    // A code this shell has never heard of keeps the pre-existing contract.
+    const { spawn } = scripted(['{"event":"error","code":"some_future_code"}'])
+    await withHelper(async (helperPath) => {
+      const dictation = createDictation({
+        platform: 'darwin',
+        helperPath,
+        locale: () => undefined,
+        spawn,
+      })
+      await expect(dictation.start()).rejects.toThrow('dictation_failed')
+    })
+  })
+
+  test('an oversized helper line is dropped rather than buffered', async () => {
+    const huge = `{"event":"partial","text":"${'x'.repeat(1_000_001)}"}`
+    const { spawn } = scripted([huge, '{"event":"final","text":"ok"}'])
+    await withHelper(async (helperPath) => {
+      const partials: string[] = []
+      const dictation = createDictation({
+        platform: 'darwin',
+        helperPath,
+        locale: () => undefined,
+        onPartial: (text) => partials.push(text),
+        spawn,
+      })
+      await expect(dictation.start()).resolves.toEqual({ text: 'ok' })
+      expect(partials).toEqual([])
+    })
   })
 })

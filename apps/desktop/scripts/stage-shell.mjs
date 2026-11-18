@@ -29,9 +29,47 @@ export async function stageShellBuildInputs(env = process.env) {
     ),
     join(shellRoot, 'build', 'update-helper.js')
   )
-  await stageManagedPiBundle({ shellRoot, target: env.ADEA_CORE_TARGET || undefined })
+  await stageManagedPiBundle({
+    shellRoot,
+    target: env.ADEA_CORE_TARGET || undefined,
+  })
   await stagePiHostBundle()
   stageDictationHelper(env)
+}
+
+/**
+ * Builds `adea-voice-helper` from an adea-ai/misc/voice checkout when one is provided.
+ *
+ * The package's `scripts/package-helper.sh` produces a binary with the helper's bundle
+ * identity (microphone/speech usage text) linked into `__TEXT,__info_plist` and an ad-hoc
+ * signature; this stage only places it where the shell looks for it. Returns whether a
+ * helper was staged.
+ */
+export function stageVoicePackageHelper(
+  env = process.env,
+  run = spawnSync,
+  directory = join(shellRoot, 'build', 'dictation-helper'),
+  platform = process.platform
+) {
+  const packageRoot = env.ADEA_VOICE_PACKAGE
+  if (!packageRoot || platform !== 'darwin') return false
+  const script = join(packageRoot, 'scripts', 'package-helper.sh')
+  if (!existsSync(script)) {
+    console.warn(`dictation helper: no packaging script at ${script}; using the built-in helper`)
+    return false
+  }
+  const staged = run('sh', [script, directory], { encoding: 'utf8' })
+  const output = join(directory, 'adea-voice-helper')
+  if (staged.status !== 0 || !existsSync(output)) {
+    console.warn(
+      `dictation helper: the voice package did not build (${(staged.stderr || staged.error || '').toString().trim()}); using the built-in helper`
+    )
+    return false
+  }
+  // The shell looks for `adea-dictate`: keep one filename across both helpers.
+  copyFileSync(output, join(directory, 'adea-dictate'))
+  rmSync(output, { force: true })
+  return true
 }
 
 /**
@@ -51,6 +89,13 @@ export function stageDictationHelper(
   mkdirSync(directory, { recursive: true })
   const crossTarget = env.ADEA_CORE_TARGET && !env.ADEA_CORE_TARGET.startsWith('macos-')
   if (platform !== 'darwin' || crossTarget) return false
+
+  // The Apple-native helper (adea-ai/misc/voice) when its checkout is available: it speaks
+  // the superset protocol (partials, capabilities, model assets) through the same binary
+  // name. `ADEA_VOICE_PACKAGE` points at the checkout; without it — or if its packaging
+  // fails — the single-file helper below is built instead, so a build never loses dictation
+  // to a missing optional checkout.
+  if (stageVoicePackageHelper(env, run, directory, platform)) return true
   const source = join(shellRoot, 'native', 'dictation')
   const output = join(directory, 'adea-dictate')
   const compile = run(
