@@ -386,10 +386,13 @@ test.describe('appearance', () => {
       await expect(accent.getByRole('radio', { name, exact: true })).toHaveCount(1)
     }
 
-    // The text (font) settings close the option list: the shared font group
-    // is the divided stack's last row (owner-requested order).
+    // The text (font) settings close the editor's own option list (owner-requested order). The
+    // one row after the shared font group is the app's own Tabs row, which the editor appends.
     const stack = editor(panel).locator(':scope > div.divide-y')
-    await expect(stack.locator(':scope > *').last()).toHaveClass(/global-appearance-font-settings/)
+    const afterFonts = stack.locator(':scope > .global-appearance-font-settings ~ *')
+    await expect(afterFonts).toHaveCount(1)
+    await expect(afterFonts).toContainText('Tabs')
+    await expect(afterFonts.getByRole('group', { name: 'Tabs' })).toBeVisible()
   })
 
   test('the glass control switches the resolved surface', async ({ page }) => {

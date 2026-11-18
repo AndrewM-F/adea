@@ -127,6 +127,16 @@ async function toggleDevLeftUtility(page: Page) {
   await devLeftUtilityToggle(page).click()
 }
 
+/**
+ * Files / Source control: a section under Projects in the workspace sidebar, named for the pane it
+ * shows. It starts open on Files; the toolbar's Files control closes and reopens it.
+ */
+function devFilesSection(page: Page) {
+  return page
+    .getByRole('complementary', { name: 'Workspace navigation' })
+    .locator('#dev-utility-panel-left')
+}
+
 /** The bundled utility sidebar's toggle rides the top bar's trailing mount. */
 function devSidebarControl(page: Page, name: string) {
   return page.locator('.workspace-topbar__sidebar').getByRole('button', { name, exact: true })
@@ -567,7 +577,11 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await expect(separator).toHaveAttribute('aria-valuenow', '55')
   await expect(separator).toBeFocused()
 
-  await page.getByRole('button', { name: 'Split right' }).first().click()
+  // Each pane has its own Split right: split the second pane, so the new one trails it.
+  await page
+    .locator('[data-pane-id="dev-pane-1"]')
+    .getByRole('button', { name: 'Split right', exact: true })
+    .click()
   await expect(page.getByRole('separator', { name: 'Resize workspace panes' })).toHaveCount(2)
   // The balanced automatic split recomputes ratios (docs/specs/dev-runtime.md),
   // so the parked 55% row gives way to equal shares; the resize below proves a
@@ -592,10 +606,8 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
 
   const globalNavigation = page.getByRole('navigation', { name: 'ADEA navigation' })
   const projectsSidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
-  const leftUtilities = page.getByRole('complementary', { name: 'Developer utilities (left)' })
-  // Utility slots start collapsed; the deterministic checks below need the
-  // Files slot open.
-  await toggleDevLeftUtility(page)
+  const leftUtilities = devFilesSection(page)
+  // The Files section starts open; the right utility slot starts collapsed.
   await expect(globalNavigation).toBeVisible()
   await expect(projectsSidebar).toBeVisible()
   await expect(leftUtilities).toBeVisible()
@@ -643,7 +655,7 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   const reopenedLeftUtility = devToolbarControl(page, 'Collapse left utility sidebar')
   await expect(reopenedLeftUtility).toHaveAttribute('aria-expanded', 'true')
   await expect(leftUtilityToggle).toBeFocused()
-  await expect(leftUtilities.getByRole('heading', { name: 'Files' })).toBeVisible()
+  await expect(leftUtilities).toHaveAccessibleName('Files')
 
   const rightUtilityToggle = devSidebarControl(page, 'Collapse utility sidebar').or(
     devSidebarControl(page, 'Expand utility sidebar')
@@ -843,12 +855,11 @@ test('the utility selector reveals its pane and the sidebar fills the workspace 
   await page.setViewportSize({ width: 1280, height: 900 })
   await openDevView(page, '/?view=dev&devE2e=preserved')
 
-  const leftUtilities = page.getByRole('complementary', { name: 'Developer utilities (left)' })
+  const leftUtilities = devFilesSection(page)
   const rightUtilities = page.getByRole('complementary', { name: 'Shared developer utilities' })
 
-  // The Files slot starts collapsed; open it before pinning the selector.
-  await toggleDevLeftUtility(page)
-  await expect(leftUtilities.getByRole('heading', { name: 'Files' })).toBeVisible()
+  // The Files section starts open on Files.
+  await expect(leftUtilities).toHaveAccessibleName('Files')
   await devToolbarControl(page, 'Collapse left utility sidebar').click()
   await expect(leftUtilities).toBeHidden()
   await devToolbarControl(page, 'Expand left utility sidebar').click()
@@ -858,7 +869,7 @@ test('the utility selector reveals its pane and the sidebar fills the workspace 
   await expect(sourceControlButton).toBeVisible()
   await sourceControlButton.click()
   await expect(sourceControlButton).toHaveAttribute('aria-pressed', 'true')
-  await expect(leftUtilities.getByRole('heading', { name: 'Source control' })).toBeVisible()
+  await expect(leftUtilities).toHaveAccessibleName('Source control')
 
   await devSidebarControl(page, 'Expand utility sidebar').click()
   await expect(rightUtilities).toBeVisible()
@@ -1001,10 +1012,9 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   })
   await openDevView(page, '/?view=dev&devE2e=preserved')
 
-  const leftUtilities = page.getByRole('complementary', { name: 'Developer utilities (left)' })
+  const leftUtilities = devFilesSection(page)
   const rightUtilities = page.getByRole('complementary', { name: 'Shared developer utilities' })
-  // The Files slot starts collapsed; open it before pinning the selector.
-  await toggleDevLeftUtility(page)
+  // The Files section starts open on Files.
   const selector = leftUtilities.getByRole('group', { name: 'Files and Source Control' })
   const filesButton = selector.getByRole('button', { name: 'Files' })
   const sourceControlButton = selector.getByRole('button', { name: 'Source control' })
@@ -1012,9 +1022,9 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   await sourceControlButton.click()
   await expect(sourceControlButton).toHaveAttribute('aria-pressed', 'true')
   await expect(filesButton).toHaveAttribute('aria-pressed', 'false')
-  await expect(leftUtilities.getByRole('heading', { name: 'Source Control' })).toBeVisible()
+  await expect(leftUtilities).toHaveAccessibleName('Source control')
   await filesButton.click()
-  await expect(leftUtilities.getByRole('heading', { name: 'Files' })).toBeVisible()
+  await expect(leftUtilities).toHaveAccessibleName('Files')
 
   await devSidebarControl(page, 'Expand utility sidebar').click()
   const browserRailItem = rightUtilities.getByRole('button', { name: 'Browser' })
@@ -1089,25 +1099,34 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
       .not.toBe(before)
   }
 
-  const leftSeparator = page.getByRole('separator', { name: 'Resize left utility pane' })
   const rightSeparator = page.getByRole('separator', { name: 'Resize right utility pane' })
-  await expect(leftSeparator).toBeVisible()
   await expect(rightSeparator).toBeVisible()
-  await expect(leftSeparator).toHaveAttribute('aria-valuemax', '384')
   // The right pane has no widest step: its ruler reaches across the window.
   await expect
     .poll(async () => Number(await rightSeparator.getAttribute('aria-valuemax')))
     .toBeGreaterThanOrEqual(1680)
-  // The left pane opens at its 240 floor, under the 384 cap: widen it so both
-  // drags and the keyboard step below land on a movable step.
-  await dragAt(leftSeparator, 'top', 64)
-  await dragAt(leftSeparator, 'bottom', 64)
-  await leftSeparator.focus()
-  const leftBeforeKeyboard = Number(await leftSeparator.getAttribute('aria-valuenow'))
-  await page.keyboard.press('ArrowLeft')
+  // Files sits under Projects in the workspace sidebar, so its splitter is the divider between
+  // the two: it drags, takes the arrow keys, and the chosen split is kept for the device.
+  const sidebarDivider = page.getByRole('separator', { name: 'Resize Projects and Files' })
+  await expect(sidebarDivider).toBeVisible()
+  const filesHeight = async () => (await leftUtilities.boundingBox())?.height ?? 0
+  const filesBeforeDrag = await filesHeight()
+  const dividerBounds = await sidebarDivider.boundingBox()
+  expect(dividerBounds).not.toBeNull()
+  const dividerX = dividerBounds!.x + dividerBounds!.width / 2
+  const dividerY = dividerBounds!.y + dividerBounds!.height / 2
+  await page.mouse.move(dividerX, dividerY)
+  await page.mouse.down()
+  await page.mouse.move(dividerX, dividerY - 64, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(filesHeight).toBeGreaterThan(filesBeforeDrag)
+  await sidebarDivider.focus()
+  const filesBeforeKeyboard = await filesHeight()
+  await page.keyboard.press('ArrowDown')
+  await expect.poll(filesHeight).toBeLessThan(filesBeforeKeyboard)
   await expect
-    .poll(async () => Number(await leftSeparator.getAttribute('aria-valuenow')))
-    .toBeLessThan(leftBeforeKeyboard)
+    .poll(() => page.evaluate(() => localStorage.getItem('adea.dev-sidebar.split.v2')))
+    .not.toBeNull()
 
   await dragAt(rightSeparator, 'top', -64)
   await dragAt(rightSeparator, 'bottom', -64)
@@ -1122,24 +1141,13 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   await page.evaluate(() => {
     document.documentElement.style.fontSize = '200%'
   })
-  await expect(filesButton).toBeVisible()
+  // At this width the workspace sidebar, and the Files section in it, gives way to the panes.
+  await expect(filesButton).toBeHidden()
   const narrowRightBounds = await rightUtilities.boundingBox()
   expect(narrowRightBounds).not.toBeNull()
   expect(narrowRightBounds!.width).toBeLessThanOrEqual(320 * 0.78 + 1)
   expect(narrowRightBounds!.x).toBeGreaterThanOrEqual(0)
   expect(narrowRightBounds!.x + narrowRightBounds!.width).toBeLessThanOrEqual(320)
-  const narrowSelector = await selector.evaluate((element) => {
-    const bounds = element.getBoundingClientRect()
-    return {
-      left: bounds.left,
-      right: bounds.right,
-      clientWidth: element.clientWidth,
-      scrollWidth: element.scrollWidth,
-    }
-  })
-  expect(narrowSelector.left).toBeGreaterThanOrEqual(0)
-  expect(narrowSelector.right).toBeLessThanOrEqual(320)
-  expect(narrowSelector.scrollWidth).toBeLessThanOrEqual(narrowSelector.clientWidth)
 })
 
 test('the right utility pane resizes freely past its old 600px cap', async ({ page }) => {

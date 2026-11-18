@@ -86,7 +86,12 @@ test('a month of bars keeps the chart height, and Sources switches take an agent
   expect(Math.round(sources!.width)).toBe(Math.round(today!.width))
   const legend = page.locator('figcaption')
   await expect(legend).toContainText('Claude Code')
-  await page.getByRole('switch', { name: 'Show Claude Code on the chart' }).click()
+  // The switch's own input is visually hidden under its track, so the pointer lands on the control
+  // around it, as a reader's click does.
+  const claudeSwitch = page.getByRole('switch', { name: 'Show Claude Code on the chart' })
+  await expect(claudeSwitch).toBeChecked()
+  await claudeSwitch.locator('..').click()
+  await expect(claudeSwitch).not.toBeChecked()
   await expect(legend).not.toContainText('Claude Code')
 })
 

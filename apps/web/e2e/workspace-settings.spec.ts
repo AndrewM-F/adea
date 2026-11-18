@@ -570,7 +570,8 @@ test('every workspace settings section renders standalone and keeps its deep lin
   await page.keyboard.press('ArrowDown')
   await expect(tablist.getByRole('tab', { name: 'Providers', exact: true })).toBeFocused()
   await page.keyboard.press('End')
-  await expect(tablist.getByRole('tab', { name: 'Permissions', exact: true })).toBeFocused()
+  // Archived sessions is the last section since the Dev sidebar rework moved it into Settings.
+  await expect(tablist.getByRole('tab', { name: 'Archived sessions', exact: true })).toBeFocused()
   await page.keyboard.press('Home')
   await expect(tablist.getByRole('tab', { name: 'Account & app', exact: true })).toBeFocused()
   await page.keyboard.press('Escape')

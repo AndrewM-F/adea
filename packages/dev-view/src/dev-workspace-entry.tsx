@@ -1248,12 +1248,20 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     void untrack(() => openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId))
   })
   /**
+   * The test fixture renders its own terminal in every terminal leaf (see `renderTerminalLeaf`), so
+   * under it no terminal pane is empty: each keeps its header and pane actions, and Split Right
+   * splits it instead of filling it.
+   */
+  const fixtureFillsTerminals = () =>
+    Boolean(import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
+  /**
    * The terminal pane with nothing running in it, when there is one: a new terminal fills it. That
    * is the placeholder, an unbound pane with no primary terminal, or a pane whose terminal has
    * exited (the focused one first), so a fresh terminal or harness replaces the dead pane instead
    * of opening beside it.
    */
   const emptyTerminalLeafId = () => {
+    if (fixtureFillsTerminals()) return undefined
     const state = layout()
     const leaves = listLeaves(state.center)
     const placeholder = leaves.find(isTerminalPlaceholderLeaf)?.id
@@ -1302,6 +1310,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     const leaves = listLeaves(layout().center)
     const only = leaves.length === 1 ? leaves[0] : undefined
     if (!only || only.pane !== 'terminal' || sessionSurface() === 'chat') return false
+    if (fixtureFillsTerminals()) return false
     return (
       isTerminalPlaceholderLeaf(only) ||
       (only.resourceId === undefined && !selectedSessionRecord()?.terminalId)
