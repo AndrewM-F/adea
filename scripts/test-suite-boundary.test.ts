@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 
 import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.mjs'
+import { E2E_NOT_IN_LANE, e2eLaneSpecs, e2eSpecFiles } from './e2e-inventory.mjs'
 
 const root = resolve(import.meta.dir, '..')
 const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
@@ -19,6 +20,10 @@ function e2eRunnerScript() {
     .replace(
       "import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.mjs'",
       `const E2E_DEV_SERVER_SPECS = ${JSON.stringify(E2E_DEV_SERVER_SPECS)}`
+    )
+    .replace(
+      "import { e2eLaneSpecs } from './e2e-inventory.mjs'",
+      `const e2eLaneSpecs = () => ${JSON.stringify(e2eLaneSpecs(root))}`
     )
 }
 const runnerReadFileSync = (path: string, encoding: BufferEncoding) =>
@@ -443,6 +448,26 @@ describe('test suite boundaries', () => {
     )
   })
 
+  test('the E2E lane runs every spec but the few it names, and that list only shrinks', () => {
+    // A hand-written allowlist once left 58 specs out of every lane without anyone noticing. The lane
+    // now finds its specs, so leaving one out takes an entry here, with the reason.
+    const files = e2eSpecFiles(root)
+    const lane = e2eLaneSpecs(root)
+    const left = Object.keys(E2E_NOT_IN_LANE)
+    for (const spec of left)
+      expect({ spec, exists: files.includes(spec) }).toEqual({ spec, exists: true })
+    for (const [spec, reason] of Object.entries(E2E_NOT_IN_LANE))
+      expect({ spec, reason: reason.length > 20 }).toEqual({ spec, reason: true })
+    expect(lane.filter((spec) => left.includes(spec))).toEqual([])
+    expect([...lane, ...left].toSorted()).toEqual(files)
+    // 42 when the list was written (Nov 18 2026). Fix a spec and delete its entry; never add one.
+    expect(left.length).toBeLessThanOrEqual(42)
+    // The runner reads the inventory instead of listing specs itself.
+    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8')
+    expect(runner).toContain('const specs = e2eLaneSpecs()')
+    expect(runner.match(/^ {2}'apps\/web\/e2e\/[\w./-]+\.spec\.ts',$/gm)).toBeNull()
+  })
+
   test('E2E lane specs load their dev-server harnesses from the bundled build', () => {
     // A harness served by the app's dev server costs thousands of module requests per page load;
     // app-harness-test.ts answers that request with a harness built once per worker instead.
@@ -459,10 +484,7 @@ describe('test suite boundaries', () => {
     ])
     // They need the dev server, so the e2e build's runs keep them in its dev-server project.
     for (const spec of devServerOnly) expect(E2E_DEV_SERVER_SPECS).toContain(spec)
-    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8')
-    const laneSpecs = [...runner.matchAll(/^ {2}'(apps\/web\/e2e\/[\w.-]+\.spec\.ts)',$/gm)].map(
-      (match) => match[1]!
-    )
+    const laneSpecs = e2eLaneSpecs(root)
     const devServerHarness = laneSpecs.filter((spec) => {
       const source = readFileSync(resolve(root, spec), 'utf8')
       return source.includes("'/@fs") && source.includes('-app.tsx')
@@ -495,7 +517,7 @@ describe('test suite boundaries', () => {
         },
         console,
       })
-      return calls[0]!.args.filter((arg) => /^apps\/web\/e2e\/[\w.-]+\.spec\.ts$/.test(arg))
+      return calls[0]!.args.filter((arg) => /^apps\/web\/e2e\/[\w./-]+\.spec\.ts$/.test(arg))
     }
     const shards = [1, 2, 3, 4].map((index) => shardSpecs(index, { E2E_SERVER: 'build' }))
     const withDevServerSpecs = shards.filter((specs) =>

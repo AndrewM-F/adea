@@ -51,6 +51,7 @@ import {
   messageSubmissionOutcome,
 } from './lead-conversation-model'
 import {
+  composerFailureMessage,
   MessageComposer,
   type ComposerSubmission,
   type ComposerSubmissionOutcome,
@@ -284,6 +285,10 @@ export function ConversationSurface(props: {
   )
   const [requestedChoices, setRequestedChoices] = createSignal<LeadRequestedChoices>({})
   const [groupAddressWarning, setGroupAddressWarning] = createSignal(false)
+  // Why a new conversation's opening message failed, for the conversation it was sent to. It was
+  // sent before this composer existed, so the composer shows it until the person sends again.
+  const [openingFailure, setOpeningFailure] =
+    createSignal<Readonly<{ channelId: string; message: string }>>()
   const [optimisticMessage, setOptimisticMessage] = createSignal<OpenedMessage | null>(null)
   let modelRequests:
     | ReturnType<typeof import('./lead-model-request').createLeadModelRequestResolver>
@@ -323,6 +328,9 @@ export function ConversationSurface(props: {
   const [addressing, setAddressing] = createSignal<GroupAddressing>()
   const isActiveGroup = () =>
     props.channel?.kind === 'group' && props.channel.lifecycleState === 'active'
+  // A group addresses Agents by its recipient picker, not by @name. An accessor rather than a
+  // conditional prop: the composer reads it while sending, outside any root.
+  const mentionAgents = () => (isActiveGroup() ? [] : props.agents)
   // A direct conversation becomes a group by adding people or Agents to it, from its header. One
   // filed in a project stays in it as a group.
   const canAddPeople = () => canAddPeopleToConversation(props.channel)
@@ -611,6 +619,7 @@ export function ConversationSurface(props: {
   )
 
   const submit = async (submission: ComposerSubmission): Promise<ComposerSubmissionOutcome> => {
+    setOpeningFailure(undefined)
     adoptModelRequestClient(props.client)
     const submittedClient = props.client
     const submittedClientGeneration = modelRequestGeneration
@@ -750,10 +759,19 @@ export function ConversationSurface(props: {
       // The host restores the text into this conversation's own draft, even when another
       // conversation is shown by the time the send fails.
       const keepDraft = () => props.onInitialSubmissionFailed?.(initial.channelId)
-      void submit(initial.submission).then((outcome) => {
-        if (outcome.clearDraft) props.onSubmissionSettled?.(initial.channelId)
-        else keepDraft()
-      }, keepDraft)
+      void submit(initial.submission).then(
+        (outcome) => {
+          if (outcome.clearDraft) props.onSubmissionSettled?.(initial.channelId)
+          else keepDraft()
+        },
+        (error: unknown) => {
+          keepDraft()
+          setOpeningFailure({
+            channelId: initial.channelId,
+            message: composerFailureMessage(error),
+          })
+        }
+      )
     })
   })
 
@@ -872,13 +890,18 @@ export function ConversationSurface(props: {
                 )}
               </Show>
               <MessageComposer
-                agents={isActiveGroup() ? [] : props.agents}
+                agents={mentionAgents()}
                 artifacts={props.artifacts}
                 channelId={openChannelId()}
                 draft={props.draft}
                 onDraftChange={props.onDraftChange}
                 onSubmit={submit}
                 retained={props.retainedSubmission}
+                retainedFailure={
+                  openingFailure()?.channelId === openChannelId()
+                    ? openingFailure()?.message
+                    : undefined
+                }
                 onRetainedSettled={() => props.onSubmissionSettled?.(openChannelId())}
                 submissionContext={
                   isActiveGroup()

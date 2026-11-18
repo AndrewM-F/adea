@@ -381,13 +381,13 @@ export function WorkspaceSearchDialog(props: {
       open={props.open}
       onClose={props.onClose}
       title={props.scopeChannelId ? 'Search this conversation' : 'Search workspace'}
-      description="Search everything."
+      description={props.scopeChannelId ? 'Messages in this conversation.' : 'Search everything.'}
     >
       {/* The host owns ranking across quick destinations, local private hits,
           and remote hits; cmdk only owns selection and keyboard behavior. */}
       <Command
         class="h-auto"
-        label="Search workspace"
+        label={props.scopeChannelId ? 'Search this conversation' : 'Search workspace'}
         shouldFilter={false}
         vimBindings={false}
         value={resultRows()[selectedIndex()]?.key ?? ''}
@@ -402,7 +402,9 @@ export function WorkspaceSearchDialog(props: {
         <CommandInput
           value={query()}
           onValueChange={setQuery}
-          placeholder="Find a Project, conversation, Agent, or Task"
+          placeholder={
+            props.scopeChannelId ? 'Find a message' : 'Find a Project, conversation, Agent, or Task'
+          }
           autofocus
         />
         <CommandList class="max-h-72" label="Search results" aria-live="polite">
@@ -455,8 +457,11 @@ export function WorkspaceSearchDialog(props: {
       >
         <CommandStatus role="status">Offline. Search resumes when you reconnect.</CommandStatus>
       </Show>
-      <Show when={!remote.isFetching && !localSearching() && !results().length}>
-        <CommandStatus>No workspace item matches “{query()}”.</CommandStatus>
+      {/* Nothing typed is not a miss: an empty scoped search has no results yet. */}
+      <Show when={query().trim() && !remote.isFetching && !localSearching() && !results().length}>
+        <CommandStatus>
+          {props.scopeChannelId ? 'No message matches' : 'No workspace item matches'} “{query()}”.
+        </CommandStatus>
       </Show>
       <CommandHint>↑↓ move · Enter open · Esc close</CommandHint>
     </ModalDialog>

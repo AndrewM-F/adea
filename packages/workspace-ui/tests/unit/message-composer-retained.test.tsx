@@ -107,3 +107,72 @@ test('editing the retained text sends a new message with a new key', async () =>
   expect(view.sent[0]!.idempotencyKey).not.toBe('opening-key')
   expect(view.settled()).toBe(0)
 })
+
+const status = () => document.querySelector('[aria-label="Message composer"] > p[role="status"]')
+
+test('an opening message that failed elsewhere says why until the person sends again', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const [failure, setFailure] = createSignal<string | undefined>(
+    'Not sent. Connect your main machine to send messages. Your draft is kept.'
+  )
+  const sent: ComposerSubmission[] = []
+  dispose = render(
+    () => (
+      <MessageComposer
+        agents={[]}
+        artifacts={[]}
+        channelId="channel-1"
+        draft={opening.bodyText}
+        onDraftChange={() => undefined}
+        retained={{ ...opening, artifactIds: [] }}
+        retainedFailure={failure()}
+        onSubmit={async (submission) => {
+          sent.push(submission)
+          setFailure(undefined)
+        }}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(status()?.textContent).toBe(
+    'Not sent. Connect your main machine to send messages. Your draft is kept.'
+  )
+  send(root)
+  await settle()
+  expect(sent).toHaveLength(1)
+  expect(status()).toBeNull()
+})
+
+test('a send refused for want of the main machine says so; any other failure keeps the draft', async () => {
+  const { composerFailureMessage } = await import('../../src/message-composer')
+  expect(
+    composerFailureMessage(Object.assign(new Error('x'), { code: 'MACHINE_NOT_CONNECTED' }))
+  ).toBe('Not sent. Connect your main machine to send messages. Your draft is kept.')
+  expect(composerFailureMessage(new Error('response lost'))).toBe('Not sent. Your draft is kept.')
+  expect(composerFailureMessage(undefined)).toBe('Not sent. Your draft is kept.')
+
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <MessageComposer
+        agents={[]}
+        artifacts={[]}
+        channelId="channel-1"
+        draft="hello"
+        onDraftChange={() => undefined}
+        onSubmit={async () => {
+          throw Object.assign(new Error('MACHINE_NOT_CONNECTED'), { code: 'MACHINE_NOT_CONNECTED' })
+        }}
+      />
+    ),
+    root
+  )
+  send(root)
+  await settle()
+  expect(status()?.textContent).toBe(
+    'Not sent. Connect your main machine to send messages. Your draft is kept.'
+  )
+})

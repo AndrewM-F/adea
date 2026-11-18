@@ -987,8 +987,16 @@ export const workspaceMutationOptions = {
       _result: unknown,
       input: Readonly<{ confirmed: true; workspaceId: string }>
     ) => {
-      queryClient.removeQueries({ queryKey: workspaceQueryKeys.detail(input.workspaceId) })
-      await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.all })
+      // The archived workspace's own reads now 404, and the shell still observes them until it
+      // moves to another workspace. Cancel and drop them before the refresh, and keep them out of
+      // it, so the refresh cannot refetch them. Reopen reads them again from the server.
+      const archivedWorkspace = { predicate: workspaceScopedQuery(input.workspaceId) }
+      await queryClient.cancelQueries(archivedWorkspace)
+      queryClient.removeQueries(archivedWorkspace)
+      await queryClient.invalidateQueries({
+        queryKey: workspaceQueryKeys.all,
+        predicate: (query) => !archivedWorkspace.predicate(query),
+      })
     },
   }),
   reopen: (client: AgentHqApiClient, queryClient: QueryClient) => ({
@@ -1050,6 +1058,18 @@ function cancelWorkspaceMembershipQueries(queryClient: QueryClient) {
   ])
 }
 
+/**
+ * Matches every cached read that belongs to one workspace: its detail, everything keyed under it,
+ * and its dev runtime. Not the shared list, bootstrap or archived listing.
+ */
+function workspaceScopedQuery(workspaceId: string) {
+  return (query: { queryKey: readonly unknown[] }) =>
+    (query.queryKey[0] === 'workspaces' &&
+      (query.queryKey[1] === workspaceId ||
+        (query.queryKey[1] === 'detail' && query.queryKey[2] === workspaceId))) ||
+    (query.queryKey[0] === 'dev-runtime' && query.queryKey[2] === workspaceId)
+}
+
 export const workspaceDeleteMutationOptions = (
   client: AgentHqApiClient,
   queryClient: QueryClient
@@ -1072,13 +1092,7 @@ export const workspaceDeleteMutationOptions = (
   onSuccess: async (result: Awaited<ReturnType<AgentHqApiClient['deleteWorkspace']>>) => {
     // Cancel in-flight reads before removing data so a late response cannot
     // repopulate the deleted workspace's private cache.
-    const deletedWorkspaceQueries = {
-      predicate: (query: { queryKey: readonly unknown[] }) =>
-        (query.queryKey[0] === 'workspaces' &&
-          (query.queryKey[1] === result.workspaceId ||
-            (query.queryKey[1] === 'detail' && query.queryKey[2] === result.workspaceId))) ||
-        (query.queryKey[0] === 'dev-runtime' && query.queryKey[2] === result.workspaceId),
-    }
+    const deletedWorkspaceQueries = { predicate: workspaceScopedQuery(result.workspaceId) }
     await queryClient.cancelQueries({
       predicate: (query) =>
         deletedWorkspaceQueries.predicate(query) ||
