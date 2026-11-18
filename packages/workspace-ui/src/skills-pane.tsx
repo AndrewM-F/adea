@@ -1,8 +1,12 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import {
+  CatalogDetail,
+  CatalogDetailSection,
+} from '@adea-ai/ui/components/composites/catalog-browser'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
-import { Globe, RefreshCw } from 'lucide-solid'
+import { ArrowLeft, ChevronRight, Globe, RefreshCw } from 'lucide-solid'
 import type { InstalledSkill } from '@adea-ai/types/dev-runtime'
 import { For, Show, createMemo, createResource, createSignal } from 'solid-js'
 import { HarnessMark } from './harness-mark'
@@ -70,6 +74,78 @@ export function groupInstalledSkills(skills: readonly InstalledSkill[]): SkillGr
     )
 }
 
+type OpenedSkill = Readonly<{ skill: InstalledSkill; group: string }>
+
+function SkillIcon(props: { group: string }) {
+  return (
+    <Show when={props.group !== GLOBAL_GROUP} fallback={<Globe aria-hidden="true" />}>
+      <HarnessMark harnessId={skillGroupHarnessId(props.group)} name={props.group} />
+    </Show>
+  )
+}
+
+/** One skill, abbreviated: its name and the first lines of what it does. */
+function SkillCard(props: { skill: InstalledSkill; group: string; onOpen: () => void }) {
+  return (
+    <div role="listitem" class="min-w-0">
+      <Button
+        variant="outline"
+        size="lg"
+        data-skill-card={props.skill.name}
+        title={props.skill.path}
+        // `h-full!` keeps the cards in a row one height; the size's fixed control height would
+        // otherwise clamp the two description lines.
+        class="h-full! w-full min-w-0 items-start justify-start whitespace-normal"
+        onClick={() => props.onOpen()}
+      >
+        <span class="mt-2.5 shrink-0">
+          <SkillIcon group={props.group} />
+        </span>
+        <span class="my-2 flex min-w-0 flex-1 flex-col gap-1 text-left">
+          <strong class="min-w-0 truncate">{props.skill.name}</strong>
+          <Show when={props.skill.description}>
+            <span class="line-clamp-2 min-w-0 text-xs font-normal text-muted-foreground">
+              {props.skill.description}
+            </span>
+          </Show>
+        </span>
+        <ChevronRight class="mt-2.5" aria-hidden="true" />
+      </Button>
+    </div>
+  )
+}
+
+/** One skill in full, with where it lives. */
+function SkillDetail(props: OpenedSkill & { onBack: () => void }) {
+  return (
+    <div class="grid min-w-0 gap-2" data-skill-detail={props.skill.name}>
+      <div>
+        <Button
+          ref={(button) => queueMicrotask(() => button.focus())}
+          variant="ghost"
+          size="sm"
+          onClick={() => props.onBack()}
+        >
+          <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+          Back to skills
+        </Button>
+      </div>
+      <CatalogDetail
+        title={props.skill.name}
+        description={props.skill.description ?? ''}
+        category={props.group}
+        publisher={props.skill.source}
+        publishedByLabel={(source) => `From ${source}`}
+        leading={<SkillIcon group={props.group} />}
+      >
+        <CatalogDetailSection title="Location">
+          <code class="text-xs break-all">{props.skill.path}</code>
+        </CatalogDetailSection>
+      </CatalogDetail>
+    </div>
+  )
+}
+
 export default function SkillsPane(props: { read: InstalledSkillsReader }) {
   const [skills, { refetch }] = createResource(() => props.read())
   // Global is always the first tab, even with nothing in the shared folder, and the one shown
@@ -81,6 +157,8 @@ export default function SkillsPane(props: { read: InstalledSkillsReader }) {
       : [{ title: GLOBAL_GROUP, skills: [] }, ...grouped]
   })
   const [picked, setPicked] = createSignal(GLOBAL_GROUP)
+  // The skill opened in full; the grid shows each one abbreviated.
+  const [opened, setOpened] = createSignal<OpenedSkill>()
   // A rescan that drops the picked harness's last skill falls back to Global.
   const tab = () => (groups().some((group) => group.title === picked()) ? picked() : GLOBAL_GROUP)
   const rescan = () => (
@@ -102,64 +180,67 @@ export default function SkillsPane(props: { read: InstalledSkillsReader }) {
         when={skills.latest}
         fallback={<EmptyDescription role="status">Loading skills…</EmptyDescription>}
       >
-        <Tabs value={tab()} onChange={setPicked}>
-          <div class="flex min-w-0 items-center gap-2">
-            <TabsList scrollable aria-label="Skills by harness" class="min-w-0 flex-1">
+        <Show
+          when={opened()}
+          fallback={
+            <Tabs value={tab()} onChange={setPicked}>
+              <div class="flex min-w-0 items-center gap-2">
+                <TabsList scrollable aria-label="Skills by harness" class="min-w-0 flex-1">
+                  <For each={groups()}>
+                    {(group) => (
+                      <TabsTrigger
+                        value={group.title}
+                        aria-label={`${group.title}, ${group.skills.length}`}
+                        title={group.title}
+                        data-skill-tab={group.title}
+                      >
+                        <SkillIcon group={group.title} />
+                        <span class="text-xs text-muted-foreground tabular-nums" aria-hidden="true">
+                          {group.skills.length}
+                        </span>
+                      </TabsTrigger>
+                    )}
+                  </For>
+                </TabsList>
+                {rescan()}
+              </div>
               <For each={groups()}>
                 {(group) => (
-                  <TabsTrigger
-                    value={group.title}
-                    aria-label={`${group.title}, ${group.skills.length}`}
-                    title={group.title}
-                    data-skill-tab={group.title}
-                  >
+                  <TabsContent value={group.title} data-skill-group={group.title}>
                     <Show
-                      when={group.title !== GLOBAL_GROUP}
-                      fallback={<Globe aria-hidden="true" />}
+                      when={group.skills.length > 0}
+                      fallback={
+                        <EmptyDescription role="status">
+                          {skills.latest!.length === 0
+                            ? 'No skills installed.'
+                            : 'No skills shared by every harness.'}
+                        </EmptyDescription>
+                      }
                     >
-                      <HarnessMark
-                        harnessId={skillGroupHarnessId(group.title)}
-                        name={group.title}
-                      />
+                      <div
+                        role="list"
+                        aria-label={`${group.title} skills`}
+                        class="grid min-w-0 auto-rows-fr grid-cols-1 gap-2 md:grid-cols-2"
+                      >
+                        <For each={group.skills}>
+                          {(skill) => (
+                            <SkillCard
+                              skill={skill}
+                              group={group.title}
+                              onOpen={() => setOpened({ skill, group: group.title })}
+                            />
+                          )}
+                        </For>
+                      </div>
                     </Show>
-                    <span class="text-xs text-muted-foreground tabular-nums" aria-hidden="true">
-                      {group.skills.length}
-                    </span>
-                  </TabsTrigger>
+                  </TabsContent>
                 )}
               </For>
-            </TabsList>
-            {rescan()}
-          </div>
-          <For each={groups()}>
-            {(group) => (
-              <TabsContent value={group.title}>
-                <SettingsSection title={group.title} data-skill-group={group.title}>
-                  <Show
-                    when={group.skills.length > 0}
-                    fallback={
-                      <EmptyDescription role="status">
-                        {skills.latest!.length === 0
-                          ? 'No skills installed.'
-                          : 'No skills shared by every harness.'}
-                      </EmptyDescription>
-                    }
-                  >
-                    <For each={group.skills}>
-                      {(skill) => (
-                        <SettingsRow
-                          label={skill.name}
-                          description={skill.description}
-                          title={skill.path}
-                        />
-                      )}
-                    </For>
-                  </Show>
-                </SettingsSection>
-              </TabsContent>
-            )}
-          </For>
-        </Tabs>
+            </Tabs>
+          }
+        >
+          {(open) => <SkillDetail {...open()} onBack={() => setOpened(undefined)} />}
+        </Show>
       </Show>
     </Show>
   )

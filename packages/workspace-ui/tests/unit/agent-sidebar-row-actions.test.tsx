@@ -83,6 +83,12 @@ const menuItem = (name: string) =>
     item.textContent?.includes(name)
   )
 
+/** Picks a menu item the way a mouse does: Kobalte selects on the pointer's release. */
+const choose = (item: HTMLElement) => {
+  for (const type of ['pointerdown', 'pointerup'])
+    item.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'mouse', button: 0 }))
+}
+
 /** The attributes a control shows to CSS and assistive technology, without generated ids. */
 const markup = (element: Element) => {
   const attributes = [...element.attributes]
@@ -166,4 +172,32 @@ test('keyboard focus on a placeholder moves to the real control', async () => {
   expect(real).not.toBe(placeholder)
   expect(real.hasAttribute('data-row-action-placeholder')).toBe(false)
   expect(document.activeElement).toBe(real)
+})
+
+test('the options menu leads each item with its icon and ends with Delete', async () => {
+  renderSidebar(2)
+  await settle()
+  control('Conversation options for Topic 1').click()
+  await settle()
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  expect(items.map((item) => item.dataset.menuItemId)).toEqual(['rename', 'copy-link', 'delete'])
+  for (const item of items) expect(item.querySelector('svg')).not.toBeNull()
+  choose(items[2]!)
+  await settle()
+  expect(archived).toEqual(['c1'])
+})
+
+test('a right-click on a conversation opens its options at the pointer', async () => {
+  renderSidebar(3)
+  await settle()
+  const item = rowOf('Topic 2').querySelector('[data-conventional-nav-item]') as HTMLElement
+  item.dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })
+  )
+  await settle()
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  expect(items.map((entry) => entry.dataset.menuItemId)).toEqual(['rename', 'copy-link', 'delete'])
+  choose(items[2]!)
+  await settle()
+  expect(archived).toEqual(['c2'])
 })
