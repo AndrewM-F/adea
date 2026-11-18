@@ -817,6 +817,14 @@ export function createCommandSurface(
         ),
       }
     },
+    // Settings › Providers › Usage limits: the tool's own sign-in, renewed or redone on a click.
+    usage_limits_renew: async (args) => {
+      const provider = args?.provider
+      if (!USAGE_LIMIT_PROVIDERS.includes(provider as UsageLimitProvider))
+        throw new Error('invalid provider')
+      if (!options?.usageLimits) throw new Error('usage_limits_unavailable')
+      return { accounts: await options.usageLimits.renew(provider as UsageLimitProvider) }
+    },
     default_editor_get: () => defaultEditorReply(),
     default_editor_set: (args) => {
       const id = args?.id

@@ -34,7 +34,8 @@ export type ResolvedHarnessUpdate = Readonly<{
 }>
 
 const UPDATE_TIMEOUT_MS = 10 * 60_000
-const LATEST_TTL_MS = 6 * 60 * 60_000
+// Short enough that a release published while Adea runs shows up the next time Settings opens.
+const LATEST_TTL_MS = 15 * 60_000
 const LATEST_TIMEOUT_MS = 5_000
 const NPM_PACKAGE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 const BREW_NAME = /^[a-z0-9][a-z0-9@._+-]*$/
@@ -51,14 +52,31 @@ function isFile(path: string): boolean {
   }
 }
 
-/** The package a path inside `node_modules` belongs to: the one or two segments after the last one. */
+/**
+ * The package a path inside `node_modules` belongs to: the one or two segments after the last
+ * `node_modules`. Store folders (`.bun`, `.pnpm`) are never a package, and a platform build that
+ * a wrapper package pulls in (`@openai/codex-darwin-arm64`) reads as the wrapper when the path
+ * also passes through it.
+ */
 export function npmPackageOfPath(path: string): string | undefined {
-  const marker = '/node_modules/'
-  const at = path.lastIndexOf(marker)
-  if (at === -1) return undefined
-  const [first = '', second = ''] = path.slice(at + marker.length).split('/')
-  const name = first.startsWith('@') ? `${first}/${second}` : first
-  return NPM_PACKAGE.test(name) ? name : undefined
+  const parts = path.split('/node_modules/').slice(1)
+  const names = parts.flatMap((part) => {
+    const [first = '', second = ''] = part.split('/')
+    const name = first.startsWith('@') ? `${first}/${second}` : first
+    return NPM_PACKAGE.test(name) ? [name] : []
+  })
+  const last = names.at(-1)
+  if (!last) return undefined
+  const wrapper = names.find((name) => name !== last && last.startsWith(`${name}-`))
+  return wrapper ?? last
+}
+
+/** The folder that holds `.bun` for a bun-managed install (`/Users/a` for `/Users/a/.bun/…`). */
+function bunHome(executable: string): string | undefined {
+  // Bun keeps globals under `install/global/node_modules`, and newer releases link them from its
+  // cache (`install/cache/links/<name>@<version>/node_modules/<name>`): both are bun's to update.
+  const at = executable.indexOf('/.bun/install/')
+  return at > 0 ? executable.slice(0, at) : undefined
 }
 
 /**
@@ -89,9 +107,9 @@ export function resolveHarnessUpdate(input: {
   const packageName = npmPackageOfPath(executable)
   if (packageName) {
     const target = `${packageName}@latest`
-    const bun = executable.indexOf('/.bun/install/global/node_modules/')
-    if (bun > 0) {
-      const local = `${executable.slice(0, bun)}/.bun/bin/bun`
+    const bun = bunHome(executable)
+    if (bun !== undefined) {
+      const local = `${bun}/.bun/bin/bun`
       return {
         plan: { manager: 'bun', command: `bun add -g ${target}` },
         argv: [exists(local) ? local : 'bun', 'add', '-g', target],

@@ -138,13 +138,10 @@ export function UsageApp(props: UsageAppProps) {
     <Show
       when={ready()}
       fallback={
-        <div class="dev-usage dev-usage--center">
-          <EmptyState
-            busy
-            title="Connecting to ADEA"
-            detail="Usage appears once this Mac's runtime is ready."
-          />
-        </div>
+        // The same loading layout as every later step, so nothing jumps while Usage starts.
+        <main class="dev-usage" aria-busy="true" aria-label="Usage">
+          <UsageLoading header />
+        </main>
       }
     >
       <UsageAppReady {...props} client={createUsageClient(props.runtime, scope)} />
@@ -274,7 +271,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
     >
       <Branch>
         <Match when={!status() && !statusError()}>
-          <UsageSkeleton header />
+          <UsageLoading header />
         </Match>
         <Match when={statusError() && !status()}>
           <div class="dev-usage--center">
@@ -365,10 +362,7 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
               />
             </Match>
             <Match when={!shownReport() || !shownDaily()}>
-              <p class="sr-only" role="status">
-                Reading transcripts from your agents. The first scan can take a minute.
-              </p>
-              <UsageSkeleton />
+              <UsageLoading />
             </Match>
             <Match when={shownDaily()?.agents.length === 0}>
               <div class="dev-usage--center">
@@ -1105,10 +1099,17 @@ function SettingsDialog(props: {
   )
 }
 
-/** The page's shape while Usage loads: header, tiles, the chart with Sources, and the table. */
-function UsageSkeleton(props: { header?: boolean }) {
+/**
+ * The page's shape while Usage loads (header, tiles, the chart with Sources, and the table) with
+ * the notice that a scan is slow, for every step before the first report.
+ */
+function UsageLoading(props: { header?: boolean }) {
   return (
-    <>
+    <div
+      class="dev-usage__skeleton"
+      // A runtime phase, not a style: it lines this sweep up with the one it replaces.
+      ref={(element) => element.style.setProperty('--usage-shimmer-phase', shimmerPhase())}
+    >
       <Show when={props.header}>
         <div class="dev-usage__header" aria-hidden="true">
           <div class="dev-usage__skeleton-rows">
@@ -1118,6 +1119,27 @@ function UsageSkeleton(props: { header?: boolean }) {
           <Skeleton class="h-8 w-96 max-w-full" />
         </div>
       </Show>
+      <Callout variant="info" size="sm" role="status">
+        Reading transcripts from your agents. This can take up to a minute.
+      </Callout>
+      <UsageSkeleton />
+    </div>
+  )
+}
+
+/**
+ * Every skeleton here shimmers in step with the page clock, so one that replaces another (the
+ * runtime connecting, then the report loading) carries on the same sweep instead of restarting it.
+ */
+const SHIMMER_MS = 1600
+function shimmerPhase(): string {
+  const at = typeof performance === 'undefined' ? 0 : performance.now()
+  return `${-Math.round(at % SHIMMER_MS)}ms`
+}
+
+function UsageSkeleton() {
+  return (
+    <>
       <div class="dev-usage__kpis" aria-hidden="true">
         <For each={[0, 1, 2, 3]}>
           {() => (

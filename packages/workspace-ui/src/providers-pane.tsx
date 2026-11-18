@@ -86,6 +86,7 @@ import {
 import { ProviderMark } from './provider-mark'
 import { createClientRequestId } from './request-id'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 /**
  * `leadModel`: the lead model the notice announces. The notice is about that lead only, so it
@@ -461,9 +462,11 @@ function ProvidersContent(props: {
         <Show
           when={page()}
           fallback={
-            <EmptyDescription role="status">
-              {keys.isPending ? 'Loading providers…' : providerKeysLoadNotice(keys.error)}
-            </EmptyDescription>
+            <Show when={!keys.isPending} fallback={<LoadingIndicator label="Loading providers" />}>
+              <EmptyDescription role="status">
+                {providerKeysLoadNotice(keys.error)}
+              </EmptyDescription>
+            </Show>
           }
         >
           <For each={groups()}>

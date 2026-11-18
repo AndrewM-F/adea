@@ -24,6 +24,7 @@ import { HarnessMark, harnessDisplayName } from './harness-mark'
 import { NativeSessionInventoryDiagnostic } from './native-session-inventory-diagnostic'
 import { RelaySessionPanel } from './relay-session-panel'
 import type { NativeSessionInventoryDiagnosticService } from './platform'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 
@@ -122,7 +123,7 @@ function RuntimeNodesContent(props: {
         }
       >
         <Show when={nodes.isFetching}>
-          <EmptyDescription role="status">Loading…</EmptyDescription>
+          <LoadingIndicator label="Loading" />
         </Show>
         <Show when={nodes.isError}>
           <EmptyDescription role="status">
@@ -256,7 +257,7 @@ function RuntimeConnectionsContent(props: {
           </div>
         </Show>
         <Show when={connections.isFetching}>
-          <EmptyDescription role="status">Loading runtimes…</EmptyDescription>
+          <LoadingIndicator label="Loading runtimes" />
         </Show>
         <Show when={connections.isError}>
           <EmptyDescription role="status">

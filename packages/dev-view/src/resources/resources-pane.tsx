@@ -84,6 +84,7 @@ import {
   worktreeTitle,
 } from './resources-view-model'
 import './resources-pane.css'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 export type ResourcesPaneProps = {
   runtime: DevRuntimeService
@@ -576,7 +577,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
               when={current()}
               fallback={
                 <Show when={!snapshot.error}>
-                  <p class="dev-resources__note">Loading…</p>
+                  <LoadingIndicator label="Loading" />
                 </Show>
               }
             >
@@ -836,7 +837,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                         }
                       >
                         {(report) => (
-                          <Suspense fallback={<p class="dev-resources__note">Loading…</p>}>
+                          <Suspense fallback={<LoadingIndicator label="Loading" />}>
                             <JanitorTab
                               report={report()}
                               items={janitorItems()}

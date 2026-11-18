@@ -146,7 +146,13 @@ describe('provider replies', () => {
 })
 
 describe('the host', () => {
-  function setup(options: { platform?: NodeJS.Platform } = {}) {
+  function setup(
+    options: {
+      platform?: NodeJS.Platform
+      findCli?: (provider: 'claude' | 'codex') => string | undefined
+      runCli?: (argv: readonly string[]) => Promise<number>
+    } = {}
+  ) {
     const home = tempDir()
     const requests: { url: string; headers: Record<string, string> }[] = []
     const replies = new Map<string, { status: number; body?: unknown }>()
@@ -182,6 +188,9 @@ describe('the host', () => {
           })
         },
         sqliteItem: () => undefined,
+        // Hermetic: no real `claude` or `codex` is ever looked up or run.
+        findCli: options.findCli ?? (() => undefined),
+        runCli: async (argv) => (options.runCli ? options.runCli(argv) : -1),
       })
     return {
       home,
@@ -291,6 +300,64 @@ describe('the host', () => {
     expect(keychainReads()).toBe(1)
   })
 
+  test('an expired Claude sign-in offers Renew, which has Claude Code refresh its own token', async () => {
+    const runs: string[][] = []
+    let home = ''
+    const credentials = (expiresAt: number) =>
+      write(join(home, '.claude', '.credentials.json'), {
+        claudeAiOauth: { accessToken: 'tok', expiresAt, subscriptionType: 'pro' },
+      })
+    const ctx = setup({
+      findCli: (provider) => (provider === 'claude' ? '/bin/claude' : undefined),
+      runCli: async (argv) => {
+        runs.push([...argv])
+        // Claude Code renews the token where it keeps it.
+        if (argv[1] === '-p') credentials(NOW + 3_600_000)
+        return 0
+      },
+    })
+    home = ctx.home
+    ctx.replies.set('api.anthropic.com', { status: 200, body: { five_hour: { utilization: 20 } } })
+    credentials(NOW - 1)
+    const limits = ctx.host()
+    const before = (await limits.read()).find((account) => account.provider === 'claude')!
+    expect(before).toMatchObject({ state: 'expired', renew: 'renew', message: 'Sign-in expired' })
+    // Codex has no tool on this machine, so it offers no button.
+    expect((await limits.read()).find((a) => a.provider === 'codex')!.renew).toBeUndefined()
+
+    const after = (await limits.renew('claude')).find((account) => account.provider === 'claude')!
+    expect(after).toMatchObject({ state: 'ok', plan: 'Pro' })
+    expect(after.renew).toBeUndefined()
+    expect(runs).toEqual([
+      ['/bin/claude', '-p', '--model', 'haiku', '--max-turns', '1', 'Reply OK'],
+    ])
+  })
+
+  test('when Claude Code cannot renew, its browser sign-in opens; Codex signs in with its own', async () => {
+    const runs: string[][] = []
+    const { home, host } = setup({
+      findCli: (provider) => `/bin/${provider}`,
+      runCli: async (argv) => {
+        runs.push([...argv])
+        return 1
+      },
+    })
+    write(join(home, '.claude', '.credentials.json'), {
+      claudeAiOauth: { accessToken: 'tok', expiresAt: NOW - 1 },
+    })
+    const limits = host()
+    const missing = (await limits.read()).find((account) => account.provider === 'codex')!
+    expect(missing).toMatchObject({ state: 'missing', renew: 'sign_in' })
+    await limits.renew('claude')
+    await limits.renew('codex')
+    expect(runs.map((argv) => argv.slice(0, 3))).toEqual([
+      ['/bin/claude', '-p', '--model'],
+      ['/bin/claude', 'auth', 'login'],
+      ['/bin/codex', 'login'],
+    ])
+    await expect(limits.renew('cursor')).rejects.toThrow()
+  })
+
   test('a turned-off provider is not read, and results are cached across restarts', async () => {
     const { home, host, requests, replies } = setup()
     write(join(home, '.codex', 'auth.json'), { tokens: { access_token: 't' } })
@@ -311,6 +378,44 @@ describe('the host', () => {
     const off = await host().connect('codex', false)
     expect(off.find((account) => account.provider === 'codex')!.state).toBe('off')
     expect(requests).toHaveLength(1)
+  })
+
+  test('every OpenCode key is tried; when none is accepted the row says so and takes a new key', async () => {
+    const tried: string[] = []
+    const accepted = new Set<string>()
+    const home = tempDir()
+    const host = () =>
+      createUsageLimitsHost({
+        stateDir: join(home, 'usage'),
+        home,
+        platform: 'linux',
+        env: {},
+        now: () => NOW,
+        fetch: async (_url, init) => {
+          const key = init.headers.Authorization!.replace('Bearer ', '')
+          tried.push(key)
+          return accepted.has(key)
+            ? { status: 200, json: async () => ({ usage: { weekly: { percent: 40 } } }) }
+            : { status: 401, json: async () => ({}) }
+        },
+        findCli: () => undefined,
+      })
+    write(join(home, '.local', 'share', 'opencode', 'auth.json'), {
+      'opencode-go': { type: 'api', key: 'go-key' },
+      opencode: { type: 'api', key: 'zen-key' },
+    })
+    const rejected = (await host().read()).find((account) => account.provider === 'opencode')!
+    expect(rejected).toMatchObject({ state: 'expired', acceptsKey: true })
+    expect(rejected.message).toContain('opencode.ai/console')
+    expect(tried).toEqual(['go-key', 'zen-key'])
+
+    accepted.add('zen-key')
+    tried.length = 0
+    rmSync(join(home, 'usage'), { recursive: true, force: true })
+    const read = (await host().read()).find((account) => account.provider === 'opencode')!
+    expect(read).toMatchObject({ state: 'ok' })
+    expect(read.windows.map((window) => window.usedPercent)).toEqual([40])
+    expect(tried).toEqual(['go-key', 'zen-key'])
   })
 
   test('a pasted OpenCode key is stored in the key store and used', async () => {

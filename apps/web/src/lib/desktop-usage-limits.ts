@@ -17,4 +17,5 @@ export const desktopUsageLimitsService: UsageLimitsService = Object.freeze({
         ...(key !== undefined ? { key } : {}),
       })
     ).accounts,
+  renew: async (provider) => (await invoke<Reply>('usage_limits_renew', { provider })).accounts,
 })

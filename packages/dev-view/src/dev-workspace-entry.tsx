@@ -158,6 +158,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { runningTerminalCommand } from './terminal/running-agents'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 // Keep the sidebar and runtime controls independent of the central split
 // renderer. Its resize dependency is loaded when the panes actually mount.
@@ -1659,7 +1660,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               )
             case 'terminal':
               return (
-                <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
+                <Suspense fallback={<LoadingIndicator label="Loading terminal" />}>
                   <RuntimeTerminalPane
                     runtime={props.runtime}
                     scope={current.scope}
@@ -2233,9 +2234,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             const update = (change: (tabs: EditorTabsState) => EditorTabsState) =>
                               setEditorPanes((state) => updateEditorPane(state, leaf.id, change))
                             return (
-                              <Suspense
-                                fallback={<p class="dev-pane-state__line">Loading editor…</p>}
-                              >
+                              <Suspense fallback={<LoadingIndicator label="Loading editor" />}>
                                 <EditorDeck
                                   runtime={props.runtime}
                                   state={editorPaneTabs(editorPanes(), leaf.id)}
@@ -2281,7 +2280,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               }
             >
               {(location) => (
-                <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
+                <Suspense fallback={<LoadingIndicator label="Loading terminal" />}>
                   <Show when={activeScope()}>
                     {(scope) => (
                       <LocationTerminalPane
@@ -2434,7 +2433,7 @@ function FileSourceControlSlot(props: {
     if (runtimeReady() && folder && scope && (pane === 'files' || pane === 'source_control')) {
       const label = `${folder.machine}: ${folder.root.label}`
       return (
-        <Suspense fallback={<p class="dev-pane-state__line">Loading…</p>}>
+        <Suspense fallback={<LoadingIndicator label="Loading" />}>
           <Show
             when={pane === 'files'}
             fallback={
@@ -2556,7 +2555,7 @@ function FileSourceControlSlot(props: {
         </ActionButton>
       </div>
       <div class="dev-utility-panel__content">
-        <Suspense fallback={<p class="dev-pane-state__line">Loading pane…</p>}>
+        <Suspense fallback={<LoadingIndicator label="Loading pane" />}>
           {paneBody(shownPane()!)}
         </Suspense>
       </div>

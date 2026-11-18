@@ -25,6 +25,7 @@ import {
 
 import { createUnavailableDevRuntimeService, type DevRuntimeService } from '../platform'
 import './resources-pane.css'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 // The pane rides its own lazy chunk inside the Dev boundary: mounting code
 // this heavy on the entry chunk would blow the client budget the bundle check
@@ -82,7 +83,7 @@ function ResourcesSheetPending(props: { restoreFocusTo?: HTMLElement | undefined
         <SheetTitle>Runtime resources</SheetTitle>
       </SheetHeader>
       <SheetBody>
-        <p class="dev-resources__note">Loading…</p>
+        <LoadingIndicator label="Loading" />
       </SheetBody>
     </SheetContent>
   )

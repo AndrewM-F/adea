@@ -37,6 +37,7 @@ import { LeadTurnTranscript } from './lead-turn-transcript'
 import { useViewActive } from './view-active'
 import { leadTurnCanCancel } from './lead-turn-state'
 import type { RelayAccessState } from './relay-access'
+import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
 export type AgentThreadsPort = Pick<
   AgentHqApiClient,
@@ -379,7 +380,7 @@ export function AgentThreads(props: {
             </EmptyDescription>
           </Show>
           <Show when={read().state === 'loading'}>
-            <EmptyDescription role="status">Loading threads…</EmptyDescription>
+            <LoadingIndicator label="Loading threads" />
           </Show>
           <Show when={read().state === 'ready' && !turn()}>
             <EmptyDescription>

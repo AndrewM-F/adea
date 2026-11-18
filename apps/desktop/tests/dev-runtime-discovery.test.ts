@@ -125,6 +125,8 @@ function localSource(options: Parameters<typeof createLocalExecutableDiscoverySo
             path.startsWith(`${home}/`) ? (native.listDirectory?.(path) ?? []) : [],
         }
       : undefined,
+    // Hermetic on a Mac too: the real Keychain is never asked.
+    keychainHas: async () => false,
     ...options,
   })
 }
@@ -575,6 +577,44 @@ describe('local harness discovery', () => {
         expect(entry.auth).toBe(signedIn ? 'ready' : 'required')
         expect(entry.eligibility.eligible).toBe(signedIn)
         expect(entry.entitlementHints).toContain('user_managed')
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+        rmSync(dataDir, { recursive: true, force: true })
+      }
+    }
+  })
+})
+
+describe('Claude Code signed in through the macOS Keychain', () => {
+  test('its Keychain item counts as signed in on macOS, and is never asked for elsewhere', async () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const home = tempDirectory()
+      const dataDir = tempDirectory()
+      try {
+        fakeDevice(home, ['claude'])
+        const asked: string[] = []
+        const { clock } = fixedClock()
+        const inventory = createRuntimeConnectionInventory({
+          dataDir,
+          sources: [
+            localSource({
+              env: { HOME: home, PATH: `${home}/bin` },
+              versionProbe: fakeVersionProbe({
+                [identityOf(join(home, 'bin', 'claude'))]: '2.1.325 (Claude Code)',
+              }),
+              platform,
+              keychainHas: async (service) => {
+                asked.push(service)
+                return true
+              },
+            }),
+          ],
+          clock,
+        })
+        const entry = (await inventory.discover(scope)).connections[0]!
+        expect(entry.family).toBe('claude-code')
+        expect(entry.auth).toBe(platform === 'darwin' ? 'ready' : 'required')
+        expect(asked).toEqual(platform === 'darwin' ? ['Claude Code-credentials'] : [])
       } finally {
         rmSync(home, { recursive: true, force: true })
         rmSync(dataDir, { recursive: true, force: true })
