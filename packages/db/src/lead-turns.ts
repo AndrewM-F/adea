@@ -1308,12 +1308,13 @@ export async function getLatestLeadTurnForChannel(
   channelId: string,
   principal: UserPrincipalRef
 ) {
-  const [latest] = await listRecentLeadTurnsForChannel(
+  const [latest] = await recentLeadTurnsForChannel(
     database,
     workspaceId,
     channelId,
     principal,
-    1
+    1,
+    false
   )
   return latest ?? null
 }
@@ -1376,11 +1377,33 @@ export async function listRecentLeadTurnsForChannel(
   principal: UserPrincipalRef,
   limit: number
 ) {
+  return recentLeadTurnsForChannel(database, workspaceId, channelId, principal, limit, true)
+}
+
+async function recentLeadTurnsForChannel(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  limit: number,
+  allowOwnDirectWithoutLead: boolean
+) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_RECENT_LEAD_TURNS)
     throw new Error('LEAD_TURN_LIMIT_INVALID')
   return database.transaction(async (tx) => {
-    if (await isOwnDirectConversationWithoutLead(tx, workspaceId, channelId, principal)) return []
-    const access = await lockHistoricalChannel(tx, workspaceId, channelId, principal, 'read', null)
+    let access: Awaited<ReturnType<typeof lockHistoricalChannel>>
+    try {
+      access = await lockHistoricalChannel(tx, workspaceId, channelId, principal, 'read', null)
+    } catch (error) {
+      // The threads list answers an own direct conversation with a non-lead Agent as empty. The
+      // latest-turn read keeps the refusal: it is asked for one turn, not a conversation's list.
+      if (
+        allowOwnDirectWithoutLead &&
+        (await isOwnDirectConversationWithoutLead(tx, workspaceId, channelId, principal))
+      )
+        return []
+      throw error
+    }
     // A group lists only turns whose trigger the reader may see, before the limit applies, so
     // hidden earlier turns neither fill the page nor refuse the list.
     const recent = await tx
