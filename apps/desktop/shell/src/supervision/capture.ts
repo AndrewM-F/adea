@@ -20,6 +20,11 @@ export async function captureOutput(
   const chunks: Uint8Array[] = []
   let total = 0
   const reader = child.stdout.getReader()
+  // The time bound kills only the child. A descendant that inherited stdout would keep the pipe
+  // open, so once the child is killed, stop reading rather than wait for that descendant.
+  void child.exited.then(() => {
+    if (child.signalCode !== null) reader.cancel().catch(() => {})
+  })
   try {
     for (;;) {
       const { done, value } = await reader.read()
