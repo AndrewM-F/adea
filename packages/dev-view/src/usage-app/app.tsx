@@ -191,27 +191,48 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
       token: refreshToken(),
     }
   })
-  // Only the request a Refresh click starts asks the host to rescan; the rest use its cache.
-  const fetcher = () => {
-    let seen = 0
-    return async ({ token, ...request }: NonNullable<ReturnType<typeof query>>) => {
-      const refresh = token !== seen
-      seen = token
-      return props.client.report({ ...request, refresh })
-    }
+  // Every report the view has read, by request and refresh round, so switching period or range
+  // back and forth answers at once and identical requests (the daily tiles and the Day chart) share
+  // one call. A Refresh (or a stale scan) starts a new round: only requests sent while that round's
+  // rescan runs ask the host to rescan, and they all join the one scan it runs.
+  type ReportRequest = NonNullable<ReturnType<typeof query>>
+  const reports = new Map<string, Promise<UsageReport>>()
+  let rescannedRound = 0
+  const requestKey = ({ token, ...request }: ReportRequest) => JSON.stringify([token, request])
+  const loadReport = (request: ReportRequest): Promise<UsageReport> => {
+    const key = requestKey(request)
+    const known = reports.get(key)
+    if (known) return known
+    const { token, ...body } = request
+    // A new round is never asked for an older round's reports again.
+    for (const old of reports.keys()) if (!old.startsWith(`[${token},`)) reports.delete(old)
+    const refresh = token > rescannedRound
+    const load = props.client.report({ ...body, refresh })
+    reports.set(key, load)
+    load.then(
+      () => {
+        if (refresh) rescannedRound = Math.max(rescannedRound, token)
+      },
+      () => {
+        if (reports.get(key) === load) reports.delete(key)
+      }
+    )
+    return load
   }
   // Any report stays shown while the next loads, so a Refresh or a new period never suspends the
   // view; `shown` below drops one that no longer answers the current query.
-  const [report] = createShownResource(query, fetcher(), { identity: 'any' })
-  // The tiles and table always read the daily report, so switching period keeps them steady.
-  const [daily] = createShownResource(
+  const [report] = createShownResource(query, loadReport, { identity: 'any' })
+  // The tiles and table always read the daily report, so switching period keeps them steady: its
+  // source only changes when the daily request itself does, never with the period.
+  const dailyQuery = createMemo(
     () => {
       const current = query()
       return current ? { ...current, granularity: 'daily' as const } : undefined
     },
-    fetcher(),
-    { identity: 'any' }
+    undefined,
+    { equals: (a, b) => (a && b ? requestKey(a) === requestKey(b) : a === b) }
   )
+  const [daily] = createShownResource(dailyQuery, loadReport, { identity: 'any' })
   // A resource read throws once it has failed, so the view reads these instead: the value only
   // when it loaded and still answers the current query (a new period or range shows the scanning
   // state rather than the previous report under the new labels).
@@ -226,6 +247,14 @@ function UsageAppReady(props: UsageAppProps & { client: UsageClient }) {
   }
   const shownReport = createMemo(() => shown(report))
   const shownDaily = createMemo(() => shown(daily, 'daily'))
+  // Once the daily report is in, the other periods are read behind it (the host answers them from
+  // the same scan), so a Week or Month click shows its chart at once.
+  createEffect(() => {
+    const current = dailyQuery()
+    if (!current || !shownDaily()) return
+    for (const granularity of ['weekly', 'monthly'] as const)
+      void loadReport({ ...current, granularity }).catch(() => undefined)
+  })
   const reportError = () => report.error ?? daily.error
   // The host answers from its saved scan at once, even an old one; an old one is shown while one
   // fresh scan runs behind it (once per saved scan, so a failing scan is not retried in a loop).

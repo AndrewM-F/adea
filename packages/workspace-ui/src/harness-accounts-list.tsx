@@ -6,7 +6,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { GripVertical } from 'lucide-solid'
+import { CircleArrowUp, GripVertical } from 'lucide-solid'
 import { createSignal, For, Show } from 'solid-js'
 
 import type { HarnessAccountRow } from './connections-model'
@@ -144,7 +144,10 @@ export function HarnessAccountsList(props: {
                       disabled={props.busy}
                       onClick={() => props.onUpdate?.(row)}
                     >
-                      <Show when={props.updating === row.harnessId}>
+                      <Show
+                        when={props.updating === row.harnessId}
+                        fallback={<CircleArrowUp aria-hidden="true" />}
+                      >
                         <Spinner label={false} />
                       </Show>
                       Update to {row.latestVersion}

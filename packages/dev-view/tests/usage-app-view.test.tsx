@@ -67,10 +67,12 @@ function fakeRuntime(options: {
 }) {
   let statusFailures = options.statusFailures ?? 0
   const held: Array<() => void> = []
+  const reports: Body[] = []
   const runtime = {
     state: () => ({ status: 'ready' }),
     preferenceScope: () => scope,
     execute: async (command: { operation: string; body: Body }) => {
+      if (command.operation === 'dev.usage.report') reports.push(command.body)
       if (command.operation === 'dev.usage.status') {
         if (options.holdStatus) await new Promise<void>((resolve) => held.push(resolve))
         if (statusFailures-- > 0)
@@ -90,7 +92,7 @@ function fakeRuntime(options: {
       }
     },
   } as unknown as DevRuntimeService
-  return { runtime, release: () => held.splice(0).forEach((resolve) => resolve()) }
+  return { runtime, reports, release: () => held.splice(0).forEach((resolve) => resolve()) }
 }
 
 const disposers: Array<() => void> = []
@@ -140,6 +142,26 @@ describe('Usage app view (#251)', () => {
     expect(view.text()).not.toContain('By agent')
     release()
     await waitFor(() => view.text().includes('By agent'), 'the weekly report')
+  })
+
+  // Switching period used to re-read the daily report and wait on the host for the new one: each
+  // report is read once per refresh round, and the other periods load behind the daily one.
+  test('switching period reads nothing new and shows the period at once', async () => {
+    const { runtime, reports } = fakeRuntime({})
+    const view = mount(runtime)
+    await waitFor(() => view.text().includes('By agent'), 'the daily report')
+    await waitFor(() => reports.length === 3, 'the other periods behind it')
+    expect(reports.map((body) => body.granularity).toSorted()).toEqual([
+      'daily',
+      'monthly',
+      'weekly',
+    ])
+    view.button('Week')?.click()
+    await waitFor(() => view.text().includes('By agent'), 'the weekly report')
+    view.button('Month')?.click()
+    view.button('Day')?.click()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(reports).toHaveLength(3)
   })
 
   test('"Usage is unavailable" can be retried', async () => {
