@@ -1029,16 +1029,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const next = newWorktreeFor(project)
     if (!next) {
       // Before the register is read no project has its repository yet: read it, then decide.
-      if (production() && props.bindingsLoaded === false) {
-        if (afterReload) {
-          fail(`${project.name}'s repository is still loading. Try again in a moment.`)
-          return
-        }
+      if (production() && props.bindingsLoaded === false && !afterReload) {
         props.announce(`Loading ${project.name}…`)
-        void Promise.resolve(props.onBindingsChanged()).then(() => {
+        const retry = () => {
           const current = activeProjects().find((candidate) => candidate.id === project.id)
-          if (current) createLeaf(current, true)
-        })
+          createLeaf(current ?? project, true)
+        }
+        void Promise.resolve(props.onBindingsChanged()).then(retry, retry)
         return
       }
       // A session runs in a checkout, so a project needs a repository first: pick its folder.
@@ -1624,18 +1621,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       <Show when={horizontal() && props.sessionTabsMount}>
         {(mount) => (
           <Portal mount={mount()}>
-            <Show when={selectedNavProject()}>
-              {(project) => (
-                <DevSessionTabs
-                  projectName={project().name}
-                  tabs={sessionTabs()}
-                  activeId={selectedLeafId() ?? undefined}
-                  onSelect={selectTab}
-                  onClose={closeTab}
-                  {...(production() ? { onNew: () => createLeaf(project()) } : {})}
-                />
-              )}
-            </Show>
+            <DevSessionTabs
+              {...(selectedNavProject() ? { projectName: selectedNavProject()!.name } : {})}
+              tabs={selectedNavProject() ? sessionTabs() : []}
+              activeId={selectedLeafId() ?? undefined}
+              onSelect={selectTab}
+              onClose={closeTab}
+              {...(production() && selectedNavProject()
+                ? { onNew: () => createLeaf(selectedNavProject()!) }
+                : {})}
+            />
           </Portal>
         )}
       </Show>

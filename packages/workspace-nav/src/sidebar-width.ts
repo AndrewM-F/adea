@@ -9,12 +9,13 @@ import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from
 
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'adea:workspace-sidebar-width'
 /**
- * The narrowest sidebar is the width the top bar's leading half needs in its
- * compact form beside the macOS window controls: the history arrows, the
- * sidebar toggle and the workspace switcher as mark plus chevron (see the
- * `topbar-workspace` container in conventional-workspace.css).
+ * The narrowest sidebar, and where it starts: the Dev view's Files / Source control switch at
+ * the foot of its sidebar, the widest fixed row any view puts in it. 240px was the old Files
+ * sidebar's default, sized for that switch; it also clears the top bar's compact leading half
+ * beside the macOS window controls (see the `topbar-workspace` container in
+ * conventional-workspace.css).
  */
-export const SIDEBAR_MIN_WIDTH = 208
+export const SIDEBAR_MIN_WIDTH = 240
 export const SIDEBAR_MAX_WIDTH = 448
 export const SIDEBAR_DEFAULT_WIDTH = SIDEBAR_MIN_WIDTH
 /** The keyboard resize step, in pixels. */

@@ -4464,7 +4464,7 @@ test('desktop workspace selector fits its navigation track before focus', async 
   const title = toolbar.locator('[data-topbar-title]')
   await expect(sidebar).toHaveCount(1)
 
-  for (const rememberedWidth of [null, 208, 272, 448]) {
+  for (const rememberedWidth of [null, 240, 272, 448]) {
     await page.evaluate((width) => {
       if (width === null) localStorage.removeItem('adea:workspace-sidebar-width')
       else localStorage.setItem('adea:workspace-sidebar-width', String(width))

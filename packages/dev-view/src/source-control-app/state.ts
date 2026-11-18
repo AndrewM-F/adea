@@ -19,13 +19,7 @@ import { classifyPullRequest, needsViewer } from './model/inbox'
 import type { AppPreferences, AppStorage, PrTab, Selection } from './model/persistence'
 import { keepEqual } from './model/keep-equal'
 import { indexSessions, linkPullRequest } from './model/sessions'
-import {
-  buildTree,
-  isRemoteRepoId,
-  type RemoteRepoFact,
-  type RepoStats,
-  type TreeProject,
-} from './model/tree'
+import { buildTree, type RemoteRepoFact, type RepoStats, type TreeProject } from './model/tree'
 import { managedCloneBodyFor } from '../sidebar/github-import-model'
 import {
   providerOf,
@@ -269,20 +263,17 @@ export function createSourceControlState(options: {
    * lands above the line because membership is an explicit set.
    */
   const hiddenRepoIds = createMemo(() => new Set(preferences().hiddenRepoIds))
-  // Repositories not cloned yet start below their group's line; this set is
-  // the ones the viewer moved above it.
-  const shownRepoIds = createMemo(() => new Set(preferences().shownRepoIds))
-  const isRepoHidden = (repoId: string): boolean =>
-    isRemoteRepoId(repoId) ? !shownRepoIds().has(repoId) : hiddenRepoIds().has(repoId)
+  // Every repository starts above its group's line, cloned or not: the viewer moves the ones they
+  // don't want below it. (`shownRepoIds` is the old opt-in list for uncloned ones, now unused.)
+  const isRepoHidden = (repoId: string): boolean => hiddenRepoIds().has(repoId)
 
   const setRepoHidden = (repoId: string, hidden: boolean) =>
-    setPreferences((current) => {
-      const toggle = (ids: readonly string[], present: boolean) =>
-        present ? [...new Set([...ids, repoId])] : ids.filter((entry) => entry !== repoId)
-      return isRemoteRepoId(repoId)
-        ? { ...current, shownRepoIds: toggle(current.shownRepoIds, !hidden) }
-        : { ...current, hiddenRepoIds: toggle(current.hiddenRepoIds, hidden) }
-    })
+    setPreferences((current) => ({
+      ...current,
+      hiddenRepoIds: hidden
+        ? [...new Set([...current.hiddenRepoIds, repoId])]
+        : current.hiddenRepoIds.filter((entry) => entry !== repoId),
+    }))
 
   /** Active Adea projects above the show-more lines: what the shortcuts count. */
   const visibleProjects = createMemo(() =>

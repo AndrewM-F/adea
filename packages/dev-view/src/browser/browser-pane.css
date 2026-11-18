@@ -25,11 +25,40 @@
 }
 
 .dev-browser__url {
+  position: relative;
   display: flex;
   /* The address field keeps a usable width: in a narrow pane the toolbar wraps instead. */
   min-width: 9rem;
   flex: 1 1 9rem;
   align-items: center;
+}
+
+/* The address reads centred, like Zed's; the site menu sits inside the field's left edge. */
+.dev-browser__url > input {
+  width: 100%;
+  padding-inline: 1.75rem;
+  text-align: center;
+}
+
+.dev-browser__url > input:focus {
+  text-align: start;
+}
+
+.dev-browser__site-menu {
+  position: absolute;
+  inset-inline-start: 0.25rem;
+  z-index: 1;
+  display: flex;
+}
+
+/* The free-size bar under the address: device, width × height, then the zoom at the far end. */
+.dev-browser__free-size input[type='number'] {
+  width: 5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dev-browser__free-size > :last-child {
+  margin-inline-start: auto;
 }
 
 .dev-browser__nav-group {
@@ -86,13 +115,6 @@
   border-block-end: 1px solid var(--border);
 }
 
-.dev-browser__tool-tabs {
-  display: flex;
-  align-items: center;
-  gap: 0.125rem;
-  margin-inline-end: auto;
-}
-
 .dev-browser__viewport {
   position: relative;
   display: flex;
@@ -114,9 +136,33 @@
   outline: none;
 }
 
-/* Full size: the page fills the pane from its top-left corner, with no gutter while it refits. */
-.dev-browser__viewport[data-fit] {
-  justify-content: flex-start;
+/*
+ * Full size: the page covers the whole pane. The canvas is pinned to the pane's box rather than
+ * sized by its frame, so it follows the pane at once while the sidebar or a split is dragged and
+ * the lane refits behind it; pointer mapping reads the drawn box, so input stays exact.
+ */
+.dev-browser__viewport[data-fit] .dev-browser__page {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+}
+
+/* Free size at a fixed zoom: the page is drawn at its own size and the pane scrolls around it. */
+.dev-browser__viewport[data-zoomed] {
+  overflow: auto;
+}
+
+.dev-browser__viewport[data-zoomed] .dev-browser__page {
+  width: var(--page-width);
+  height: var(--page-height);
+  flex: none;
+  max-width: none;
+  max-height: none;
+  margin: auto;
 }
 
 .dev-browser__page:focus-visible {
@@ -409,4 +455,9 @@
   font-size: var(--text-code);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The canvas waits hidden until the first frame; its own display rules would otherwise show it. */
+.dev-browser__page[hidden] {
+  display: none;
 }

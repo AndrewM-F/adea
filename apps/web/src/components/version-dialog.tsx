@@ -8,7 +8,12 @@ import type { UpdatesService } from '@adea-ai/workspace-ui/platform'
 import lazyComponent from './lazy-component'
 
 import { createDesktopUpdateAdapter } from '../lib/desktop-update'
-import { pullLatestDev, type DevPullResult } from '../lib/dev-pull'
+import {
+  devPullStatus,
+  pullLatestDev,
+  type DevPullResult,
+  type DevPullStatus,
+} from '../lib/dev-pull'
 import { version as packageVersion } from '../../package.json'
 
 // Deferred like the dialog itself: the boot graph only carries the badge seed
@@ -40,6 +45,17 @@ const RELOAD_DELAY_MS = 1_200
 function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; open?: boolean }) {
   const [busy, setBusy] = createSignal(false)
   const [result, setResult] = createSignal<DevPullResult>()
+  // Pull is offered only when origin/main is ahead; the count is read each time the dialog opens.
+  const [status, setStatus] = createSignal<DevPullStatus | 'checking'>()
+  createEffect(() => {
+    if (!props.open) return
+    setStatus('checking')
+    devPullStatus().then(setStatus, () => setStatus({ message: 'Could not check origin/main.' }))
+  })
+  const behind = () => {
+    const current = status()
+    return current && current !== 'checking' ? current.behind : undefined
+  }
 
   const pull = async () => {
     if (busy()) return
@@ -82,11 +98,24 @@ function DeveloperAppVersion(props: { onOpenChange?: (open: boolean) => void; op
             </p>
           )}
         </Show>
-        <div class="flex justify-end">
-          <Button variant="outline" disabled={busy()} onClick={() => void pull()}>
-            {busy() ? 'Pulling latest changes…' : 'Pull latest changes'}
-          </Button>
-        </div>
+        <Show when={!result()}>
+          <p role="status" class="text-sm">
+            {status() === 'checking' || status() === undefined
+              ? 'Checking origin/main…'
+              : behind() === 0
+                ? 'Up to date with origin/main.'
+                : behind() !== undefined
+                  ? `${behind()} new commit${behind() === 1 ? '' : 's'} on origin/main.`
+                  : ((status() as DevPullStatus).message ?? 'Could not check origin/main.')}
+          </p>
+        </Show>
+        <Show when={busy() || (behind() ?? 0) > 0}>
+          <div class="flex justify-end">
+            <Button variant="outline" disabled={busy()} onClick={() => void pull()}>
+              {busy() ? 'Pulling latest changes…' : 'Pull latest changes'}
+            </Button>
+          </div>
+        </Show>
       </div>
     </ModalDialog>
   )

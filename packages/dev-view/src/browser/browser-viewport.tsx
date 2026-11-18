@@ -54,8 +54,12 @@ export function BrowserViewport(props: {
   attach: BrowserViewportAttach
   /** Fits the lane's viewport to the pane; off while a responsive preset owns the size. */
   fitViewport?: (size: Readonly<{ width: number; height: number }>) => void
-  /** A responsive preset owns the page's size: it is centred instead of filling the pane. */
+  /** Free size owns the page's size: it is centred instead of filling the pane. */
   responsive?: boolean
+  /** Free size's display zoom: a scale draws the page at that size, 'fit' fits it in the pane. */
+  zoom?: number | 'fit'
+  /** The canvas the page is drawn on, for exports. */
+  canvasRef?: (element: HTMLCanvasElement | undefined) => void
   /** Shown over an empty page, such as the dev servers to open. */
   blank?: () => JSX.Element
   /** Each change refits the page to the pane's size, even when the pane did not resize. */
@@ -264,16 +268,43 @@ export function BrowserViewport(props: {
     return { x: Math.round(x), y: Math.round(y) }
   }
 
+  onCleanup(() => props.canvasRef?.(undefined))
+
+  // A fixed zoom draws the page at its size times the zoom; the pane scrolls when it is larger.
+  const zoomedSize = () => {
+    const zoom = props.zoom
+    const size = frameSize()
+    if (!props.responsive || typeof zoom !== 'number' || !size) return undefined
+    return {
+      width: `${Math.round(size.width * zoom)}px`,
+      height: `${Math.round(size.height * zoom)}px`,
+    }
+  }
+
   return (
     <div
       class="dev-browser__viewport"
       ref={(element) => (frameBox = element)}
       data-state={state()}
       data-fit={props.responsive ? undefined : ''}
+      data-zoomed={zoomedSize() ? '' : undefined}
       data-picking={props.picker ? '' : undefined}
     >
       <canvas
-        ref={(element) => (canvas = element)}
+        ref={(element) => {
+          canvas = element
+          props.canvasRef?.(element)
+          createEffect(() => {
+            const size = zoomedSize()
+            if (size) {
+              element.style.setProperty('--page-width', size.width)
+              element.style.setProperty('--page-height', size.height)
+            } else {
+              element.style.removeProperty('--page-width')
+              element.style.removeProperty('--page-height')
+            }
+          })
+        }}
         class="dev-browser__page"
         tabIndex={0}
         role="img"

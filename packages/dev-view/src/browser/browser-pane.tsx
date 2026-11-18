@@ -1,11 +1,14 @@
 /*
  * Browser pane: the right-side Browser/Devices utility's browser half.
  *
- * Composition (toolbar order, URL bar draft semantics, screenshot/mini-preview
- * toggles, responsive viewport and profile menu) is substantially translated
- * from t3code's PreviewChromeRow/PreviewMoreMenu/ThreadPreviewMiniPlayer
- * (MIT, revision 77bca8b2d76a1f42552e5eee7d277fcb1160347a) to Solid; the
- * lane identity strip implements the Dev Runtime spec's lane display rules.
+ * Composition (URL bar draft semantics, screenshot/mini-preview toggles and
+ * profile menu) is substantially translated from t3code's
+ * PreviewChromeRow/PreviewMoreMenu/ThreadPreviewMiniPlayer (MIT, revision
+ * 77bca8b2d76a1f42552e5eee7d277fcb1160347a) to Solid; the toolbar is laid out
+ * like Zed's browser (back, forward and reload; a centred address field with
+ * its site menu; free-size viewport, element picker and a More menu), with the
+ * free-size bar under it. The lane identity strip implements the Dev Runtime
+ * spec's lane display rules.
  * Every host interaction rides DevRuntimeService commands — no desktop
  * imports, and unavailable capability renders as typed states. See NOTICE
  * and docs/research/dev-view-donor-audit.md.
@@ -24,13 +27,21 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
 import {
+  ArrowLeft,
+  ArrowRight,
   Camera,
+  Copy,
   Cookie,
-  Crosshair,
+  Ellipsis,
+  ExternalLink,
+  FileDown,
+  FileImage,
   Layers,
   MonitorSmartphone,
+  MousePointerClick,
   PictureInPicture2,
   RotateCw,
+  SlidersHorizontal,
   SquarePen,
   SquareTerminal,
 } from 'lucide-solid'
@@ -90,15 +101,36 @@ import { MiniPreview } from './mini-preview'
 import { BrowserViewport } from './browser-viewport'
 import { LANE_KIND_LABEL } from './lane-kind-label'
 import {
-  presetById,
-  resolvePresetViewport,
-  RESPONSIVE_PRESETS,
-  type ResponsiveOrientation,
-  type ResponsivePresetId,
-} from './responsive-presets'
+  EMPTY_BROWSER_HISTORY,
+  canGoBack,
+  canGoForward,
+  cancelBrowserHistoryStep,
+  stepBrowserHistory,
+  visitBrowserHistory,
+  type BrowserHistory,
+} from './browser-history'
+import {
+  FREE_VIEWPORT_KINDS,
+  FREE_VIEWPORT_ZOOMS,
+  clampFreeViewportSide,
+  freeViewportFor,
+  freeViewportRequest,
+  parseFreeViewportZoom,
+  type FreeViewport,
+  type FreeViewportKind,
+} from './free-viewport'
+import { exportCanvasPdf, exportCanvasPng, pageExportName } from './page-export'
 import { AnnotationSurface } from '@adea-ai/ui/components/ui/annotation-surface'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@adea-ai/ui/components/ui/dropdown-menu'
+import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ListRowControl } from '@adea-ai/ui/components/composites/list-row'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -155,9 +187,7 @@ async function copyPicked(text: string, what: string): Promise<void> {
 type AppliedResponsiveViewport = Readonly<{
   laneId: string
   generation: number
-  presetId: ResponsivePresetId
-  orientation: ResponsiveOrientation
-  zoomScale: number
+  kind: FreeViewportKind
   width: number
   height: number
   deviceScaleFactor: number
@@ -216,7 +246,7 @@ function BrowserSectionLabel(props: { children: string }) {
   )
 }
 
-type DevTool = 'console' | 'inspect' | 'viewport' | 'lanes'
+type DevTool = 'console' | 'inspect' | 'lanes'
 
 export function BrowserPane(props: BrowserPaneProps) {
   // No running session: the browser files its lanes under the workspace on this device.
@@ -228,19 +258,23 @@ export function BrowserPane(props: BrowserPaneProps) {
   const [activeLaneId, setActiveLaneId] = createSignal<string | undefined>(undefined)
   /** The developer tool open under the URL bar; none keeps the whole pane for the page. */
   const [devTool, setDevTool] = createSignal<DevTool>()
-  /** Bumped when the page should take the pane's whole size again (Responsive closed). */
+  /** Bumped when the page should take the pane's whole size again (free size turned off). */
   const [refitKey, setRefitKey] = createSignal(0)
   /** The element picker: hovering the page outlines elements, a click picks one. */
   const [picking, setPicking] = createSignal(false)
   const toggleDevTool = (tool: DevTool) => {
-    const current = devTool()
-    const next = current === tool ? undefined : tool
+    const next = devTool() === tool ? undefined : tool
     setDevTool(next)
     // Inspect opens straight into picking; leaving it stops.
     setPicking(next === 'inspect')
-    // Closing Responsive hands the page back the pane's full width.
-    if (current === 'viewport' && next !== 'viewport') resetResponsiveViewport()
   }
+  /** The free-size viewport while it is on; off, the page fills the pane and follows its size. */
+  const [freeViewport, setFreeViewport] = createSignal<FreeViewport>()
+  /** Each lane's visited pages, for Back and Forward. */
+  const [histories, setHistories] = createSignal<ReadonlyMap<string, BrowserHistory>>(new Map())
+  /** The canvas the page is drawn on, for Export PNG and PDF. */
+  let pageCanvas: HTMLCanvasElement | undefined
+  let moreButtonRef: HTMLButtonElement | undefined
   const [paneError, writeError] = createSignal<DevError | undefined>(undefined)
   let errorRevision = 0
   function setError(value: DevError | undefined): void {
@@ -292,7 +326,6 @@ export function BrowserPane(props: BrowserPaneProps) {
   // Latest-wins guards (unmount retires them): a newer request, or a context
   // change that clears the draft, drops an older reply.
   const annotationRequestGuard = createLatest()
-  let annotateButtonRef: HTMLButtonElement | undefined
 
   const liveRegion = (): AnnotationRectDraft | undefined => {
     const drag = dragPoints()
@@ -331,7 +364,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   function exitAnnotateMode(): void {
     clearAnnotationDraft()
     setAnnotateMode(false)
-    annotateButtonRef?.focus()
+    moreButtonRef?.focus()
   }
 
   function handleSurfaceKeyDown(event: KeyboardEvent): void {
@@ -560,6 +593,11 @@ export function BrowserPane(props: BrowserPaneProps) {
     )
   }
 
+  const activeHistory = () => {
+    const lane = activeLane()
+    return (lane && histories().get(lane.id)) || EMPTY_BROWSER_HISTORY
+  }
+
   const viewportForActiveLane = () => {
     const lane = activeLane()
     const viewport = lane ? appliedViewports().get(lane.id) : undefined
@@ -694,42 +732,98 @@ export function BrowserPane(props: BrowserPaneProps) {
     return displayBrowserUrl(activePageTarget()?.url)
   }
 
-  function dispatchNavigation(request: BrowserNavigationRequest): void {
+  /** Resolves true once the runtime accepted the navigation; false when it was refused or failed. */
+  function dispatchNavigation(request: BrowserNavigationRequest): Promise<boolean> {
     const fence = captureSessionFence()
-    if (!fence) return
+    if (!fence) return Promise.resolve(false)
     invalidateInspection()
     clearScreenshotContext()
-    executeDevUtilityCommand<{
+    return executeDevUtilityCommand<{
       browserLaneId: string
       targetId: string
       finalUrl: string
       status?: number
     }>(fence, request.operation, request.body, request.resource)
       .then(() => {
-        if (!fence.isCurrent()) return
+        if (!fence.isCurrent()) return false
         setError(undefined)
         void refetchTargets()
+        return true
       })
       .catch((reply) => {
         if (fence.isCurrent() && !isDevUtilityContextChanged(reply)) setError(commandError(reply))
+        return false
       })
   }
 
-  function navigateToUrl(value: string, lane = activeLane()): void {
+  function navigateToUrl(value: string, lane = activeLane()): Promise<boolean> {
     setUrlFocused(false)
     const request = buildBrowserNavigationRequest(value, lane)
-    if (!request) return
-    dispatchNavigation(request)
+    if (!request) return Promise.resolve(false)
+    return dispatchNavigation(request)
   }
 
   function submitUrl(): void {
-    navigateToUrl(resolveBrowserAddress(urlInput?.value ?? urlDraft()))
+    void navigateToUrl(resolveBrowserAddress(urlInput?.value ?? urlDraft()))
   }
 
   function reloadCurrentPage(): void {
     const url = currentUrl()
     if (!url) return
-    navigateToUrl(url)
+    void navigateToUrl(url)
+  }
+
+  // The lane's page joins its history once the lane reports it.
+  createEffect(() => {
+    const lane = activeLane()
+    const url = activePageTarget()?.url
+    if (!lane || !url) return
+    untrack(() =>
+      setHistories((current) => {
+        const before = current.get(lane.id) ?? EMPTY_BROWSER_HISTORY
+        const after = visitBrowserHistory(before, url)
+        return after === before ? current : new Map(current).set(lane.id, after)
+      })
+    )
+  })
+
+  function stepHistory(direction: -1 | 1): void {
+    const lane = activeLane()
+    if (!lane) return
+    const step = stepBrowserHistory(activeHistory(), direction)
+    if (!step) return
+    const pending = step.history.pending
+    setHistories((current) => new Map(current).set(lane.id, step.history))
+    // The committed entry moves only when the lane reports the page; a refused or failed step is
+    // dropped so Back and Forward stay where they were and can be pressed again.
+    void navigateToUrl(step.url, lane).then((started) => {
+      if (started || !pending) return
+      setHistories((current) => {
+        const before = current.get(lane.id)
+        if (!before) return current
+        const after = cancelBrowserHistoryStep(before, pending)
+        return after === before ? current : new Map(current).set(lane.id, after)
+      })
+    })
+  }
+
+  function openInDefaultBrowser(): void {
+    const url = activePageTarget()?.url
+    if (url && typeof window !== 'undefined') window.open(url, '_blank', 'noopener,noreferrer')
+  }
+
+  function exportPage(format: 'png' | 'pdf'): void {
+    const canvas = pageCanvas
+    if (!canvas || canvas.width === 0 || canvas.height === 0) {
+      toast.error('Open a page to export it')
+      return
+    }
+    const name = pageExportName(activePageTarget()?.url, format)
+    const save = format === 'png' ? exportCanvasPng : exportCanvasPdf
+    save(canvas, name).then(
+      () => toast.success(`Saved ${name}`),
+      () => toast.error(`Could not export the page as ${format.toUpperCase()}`)
+    )
   }
 
   function inspectSelector(event: SubmitEvent): void {
@@ -922,7 +1016,7 @@ export function BrowserPane(props: BrowserPaneProps) {
       })
   }
 
-  /** Drops the active lane's preset; the viewport refits to the pane's own size. */
+  /** Drops the active lane's free size; the viewport refits to the pane's own size. */
   function resetResponsiveViewport(): void {
     const lane = activeLane()
     if (lane) {
@@ -979,24 +1073,51 @@ export function BrowserPane(props: BrowserPaneProps) {
     else toast.error('Open a terminal to send the element to')
   }
 
-  function adjustResponsiveZoom(direction: -1 | 1): void {
-    const current = viewportForActiveLane()
-    const nextScale = Math.round(((current?.zoomScale ?? 1) + direction * 0.1) * 10) / 10
-    applyResponsivePreset(
-      current?.presetId ?? 'responsive',
-      current?.orientation ?? 'portrait',
-      direction === -1 ? Math.max(0.5, nextScale) : Math.min(2, nextScale)
-    )
+  /** The monitor button: free size on at the Desktop size, or off back to the pane's size. */
+  function toggleFreeViewport(): void {
+    if (freeViewport()) {
+      setFreeViewport(undefined)
+      resetResponsiveViewport()
+      return
+    }
+    // The effect below gives the lane the size.
+    setFreeViewport(freeViewportFor('desktop'))
   }
+
+  /** A change on the free-size bar; the effect below resizes the lane when its size changed. */
+  function updateFreeViewport(patch: Partial<FreeViewport>): void {
+    const current = freeViewport()
+    if (current) setFreeViewport({ ...current, ...patch })
+  }
+
+  // Free size gives the active lane its size: when turned on, when the device or size changes,
+  // and when another lane is picked. A zoom change leaves the lane as it is.
+  createEffect(() => {
+    const lane = activeLane()
+    const viewport = freeViewport()
+    if (!lane || !viewport) return
+    untrack(() => {
+      const applied = viewportForActiveLane()
+      if (
+        applied &&
+        applied.kind === viewport.kind &&
+        applied.width === viewport.width &&
+        applied.height === viewport.height
+      )
+        return
+      if (presetsInFlight.has(lane.id)) return
+      applyFreeViewport(viewport)
+    })
+  })
 
   /**
    * Lays the page out for the pane: the lane's viewport follows the pane's size while no
    * responsive preset owns it. Failures stay quiet; the page keeps its last size.
    */
   function fitLaneViewport(lane: BrowserLane, size: Readonly<{ width: number; height: number }>) {
-    // A preset owns the viewport once applied, and the Responsive tool owns it while open or while
-    // a preset request is in flight: a fit sent then could land after the preset and undo it.
-    if (viewportForActiveLane() || devTool() === 'viewport' || presetsInFlight.has(lane.id)) return
+    // Free size owns the viewport while it is on or while its request is in flight: a fit sent
+    // then could land after it and undo it.
+    if (viewportForActiveLane() || freeViewport() || presetsInFlight.has(lane.id)) return
     const fence = captureSessionFence()
     if (!fence) return
     void executeDevUtilityCommand<BrowserLane>(
@@ -1029,23 +1150,18 @@ export function BrowserPane(props: BrowserPaneProps) {
   })
 
   /**
-   * Applies the selected responsive preset to the active lane through
-   * `dev.browser.viewport`; the runtime state is authoritative, so the pane
-   * only reflects failures as typed errors.
+   * Gives the active lane the free-size viewport through `dev.browser.viewport`; the runtime
+   * state is authoritative, so the pane only reflects failures as typed errors. The zoom is the
+   * pane's own: it scales the drawn page, not the lane.
    */
-  function applyResponsivePreset(
-    nextPreset: ResponsivePresetId,
-    nextOrientation: ResponsiveOrientation,
-    nextZoomScale = 1
-  ): void {
+  function applyFreeViewport(free: FreeViewport): void {
     invalidateInspection()
     clearScreenshotContext()
     const fence = captureSessionFence()
     const lane = activeLane()
     if (!fence || !lane) return
-    const viewport = resolvePresetViewport(presetById(nextPreset), nextOrientation)
-    const width = Math.round(viewport.width * nextZoomScale)
-    const height = Math.round(viewport.height * nextZoomScale)
+    const viewport = freeViewportRequest(free)
+    const { width, height } = viewport
     const requestId = (latestViewportRequests.get(lane.id) ?? 0) + 1
     latestViewportRequests.set(lane.id, requestId)
     presetsInFlight.add(lane.id)
@@ -1070,9 +1186,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           new Map(current).set(lane.id, {
             laneId: lane.id,
             generation: lane.generation,
-            presetId: nextPreset,
-            orientation: nextOrientation,
-            zoomScale: nextZoomScale,
+            kind: free.kind,
             width,
             height,
             deviceScaleFactor: viewport.deviceScaleFactor,
@@ -1200,12 +1314,28 @@ export function BrowserPane(props: BrowserPaneProps) {
   }
 
   return (
-    <section class="dev-browser" aria-label="Browser">
+    <section class="dev-browser" aria-label="Browser" data-dev-tool={devTool()}>
       <div class="dev-browser__chrome" role="toolbar" aria-label="Browser navigation">
         <div class="dev-browser__nav-group" role="group" aria-label="Navigation">
           <BrowserAction
+            aria-label="Back"
+            tooltip="Back"
+            disabled={!activeLane() || !canGoBack(activeHistory())}
+            onClick={() => stepHistory(-1)}
+          >
+            <ArrowLeft aria-hidden="true" />
+          </BrowserAction>
+          <BrowserAction
+            aria-label="Forward"
+            tooltip="Forward"
+            disabled={!activeLane() || !canGoForward(activeHistory())}
+            onClick={() => stepHistory(1)}
+          >
+            <ArrowRight aria-hidden="true" />
+          </BrowserAction>
+          <BrowserAction
             aria-label="Reload"
-            tooltip="Reload the selected browser page."
+            tooltip="Reload"
             disabled={!activeLane() || !currentUrl()}
             onClick={reloadCurrentPage}
           >
@@ -1219,6 +1349,39 @@ export function BrowserPane(props: BrowserPaneProps) {
             submitUrl()
           }}
         >
+          <span class="dev-browser__site-menu">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                as={ActionButton}
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                tooltip="Site settings"
+                aria-label="Site settings"
+                disabled={!activeLane()}
+              >
+                <SlidersHorizontal aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent hideArrow placement="bottom-start">
+                <DropdownMenuItem onSelect={() => setCookiesOpen((value) => !value)}>
+                  <Cookie aria-hidden="true" />
+                  {cookiesOpen() ? 'Close cookie import' : 'Import cookies'}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => toggleDevTool('lanes')}>
+                  <Layers aria-hidden="true" />
+                  Lanes and ports
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  disabled={!currentUrl()}
+                  onSelect={() => void copyPicked(currentUrl(), 'address')}
+                >
+                  <Copy aria-hidden="true" />
+                  Copy address
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </span>
           <Input
             ref={(element: HTMLInputElement) => (urlInput = element)}
             type="text"
@@ -1241,82 +1404,140 @@ export function BrowserPane(props: BrowserPaneProps) {
             onKeyDown={handleUrlKeyDown}
           />
         </form>
-      </div>
-
-      <div class="dev-browser__tools" role="toolbar" aria-label="Developer tools">
-        <div class="dev-browser__tool-tabs" role="group" aria-label="Tools">
+        <div class="dev-browser__nav-group" role="group" aria-label="Page tools">
           <BrowserAction
-            aria-label="Console"
-            tooltip="Console and network events from the page."
-            aria-pressed={devTool() === 'console'}
-            onClick={() => toggleDevTool('console')}
-          >
-            <SquareTerminal aria-hidden="true" />
-          </BrowserAction>
-          <BrowserAction
-            aria-label="Inspect"
-            tooltip="Find an element on the page by CSS selector."
-            aria-pressed={devTool() === 'inspect'}
-            onClick={() => toggleDevTool('inspect')}
-          >
-            <Crosshair aria-hidden="true" />
-          </BrowserAction>
-          <BrowserAction
-            aria-label="Responsive"
-            tooltip="Device sizes, rotation and zoom."
-            aria-pressed={devTool() === 'viewport'}
-            onClick={() => toggleDevTool('viewport')}
+            aria-label="Free size"
+            tooltip={freeViewport() ? 'Back to full size' : 'Set a device size'}
+            aria-pressed={Boolean(freeViewport())}
+            disabled={!activeLane()}
+            onClick={toggleFreeViewport}
           >
             <MonitorSmartphone aria-hidden="true" />
           </BrowserAction>
           <BrowserAction
-            aria-label="Lanes and ports"
-            tooltip="Browser lanes, running dev servers and page targets."
-            aria-pressed={devTool() === 'lanes'}
-            onClick={() => toggleDevTool('lanes')}
+            aria-label="Inspect"
+            tooltip="Select an element on the page"
+            aria-pressed={devTool() === 'inspect'}
+            onClick={() => toggleDevTool('inspect')}
           >
-            <Layers aria-hidden="true" />
+            <MousePointerClick aria-hidden="true" />
           </BrowserAction>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              as={ActionButton}
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              tooltip="More"
+              aria-label="More browser actions"
+              ref={(element: HTMLButtonElement) => (moreButtonRef = element)}
+            >
+              <Ellipsis aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent hideArrow placement="bottom-end">
+              <DropdownMenuItem disabled={!currentUrl()} onSelect={openInDefaultBrowser}>
+                <ExternalLink aria-hidden="true" />
+                Open in default browser
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={!currentUrl()} onSelect={() => exportPage('png')}>
+                <FileImage aria-hidden="true" />
+                Export PNG
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!currentUrl()} onSelect={() => exportPage('pdf')}>
+                <FileDown aria-hidden="true" />
+                Export as PDF
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={!screenshotContext().canCapture || screenshotBusy()}
+                onSelect={screenshot}
+              >
+                <Camera aria-hidden="true" />
+                Screenshot
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={Boolean(annotateReason())}
+                title={annotateReason()}
+                onSelect={toggleAnnotateMode}
+              >
+                <SquarePen aria-hidden="true" />
+                {annotateMode() ? 'Exit annotate mode' : 'Annotate frame'}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => toggleDevTool('console')}>
+                <SquareTerminal aria-hidden="true" />
+                {devTool() === 'console' ? 'Close DevTools' : 'Open DevTools'}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setMiniPreviewOpen((value) => !value)}>
+                <PictureInPicture2 aria-hidden="true" />
+                {miniPreviewOpen() ? 'Close floating preview' : 'Float preview'}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-        <BrowserAction
-          aria-label="Screenshot"
-          tooltip="Capture screenshot metadata for the selected browser page."
-          aria-busy={screenshotBusy()}
-          disabled={!screenshotContext().canCapture || screenshotBusy()}
-          onClick={screenshot}
-        >
-          <Camera aria-hidden="true" />
-        </BrowserAction>
-        <BrowserAction
-          aria-label={annotateMode() ? 'Exit annotate mode' : 'Annotate frame'}
-          tooltip={annotateReason() ?? 'Drag a region or pin a note.'}
-          aria-pressed={annotateMode()}
-          disabled={Boolean(annotateReason())}
-          busy={annotationBusy()}
-          busyLabel="Submitting annotation"
-          ref={(element: HTMLButtonElement) => (annotateButtonRef = element)}
-          onClick={toggleAnnotateMode}
-        >
-          <SquarePen aria-hidden="true" />
-        </BrowserAction>
-        <BrowserAction
-          aria-label={miniPreviewOpen() ? 'Close floating preview' : 'Float preview'}
-          tooltip="Toggle the floating browser preview."
-          aria-pressed={miniPreviewOpen()}
-          onClick={() => setMiniPreviewOpen((value) => !value)}
-        >
-          <PictureInPicture2 aria-hidden="true" />
-        </BrowserAction>
-        <BrowserAction
-          aria-label={cookiesOpen() ? 'Close cookie import' : 'Import cookies'}
-          tooltip="Open or close cookie import for this browser lane."
-          aria-pressed={cookiesOpen()}
-          disabled={!activeLane()}
-          onClick={() => setCookiesOpen((value) => !value)}
-        >
-          <Cookie aria-hidden="true" />
-        </BrowserAction>
       </div>
+
+      <Show when={freeViewport()}>
+        {(viewport) => (
+          <div
+            class="dev-browser__tools dev-browser__free-size"
+            role="toolbar"
+            aria-label="Free size"
+          >
+            <NativeSelect
+              size="sm"
+              aria-label="Device"
+              value={viewport().kind}
+              options={FREE_VIEWPORT_KINDS.map((kind) => ({ value: kind.id, label: kind.label }))}
+              onChange={(event) => {
+                const next = freeViewportFor(event.currentTarget.value as FreeViewportKind)
+                updateFreeViewport({ kind: next.kind, width: next.width, height: next.height })
+              }}
+            />
+            <Input
+              type="number"
+              size="sm"
+              aria-label="Width"
+              min={64}
+              max={4096}
+              value={viewport().width}
+              onChange={(event: Event & { currentTarget: HTMLInputElement }) => {
+                const width = clampFreeViewportSide(event.currentTarget.value)
+                if (width === undefined) event.currentTarget.value = String(viewport().width)
+                else updateFreeViewport({ width })
+              }}
+            />
+            <span class="dev-browser__row-meta" aria-hidden="true">
+              ×
+            </span>
+            <Input
+              type="number"
+              size="sm"
+              aria-label="Height"
+              min={64}
+              max={4096}
+              value={viewport().height}
+              onChange={(event: Event & { currentTarget: HTMLInputElement }) => {
+                const height = clampFreeViewportSide(event.currentTarget.value)
+                if (height === undefined) event.currentTarget.value = String(viewport().height)
+                else updateFreeViewport({ height })
+              }}
+            />
+            <NativeSelect
+              size="sm"
+              aria-label="Zoom"
+              value={String(viewport().zoom)}
+              options={FREE_VIEWPORT_ZOOMS.map((zoom) => ({
+                value: String(zoom.value),
+                label: zoom.label,
+              }))}
+              onChange={(event) =>
+                updateFreeViewport({ zoom: parseFreeViewportZoom(event.currentTarget.value) })
+              }
+            />
+          </div>
+        )}
+      </Show>
 
       <Show when={annotateMode() && activeLane() && activePageTarget()}>
         {(target) => (
@@ -1613,7 +1834,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                       if (!request) return
                       setActiveLaneId(request.lane.id)
                       setUrlFocused(false)
-                      dispatchNavigation(request)
+                      void dispatchNavigation(request)
                     }}
                   >
                     <span class="dev-browser__row-main">
@@ -1665,7 +1886,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   disabled={!activeLane() || !activePageTarget()}
                   onClick={() => setPicking((on) => !on)}
                 >
-                  <Crosshair aria-hidden="true" />
+                  <MousePointerClick aria-hidden="true" />
                   {picking() ? 'Click an element on the page' : 'Select an element'}
                 </Button>
               </div>
@@ -1806,88 +2027,6 @@ export function BrowserPane(props: BrowserPaneProps) {
               </Show>
             </Show>
 
-            <Show when={devTool() === 'viewport'}>
-              <BrowserSectionLabel>Responsive</BrowserSectionLabel>
-              <div class="dev-browser__actions">
-                <Button
-                  type="button"
-                  variant={viewportForActiveLane() ? 'outline' : 'secondary'}
-                  size="sm"
-                  aria-pressed={!viewportForActiveLane()}
-                  disabled={!activeLane()}
-                  onClick={() => toggleDevTool('viewport')}
-                >
-                  Full size
-                </Button>
-                <For each={RESPONSIVE_PRESETS}>
-                  {(preset) => (
-                    <Button
-                      type="button"
-                      variant={
-                        preset.id === viewportForActiveLane()?.presetId ? 'secondary' : 'outline'
-                      }
-                      size="sm"
-                      aria-pressed={preset.id === viewportForActiveLane()?.presetId}
-                      disabled={!activeLane()}
-                      onClick={() => applyResponsivePreset(preset.id, preset.defaultOrientation)}
-                    >
-                      {preset.label}
-                    </Button>
-                  )}
-                </For>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!activeLane()}
-                  onClick={() => {
-                    const current = viewportForActiveLane()
-                    const next: ResponsiveOrientation =
-                      current?.orientation === 'portrait' || !current ? 'landscape' : 'portrait'
-                    applyResponsivePreset(
-                      current?.presetId ?? 'responsive',
-                      next,
-                      current?.zoomScale
-                    )
-                  }}
-                >
-                  Rotate
-                </Button>
-                <BrowserAction
-                  aria-label="Zoom out"
-                  tooltip="Zoom out the responsive preview."
-                  disabled={!activeLane()}
-                  onClick={() => adjustResponsiveZoom(-1)}
-                >
-                  −
-                </BrowserAction>
-                <span class="dev-browser__row-meta">
-                  {Math.round((viewportForActiveLane()?.zoomScale ?? 1) * 100)}%
-                </span>
-                <BrowserAction
-                  aria-label="Zoom in"
-                  tooltip="Zoom in the responsive preview."
-                  disabled={!activeLane()}
-                  onClick={() => adjustResponsiveZoom(1)}
-                >
-                  +
-                </BrowserAction>
-                <Show
-                  when={viewportForActiveLane()}
-                  fallback={
-                    <span class="dev-browser__row-meta">Select a preset to set the viewport.</span>
-                  }
-                >
-                  {(viewport) => (
-                    <span class="dev-browser__row-meta">
-                      CSS viewport {viewport().width} × {viewport().height} · DPR{' '}
-                      {viewport().deviceScaleFactor} · UA {viewport().mobile ? 'mobile' : 'desktop'}
-                    </span>
-                  )}
-                </Show>
-              </div>
-            </Show>
-
             <Show when={devTool() === 'console'}>
               <BrowserSectionLabel>Diagnostics</BrowserSectionLabel>
               <div class="dev-browser__diagnostics" aria-label="Console and network diagnostics">
@@ -1951,6 +2090,8 @@ export function BrowserPane(props: BrowserPaneProps) {
                 }}
                 fitViewport={(size) => fitLaneViewport(lane, size)}
                 responsive={Boolean(viewportForActiveLane())}
+                zoom={freeViewport()?.zoom}
+                canvasRef={(element) => (pageCanvas = element)}
                 refitKey={refitKey()}
                 picker={
                   picking()
@@ -1977,7 +2118,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                             const request = portNavigationRequest(row)
                             if (!request) return
                             setUrlFocused(false)
-                            dispatchNavigation(request)
+                            void dispatchNavigation(request)
                           }}
                         >
                           {row.processName ?? 'Dev server'} · {row.host}:{row.port}

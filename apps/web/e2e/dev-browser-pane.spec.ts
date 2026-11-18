@@ -14,14 +14,65 @@ import type { ScreenshotRef } from '@adea-ai/types/dev-runtime'
 
 test.use({ headless: true })
 
+type BrowserMenu = 'Site settings' | 'More browser actions'
+
+/** Opens one of the toolbar's menus; its items render outside the pane. */
+async function openBrowserMenu(pane: import('@playwright/test').Locator, menu: BrowserMenu) {
+  await pane.getByRole('button', { name: menu, exact: true }).click()
+  const content = pane.page().getByRole('menu')
+  await expect(content).toBeVisible()
+  return content
+}
+
+async function pickBrowserMenuItem(
+  pane: import('@playwright/test').Locator,
+  menu: BrowserMenu,
+  item: string
+) {
+  const content = await openBrowserMenu(pane, menu)
+  await content.getByRole('menuitem', { name: item, exact: true }).click()
+  await expect(content).toHaveCount(0)
+}
+
+/** Opens a developer tool: Inspect is a toolbar button, the others are menu items. */
 async function devTool(
   pane: import('@playwright/test').Locator,
-  name: 'Console' | 'Inspect' | 'Responsive' | 'Lanes and ports'
+  name: 'Console' | 'Inspect' | 'Lanes and ports'
 ) {
-  const toggle = pane
-    .getByRole('toolbar', { name: 'Developer tools' })
-    .getByRole('button', { name, exact: true })
+  const tool = { Console: 'console', Inspect: 'inspect', 'Lanes and ports': 'lanes' }[name]
+  if ((await pane.getAttribute('data-dev-tool')) === tool) return
+  if (name === 'Inspect') {
+    await pane
+      .getByRole('toolbar', { name: 'Browser navigation' })
+      .getByRole('button', { name: 'Inspect', exact: true })
+      .click()
+  } else if (name === 'Console') {
+    await pickBrowserMenuItem(pane, 'More browser actions', 'Open DevTools')
+  } else {
+    await pickBrowserMenuItem(pane, 'Site settings', 'Lanes and ports')
+  }
+  await expect(pane).toHaveAttribute('data-dev-tool', tool)
+}
+
+/** Screenshot (the runtime's reference for agents) sits in the More menu. */
+async function captureScreenshot(pane: import('@playwright/test').Locator) {
+  await pickBrowserMenuItem(pane, 'More browser actions', 'Screenshot')
+}
+
+async function expectScreenshotEnabled(pane: import('@playwright/test').Locator, enabled = true) {
+  const content = await openBrowserMenu(pane, 'More browser actions')
+  const item = content.getByRole('menuitem', { name: 'Screenshot', exact: true })
+  if (enabled) await expect(item).toBeEnabled()
+  else await expect(item).toBeDisabled()
+  await pane.page().keyboard.press('Escape')
+  await expect(content).toHaveCount(0)
+}
+
+/** The free-size bar: the monitor button turns it on at the Desktop size. */
+async function freeSize(pane: import('@playwright/test').Locator) {
+  const toggle = pane.getByRole('button', { name: 'Free size', exact: true })
   if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+  return pane.getByRole('toolbar', { name: 'Free size' })
 }
 
 // The harness module imports the Dev View source through the dev server, which transforms that
@@ -32,8 +83,8 @@ async function devTool(
 const HARNESS_MOUNT_TIMEOUT_MS = 60_000
 
 // The pane also sends `dev.browser.viewport` to fit the lane to its own size, debounced after
-// mount, a lane switch or a resize. Those fits stop while the Responsive tool is open, so each test
-// marks the log once that tool is open and counts only the commands after the mark.
+// mount, a lane switch or a resize. Those fits stop while free size is on, so each test marks the
+// log just before turning it on and counts only the commands after the mark.
 function viewportCommandLog(page: import('@playwright/test').Page) {
   const read = () =>
     page.evaluate(() =>
@@ -61,7 +112,7 @@ async function mountBrowserPane(page: import('@playwright/test').Page, query = '
   await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
   const pane = page.getByRole('region', { name: 'Browser' })
   await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
-  await expect(pane.getByRole('button', { name: 'Screenshot' })).toBeEnabled()
+  await expectScreenshotEnabled(pane)
   return pane
 }
 
@@ -130,8 +181,9 @@ test('BrowserPane port click navigates directly and binds the lane; history stay
   const urlInput = pane.getByRole('textbox', { name: 'URL' })
   await expect(urlInput).toHaveValue('http://localhost:5173/initial')
   await expect(urlInput).not.toBeFocused()
-  await expect(pane.getByRole('button', { name: /^Back/ })).toHaveCount(0)
-  await expect(pane.getByRole('button', { name: /^Forward/ })).toHaveCount(0)
+  // One page visited: nothing to go back or forward to yet.
+  await expect(pane.getByRole('button', { name: 'Back', exact: true })).toBeDisabled()
+  await expect(pane.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled()
   await expect(pane.getByRole('button', { name: 'Open in system browser' })).toHaveCount(0)
   await expect(pane.getByRole('button', { name: /Annotate preview/ })).toHaveCount(0)
 
@@ -187,10 +239,7 @@ test('synthetic BrowserPane preview exposes tooltips and supports pointer and ke
   // This harness supplies a deterministic fake DevRuntimeService. It verifies
   // UI interaction and geometry, not a packaged browser lane or native runtime.
   const pane = await mountBrowserPane(page)
-  const floatPreview = pane.getByRole('button', { name: 'Float preview' })
-  await floatPreview.hover()
-  await expect(page.getByRole('tooltip')).toHaveText('Toggle the floating browser preview.')
-  await floatPreview.click()
+  await pickBrowserMenuItem(pane, 'More browser actions', 'Float preview')
 
   const preview = page.getByRole('region', { name: 'Browser preview', exact: true })
   await expect(preview).toBeVisible()
@@ -282,7 +331,7 @@ test('MiniPreview projects the designed lane label and its header contains the M
   // published header band must contain its own Move control instead of the
   // control overflowing the fixed-height band.
   const pane = await mountBrowserPane(page)
-  await pane.getByRole('button', { name: 'Float preview' }).click()
+  await pickBrowserMenuItem(pane, 'More browser actions', 'Float preview')
 
   const frame = page.locator('section[aria-label="Browser preview"]')
   await expect(frame).toBeVisible()
@@ -299,91 +348,75 @@ test('MiniPreview projects the designed lane label and its header contains the M
   expect(moveBox!.y + moveBox!.height).toBeLessThanOrEqual(headerBox!.y + headerBox!.height + 0.5)
 })
 
-test('BrowserPane applies the viewport size it reports when zoom changes', async ({ page }) => {
-  const pane = await mountBrowserPane(page)
-  const log = viewportCommandLog(page)
-  const viewportCommands = () => log.commands()
-
-  await devTool(pane, 'Responsive')
-  await log.mark()
-  await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
-  await expect.poll(async () => (await viewportCommands()).length).toBe(1)
-  expect((await viewportCommands())[0].body).toMatchObject({ width: 393, height: 852 })
-  await expect(pane).toContainText('CSS viewport 393 × 852')
-
-  await pane.getByRole('button', { name: 'Zoom in' }).click()
-  await expect.poll(async () => (await viewportCommands()).length).toBe(2)
-  expect((await viewportCommands())[1].body).toMatchObject({ width: 432, height: 937 })
-  await expect(pane).toContainText('CSS viewport 432 × 937')
-
-  let commandCount = 2
-  const zoomTo = async (button: 'Zoom in' | 'Zoom out', scale: number) => {
-    await pane.getByRole('button', { name: button }).click()
-    commandCount += 1
-    await expect.poll(async () => (await viewportCommands()).length).toBe(commandCount)
-    const width = Math.round(393 * scale)
-    const height = Math.round(852 * scale)
-    expect((await viewportCommands()).at(-1)?.body).toMatchObject({ width, height })
-    await expect(pane).toContainText(`CSS viewport ${width} × ${height}`)
-  }
-
-  for (const scale of [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.5]) await zoomTo('Zoom out', scale)
-  for (let step = 6; step <= 20; step += 1) await zoomTo('Zoom in', step / 10)
-  await zoomTo('Zoom in', 2)
-  await zoomTo('Zoom out', 1.9)
-})
-
-test('BrowserPane preserves independent viewport results when switching lanes', async ({
+test('BrowserPane sizes the lane from the free-size bar and hands the pane back on a second press', async ({
   page,
 }) => {
+  const pane = await mountBrowserPane(page)
+  const log = viewportCommandLog(page)
+  const commands = () => log.commands()
+
+  await log.mark()
+  const bar = await freeSize(pane)
+  await expect.poll(async () => (await commands()).length).toBe(1)
+  expect((await commands())[0].body).toMatchObject({
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  })
+
+  await bar.getByRole('combobox', { name: 'Device' }).selectOption('phone')
+  await expect.poll(async () => (await commands()).length).toBe(2)
+  expect((await commands())[1].body).toMatchObject({
+    width: 390,
+    height: 844,
+    deviceScaleFactor: 3,
+    mobile: true,
+  })
+
+  const width = bar.getByRole('spinbutton', { name: 'Width' })
+  await width.fill('500')
+  await width.blur()
+  await expect.poll(async () => (await commands()).length).toBe(3)
+  expect((await commands())[2].body).toMatchObject({ width: 500, height: 844 })
+
+  // The zoom only scales the drawn page: the lane keeps its size.
+  await bar.getByRole('combobox', { name: 'Zoom' }).selectOption('2')
+  await page.waitForTimeout(300)
+  expect(await commands()).toHaveLength(3)
+
+  // A second press hands the page back the pane's own size.
+  await pane.getByRole('button', { name: 'Free size', exact: true }).click()
+  await expect(bar).toHaveCount(0)
+  await expect.poll(async () => (await commands()).length).toBe(4)
+  expect((await commands())[3].body).toMatchObject({ deviceScaleFactor: 1, mobile: false })
+  expect((await commands())[3].body).not.toMatchObject({ width: 500, height: 844 })
+})
+
+test('BrowserPane gives a lane picked while free size is on the same size', async ({ page }) => {
   const pane = await mountBrowserPane(page, '?lanes=multiple')
+  const log = viewportCommandLog(page)
+  const commands = () => log.commands()
+
+  await log.mark()
+  await freeSize(pane)
+  await expect.poll(async () => (await commands()).length).toBe(1)
+  expect((await commands())[0].body).toMatchObject({
+    browserLaneId: 'browser-pane-fixture-lane',
+    width: 1440,
+    height: 900,
+  })
+
   await devTool(pane, 'Lanes and ports')
   const laneButtons = pane.getByRole('group', { name: 'Browser lanes' }).getByRole('button')
-  await expect(laneButtons.nth(0)).toHaveAttribute('aria-current', 'true')
-  await expect(laneButtons.nth(1)).not.toHaveAttribute('aria-current')
-  const log = viewportCommandLog(page)
-  const viewportCommands = () => log.commands()
-
-  await devTool(pane, 'Responsive')
-  await log.mark()
-  const firstRequest = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
-  await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
-  await expect.poll(async () => (await viewportCommands()).length).toBe(1)
-  expect((await viewportCommands())[0].body).toMatchObject({
-    browserLaneId: 'browser-pane-fixture-lane',
-  })
-
-  await devTool(pane, 'Lanes and ports')
   await laneButtons.nth(1).click()
   await expect(laneButtons.nth(1)).toHaveAttribute('aria-current', 'true')
-  await expect(laneButtons.nth(0)).not.toHaveAttribute('aria-current')
-  await devTool(pane, 'Responsive')
-  await log.mark()
-  const secondRequest = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
-  await pane.getByRole('button', { name: 'Pixel 8' }).click()
-  await expect.poll(async () => (await viewportCommands()).length).toBe(1)
-  expect((await viewportCommands())[0].body).toMatchObject({
+  await expect.poll(async () => (await commands()).length).toBe(2)
+  expect((await commands())[1].body).toMatchObject({
     browserLaneId: 'browser-pane-fixture-lane-2',
+    width: 1440,
+    height: 900,
   })
-
-  await page.evaluate(
-    (requestId) => window.browserPaneHarness.resolveViewport(requestId),
-    firstRequest
-  )
-  await expect(pane).toContainText('Select a preset to set the viewport.')
-  await page.evaluate(
-    (requestId) => window.browserPaneHarness.resolveViewport(requestId),
-    secondRequest
-  )
-  await expect(pane).toContainText('CSS viewport 412 × 915')
-
-  // The lane list lives in its own developer tool, so open it again to switch back. Leaving
-  // Responsive hands the page back the pane's size, so the first lane has no preset now.
-  await devTool(pane, 'Lanes and ports')
-  await laneButtons.nth(0).click()
-  await devTool(pane, 'Responsive')
-  await expect(pane).toContainText('Select a preset to set the viewport.')
-  await expect(pane).not.toContainText('CSS viewport 393 × 852')
 })
 
 test('BrowserPane refreshes before surfacing a stale viewport generation error', async ({
@@ -391,10 +424,9 @@ test('BrowserPane refreshes before surfacing a stale viewport generation error',
 }) => {
   const pane = await mountBrowserPane(page)
   const log = viewportCommandLog(page)
-  await devTool(pane, 'Responsive')
   await log.mark()
   const requestId = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
-  await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
+  await freeSize(pane)
   await expect.poll(async () => (await log.commands()).length).toBe(1)
 
   await page.evaluate(() => window.browserPaneHarness.advanceLaneGeneration())
@@ -417,10 +449,9 @@ test('BrowserPane preserves a newer command error while refreshing a stale viewp
 }) => {
   const pane = await mountBrowserPane(page)
   const log = viewportCommandLog(page)
-  await devTool(pane, 'Responsive')
   await log.mark()
   const requestId = await page.evaluate(() => window.browserPaneHarness.deferNextViewport())
-  await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
+  await freeSize(pane)
   await expect.poll(async () => (await log.commands()).length).toBe(1)
 
   await page.evaluate(() => window.browserPaneHarness.deferLaneListRefresh())
@@ -671,8 +702,7 @@ test('BrowserPane inspects a CSS selector on the active page with a generation-b
   await expect(result).toContainText('Submit request')
   await expect(result).toContainText('x 12 · y 24 · width 80 · height 32')
 
-  await devTool(pane, 'Responsive')
-  await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
+  await freeSize(pane)
   await expect(result).toHaveCount(0)
 })
 
@@ -681,9 +711,8 @@ test('BrowserPane renders screenshot reference metadata and exact host redaction
 }) => {
   const pane = await mountBrowserPane(page)
   const deferredId = await page.evaluate(() => window.browserPaneHarness.deferNextScreenshot())
-  const screenshot = pane.getByRole('button', { name: 'Screenshot' })
-  await screenshot.click()
-  await expect(screenshot).toBeDisabled()
+  await captureScreenshot(pane)
+  await expectScreenshotEnabled(pane, false)
   await page.evaluate(({ id, ref }) => window.browserPaneHarness.resolveScreenshot(id, ref), {
     id: deferredId,
     ref: screenshotReference('00000000-0000-4000-8000-000000000001'),
@@ -728,7 +757,7 @@ test('BrowserPane ignores a late screenshot success after lane generation change
 }) => {
   const pane = await mountBrowserPane(page)
   const deferredId = await page.evaluate(() => window.browserPaneHarness.deferNextScreenshot())
-  await pane.getByRole('button', { name: 'Screenshot' }).click()
+  await captureScreenshot(pane)
   await expect
     .poll(async () =>
       page.evaluate(
@@ -749,7 +778,7 @@ test('BrowserPane ignores a late screenshot success after lane generation change
   })
   await expect(pane.getByRole('status', { name: 'Screenshot result' })).toHaveCount(0)
 
-  await pane.getByRole('button', { name: 'Screenshot' }).click()
+  await captureScreenshot(pane)
   await expect(pane.getByRole('status', { name: 'Screenshot result' })).toContainText(
     'Reference: 00000000-0000-4000-8000-000000000001'
   )
@@ -760,7 +789,7 @@ test('BrowserPane ignores a late screenshot error after lane generation changes'
 }) => {
   const pane = await mountBrowserPane(page)
   const deferredId = await page.evaluate(() => window.browserPaneHarness.deferNextScreenshot())
-  await pane.getByRole('button', { name: 'Screenshot' }).click()
+  await captureScreenshot(pane)
   await expect
     .poll(async () =>
       page.evaluate(
@@ -785,7 +814,7 @@ test('BrowserPane ignores a late screenshot error after lane generation changes'
   })
   await expect(pane.getByRole('alert')).toHaveCount(0)
 
-  await pane.getByRole('button', { name: 'Screenshot' }).click()
+  await captureScreenshot(pane)
   await expect(pane.getByRole('status', { name: 'Screenshot result' })).toContainText(
     'Reference: 00000000-0000-4000-8000-000000000001'
   )
@@ -795,22 +824,21 @@ test('BrowserPane keeps the latest screenshot result visible while a newer captu
   page,
 }) => {
   const pane = await mountBrowserPane(page)
-  const screenshot = pane.getByRole('button', { name: 'Screenshot' })
-  await screenshot.click()
+  await captureScreenshot(pane)
 
   const result = pane.getByRole('status', { name: 'Screenshot result' })
   await expect(result).toContainText('Reference: 00000000-0000-4000-8000-000000000001')
   const deferredId = await page.evaluate(() => window.browserPaneHarness.deferNextScreenshot())
-  await screenshot.click()
+  await captureScreenshot(pane)
   await expect(result).toContainText('Reference: 00000000-0000-4000-8000-000000000001')
-  await expect(screenshot).toBeDisabled()
+  await expectScreenshotEnabled(pane, false)
   await expect(result).toHaveAttribute('aria-busy', 'true')
 
   await page.evaluate(({ id, ref }) => window.browserPaneHarness.resolveScreenshot(id, ref), {
     id: deferredId,
     ref: screenshotReference('00000000-0000-4000-8000-000000000009', true),
   })
-  await expect(screenshot).toBeEnabled()
+  await expectScreenshotEnabled(pane)
   await expect(result).toContainText('Reference: 00000000-0000-4000-8000-000000000009')
   await expect(result).toContainText('Redacted: true')
   await expect(result).not.toContainText('Reference: 00000000-0000-4000-8000-000000000001')
@@ -825,13 +853,12 @@ test('BrowserPane recovers from a typed screenshot host error', async ({ page })
       message: 'screenshot capture is unavailable on this lane',
     })
   )
-  const screenshot = pane.getByRole('button', { name: 'Screenshot' })
-  await screenshot.click()
+  await captureScreenshot(pane)
   await expect(pane.getByRole('alert')).toContainText(
     'capability_unavailable: screenshot capture is unavailable on this lane'
   )
 
-  await screenshot.click()
+  await captureScreenshot(pane)
   await expect(pane.getByRole('alert')).toHaveCount(0)
   await expect(pane.getByRole('status', { name: 'Screenshot result' })).toContainText(
     'Reference: 00000000-0000-4000-8000-000000000001'
@@ -842,20 +869,18 @@ test('BrowserPane clears screenshot metadata when the emulated viewport changes'
   page,
 }) => {
   const pane = await mountBrowserPane(page)
-  const screenshot = pane.getByRole('button', { name: 'Screenshot' })
-  await screenshot.click()
+  await captureScreenshot(pane)
   const result = pane.getByRole('status', { name: 'Screenshot result' })
   await expect(result).toBeVisible()
 
-  await devTool(pane, 'Responsive')
-  await pane.getByRole('button', { name: 'iPhone 15 Pro' }).click()
+  await freeSize(pane)
   await expect(result).toHaveCount(0)
 })
 
 test('BrowserPane invalidates a pending screenshot on unmount', async ({ page }) => {
   const pane = await mountBrowserPane(page)
   const deferredId = await page.evaluate(() => window.browserPaneHarness.deferNextScreenshot())
-  await pane.getByRole('button', { name: 'Screenshot' }).click()
+  await captureScreenshot(pane)
   await expect
     .poll(async () =>
       page.evaluate(
@@ -879,7 +904,7 @@ test('BrowserPane invalidates a pending screenshot on unmount', async ({ page })
 
 async function mountAnnotateSurface(page: import('@playwright/test').Page, query = '') {
   const pane = await mountBrowserPane(page, query)
-  await pane.getByRole('button', { name: 'Annotate frame' }).click()
+  await pickBrowserMenuItem(pane, 'More browser actions', 'Annotate frame')
   const annotate = pane.getByRole('region', { name: 'Annotate frame' })
   await expect(annotate).toBeVisible()
   const surface = annotate.getByRole('application', { name: /Annotate frame for/ })
@@ -919,10 +944,10 @@ test('BrowserPane disables annotate with a reason while the lane is agent-owned'
   const pane = page.getByRole('region', { name: 'Browser' })
   await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
 
-  const annotate = pane.getByRole('button', { name: 'Annotate frame' })
+  const menu = await openBrowserMenu(pane, 'More browser actions')
+  const annotate = menu.getByRole('menuitem', { name: 'Annotate frame' })
   await expect(annotate).toBeDisabled()
-  await annotate.hover()
-  await expect(page.getByRole('tooltip')).toContainText('agent-owned')
+  await expect(annotate).toHaveAttribute('title', /agent-owned/)
 })
 
 test('BrowserPane submits a dragged region bound to lane, target, and generation', async ({
@@ -1059,7 +1084,8 @@ test('BrowserPane discards the pending annotation on Escape and exits on the sec
 
   await surface.press('Escape')
   await expect(annotate).toHaveCount(0)
-  await expect(pane.getByRole('button', { name: 'Annotate frame' })).toBeFocused()
+  // Focus returns to the More menu the annotation was started from.
+  await expect(pane.getByRole('button', { name: 'More browser actions' })).toBeFocused()
 })
 
 test('BrowserPane discards a pending draft through the discard control without a command', async ({
@@ -1163,7 +1189,7 @@ test('BrowserPane discards a late cookie plan after the canonical session change
   page,
 }) => {
   const pane = await mountBrowserPane(page, '?context-control=enabled')
-  await pane.getByRole('button', { name: 'Import cookies' }).click()
+  await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
   await expect(chromePreviewButton(pane)).toBeEnabled()
 
   const requestId = await page.evaluate(() => window.browserPaneHarness.deferNextCookiePlan())
@@ -1194,7 +1220,7 @@ test('BrowserPane does not show a late cookie commit after the lane generation c
   page,
 }) => {
   const pane = await mountBrowserPane(page)
-  await pane.getByRole('button', { name: 'Import cookies' }).click()
+  await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
   await chromePreviewButton(pane).click()
   const preview = pane.locator('.dev-browser__cookies-preview')
   await expect(preview).toContainText('12 cookies to import')
@@ -1233,7 +1259,7 @@ test('BrowserPane cookie import renders typed sources, previews the value-free p
   page,
 }) => {
   const pane = await mountBrowserPane(page)
-  await pane.getByRole('button', { name: 'Import cookies' }).click()
+  await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
 
   // One typed row per detected profile; a browser this runtime cannot read is
   // a row that states why, never an absence that reads as "no browsers".
@@ -1310,7 +1336,7 @@ test('BrowserPane cookie import surfaces a denied Keychain as typed guidance, ne
   page,
 }) => {
   const pane = await mountBrowserPane(page, '?cookies=keychain')
-  await pane.getByRole('button', { name: 'Import cookies' }).click()
+  await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
   await chromePreviewButton(pane).click()
 
   await expect(pane.getByRole('alert')).toContainText(
@@ -1325,7 +1351,7 @@ test('BrowserPane cookie import reports a stale plan instead of guessing what mo
   page,
 }) => {
   const pane = await mountBrowserPane(page, '?cookies=stale')
-  await pane.getByRole('button', { name: 'Import cookies' }).click()
+  await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
   await chromePreviewButton(pane).click()
 
   const preview = pane.locator('.dev-browser__cookies-preview')
@@ -1344,7 +1370,7 @@ test('BrowserPane cookie import renders a failed source read as typed guidance, 
   page,
 }) => {
   const pane = await mountBrowserPane(page, '?cookies=sources-unavailable')
-  await pane.getByRole('button', { name: 'Import cookies' }).click()
+  await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
 
   await expect(pane.getByRole('alert')).toContainText('fixture cookie source read failed')
   await expect(pane.getByText('No browser profiles found.')).toHaveCount(0)
@@ -1354,7 +1380,7 @@ test('BrowserPane cookie import refuses the commit while the plan carries a bloc
   page,
 }) => {
   const pane = await mountBrowserPane(page, '?cookies=blocked')
-  await pane.getByRole('button', { name: 'Import cookies' }).click()
+  await pickBrowserMenuItem(pane, 'Site settings', 'Import cookies')
   await chromePreviewButton(pane).click()
 
   await expect(pane.getByRole('alert')).toContainText(
@@ -1466,6 +1492,6 @@ test('a session without a lane opens one through the host default policy', async
   await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
   const pane = page.getByRole('region', { name: 'Browser' })
   await expect(pane).toBeVisible({ timeout: HARNESS_MOUNT_TIMEOUT_MS })
-  await expect(pane.getByRole('button', { name: 'Screenshot' })).toBeEnabled()
+  await expectScreenshotEnabled(pane)
   await expect(pane.getByText('Opening a browser for this session…')).toHaveCount(0)
 })

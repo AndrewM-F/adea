@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { pullLatestMain } from '../shell/src/dev-pull'
+import { devPullStatus, pullLatestMain } from '../shell/src/dev-pull'
 
 // The behaviour (fast-forward, refusal for local commits, divergence, primary checkout) is
 // covered against real temporary repositories in main-worktree.test.ts. These two drive the one
@@ -75,5 +75,27 @@ describe('desktop dev pull', () => {
       ok: false,
       message: 'Dependencies failed to install: boom',
     })
+  })
+})
+
+describe('desktop dev pull status', () => {
+  const managed = { ADEA_DEV_WORKTREE: '1' } as const
+
+  test('counts the commits origin/main is ahead, without moving the checkout', () => {
+    const { run, calls } = scriptedRun([
+      ['git fetch origin main', ok('')],
+      ['git rev-list --count HEAD..origin/main', ok('3\n')],
+    ])
+    expect(devPullStatus({ run, checkout: '/worktree', env: managed })).toEqual({ behind: 3 })
+    expect(calls.some((line) => line.includes('merge') || line.includes('reset'))).toBe(false)
+  })
+
+  test('answers with no count outside the managed worktree or when the fetch fails', () => {
+    const { run } = scriptedRun([])
+    expect(devPullStatus({ run, checkout: '/worktree', env: {} }).behind).toBeUndefined()
+    const failing = scriptedRun([['git fetch origin main', { status: 1, output: 'offline\n' }]])
+    expect(
+      devPullStatus({ run: failing.run, checkout: '/worktree', env: managed }).behind
+    ).toBeUndefined()
   })
 })

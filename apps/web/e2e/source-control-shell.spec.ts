@@ -204,7 +204,7 @@ test('source control sidebar resizes from its edge like every other view', async
 })
 
 for (const hostPlatform of ['web', 'desktop'] as const) {
-  for (const rememberedWidth of [208, 272, 448]) {
+  for (const rememberedWidth of [240, 272, 448]) {
     test(`source control selector and search stay reachable on ${hostPlatform} at remembered ${rememberedWidth}px`, async ({
       page,
     }) => {

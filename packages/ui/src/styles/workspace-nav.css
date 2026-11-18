@@ -51,3 +51,19 @@
   letter-spacing: 0.025em;
   text-transform: uppercase;
 }
+
+/* Every view's contextual sidebar (WorkspaceSidebar: Dev, Agent, Virtual, Source control) has
+   one resize edge: the sidebar's own border is the line, so the ruler draws nothing beside it
+   until it is hovered, focused or dragged, and the grip is a slim 3px pill. */
+[data-contextual-sidebar='desktop']
+  > [role='separator'][aria-orientation='vertical']:not(:hover, :focus-visible, [data-dragging]),
+[data-contextual-sidebar='desktop']
+  > *
+  > [role='separator'][aria-orientation='vertical']:not(:hover, :focus-visible, [data-dragging]) {
+  background: transparent;
+}
+
+[data-contextual-sidebar='desktop'] > * > [role='separator'] [data-slot='resizable-grip'] {
+  width: 0.1875rem;
+  height: 2rem;
+}

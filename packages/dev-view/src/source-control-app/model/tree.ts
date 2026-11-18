@@ -126,19 +126,16 @@ const groupKey = (provider: ScmProvider, host: string, namespace: string) =>
 /**
  * Organizations whose membership is open to anyone who signs up for something, not a team: every
  * Unreal Engine licensee who links GitHub joins EpicGames, so its private repositories list for
- * them through organization membership. Their repositories are left out of the account's other
- * repositories; a project cloned from one still shows.
+ * them through organization membership. Their repositories never show, cloned or not, for anyone.
  */
-const OPEN_MEMBERSHIP_ORGANIZATIONS: ReadonlySet<string> = new Set(['github:github.com/epicgames'])
+const OPEN_MEMBERSHIP_ORGANIZATIONS: ReadonlySet<string> = new Set(['github:epicgames'])
 
-/** Whether a listed repository comes from an open-membership organization. */
+/** Whether a repository comes from an open-membership organization. */
 export function isOpenMembershipRepository(
-  remote: Pick<RemoteRepoFact, 'provider' | 'host' | 'nameWithOwner'>
+  remote: Pick<RemoteRepoFact, 'provider' | 'nameWithOwner'>
 ): boolean {
-  const organization = remote.nameWithOwner.split('/')[0] ?? ''
-  return OPEN_MEMBERSHIP_ORGANIZATIONS.has(
-    `${remote.provider}:${remote.host}/${organization}`.toLowerCase()
-  )
+  const organization = remote.nameWithOwner.replace(/^\/+/, '').split('/')[0] ?? ''
+  return OPEN_MEMBERSHIP_ORGANIZATIONS.has(`${remote.provider}:${organization}`.toLowerCase())
 }
 
 export function buildTree(
@@ -180,6 +177,13 @@ export function buildTree(
       continue
     }
     for (const repo of hosted) {
+      if (
+        isOpenMembershipRepository({
+          provider: repo.provider,
+          nameWithOwner: repoPathOf(repo.displayUrl),
+        })
+      )
+        continue
       const name = repositoryName(repo.displayUrl)
       const stat = stats.get(repo.id)
       const row: TreeProject = {

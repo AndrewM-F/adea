@@ -28,6 +28,24 @@ const SCOPE: Scope = {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 
+/** Opens one of the toolbar's menus and picks an item: Import cookies sits in Site settings. */
+async function pickMenuItem(container: HTMLElement, trigger: string, item: string) {
+  const button = container.querySelector(`[aria-label="${trigger}"]`) as HTMLElement
+  button.dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })
+  )
+  for (let tick = 0; tick < 3; tick += 1) await settle()
+  const entry = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (element) => element.textContent?.trim() === item
+  ) as HTMLElement | undefined
+  if (!entry) throw new Error(`no ${item} in ${trigger}`)
+  // Menu items select on pointer up, as a real click delivers it.
+  entry.dispatchEvent(
+    new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' })
+  )
+  for (let tick = 0; tick < 3; tick += 1) await settle()
+}
+
 function fakeRuntime() {
   const commands: DevCommand[] = []
   let owner = 'agent'
@@ -100,11 +118,11 @@ describe('Browser pane lane refresh', () => {
     expect(attaches()).toBe(1)
     const page = container.querySelector('canvas')
     expect(page).not.toBeNull()
-    ;(container.querySelector('[aria-label="Import cookies"]') as HTMLElement).click()
+    await pickMenuItem(container, 'Site settings', 'Import cookies')
     await settle()
     const cookiePanel = container.querySelector('.dev-browser__cookies')
     expect(cookiePanel).not.toBeNull()
-    ;(container.querySelector('[aria-label="Lanes and ports"]') as HTMLElement).click()
+    await pickMenuItem(container, 'Site settings', 'Lanes and ports')
     await settle()
     const takeOver = [...container.querySelectorAll('button')].find(
       (button) => button.textContent === 'Take over'
@@ -153,7 +171,7 @@ describe('Browser pane lane refresh', () => {
     expect(page).not.toBeNull()
     const shownBefore = fallbacks
     // Opening the panel is its sources' first read: the panel shows its own Loading… line.
-    ;(container.querySelector('[aria-label="Import cookies"]') as HTMLElement).click()
+    await pickMenuItem(container, 'Site settings', 'Import cookies')
     for (let tick = 0; tick < 3; tick += 1) await settle()
     const cookiePanel = container.querySelector('.dev-browser__cookies')
     expect(cookiePanel).not.toBeNull()
@@ -162,7 +180,7 @@ describe('Browser pane lane refresh', () => {
     )
     reload?.click()
     for (let tick = 0; tick < 3; tick += 1) await settle()
-    ;(container.querySelector('[aria-label="Lanes and ports"]') as HTMLElement).click()
+    await pickMenuItem(container, 'Site settings', 'Lanes and ports')
     await settle()
     const takeOver = [...container.querySelectorAll('button')].find(
       (button) => button.textContent === 'Take over'

@@ -629,11 +629,20 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     read: (scope) => props.runtime.projection!(scope),
     apply: setProjection,
   })
+  /** Whether a projection read has settled (or none can run), so the sidebar stops waiting. */
+  const [projectionSettled, setProjectionSettled] = createSignal(false)
   const loadProjection = async () => {
     if (props.projects !== undefined) return
     const scope = activeScope()
-    if (!scope || !props.runtime.projection) return
-    await readProjection(scope)
+    if (!scope || !props.runtime.projection) {
+      setProjectionSettled(true)
+      return
+    }
+    try {
+      await readProjection(scope)
+    } finally {
+      setProjectionSettled(true)
+    }
   }
 
   onMount(() => {
@@ -2091,7 +2100,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           scope={fixtureMode() ? undefined : activeScope()}
           fixture={fixtureMode()}
           bindings={projects()}
-          bindingsLoaded={fixtureMode() || projection() !== undefined}
+          bindingsLoaded={
+            fixtureMode() ||
+            props.projects !== undefined ||
+            projection() !== undefined ||
+            projectionSettled()
+          }
           host={props.workspaceNav}
           projectNames={projectNames()}
           selectedProjectId={selectedProject()}

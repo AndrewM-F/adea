@@ -61,7 +61,7 @@
   /* The shared contextual-sidebar width: the same stored value drives the
      chat/virtual navigation, and the Dev top-bar section alignment reads it
      through the workspace frame. */
-  width: var(--dev-context-sidebar-width, 13rem);
+  width: var(--dev-context-sidebar-width, 15rem);
   background: var(--card);
 }
 
@@ -286,7 +286,7 @@
    own width. */
 @media (min-width: 70.0625rem) {
   .dev-utility--right {
-    max-width: max(15rem, calc(100% - var(--dev-context-sidebar-width, 13rem) - 6rem));
+    max-width: max(15rem, calc(100% - var(--dev-context-sidebar-width, 15rem) - 6rem));
   }
 }
 
@@ -314,21 +314,19 @@
   cursor: pointer;
 }
 
-/* The sidebar's own border is its edge: the resize ruler draws no second line beside it until it
-   is hovered, focused or dragged, and the grips are a slim 3px pill. */
-.dev-sidebar
-  [role='separator'][aria-orientation='vertical']:not(:hover, :focus-visible, [data-dragging]),
+/* The utility panes' resize edge matches the workspace sidebar's (workspace-nav.css): no second
+   line at rest, and a slim 3px grip. */
 .dev-utility
   [role='separator'][aria-orientation='vertical']:not(:hover, :focus-visible, [data-dragging]) {
   background: transparent;
 }
 
-:is(.dev-sidebar, .dev-utility) [data-slot='resizable-grip'] {
+:is(.dev-sidebar-split, .dev-utility) [data-slot='resizable-grip'] {
   width: 0.1875rem;
   height: 2rem;
 }
 
-:is(.dev-sidebar, .dev-utility) [data-orientation='vertical'] > [data-slot='resizable-grip'] {
+:is(.dev-sidebar-split, .dev-utility) [data-orientation='vertical'] > [data-slot='resizable-grip'] {
   width: 2rem;
   height: 0.1875rem;
 }

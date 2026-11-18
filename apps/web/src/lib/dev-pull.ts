@@ -18,3 +18,10 @@ export type DevPullResult = {
 export function pullLatestDev(): Promise<DevPullResult> {
   return invoke<DevPullResult>('desktop_dev_pull')
 }
+
+/** How far the managed worktree is behind origin/main; no count when it could not be read. */
+export type DevPullStatus = { behind?: number; message?: string }
+
+export function devPullStatus(): Promise<DevPullStatus> {
+  return invoke<DevPullStatus>('desktop_dev_pull_status')
+}
