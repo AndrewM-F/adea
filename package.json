@@ -60,7 +60,7 @@
     "test:browser:desktop-client": "bunx playwright install --with-deps chromium && bun apps/desktop/scripts/client.mjs && node scripts/check-desktop-client-browser.mjs"
   },
   "devDependencies": {
-    "@adea-ai/app-framework": "0.46.5",
+    "@adea-ai/app-framework": "0.46.6",
     "@adea-ai/ui": "0.159.4",
     "@babel/core": "^8.1.0",
     "@babel/parser": "^8.1.0",
