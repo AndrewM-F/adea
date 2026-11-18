@@ -314,7 +314,7 @@ export const clientCodeSplitting = {
     // module boilerplate while remaining outside the startup graph.
     {
       name: 'shared-lazy-icons',
-      test: /lucide-solid\/dist\/source\/icons\/(archive|arrow-up|pin|pin-off|folder-input|book-open|bot|download|external-link|file-text|message-square|lock-keyhole|mic|pencil|play|rotate-ccw|square-terminal|upload|copy|file|trash|eye-off|shield-check|git-commit-horizontal|git-pull-request|grip-vertical|monitor)\.jsx$/,
+      test: /lucide-solid\/dist\/source\/icons\/(archive|arrow-up|pin|pin-off|folder-input|book-open|bot|download|external-link|file-text|message-square|lock-keyhole|mic|pencil|play|rotate-ccw|square-terminal|upload|copy|file|trash|eye-off|shield-check|git-commit-horizontal|git-pull-request|grip-vertical|monitor|ellipsis|file-down|file-image|mouse-pointer-click)\.jsx$/,
       includeDependenciesRecursively: false,
       minShareCount: 2,
     },

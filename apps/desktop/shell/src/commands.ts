@@ -37,7 +37,7 @@ import { normalizeContentSynchronizationPolicy } from '@adea-ai/types'
 import { createFileAtomicSync, writeFileAtomicSync } from './atomic-file'
 import { createDesktopPreferencesStore } from './desktop-preferences-store'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
-import { defaultRun, pullLatestMain } from './dev-pull'
+import { defaultRun, devPullStatus, pullLatestMain } from './dev-pull'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
 import {
   cortanaWorkspaceLane,
@@ -1056,6 +1056,13 @@ export function createCommandSurface(
     // the GitButler workspace can never reset a checkout, and local changes refuse.
     desktop_dev_pull: () =>
       pullLatestMain({
+        run: defaultRun,
+        checkout: process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd(),
+        env: process.env,
+      }),
+    // Read-only: how many commits origin/main is ahead, so Pull is offered only when it would move.
+    desktop_dev_pull_status: () =>
+      devPullStatus({
         run: defaultRun,
         checkout: process.env.ADEA_DEV_WORKTREE_PATH ?? process.cwd(),
         env: process.env,

@@ -165,3 +165,30 @@ export function pullLatestMain(input: {
         : `Updated ${short(from)}..${short(to)} (${commits} commit${commits === 1 ? '' : 's'}).`,
   }
 }
+
+/** How far the managed worktree is behind `origin/main`; the version dialog offers a pull only then. */
+export type DevPullStatus = {
+  /** Commits on origin/main the checkout does not have; undefined when it could not be read. */
+  behind?: number
+  message?: string
+}
+
+/**
+ * Fetches `origin/main` and counts the commits the managed worktree is missing. Read-only: it
+ * never moves the checkout. Outside the managed worktree it answers with no count.
+ */
+export function devPullStatus(input: {
+  run: DevPullRun
+  checkout: string
+  env: DevPullEnv
+}): DevPullStatus {
+  const { run, checkout, env } = input
+  if (env.ADEA_DEV_WORKTREE !== '1')
+    return { message: 'This build is not the managed developer app.' }
+  const fetched = run('git', ['fetch', 'origin', 'main'], checkout)
+  if (fetched.status !== 0) return { message: `Fetch failed: ${lastLine(fetched.output)}` }
+  const counted = run('git', ['rev-list', '--count', 'HEAD..origin/main'], checkout)
+  if (counted.status !== 0) return { message: `Could not compare: ${lastLine(counted.output)}` }
+  const behind = Number.parseInt(counted.output.trim(), 10)
+  return Number.isFinite(behind) ? { behind } : { message: 'Could not compare with origin/main.' }
+}

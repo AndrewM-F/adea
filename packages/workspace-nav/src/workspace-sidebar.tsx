@@ -1,3 +1,4 @@
+import '@adea-ai/app-ui/workspace-nav.css'
 import {
   ContextualSidebar,
   type ContextualSidebarProps,
