@@ -271,6 +271,18 @@ export function changedFileProblems({ run, checkout, limit = 200 }) {
   return problems
 }
 
+/**
+ * The marker that records what this checkout last installed.
+ *
+ * It is per checkout, not per app: the workspace and the managed main worktree have different
+ * lockfiles, and a marker shared between them makes each launch look stale (and `desktop:doctor`
+ * report an install that is not needed).
+ */
+export function lockMarkerPath({ dataDir, checkout }) {
+  const name = createHash('sha256').update(checkout).digest('hex').slice(0, 12)
+  return join(dataDir, `installed-lockfile-${name}.sha256`)
+}
+
 /** Records the installed lockfile hash; returns whether it wrote. */
 export function recordLockfile({ markerPath, hash, write = writeFileSync }) {
   if (!hash) return false
@@ -320,7 +332,7 @@ export function runPreflight({
   const reaped = pids.length ? reapProcesses({ pids, kill, log }) : []
 
   const lockfilePath = join(checkout, 'bun.lock')
-  const markerPath = join(dataDir, 'installed-lockfile.sha256')
+  const markerPath = lockMarkerPath({ dataDir, checkout })
   const lockfile = lockfileState({
     lockfilePath,
     markerPath,
