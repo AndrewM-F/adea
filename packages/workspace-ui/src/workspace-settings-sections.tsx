@@ -128,6 +128,35 @@ export function workspaceSettingsSections(options: {
   })
 }
 
+/** The device sections Settings can show before any workspace has opened. */
+export const startSurfaceSettingsSections = ['keyboard', 'device-sync', 'permissions'] as const
+
+export type StartSurfaceSettingsSection = (typeof startSurfaceSettingsSections)[number]
+
+/**
+ * Settings for the desktop start surface, when no workspace could open: only the sections that
+ * belong to this device and need no workspace, named, grouped and described as the full dialog
+ * names them. Permissions is left out when the host has no permissions service.
+ */
+export function startSurfaceSettings(options: {
+  hasPermissions: boolean
+  render(section: StartSurfaceSettingsSection): JSX.Element
+}): ApplicationSettingsSection[] {
+  return startSurfaceSettingsSections
+    .filter((section) => section !== 'permissions' || options.hasPermissions)
+    .map((section) => {
+      const Icon = sectionIcons[section]
+      return {
+        id: section,
+        label: settingsSectionLabels[section],
+        group: settingsSectionGroups[section],
+        icon: <Icon aria-hidden="true" />,
+        description: sectionDescriptions[section],
+        render: () => options.render(section),
+      }
+    })
+}
+
 export {
   appearanceSettingsPlacement,
   settingsSectionHash,
