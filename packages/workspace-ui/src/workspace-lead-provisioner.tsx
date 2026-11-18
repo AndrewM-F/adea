@@ -4,8 +4,8 @@ import { loadWorkspaceLeadSetup, type WorkspaceLeadClient } from './workspace-le
 import { workspaceLeadRevision } from './workspace-lead-revision'
 
 /**
- * Provisions the workspace lead (Octy) while the Agents surface is open, with no
- * visible status: the roster card itself shows the lead once it exists. The
+ * Provisions the workspace lead (Octy) while the chat surface is mounted, with no
+ * visible status: the roster card and the composer show the lead once it exists. The
  * load is scoped like the Agent models pane's status, so a result that lands
  * after a workspace switch never refetches the wrong roster. The effect reads
  * only whether the roster holds a lead, never the list itself: a roster refetch

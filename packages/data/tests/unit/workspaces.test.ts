@@ -140,6 +140,38 @@ describe('workspace archive contract', () => {
     expect(archived).toEqual([workspace.id])
     expect(queryClient.getQueryData(workspaceQueryKeys.detail(workspace.id))).toBeUndefined()
   })
+
+  test("archive drops the archived workspace's own reads instead of refetching them into 404s", async () => {
+    const queryClient = new QueryClient()
+    const other = 'workspace-other'
+    queryClient.setQueryData(['workspaces', workspace.id, 'agents', 'list'], ['archived agent'])
+    queryClient.setQueryData(['workspaces', workspace.id, 'members'], ['archived member'])
+    queryClient.setQueryData(['dev-runtime', 'account', workspace.id, 'node', 'sessions'], ['run'])
+    queryClient.setQueryData(['workspaces', other, 'agents', 'list'], ['kept agent'])
+    queryClient.setQueryData(workspaceQueryKeys.list, [workspace])
+    const options = workspaceMutationOptions.archive(
+      client({
+        archiveWorkspace: async (workspaceId: string) => ({ archived: true as const, workspaceId }),
+      }),
+      queryClient
+    )
+    const input = { confirmed: true as const, workspaceId: workspace.id }
+    await options.onSuccess(await options.mutationFn(input), input)
+
+    expect(queryClient.getQueryData(['workspaces', workspace.id, 'agents', 'list'])).toBeUndefined()
+    expect(queryClient.getQueryData(['workspaces', workspace.id, 'members'])).toBeUndefined()
+    expect(
+      queryClient.getQueryData(['dev-runtime', 'account', workspace.id, 'node', 'sessions'])
+    ).toBeUndefined()
+    // Other workspaces keep their data and are only marked stale for the refresh.
+    expect(queryClient.getQueryData(['workspaces', other, 'agents', 'list'])).toEqual([
+      'kept agent',
+    ])
+    expect(queryClient.getQueryState(['workspaces', other, 'agents', 'list'])?.isInvalidated).toBe(
+      true
+    )
+    expect(queryClient.getQueryState(workspaceQueryKeys.list)?.isInvalidated).toBe(true)
+  })
 })
 
 describe('workspace identity mutations', () => {

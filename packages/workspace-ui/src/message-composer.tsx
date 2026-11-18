@@ -40,6 +40,17 @@ export type ComposerSubmission = Readonly<{
 
 export type ComposerSubmissionOutcome = Readonly<{ clearDraft: boolean }>
 
+/**
+ * Why a message was not sent, in plain words. A message needs this browser's connection to the
+ * person's main machine, so a refusal for the lack of one says so instead of only "Not sent". Matched
+ * by code, so the composer's graph stays clear of the API client.
+ */
+export function composerFailureMessage(error: unknown): string {
+  return (error as { code?: unknown } | undefined)?.code === 'MACHINE_NOT_CONNECTED'
+    ? 'Not sent. Connect your main machine to send messages. Your draft is kept.'
+    : 'Not sent. Your draft is kept.'
+}
+
 export function MessageComposer(props: {
   agents: readonly AgentSummary[]
   artifacts: readonly ArtifactSummary[]
@@ -65,6 +76,11 @@ export function MessageComposer(props: {
   retained?: ComposerSubmission
   /** Called once a retained submission has been sent again and acknowledged. */
   onRetainedSettled?: () => void
+  /**
+   * Why the retained submission failed where it was sent, shown like a failure of this composer's
+   * own send until the person sends again.
+   */
+  retainedFailure?: string
   transcription?: TranscriptionProvider
 }) {
   const [attachmentIds, setAttachmentIds] = createSignal<readonly string[]>(
@@ -171,9 +187,9 @@ export function MessageComposer(props: {
         setAttachmentIds([])
         submissionIdentity.reset()
       }
-    } catch {
+    } catch (caught) {
       if (!disposed && props.channelId === channelId)
-        setSubmissionError('Not sent. Your draft is kept.')
+        setSubmissionError(composerFailureMessage(caught))
     } finally {
       if (!disposed) setSending(false)
     }
@@ -272,7 +288,9 @@ export function MessageComposer(props: {
 
   return (
     <section aria-label={props.replyTo ? `Reply to ${props.replyTo.label}` : 'Message composer'}>
-      <Show when={submissionError()}>{(message) => <p role="status">{message()}</p>}</Show>
+      <Show when={sending() ? undefined : (submissionError() ?? props.retainedFailure)}>
+        {(message) => <p role="status">{message()}</p>}
+      </Show>
       <SharedMessageComposer
         inputRef={(element) => {
           textarea = element

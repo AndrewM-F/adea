@@ -210,7 +210,10 @@ import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
 import type { WorkspaceShellProps } from './workspace-shell'
 import { LoadingIndicator } from '@adea-ai/app-ui/components/loading-indicator'
 
-/** A greeting name: the label's first word, unless the label is an email address. */
+/**
+ * A greeting name: the label's first word, unless the label is an email address. Only a signed-in
+ * account has a name; a guest's label ("Not signed in") is a status, not a name.
+ */
 function homeFirstName(label: string | undefined): string | undefined {
   const first = label?.trim().split(/\s+/)[0]
   return first && !first.includes('@') ? first : undefined
@@ -1275,9 +1278,11 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // The workspace search contract lives on the root route and the router's
   // custom codec preserves it verbatim, so a patch is written through one
   // typed seam instead of restating the generated search schema.
+  // An updater, so a patch lands on the latest search: two writes in one tick (the scene and a
+  // deep link's strip) would otherwise each restore the other's old value, without end.
   const applySearch = (patch: Partial<WorkspaceSearch>) =>
     void navigate({
-      search: { ...currentSearch(), ...patch } as never,
+      search: ((previous: WorkspaceSearch) => ({ ...previous, ...patch })) as never,
       // Carry the hash through: a search update must not drop a deep link such
       // as `#settings/privacy-data` while the dialog it opened is mounting.
       hash: window.location.hash.replace(/^#/, ''),
@@ -1372,11 +1377,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // this every settle would re-run the switch and its scene write.
   const deepLinks = createDeepLinkAttempts({
     consume: (workspaceId) => {
-      const rest = { ...currentSearch() }
-      if (rest.workspace !== workspaceId) return
-      delete rest.workspace
+      if (currentSearch().workspace !== workspaceId) return
+      // An updater for the same reason as `applySearch`: the switch's scene write shares the tick.
       void navigate({
-        search: rest as never,
+        search: ((previous: WorkspaceSearch) => {
+          if (previous.workspace !== workspaceId) return previous
+          const rest = { ...previous }
+          delete rest.workspace
+          return rest
+        }) as never,
         hash: window.location.hash.replace(/^#/, ''),
         replace: true,
       })
@@ -1421,10 +1430,14 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       // need it as a scoping guard for the surface.
       const query = currentSearch()
       if (!query.channel && !query.task && !query.thread && !query.message) {
-        const rest = { ...query }
-        delete rest.workspace
+        // An updater, not a captured copy: the scene write lands in the same tick, and a copy of
+        // the search taken before it would put the old scene back (and that write this param).
         void navigate({
-          search: rest as never,
+          search: ((previous: WorkspaceSearch) => {
+            const rest = { ...previous }
+            delete rest.workspace
+            return rest
+          }) as never,
           hash: window.location.hash.replace(/^#/, ''),
           replace: true,
         })
@@ -1964,8 +1977,8 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     if (enabled) nextUrl.searchParams.set('view', 'virtual')
     window.history.replaceState(null, '', nextUrl)
     // `replaceState` emits no event, so the router never re-read the search
-    // params. The reconcile effect then calls `navigate({ search: { ...currentSearch(), scene } })`
-    // from the router's STALE search — which has no `roomDesigner` key — so it
+    // params. The reconcile effect then writes the scene through `applySearch`
+    // onto the router's STALE search — which has no `roomDesigner` key — so it
     // re-serialised the query string and deleted `roomDesigner=1` from the
     // address bar while `roomDesignerEnabled()` stayed true. The designer stayed
     // mounted at a URL that no longer opened it, and a reload or a shared link
@@ -2397,6 +2410,18 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
     typeof navigator !== 'undefined' &&
     /Mac/.test(navigator.platform)
   const sidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
+  // The leading toggle exists only while the open view's layout has a sidebar. A memo here, not a
+  // conditional in the JSX prop: the frame reads its pane from event handlers too, and a prop
+  // conditional compiles to a new memo on every read, which outside a root is never disposed.
+  const framePane = createMemo(() =>
+    frameLayout().sidebar
+      ? {
+          open: sidebarOpen(),
+          onOpenChange: (open: boolean) => workspaceStore.getState().setMobileSidebarOpen(open),
+          label: 'contextual sidebar',
+        }
+      : undefined
+  )
   // The views size themselves below the bar: publish its height, which grows when text
   // sizing wraps its control groups.
   onMount(() => {
@@ -2431,16 +2456,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       searchKeys={[platformModifierKey(), 'K']}
       draggable={props.platform === 'desktop'}
       macosInset={macosInset}
-      // The leading toggle exists only while the open view's layout has a sidebar.
-      pane={
-        frameLayout().sidebar
-          ? {
-              open: sidebarOpen(),
-              onOpenChange: (open) => workspaceStore.getState().setMobileSidebarOpen(open),
-              label: 'contextual sidebar',
-            }
-          : undefined
-      }
+      pane={framePane()}
       // Each view renders its own main; the skip link lands on the active one.
       viewLandmark={view() === 'dev' ? 'dev-center' : 'workspace-main'}
       navigation={topBar.navigation}
@@ -2550,7 +2566,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                       data={homeLiveData()}
                       loading={!homeDev()}
                       storageScope={props.activeWorkspace?.id}
-                      userName={homeFirstName(props.account.label)}
+                      userName={
+                        props.account.authenticated ? homeFirstName(props.account.label) : undefined
+                      }
                       onAnswer={answerHome}
                       onOpenApproval={(id) =>
                         openHomeTarget(homeApprovalOpen(id, homeDev(), homeLead()))

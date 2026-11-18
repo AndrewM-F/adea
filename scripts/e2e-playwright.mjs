@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
 import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.mjs'
+import { e2eLaneSpecs } from './e2e-inventory.mjs'
 
 // Runs the Playwright half of the E2E lane after scripts/e2e-run.mjs has
 // prepared the database, browser, and web build. When the Code Foundry E2E lane
@@ -9,123 +10,9 @@ import { E2E_DEV_SERVER_SPECS } from './e2e-dev-server-specs.mjs'
 // by measured spec duration so each runner executes a slice of the suite against
 // its own runner-local database. Without shard variables the invocation is
 // unchanged.
-const specs = [
-  'apps/web/e2e/workspace-guest.spec.ts',
-  // The new-workspace creation draft: owner wording in the chat and Dev sidebars (#1264).
-  'apps/web/e2e/workspace-creation-owner.spec.ts',
-  'apps/web/e2e/workspace-nav.spec.ts',
-  'apps/web/e2e/sidebar-resize.spec.ts',
-  'apps/web/e2e/cursor-check.spec.ts',
-  'apps/web/e2e/dev-view.spec.ts',
-  'apps/web/e2e/dev-view-files-tree.spec.ts',
-  'apps/web/e2e/dev-add-project.spec.ts',
-  // Fresh-install folder picker race (#1506): the Dev add surface and pickDesktopFolder while the
-  // shell bridge throws on its first call. In-page bridge, no database.
-  'apps/web/e2e/dev-add-project-bridge-fallback.spec.ts',
-  'apps/web/e2e/appearance.spec.ts',
-  // The lazy theme importer: not requested until a file is chosen, and a
-  // superseded, cancelled or failed run stores nothing (#1375).
-  'apps/web/e2e/appearance-theme-import.spec.ts',
-  'apps/web/e2e/dev-view-permissions.spec.ts',
-  'apps/web/e2e/dev-view-terminal.spec.ts',
-  'apps/web/e2e/dev-view-runtime-terminal.spec.ts',
-  // The pane spec asserts a clean browser console, and its harness page picks
-  // up a resource 404 that only manifests in the CI shard (all 13 of its
-  // tests failed there on the first CI run while the local lane is green).
-  // Keep it on the local lane until that resource is identified.
-  // 'apps/web/e2e/dev-view-terminal-pane.spec.ts',
-  'apps/web/e2e/chat-transcript-composition.spec.ts',
-  'apps/web/e2e/dev-session-chat.spec.ts',
-  'apps/web/e2e/desktop-first-run-chat.spec.ts',
-  // Direct-session handoff (#1177): mounted proof over the production
-  // resolver with fixture transports — own ephemeral harness server,
-  // no database, safe in every shard.
-  'apps/web/e2e/direct-session-handoff.spec.ts',
-  'apps/web/e2e/plugins-loading.spec.ts',
-  'apps/web/e2e/workspace-form.spec.ts',
-  'apps/web/e2e/workspace-settings.spec.ts',
-  'apps/web/e2e/runtime-inventory.spec.ts',
-  'apps/web/e2e/dev-browser-pane.spec.ts',
-  'apps/web/e2e/workspace-tooltip.spec.ts',
-  'apps/web/e2e/workspace-menu.spec.ts',
-  'apps/web/e2e/workspace-loading.spec.ts',
-  'apps/web/e2e/private-message.spec.ts',
-  'apps/web/e2e/desktop-chat-presentation.spec.ts',
-  'apps/web/e2e/workspace-navigation-presentation.spec.ts',
-  'apps/web/e2e/source-control-app.spec.ts',
-  'apps/web/e2e/source-control-shell.spec.ts',
-  'apps/web/e2e/usage-app.spec.ts',
-  'apps/web/e2e/workspace-updates.spec.ts',
-  'apps/web/e2e/workspace-platform-boundary.spec.ts',
-  // Synthetic auth-route verification recovery: pending, rate-limit and
-  // privacy-preserving errors, with desktop/mobile focus and layout coverage.
-  'apps/web/e2e/auth-verification-resend.spec.ts',
-  // Actual-authentication coverage for the account-wide directory and inbox
-  // routes: real HTTP against the app server and the real database, no route
-  // mocks. See the spec header for the coverage-class split it complements.
-  'apps/web/e2e/account-directory-auth.spec.ts',
-  // Cross-product session journeys (#1223): chat continuity and
-  // workspace/project placement over real app routes with isolated
-  // fixtures — same actual-authentication class as the account specs.
-  'apps/web/e2e/chat-continuity.spec.ts',
-  'apps/web/e2e/workspace-project-placement.spec.ts',
-  // Agent edit revisions (#1213): stale-open conflict, partial multi-step save and
-  // refetch resume for the revision-guarded presentation/placement/profile save.
-  'apps/web/e2e/agent-edit-revision.spec.ts',
-  // Several conversations with one Agent (Pi Durable REQ 060): New conversation starts a
-  // distinct named topic beside the default lane, over real routes with no mocks.
-  'apps/web/e2e/agent-topics.spec.ts',
-  // Lead model-role choices (#1211): the requested-reference picker, composer carry-through and
-  // the mismatch refusal, mounted over module-only fixtures that need no host inputs.
-  'apps/web/e2e/lead-role-choices.spec.ts',
-  // Lead payer journey (#1211): the same module-only fixture class.
-  'apps/web/e2e/lead-payer-journey.spec.ts',
-  // Fresh-install Agent models section (#1506): the real LeadModelPane over an in-page fake of its
-  // model, credential and lead routes. No database.
-  'apps/web/e2e/lead-model-pane.spec.ts',
-  // Addressed-turn client UI (#1179): qualified Agents, addressing mode, committed order, cancel,
-  // lost-response retry and reconnect, mounted over an in-page stand-in for the routes (no host inputs).
-  'apps/web/e2e/group-addressing.spec.ts',
-  'apps/web/e2e/transcript-day-divider.spec.ts',
-  // Archive and reopen of optional workspaces (#1175): the real shell end to end, and the
-  // targeted settings harness for the confirmation, refusal and retry cases.
-  'apps/web/e2e/workspace-archive-lifecycle.spec.ts',
-  'apps/web/e2e/workspace-archive-settings.spec.ts',
-  // Real-backend Home readiness (#1214): Home and a blank workspace provision one structural lead
-  // each with no model call, Home refuses deletion, and without an approved machine the lead stays
-  // blocked with no hosted model-connections fallback. No route mocks; needs the E2E database.
-  'apps/web/e2e/home-readiness-real.spec.ts',
-  // The production shell's Agents entry (#1214): provisions the lead once and keeps the roster
-  // usable, over a mocked workspace API with no model-connections route. No database.
-  'apps/web/e2e/workspace-lead-entry.spec.ts',
-  // Before-key readiness and key-revoke no-fallback (#1214, #1211) on the machine-relay path: the
-  // real Provider keys and Agent models sections over the production relay client and a fake
-  // machine and provider. No database.
-  'apps/web/e2e/lead-readiness-machine.spec.ts',
-  // One RuntimeSession across Agent view and Dev view (#1173): the real Threads sidebar opens a lead
-  // turn's session in the real Dev session chat; its terminal toggle keeps it; reads start nothing.
-  // In-page fakes only. No database.
-  'apps/web/e2e/agent-dev-same-session.spec.ts',
-  // Cancel job on one child from the Dev view session (#1177): the real handoff controls with the
-  // child cancel wired; only the asked child is sent, never twice. In-page fakes only. No database.
-  'apps/web/e2e/dev-child-cancel.spec.ts',
-  // Real-backend deep link (#1267, receipt 1725): a `?workspace=` link selects its
-  // target and a revisit by the same ID selects it again. No route mocks.
-  'apps/web/e2e/workspace-deeplink-real.spec.ts',
-  // History tab (#716): prompts with reply summaries, search and its accessible
-  // names, and paging across the 1,000-event window, mounted over module-only
-  // fixtures that need no host inputs.
-  'apps/web/e2e/history-pane.spec.ts',
-  // Hosted Agent Sim host embed: initial offline, online recovery, configuration changes and the
-  // channel-nonce fencing in a real browser, over its own local fixture server (no host inputs).
-  'apps/web/e2e/hosted-agent-sim.spec.ts',
-  // App Library navigation and field preservation, browser-mounted: the real App Library page and the
-  // real navigation rules, with the shell reduced to signals (no router, no native surface).
-  'apps/web/e2e/app-library-navigation-mount.spec.ts',
-  // App Library on the real route: history steps for opening an app and enabling in place, over mocked
-  // workspace APIs (no database).
-  'apps/web/e2e/app-library-history.spec.ts',
-]
+// Every spec under apps/web/e2e except the few scripts/e2e-inventory.mjs names with a reason, found
+// at run time, so a spec joins the lane by existing (including those the test-suite overlay adds).
+const specs = e2eLaneSpecs()
 
 const total = process.env.E2E_TOTAL_SHARDS === undefined ? 1 : Number(process.env.E2E_TOTAL_SHARDS)
 const index = process.env.E2E_SHARD_INDEX === undefined ? 1 : Number(process.env.E2E_SHARD_INDEX)

@@ -183,6 +183,17 @@ export function ConventionalWorkspaceShell(props: {
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
   const selectedTaskId = useWorkspaceState((state) => state.selectedTaskId)
   const threadRootMessageId = useWorkspaceState((state) => state.threadRootMessageId)
+  // An accessor, not a conditional in the prop: a composer reads its draft from the send
+  // handler, and a conditional prop compiles to a new memo on every read, which outside a root is
+  // never disposed.
+  const selectedDraft = () => {
+    const channelId = selectedChannelId()
+    return channelId ? (drafts()[channelId] ?? '') : ''
+  }
+  const selectedThreadDraft = () => {
+    const rootId = threadRootMessageId()
+    return rootId ? (drafts()[`thread:${rootId}`] ?? '') : ''
+  }
   const sessionRotated = () => settledData(controller.bootstrap)?.sessionRotated ?? false
   const sessionIdentity = () => settledData(controller.bootstrap)?.principal.userId
 
@@ -552,6 +563,17 @@ export function ConventionalWorkspaceShell(props: {
       chatMounted()
         ? untrack(() => (
             <ViewActiveProvider value={chatActive}>
+              {/* Octy is provisioned as soon as the chat surface mounts, not only on the Agents
+                  roster: a first New conversation addresses the lead, and without one the
+                  composer had no Agent and could not send. */}
+              <Suspense fallback={null}>
+                <WorkspaceLeadProvisioner
+                  client={controller.client}
+                  workspaceId={controller.workspaceId!}
+                  agents={controller.agents}
+                  onProvisioned={() => void controller.refreshAgents()}
+                />
+              </Suspense>
               <Show
                 when={chatSurface() === 'conversation'}
                 fallback={
@@ -568,14 +590,6 @@ export function ConventionalWorkspaceShell(props: {
                       </Show>
                     }
                   >
-                    <Suspense fallback={null}>
-                      <WorkspaceLeadProvisioner
-                        client={controller.client}
-                        workspaceId={controller.workspaceId!}
-                        agents={controller.agents}
-                        onProvisioned={() => void controller.refreshAgents()}
-                      />
-                    </Suspense>
                     <AgentRoster
                       agents={controller.agents}
                       busy={controller.createAgentBusy || controller.agentBusy}
@@ -657,7 +671,7 @@ export function ConventionalWorkspaceShell(props: {
                     channel={controller.selectedChannel}
                     client={controller.client}
                     currentUserId={sessionIdentity()}
-                    draft={selectedChannelId() ? (drafts()[selectedChannelId()!] ?? '') : ''}
+                    draft={selectedDraft()}
                     initialSubmission={openings.toSend(selectedChannelId() ?? undefined)}
                     onInitialSubmissionTaken={(channelId) => openings.taken(channelId)}
                     retainedSubmission={openings.retained(selectedChannelId() ?? undefined)}
@@ -718,11 +732,7 @@ export function ConventionalWorkspaceShell(props: {
                     }
                     tasks={controller.tasks}
                     searchTargetMessageId={searchTargetMessageId()}
-                    threadDraft={
-                      threadRootMessageId()
-                        ? (drafts()[`thread:${threadRootMessageId()}`] ?? '')
-                        : ''
-                    }
+                    threadDraft={selectedThreadDraft()}
                     threadRootMessageId={threadRootMessageId()}
                     transcription={services()?.transcription}
                     workspaceId={controller.workspaceId!}
