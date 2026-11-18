@@ -33,16 +33,29 @@ function lastLine(output) {
 export function updateMainWorktree({ run, worktreePath, remote = 'origin', branch = 'main' }) {
   const target = `${remote}/${branch}`
 
+  // A modified bun.lock is what a plain `bun install` leaves behind on this platform; it is this
+  // launcher's own doing, not the person's work, so it is restored rather than blocking the launch.
   const dirty = run('git', ['status', '--porcelain'], worktreePath)
   if (dirty.status !== 0)
     return {
       ok: false,
       message: `Could not read ${worktreePath}${lastLine(dirty.output) ? `: ${lastLine(dirty.output)}` : '.'}`,
     }
-  if (dirty.output.trim() !== '')
+  const changed = dirty.output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+  const restorable = changed.every((line) => line === 'M bun.lock' || line === 'M  bun.lock')
+  if (
+    changed.length > 0 &&
+    restorable &&
+    run('git', ['checkout', '--', 'bun.lock'], worktreePath).status === 0
+  )
+    return updateMainWorktree({ run, worktreePath, remote, branch })
+  if (changed.length > 0)
     return {
       ok: false,
-      message: `${worktreePath} has local changes; commit or discard them, then try again`,
+      message: `${worktreePath} has local changes (${changed.slice(0, 3).join(', ')}); commit or discard them, then try again`,
     }
 
   const fetched = run('git', ['fetch', '--prune', remote, branch], worktreePath)

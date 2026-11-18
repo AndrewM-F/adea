@@ -132,13 +132,28 @@ export function reapProcesses({ pids, kill = process.kill.bind(process), log = (
 }
 
 /** Whether a healthy instance is running (its shell process exists). */
-export function liveInstanceRunning({ run, checkout, bundleFragment = 'Adea (Dev).app' }) {
+export function liveInstanceRunning({
+  run,
+  checkout,
+  bundleFragment = 'Adea (Dev).app',
+  selfPid = process.pid,
+}) {
   const result = run('ps', ['-Ao', 'pid=,ppid=,command='], checkout)
   if (result.status !== 0) return false
-  return parseProcessTable(result.output).some(
+  const rows = parseProcessTable(result.output)
+  const shell = rows.some(
     (row) =>
       row.command.includes(bundleFragment) &&
       /Contents\/MacOS\/bun\b.*Resources\/main\.js/.test(row.command)
+  )
+  if (shell) return true
+  // Also a runner that is still starting: before its shell exists nothing else marks it, and two
+  // launches would race for the Vite port and the CEF profile.
+  return rows.some(
+    (row) =>
+      row.pid !== selfPid &&
+      row.command.includes('apps/desktop/scripts/live.mjs') &&
+      row.command.includes(checkout)
   )
 }
 
@@ -294,6 +309,7 @@ export function runPreflight({
   log = () => {},
   kill = process.kill.bind(process),
   followWorkspaceTarget = true,
+  installArgs = ['install'],
 }) {
   // A healthy instance owns the ports, the CEF profile and the lease. A second launch must not
   // pull, reinstall or reap beneath it, and must not start a competing Vite and shell: that is
@@ -330,7 +346,7 @@ export function runPreflight({
   })
   if (lockfile.changed) {
     log('desktop live: dependencies changed since the last launch; installing')
-    const install = run('bun', ['install'], checkout)
+    const install = run('bun', installArgs, checkout)
     if (install.status === 0) recordLockfile({ markerPath, hash: lockfile.hash })
     else log('desktop live: dependency installation failed; the app may not build')
   } else if (lockfile.hash) {
