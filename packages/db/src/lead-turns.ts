@@ -1318,6 +1318,56 @@ export async function getLatestLeadTurnForChannel(
   return latest ?? null
 }
 
+/**
+ * Whether a channel is the reader's own active direct conversation with an Agent that is not the
+ * workspace lead. Only the lead takes lead turns, so that conversation has none to list. Anything
+ * else (an outsider, a hidden project's topic, a task or group channel) is refused as before.
+ */
+async function isOwnDirectConversationWithoutLead(
+  tx: AgentHqTransaction,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ projectId: channels.projectId, isWorkspaceLead: agents.isWorkspaceLead })
+    .from(channels)
+    .innerJoin(
+      workspaces,
+      and(eq(workspaces.id, channels.workspaceId), isNull(workspaces.deletedAt))
+    )
+    .innerJoin(
+      workspaceMemberships,
+      and(
+        eq(workspaceMemberships.workspaceId, channels.workspaceId),
+        eq(workspaceMemberships.userId, principal.userId)
+      )
+    )
+    .innerJoin(
+      channelParticipants,
+      and(
+        eq(channelParticipants.workspaceId, channels.workspaceId),
+        eq(channelParticipants.channelId, channels.id),
+        eq(channelParticipants.principalKind, 'user'),
+        eq(channelParticipants.userId, principal.userId)
+      )
+    )
+    .innerJoin(agents, eq(agents.id, channels.agentId))
+    .where(
+      and(
+        eq(channels.id, channelId),
+        eq(channels.workspaceId, workspaceId),
+        eq(channels.kind, 'direct_agent'),
+        eq(channels.lifecycleState, 'active'),
+        isNull(channels.taskId)
+      )
+    )
+  if (!row || row.isWorkspaceLead) return false
+  if (!row.projectId) return true
+  const scope = await resolveProjectAccessScope(tx, workspaceId, principal.userId)
+  return !!scope && canReadProject(scope, row.projectId)
+}
+
 /** The most recent lead turns in a channel the member can read, newest first. */
 export async function listRecentLeadTurnsForChannel(
   database: Database,
@@ -1329,6 +1379,7 @@ export async function listRecentLeadTurnsForChannel(
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_RECENT_LEAD_TURNS)
     throw new Error('LEAD_TURN_LIMIT_INVALID')
   return database.transaction(async (tx) => {
+    if (await isOwnDirectConversationWithoutLead(tx, workspaceId, channelId, principal)) return []
     const access = await lockHistoricalChannel(tx, workspaceId, channelId, principal, 'read', null)
     // A group lists only turns whose trigger the reader may see, before the limit applies, so
     // hidden earlier turns neither fill the page nor refuse the list.

@@ -5,14 +5,12 @@ import {
 } from '@adea-ai/api-client'
 import type { LeadQuestionAnswerErrorCode } from '@adea-ai/api-client/relay-lead'
 import type { RuntimeQuestionAnswer, RuntimeQuestionRequest } from '@adea-ai/types/dev-runtime'
-import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
-import { PanelRightClose } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 
 import { AGENT_THREADS_OVERLAY_QUERY } from './agent-threads-layout'
@@ -293,18 +291,9 @@ export function AgentThreads(props: {
       tabIndex={-1}
       onKeyDown={closeOnEscape}
     >
-      <header class="flex items-center justify-between gap-2 py-2 ps-3 pe-2">
+      {/* The top bar's threads toggle collapses this panel; Escape closes it as an overlay. */}
+      <header class="flex items-center gap-2 py-2 ps-3 pe-2">
         <h2 class="text-sm font-medium">Threads</h2>
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          tooltip="Collapse threads"
-          aria-label="Collapse threads"
-          onClick={() => props.onClose()}
-        >
-          <PanelRightClose aria-hidden="true" />
-        </ActionButton>
       </header>
       <div class="flex flex-col gap-3 overflow-y-auto px-3 pb-3" data-threads-body="">
         <Show

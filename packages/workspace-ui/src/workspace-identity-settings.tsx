@@ -26,6 +26,9 @@ export function WorkspaceIdentitySettings(props: {
   createEffect(() => setName(props.workspace.name))
 
   const defaultIcon = () => (props.workspace.isPersonal ? ('home' as const) : ('box' as const))
+  // An accessor, not a conditional prop: the picker reads it from its change handler.
+  const logoImage = () =>
+    props.workspace.logo.kind === 'image' ? props.workspace.logo.value : undefined
   // The picker shows the stored icon key; an unrecognised key (or an emoji set
   // before the dropdown existed) checks nothing rather than a wrong glyph.
   const pickedIconKey = () => {
@@ -116,7 +119,7 @@ export function WorkspaceIdentitySettings(props: {
               logo: key === defaultIcon() ? { kind: defaultIcon() } : { kind: 'icon', value: key },
             })
           }
-          image={props.workspace.logo.kind === 'image' ? props.workspace.logo.value : undefined}
+          image={logoImage()}
           onImageChange={(image) =>
             void save({
               logo: image ? { kind: 'image', value: image } : { kind: defaultIcon() },
