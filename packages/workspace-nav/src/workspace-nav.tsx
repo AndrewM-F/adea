@@ -95,6 +95,16 @@ export type WorkspaceNavProps = {
    */
   leafLeading?: (leaf: NavLeaf, project: NavProject) => JSX.Element | undefined
   /**
+   * Replaces a project row's leading icon when it returns an element (Dev: the Files tree's folder,
+   * open while the project is expanded); undefined keeps the project glyph.
+   */
+  projectLeading?: (project: NavProject, expanded: boolean) => JSX.Element | undefined
+  /**
+   * Rows drawn like the Files tree's: 24px tall with regular-weight names in the interface font, so
+   * a project lines up with a folder in Files.
+   */
+  fileRows?: boolean
+  /**
    * Extra host actions on each project row (not machines), shown before the create button. They
    * get the row's deferred actions: render a `RowActionPlaceholder` (or a `NavRowMenu` with
    * `rowActions`) until `actions.mounted()`, so the row builds no control nobody has used.
@@ -276,6 +286,8 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
             portalMount={props.portalMount}
             tooltips={props.tooltips}
             leafLeading={props.leafLeading}
+            projectLeading={props.projectLeading}
+            fileRows={props.fileRows}
             projectActions={props.projectActions}
           />
         </Show>

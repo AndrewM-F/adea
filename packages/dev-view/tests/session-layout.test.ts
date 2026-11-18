@@ -32,8 +32,8 @@ test('the old Tabs switch, when on, carries over once as the horizontal layout',
 
 test('the sidebar split starts at half and stays between 15% and 85%', () => {
   expect(readSidebarSplit(memoryStorage())).toBe(0.5)
-  expect(readSidebarSplit(memoryStorage({ 'adea.dev-sidebar.split.v1': '0.3' }))).toBe(0.3)
-  expect(readSidebarSplit(memoryStorage({ 'adea.dev-sidebar.split.v1': 'nope' }))).toBe(0.5)
+  expect(readSidebarSplit(memoryStorage({ 'adea.dev-sidebar.split.v2': '0.3' }))).toBe(0.3)
+  expect(readSidebarSplit(memoryStorage({ 'adea.dev-sidebar.split.v2': 'nope' }))).toBe(0.5)
   expect(clampSidebarSplit(0.02)).toBe(0.15)
   expect(clampSidebarSplit(0.99)).toBe(0.85)
 })

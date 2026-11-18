@@ -39,6 +39,7 @@ import {
 import {
   buildTree,
   isRemoteRepoId,
+  isOpenMembershipRepository,
   monogram,
   namespaceOf,
   remoteRepoId,
@@ -368,6 +369,12 @@ describe('merge dock', () => {
   })
 })
 
+const at = (provider: 'github' | 'gitlab', nameWithOwner: string) => ({
+  provider,
+  host: provider === 'github' ? 'github.com' : 'gitlab.com',
+  nameWithOwner,
+})
+
 describe('sidebar tree', () => {
   test('groups by GitLab subgroup from the registry path, not one group per repository', () => {
     // The registry's owner path is the whole repository path.
@@ -446,6 +453,12 @@ describe('sidebar tree', () => {
           host: 'gitlab.com',
           nameWithOwner: 'adea-ai/ade/ci-templates',
         },
+        // Every Unreal Engine licensee is an EpicGames member: not a team of theirs.
+        {
+          provider: 'github',
+          host: 'github.com',
+          nameWithOwner: 'EpicGames/UnrealEngine',
+        },
       ]
     )
     expect(
@@ -462,6 +475,13 @@ describe('sidebar tree', () => {
     const remote = tree.owners[0]!.projects[1]!
     expect(isRemoteRepoId(remote.repoId)).toBe(true)
     expect(remote.repoId).toBe(remoteRepoId('github', 'github.com', 'adea-ai/brand'))
+  })
+
+  test('only GitHub EpicGames counts as an open-membership organization', () => {
+    expect(isOpenMembershipRepository(at('github', 'EpicGames/UnrealEngine'))).toBe(true)
+    expect(isOpenMembershipRepository(at('github', 'epicgames/Signup'))).toBe(true)
+    expect(isOpenMembershipRepository(at('gitlab', 'EpicGames/UnrealEngine'))).toBe(false)
+    expect(isOpenMembershipRepository(at('github', 'adea-ai/adea'))).toBe(false)
   })
 
   test('reads a repository path from https and SCP-like display URLs', () => {

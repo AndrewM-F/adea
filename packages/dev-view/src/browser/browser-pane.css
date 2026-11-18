@@ -114,6 +114,11 @@
   outline: none;
 }
 
+/* Full size: the page fills the pane from its top-left corner, with no gutter while it refits. */
+.dev-browser__viewport[data-fit] {
+  justify-content: flex-start;
+}
+
 .dev-browser__page:focus-visible {
   box-shadow: inset 0 0 0 2px var(--ring);
 }

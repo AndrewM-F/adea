@@ -41,8 +41,34 @@ export function readDevSessionLayout(
 
 const [layout, setLayout] = createSignal<DevSessionLayout | undefined>()
 
+/**
+ * Said on the window whenever the layout changes. Appearance and the Dev view can load this module
+ * from different chunks (or windows), and each copy keeps its own signal; the event (and the
+ * storage event from another window) keeps every copy on the person's choice, so the switch
+ * applies at once instead of after a restart.
+ */
+export const DEV_SESSION_LAYOUT_EVENT = 'adea:dev-session-layout'
+
+const isLayout = (value: unknown): value is DevSessionLayout =>
+  value === 'vertical' || value === 'horizontal'
+
+let listening = false
+function listen(): void {
+  if (listening || typeof window === 'undefined') return
+  listening = true
+  window.addEventListener(DEV_SESSION_LAYOUT_EVENT, (event) => {
+    const next = (event as CustomEvent<unknown>).detail
+    if (isLayout(next) && layout() !== next) setLayout(next)
+  })
+  window.addEventListener('storage', (event) => {
+    if (event.key === DEV_SESSION_LAYOUT_STORAGE_KEY)
+      setLayout(isLayout(event.newValue) ? event.newValue : 'vertical')
+  })
+}
+
 /** The Dev view's session layout. Every reader shares one signal. */
 export function devSessionLayout(): DevSessionLayout {
+  listen()
   const current = layout()
   if (current !== undefined) return current
   const saved = readDevSessionLayout()
@@ -51,6 +77,7 @@ export function devSessionLayout(): DevSessionLayout {
 }
 
 export function setDevSessionLayout(next: DevSessionLayout): void {
+  listen()
   setLayout(next)
   try {
     const storage = browserStorage()
@@ -60,6 +87,8 @@ export function setDevSessionLayout(next: DevSessionLayout): void {
   } catch {
     // The choice still applies for this page load.
   }
+  if (typeof window !== 'undefined')
+    window.dispatchEvent(new CustomEvent(DEV_SESSION_LAYOUT_EVENT, { detail: next }))
 }
 
 /** Sessions are tabs over the panes (the horizontal layout). */

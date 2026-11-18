@@ -32,7 +32,6 @@ import {
   PanelRightOpen,
   SquareX,
   Undo2,
-  X,
 } from 'lucide-solid'
 import {
   Show,
@@ -2083,6 +2082,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           scope={fixtureMode() ? undefined : activeScope()}
           fixture={fixtureMode()}
           bindings={projects()}
+          bindingsLoaded={fixtureMode() || projection() !== undefined}
           host={props.workspaceNav}
           projectNames={projectNames()}
           selectedProjectId={selectedProject()}
@@ -2119,11 +2119,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                 onShow={(pane) => {
                   if (pane === 'files' || pane === 'source_control') setFilesSection({ pane })
                   showPane(pane)
-                }}
-                onCollapse={() => {
-                  setFilesSection({ open: false })
-                  setAnnouncement('Files collapsed')
-                  requestAnimationFrame(() => document.getElementById('dev-center')?.focus())
                 }}
                 onOpenFile={openFileInEditorLeaf}
                 recentPaths={recentFiles().get(filesWorktreeId() ?? '') ?? []}
@@ -2417,7 +2412,6 @@ function FileSourceControlSlot(props: {
   recentPaths: readonly string[]
   registerQuickOpen(open: () => void): () => void
   onAddToAgent(relativePath: string): boolean
-  onCollapse(): void
 }) {
   const visibleItem = () =>
     props.visiblePane ? utilityPaneById.get(props.visiblePane.pane) : undefined
@@ -2499,15 +2493,20 @@ function FileSourceControlSlot(props: {
       />
     )
   }
-  // Files / Source control sits under Projects in the sidebar: the switch heads the section and
-  // the collapse button sits at its trailing edge. The sidebar's divider sizes it.
+  // Files / Source control sits under Projects in the sidebar, with the switch along its foot. The
+  // sidebar's divider sizes it; the toolbar's Files control closes it.
   return (
     <section
       id="dev-utility-panel-left"
       aria-label={visibleItem()?.title ?? 'Files'}
       class="dev-sidebar-files"
     >
-      <div class="dev-sidebar-files__heading">
+      <div class="dev-utility-panel__content">
+        <Suspense fallback={<LoadingIndicator label="Loading pane" />}>
+          {paneBody(shownPane()!)}
+        </Suspense>
+      </div>
+      <div class="dev-sidebar-files__switch">
         <Show
           when={isFileSourceControlSlot()}
           fallback={
@@ -2543,21 +2542,6 @@ function FileSourceControlSlot(props: {
             </Button>
           </div>
         </Show>
-        <ActionButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          tooltip="Collapse Files"
-          aria-label="Collapse left utility slot"
-          onClick={props.onCollapse}
-        >
-          <X aria-hidden="true" />
-        </ActionButton>
-      </div>
-      <div class="dev-utility-panel__content">
-        <Suspense fallback={<LoadingIndicator label="Loading pane" />}>
-          {paneBody(shownPane()!)}
-        </Suspense>
       </div>
     </section>
   )

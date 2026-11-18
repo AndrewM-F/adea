@@ -58,6 +58,7 @@ import {
   sameDevUtilityScope,
   type DevUtilityContextReader,
   type DevUtilityFence,
+  withStandaloneBrowserSession,
 } from '../utility-context'
 import { commandError, executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
 import { resolveAnnotationSubmission } from './annotation-model'
@@ -218,7 +219,8 @@ function BrowserSectionLabel(props: { children: string }) {
 type DevTool = 'console' | 'inspect' | 'viewport' | 'lanes'
 
 export function BrowserPane(props: BrowserPaneProps) {
-  const utilityContext = () => props.context()
+  // No running session: the browser files its lanes under the workspace on this device.
+  const utilityContext = createMemo(() => withStandaloneBrowserSession(props.context()))
   const runtime = () => utilityContext().runtime
   const scope = () => utilityContext().scope
   const fences = createDevUtilityFenceSource(utilityContext)
@@ -1458,7 +1460,7 @@ export function BrowserPane(props: BrowserPaneProps) {
         when={hasDevUtilitySession(utilityContext())}
         fallback={
           <p class="dev-empty-state" role="status">
-            Browser tools need a running session.
+            Browser is waiting for this device.
           </p>
         }
       >
@@ -1807,6 +1809,16 @@ export function BrowserPane(props: BrowserPaneProps) {
             <Show when={devTool() === 'viewport'}>
               <BrowserSectionLabel>Responsive</BrowserSectionLabel>
               <div class="dev-browser__actions">
+                <Button
+                  type="button"
+                  variant={viewportForActiveLane() ? 'outline' : 'secondary'}
+                  size="sm"
+                  aria-pressed={!viewportForActiveLane()}
+                  disabled={!activeLane()}
+                  onClick={() => toggleDevTool('viewport')}
+                >
+                  Full size
+                </Button>
                 <For each={RESPONSIVE_PRESETS}>
                   {(preset) => (
                     <Button
@@ -1938,6 +1950,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   })
                 }}
                 fitViewport={(size) => fitLaneViewport(lane, size)}
+                responsive={Boolean(viewportForActiveLane())}
                 refitKey={refitKey()}
                 picker={
                   picking()

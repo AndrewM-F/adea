@@ -1,11 +1,18 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Tree, TreeRow, type TreeItemDescriptor } from '@adea-ai/ui/components/composites/tree'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@adea-ai/ui/components/ui/context-menu'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { Archive, CircleAlert, House, Pin, Plus } from 'lucide-solid'
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 
-import type { NavMenuItemId, ViewAdapter } from './adapters'
+import type { NavMenuItem, NavMenuItemId, ViewAdapter } from './adapters'
 import {
   groupTree,
   reuseGrouping,
@@ -18,7 +25,7 @@ import {
   type NavProject,
 } from './model'
 import { LeafStatusIcon, ProjectGlyph } from './nav-icons'
-import { NavRowMenu } from './nav-row-menu'
+import { NavMenuItems, NavRowMenu } from './nav-row-menu'
 import { createRowActions, RowActionPlaceholder, type RowActions } from './row-actions'
 
 export type NavLeafTreeProps = {
@@ -43,6 +50,10 @@ export type NavLeafTreeProps = {
   tooltips?: boolean
   /** Replaces a leaf row's leading icon when it returns an element; see `WorkspaceNavProps`. */
   leafLeading?: (leaf: NavLeaf, project: NavProject) => JSX.Element | undefined
+  /** Replaces a project row's leading icon when it returns an element; see `WorkspaceNavProps`. */
+  projectLeading?: (project: NavProject, expanded: boolean) => JSX.Element | undefined
+  /** Rows drawn like the Files tree's; see `WorkspaceNavProps`. */
+  fileRows?: boolean
   /** Extra host actions on a project row, before the create button; see `WorkspaceNavProps`. */
   projectActions?: (project: NavProject, actions: RowActions) => JSX.Element
   /**
@@ -55,6 +66,23 @@ export type NavLeafTreeProps = {
 }
 
 const projectKey = (id: string) => `project:${id}`
+
+/** A Files-tree row's height, and the class its name takes there. */
+const FILE_ROW_CLASS = 'h-6 min-h-6'
+
+/** A row's name: a label, or in Files-tree rows the plain truncated name a file row shows. */
+function RowName(props: { text: string; mono?: boolean; fileRows?: boolean }) {
+  return (
+    <Show
+      when={props.fileRows}
+      fallback={<Text variant={props.mono ? 'code' : 'label'}>{props.text}</Text>}
+    >
+      <span class="min-w-0 truncate" data-slot="workspace-nav-name">
+        {props.text}
+      </span>
+    </Show>
+  )
+}
 const leafKey = (id: string) => `leaf:${id}`
 const groupKey = (status: LeafStatus) => `group:${status}`
 
@@ -80,6 +108,33 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     const timer = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS)
     onCleanup(() => clearInterval(timer))
   })
+
+  /*
+   * A right-click opens the row's menu at the pointer, as the Files tree does. The row names its
+   * menu while the event bubbles; the tree's one context menu then opens with it. Inside a modal
+   * sheet (`portalMount`) the row's own ⋯ menu opens instead, since the context menu portals to
+   * the body, outside the sheet's focus trap.
+   */
+  type RowContextMenu = Readonly<{
+    items: readonly NavMenuItem[]
+    select: (id: NavMenuItemId) => void
+  }>
+  let pendingContextMenu: RowContextMenu | undefined
+  const [contextMenu, setContextMenu] = createSignal<RowContextMenu>()
+  const rowContextMenu = (
+    event: MouseEvent,
+    items: readonly NavMenuItem[],
+    select: (id: NavMenuItemId) => void,
+    openRowMenu: () => void
+  ) => {
+    if (items.length === 0) return
+    if (props.portalMount) {
+      event.preventDefault()
+      openRowMenu()
+      return
+    }
+    pendingContextMenu = { items, select }
+  }
 
   const isProjectExpanded = (id: string) =>
     !props.projectsOnly &&
@@ -278,18 +333,24 @@ export function NavLeafTree(props: NavLeafTreeProps) {
 
     return (
       <TreeRow
+        class={props.fileRows ? FILE_ROW_CLASS : undefined}
         item={descriptor(leafKey(leaf.id))}
         selected={props.selectedLeafId === leaf.id}
         data-leaf-id={leaf.id}
         data-leaf-kind={leaf.kind}
         data-pinned={leaf.pinned ? '' : undefined}
         title={props.adapter.leafSecondary(leaf)}
-        onContextMenu={(event) => {
-          if (menuItems().length === 0) return
-          event.preventDefault()
-          actions.mount()
-          setMenuOpen(true)
-        }}
+        onContextMenu={(event) =>
+          rowContextMenu(
+            event,
+            menuItems(),
+            (id) => props.onLeafMenuAction?.(id, leaf, project),
+            () => {
+              actions.mount()
+              setMenuOpen(true)
+            }
+          )
+        }
         onPointerEnter={() => props.onLeafIntent?.(leaf)}
         onPointerOver={actions.onPointerOver}
         onFocusIn={(event: FocusEvent) => {
@@ -301,12 +362,12 @@ export function NavLeafTree(props: NavLeafTreeProps) {
       >
         <Show
           when={leaf.secondaryLine}
-          fallback={<Text variant={label().mono ? 'code' : 'label'}>{label().text}</Text>}
+          fallback={<RowName text={label().text} mono={label().mono} fileRows={props.fileRows} />}
         >
           {(line) => (
             <span class="flex min-w-0 flex-col" data-slot="workspace-nav-leaf-lines">
               <span class="truncate">
-                <Text variant={label().mono ? 'code' : 'label'}>{label().text}</Text>
+                <RowName text={label().text} mono={label().mono} fileRows={props.fileRows} />
               </span>
               <span class="truncate" data-slot="workspace-nav-leaf-secondary">
                 <Text variant="code" tone="muted">
@@ -334,196 +395,231 @@ export function NavLeafTree(props: NavLeafTreeProps) {
   }
 
   return (
-    <Tree
-      aria-label={props.label}
-      guides
-      visibleItems={rows().items}
-      activeId={activeId()}
-      onActiveIdChange={setActiveId}
-      onExpand={expand}
-      onActivate={activate}
-      onSelectItem={activate}
-    >
-      <Show when={grouping().mode === 'project'}>
-        <For each={projectGroups()}>
-          {(group) => {
-            const expanded = () => isProjectExpanded(group.project.id)
-            const checkout = () =>
-              props.adapter.showCheckoutRow
-                ? group.leaves.find((leaf) => leaf.kind === 'checkout')
-                : undefined
-            const others = () =>
-              props.adapter.showCheckoutRow
-                ? group.leaves.filter((leaf) => leaf.kind !== 'checkout')
-                : group.leaves
-            const createLabel = () => props.adapter.createLeafLabel(group.project)
-            const summary = () => projectCollapsedSummary(group.project)
-            const projectLabel = () => props.adapter.projectLabel(group.project)
-            const tooltips = () => props.tooltips !== false
-            // The project's own buttons mount on first use of the row (see row-actions).
-            const actions = createRowActions()
-            const menuItems = () =>
-              group.project.machine || !props.onProjectMenuAction
-                ? []
-                : (props.adapter.projectRowMenu?.(group.project) ?? [])
-            const [menuOpen, setMenuOpen] = createSignal(false)
-            const createName = () => `${createLabel()} in ${projectLabel().text}`
-            // Built once and handed over as values: TreeRow reads its slots twice.
-            const leading = (
-              <ProjectGlyph iconKey={group.project.iconKey} accent={group.project.accent} />
-            )
-            const trailing = (
-              <>
-                <Show when={!expanded() && summary()}>
-                  <span class="workspace-nav-row-meta flex items-center gap-1">
-                    <Show when={summary()?.endsWith('needs you')}>
-                      <CircleAlert aria-hidden="true" class="size-3.5 text-warning" />
-                    </Show>
-                    <Text variant="caption" tone="muted">
-                      {summary()}
-                    </Text>
-                  </span>
-                </Show>
-                <PinMark pinned={group.project.pinned} />
-                <span class="workspace-nav-row-actions">
-                  {/* More options first, then the row's own actions, then New session. */}
-                  <Show when={menuItems().length > 0}>
-                    <NavRowMenu
-                      label={`${props.adapter.nouns.project} options for ${projectLabel().text}`}
-                      items={menuItems()}
-                      portalMount={props.portalMount}
-                      tooltips={props.tooltips}
-                      open={menuOpen()}
-                      onOpenChange={setMenuOpen}
-                      rowActions={actions}
-                      onSelect={(id) => props.onProjectMenuAction?.(id, group.project)}
-                    />
-                  </Show>
-                  <Show when={!group.project.machine && props.projectActions}>
-                    {(projectActions) => projectActions()(group.project, actions)}
-                  </Show>
-                  {/* New session is always the row's right-most action. */}
-                  <Show when={props.onCreateLeaf && !group.project.machine}>
-                    <Show
-                      when={actions.mounted()}
-                      fallback={
-                        <RowActionPlaceholder
-                          actions={actions}
-                          action="create"
-                          tooltip={tooltips()}
-                          aria-label={createName()}
-                          onActivate={() => props.onCreateLeaf?.(group.project)}
-                        >
-                          <Plus aria-hidden="true" />
-                        </RowActionPlaceholder>
-                      }
-                    >
-                      <ActionButton
-                        variant="ghost"
-                        size="icon-xs"
-                        tooltip={tooltips() ? createLabel() : undefined}
-                        aria-label={createName()}
-                        data-row-action="create"
-                        onClick={() => props.onCreateLeaf?.(group.project)}
-                      >
-                        <Plus aria-hidden="true" />
-                      </ActionButton>
-                    </Show>
-                  </Show>
-                </span>
-              </>
-            )
-
-            return (
-              <>
-                <TreeRow
-                  item={descriptor(projectKey(group.project.id))}
-                  selected={
-                    props.projectsOnly === true && props.selectedProjectId === group.project.id
-                  }
-                  data-project-id={group.project.id}
-                  data-pinned={group.project.pinned ? '' : undefined}
-                  onContextMenu={(event) => {
-                    if (menuItems().length === 0) return
-                    event.preventDefault()
-                    actions.mount()
-                    setMenuOpen(true)
-                  }}
-                  onPointerOver={actions.onPointerOver}
-                  onFocusIn={actions.onFocusIn}
-                  leading={leading}
-                  trailing={trailing}
-                >
-                  <Text variant="label">{projectLabel().text}</Text>
-                  <Show when={projectLabel().hint}>
-                    {(hint) => (
-                      <Text variant="caption" tone="muted" class="ms-1.5">
-                        {hint()}
-                      </Text>
-                    )}
-                  </Show>
-                </TreeRow>
-                <Show when={expanded()}>
-                  <Show when={checkout()}>
-                    {(leaf) => leafRow(leaf(), group.project, 'project')}
-                  </Show>
-                  <Show when={checkout() && others().length > 0}>
-                    <div aria-hidden="true" class="workspace-nav-divider">
-                      <span class="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
-                        {group.project.leafDividerLabel ?? 'Worktrees'}
+    <ContextMenu>
+      <ContextMenuTrigger
+        class="contents"
+        data-workspace-nav-menu=""
+        onContextMenu={(event: MouseEvent) => {
+          const menu = pendingContextMenu
+          pendingContextMenu = undefined
+          // Outside a row with a menu there is nothing to offer: no menu, and no browser menu.
+          if (!menu) event.preventDefault()
+          else setContextMenu(menu)
+        }}
+      >
+        <Tree
+          aria-label={props.label}
+          guides
+          visibleItems={rows().items}
+          activeId={activeId()}
+          onActiveIdChange={setActiveId}
+          onExpand={expand}
+          onActivate={activate}
+          onSelectItem={activate}
+        >
+          <Show when={grouping().mode === 'project'}>
+            <For each={projectGroups()}>
+              {(group) => {
+                const expanded = () => isProjectExpanded(group.project.id)
+                const checkout = () =>
+                  props.adapter.showCheckoutRow
+                    ? group.leaves.find((leaf) => leaf.kind === 'checkout')
+                    : undefined
+                const others = () =>
+                  props.adapter.showCheckoutRow
+                    ? group.leaves.filter((leaf) => leaf.kind !== 'checkout')
+                    : group.leaves
+                const createLabel = () => props.adapter.createLeafLabel(group.project)
+                const summary = () => projectCollapsedSummary(group.project)
+                const projectLabel = () => props.adapter.projectLabel(group.project)
+                const tooltips = () => props.tooltips !== false
+                // The project's own buttons mount on first use of the row (see row-actions).
+                const actions = createRowActions()
+                const menuItems = () =>
+                  group.project.machine || !props.onProjectMenuAction
+                    ? []
+                    : (props.adapter.projectRowMenu?.(group.project) ?? [])
+                const [menuOpen, setMenuOpen] = createSignal(false)
+                const createName = () => `${createLabel()} in ${projectLabel().text}`
+                // Built once and handed over as values: TreeRow reads its slots twice.
+                const leading = createMemo(
+                  () =>
+                    props.projectLeading?.(group.project, expanded()) ?? (
+                      <ProjectGlyph iconKey={group.project.iconKey} accent={group.project.accent} />
+                    )
+                )
+                const trailing = (
+                  <>
+                    <Show when={!expanded() && summary()}>
+                      <span class="workspace-nav-row-meta flex items-center gap-1">
+                        <Show when={summary()?.endsWith('needs you')}>
+                          <CircleAlert aria-hidden="true" class="size-3.5 text-warning" />
+                        </Show>
+                        <Text variant="caption" tone="muted">
+                          {summary()}
+                        </Text>
                       </span>
-                      <span class="h-px flex-1 bg-sidebar-border" />
-                    </div>
-                  </Show>
-                  <For each={others()}>{(leaf) => leafRow(leaf, group.project, 'project')}</For>
-                </Show>
-              </>
-            )
-          }}
-        </For>
-      </Show>
-      <Show when={grouping().mode === 'status'}>
-        <For each={statusGroups()}>
-          {(group) => {
-            // Built once: TreeRow reads its `trailing` slot twice.
-            const count = (
-              <Text variant="micro" numeric>
-                {group.items.length}
-              </Text>
-            )
-            return (
-              <>
-                <TreeRow
-                  item={descriptor(groupKey(group.status))}
-                  data-status-group={group.status}
-                  trailing={count}
-                >
-                  <span class="workspace-nav-group-header">{group.label}</span>
-                </TreeRow>
-                <Show when={isGroupExpanded(group.status)}>
-                  <For each={group.items}>
-                    {(entry) => (
-                      <Show when={projectsById().get(entry.projectId)}>
-                        {(project) => leafRow(entry.leaf, project(), 'status')}
+                    </Show>
+                    <PinMark pinned={group.project.pinned} />
+                    <span class="workspace-nav-row-actions">
+                      {/* More options first, then the row's own actions, then New session. */}
+                      <Show when={menuItems().length > 0}>
+                        <NavRowMenu
+                          label={`${props.adapter.nouns.project} options for ${projectLabel().text}`}
+                          items={menuItems()}
+                          portalMount={props.portalMount}
+                          tooltips={props.tooltips}
+                          open={menuOpen()}
+                          onOpenChange={setMenuOpen}
+                          rowActions={actions}
+                          onSelect={(id) => props.onProjectMenuAction?.(id, group.project)}
+                        />
                       </Show>
-                    )}
-                  </For>
+                      <Show when={!group.project.machine && props.projectActions}>
+                        {(projectActions) => projectActions()(group.project, actions)}
+                      </Show>
+                      {/* New session is always the row's right-most action. */}
+                      <Show when={props.onCreateLeaf && !group.project.machine}>
+                        <Show
+                          when={actions.mounted()}
+                          fallback={
+                            <RowActionPlaceholder
+                              actions={actions}
+                              action="create"
+                              tooltip={tooltips()}
+                              aria-label={createName()}
+                              onActivate={() => props.onCreateLeaf?.(group.project)}
+                            >
+                              <Plus aria-hidden="true" />
+                            </RowActionPlaceholder>
+                          }
+                        >
+                          <ActionButton
+                            variant="ghost"
+                            size="icon-xs"
+                            tooltip={tooltips() ? createLabel() : undefined}
+                            aria-label={createName()}
+                            data-row-action="create"
+                            onClick={() => props.onCreateLeaf?.(group.project)}
+                          >
+                            <Plus aria-hidden="true" />
+                          </ActionButton>
+                        </Show>
+                      </Show>
+                    </span>
+                  </>
+                )
+
+                return (
+                  <>
+                    <TreeRow
+                      class={props.fileRows ? FILE_ROW_CLASS : undefined}
+                      item={descriptor(projectKey(group.project.id))}
+                      selected={
+                        props.projectsOnly === true && props.selectedProjectId === group.project.id
+                      }
+                      data-project-id={group.project.id}
+                      data-pinned={group.project.pinned ? '' : undefined}
+                      onContextMenu={(event) =>
+                        rowContextMenu(
+                          event,
+                          menuItems(),
+                          (id) => props.onProjectMenuAction?.(id, group.project),
+                          () => {
+                            actions.mount()
+                            setMenuOpen(true)
+                          }
+                        )
+                      }
+                      onPointerOver={actions.onPointerOver}
+                      onFocusIn={actions.onFocusIn}
+                      leading={leading()}
+                      trailing={trailing}
+                    >
+                      <RowName text={projectLabel().text} fileRows={props.fileRows} />
+                      <Show when={projectLabel().hint}>
+                        {(hint) => (
+                          <Text variant="caption" tone="muted" class="ms-1.5">
+                            {hint()}
+                          </Text>
+                        )}
+                      </Show>
+                    </TreeRow>
+                    <Show when={expanded()}>
+                      <Show when={checkout()}>
+                        {(leaf) => leafRow(leaf(), group.project, 'project')}
+                      </Show>
+                      <Show when={checkout() && others().length > 0}>
+                        <div aria-hidden="true" class="workspace-nav-divider">
+                          <span class="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase">
+                            {group.project.leafDividerLabel ?? 'Worktrees'}
+                          </span>
+                          <span class="h-px flex-1 bg-sidebar-border" />
+                        </div>
+                      </Show>
+                      <For each={others()}>{(leaf) => leafRow(leaf, group.project, 'project')}</For>
+                    </Show>
+                  </>
+                )
+              }}
+            </For>
+          </Show>
+          <Show when={grouping().mode === 'status'}>
+            <For each={statusGroups()}>
+              {(group) => {
+                // Built once: TreeRow reads its `trailing` slot twice.
+                const count = (
+                  <Text variant="micro" numeric>
+                    {group.items.length}
+                  </Text>
+                )
+                return (
+                  <>
+                    <TreeRow
+                      item={descriptor(groupKey(group.status))}
+                      data-status-group={group.status}
+                      trailing={count}
+                    >
+                      <span class="workspace-nav-group-header">{group.label}</span>
+                    </TreeRow>
+                    <Show when={isGroupExpanded(group.status)}>
+                      <For each={group.items}>
+                        {(entry) => (
+                          <Show when={projectsById().get(entry.projectId)}>
+                            {(project) => leafRow(entry.leaf, project(), 'status')}
+                          </Show>
+                        )}
+                      </For>
+                    </Show>
+                  </>
+                )
+              }}
+            </For>
+          </Show>
+          <Show when={grouping().mode === 'recent'}>
+            <For each={recentItems()}>
+              {(entry) => (
+                <Show when={projectsById().get(entry.projectId)}>
+                  {(project) => leafRow(entry.leaf, project(), 'recent')}
                 </Show>
-              </>
-            )
-          }}
-        </For>
-      </Show>
-      <Show when={grouping().mode === 'recent'}>
-        <For each={recentItems()}>
-          {(entry) => (
-            <Show when={projectsById().get(entry.projectId)}>
-              {(project) => leafRow(entry.leaf, project(), 'recent')}
-            </Show>
+              )}
+            </For>
+          </Show>
+        </Tree>
+      </ContextMenuTrigger>
+      <ContextMenuContent class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto">
+        <Show when={contextMenu()}>
+          {(menu) => (
+            <NavMenuItems
+              items={menu().items}
+              onSelect={menu().select}
+              Item={ContextMenuItem}
+              Separator={ContextMenuSeparator}
+            />
           )}
-        </For>
-      </Show>
-    </Tree>
+        </Show>
+      </ContextMenuContent>
+    </ContextMenu>
   )
 
   function projectGroups() {

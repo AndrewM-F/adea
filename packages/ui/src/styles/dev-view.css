@@ -141,7 +141,8 @@
 /* The surfaces that take the whole center without the pane layout (a session
    shown as chat, a location's terminal, the placeholder with no session) are
    the same card, the same distance from the center's edge. */
-.dev-center > :is(.dev-location, [data-slot='empty'], [data-slot='empty-state']),
+.dev-center
+  > :is(.dev-location, [data-slot='empty'], [data-slot='empty-state'], .workspace-runtime-chat),
 .dev-center-chat {
   overflow: hidden;
   border: 1px solid var(--border);
@@ -149,10 +150,19 @@
   background: var(--background);
 }
 
-.dev-center > :is(.dev-location, [data-slot='empty'], [data-slot='empty-state']) {
+.dev-center
+  > :is(.dev-location, [data-slot='empty'], [data-slot='empty-state'], .workspace-runtime-chat) {
   box-sizing: border-box;
+  /* The published Empty is w-full; with the margin that ran past the center's right edge. */
+  width: calc(100% - var(--dev-pane-gap));
   height: calc(100% - var(--dev-pane-gap));
   margin: calc(var(--dev-pane-gap) / 2);
+}
+
+/* The placeholder (no project, no session) wears the accent outline of the focused pane, as the
+   only surface in the center. */
+.dev-center > :is([data-slot='empty'], [data-slot='empty-state'], .workspace-runtime-chat) {
+  border-color: var(--primary);
 }
 
 /* A session shown as chat covers the whole center. The pane layout stays laid out at its
@@ -304,6 +314,25 @@
   cursor: pointer;
 }
 
+/* The sidebar's own border is its edge: the resize ruler draws no second line beside it until it
+   is hovered, focused or dragged, and the grips are a slim 3px pill. */
+.dev-sidebar
+  [role='separator'][aria-orientation='vertical']:not(:hover, :focus-visible, [data-dragging]),
+.dev-utility
+  [role='separator'][aria-orientation='vertical']:not(:hover, :focus-visible, [data-dragging]) {
+  background: transparent;
+}
+
+:is(.dev-sidebar, .dev-utility) [data-slot='resizable-grip'] {
+  width: 0.1875rem;
+  height: 2rem;
+}
+
+:is(.dev-sidebar, .dev-utility) [data-orientation='vertical'] > [data-slot='resizable-grip'] {
+  width: 2rem;
+  height: 0.1875rem;
+}
+
 /* The Dev sidebar stacks Projects over Files / Source control in a vertical Resizable group (the
    split is kept per device); each section scrolls on its own. Without the Files
    section Projects fills the sidebar. */
@@ -334,6 +363,13 @@
   padding: 0.5rem;
 }
 
+/* A project row's folder is the Files tree's folder icon, at the same size. */
+.dev-sidebar-folder-icon {
+  flex-shrink: 0;
+  width: 0.85rem;
+  height: 0.85rem;
+}
+
 .dev-sidebar-split__section[data-sidebar-section='files'] {
   overflow: hidden;
 }
@@ -346,18 +382,17 @@
   overflow: hidden;
 }
 
-/* The Files / Source control switch heads the section; the collapse button sits at its
-   trailing edge. */
-.dev-sidebar-files__heading {
+/* The Files / Source control switch runs along the section's foot. */
+.dev-sidebar-files__switch {
   display: flex;
   flex: none;
   align-items: center;
   gap: 0.5rem;
   padding: 0.25rem 0.375rem;
-  border-block-end: 1px solid var(--border);
+  border-block-start: 1px solid var(--border);
 }
 
-.dev-sidebar-files__heading > .dev-utility__selector {
+.dev-sidebar-files__switch > .dev-utility__selector {
   min-width: 0;
   flex: 1;
 }

@@ -6,6 +6,8 @@ import type { DevRuntimeService } from '../src/platform'
 import {
   createDevUtilityContext,
   createDevUtilityFenceSource,
+  hasDevUtilitySession,
+  withStandaloneBrowserSession,
   type DevUtilityContextInput,
 } from '../src/utility-context'
 import { createSharedDevUtilityOwner } from '../src/utility-owner'
@@ -441,5 +443,27 @@ describe('Dev utility request context', () => {
     expect(owner.utilityPreferences().find((item) => item.pane === 'devices')?.visible).toBe(true)
     testOwner.dispose()
     activeScope = scope
+  })
+})
+
+describe('withStandaloneBrowserSession', () => {
+  test('gives a session-less scope a standing browser owner', () => {
+    const context = withStandaloneBrowserSession({
+      view: 'dev',
+      runtime: fixtureRuntime,
+      scope,
+      revision: 3,
+    })
+    expect(hasDevUtilitySession(context)).toBe(true)
+    expect(context.runtimeSessionId).toBe(`browser:${scope.workspaceId}`)
+    expect(context.sessionGeneration).toBe(1)
+    expect(context.revision).toBe(3)
+  })
+
+  test('keeps a running session and needs a scope', () => {
+    const running = { ...sessionContext(), revision: 1 }
+    expect(withStandaloneBrowserSession(running)).toBe(running)
+    const unscoped = { view: 'dev' as const, runtime: fixtureRuntime, revision: 1 }
+    expect(hasDevUtilitySession(withStandaloneBrowserSession(unscoped))).toBe(false)
   })
 })
