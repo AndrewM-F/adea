@@ -1220,7 +1220,20 @@ export function BrowserPane(props: BrowserPaneProps) {
         }
       })
       .finally(() => {
-        if (requestId === latestViewportRequests.get(lane.id)) presetsInFlight.delete(lane.id)
+        if (requestId !== latestViewportRequests.get(lane.id)) return
+        presetsInFlight.delete(lane.id)
+        // The free-size effect holds back while a request is out, so a size changed meanwhile is
+        // sent now that this one settled.
+        const latest = freeViewport()
+        if (
+          latest &&
+          fence.isCurrent() &&
+          activeLane()?.id === lane.id &&
+          (latest.kind !== free.kind ||
+            latest.width !== free.width ||
+            latest.height !== free.height)
+        )
+          applyFreeViewport(latest)
       })
   }
 

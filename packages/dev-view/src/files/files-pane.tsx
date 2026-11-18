@@ -257,18 +257,25 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     PUSH_INVALIDATION_DEBOUNCE_MS
   )
 
+  // The context whose tree is listed. Revealing waits for it: a reveal made while the first
+  // listing is still out would be overwritten when that listing lands.
+  const [shownContext, setShownContext] = createSignal<WorktreeContext | undefined>()
   // The context follows the selected session's worktree; the pane stays
   // mounted across a session switch and a change first clears what it holds.
   const { worktree, refresh: reloadContext } = createWorktreePaneContext({
     runtime: props.runtime,
     worktreeId: () => props.worktreeId,
     reset: resetForWorktree,
-    onMissing: () => setNodes([]),
+    onMissing: () => {
+      setShownContext(undefined)
+      setNodes([])
+    },
     onInvalidate: () => {
       scheduleMarkerRefresh()
       void relistLoaded()
     },
     onError: (reply, worktreeId) => {
+      setShownContext(undefined)
       setNodes([])
       if (worktreeId !== undefined) setNotice(describeError(reply))
     },
@@ -283,6 +290,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       if (!isLatest()) return
       setNodes(tree.nodes)
       setExpanded(tree.expanded)
+      setShownContext(context)
     },
   })
   // Turning hidden and ignored files on or off in Settings re-lists the tree under the new choice.
@@ -301,6 +309,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     // A marker read still in flight for the previous worktree must publish
     // nothing: under a shared generation it would survive the next re-fence.
     markerRead.invalidate()
+    setShownContext(undefined)
     listed.clear()
     setNodes([])
     setExpanded(new Set<string>())
@@ -1410,7 +1419,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   // Follow the open file (Zed's auto_reveal_entries): switching editor tabs reveals the file here.
   createEffect(
     on(
-      () => [props.openPath, worktree()] as const,
+      () => [props.openPath, shownContext()] as const,
       ([openPath, context]) => {
         if (openPath !== undefined && context !== undefined) void revealPath(openPath)
       }
@@ -1420,7 +1429,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   // Follow the focused terminal's `cd`: its folder opens and scrolls into view.
   createEffect(
     on(
-      () => [props.followFolder, worktree()] as const,
+      () => [props.followFolder, shownContext()] as const,
       ([folder, context]) => {
         if (folder === undefined || context === undefined) return
         if (folder === '') return
@@ -1700,11 +1709,23 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         <Show
           when={worktree()}
           fallback={
-            // The owner asked for exactly this sentence in this state — no
-            // hint, no action — at the shared small text size.
-            <p class="dev-empty-state dev-files__empty" role="status">
-              Select a project to browse files.
-            </p>
+            // A worktree that failed to resolve or list says why; with no failure the owner asked
+            // for exactly this sentence in this state, no hint and no action, at the shared small
+            // text size.
+            <Show
+              when={notice()}
+              fallback={
+                <p class="dev-empty-state dev-files__empty" role="status">
+                  Select a project to browse files.
+                </p>
+              }
+            >
+              {(shown) => (
+                <p class="dev-terminal-muted" role="alert">
+                  {shown()}
+                </p>
+              )}
+            </Show>
           }
         >
           <Show when={notice()}>
