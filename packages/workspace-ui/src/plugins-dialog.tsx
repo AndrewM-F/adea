@@ -50,6 +50,7 @@ import {
   onCleanup,
   Show,
   Suspense,
+  untrack,
 } from 'solid-js'
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
@@ -625,7 +626,8 @@ export function PluginsDialog(props: {
     const identity = cacheIdentity()
     installRevision += 1
     setInstallFailure(undefined)
-    if (loadedIdentity() !== identity) {
+    // Read untracked: the load below sets it, and tracking it would load the catalog twice.
+    if (untrack(loadedIdentity) !== identity) {
       setLoadedIdentity(undefined)
       setPlugins([])
       setSelectedId(null)
