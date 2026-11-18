@@ -38,14 +38,24 @@ test('direct first-run composer opens while the lead route is broken and never c
   expect(errors).toEqual([])
 })
 
-test('an absent managed agent keeps the existing install gate and never reads lead state', async ({
+test('a device with no harness opens the install picker and never reads lead state', async ({
   page,
 }) => {
   const errors = await mount(page, 'absent')
-  await expect(page.getByRole('heading', { name: 'Preparing your agent' })).toBeVisible({
+  await expect(
+    page.getByRole('heading', { name: 'Install a harness to start' }).first()
+  ).toBeVisible({
     timeout: 30_000,
   })
-  await expect(page.getByRole('button', { name: 'Install agent' })).toBeVisible()
+  // The picker opens by itself: Claude Code, Codex and Pi up front, the rest behind Discover more.
+  const picker = page.getByRole('dialog')
+  for (const name of ['Claude Code', 'Codex', 'Pi'])
+    await expect(picker.getByRole('button', { name: `Install ${name}` })).toBeVisible()
+  await picker.getByRole('button', { name: 'Discover more' }).click()
+  await expect(picker.getByRole('button', { name: 'Install OpenCode' })).toBeVisible()
+  // It encourages, never forces: Not now closes it and Choose a harness opens it again.
+  await picker.getByRole('button', { name: 'Not now' }).click()
+  await expect(page.getByRole('button', { name: 'Choose a harness' })).toBeVisible()
   expect(await page.evaluate(() => window.directFirstRunHarness.report())).toMatchObject({
     leadCalls: 0,
   })

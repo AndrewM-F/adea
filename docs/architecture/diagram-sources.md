@@ -43,7 +43,7 @@ flowchart TB
     CXT --> EP
     EP --> TW[Durable Workflow Lifecycle]
     TW --> RA[Runtime Adapter]
-    RA --> PI[Managed Pi]
+    RA --> PI[Pi]
     RA --> ACP[ACP Adapter]
     ACP --> EXT[External Harnesses]
     PI --> MT[Models & Tools]
@@ -92,7 +92,7 @@ flowchart TB
     subgraph RuntimeInfra["Runtime Infrastructure and Concrete Runtimes"]
         RG[Runtime Gateway - non-co-located RuntimeNode only]
         DR[RuntimeDrivers]
-        PI[Managed Pi]
+        PI[Pi]
         EXT[ACP External Harnesses]
     end
     subgraph SharedUI["Public Shared Libraries"]
@@ -295,7 +295,7 @@ flowchart TB
     EP --> TW[Durable Lifecycle: embedded SQLite queue]
     TW --> RA[Runtime Adapter]
     RA --> RT{Runtime}
-    RT -->|Managed| PI[Managed Pi]
+    RT -->|Pi| PI[Pi]
     RT -->|External| ACP[ACP Adapter]
     ACP --> EXT[External Harness]
     PI --> OUT[Normalized Result / Events]
@@ -341,7 +341,7 @@ classDiagram
       +streamEvents(id)
       +collectArtifacts(id)
     }
-    class ManagedPiAdapter
+    class PiAdapter
     class ACPAdapter
     class RuntimeTransport
     class DirectLocalRuntimeTransport
@@ -353,22 +353,22 @@ classDiagram
       +cancel(commandId)
       +reconcile(commandId)
     }
-    class ManagedPiDriver
+    class PiDriver
     class ACPDriver
-    class ManagedPi
+    class Pi
     class ExternalHarness
-    RuntimeAdapter <|-- ManagedPiAdapter
+    RuntimeAdapter <|-- PiAdapter
     RuntimeAdapter <|-- ACPAdapter
-    ManagedPiAdapter --> RuntimeTransport
+    PiAdapter --> RuntimeTransport
     ACPAdapter --> RuntimeTransport
     RuntimeTransport <|-- DirectLocalRuntimeTransport
     RuntimeTransport <|-- RemoteRuntimeGatewayTransport
     DirectLocalRuntimeTransport --> RuntimeDriver
     RemoteRuntimeGatewayTransport --> RuntimeGateway
     RuntimeGateway --> RuntimeDriver
-    RuntimeDriver <|-- ManagedPiDriver
+    RuntimeDriver <|-- PiDriver
     RuntimeDriver <|-- ACPDriver
-    ManagedPiDriver --> ManagedPi
+    PiDriver --> Pi
     ACPDriver --> ExternalHarness
 ```
 
@@ -400,7 +400,7 @@ flowchart LR
         LC[(Encrypted Adea Local Content)]
         CCD[Workspace Content Key / wrapped per approved device]
         RH[Desktop Local Runtime Host]
-        MP[Managed Local Pi]
+        MP[Local Pi]
         EH[External Harnesses]
         CT[Cortana / Local Context Provider]
     end
@@ -553,8 +553,8 @@ flowchart TB
         LC[(AES-GCM Adea Local Content Files / Owner-only Device Key)]
         LCP[Local All-in-One Control Plane / Embedded SQLite Durable Queue / node:sqlite]
         RH[Local Runtime Host]
-        MPI[Managed Local Pi]
-        MPD[ManagedPiDriver]
+        MPI[Local Pi]
+        MPD[PiDriver]
         ACPD[ACPDriver]
         CPD[ContextProviderDriver]
         EXT[Claude Code / Codex / OpenCode / User Pi]
@@ -564,7 +564,7 @@ flowchart TB
     subgraph Hosted["User-Controlled VPS / local_device via adea serve"]
         HCP[VPS Local / pi-host Control Plane / SQLite / embedded queue]
         HRT[VPS Local Runtime Host]
-        HPI[Managed Pi / ACP Harnesses]
+        HPI[Pi / ACP Harnesses]
         HCT[Optional Co-located Cortana / Context Provider]
     end
     D <--> APP
@@ -685,9 +685,9 @@ flowchart LR
     subgraph Device["Paired local_device RuntimeNode: desktop or VPS"]
         HOST[Local Runtime Host]
         DR[RuntimeDriver]
-        MP[ManagedPiDriver]
+        MP[PiDriver]
         AD[ACPDriver]
-        PI[Managed Local Pi]
+        PI[Local Pi]
         EXT[External Harness]
         CT[Optional Local Context Provider]
     end

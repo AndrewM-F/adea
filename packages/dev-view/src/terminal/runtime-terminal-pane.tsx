@@ -21,6 +21,7 @@ import type { ClipboardOutcome } from './clipboard'
 import { createTerminalRuntimeConnection } from './runtime-connection'
 import { completeTerminalPath } from './path-completion'
 import { listLaunchableHarnesses } from './harness-launch'
+import { runtimeHarnessInstallPort } from '../harness-install'
 import type { TerminalAgentTools } from './adea-view'
 import { cachedShellProfiles } from './shell-profiles'
 import { reportTerminalAgent, reportTerminalCommand } from './running-agents'
@@ -383,6 +384,10 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                 scope: props.scope,
               })
             }
+            installHarness={runtimeHarnessInstallPort({
+              execute: (command) => props.runtime.execute(command),
+              scope: props.scope,
+            })}
             onNewTerminal={props.canManage === true ? props.onNewTerminal : undefined}
             onConnectionClosed={() => checkEnded(ready().terminal)}
             onReattach={reattach}

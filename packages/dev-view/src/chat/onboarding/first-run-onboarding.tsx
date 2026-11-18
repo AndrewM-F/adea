@@ -1,13 +1,16 @@
-import { For, Show, createMemo, createSignal, type JSX } from 'solid-js'
+import type { HarnessInstallStatus } from '@adea-ai/types/dev-runtime'
+import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js'
 
 import type {
   FirstRunActionKind,
   FirstRunFacts,
-  FirstRunManagedPi,
+  FirstRunHarness,
   FirstRunConversation,
 } from './index'
 import { createFirstRunController, projectFirstRun } from './index'
 import { ChatRuntimeError } from '../model/commands'
+import { createHarnessInstallController } from '../../harness-install'
+import { HarnessInstallDialog } from '../../harness-install-picker'
 import './onboarding.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Label } from '@adea-ai/ui/components/ui/label'
@@ -17,14 +20,16 @@ import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 export type FirstRunOnboardingProps = Readonly<{
   facts: FirstRunFacts
   port: Readonly<{
-    installManagedPi(): Promise<FirstRunManagedPi>
+    installHarness(harnessId: string): Promise<HarnessInstallStatus>
+    harnessInstallStatus(harnessId: string): Promise<HarnessInstallStatus>
     createConversation(request: {
       prompt: string
       idempotencyKey: string
     }): Promise<FirstRunConversation>
   }>
-  onAction(kind: Exclude<FirstRunActionKind, 'retry_install' | 'start'>): void | Promise<void>
-  onManagedPiChange?(status: FirstRunManagedPi): void
+  onAction(kind: Exclude<FirstRunActionKind, 'install_harness' | 'start'>): void | Promise<void>
+  /** A harness finished installing; the owner re-reads its facts so the launch can name it. */
+  onHarnessInstalled?(status: HarnessInstallStatus): void
   onConversation(conversation: FirstRunConversation): void
 }>
 
@@ -32,16 +37,42 @@ export type FirstRunOnboardingProps = Readonly<{
  * owner. It exposes no harness, model, or runtime configuration controls. */
 export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element {
   const [prompt, setPrompt] = createSignal('')
-  const [managedPi, setManagedPi] = createSignal<FirstRunManagedPi | undefined>()
+  const [harness, setHarness] = createSignal<FirstRunHarness | undefined>()
+  const [installed, setInstalled] = createSignal<ReadonlySet<string>>(new Set())
+  const [picking, setPicking] = createSignal(false)
+  const installer = createHarnessInstallController(
+    {
+      install: (id) => props.port.installHarness(id),
+      status: (id) => props.port.harnessInstallStatus(id),
+    },
+    {
+      onReady: (status) => {
+        setInstalled((current) => new Set([...current, status.harnessId]))
+        setHarness({ state: 'ready' })
+        setPicking(false)
+        props.onHarnessInstalled?.(status)
+      },
+    }
+  )
   const [authRequired, setAuthRequired] = createSignal(false)
   const [pending, setPending] = createSignal(false)
   const [notice, setNotice] = createSignal<string>()
   const facts = createMemo<FirstRunFacts>(() => ({
     ...props.facts,
     identity: authRequired() ? 'auth_required' : props.facts.identity,
-    managedPi: managedPi() ?? props.facts.managedPi,
+    harness: harness() ?? props.facts.harness,
   }))
   const state = createMemo(() => projectFirstRun(facts()))
+  // No harness on this device: the picker opens by itself, once. Not now closes it, and Choose a
+  // harness opens it again.
+  createEffect(
+    on(
+      () => facts().harness.state === 'none',
+      (none) => {
+        if (none) setPicking(true)
+      }
+    )
+  )
   const controller = createFirstRunController({
     createConversation: (request) => props.port.createConversation(request),
   })
@@ -49,20 +80,8 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
   const act = async (kind: FirstRunActionKind) => {
     if (pending()) return
     setNotice(undefined)
-    if (kind === 'retry_install') {
-      setPending(true)
-      try {
-        const status = await props.port.installManagedPi()
-        setManagedPi(status)
-        props.onManagedPiChange?.(status)
-      } catch (error) {
-        setManagedPi({
-          state: 'failed',
-          code: error instanceof ChatRuntimeError ? error.code : 'unavailable',
-        })
-      } finally {
-        setPending(false)
-      }
+    if (kind === 'install_harness') {
+      setPicking(true)
       return
     }
     if (kind === 'start') {
@@ -99,9 +118,6 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
           {state().heading}
         </Heading>
         <p class="dev-onboarding__message">{state().message}</p>
-        <p class="dev-onboarding__install" role="status" aria-live="polite">
-          {state().installStatus}
-        </p>
         <Show when={state().stage === 'compose'}>
           <Label for="dev-onboarding-prompt">Your first message</Label>
           <Textarea
@@ -134,6 +150,13 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
           </p>
         </Show>
       </section>
+      <HarnessInstallDialog
+        open={picking()}
+        onOpenChange={setPicking}
+        noHarness
+        controller={installer}
+        installed={installed()}
+      />
     </main>
   )
 }

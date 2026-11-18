@@ -13,9 +13,13 @@ import {
   createFirstRunConversationHandler,
 } from '../../src/lib/desktop-chat-host'
 
+/** A harness install that is already done, for a host whose harness is ready. */
+const readyHarness = (harnessId: string) =>
+  ({ harnessId, state: 'ready', observedAt: new Date().toISOString() }) as never
+
 const facts: FirstRunFacts = {
   identity: 'signed_in',
-  managedPi: { state: 'ready' },
+  harness: { state: 'ready' },
   modelAccess: 'provisioned',
   projectReady: true,
   agentProfileReady: true,
@@ -52,7 +56,8 @@ function mount() {
   let resolveCreate: ((conversation: FirstRunConversation) => void) | undefined
 
   const port = {
-    installManagedPi: async () => ({ state: 'ready' as const }),
+    installHarness: async (harnessId: string) => readyHarness(harnessId),
+    harnessInstallStatus: async (harnessId: string) => readyHarness(harnessId),
     createConversation: async () =>
       new Promise<FirstRunConversation>((resolve) => {
         resolveCreate = resolve

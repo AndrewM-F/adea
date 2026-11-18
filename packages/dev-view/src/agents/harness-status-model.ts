@@ -1,5 +1,5 @@
 // Pure harness-status presentation model (#400): the truthful projection of
-// HarnessRun / AcpConnection / ManagedPiStatus facts for the Agents pane.
+// HarnessRun / AcpConnection / inventory facts for the Agents pane.
 //
 // Precedence and labels are pure and component-free so tests can pin them.
 // The model never invents state: an `unknown` run renders as unknown, a
@@ -13,7 +13,6 @@ import type {
   HarnessPreference,
   HarnessRun,
   HarnessRunState,
-  ManagedPiStatus,
   RuntimeConnectionInventorySnapshot,
 } from '@adea-ai/types/dev-runtime'
 
@@ -140,7 +139,6 @@ export type InstallationDisplayState =
  */
 export function installationDisplayState(input: {
   preference: HarnessPreference | undefined
-  managedPi: Pick<ManagedPiStatus, 'state' | 'installationId'> | undefined
   installationId: string
   /** Discovered facts from the M10 inventory; absent = not installed. */
   discovered?: {
@@ -149,8 +147,6 @@ export function installationDisplayState(input: {
   }
 }): InstallationDisplayState {
   if (input.preference && !input.preference.enabled) return 'disabled'
-  const isManaged = input.managedPi?.installationId === input.installationId
-  if (isManaged) return input.managedPi!.state === 'ready' ? 'ready' : 'not_installed'
   if (!input.discovered) return 'not_installed'
   if (input.discovered.auth !== 'ready') return 'auth_required'
   if (input.discovered.health !== 'healthy') return 'unhealthy'
@@ -238,15 +234,12 @@ function workspaceChoice(
 
 /**
  * The selector's rows: every installation the backend reports (the
- * `dev.harness.inventory` read), plus the managed Pi installation when it is
- * ready and the inventory does not list it. Nothing is guessed: an empty
- * inventory is an empty list, and the managed row claims no capabilities it
- * was not reported to have.
+ * `dev.harness.inventory` read). Nothing is guessed: an empty inventory is an
+ * empty list.
  */
 export function buildHarnessInventoryRows(input: {
   inventory: Pick<RuntimeConnectionInventorySnapshot, 'items' | 'freshness'> | undefined
   preferences: readonly HarnessPreference[]
-  managedPi: Pick<ManagedPiStatus, 'state' | 'installationId' | 'executableLabel'> | undefined
   /** The device default family from `dev.harness.deviceDefault`, if set. */
   deviceDefaultFamily?: string | undefined
 }): readonly HarnessInventoryRow[] {
@@ -268,7 +261,6 @@ export function buildHarnessInventoryRows(input: {
     const choice = workspaceChoice(input.preferences, base.installationId)
     const state = installationDisplayState({
       preference: choice,
-      managedPi: input.managedPi,
       installationId: base.installationId,
       ...(base.discovered ? { discovered: base.discovered } : {}),
     })
@@ -308,24 +300,6 @@ export function buildHarnessInventoryRows(input: {
       stale: input.inventory?.freshness[index] === 'stale',
     })
   )
-  const managed = input.managedPi
-  if (
-    managed?.state === 'ready' &&
-    managed.installationId !== undefined &&
-    !items.some((entry) => entry.id === managed.installationId)
-  ) {
-    rows.unshift(
-      build({
-        installationId: managed.installationId,
-        family: 'pi',
-        name: managed.executableLabel ?? 'Pi (managed)',
-        capabilities: [],
-        blockers: [],
-        eligible: true,
-        stale: false,
-      })
-    )
-  }
   return rows
 }
 
@@ -361,8 +335,8 @@ export function storedWorkspaceDefault(
 
 /**
  * Which harness a new session in this workspace starts with, in the backend's
- * own order: workspace default, then device default, then the managed-Pi
- * fallback. A default that is not usable here is reported as unavailable,
+ * own order: workspace default, then device default, then the person's own
+ * Pi as the fallback. A default that is not usable here is reported as unavailable,
  * never substituted, and a workspace default whose installation has vanished
  * is still the workspace default (the backend keeps refusing on it).
  */
@@ -370,7 +344,6 @@ export function summarizeHarnessDefault(input: {
   rows: readonly HarnessInventoryRow[]
   preferences: readonly HarnessPreference[]
   deviceDefaultFamily?: string | undefined
-  managedPi: Pick<ManagedPiStatus, 'state' | 'installationId' | 'executableLabel'> | undefined
 }): HarnessDefaultSummary {
   const deviceRows = input.rows.filter((row) => row.isDeviceDefault)
   const deviceRow = deviceRows.find(isLaunchable) ?? deviceRows[0]
@@ -393,12 +366,7 @@ export function summarizeHarnessDefault(input: {
       ? { source: 'device', name: deviceRow.name, deviceDefaultMissing: false }
       : { source: 'none', deviceDefaultMissing: true }
   }
-  if (input.managedPi?.state === 'ready') {
-    return {
-      source: 'fallback',
-      name: input.managedPi.executableLabel ?? 'Pi (managed)',
-      deviceDefaultMissing: false,
-    }
-  }
+  const pi = input.rows.find((row) => row.family === 'pi' && isLaunchable(row))
+  if (pi) return { source: 'fallback', name: pi.name, deviceDefaultMissing: false }
   return { source: 'none', deviceDefaultMissing: false }
 }

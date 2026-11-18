@@ -6,6 +6,7 @@
 // multiline paste (bracketed), IME-safe shortcuts, raw-mode TUI pass-through,
 // per-worktree identity, and the typed fallback shell chooser. Composition
 // only — every decision lives in the tested pure modules beside this file.
+import type { HarnessInstallPort } from '../harness-install'
 import {
   createEffect,
   createMemo,
@@ -188,6 +189,8 @@ export type TerminalPaneProps = {
   completePath?: (prefix: string) => Promise<readonly { value: string; directory: boolean }[]>
   /** This machine's CLI agents, for the toolbar's launch menu. */
   listHarnesses?: () => Promise<readonly LaunchableHarness[]>
+  /** Installs a harness from the launch menu, where this surface can. */
+  installHarness?: HarnessInstallPort
   /**
    * A command to run as the terminal opens (an agent picked for a new tab), typed at the prompt
    * as the person would. Read once; `onInitialCommandSent` tells the owner not to offer it again.
@@ -1218,6 +1221,7 @@ export function TerminalPane(props: TerminalPaneProps) {
         ...(props.listHarnesses ? { listHarnesses: props.listHarnesses } : {}),
         ...(showCommandInput() && !inputBusy() ? { onLaunchHarness: launchHarness } : {}),
         ...(props.onNewTerminal ? { onNewTerminal: props.onNewTerminal } : {}),
+        ...(props.installHarness ? { installHarness: props.installHarness } : {}),
       }}
     />
   )

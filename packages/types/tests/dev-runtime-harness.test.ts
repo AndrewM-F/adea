@@ -76,18 +76,13 @@ const harnessRun = {
   version: 1,
 }
 
-const managedPiStatus = {
+const installStatus = {
   scope,
-  driverId: 'managed-pi',
-  driverVersion: '1',
-  pinnedVersion: '0.1.42',
+  harnessId: 'pi',
   state: 'ready',
   installationId,
-  resolvedVersion: '0.1.42',
-  executableIdentity: '/managed/pi',
-  executableLabel: 'managed Pi 0.1.42',
+  version: '1.5.2',
   observedAt: now,
-  generation: 2,
 }
 
 const acpConnection = {
@@ -110,9 +105,15 @@ const acpConnection = {
 }
 
 describe('dev.harness command bodies', () => {
-  test('managed Pi status/install take an empty body and their registry capabilities', () => {
-    expect(() => decodeDevCommand(command('dev.harness.managedPiStatus', {}))).not.toThrow()
-    expect(() => decodeDevCommand(command('dev.harness.managedPiInstall', {}))).not.toThrow()
+  test('install and installStatus name the harness to install', () => {
+    expect(() =>
+      decodeDevCommand(command('dev.harness.installStatus', { harnessId: 'pi' }))
+    ).not.toThrow()
+    expect(() =>
+      decodeDevCommand(command('dev.harness.install', { harnessId: 'claude-code' }))
+    ).not.toThrow()
+    expect(() => decodeDevCommand(command('dev.harness.install', {}))).toThrow()
+    expect(() => decodeDevCommand(command('dev.harness.install', { harnessId: '' }))).toThrow()
   })
 
   test('the device default takes an optional family and a version fence', () => {
@@ -183,7 +184,9 @@ describe('dev.harness command bodies', () => {
   })
 
   test('unknown body keys are rejected', () => {
-    expect(() => decodeDevCommand(command('dev.harness.managedPiStatus', { version: 2 }))).toThrow()
+    expect(() =>
+      decodeDevCommand(command('dev.harness.installStatus', { harnessId: 'pi', version: 2 }))
+    ).toThrow()
     expect(() =>
       decodeDevCommand(
         command('dev.harness.acpConnections', {
@@ -195,7 +198,7 @@ describe('dev.harness command bodies', () => {
   })
 
   test('forged capability sets are rejected', () => {
-    const forged = command('dev.harness.managedPiStatus', {})
+    const forged = command('dev.harness.installStatus', { harnessId: 'pi' })
     expect(() => decodeDevCommand({ ...forged, capabilities: ['dev.session.manage'] })).toThrow()
   })
 
@@ -313,31 +316,39 @@ describe('dev.harness success replies', () => {
     ).toThrow()
   })
 
-  test('managedPiStatus decodes strictly, including the failed state', () => {
+  test('install status decodes strictly, including installing and failed', () => {
+    expect(() => decodeDevReply(reply('dev.harness.installStatus', installStatus))).not.toThrow()
+    const { installationId: _id, version: _version, ...absent } = installStatus
     expect(() =>
-      decodeDevReply(reply('dev.harness.managedPiStatus', managedPiStatus))
+      decodeDevReply(reply('dev.harness.install', { ...absent, state: 'installing' }))
     ).not.toThrow()
-    const failed = decodeDevCommand(command('dev.harness.managedPiInstall', {}))
-    expect(failed.operation).toBe('dev.harness.managedPiInstall')
     expect(() =>
       decodeDevReply(
-        reply('dev.harness.managedPiInstall', {
-          ...managedPiStatus,
+        reply('dev.harness.install', {
+          ...absent,
           state: 'failed',
-          lastErrorCode: 'capability_unavailable',
-          lastError: 'no archive on this host',
+          lastErrorCode: 'unavailable',
+          lastError: 'the Pi installer exited with 1',
         })
       )
     ).not.toThrow()
   })
 
-  test('managedPiStatus rejects unknown keys and bogus error codes', () => {
+  test('install status rejects unknown keys, bogus states and bogus error codes', () => {
     expect(() =>
-      decodeDevReply(reply('dev.harness.managedPiStatus', { ...managedPiStatus, extra: 1 }))
+      decodeDevReply(reply('dev.harness.installStatus', { ...installStatus, extra: 1 }))
+    ).toThrow()
+    expect(() =>
+      decodeDevReply(reply('dev.harness.installStatus', { ...installStatus, state: 'resolving' }))
     ).toThrow()
     expect(() =>
       decodeDevReply(
-        reply('dev.harness.managedPiStatus', { ...managedPiStatus, lastErrorCode: 'not-a-code' })
+        reply('dev.harness.installStatus', { ...installStatus, lastErrorCode: 'not-a-code' })
+      )
+    ).toThrow()
+    expect(() =>
+      decodeDevReply(
+        reply('dev.harness.installStatus', { ...installStatus, installationId: 'not-a-uuid' })
       )
     ).toThrow()
   })
@@ -563,8 +574,8 @@ describe('dev.harness request decoders', () => {
       'dev.harness.deviceDefaultUpdate',
       'dev.harness.inventory',
       'dev.harness.inventoryRefresh',
-      'dev.harness.managedPiInstall',
-      'dev.harness.managedPiStatus',
+      'dev.harness.install',
+      'dev.harness.installStatus',
       'dev.harness.runs',
     ] as const) {
       expect(devOperationDecoders[operation]).toBeDefined()

@@ -3,9 +3,10 @@
 // Boots the real composition graph and drives the preference/launch surface
 // through the M10 gate with signed frames (fake drivers only — no real Pi
 // download, no real ACP harness):
-// - the clean-desktop root default: the person's own Pi, else the managed
-//   Pi, is the effective enabled global default before any user preference
-//   exists (owner decision), and `dev.session.launchDefault` launches it;
+// - the clean-desktop root default: the person's own Pi, once installed (from
+//   the dev view's one-click install or by hand), is the effective enabled
+//   global default before any user preference exists, and
+//   `dev.session.launchDefault` launches it; ADEA bundles no harness;
 // - discovered user-installed harnesses enter the ordering only through user
 //   action (`dev.harness.preferenceUpdate`), and an explicit default is
 //   authoritative — an unlaunchable one refuses with its typed reason instead
@@ -13,7 +14,7 @@
 // - observed run-status transitions (`dev.harness.runStatus`) follow the
 //   canonical machine: legal edges apply, illegal edges and terminal states
 //   refuse, everything is scope/resource/generation fenced;
-// - reset-to-discovered restores managed-Pi-first.
+// - reset-to-discovered restores Pi-first.
 import { describe, expect, test } from 'bun:test'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -40,7 +41,7 @@ import {
   requestNativeChatNotification,
   type NativeNotificationRequest,
 } from '../shell/src/notifications/harness-run-notifications'
-import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
+import { inventoryPiRunner, waitForPiReady } from './fixtures/pi-install'
 import type { HarnessDiscoverySource } from '../shell/src/dev-runtime/discovery/types'
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
@@ -164,11 +165,27 @@ const noopAcpDriver: AcpLaneDriver = {
   async close() {},
 }
 
+/** The id the stubbed installer records Pi under, so a test can name it before installing. */
+const PI_INSTALLATION_ID = '00000000-0000-4000-8000-0000000000f1'
+
+/** Installs Pi the way the dev view does, and waits until discovery reports it ready. */
+async function installPi(channel: {
+  execute(command: DevCommand): Promise<DevReply>
+}): Promise<void> {
+  const started = await channel.execute(
+    commandFor('dev.harness.install', SCOPE_A, { harnessId: 'pi' })
+  )
+  if (!started.ok) throw new Error(`install refused: ${started.error.message}`)
+  await waitForPiReady(() =>
+    channel.execute(commandFor('dev.harness.installStatus', SCOPE_A, { harnessId: 'pi' }))
+  )
+}
+
 type Boot = {
   authority: ReturnType<typeof createChannelAuthority>
   host(): DevRuntimeHost
   dataDir: string
-  managedPiStatus: () => ReturnType<NonNullable<DevRuntimeHost['harness']>['managedPi']['status']>
+  piStatus: () => ReturnType<NonNullable<DevRuntimeHost['harness']>['installer']['status']>
   openChannel(): Promise<{
     channelId: string
     clientCredentialId: string
@@ -223,11 +240,12 @@ async function boot(
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createTestManagedPiDriver({
+    harnessInstallRunner: inventoryPiRunner({
+      dataDir,
       scope: SCOPE_A,
-      installRoot: join(dataDir, 'managed-pi-install'),
+      installationId: PI_INSTALLATION_ID,
       ...(options.onInstall ? { onInstall: options.onInstall } : {}),
-    }),
+    }).run,
     acpDriver: noopAcpDriver,
     ...(options.publish ? { publish: options.publish } : {}),
     ...(options.discoverySources ? { discoverySources: options.discoverySources } : {}),
@@ -237,7 +255,7 @@ async function boot(
     authority,
     host: () => host,
     dataDir,
-    managedPiStatus: () => host.harness!.managedPi.status(),
+    piStatus: () => host.harness!.installer.status('pi'),
     async openChannel() {
       const handshakeReply = authority.handshake(
         {
@@ -322,19 +340,19 @@ function errorCode(reply: DevReply): string {
 }
 
 describe('harness preferences and the root default (#400)', () => {
-  test('a clean desktop resolves managed Pi as the enabled global default', async () => {
+  test('a desktop that installed Pi resolves it as the enabled global default', async () => {
     const shell = await boot()
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      const managedId = shell.managedPiStatus().installationId!
+      await installPi(channel)
+      const piId = shell.piStatus().installationId!
       const prefs = okValue(
         await channel.execute(commandFor('dev.harness.preferences', SCOPE_A, {}))
       )
       const items = prefs.items as Array<Record<string, unknown>>
       expect(items).toHaveLength(1)
       expect(items[0]).toMatchObject({
-        harnessInstallationId: managedId,
+        harnessInstallationId: piId,
         enabled: true,
         default: true,
         // Marked so the UI never presents the fallback as a user choice.
@@ -346,52 +364,99 @@ describe('harness preferences and the root default (#400)', () => {
     }
   }, 60_000)
 
-  test("the person's own Pi is the root default even when the managed Pi is ready", async () => {
+  test('installing a Pi that is already here installs nothing and answers ready', async () => {
     const ownPi = randomUUID()
-    const shell = await boot({ seedAcpInstallation: { id: ownPi, family: 'pi' } })
+    let installs = 0
+    const shell = await boot({
+      seedAcpInstallation: { id: ownPi, family: 'pi' },
+      onInstall: async () => {
+        installs += 1
+      },
+    })
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      expect(shell.managedPiStatus()).toMatchObject({ state: 'ready' })
+      const reply = okValue(
+        await channel.execute(commandFor('dev.harness.install', SCOPE_A, { harnessId: 'pi' }))
+      )
+      expect(reply).toMatchObject({ harnessId: 'pi', state: 'ready', installationId: ownPi })
+      expect(installs).toBe(0)
       const prefs = okValue(
         await channel.execute(commandFor('dev.harness.preferences', SCOPE_A, {}))
       )
       const items = prefs.items as Array<Record<string, unknown>>
       expect(items).toHaveLength(1)
       expect(items[0]).toMatchObject({ harnessInstallationId: ownPi, rootDefault: true })
-      // The Pi family reads as the person's own (seeded) installation, not the managed copy.
-      const pi = shell
-        .host()
-        .harness!.discoveredFamilies()
-        .find((family) => family.harnessId === 'pi')
-      expect(pi?.executable).toBe('/opt/homebrew/bin/claude')
     } finally {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
 
-  test('the boot warm installs the managed Pi only on a machine with no harness', async () => {
-    const withHarness = await boot({ seedAcpInstallation: { id: randomUUID() } })
-    try {
-      await withHarness.host().harness!.warmManagedPiWhenNoHarness()
-      expect(withHarness.managedPiStatus().installationId).toBeUndefined()
-    } finally {
-      rmSync(withHarness.dataDir, { recursive: true, force: true })
-    }
-    const bare = await boot()
-    try {
-      await bare.host().harness!.warmManagedPiWhenNoHarness()
-      expect(bare.managedPiStatus()).toMatchObject({ state: 'ready' })
-    } finally {
-      rmSync(bare.dataDir, { recursive: true, force: true })
-    }
-  }, 60_000)
-
-  test('launchDefault launches the managed root default and is idempotent', async () => {
+  test('a clean desktop installs nothing by itself and has no root default', async () => {
     const shell = await boot()
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+      expect(
+        okValue(
+          await channel.execute(
+            commandFor('dev.harness.installStatus', SCOPE_A, { harnessId: 'pi' })
+          )
+        )
+      ).toMatchObject({ harnessId: 'pi', state: 'absent' })
+      const prefs = okValue(
+        await channel.execute(commandFor('dev.harness.preferences', SCOPE_A, {}))
+      )
+      expect(prefs.items).toEqual([])
+    } finally {
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('a failed install reads failed with its typed reason, and Install again retries', async () => {
+    let attempts = 0
+    const shell = await boot({
+      onInstall: async () => {
+        attempts += 1
+        if (attempts === 1)
+          throw { code: 'unavailable', retryable: true, message: 'the Pi installer exited with 1' }
+      },
+    })
+    try {
+      const channel = await shell.openChannel()
+      okValue(
+        await channel.execute(commandFor('dev.harness.install', SCOPE_A, { harnessId: 'pi' }))
+      )
+      await shell.host().harness!.installer.settled()
+      expect(shell.piStatus()).toMatchObject({
+        state: 'failed',
+        lastErrorCode: 'unavailable',
+        lastError: 'the Pi installer exited with 1',
+      })
+      await installPi(channel)
+      expect(shell.piStatus()).toMatchObject({ state: 'ready', installationId: PI_INSTALLATION_ID })
+      expect(attempts).toBe(2)
+    } finally {
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('a harness ADEA has no installer for is refused, never run', async () => {
+    const shell = await boot()
+    try {
+      const channel = await shell.openChannel()
+      const refused = await channel.execute(
+        commandFor('dev.harness.install', SCOPE_A, { harnessId: 'not-a-harness' })
+      )
+      expect(errorCode(refused)).toBe('capability_unavailable')
+    } finally {
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('launchDefault launches the Pi root default and is idempotent', async () => {
+    const shell = await boot()
+    try {
+      const channel = await shell.openChannel()
+      await installPi(channel)
       const session = await createSession(shell.host(), channel)
       const launched = okValue(
         await channel.execute(
@@ -410,7 +475,7 @@ describe('harness preferences and the root default (#400)', () => {
       )
       expect(launched).toMatchObject({
         runtimeSessionId: session.id,
-        installationId: shell.managedPiStatus().installationId,
+        installationId: shell.piStatus().installationId,
         state: 'starting',
       })
       // Idempotent: the same default on a live run returns that run.
@@ -435,7 +500,7 @@ describe('harness preferences and the root default (#400)', () => {
     }
   }, 60_000)
 
-  test('with no managed Pi and no user preference the typed gap names the install remediation', async () => {
+  test('with no Pi and no user preference the typed gap names the install remediation', async () => {
     const shell = await boot()
     try {
       const channel = await shell.openChannel()
@@ -455,7 +520,10 @@ describe('harness preferences and the root default (#400)', () => {
       )
       expect(errorCode(refused)).toBe('capability_unavailable')
       if (!refused.ok) {
-        expect(refused.error.remediation?.action).toBe('dev.harness.managedPiInstall')
+        expect(refused.error.remediation).toEqual({
+          action: 'dev.harness.install',
+          parameters: { harnessId: 'pi' },
+        })
       }
       // No run record was fabricated.
       const runs = okValue(await channel.execute(commandFor('dev.harness.runs', SCOPE_A, {})))
@@ -465,14 +533,14 @@ describe('harness preferences and the root default (#400)', () => {
     }
   }, 60_000)
 
-  test('a user preference becomes the authoritative default; reset restores managed-Pi-first', async () => {
+  test('a user preference becomes the authoritative default; reset restores Pi-first', async () => {
     const installationId = randomUUID()
     const shell = await boot({
       seedAcpInstallation: { id: installationId },
     })
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+      await installPi(channel)
       const session = await createSession(shell.host(), channel)
 
       // Unknown installation refuses.
@@ -486,7 +554,7 @@ describe('harness preferences and the root default (#400)', () => {
       expect(errorCode(unknown)).toBe('not_found')
 
       // Create is addressed as version 0; setting the default clears the
-      // synthesized-managed default's role on the next resolution.
+      // synthesized Pi default's role on the next resolution.
       const created = okValue(
         await channel.execute(
           commandFor('dev.harness.preferenceUpdate', SCOPE_A, {
@@ -536,14 +604,14 @@ describe('harness preferences and the root default (#400)', () => {
       })
 
       // Reset-to-discovered clears the stored overlay: the effective page
-      // returns to managed-Pi-first and later launches use it.
+      // returns to Pi-first and later launches use it.
       const reset = okValue(
         await channel.execute(commandFor('dev.harness.preferenceReset', SCOPE_A, {}))
       )
       const resetItems = reset.items as Array<Record<string, unknown>>
       expect(resetItems).toHaveLength(1)
       expect(resetItems[0]).toMatchObject({
-        harnessInstallationId: shell.managedPiStatus().installationId,
+        harnessInstallationId: shell.piStatus().installationId,
         default: true,
       })
     } finally {
@@ -621,7 +689,7 @@ describe('harness preferences and the root default (#400)', () => {
     }
   }, 60_000)
 
-  test('a workspace-chosen non-Pi default launches with managed Pi absent and never bootstraps it', async () => {
+  test('a workspace-chosen non-Pi default launches with Pi absent and never installs it', async () => {
     const installationId = randomUUID()
     let bootstrapCalls = 0
     const shell = await boot({
@@ -632,8 +700,8 @@ describe('harness preferences and the root default (#400)', () => {
     })
     try {
       const channel = await shell.openChannel()
-      // Managed Pi is not installed on this host and is never installed here.
-      expect(shell.managedPiStatus().installationId).toBeUndefined()
+      // Pi is not installed on this host and is never installed here.
+      expect(shell.piStatus().installationId).toBeUndefined()
       const session = await createSession(shell.host(), channel)
       const preference = okValue(
         await channel.execute(
@@ -651,7 +719,7 @@ describe('harness preferences and the root default (#400)', () => {
       })
 
       // The workspace-chosen non-Pi default launches on its own authority:
-      // no managed-Pi install/ensure path is consulted or bootstrapped.
+      // no Pi install path is consulted.
       const launched = okValue(
         await channel.execute(
           commandFor(
@@ -673,7 +741,7 @@ describe('harness preferences and the root default (#400)', () => {
         state: 'starting',
       })
       expect(bootstrapCalls).toBe(0)
-      expect(shell.managedPiStatus().installationId).toBeUndefined()
+      expect(shell.piStatus().installationId).toBeUndefined()
     } finally {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
@@ -686,7 +754,7 @@ describe('harness preferences and the root default (#400)', () => {
     })
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+      await installPi(channel)
       const session = await createSession(shell.host(), channel)
       okValue(
         await channel.execute(
@@ -713,7 +781,7 @@ describe('harness preferences and the root default (#400)', () => {
           )
         )
       )
-      expect(launched.installationId).toBe(shell.managedPiStatus().installationId)
+      expect(launched.installationId).toBe(shell.piStatus().installationId)
     } finally {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
@@ -823,14 +891,14 @@ describe('preference reset-to-defaults contract (#400 residue)', () => {
     )
   }
 
-  test('scope-wide reset clears the whole stored overlay; nothing but managed-Pi-first remains', async () => {
+  test('scope-wide reset clears the whole stored overlay; nothing but Pi-first remains', async () => {
     const installationId = randomUUID()
     const shell = await boot({
       seedAcpInstallation: { id: installationId },
     })
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+      await installPi(channel)
       await expressPreferences(channel, installationId)
       expect(
         (
@@ -844,12 +912,12 @@ describe('preference reset-to-defaults contract (#400 residue)', () => {
         await channel.execute(commandFor('dev.harness.preferenceReset', SCOPE_A, {}))
       )
       const items = reset.items as Array<Record<string, unknown>>
-      // Exactly the synthesized managed root default remains: no user record
+      // Exactly the synthesized Pi root default remains: no user record
       // (enabled flag, ordering, global/project defaults, preferred model)
       // survived — those live only in the cleared overlay.
       expect(items).toHaveLength(1)
       expect(items[0]).toMatchObject({
-        harnessInstallationId: shell.managedPiStatus().installationId,
+        harnessInstallationId: shell.piStatus().installationId,
         enabled: true,
         default: true,
       })
@@ -868,9 +936,9 @@ describe('preference reset-to-defaults contract (#400 residue)', () => {
       )
       expect(recreated).toMatchObject({ version: 1, enabled: true })
 
-      // What persists: the managed installation stays ready (discovery and
+      // What persists: the Pi installation stays ready (discovery and
       // runs are never touched by a preference reset).
-      expect(shell.managedPiStatus()).toMatchObject({ state: 'ready' })
+      expect(shell.piStatus()).toMatchObject({ state: 'ready' })
       okValue(await channel.execute(commandFor('dev.harness.runs', SCOPE_A, {})))
     } finally {
       rmSync(shell.dataDir, { recursive: true, force: true })
@@ -884,7 +952,7 @@ describe('preference reset-to-defaults contract (#400 residue)', () => {
     })
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+      await installPi(channel)
       await expressPreferences(channel, installationId)
 
       const reset = okValue(
@@ -924,14 +992,14 @@ describe('preference reset-to-defaults contract (#400 residue)', () => {
     const shell = await boot()
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+      await installPi(channel)
       const reset = okValue(
         await channel.execute(commandFor('dev.harness.preferenceReset', SCOPE_A, {}))
       )
       const items = reset.items as Array<Record<string, unknown>>
       expect(items).toHaveLength(1)
       expect(items[0]).toMatchObject({
-        harnessInstallationId: shell.managedPiStatus().installationId,
+        harnessInstallationId: shell.piStatus().installationId,
         default: true,
       })
     } finally {
@@ -942,7 +1010,7 @@ describe('preference reset-to-defaults contract (#400 residue)', () => {
 
 describe('observed run status through the gate (#400)', () => {
   async function launchFirst(shell: Boot, channel: Awaited<ReturnType<Boot['openChannel']>>) {
-    await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+    await installPi(channel)
     const session = await createSession(shell.host(), channel)
     const run = okValue(
       await channel.execute(
@@ -1225,7 +1293,7 @@ describe('harness default and session override independence (#1211)', () => {
       .items as Array<Record<string, unknown>>
   }
 
-  test('a traditional-session default launches its own installation and model without managed Pi', async () => {
+  test('a traditional-session default launches its own installation and model without Pi', async () => {
     const traditional = randomUUID()
     let bootstrapCalls = 0
     const shell = await boot({
@@ -1265,8 +1333,8 @@ describe('harness default and session override independence (#1211)', () => {
         installationId: traditional,
         modelId: 'traditional-model-a',
       })
-      // Managed Pi was never installed and never became the launch target.
-      expect(shell.managedPiStatus().installationId).toBeUndefined()
+      // Pi was never installed and never became the launch target.
+      expect(shell.piStatus().installationId).toBeUndefined()
       expect(bootstrapCalls).toBe(0)
     } finally {
       rmSync(shell.dataDir, { recursive: true, force: true })
@@ -1280,8 +1348,8 @@ describe('harness default and session override independence (#1211)', () => {
     })
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      const managed = shell.managedPiStatus().installationId as string
+      await installPi(channel)
+      const pi = shell.piStatus().installationId as string
       okValue(
         await channel.execute(
           commandFor('dev.harness.preferenceUpdate', SCOPE_A, {
@@ -1303,7 +1371,7 @@ describe('harness default and session override independence (#1211)', () => {
             {
               runtimeSessionId: overrideSession.id,
               expectedGeneration: overrideSession.generation,
-              harnessInstallationId: managed,
+              harnessInstallationId: pi,
               agentProfileId: 'profile-1',
               agentProfileVersion: 1,
               modelId: 'pi-override-model',
@@ -1312,7 +1380,7 @@ describe('harness default and session override independence (#1211)', () => {
           )
         )
       )
-      expect(override).toMatchObject({ installationId: managed, modelId: 'pi-override-model' })
+      expect(override).toMatchObject({ installationId: pi, modelId: 'pi-override-model' })
       expect(await preferenceRecords(channel)).toEqual(before)
 
       // Model-only launch: the default harness with an explicit model. The
@@ -1360,15 +1428,15 @@ describe('harness default and session override independence (#1211)', () => {
     }
   }, 60_000)
 
-  test('switching the default keeps each harness model; a disabled default never lends its model to the root default', async () => {
+  test('switching the default keeps each harness model; a disabled default never lends its model or launches', async () => {
     const traditional = randomUUID()
     const shell = await boot({
       seedAcpInstallation: { id: traditional },
     })
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
-      const managed = shell.managedPiStatus().installationId as string
+      await installPi(channel)
+      const pi = shell.piStatus().installationId as string
       okValue(
         await channel.execute(
           commandFor('dev.harness.preferenceUpdate', SCOPE_A, {
@@ -1378,21 +1446,21 @@ describe('harness default and session override independence (#1211)', () => {
           })
         )
       )
-      // The managed harness gets its own explicit model without becoming the default.
+      // Pi gets its own explicit model without becoming the default.
       okValue(
         await channel.execute(
           commandFor('dev.harness.preferenceUpdate', SCOPE_A, {
-            installationId: managed,
+            installationId: pi,
             expectedVersion: 0,
             patch: { enabled: true, modelId: 'pi-model-m' },
           })
         )
       )
-      // Making managed the default clears the other default flag only.
+      // Making Pi the default clears the other default flag only.
       okValue(
         await channel.execute(
           commandFor('dev.harness.preferenceUpdate', SCOPE_A, {
-            installationId: managed,
+            installationId: pi,
             expectedVersion: 1,
             patch: { default: true },
           })
@@ -1405,7 +1473,7 @@ describe('harness default and session override independence (#1211)', () => {
         default: false,
         modelId: 'traditional-model-a',
       })
-      expect(byInstallation(managed)).toMatchObject({ default: true, modelId: 'pi-model-m' })
+      expect(byInstallation(pi)).toMatchObject({ default: true, modelId: 'pi-model-m' })
 
       // The new default launches with its own model, never the old one.
       const newDefault = await createSession(shell.host(), channel)
@@ -1424,37 +1492,34 @@ describe('harness default and session override independence (#1211)', () => {
           )
         )
       )
-      expect(launchedNew).toMatchObject({ installationId: managed, modelId: 'pi-model-m' })
+      expect(launchedNew).toMatchObject({ installationId: pi, modelId: 'pi-model-m' })
 
-      // Disabling the explicit default falls back to the managed root default,
-      // which has no model of its own: neither stored model crosses over.
+      // Disabling the explicit default leaves no default: a disabled Pi is never the root default
+      // either, so the launch refuses typed and no stored model crosses over to anything.
       okValue(
         await channel.execute(
           commandFor('dev.harness.preferenceUpdate', SCOPE_A, {
-            installationId: managed,
+            installationId: pi,
             expectedVersion: 2,
             patch: { enabled: false },
           })
         )
       )
       const fallbackSession = await sessionOnly(channel)
-      const fallback = okValue(
-        await channel.execute(
-          commandFor(
-            'dev.session.launchDefault',
-            SCOPE_A,
-            {
-              runtimeSessionId: fallbackSession.id,
-              expectedGeneration: fallbackSession.generation,
-              agentProfileId: 'profile-1',
-              agentProfileVersion: 1,
-            },
-            { resource: sessionResource(fallbackSession) }
-          )
+      const refused = await channel.execute(
+        commandFor(
+          'dev.session.launchDefault',
+          SCOPE_A,
+          {
+            runtimeSessionId: fallbackSession.id,
+            expectedGeneration: fallbackSession.generation,
+            agentProfileId: 'profile-1',
+            agentProfileVersion: 1,
+          },
+          { resource: sessionResource(fallbackSession) }
         )
       )
-      expect(fallback.installationId).toBe(managed)
-      expect(fallback).not.toHaveProperty('modelId')
+      expect(errorCode(refused)).toBe('capability_unavailable')
     } finally {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
@@ -1538,7 +1603,7 @@ describe('device-wide default harness', () => {
     try {
       seedInventoryConnection(shell.dataDir, SCOPE_A, { id: codex, family: 'codex' })
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+      await installPi(channel)
       const session = await createSession(shell.host(), channel)
 
       okValue(
@@ -1549,7 +1614,7 @@ describe('device-wide default harness', () => {
           })
         )
       )
-      // The managed Pi root default yields: the effective list is empty.
+      // The Pi root default yields: the effective list is empty.
       const effective = okValue(
         await channel.execute(commandFor('dev.harness.preferences', SCOPE_A, {}))
       )
@@ -1591,7 +1656,7 @@ describe('device-wide default harness', () => {
     const shell = await boot()
     try {
       const channel = await shell.openChannel()
-      await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+      await installPi(channel)
       const session = await createSession(shell.host(), channel)
       okValue(
         await channel.execute(

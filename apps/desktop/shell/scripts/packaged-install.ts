@@ -8,7 +8,7 @@
 // manifest — the manifest never describes an artifact the bundle does not
 // contain). A `managed-data-dir` label is data-dir-relative under the
 // owner-only data root: the artifact is installed at runtime by its owning
-// lifecycle (the managed Pi driver) and may truthfully be ABSENT — absence is
+// lifecycle (the Cortana add-on) and may truthfully be ABSENT — absence is
 // a typed resolution state, never a failure and never fabricated as present.
 //
 //
@@ -25,25 +25,11 @@ import {
 } from '../src/supervision/component-manifest'
 import type { ComponentCommand } from '../src/supervision/process-adapter'
 import { selectDevAppBundle } from './packaged-bundle-selection'
-import {
-  MANAGED_PI_PINNED_EXECUTABLE_SHA256,
-  MANAGED_PI_PINNED_VERSION,
-} from '../src/dev-runtime/harness/managed-pi-driver'
 
 /** Bundle-relative label of the bundled Bun runtime. */
 export const BUN_INSTALL_LABEL = 'Contents/MacOS/bun'
 /** Bundle-relative label of the packaged app launcher binary. */
 export const LAUNCHER_INSTALL_LABEL = 'Contents/MacOS/launcher'
-
-/** The managed Pi's manifest component id (#185 follow-up). It mirrors the
- *  driver's own identity (`MANAGED_PI_DRIVER_ID`) so the supervision surface
- *  and the install lifecycle name the same thing. */
-export const MANAGED_PI_COMPONENT_ID = 'managed-pi'
-/** Data-dir-relative install label of the managed Pi executable. Derived
- *  from the driver's default install root
- *  (`<dataDir>/dev-runtime/harness/managed-pi/<pinned version>/pi`); if the
- *  driver's install root is ever overridden, this label moves with it. */
-export const MANAGED_PI_INSTALL_LABEL = `dev-runtime/harness/managed-pi/${MANAGED_PI_PINNED_VERSION}/${process.platform === 'win32' ? 'pi.exe' : 'pi'}`
 
 export type InstallResolution =
   | { ok: true; label: string; absolutePath: string; bytes: number; digestSha256: string }
@@ -170,14 +156,6 @@ export function resolveDataDirInstall(
   }
 }
 
-/** The managed Pi component's data-dir resolution against the shell's data
- *  root, with the driver's pinned digest as the expected one. */
-export function resolveManagedPiInstall(dataDir: string): DataDirInstallResolution {
-  return resolveDataDirInstall(dataDir, MANAGED_PI_INSTALL_LABEL, {
-    expectedDigest: MANAGED_PI_PINNED_EXECUTABLE_SHA256,
-  })
-}
-
 /** Finds the Electrobun-built .app under the shell build directory, or null
  *  when the packaged lane has not built yet.
  *
@@ -227,62 +205,18 @@ export function readPackagedIdentity(appBundle: string): PackagedIdentity {
   return { appBundle: resolve(appBundle), version, channel, resolutions: [] }
 }
 
-/** The managed Pi manifest component from the driver's build-time pin (#185
- *  follow-up). Shared by the packaged manifest and the smoke's dev fallback
- *  manifest so both describe the same component. */
-export function managedPiComponentSpec(): ComponentSpec {
-  return {
-    id: MANAGED_PI_COMPONENT_ID,
-    product: 'Managed Pi runtime (driver-installed at the pinned version)',
-    version: MANAGED_PI_PINNED_VERSION,
-    platform:
-      process.platform === 'darwin' || process.platform === 'linux' || process.platform === 'win32'
-        ? process.platform
-        : 'universal',
-    arch: process.arch === 'arm64' || process.arch === 'x64' ? process.arch : 'universal',
-    // The executable has its own digest, distinct from its containing distribution archive.
-    digestSha256: MANAGED_PI_PINNED_EXECUTABLE_SHA256,
-    signature: 'c2ln',
-    compatibility: { minAppVersion: '0.1.0', maxAppVersion: '99.0.0' },
-    installLocation: MANAGED_PI_INSTALL_LABEL,
-    installKind: 'managed-data-dir',
-    dataLocation: 'dev-runtime/harness/managed-pi',
-    startupPhase: 1,
-    dependsOn: [],
-    healthProbe: { kind: 'process', intervalMs: 15_000, unhealthyAfterMs: 45_000 },
-    // The managed Pi registers with no adoption protocol: the driver owns
-    // install and the launch path, so there is nothing for the engine's
-    // sidecar handshake to adopt. Null is the truthful declaration.
-    protocol: null,
-    rollbackTargetVersion: null,
-    // Installed lazily by the driver's boot warm; never gates readiness.
-    required: false,
-  }
-}
-
 /**
  * Resolves the REAL packaged components: every `bundled` component's install
  * label is resolved through `resolveInstallLocation`, the artifact digest is
  * the actual SHA-256 of the bundled bytes, and a label that fails resolution
  * fails the build — the manifest never describes an artifact the bundle does
- * not contain. A `managed-data-dir` component is registered from its
- * build-time pin and is NOT resolved here (its artifact lives under the data
- * root, installed by its owning lifecycle; see `resolveManagedPiInstall`).
+ * not contain.
  *
  * Components:
  * - `app-shell`: the Electrobun launcher binary. Resolved and digested only —
  *   starting a GUI app binary is not part of the headless evidence lane, so
  *   it stays an optional, never-started component (optional components never
  *   gate baseline readiness).
- * - `managed-pi`: the driver-installed managed Pi runtime (#185 follow-up).
- *   The manifest carries the driver's build-time pin (version + archive
- *   digest); the driver keeps install ownership (the engine observes/starts
- *   per policy, it never installs), the install location resolves with
- *   truthful-absence semantics against the data root, and the health probe
- *   is the process probe over the engine's own launch of the installed
- *   executable. Before the first successful ensure the component is
- *   truthfully absent and a start fails typed (`spawn_failed`) — the engine
- *   holds and reports it, never fabricates state.
  */
 export function resolvePackagedComponents(appBundle: string): {
   specs: ComponentSpec[]
@@ -325,20 +259,12 @@ export function resolvePackagedComponents(appBundle: string): {
       rollbackTargetVersion: null,
       required: false,
     },
-    managedPiComponentSpec(),
   ]
   return {
     specs,
     identity,
-    commands: (dataDir: string) => ({
-      // Resolution-only: the launcher is never started by the headless lane.
-      // The managed Pi's argv is the data-dir install label's absolute path:
-      // the engine's spawn observes the driver's install result (typed
-      // `spawn_failed` before the first ensure) — install stays the driver's.
-      [MANAGED_PI_COMPONENT_ID]: {
-        argv: [join(dataDir, MANAGED_PI_INSTALL_LABEL)],
-      },
-    }),
+    // Resolution-only: the launcher is never started by the headless lane.
+    commands: () => ({}),
   }
 }
 

@@ -37,7 +37,7 @@ import {
   writeStdinRecorder,
   type TestCore,
 } from './fixtures/real-core'
-import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
+import { testPiHostOptions, waitForPiReady } from './fixtures/pi-install'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { createMemoryStore, type MemoryStore } from '../shell/src/memory/store'
 import { MEMORY_PREAMBLE_HEADER } from '../shell/src/memory/preamble'
@@ -151,10 +151,7 @@ async function boot() {
     shellDetection: testShellDetection(recorder.shell),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createTestManagedPiDriver({
-      scope: SCOPE_A,
-      installRoot: join(dataDir, 'managed-pi-install'),
-    }),
+    ...testPiHostOptions(join(dataDir, 'pi-install')),
     memory,
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
@@ -233,7 +230,10 @@ async function sessionReady(shell: Shell, channel: Channel) {
       })
     )
   ) as unknown as { id: string; generation: number }
-  okValue(await channel.execute(commandFor('dev.harness.managedPiInstall', {})))
+  okValue(await channel.execute(commandFor('dev.harness.install', { harnessId: 'pi' })))
+  await waitForPiReady(() =>
+    channel.execute(commandFor('dev.harness.installStatus', { harnessId: 'pi' }))
+  )
   okValue(
     await channel.execute(
       commandFor('dev.terminal.create', {
@@ -259,7 +259,7 @@ async function launch(
   session: { id: string; generation: number },
   initialPrompt?: string
 ) {
-  const installationId = shell.host().harness!.managedPi.status().installationId!
+  const installationId = shell.host().harness!.installer.status('pi').installationId!
   return channel.execute(
     commandFor(
       'dev.session.launchHarness',

@@ -65,12 +65,14 @@ for (const windowSize of MAC_WINDOWS) {
       await expectNoPageOverflow(page)
     })
 
-    test('the agent install gate keeps its action on screen', async ({ page }) => {
+    test('the harness install picker keeps its actions on screen', async ({ page }) => {
       await mountFirstRun(page, 'absent')
-      await expect(page.getByRole('heading', { name: 'Preparing your agent' })).toBeVisible({
+      const picker = page.getByRole('dialog')
+      await expect(picker.getByRole('button', { name: 'Install Pi' })).toBeVisible({
         timeout: 30_000,
       })
-      await expectPressable(page, page.getByRole('button', { name: 'Install agent' }))
+      await expectPressable(page, picker.getByRole('button', { name: 'Install Claude Code' }))
+      await expectPressable(page, picker.getByRole('button', { name: 'Not now' }))
       await expectNoPageOverflow(page)
     })
 

@@ -1,7 +1,7 @@
 import type {
-  DevErrorCode,
+  HarnessInstallStatus,
   HarnessPreference,
-  ManagedPiStatus,
+  RuntimeConnectionInventorySnapshot,
   Scope,
 } from '@adea-ai/types/dev-runtime'
 
@@ -12,15 +12,14 @@ import type { ChatConversationModel } from '../model'
 
 export type FirstRunIdentity = 'choice' | 'loading' | 'guest' | 'signed_in' | 'auth_required'
 export type FirstRunModelAccess = 'unknown' | 'none' | 'byok' | 'provisioned' | 'free-tier'
-export type FirstRunManagedPi = Readonly<{
-  state: 'absent' | 'resolving' | 'installing' | 'ready' | 'failed'
-  code?: DevErrorCode
-  /** Diagnostic detail stays in the host; never render it in onboarding. */
-  detail?: string
-}>
+/**
+ * Whether this device has a harness to run the conversation on. ADEA bundles none: with none
+ * installed, first run offers the install picker (Claude Code, Codex, Pi, and more).
+ */
+export type FirstRunHarness = Readonly<{ state: 'checking' | 'none' | 'ready' }>
 export type FirstRunFacts = Readonly<{
   identity: FirstRunIdentity
-  managedPi: FirstRunManagedPi
+  harness: FirstRunHarness
   modelAccess: FirstRunModelAccess
   projectReady: boolean
   /** A project has a repository but no ready session worktree yet (e.g. just created). */
@@ -30,8 +29,7 @@ export type FirstRunFacts = Readonly<{
 export type FirstRunActionKind =
   | 'guest'
   | 'sign_in'
-  | 'retry_install'
-  | 'update_app'
+  | 'install_harness'
   | 'retry_access'
   | 'add_project'
   | 'new_session'
@@ -39,42 +37,25 @@ export type FirstRunActionKind =
   | 'start'
 export type FirstRunAction = Readonly<{ kind: FirstRunActionKind; label: string }>
 export type FirstRunProjection = Readonly<{
-  stage: 'identity' | 'managed_pi' | 'model_access' | 'project' | 'agent' | 'compose'
+  stage: 'identity' | 'harness' | 'model_access' | 'project' | 'agent' | 'compose'
   heading: string
   message: string
-  installStatus: string
   actions: readonly FirstRunAction[]
   busy: boolean
 }>
 
 const action = (kind: FirstRunActionKind, label: string): FirstRunAction => ({ kind, label })
 
-function managedPiInstallStatus(managedPi: FirstRunManagedPi): string {
-  switch (managedPi.state) {
-    case 'ready':
-      return 'Your agent is ready.'
-    case 'resolving':
-      return 'Preparing your agent installation…'
-    case 'installing':
-      return 'Your agent is installing in the background…'
-    case 'failed':
-      return 'Your agent needs attention.'
-    case 'absent':
-      return 'Your agent is not installed yet.'
-  }
-}
-
 /** One primary recovery action per blocking state. The typed host diagnostic is
  * deliberately reduced to safe, human-readable copy. */
 export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
-  const installStatus = managedPiInstallStatus(facts.managedPi)
   const projection = (
     stage: FirstRunProjection['stage'],
     heading: string,
     message: string,
     actions: readonly FirstRunAction[],
     busy = false
-  ): FirstRunProjection => ({ stage, heading, message, installStatus, actions, busy })
+  ): FirstRunProjection => ({ stage, heading, message, actions, busy })
 
   if (facts.identity === 'loading')
     return projection(
@@ -120,29 +101,21 @@ export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
       true
     )
 
-  if (facts.managedPi.state === 'absent')
-    return projection('managed_pi', 'Preparing your agent', 'Install the managed agent to start.', [
-      action('retry_install', 'Install agent'),
-    ])
-  if (facts.managedPi.state === 'resolving' || facts.managedPi.state === 'installing')
-    return projection('managed_pi', 'Preparing your agent', installStatus, [], true)
-  if (facts.managedPi.state === 'failed') {
-    const updateRequired =
-      facts.managedPi.code === 'incompatible' ||
-      facts.managedPi.code === 'corrupt_state' ||
-      facts.managedPi.code === 'capability_unavailable' ||
-      facts.managedPi.code === 'limit_exceeded'
+  if (facts.harness.state === 'checking')
     return projection(
-      'managed_pi',
-      'Your agent needs attention',
-      updateRequired ? 'Update ADEA to install the agent.' : 'Agent install failed. Try again.',
-      [
-        updateRequired
-          ? action('update_app', 'Check for app update')
-          : action('retry_install', 'Try installation again'),
-      ]
+      'harness',
+      'Checking for a harness',
+      'Looking for coding agents on this device.',
+      [],
+      true
     )
-  }
+  if (facts.harness.state === 'none')
+    return projection(
+      'harness',
+      'Install a harness to start',
+      'Sessions run on a coding agent on this device.',
+      [action('install_harness', 'Choose a harness')]
+    )
 
   if (!facts.projectReady && facts.repositoryReady)
     return projection('project', 'Start a session', 'Conversations run in a session worktree.', [
@@ -217,12 +190,11 @@ export type FirstRunLaunchContext = Readonly<{
   modelId?: string
 }>
 
-export function managedPiStatusForOnboarding(status: ManagedPiStatus): FirstRunManagedPi {
-  return {
-    state: status.state,
-    ...(status.lastErrorCode !== undefined ? { code: status.lastErrorCode } : {}),
-    ...(status.lastError !== undefined ? { detail: status.lastError } : {}),
-  }
+/** Ready when discovery lists any harness on this device (one needing sign-in says so at launch). */
+export function harnessForOnboarding(
+  inventory: Pick<RuntimeConnectionInventorySnapshot, 'items'>
+): FirstRunHarness {
+  return { state: inventory.items.length > 0 ? 'ready' : 'none' }
 }
 
 /** Host command adapter. Onboarding never selects a harness or model: the
@@ -235,24 +207,32 @@ export function createFirstRunRuntimePort(
 ) {
   const execute = async <T>(
     operation:
-      | 'dev.harness.managedPiStatus'
-      | 'dev.harness.managedPiInstall'
+      | 'dev.harness.inventory'
+      | 'dev.harness.inventoryRefresh'
+      | 'dev.harness.install'
+      | 'dev.harness.installStatus'
       | 'dev.harness.preferenceReset',
     body: Record<string, unknown> = {}
   ): Promise<T> =>
     executeChatCommand<T>(runtime as DevRuntimeService, buildDevCommand({ operation, scope, body }))
   return {
-    async readManagedPi(): Promise<FirstRunManagedPi> {
-      return managedPiStatusForOnboarding(
-        await execute<ManagedPiStatus>('dev.harness.managedPiStatus')
+    /** Reads the inventory, scanning once when it is empty (a device that never scanned). */
+    async readHarness(): Promise<FirstRunHarness> {
+      const first = harnessForOnboarding(
+        await execute<RuntimeConnectionInventorySnapshot>('dev.harness.inventory')
+      )
+      if (first.state === 'ready') return first
+      return harnessForOnboarding(
+        await execute<RuntimeConnectionInventorySnapshot>('dev.harness.inventoryRefresh')
       )
     },
-    async installManagedPi(): Promise<FirstRunManagedPi> {
-      return managedPiStatusForOnboarding(
-        await execute<ManagedPiStatus>('dev.harness.managedPiInstall')
-      )
+    installHarness(harnessId: string): Promise<HarnessInstallStatus> {
+      return execute<HarnessInstallStatus>('dev.harness.install', { harnessId })
     },
-    async resetToManagedDefault(): Promise<readonly HarnessPreference[]> {
+    harnessInstallStatus(harnessId: string): Promise<HarnessInstallStatus> {
+      return execute<HarnessInstallStatus>('dev.harness.installStatus', { harnessId })
+    },
+    async resetToDefault(): Promise<readonly HarnessPreference[]> {
       const page = await execute<{ items: readonly HarnessPreference[] }>(
         'dev.harness.preferenceReset'
       )

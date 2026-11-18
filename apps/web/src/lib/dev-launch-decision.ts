@@ -25,7 +25,7 @@ import { DEVICE_LEAD_PROFILE_PIN, HARNESS_EFFORT_LABELS, offeredEffortLevels } f
 
 /**
  * The families a machine can launch. Auto prefers them in the order the person arranged in
- * Settings › Providers, which starts as managed Pi first.
+ * Settings › Providers, which starts with Pi first.
  */
 const FAMILY_ORDER = harnessFamilyOrder
 /** The launchable families in the person's order; any family the order lacks follows in the default. */

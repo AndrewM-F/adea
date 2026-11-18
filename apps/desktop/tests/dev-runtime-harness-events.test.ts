@@ -35,7 +35,7 @@ import {
   type DesktopIdentityVerifier,
 } from '../shell/src/dev-runtime/channel/identity'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
-import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
+import { testPiHostOptions, waitForPiReady } from './fixtures/pi-install'
 import {
   createSessionEventLog,
   MAX_EVENTS_PER_SESSION,
@@ -542,10 +542,7 @@ async function boot(): Promise<Boot> {
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createTestManagedPiDriver({
-      scope: SCOPE_A,
-      installRoot: join(dataDir, 'managed-pi-install'),
-    }),
+    ...testPiHostOptions(join(dataDir, 'pi-install')),
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
   return {
@@ -625,7 +622,10 @@ async function sessionWithRun(shell: Boot, channel: Awaited<ReturnType<Boot['ope
       })
     )
   ) as unknown as { id: string; generation: number }
-  await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {}))
+  okValue(await channel.execute(commandFor('dev.harness.install', SCOPE_A, { harnessId: 'pi' })))
+  await waitForPiReady(() =>
+    channel.execute(commandFor('dev.harness.installStatus', SCOPE_A, { harnessId: 'pi' }))
+  )
   okValue(
     await channel.execute(
       commandFor(

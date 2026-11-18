@@ -371,7 +371,7 @@ export type CcusageHostInput = Readonly<{
   now?: () => number
   /** The machine's IANA zone; reports group days in it unless a request names another. */
   defaultTimezone?: () => string
-  /** Extra pi-agent session folders (`--pi-path`), e.g. a managed Pi outside ~/.pi. */
+  /** Extra pi-agent session folders (`--pi-path`), e.g. a Pi agent dir outside ~/.pi. */
   piSessionDirs?: () => readonly string[]
   /** Called after the opt-in changes, e.g. so Agents & usage drops its cached ccusage rows. */
   onEnabledChange?: (enabled: boolean) => void

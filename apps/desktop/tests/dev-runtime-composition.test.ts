@@ -378,9 +378,9 @@ describe('dev runtime composition', () => {
         'dev.session.unarchive',
         'dev.session.delete',
         'dev.session.rename',
-        // #31/#32 harness substrate: managed Pi, ACP lane, and run status.
-        'dev.harness.managedPiStatus',
-        'dev.harness.managedPiInstall',
+        // Harness substrate: one-click install, ACP lane, and run status.
+        'dev.harness.installStatus',
+        'dev.harness.install',
         'dev.harness.acpConnect',
         'dev.harness.acpConnections',
         'dev.harness.acpClose',
@@ -462,16 +462,13 @@ describe('dev runtime composition', () => {
       )
       // No Core: terminal stays typed-unavailable, not unknown.
       expect(typedUnavailable.some((operation) => operation.startsWith('dev.terminal.'))).toBe(true)
-      // #31/#32: the harness substrate registers on a verified scope, and a
-      // clean desktop reports truthful managed-Pi absence (no fabricated
-      // installation, no manual Pi step required to reach `ready`).
+      // The harness substrate registers on a verified scope, and a clean
+      // desktop reports Pi truthfully absent: nothing is bundled or installed
+      // until the person installs it.
       const harness = shell.currentHost().harness
       expect(harness).toBeDefined()
-      expect(harness!.commands).toContain('dev.harness.managedPiInstall')
-      expect(harness!.managedPi.status()).toMatchObject({
-        state: 'absent',
-        pinnedVersion: harness!.managedPi.pinnedVersion,
-      })
+      expect(harness!.commands).toContain('dev.harness.install')
+      expect(harness!.installer.status('pi')).toMatchObject({ harnessId: 'pi', state: 'absent' })
     } finally {
       rmSync(shell.dataDir, { recursive: true, force: true })
     }

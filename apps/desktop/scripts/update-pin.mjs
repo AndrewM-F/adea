@@ -3,14 +3,12 @@
 // the checksums together. Renovate runs it as a post-upgrade task right after it edits the
 // version (renovate.json, customManagers); a person can run it by hand too:
 //
-//   node apps/desktop/scripts/update-pin.mjs <herdr-core|pi-host|managed-pi> [--check]
+//   node apps/desktop/scripts/update-pin.mjs <herdr-core|pi-host> [--check]
 //
 // Every checksum is computed from the downloaded artifact and cross-checked against the upstream's
 // own published checksum where one exists (the release feed's sha256 for Herdr Core). ccusage is
 // not here: it is a normal npm package.json + bun.lock that Renovate bumps natively. Nothing is trusted that both sides do not agree on. `--check` changes
 // nothing and exits non-zero when the pin's checksums do not match its version (the CI gate).
-//
-// Managed Pi verifies all standalone archives against the official SHA256SUMS before updating any pin.
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -18,7 +16,6 @@ import { fileURLToPath } from 'node:url'
 
 const shellRoot = join(dirname(dirname(fileURLToPath(import.meta.url))), 'shell')
 const PINS = {
-  'managed-pi': join(shellRoot, 'src', 'dev-runtime', 'harness', 'managed-pi-pin.json'),
   'herdr-core': join(shellRoot, 'src', 'herdr-core', 'pin.json'),
   'pi-host': join(shellRoot, 'src', 'pi-device', 'pi-host-pin.json'),
 }
@@ -77,10 +74,6 @@ export async function piHostChecksum(pin, fetchImpl = fetch) {
 }
 
 const UPDATERS = {
-  'managed-pi': async (pin, fetchImpl) => {
-    const { managedPiChecksums } = await import('./update-managed-pi.mjs')
-    return managedPiChecksums(pin, fetchImpl)
-  },
   'herdr-core': herdrCoreChecksums,
   'pi-host': piHostChecksum,
 }
@@ -90,21 +83,9 @@ export async function updatePin(name, { check = false, fetchImpl = fetch } = {})
   if (!path) throw new Error(`Unknown pin ${name}; expected one of ${Object.keys(PINS).join(', ')}`)
   const current = JSON.parse(readFileSync(path, 'utf8'))
   const next = await UPDATERS[name](current, fetchImpl)
-  const releasePath = join(dirname(shellRoot), 'release-config.json')
-  let release
-  let nextRelease
-  if (name === 'managed-pi') {
-    release = JSON.parse(readFileSync(releasePath, 'utf8'))
-    const { managedPiOfflineReads } = await import('./update-managed-pi.mjs')
-    nextRelease = managedPiOfflineReads(release, next)
-  }
-  const pinSame = JSON.stringify(next) === JSON.stringify(current)
-  const releaseSame =
-    release === undefined || JSON.stringify(release) === JSON.stringify(nextRelease)
-  const same = pinSame && releaseSame
+  const same = JSON.stringify(next) === JSON.stringify(current)
   if (check) return { path, same }
-  if (!pinSame) writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`)
-  if (!releaseSame) writeFileSync(releasePath, `${JSON.stringify(nextRelease, null, 2)}\n`)
+  if (!same) writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`)
   return { path, same }
 }
 

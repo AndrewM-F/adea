@@ -41,7 +41,7 @@ type ComponentProtocol = {
  *   never describes an artifact the bundle does not contain.
  * - `managed-data-dir` — the label is data-dir-relative under the owner-only
  *   data root; the artifact is installed at runtime by its owning lifecycle
- *   (the managed Pi driver) and may truthfully be ABSENT at boot. Absence is
+ *   (the Cortana add-on) and may truthfully be ABSENT at boot. Absence is
  *   a typed resolution state, never a boot failure and never fabricated as
  *   present; the manifest carries the build-time pin (version + digest) the
  *   owning lifecycle installs.

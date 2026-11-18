@@ -100,8 +100,6 @@ function fakeRuntime(world: World) {
             version: 1,
             observedAt: '2026-10-13T12:00:00Z',
           })
-        case 'dev.harness.managedPiStatus':
-          return ok({ scope: SCOPE, state: 'absent' })
         case 'dev.harness.preferenceUpdate': {
           const body = command.body as {
             installationId: string

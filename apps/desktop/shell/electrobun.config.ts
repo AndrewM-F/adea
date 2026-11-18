@@ -60,11 +60,6 @@ export default {
       // for the build's platform, staged and checksum-verified by
       // apps/desktop/scripts/herdr-core.mjs (src/herdr-core/pin.json).
       'build/herdr-core': 'herdr-core',
-      // The managed agent archive at the driver's pin. The driver installs
-      // it from Contents/Resources/app/managed-pi before trying the network,
-      // so a fresh install works offline and without a release endpoint.
-      // Bump this file with MANAGED_PI_PINNED_VERSION and its digest.
-      'build/managed-pi': 'managed-pi',
       // ccusage's pinned version and lockfile (not the binary): the Usage app installs it into
       // the data folder with this app's Bun the first time the user turns Usage on
       // (src/ccusage/install.ts). Renovate bumps both files like any npm dependency.

@@ -156,7 +156,7 @@ export function registerConnectionsRuntime(input: {
   dataDir: string
   scope: Scope
   vault: CredentialVault
-  /** Families the runtime node can launch (discovery + managed Pi). */
+  /** Families the runtime node can launch (discovery). */
   discoveredHarnesses?: () => readonly DiscoveredHarness[]
   /** Runs a harness's own CLI sign-in (harness runtime `signIn`); absent where none can run. */
   signIn?: (harnessId: 'claude-code' | 'codex') => Promise<void>

@@ -41,11 +41,7 @@ import {
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
 import { registerHarnessRuntime } from '../shell/src/dev-runtime/harness/register'
-import type {
-  ManagedPiDriver,
-  ManagedPiStatus,
-} from '../shell/src/dev-runtime/harness/managed-pi-driver'
-import { createTestManagedPiDriver } from './fixtures/managed-pi-driver'
+import { inventoryPiRunner, seedPiInventory, waitForPiReady } from './fixtures/pi-install'
 import { startTestCore, type TestCore } from './fixtures/real-core'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { commandFor, errorOf, okValue } from './fixtures/dev-runtime-commands'
@@ -53,6 +49,9 @@ import { commandFor, errorOf, okValue } from './fixtures/dev-runtime-commands'
 const SHELL_HOST = '127.0.0.1'
 const SHELL_PORT = 4803
 const SHELL_ORIGIN = `http://${SHELL_HOST}:${SHELL_PORT}`
+
+/** The id the stubbed installer records Pi under. */
+const PI_INSTALLATION_ID = '00000000-0000-4000-8000-0000000000f1'
 
 const SCOPE_A: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -110,7 +109,9 @@ async function boot(
   dataDir: string
   /** The Core terminals of this boot, newest state. */
   coreTerminals(): Array<{ address: string; argv: string[]; cwd: string; state: string }>
-  /** Replaces the installed managed Pi with a stub that exits with the code written to `exit`. */
+  /** Where the stubbed installer puts Pi. */
+  piExecutable: string
+  /** Replaces the installed Pi with a stub that exits with the code written to `exit`. */
   installStubHarness(executable: string): void
   /** Tells the stub harness to exit with this code. */
   exitHarnessWith(code: number): void
@@ -157,6 +158,7 @@ async function boot(
   const exitFile = join(dataDir, 'harness-exit')
   const reportFile = join(dataDir, 'harness-report')
 
+  const pi = inventoryPiRunner({ dataDir, scope: SCOPE_A, installationId: PI_INSTALLATION_ID })
   const host = createDevRuntimeHost({
     credentialStore: createInMemoryVaultKeyStore(),
     authority,
@@ -170,10 +172,7 @@ async function boot(
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
-    managedPi: createTestManagedPiDriver({
-      scope: SCOPE_A,
-      installRoot: join(dataDir, 'managed-pi-install'),
-    }),
+    harnessInstallRunner: pi.run,
   })
   mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
   return {
@@ -181,6 +180,7 @@ async function boot(
     authority,
     host: () => host,
     dataDir,
+    piExecutable: pi.executable,
     coreTerminals: () =>
       core
         ? [...core.host.terminals().values()].map((entry) => ({
@@ -266,14 +266,19 @@ async function sessionReady(
   ) as unknown as { id: string; generation: number }
 }
 
-async function installManagedPi(
+/** Installs Pi the way the dev view does and answers its installation id once ready. */
+async function installPi(
   channel: Awaited<ReturnType<ReturnType<typeof boot>['openChannel']>>,
   shell?: Awaited<ReturnType<typeof boot>>
-): Promise<void> {
-  okValue(await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {})))
-  // The pinned archive is a placeholder: swap in a real executable that the
-  // test can end with a chosen exit code.
-  if (shell) shell.installStubHarness(shell.host().harness!.managedPi.status().executableIdentity!)
+): Promise<string> {
+  okValue(await channel.execute(commandFor('dev.harness.install', SCOPE_A, { harnessId: 'pi' })))
+  const ready = await waitForPiReady(() =>
+    channel.execute(commandFor('dev.harness.installStatus', SCOPE_A, { harnessId: 'pi' }))
+  )
+  // The stubbed installer writes a placeholder: swap in an executable that the test can end
+  // with a chosen exit code.
+  if (shell) shell.installStubHarness(shell.piExecutable)
+  return ready.installationId
 }
 
 /** Re-fetches the canonical session (the launch bumps its generation).
@@ -341,8 +346,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await installManagedPi(channel, shell)
-      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const installationId = await installPi(channel, shell)
 
       const launched = okValue(
         await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
@@ -362,7 +366,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
       // authorized worktree root — never renderer input, never a shell.
       expect(shell.coreTerminals()).toHaveLength(1)
       const spawned = shell.coreTerminals()[0]!
-      expect(spawned.argv).toEqual([shell.host().harness!.managedPi.status().executableIdentity!])
+      expect(spawned.argv).toEqual([shell.piExecutable])
       expect(realpathSync(spawned.cwd)).toBe(realpathSync(WORKTREE_ROOT))
 
       // The run's terminal is a first-class terminal on the session.
@@ -408,8 +412,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await installManagedPi(channel, shell)
-      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const installationId = await installPi(channel, shell)
       const launched = okValue(
         await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
       ) as unknown as { id: string; terminalId: string }
@@ -456,8 +459,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await installManagedPi(channel, shell)
-      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const installationId = await installPi(channel, shell)
       const launched = okValue(
         await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
       ) as unknown as { id: string; terminalId: string }
@@ -520,8 +522,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await installManagedPi(channel, shell)
-      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const installationId = await installPi(channel, shell)
       const launched = okValue(
         await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
       ) as unknown as { id: string }
@@ -548,8 +549,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await installManagedPi(channel, shell)
-      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const installationId = await installPi(channel, shell)
       const launched = okValue(
         await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
       ) as unknown as { id: string }
@@ -566,7 +566,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
       // executable that is gone.
       const live = await currentSession(channel, session.id)
       const before = shell.host().harness!.history.list().length
-      rmSync(shell.host().harness!.managedPi.status().executableIdentity!)
+      rmSync(shell.piExecutable)
       const failed = errorOf(
         await channel.execute(launchCommand(live, installationId, { attachTerminal: true }))
       )
@@ -583,9 +583,8 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await installManagedPi(channel, shell)
-      const installationId = shell.host().harness!.managedPi.status().installationId!
-      const executable = shell.host().harness!.managedPi.status().executableIdentity!
+      const installationId = await installPi(channel, shell)
+      const executable = shell.piExecutable
 
       // Pi takes `--model` and `--thinking`; the host builds both from validated values.
       const refused = errorOf(
@@ -642,8 +641,7 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await installManagedPi(channel)
-      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const installationId = await installPi(channel)
       expect(shell.host().terminal).toBeUndefined()
       const refused = errorOf(
         await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
@@ -708,28 +706,13 @@ function registerRig(
   const spawnSeamInputs: Array<{ runtimeSessionId: string; worktreeId: string; shell: string }> = []
   const exitObservers = new Set<(notice: ExitNotice) => void>()
   const statusObservers = new Set<(notice: StatusNotice) => void>()
-  const managedPi: ManagedPiDriver = (() => {
-    const status: ManagedPiStatus = {
-      scope: SCOPE_A,
-      driverId: 'managed-pi-test',
-      driverVersion: '1',
-      pinnedVersion: '1.0.0',
-      state: 'ready',
-      installationId: '00000000-0000-4000-8000-0000000000e1',
-      resolvedVersion: '1.0.0',
-      executableIdentity: '/opt/adea/managed-pi',
-      executableLabel: 'managed-pi',
-      observedAt: new Date(nowMs).toISOString(),
-      generation: 1,
-    }
-    return {
-      driverId: 'managed-pi-test',
-      driverVersion: '1',
-      pinnedVersion: '1.0.0',
-      status: () => status,
-      ensureInstalled: () => Promise.resolve(status),
-    }
-  })()
+  const piInstallationId = '00000000-0000-4000-8000-0000000000e1'
+  seedPiInventory({
+    dataDir,
+    scope: SCOPE_A,
+    installationId: piInstallationId,
+    executable: '/opt/adea/pi',
+  })
   const providers: Partial<Record<DevOperation, (command: DevCommand) => unknown>> = {}
   const authority = {
     registerCommandProvider: (
@@ -746,7 +729,6 @@ function registerRig(
     dataDir,
     resolveSession: (id) => sessions.get(id),
     persistSession: (next) => sessions.set(next.id, next),
-    managedPi,
     now: clock,
     spawnHarnessTerminal: (request) => {
       spawnSeamInputs.push(request)
@@ -777,7 +759,7 @@ function registerRig(
         {
           runtimeSessionId: session.id,
           expectedGeneration: session.generation,
-          harnessInstallationId: managedPi.status().installationId!,
+          harnessInstallationId: piInstallationId,
           agentProfileId: 'profile-1',
           agentProfileVersion: 1,
           ...(attachTerminal ? { attachTerminal: true } : {}),
@@ -851,7 +833,7 @@ describe('observed-exit mapping discipline (#400 residue)', () => {
       expect(rig.spawnSeamInputs[0]).toMatchObject({
         runtimeSessionId: rig.session.id,
         worktreeId: WORKTREE_ID,
-        shell: '/opt/adea/managed-pi',
+        shell: '/opt/adea/pi',
       })
       rig.advanceTime(5_000)
       rig.drive('working')

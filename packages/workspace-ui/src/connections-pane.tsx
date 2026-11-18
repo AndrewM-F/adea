@@ -7,7 +7,15 @@ import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  HarnessInstallDialog,
+  createHarnessInstallController,
+  preferredHarnesses,
+} from '@adea-ai/dev-view/harness-install'
 import { For, Show, createSignal, onMount } from 'solid-js'
+
+import { HarnessMark } from './harness-mark'
 
 import { HarnessAccountsList } from './harness-accounts-list'
 import { gitHostMark, ServiceRow } from './service-mark'
@@ -30,6 +38,9 @@ type PaneState =
   | Readonly<{ kind: 'unavailable'; text: string }>
 
 type Notice = Readonly<{ tone: 'status' | 'alert'; text: string }>
+
+const installedIds = (snapshot: WorkspaceConnectionsSnapshot): ReadonlySet<string> =>
+  new Set(harnessAccountRows(snapshot).map((row) => row.harnessId))
 
 /**
  * `part` picks what this device's connections show: the harnesses (Settings › Providers) or the
@@ -127,6 +138,16 @@ export function ConnectionsPane(props: {
     ).finally(() => setUpdating(undefined))
   }
 
+  // Install from Settings: Claude Code, Codex and Pi, when missing, sit under the list with
+  // Install; Discover more opens the picker with the rest.
+  const [picking, setPicking] = createSignal(false)
+  const installer = createHarnessInstallController(
+    {
+      install: (id) => props.service!.installHarness!.install(id),
+      status: (id) => props.service!.installHarness!.status(id),
+    },
+    { onReady: () => void load() }
+  )
   return (
     <Show
       when={
@@ -187,6 +208,68 @@ export function ConnectionsPane(props: {
                   busy={busy()}
                   updating={updating()}
                   onUpdate={props.service?.updateHarness ? updateHarness : undefined}
+                />
+              </Show>
+              <Show when={props.service?.installHarness}>
+                <For
+                  each={preferredHarnesses().filter(
+                    (entry) => !installedIds(ready().snapshot).has(entry.id)
+                  )}
+                >
+                  {(entry) => (
+                    <div
+                      data-slot="harness-install-row"
+                      class="flex items-center justify-between gap-3 p-4"
+                    >
+                      <div class="flex min-w-0 items-center gap-3 text-muted-foreground">
+                        <HarnessMark harnessId={entry.id} name={entry.displayName} class="size-5" />
+                        <span class="truncate text-sm font-medium">{entry.displayName}</span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={installer.view(entry.id)?.state === 'installing'}
+                        aria-label={`Install ${entry.displayName}`}
+                        onClick={() => void installer.install(entry.id)}
+                      >
+                        {installer.view(entry.id)?.state === 'installing'
+                          ? 'Installing…'
+                          : installer.view(entry.id)?.state === 'failed'
+                            ? 'Try again'
+                            : 'Install'}
+                      </Button>
+                    </div>
+                  )}
+                </For>
+                <div class="flex flex-col gap-2 p-4">
+                  <For
+                    each={preferredHarnesses().flatMap((entry) => {
+                      const error = installer.view(entry.id)?.error
+                      return error ? [error] : []
+                    })}
+                  >
+                    {(error) => (
+                      <p class="text-sm text-destructive" role="alert">
+                        {error}
+                      </p>
+                    )}
+                  </For>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    class="self-start"
+                    onClick={() => setPicking(true)}
+                  >
+                    Discover more
+                  </Button>
+                </div>
+                <HarnessInstallDialog
+                  open={picking()}
+                  onOpenChange={setPicking}
+                  controller={installer}
+                  installed={installedIds(ready().snapshot)}
                 />
               </Show>
             </SettingsSection>

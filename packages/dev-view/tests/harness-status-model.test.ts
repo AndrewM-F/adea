@@ -112,20 +112,11 @@ describe('labels and helpers', () => {
   })
 
   test('installation display states render distinctly', () => {
-    const managedReady = { state: 'ready', installationId: 'managed-1' } as const
     const healthy = { auth: 'ready', health: 'healthy' } as const
-    expect(
-      installationDisplayState({
-        preference: undefined,
-        managedPi: managedReady,
-        installationId: 'managed-1',
-      })
-    ).toBe('ready')
     // A discovered user-managed installation renders its facts.
     expect(
       installationDisplayState({
         preference: undefined,
-        managedPi: managedReady,
         installationId: 'other',
         discovered: healthy,
       })
@@ -133,7 +124,6 @@ describe('labels and helpers', () => {
     expect(
       installationDisplayState({
         preference: undefined,
-        managedPi: managedReady,
         installationId: 'other',
         discovered: { auth: 'required', health: 'healthy' },
       })
@@ -141,16 +131,14 @@ describe('labels and helpers', () => {
     expect(
       installationDisplayState({
         preference: undefined,
-        managedPi: managedReady,
         installationId: 'other',
         discovered: { auth: 'ready', health: 'unhealthy' },
       })
     ).toBe('unhealthy')
-    // No discovered facts and not the managed install: missing, not ready.
+    // No discovered facts: missing, not ready.
     expect(
       installationDisplayState({
         preference: undefined,
-        managedPi: managedReady,
         installationId: 'other',
       })
     ).toBe('not_installed')
@@ -164,18 +152,10 @@ describe('labels and helpers', () => {
           default: false,
           version: 1,
         },
-        managedPi: undefined,
         installationId: 'x',
         discovered: healthy,
       })
     ).toBe('disabled')
-    expect(
-      installationDisplayState({
-        preference: undefined,
-        managedPi: { state: 'absent', installationId: undefined },
-        installationId: 'managed-1',
-      })
-    ).toBe('not_installed')
     for (const label of Object.values(INSTALLATION_STATE_LABELS)) {
       expect(label.length).toBeGreaterThan(0)
     }
@@ -244,20 +224,16 @@ function preference(overrides: Partial<HarnessPreference> = {}): HarnessPreferen
 const base = (items: RuntimeConnectionInventoryEntry[], extra = {}) => ({
   inventory: { items, freshness: items.map(() => 'fresh' as const) },
   preferences: [] as HarnessPreference[],
-  managedPi: undefined,
   ...extra,
 })
 
 describe('buildHarnessInventoryRows', () => {
   test('an empty or missing inventory is an empty list, never a guess', () => {
-    expect(
-      buildHarnessInventoryRows({ inventory: undefined, preferences: [], managedPi: undefined })
-    ).toEqual([])
+    expect(buildHarnessInventoryRows({ inventory: undefined, preferences: [] })).toEqual([])
     expect(
       buildHarnessInventoryRows({
         inventory: { items: [], freshness: [] },
         preferences: [],
-        managedPi: { state: 'absent', installationId: undefined, executableLabel: undefined },
       })
     ).toEqual([])
   })
@@ -328,20 +304,18 @@ describe('buildHarnessInventoryRows', () => {
     expect(other).toMatchObject({ isDeviceDefault: false, isWorkspaceDefault: false })
   })
 
-  test('the synthesized managed-Pi fallback is never shown as a workspace choice', () => {
+  test('the synthesized Pi root default is never shown as a workspace choice', () => {
     const rows = buildHarnessInventoryRows(
-      base([entry()], {
+      base([entry({ id: 'inst-pi', family: 'pi', displayName: 'Pi' }), entry()], {
         preferences: [
-          preference({ harnessInstallationId: 'managed-1', default: true, rootDefault: true }),
+          preference({ harnessInstallationId: 'inst-pi', default: true, rootDefault: true }),
         ],
-        managedPi: { state: 'ready', installationId: 'managed-1', executableLabel: 'Pi (managed)' },
       })
     )
     expect(rows[0]).toMatchObject({
-      installationId: 'managed-1',
+      installationId: 'inst-pi',
       family: 'pi',
-      name: 'Pi (managed)',
-      capabilities: [],
+      name: 'Pi',
       isWorkspaceDefault: false,
       canUseInWorkspace: true,
     })
@@ -349,30 +323,30 @@ describe('buildHarnessInventoryRows', () => {
   })
 })
 
+const summary = (
+  entries: RuntimeConnectionInventoryEntry[],
+  preferences: HarnessPreference[],
+  deviceDefaultFamily?: string
+) => {
+  const rows = buildHarnessInventoryRows({
+    inventory: { items: entries, freshness: entries.map(() => 'fresh' as const) },
+    preferences,
+    deviceDefaultFamily,
+  })
+  return summarizeHarnessDefault({ rows, preferences, deviceDefaultFamily })
+}
+
 describe('summarizeHarnessDefault', () => {
-  const managedPi = {
-    state: 'ready' as const,
-    installationId: 'managed-1',
-    executableLabel: 'Pi (managed)',
-  }
-  const summary = (
-    entries: RuntimeConnectionInventoryEntry[],
-    preferences: HarnessPreference[],
-    deviceDefaultFamily?: string
-  ) => {
-    const rows = buildHarnessInventoryRows({
-      inventory: { items: entries, freshness: entries.map(() => 'fresh' as const) },
-      preferences,
-      managedPi,
-      deviceDefaultFamily,
-    })
-    return summarizeHarnessDefault({ rows, preferences, deviceDefaultFamily, managedPi })
-  }
   const claude = entry({ id: 'inst-claude', family: 'claude-code', displayName: 'Claude Code' })
   const codex = entry()
 
-  test('with nothing chosen the managed Pi is a labelled fallback', () => {
-    expect(summary([claude], [])).toMatchObject({ source: 'fallback', name: 'Pi (managed)' })
+  test("with nothing chosen the person's own Pi is a labelled fallback", () => {
+    const pi = entry({ id: 'inst-pi', family: 'pi', displayName: 'Pi' })
+    expect(summary([claude, pi], [])).toMatchObject({ source: 'fallback', name: 'Pi' })
+  })
+
+  test('with nothing chosen and no Pi installed, nothing starts by itself', () => {
+    expect(summary([claude], [])).toEqual({ source: 'none', deviceDefaultMissing: false })
   })
 
   test('the device default applies to a workspace that has no override', () => {
@@ -453,7 +427,7 @@ describe('summarizeHarnessDefault', () => {
     ).toMatchObject({
       harnessInstallationId: 'inst-gone',
     })
-    // The synthesized managed-Pi root default and project defaults are not it.
+    // The synthesized Pi root default and project defaults are not it.
     expect(
       storedWorkspaceDefault([
         preference({ default: true, rootDefault: true }),

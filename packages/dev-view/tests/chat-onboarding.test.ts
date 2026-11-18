@@ -9,22 +9,17 @@ import {
 
 const ready: FirstRunFacts = {
   identity: 'signed_in',
-  managedPi: { state: 'ready' },
+  harness: { state: 'ready' },
   modelAccess: 'free-tier',
   projectReady: true,
   agentProfileReady: true,
 }
 
 describe('first-run onboarding', () => {
-  test('offers guest or sign-in while showing install progress', () => {
-    const state = projectFirstRun({
-      ...ready,
-      identity: 'choice',
-      managedPi: { state: 'installing' },
-    })
+  test('offers guest or sign-in before anything about harnesses', () => {
+    const state = projectFirstRun({ ...ready, identity: 'choice', harness: { state: 'none' } })
     expect(state.stage).toBe('identity')
     expect(state.actions.map((action) => action.kind)).toEqual(['guest', 'sign_in'])
-    expect(state.installStatus).toContain('installing')
   })
 
   test('identity never gates the conversation; model access governs the stage', () => {
@@ -49,26 +44,13 @@ describe('first-run onboarding', () => {
     expect(authRequired.actions.map((action) => action.kind)).toEqual(['sign_in'])
   })
 
-  test('install failures translate typed codes into one action without raw diagnostics', () => {
-    const retry = projectFirstRun({
-      ...ready,
-      managedPi: { state: 'failed', code: 'unavailable', detail: 'secret /Users/me/path' },
-    })
-    expect(retry.actions.map((action) => action.kind)).toEqual(['retry_install'])
-    expect(retry.message).not.toContain('/Users/me/path')
-
-    const incompatible = projectFirstRun({
-      ...ready,
-      managedPi: { state: 'failed', code: 'incompatible' },
-    })
-    expect(incompatible.actions.map((action) => action.kind)).toEqual(['update_app'])
-    expect(incompatible.message).toContain('Update ADEA')
-
-    const missing = projectFirstRun({
-      ...ready,
-      managedPi: { state: 'failed', code: 'capability_unavailable' },
-    })
-    expect(missing.actions.map((action) => action.kind)).toEqual(['update_app'])
+  test('a device with no harness offers the install picker, never a forced install', () => {
+    const none = projectFirstRun({ ...ready, harness: { state: 'none' } })
+    expect(none.stage).toBe('harness')
+    expect(none.heading).toBe('Install a harness to start')
+    expect(none.actions).toEqual([{ kind: 'install_harness', label: 'Choose a harness' }])
+    const checking = projectFirstRun({ ...ready, harness: { state: 'checking' } })
+    expect(checking).toMatchObject({ stage: 'harness', busy: true, actions: [] })
   })
 
   test('does not expose harness, model, or runtime choices in the ready step', () => {
@@ -112,7 +94,7 @@ describe('first-run onboarding', () => {
     }
   })
 
-  test('uses managed-Pi commands and the canonical launch without a harness pin', async () => {
+  test('reads the inventory, installs by id, and launches without a harness pin', async () => {
     const operations: string[] = []
     const calls: unknown[] = []
     const scope = {
@@ -122,14 +104,19 @@ describe('first-run onboarding', () => {
       generation: 1,
     }
     const runtime = {
-      execute: async (command: { operation: string }) => {
+      execute: async (command: { operation: string; body: unknown }) => {
         operations.push(command.operation)
+        calls.push({ operation: command.operation, body: command.body })
         return {
           ok: true,
           value:
             command.operation === 'dev.harness.preferenceReset'
-              ? { items: [{ harnessInstallationId: 'managed-pi', default: true }] }
-              : { state: 'ready', installationId: 'managed-pi' },
+              ? { items: [{ harnessInstallationId: 'inst-pi', default: true }] }
+              : command.operation === 'dev.harness.inventory'
+                ? { items: [] }
+                : command.operation === 'dev.harness.inventoryRefresh'
+                  ? { items: [{ id: 'inst-pi' }] }
+                  : { state: 'installing', harnessId: 'pi' },
         }
       },
     }
@@ -146,16 +133,22 @@ describe('first-run onboarding', () => {
       agentProfileId: 'profile-1',
       agentProfileVersion: 1,
     })
-    await port.readManagedPi()
-    await port.installManagedPi()
-    const resetPreferences = await port.resetToManagedDefault()
-    await port.createConversation({ prompt: 'Hello', idempotencyKey: 'create-1' })
+    // An empty inventory is scanned once before it says there is no harness.
+    expect(await port.readHarness()).toEqual({ state: 'ready' })
+    expect((await port.installHarness('pi')).state).toBe('installing')
+    await port.harnessInstallStatus('pi')
+    const resetPreferences = await port.resetToDefault()
     expect(operations).toEqual([
-      'dev.harness.managedPiStatus',
-      'dev.harness.managedPiInstall',
+      'dev.harness.inventory',
+      'dev.harness.inventoryRefresh',
+      'dev.harness.install',
+      'dev.harness.installStatus',
       'dev.harness.preferenceReset',
     ])
-    expect(resetPreferences[0]?.harnessInstallationId).toBe('managed-pi')
+    expect(calls[2]).toEqual({ operation: 'dev.harness.install', body: { harnessId: 'pi' } })
+    expect(resetPreferences[0]?.harnessInstallationId).toBe('inst-pi')
+    calls.length = 0
+    await port.createConversation({ prompt: 'Hello', idempotencyKey: 'create-1' })
     expect(calls).toEqual([
       {
         projectId: 'project-1',
@@ -191,26 +184,23 @@ describe('first-run onboarding never mentions or prompts for Cortana', () => {
   // stage may name it, offer it, or make it a step, whatever the machine's state.
   const identities = ['choice', 'loading', 'guest', 'signed_in', 'auth_required'] as const
   const modelAccess = ['unknown', 'none', 'byok', 'provisioned', 'free-tier'] as const
-  const managedPi: FirstRunFacts['managedPi'][] = [
-    { state: 'absent' },
-    { state: 'resolving' },
-    { state: 'installing' },
+  const harnesses: FirstRunFacts['harness'][] = [
+    { state: 'checking' },
+    { state: 'none' },
     { state: 'ready' },
-    { state: 'failed', code: 'unavailable', detail: 'cortana add-on missing' },
-    { state: 'failed', code: 'incompatible' },
   ]
 
   test('no projection of any first-run state names Cortana or offers an add-on action', () => {
     let projections = 0
     for (const identity of identities)
       for (const access of modelAccess)
-        for (const pi of managedPi)
+        for (const harness of harnesses)
           for (const projectReady of [false, true])
             for (const agentProfileReady of [false, true]) {
               const state = projectFirstRun({
                 identity,
                 modelAccess: access,
-                managedPi: pi,
+                harness,
                 projectReady,
                 agentProfileReady,
               })
@@ -218,12 +208,11 @@ describe('first-run onboarding never mentions or prompts for Cortana', () => {
               const shown = [
                 state.heading,
                 state.message,
-                state.installStatus,
                 ...state.actions.flatMap((action) => [action.kind, action.label]),
               ].join('\n')
               expect(shown).not.toMatch(/cortana|add-on|add on/i)
             }
-    expect(projections).toBe(identities.length * modelAccess.length * managedPi.length * 4)
+    expect(projections).toBe(identities.length * modelAccess.length * harnesses.length * 4)
   })
 
   test('the onboarding sources never reference Cortana', async () => {
