@@ -82,6 +82,9 @@ const preflight = runPreflight({
   dataDir,
   log: console.log,
   followWorkspaceTarget: !mainWorktree,
+  // A plain `bun install` rewrites bun.lock on this platform, which then reads as local changes
+  // and blocks the next launch. The worktree installs exactly what is committed.
+  installArgs: mainWorktree ? ['install', '--frozen-lockfile'] : ['install'],
 })
 
 if (preflight.alreadyRunning) {

@@ -39,6 +39,9 @@ function fixture() {
   git(root, 'clone', '--quiet', origin, seed)
   git(seed, 'checkout', '--quiet', '-B', 'main')
   commit(seed, 'file.txt', 'one\n', 'one')
+  // A tracked lockfile: a plain `bun install` rewrites this one, and the update must not read that
+  // as the person's work.
+  commit(seed, 'bun.lock', '{}\n', 'lock')
   git(seed, 'push', '--quiet', 'origin', 'main')
   const checkout = join(root, 'checkout')
   git(root, 'clone', '--quiet', origin, checkout)
@@ -92,6 +95,28 @@ describe('main worktree update (launcher path)', () => {
     expect(git(checkout, 'rev-parse', 'HEAD')).toBe(head)
   }, 30_000)
 
+  test('a lockfile only the launcher rewrote is restored, not treated as work', () => {
+    const { checkout, advance } = fixture()
+    writeFileSync(join(checkout, 'bun.lock'), '# rewritten by an install\n')
+    advance()
+    const result = updateMainWorktree({ run, worktreePath: checkout })
+    expect(result.ok).toBe(true)
+    expect(readFileSync(join(checkout, 'bun.lock'), 'utf8')).not.toBe('# rewritten by an install\n')
+    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(git(checkout, 'rev-parse', 'origin/main'))
+  }, 30_000)
+
+  test('a lockfile with real edits elsewhere is still refused', () => {
+    const { checkout, advance } = fixture()
+    writeFileSync(join(checkout, 'bun.lock'), '# rewritten by an install\n')
+    writeFileSync(join(checkout, 'file.txt'), 'edited\n')
+    const head = git(checkout, 'rev-parse', 'HEAD')
+    advance()
+    const result = updateMainWorktree({ run, worktreePath: checkout })
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('local changes')
+    expect(git(checkout, 'rev-parse', 'HEAD')).toBe(head)
+  }, 30_000)
+
   test('a registered worktree is recognised, a plain directory is not', () => {
     const { root, checkout } = fixture()
     const linked = join(root, 'Adea (Dev)')
@@ -137,6 +162,15 @@ describe('dev pull (in-app path)', () => {
     const result = pullLatestMain({ run, checkout: worktree, env: managed })
     expect(result.ok).toBe(false)
     expect(git(worktree, 'rev-parse', 'HEAD')).toBe(local)
+  }, 30_000)
+
+  test('a lockfile the app rewrote does not block the pull', () => {
+    const { worktree, advance } = linked()
+    writeFileSync(join(worktree, 'bun.lock'), '# rewritten by an install\n')
+    advance()
+    const result = pullLatestMain({ run, checkout: worktree, env: managed })
+    expect(result.ok).toBe(true)
+    expect(git(worktree, 'rev-parse', 'HEAD')).toBe(git(worktree, 'rev-parse', 'origin/main'))
   }, 30_000)
 
   test('the primary checkout is refused even with the launcher marker', () => {
