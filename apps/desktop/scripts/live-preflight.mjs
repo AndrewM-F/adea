@@ -180,6 +180,25 @@ export function lockfileState({
   return { changed: true, hash, source: 'not-installed' }
 }
 
+/**
+ * Dependencies whose installed version differs from an exact pin in package.json's `overrides`.
+ *
+ * bun does not repair a stray real directory in node_modules: an install from an older lockfile
+ * leaves one behind, `bun install` then reports "no changes", and the mismatched package wins
+ * module resolution. That is how a zod 4.3.6 directory shadowed the pinned 4.6.7 and killed the
+ * dev server's `zod/compile` resolution. Range pins are skipped, and a package that is not
+ * hoisted to the root is not checked (its own copy is the nested one).
+ */
+export function overrideDrift({ overrides, installedVersion }) {
+  const drift = []
+  for (const [name, pinned] of Object.entries(overrides ?? {})) {
+    if (!/^\d+\.\d+\.\d+$/.test(pinned)) continue
+    const installed = installedVersion(name)
+    if (installed && installed !== pinned) drift.push({ name, pinned, installed })
+  }
+  return drift
+}
+
 /** Records the installed lockfile hash; returns whether it wrote. */
 export function recordLockfile({ markerPath, hash, write = writeFileSync }) {
   if (!hash) return false

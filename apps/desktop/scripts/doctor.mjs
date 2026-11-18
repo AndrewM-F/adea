@@ -5,13 +5,14 @@
 // dead instance, or dependencies that predate the lockfile. This prints each check with the
 // command that fixes it, and exits non-zero when something needs attention.
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
   devBundlePids,
   liveInstanceRunning,
   lockfileState,
+  overrideDrift,
   targetTracking,
 } from './live-preflight.mjs'
 
@@ -83,6 +84,27 @@ const lockfile = lockfileState({
 if (lockfile.changed)
   warn('dependencies stale', 'bun.lock changed since the last launch', 'bun install')
 else ok('dependencies', 'installed from the current lockfile')
+
+// 4b. An exact `overrides` pin must be what node_modules actually holds. bun reports "no changes"
+//     for a tree that still has a stray directory from an older install, and the stray copy wins
+//     module resolution, so a dependency can disagree with the lockfile with nothing to show for it.
+const packageJson = JSON.parse(readFileSync(join(repositoryRoot, 'package.json'), 'utf8'))
+const drift = overrideDrift({
+  overrides: packageJson.overrides,
+  installedVersion: (name) => {
+    const manifest = join(repositoryRoot, 'node_modules', name, 'package.json')
+    return existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')).version : undefined
+  },
+})
+if (drift.length)
+  warn(
+    'dependency overrides',
+    drift
+      .map((item) => `${item.name} ${item.installed} installed, ${item.pinned} pinned`)
+      .join('; '),
+    `${drift.map((item) => `rm -rf node_modules/${item.name}`).join(' && ')} && bun install`
+  )
+else ok('dependency overrides', 'installed versions match the exact pins')
 
 // 5. Ports the live app needs. Held by the app itself is the normal, healthy case.
 const running = liveInstanceRunning({ run, checkout: repositoryRoot })

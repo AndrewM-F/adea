@@ -4,6 +4,7 @@ import {
   ensureTargetTracking,
   liveInstanceRunning,
   lockfileState,
+  overrideDrift,
   parseProcessTable,
   reapProcesses,
   recordLockfile,
@@ -237,6 +238,28 @@ describe('developer app preflight', () => {
       expect(recordLockfile({ markerPath: '/data/m', hash: undefined, write: () => {} })).toBe(
         false
       )
+    })
+  })
+
+  describe('dependency overrides', () => {
+    test('a matching exact pin is not drift', () => {
+      expect(
+        overrideDrift({ overrides: { zod: '4.6.7' }, installedVersion: () => '4.6.7' })
+      ).toEqual([])
+    })
+
+    test('a stray directory that disagrees with the pin is drift', () => {
+      expect(
+        overrideDrift({ overrides: { zod: '4.6.7' }, installedVersion: () => '4.3.6' })
+      ).toEqual([{ name: 'zod', pinned: '4.6.7', installed: '4.3.6' }])
+    })
+
+    test('range pins and unhoisted packages are skipped', () => {
+      const drift = overrideDrift({
+        overrides: { zod: '4.6.7', esbuild: '^0.28.0', uuid: '^14.0.0' },
+        installedVersion: (name) => (name === 'esbuild' ? '0.27.0' : undefined),
+      })
+      expect(drift).toEqual([])
     })
   })
 
