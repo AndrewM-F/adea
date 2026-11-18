@@ -351,6 +351,20 @@ function planName(value: string): string | undefined {
     .join(' ')
 }
 
+/**
+ * Claude's plan as Anthropic names it: "Pro", "Max 5x", "Max 20x", "Team", "Enterprise". Claude
+ * Code keeps the tier beside its sign-in (`subscriptionType`, `rateLimitTier`), and the account
+ * profile carries the same names (`organization_type`, `rate_limit_tier`).
+ */
+export function claudePlanName(subscription: unknown, rateLimitTier: unknown): string | undefined {
+  const tier = typeof rateLimitTier === 'string' ? rateLimitTier : ''
+  const multiple = tier.match(/max_(\d+)x/)
+  if (multiple) return `Max ${multiple[1]}x`
+  const kind = typeof subscription === 'string' ? subscription.replace(/^claude_/, '') : ''
+  if (kind) return planName(kind)
+  return /max/.test(tier) ? 'Max' : /pro/.test(tier) ? 'Pro' : undefined
+}
+
 // ---------- the host ----------
 
 type Stored = {
@@ -649,8 +663,7 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         message: 'Sign in to Claude Code',
         windows: [],
       }
-    const plan =
-      typeof oauth?.subscriptionType === 'string' ? planName(oauth.subscriptionType) : undefined
+    let plan = claudePlanName(oauth?.subscriptionType, oauth?.rateLimitTier)
     const expires = numberOf(oauth?.expiresAt)
     if (expires !== undefined && expires < now())
       return {
@@ -668,6 +681,16 @@ export function createUsageLimitsHost(input: UsageLimitsInput): UsageLimitsHost 
         ...failure(reply.status, 'Sign-in expired'),
         ...(plan ? { plan } : {}),
       }
+    // An older sign-in does not record the tier: the account profile names it.
+    if (!plan) {
+      const profile = await getJson('https://api.anthropic.com/api/oauth/profile', {
+        Authorization: `Bearer ${token}`,
+        'anthropic-beta': 'oauth-2025-04-20',
+      }).catch(() => undefined)
+      const body = profile?.body
+      const org = isObject(body) && isObject(body.organization) ? body.organization : undefined
+      plan = claudePlanName(org?.organization_type, org?.rate_limit_tier)
+    }
     return {
       state: 'ok',
       ...(plan ? { plan } : {}),

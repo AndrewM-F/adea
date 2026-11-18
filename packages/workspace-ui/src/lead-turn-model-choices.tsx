@@ -6,7 +6,6 @@ import {
   useWorkspaceModelDefaultsQuery,
 } from '@adea-ai/data/model-connections'
 import { providerName } from '@adea-ai/types/model-providers'
-import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,6 +16,7 @@ import {
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { DropdownMenuTrigger } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { ModelSelector, type ModelOption } from '@adea-ai/ui/components/composites/model-selector'
+import { PromptInputControl } from '@adea-ai/ui/components/composites/prompt-input'
 import { Brain, ChevronDown, CreditCard } from 'lucide-solid'
 import { createMemo, createSignal, For, Show, type JSX } from 'solid-js'
 import { readCostLatencyPreference } from './cost-latency-preference'
@@ -229,12 +229,30 @@ function LeadTurnModelChoicesForClient(props: {
             ? { disabledReason: 'Checking models…' }
             : {})}
         />
-        <Show when={leadEfforts().length > 0}>
+        {/* Always beside the model, as in the Dev chat composer. A model with one level states
+            the harness default and cannot change it. */}
+        <Show
+          when={leadEfforts().length > 0}
+          fallback={
+            <PromptInputControl
+              type="button"
+              aria-disabled="true"
+              aria-label="Reasoning: Harness default"
+              title={
+                effective('lead')
+                  ? 'This model has one reasoning level'
+                  : 'Reasoning levels appear once a model is ready'
+              }
+            >
+              <Brain aria-hidden="true" />
+              <span data-control-label="">Harness default</span>
+            </PromptInputControl>
+          }
+        >
           <ComposerPicker
             label="Reasoning"
             text={leadEffortLabel()}
             icon={<Brain aria-hidden="true" />}
-            active={Boolean(leadEffort())}
           >
             <DropdownMenuRadioGroup
               value={leadEffort() ?? DEFAULT}
@@ -261,7 +279,6 @@ function LeadTurnModelChoicesForClient(props: {
         label="Who pays"
         text={payerLabel(props.choices.payer)}
         icon={<CreditCard aria-hidden="true" />}
-        active={Boolean(props.choices.payer)}
       >
         <DropdownMenuRadioGroup
           value={props.choices.payer ?? ANY_PAYER}
@@ -378,22 +395,19 @@ function ComposerPicker(props: {
   label: string
   text: string
   icon: JSX.Element
-  active: boolean
   children: JSX.Element
 }) {
   const [open, setOpen] = createSignal(false)
   return (
     <DropdownMenu open={open()} onOpenChange={setOpen} placement="top-start" gutter={6}>
+      {/* The Dev chat composer's pill (PromptInputControl), so both composers' controls match. */}
       <DropdownMenuTrigger
-        as={Button}
-        variant={props.active || open() ? 'secondary' : 'ghost'}
-        size="xs"
+        as={PromptInputControl}
         aria-label={`${props.label}: ${props.text}`}
         title={props.label}
-        class="max-w-44 min-w-0"
       >
         {props.icon}
-        <span class="truncate">{props.text}</span>
+        <span data-control-label="">{props.text}</span>
         <ChevronDown aria-hidden="true" class="shrink-0" />
       </DropdownMenuTrigger>
       <DropdownMenuContent class="w-72 max-w-full">{props.children}</DropdownMenuContent>

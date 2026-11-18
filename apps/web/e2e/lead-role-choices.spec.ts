@@ -229,9 +229,10 @@ test('a model that can think harder offers Reasoning, and the chosen level goes 
 }) => {
   await page.goto(`${url}?effort`)
   const reasoning = page.getByRole('button', { name: /^Reasoning: / })
-  // A model with no levels offers no Reasoning pill.
+  // A model with no levels still shows Reasoning beside it, fixed at the harness default.
   await pick(page, 'Lead model', 'model-b')
-  await expect(reasoning).toHaveCount(0)
+  await expect(reasoning).toHaveAccessibleName('Reasoning: Harness default')
+  await expect(reasoning).toHaveAttribute('aria-disabled', 'true')
   await pick(page, 'Lead model', 'model-a')
   await expect(reasoning).toHaveAccessibleName('Reasoning: Harness default')
   await reasoning.click()

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  claudePlanName,
   createUsageLimitsHost,
   parseClaudeUsage,
   parseCodexRateLimits,
@@ -103,6 +104,14 @@ describe('provider replies', () => {
         resetsAt: new Date(NOW + 60_000).toISOString(),
       },
     ])
+  })
+
+  test('Claude plan names follow the tier Claude Code records', () => {
+    expect(claudePlanName('max', 'default_claude_max_20x')).toBe('Max 20x')
+    expect(claudePlanName('max', 'default_claude_max_5x')).toBe('Max 5x')
+    expect(claudePlanName('pro', 'default_claude_ai')).toBe('Pro')
+    expect(claudePlanName('claude_max', undefined)).toBe('Max')
+    expect(claudePlanName(null, null)).toBeUndefined()
   })
 
   test('Cursor: the included plan share of the billing cycle', () => {
