@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 
-import { createAgent } from '../../../packages/db/src/agents'
+import { createAgent, ensureWorkspaceLead } from '../../../packages/db/src/agents'
 import {
   createGroupChannel,
   createMessage,
@@ -174,6 +174,7 @@ test.describe('account directory routes behind real sign-in', () => {
     const response = await context.request.post('/api/workspaces/bootstrap')
     expect(response.status()).toBe(200)
     const payload = (await response.json()) as {
+      activeWorkspace: { id: string } | null
       principal: { temporary: boolean; userId: string }
       sessionRotated: boolean
       workspaces: { id: string }[]
@@ -187,6 +188,11 @@ test.describe('account directory routes behind real sign-in', () => {
     ).toBe(true)
     const principal: Principal = { kind: 'user', userId: payload.principal.userId }
     userIds.push(principal.userId)
+    // The app provisions the active workspace's lead after it renders. Establish
+    // it here so a directory snapshot cannot race that write, which the bootstrap
+    // itself deliberately never performs.
+    if (payload.activeWorkspace)
+      await ensureWorkspaceLead(connection.db, payload.activeWorkspace.id, principal)
     return principal
   }
 

@@ -54,12 +54,12 @@
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {
-    "@adea-ai/ui": "0.159.6",
+    "@adea-ai/ui": "0.159.7",
     "lucide-solid": "^1.71.0",
     "solid-js": "^1.9.19"
   },
   "devDependencies": {
-    "@adea-ai/app-framework": "0.46.6",
+    "@adea-ai/app-framework": "0.46.9",
     "vite": "^8.3.7",
     "vite-plugin-solid": "^2.11.16"
   }
