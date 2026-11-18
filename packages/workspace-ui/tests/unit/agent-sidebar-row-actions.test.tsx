@@ -38,7 +38,8 @@ const channel = (id: string, title: string) =>
 
 const archived: string[] = []
 
-function renderSidebar(count: number) {
+/** Delete waits for its Undo window; the tests shorten it unless they press Undo. */
+function renderSidebar(count: number, deleteUndoMs = 0) {
   archived.length = 0
   const channels = Array.from({ length: count }, (_, index) =>
     channel(`c${index}`, `Topic ${index}`)
@@ -58,6 +59,7 @@ function renderSidebar(count: number) {
         onArchiveChannel={async (target) => {
           archived.push(target.id)
         }}
+        deleteUndoMs={deleteUndoMs}
         onCreateConversation={() => undefined}
         onMarkAllRead={() => undefined}
         onOpenAgents={() => undefined}
@@ -158,8 +160,33 @@ test('the first press on a placeholder opens the menu or runs the action', async
   control('Delete Topic 0').click()
   await settle()
   expect(archived).toEqual(['c0'])
-  expect(document.activeElement).toBe(control('Delete Topic 0'))
-  expect(control('Delete Topic 0').hasAttribute('data-row-action-placeholder')).toBe(false)
+  expect(rowOf('Topic 0')).toBeUndefined()
+})
+
+// Undo itself lives in the shared toast, a global store across test files; the e2e tour presses it.
+test('Delete hides the row at once and keeps focus in the list, archiving nothing yet', async () => {
+  renderSidebar(3, 60_000)
+  await settle()
+  control('Delete Topic 1').focus()
+  await settle()
+  control('Delete Topic 1').click()
+  await settle()
+  expect(rowOf('Topic 1')).toBeUndefined()
+  // Focus moves to the next conversation instead of falling to the page.
+  expect(document.activeElement?.textContent).toContain('Topic 2')
+  // Nothing is archived while Undo is offered.
+  expect(archived).toEqual([])
+})
+
+test('a delete still waiting is sent when the sidebar goes away', async () => {
+  renderSidebar(2, 60_000)
+  await settle()
+  control('Delete Topic 0').click()
+  await settle()
+  expect(archived).toEqual([])
+  dispose?.()
+  dispose = undefined
+  expect(archived).toEqual(['c0'])
 })
 
 test('keyboard focus on a placeholder moves to the real control', async () => {

@@ -177,7 +177,7 @@ test('Agent view puts Threads in the right sidebar instead of the developer util
   await expect(page.getByLabel('Shared developer utilities')).toHaveCount(0)
   await expect(threads.getByText('Open a conversation to see its threads.')).toBeVisible()
 
-  await threads.getByRole('button', { name: 'Collapse threads', exact: true }).click()
+  await page.getByRole('button', { name: 'Collapse threads', exact: true }).click()
   await expect(threads).toHaveCount(0)
   const opener = page.getByRole('button', { name: 'Expand threads', exact: true })
   await expect(opener).toBeFocused()

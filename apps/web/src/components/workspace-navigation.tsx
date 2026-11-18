@@ -315,18 +315,17 @@ const DevWorkspace = lazyComponent(
             import.meta.env.DEV && entryProps.fixture
               ? Number(new URLSearchParams(window.location.search).get('devSidebarScale') ?? '0')
               : 0
+          // A value, not a conditional prop: the Dev view reads it from event handlers (split,
+          // layout saves), where a ternary prop would create an unowned computation per read.
+          const projects =
+            import.meta.env.DEV && entryProps.fixture && fixtures
+              ? fixtureScale > 1
+                ? fixtures.scaleDevFixtureProjects(fixtures.devViewFixtureProjects, fixtureScale)
+                : fixtures.devViewFixtureProjects
+              : undefined
           return (
             <DevWorkspaceEntry
-              projects={
-                import.meta.env.DEV && entryProps.fixture && fixtures
-                  ? fixtureScale > 1
-                    ? fixtures.scaleDevFixtureProjects(
-                        fixtures.devViewFixtureProjects,
-                        fixtureScale
-                      )
-                    : fixtures.devViewFixtureProjects
-                  : undefined
-              }
+              projects={projects}
               storage={typeof window === 'undefined' ? undefined : window.localStorage}
               runtime={runtime}
               toolbarMount={entryProps.toolbarMount}
@@ -1714,6 +1713,9 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   // The shell's mode follows the app only while it shows, so leaving Kanban for
   // another view keeps the hidden board instead of rebuilding the Agent surface.
   const taskBoardOnly = createKeptViewMode(agentShowing, () => activeAppId() === 'kanban')
+  // A memo, not a conditional prop: the shell reads it from click handlers, where a ternary
+  // prop would create an unowned computation on every read.
+  const taskBoardOpener = createMemo(() => (taskBoardOnly() ? undefined : openTaskBoard()))
   const agentWorkspace = () => (
     <ConventionalWorkspace
       active={agentShowing}
@@ -1722,7 +1724,7 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
       client={props.client}
       deepLink={deepLink}
       onConsumeDeepLink={consumeDeepLink}
-      onOpenTaskBoard={taskBoardOnly() ? undefined : openTaskBoard()}
+      onOpenTaskBoard={taskBoardOpener()}
       onBootstrapFallbackChange={setAgentShellBootstrapFallback}
       onViewChange={changeView}
       services={props.services}

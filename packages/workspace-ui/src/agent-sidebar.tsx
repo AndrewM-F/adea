@@ -6,6 +6,7 @@ import type {
 } from '@adea-ai/types'
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -21,6 +22,7 @@ import {
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { Kbd, KbdGroup } from '@adea-ai/ui/components/ui/kbd'
+import { toast } from '@adea-ai/ui/components/ui/toast'
 import {
   SidebarNavButton,
   SidebarNavItem,
@@ -568,6 +570,43 @@ function ConversationsSection(props: {
   )
 }
 
+/** How long a deleted conversation can be brought back from its toast, not counting pauses. */
+export const DELETE_UNDO_MS = 6_000
+
+/**
+ * The row to keep keyboard focus on when the focused row leaves the list: the next one, else the
+ * one before. Read before the row goes, since its node leaves with it.
+ */
+function neighbourOfFocusedRow(): HTMLElement | undefined {
+  const row = document.activeElement?.closest('.conventional-conversation-row')
+  const list = row?.closest('nav')
+  if (!row || !list) return undefined
+  const rows = [...list.querySelectorAll('.conventional-conversation-row')]
+  const at = rows.indexOf(row)
+  const neighbour = rows[at + 1] ?? rows[at - 1]
+  return neighbour?.querySelector<HTMLElement>('[data-conventional-nav-item]') ?? undefined
+}
+
+type PendingDelete = {
+  channel: ChannelSummary
+  toastId: number | undefined
+}
+
+/**
+ * The Undo inside a deleted conversation's toast. It lives exactly as long as the toast does, so
+ * the toast's own timer (paused while it is hovered or focused, or the page is idle) is the
+ * delete's deadline: when the toast leaves without Undo, by timing out or by its close button,
+ * the delete is sent.
+ */
+function DeleteUndoAction(props: Readonly<{ onUndo: () => void; onClose: () => void }>) {
+  onCleanup(() => props.onClose())
+  return (
+    <Button type="button" size="sm" variant="outline" onClick={() => props.onUndo()}>
+      Undo
+    </Button>
+  )
+}
+
 type Props = Readonly<{
   /** Agent or Virtual: Virtual keeps its own room highlight, so only Agent clears it. */
   view: 'agent' | 'virtual'
@@ -587,6 +626,8 @@ type Props = Readonly<{
   restoreFocusRef?: () => HTMLElement | undefined
   selectedChannelId: string | null
   onArchiveChannel: (channel: ChannelSummary) => Promise<void>
+  /** How long the Undo toast runs before the delete is sent, in ms; 0 sends it at once (tests). */
+  deleteUndoMs?: number
   /** Fires on hover/focus of a channel affordance — prefetch before click. */
   onChannelIntent?: (channelId: string) => void
   onCreateConversation: () => void
@@ -673,11 +714,75 @@ export function AgentSidebar(props: Props) {
       .writeText(url.toString())
       .catch(() => setActionError('Conversation link could not be copied.'))
   }
+  /*
+   * Delete takes effect when its Undo toast ends, not on the click: the row leaves the list at
+   * once, and the archive is sent when the toast leaves without Undo (see DeleteUndoAction), so a
+   * paused toast keeps its Undo working. Leaving the sidebar (switching workspace) sends any
+   * delete still waiting.
+   */
+  const [deleting, setDeleting] = createSignal<ReadonlySet<string>>(new Set())
+  const pendingDeletes = new Map<string, PendingDelete>()
+  const settleDelete = (channelId: string) => {
+    const pending = pendingDeletes.get(channelId)
+    if (!pending) return undefined
+    pendingDeletes.delete(channelId)
+    if (pending.toastId !== undefined) toast.dismiss(pending.toastId)
+    return pending
+  }
+  const showChannel = (channelId: string) =>
+    setDeleting((current) => {
+      const next = new Set(current)
+      next.delete(channelId)
+      return next
+    })
+  const commitDelete = (channelId: string) => {
+    const pending = settleDelete(channelId)
+    if (!pending) return
+    // An archived conversation never comes back, so its id stays hidden: the list may still hold
+    // it until the next read of the conversations lands.
+    void props.onArchiveChannel(pending.channel).catch(() => {
+      showChannel(channelId)
+      setActionError('Conversation could not be deleted.')
+    })
+  }
+  const undoDelete = (channelId: string) => {
+    if (settleDelete(channelId)) showChannel(channelId)
+  }
   const archiveChannel = (channel: ChannelSummary) => {
+    if (pendingDeletes.has(channel.id)) return
     setActionError(null)
-    void props
-      .onArchiveChannel(channel)
-      .catch(() => setActionError('Conversation could not be deleted.'))
+    const keepFocus = neighbourOfFocusedRow()
+    setDeleting((current) => new Set(current).add(channel.id))
+    keepFocus?.focus()
+    const duration = props.deleteUndoMs ?? DELETE_UNDO_MS
+    pendingDeletes.set(channel.id, { channel, toastId: undefined })
+    if (duration <= 0) {
+      commitDelete(channel.id)
+      return
+    }
+    const toastId = toast.show({
+      title: `${conversationLabel(channel)} deleted`,
+      duration,
+      // A getter, so the Undo is built inside the toast and shares its lifetime; this runs from a
+      // click, which has no owner of its own.
+      get action() {
+        return (
+          <DeleteUndoAction
+            onUndo={() => undoDelete(channel.id)}
+            onClose={() => commitDelete(channel.id)}
+          />
+        )
+      },
+    })
+    const pending = pendingDeletes.get(channel.id)
+    if (pending) pending.toastId = toastId
+  }
+  onCleanup(() => {
+    for (const channelId of pendingDeletes.keys()) commitDelete(channelId)
+  })
+  const listed = (channels: readonly ChannelSummary[]) => {
+    const hidden = deleting()
+    return hidden.size ? channels.filter((channel) => !hidden.has(channel.id)) : channels
   }
 
   const markAllRead = () => {
@@ -721,8 +826,8 @@ export function AgentSidebar(props: Props) {
         <ConversationsSection
           agents={props.agents}
           createDisabled={props.workspaceReady === false}
-          directChannels={props.navigation.directAgentChannels}
-          groupChannels={props.navigation.groupChannels}
+          directChannels={listed(props.navigation.directAgentChannels)}
+          groupChannels={listed(props.navigation.groupChannels)}
           newConversationActive={props.view === 'agent' && props.newConversationActive}
           readState={props.readState}
           selectedChannelId={highlightedChannelId()}
