@@ -70,6 +70,17 @@
   }
 }
 
+/* A closing dialog keeps its exit animation mounted for a few frames. It has already given the
+   screen up, so the dialog that replaced it owns the pointer: the leaving panel and everything
+   inside it, its footer included, must not intercept a click meant for the new surface. Kobalte
+   marks the closed content with data-closed on the dialog/alertdialog itself. */
+[role='dialog'][data-closed],
+[role='alertdialog'][data-closed],
+[role='dialog'][data-closed] *,
+[role='alertdialog'][data-closed] * {
+  pointer-events: none;
+}
+
 /* shimmer */
 @property --shimmer-angle {
   syntax: '<angle>';

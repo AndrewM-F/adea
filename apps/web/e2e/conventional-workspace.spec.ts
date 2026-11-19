@@ -3142,6 +3142,18 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await expect(page.getByRole('dialog', { name: /^Customize / })).toBeVisible()
   await page.getByRole('button', { name: 'Archive Agent' }).click()
   await expect(page.getByRole('alertdialog', { name: 'Archive Research Agent' })).toBeVisible()
+  // The confirmation focuses its first choice, and the focus ring is a rendering detail no
+  // reader needs in the baseline; the other settings captures blur it the same way. One frame
+  // lets Kobalte's focus scope settle first, so the blur lands after it rather than before.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => {
+          ;(document.activeElement as HTMLElement | null)?.blur()
+          resolve()
+        })
+      )
+  )
   await expect(page).toHaveScreenshot('workspace-agent-customization.png', {
     animations: 'disabled',
   })
