@@ -366,6 +366,14 @@ e2e:
     - eval "$(mise env -s bash)"
     - !reference [.adea-e2e-selection, script]
     - bun install --frozen-lockfile
+    # The real-runtime keyring lane boots a real Secret Service
+    # (apps/web/e2e/helpers/headless-shell.ts), and the Playwright image leaves its programs
+    # out. Install them here, as the desktop vault test's comments say the cloud runner does.
+    - |
+      if ! command -v dbus-run-session >/dev/null || ! command -v gnome-keyring-daemon >/dev/null; then
+        apt-get update
+        DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends dbus gnome-keyring
+      fi
     - !reference [.adea-postgres-service, script]
   script:
     - mkdir -p "$ADEA_JUNIT_DIR"
