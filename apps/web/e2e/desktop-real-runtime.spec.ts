@@ -53,12 +53,8 @@ async function addProjectWithRepository(page: Page) {
   const dialog = page.getByRole('dialog', { name: 'Add project' })
   const input = dialog.getByRole('combobox').first()
   await input.fill(`${shell.repository}/`)
-  const add = dialog.getByRole('button', { name: /^Add \(/ })
-  await expect(add).toBeEnabled()
-  // Click Add rather than pressing Enter in the path field: the Enter keypress reached the
-  // consent card that opens next and activated its focused Skip button before the project was
-  // added, leaving the tree empty.
-  await add.click()
+  await expect(dialog.getByRole('button', { name: /^Add \(/ })).toBeEnabled()
+  await input.press('Enter')
   await expect(dialog).toBeHidden()
   await answerGitButlerOffer(page)
 }
@@ -71,19 +67,10 @@ async function addProjectWithRepository(page: Page) {
 async function answerGitButlerOffer(page: Page) {
   const offer = page.getByRole('alertdialog', { name: /Hate worktrees\?/ })
   const inUse = page.getByText(/^Using your GitButler /)
-  // Prefer the consent card: a "Using your GitButler" toast from an earlier boot can still be
-  // visible, and the old `.or(...).first()` wait could return on that toast and leave the card up.
-  try {
-    await expect(offer).toBeVisible({ timeout: 5_000 })
-  } catch {
-    await expect(inUse.first()).toBeVisible()
-    return
-  }
+  await expect(offer.or(inUse).first()).toBeVisible()
+  if (!(await offer.isVisible())) return
   await expect(offer.getByRole('button', { name: 'Install GitButler' })).toBeEnabled()
-  // Skip by keyboard: the Add project dialog can still have a closing footer over this
-  // alertdialog's button during the handoff, so a pointer click hits the leaving dialog.
-  await offer.getByRole('button', { name: 'Skip' }).focus()
-  await page.keyboard.press('Enter')
+  await offer.getByRole('button', { name: 'Skip' }).click()
   await expect(offer).toBeHidden()
 }
 
@@ -138,7 +125,7 @@ for (const window of MAC_WINDOWS) {
       const input = dialog.getByRole('combobox').first()
       await input.fill(`${shell.repository}/`)
       await expectInsideWindow(page, dialog, 8)
-      await dialog.getByRole('button', { name: /^Add \(/ }).click()
+      await input.press('Enter')
       await expect(dialog).toBeHidden()
       await answerGitButlerOffer(page)
 
