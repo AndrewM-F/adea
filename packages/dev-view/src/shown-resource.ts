@@ -86,6 +86,10 @@ export function createShownResource<T, S>(
     // `.state` first, always: it makes this reader re-run (and drop the suspending read it made
     // for an earlier load) before Solid's own read of the next load can suspend the boundary.
     const state = resource.state
+    // A failed load shows nothing rather than rethrowing: no pane sits under an error boundary, so
+    // a rethrow would blank the pane (or everything up to the app root). `.error` keeps the cause
+    // for the pane to say why.
+    if (state === 'errored') return undefined
     const nothingShown =
       state === 'unresolved' ||
       state === 'pending' ||

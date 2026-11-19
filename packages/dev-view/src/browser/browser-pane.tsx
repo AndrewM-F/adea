@@ -1705,6 +1705,13 @@ export function BrowserPane(props: BrowserPaneProps) {
           }
         >
           <div class="dev-browser__menu">
+            <Show when={lanes.error ?? ports.error}>
+              {(failure) => (
+                <p class="dev-terminal-muted" role="alert" aria-label="Browser read error">
+                  {commandError(failure()).code}: {commandError(failure()).message}
+                </p>
+              )}
+            </Show>
             <Show when={paneError()}>
               {(shown) => (
                 <p class="dev-terminal-muted" role="alert">

@@ -8,10 +8,14 @@ import {
   type DevUtilityFence,
 } from './utility-context'
 
-/** The runtime's typed failure when the rejection carries one, else a generic invalid-state error. */
+/**
+ * The runtime's typed failure when the rejection carries one, else a generic invalid-state error.
+ * A resource that rejects with a refused reply holds it as the `cause` of the Error Solid makes.
+ */
 export function commandError(error: unknown): DevError {
   return (
-    (error as { error?: DevError })?.error ?? {
+    (error as { error?: DevError })?.error ??
+    (error as { cause?: { error?: DevError } })?.cause?.error ?? {
       code: 'invalid_state',
       retryable: false,
       message: error instanceof Error ? error.message : 'command failed',
