@@ -53,8 +53,12 @@ async function addProjectWithRepository(page: Page) {
   const dialog = page.getByRole('dialog', { name: 'Add project' })
   const input = dialog.getByRole('combobox').first()
   await input.fill(`${shell.repository}/`)
-  await expect(dialog.getByRole('button', { name: /^Add \(/ })).toBeEnabled()
-  await input.press('Enter')
+  const add = dialog.getByRole('button', { name: /^Add \(/ })
+  await expect(add).toBeEnabled()
+  // Click Add rather than pressing Enter in the path field: the Enter keypress reached the
+  // consent card that opens next and activated its focused Skip button before the project was
+  // added, leaving the tree empty.
+  await add.click()
   await expect(dialog).toBeHidden()
   await answerGitButlerOffer(page)
 }
@@ -134,7 +138,7 @@ for (const window of MAC_WINDOWS) {
       const input = dialog.getByRole('combobox').first()
       await input.fill(`${shell.repository}/`)
       await expectInsideWindow(page, dialog, 8)
-      await input.press('Enter')
+      await dialog.getByRole('button', { name: /^Add \(/ }).click()
       await expect(dialog).toBeHidden()
       await answerGitButlerOffer(page)
 
