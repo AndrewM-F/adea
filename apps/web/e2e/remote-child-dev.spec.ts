@@ -1,14 +1,26 @@
-import { expect, test } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
+import { test } from './helpers/app-harness-test'
+
+// A blank page on the app's origin for the harness to mount into: the harness module is the
+// bundled build (app-harness-test), so the page needs no dev server.
+async function openHarnessPage(page: Page) {
+  const path = '/__remote-child-dev'
+  await page.route('**' + path, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html><head><meta charset="utf-8"><title>Remote child Dev test</title></head><body><div id="app"></div></body></html>',
+    })
+  )
+  await page.goto(path)
+}
 
 test('Dev reauthorizes a remote child on reopen and fails closed after revocation', async ({
   page,
 }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.goto(
-    '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/remote-child-dev-harness.html')
-  )
+  await openHarnessPage(page)
   await page.evaluate(
     async (url) => {
       await import(/* @vite-ignore */ url)
@@ -53,9 +65,7 @@ test('Dev reauthorizes a remote child on reopen and fails closed after revocatio
 })
 
 test('child open affordance requires a verified owner observation', async ({ page }) => {
-  await page.goto(
-    '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/remote-child-dev-harness.html')
-  )
+  await openHarnessPage(page)
   await page.evaluate(
     async (url) => {
       await import(/* @vite-ignore */ url)

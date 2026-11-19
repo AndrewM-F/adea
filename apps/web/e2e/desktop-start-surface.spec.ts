@@ -1,5 +1,6 @@
-import { expect, test, type Locator } from '@playwright/test'
+import { expect, type Locator } from '@playwright/test'
 import { resolve } from 'node:path'
+import { test } from './helpers/app-harness-test'
 
 async function mount(page: import('@playwright/test').Page, search = '') {
   const path = '/__desktop-start-surface'

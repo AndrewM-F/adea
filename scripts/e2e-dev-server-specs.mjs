@@ -20,4 +20,15 @@ export const E2E_DEV_SERVER_SPECS = [
   'apps/web/e2e/dev-browser-pane.spec.ts',
   // Its no-session harness page links the dev server's compiled globals.css for the theme tokens.
   'apps/web/e2e/dev-view-runtime-terminal.spec.ts',
+  // Fixture pages the dev server compiles from apps/web/test (`/test/...tsx`).
+  'apps/web/e2e/native-session-inventory.spec.ts',
+  'apps/web/e2e/native-session-inventory-caller.spec.ts',
+  // ...and swaps dev-server source modules (`/src/...`) for fixtures by their dev-server URL.
+  'apps/web/e2e/native-session-inventory-auth-rotation.spec.ts',
+  'apps/web/e2e/workspace-persistence-multitab.spec.ts',
+  // Imports the router module the dev server loaded, by its dev-server URL, to replay the race.
+  'apps/web/e2e/workspace-navigation-race.spec.ts',
+  // Mounts the Agent view harness from the dev server (`/@fs/...`) beside a Bun sidecar that runs
+  // the shell's local agent on the pinned Pi host.
+  'apps/web/e2e/agent-view-local.spec.ts',
 ]

@@ -931,6 +931,9 @@ export function TerminalPane(props: TerminalPaneProps) {
       updateFont?.()
       fit.fit()
     })
+    // xterm clears the selection when the row count changes and announces it, but a restore of
+    // the same range is not announced (it matches the last range xterm reported), so read it again.
+    setHasSelection(terminal.hasSelection())
     if (
       props.resizeEnabled !== false &&
       (!resizeReported || terminal.cols !== cols || terminal.rows !== rows)
@@ -1098,10 +1101,18 @@ export function TerminalPane(props: TerminalPaneProps) {
     terminal.loadAddon(new WebLinksAddon((_event, uri) => void openWithConsent(uri)))
     terminal.onSelectionChange(() => setHasSelection(terminal.hasSelection()))
     terminal.attachCustomKeyEventHandler((event) => {
+      // The pane's own keys (search, copy) come first: off a Mac, Ctrl+Shift+F is both the
+      // terminal's search and the Dev view's focus mode, and in a terminal it means search
+      // (the Dev view's keyboard controller leaves pane keys to the pane). xterm asks again for
+      // the key's keypress and keyup: those are swallowed, so one press copies once.
+      const paneAction = routePaneKey(event, editor().mode)
+      if (paneAction !== 'none') {
+        if (event.type === 'keydown') runPaneKeyAction(paneAction, event)
+        return false
+      }
       // A Dev view chord (new terminal, split, close) is handled by the workspace as the key
       // bubbles; the terminal must not also encode it for the program.
       if (isDevChordInTerminal(event)) return false
-      if (runPaneKeyAction(routePaneKey(event, editor().mode), event)) return false
       return !runGridKey(event)
     })
     // Captured before xterm's textarea: the pane owns the paste path.

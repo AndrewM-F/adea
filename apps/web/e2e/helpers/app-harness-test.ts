@@ -11,7 +11,7 @@
 // the loopback bundle server instead is refused by Chromium's local network access checks.
 import { test as base } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 
 import { buildHarnesses, type BuiltHarnesses } from './bundled-harness-server'
 
@@ -35,9 +35,15 @@ type HarnessBuilds = {
   byId(id: number): BuiltHarnesses | undefined
 }
 
-// Harness entries a spec names, as the app's dev server would serve them.
+// Harness entries a spec names, as the app's dev server would serve them: in its own source, or
+// in a local helper it imports that builds the harness page (helpers/*-harness.ts).
 function specHarnessEntries(specFile: string): string[] {
-  const names = new Set(readFileSync(specFile, 'utf8').match(/[\w.-]+-app\.tsx/g) ?? [])
+  const source = readFileSync(specFile, 'utf8')
+  const helpers = [...source.matchAll(/from '(\.\/helpers\/[\w.-]+)'/g)]
+    .map((match) => resolve(dirname(specFile), `${match[1]}.ts`))
+    .filter((helper) => existsSync(helper))
+  const texts = [source, ...helpers.map((helper) => readFileSync(helper, 'utf8'))]
+  const names = new Set(texts.flatMap((text) => text.match(/[\w.-]+-app\.tsx/g) ?? []))
   return [...names]
     .map((name) => resolve(process.cwd(), 'apps/web/e2e/helpers', name))
     .filter((entry) => existsSync(entry))

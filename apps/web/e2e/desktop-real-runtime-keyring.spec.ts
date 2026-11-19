@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 import {
   headlessKeyringAvailable,
   headlessShellUnavailable,
+  prepareHeadlessShell,
   startHeadlessShell,
   type HeadlessKeyring,
   type HeadlessShell,
@@ -13,11 +14,15 @@ import { expectInsideWindow } from './helpers/window-fit'
 // system keyring, so it stops, and the Dev view must say in plain words which piece is missing and
 // how to fix it, readable at every window size and without an account. Each variant is a real
 // boot: a keyring program nobody unlocked, a session bus with no keyring program, no session bus.
-test.skip(
-  process.env.ADEA_REAL_RUNTIME !== '1',
-  'set ADEA_REAL_RUNTIME=1 to run the real-runtime lane'
-)
-test.skip(!headlessKeyringAvailable(), 'needs dbus-run-session and gnome-keyring-daemon (Linux)')
+// The keyring under test is Linux's Secret Service; a Linux runner without its programs fails
+// rather than passing by skipping.
+test.skip(process.platform !== 'linux', 'the keyring variants are Linux boots')
+test.beforeAll(async () => {
+  test.setTimeout(600_000)
+  if (!headlessKeyringAvailable())
+    throw new Error('the keyring variants need dbus-run-session and gnome-keyring-daemon installed')
+  await prepareHeadlessShell()
+})
 
 const WINDOWS = [
   { name: 'narrow', width: 768, height: 1024 },

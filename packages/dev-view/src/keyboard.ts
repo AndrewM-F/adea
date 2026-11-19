@@ -1,5 +1,6 @@
 import { devSessionTabsOn } from './layout/session-layout'
 import { matchShortcut, matchingShortcut } from './shortcuts'
+import { routePaneKey } from './terminal/pane-keys'
 
 /**
  * Centrally registered Dev keyboard shortcuts. Every handler is registered on
@@ -217,6 +218,8 @@ export function createDevKeyboardController(options: {
     const fromTerminal = isTerminalTarget(keyEvent.target)
     if (fromTerminal) {
       if (!terminalYieldsChord(keyEvent, options.mac)) return
+      // The terminal pane's own keys (search, copy) belong to the pane, which handles them first.
+      if (routePaneKey(keyEvent, 'raw') !== 'none') return
     } else if (isEditableTarget(keyEvent.target)) {
       const element = keyEvent.target as { closest?: (selector: string) => unknown } | null
       if (!isTextField(keyEvent.target) && element?.closest?.('.cm-editor')) {

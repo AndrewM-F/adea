@@ -133,6 +133,10 @@ function marketplaceDigest(value: unknown): string {
 // Token values arrive as `#rrggbb`/`#rgb`; computed colors arrive as
 // `rgb(r, g, b)`. Normalize both to an [r, g, b] tuple before comparing — the
 // overlay band gate (below) asserts a computed paint equals its token.
+/**
+ * A colour's three channels, so two spellings of one colour compare equal. Computed styles write
+ * oklch lightness as a number or a percentage and drop a leading zero; both read the same here.
+ */
 function parseColor(value: string): number[] {
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim())
   if (hex) {
@@ -140,7 +144,14 @@ function parseColor(value: string): number[] {
     const full = digits.length === 3 ? [...digits].map((d) => d + d).join('') : digits
     return [0, 2, 4].map((offset) => Number.parseInt(full.slice(offset, offset + 2), 16))
   }
-  return (value.match(/\d+(\.\d+)?/g) ?? []).map(Number).slice(0, 3)
+  const oklch = /^oklch\(/i.test(value.trim())
+  // oklch's 100% is lightness 1 and chroma 0.4.
+  const percentOf = [1, 0.4, 1]
+  return (value.match(/-?(?:\d+(?:\.\d+)?|\.\d+)%?/g) ?? []).slice(0, 3).map((part, index) => {
+    const number = Number.parseFloat(part)
+    const scaled = oklch && part.endsWith('%') ? (number / 100) * percentOf[index]! : number
+    return Math.round(scaled * 10_000) / 10_000
+  })
 }
 
 function marketplaceFixture() {
@@ -547,6 +558,10 @@ async function served<T extends { id: string; bodyText?: string }>(
   return { ...message, bodySealed: await (await approvedBrowser(page)).seal(message.id, bodyText) }
 }
 
+/** The placeholder the workspace shows until its bootstrap names who is signed in. */
+const openingWorkspace = (page: Page) =>
+  page.getByRole('main').filter({ hasText: 'Opening workspace…' })
+
 async function mockWorkspace(page: Page, empty = false) {
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('adea:e2e-initialized')) {
@@ -640,7 +655,7 @@ async function mockWorkspace(page: Page, empty = false) {
     if (url.pathname.endsWith('/agents/lead'))
       return route.fulfill({
         contentType: 'application/json',
-        json: { lead: empty && request.method() === 'GET' ? null : workspaceLead },
+        json: { lead: empty ? null : workspaceLead },
       })
     if (url.pathname.endsWith('/agents'))
       return route.fulfill({ contentType: 'application/json', json: empty ? [] : agents })
@@ -1334,10 +1349,11 @@ test('uses the published Adea Light semantic theme by default', async ({ page })
     floor: 3,
     variantId: light.id,
   })!
-  expect(tokens.background).toBe(canonical['--background'])
-  expect([violet.primary, tokensAsHex({ '--primary': violet.primary })['--primary']]).toContain(
-    tokens.primary
-  )
+  // The browser may spell the same colour another way (oklch(1 0 0) is oklch(100% 0 0)).
+  expect(parseColor(tokens.background)).toEqual(parseColor(canonical['--background']!))
+  expect(
+    [violet.primary, tokensAsHex({ '--primary': violet.primary })['--primary']!].map(parseColor)
+  ).toContainEqual(parseColor(tokens.primary))
 })
 
 test('loads chat before secure-context-only authentication APIs are requested', async ({
@@ -1767,7 +1783,7 @@ test('toggles Agent and Virtual views without losing shared selection or drafts'
   )
 })
 
-test('keeps Plugins unavailable until workspace bootstrap completes', async ({ page }) => {
+test('offers Plugins only once workspace bootstrap completes', async ({ page }) => {
   let releaseBootstrap!: () => void
   const bootstrapBlocked = new Promise<void>((resolve) => {
     releaseBootstrap = resolve
@@ -1786,10 +1802,14 @@ test('keeps Plugins unavailable until workspace bootstrap completes', async ({ p
   await page.goto('/?view=agent')
   const globalNavigation = page.getByRole('navigation', { name: 'ADEA navigation' })
   const pluginsButton = globalNavigation.getByRole('button', { name: 'Plugins' })
-  await expect(pluginsButton).toBeVisible()
-  await expect(pluginsButton).toBeDisabled()
+  // Until the bootstrap names who is signed in, the workspace holds its place and offers nothing:
+  // no navigation, so no Plugins to open against a workspace that is not known yet.
+  await expect(openingWorkspace(page)).toBeVisible()
+  await expect(openingWorkspace(page)).toHaveAttribute('aria-busy', 'true')
+  await expect(globalNavigation).toHaveCount(0)
 
   releaseBootstrap()
+  await expect(openingWorkspace(page)).toHaveCount(0)
   await expect(pluginsButton).toBeEnabled()
 })
 
@@ -2168,14 +2188,20 @@ test('creates a Task from a side panel without moving the board', async ({ page 
   }
 })
 
+/**
+ * A lazily loaded module, as the dev server serves it (its source file) or as the build emits it
+ * (its chunk, named for the module with an eight-character hash).
+ */
+const lazyModule = (name: string) => new RegExp(`/${name}(?:\\.tsx|-[\\w-]{8}\\.js)(?:\\?|$)`)
+
 test('a failed board load offers Retry, which reloads into the board', async ({ page }) => {
   await mockWorkspace(page)
   // The board implementation is its own chunk; fail it until the person retries.
   // A browser keeps a failed module fetch for the life of the page, so Retry
   // reloads the page.
   let failBoard = true
-  await page.route('**/task-board.tsx*', (route) =>
-    failBoard ? route.abort('failed') : route.continue()
+  await page.route(lazyModule('task-board'), (route) =>
+    failBoard ? route.abort('failed') : route.fallback()
   )
   await page.goto('/?view=agent&app=kanban')
   const failure = page.getByRole('alert').filter({ hasText: 'Something interrupted the workspace' })
@@ -2190,8 +2216,8 @@ test('a failed board load offers Retry, which reloads into the board', async ({ 
 test('a failed Task panel load reports on the board and a reload recovers', async ({ page }) => {
   await mockWorkspace(page)
   let failPanel = true
-  await page.route('**/task-detail.tsx*', (route) =>
-    failPanel ? route.abort('failed') : route.continue()
+  await page.route(lazyModule('task-detail'), (route) =>
+    failPanel ? route.abort('failed') : route.fallback()
   )
   await page.goto('/?view=agent&app=kanban')
   const card = page.getByRole('button', { name: 'Launch planning', exact: true })
@@ -2213,8 +2239,8 @@ test('Chat does not fetch the board or the Task panel until Tasks opens', async 
   await mockWorkspace(page)
   const fetched: string[] = []
   page.on('request', (request) => {
-    const match = /\/(task-board(?:-surface)?|task-detail)\.tsx/.exec(request.url())
-    if (match) fetched.push(match[1]!)
+    for (const name of ['task-board', 'task-board-surface', 'task-detail'])
+      if (lazyModule(name).test(request.url())) fetched.push(name)
   })
   await page.goto('/?view=agent')
   await expect(page.getByRole('textbox', { name: 'Message' }).first()).toBeVisible()
@@ -2671,7 +2697,9 @@ test('operates unread actions and deep-linked search entirely by keyboard', asyn
 
   await page.keyboard.press('Control+f')
   const conversationSearch = page.getByRole('dialog', { name: 'Search this conversation' })
-  await conversationSearch.getByRole('combobox', { name: 'Search workspace' }).fill('durable')
+  await conversationSearch
+    .getByRole('combobox', { name: 'Search this conversation' })
+    .fill('durable')
   await expect(conversationSearch.getByRole('option', { name: /durable workspace/ })).toBeVisible()
   await page.keyboard.press('Enter')
   // The jumped-to Message sits in a band drawn with design tokens, and is
@@ -2693,8 +2721,10 @@ test('shared sidebar reports failed mark-all-read actions and preserves Virtual 
   page,
 }) => {
   await mockWorkspace(page)
+  let refusedMarks = 0
   await page.route('**/api/v1/workspaces/workspace-e2e/read-state', async (route) => {
     if (route.request().method() === 'POST') {
+      refusedMarks += 1
       await route.fulfill({
         contentType: 'application/json',
         json: { error: 'temporary failure' },
@@ -2708,10 +2738,13 @@ test('shared sidebar reports failed mark-all-read actions and preserves Virtual 
 
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   await expect(sidebar.getByRole('button', { name: 'Mark all read' })).toBeEnabled()
+  // The failure is told in a toast, not a bar inside the sidebar, so the sidebar keeps its layout.
+  const failed = page
+    .getByRole('region', { name: /^Notifications/ })
+    .getByText('Unread conversations could not be marked as read.', { exact: true })
   await sidebar.getByRole('button', { name: 'Mark all read' }).click()
-  await expect(sidebar.getByRole('alert')).toContainText(
-    'Unread conversations could not be marked as read.'
-  )
+  await expect(failed).toBeVisible()
+  await expect(sidebar.getByRole('alert')).toHaveCount(0)
 
   const toolbar = page.getByLabel('ADEA toolbar')
   await page
@@ -2721,9 +2754,9 @@ test('shared sidebar reports failed mark-all-read actions and preserves Virtual 
   const virtualSidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   await expect(virtualSidebar.getByRole('button', { name: 'Mark all read' })).toBeEnabled()
   await virtualSidebar.getByRole('button', { name: 'Mark all read' }).click()
-  await expect(virtualSidebar.getByRole('alert')).toContainText(
-    'Unread conversations could not be marked as read.'
-  )
+  await expect.poll(() => refusedMarks).toBe(2)
+  // One toast for the subject: a repeated failure replaces it rather than stacking a copy.
+  await expect(failed).toHaveCount(1)
   await toolbar.getByRole('button', { name: 'Collapse contextual sidebar' }).click()
   await expect(virtualSidebar).toBeHidden()
   const viewportWidth = await page
@@ -2735,9 +2768,7 @@ test('shared sidebar reports failed mark-all-read actions and preserves Virtual 
   expect(viewportWidth).toBeGreaterThanOrEqual(shellWidth - 1)
   await toolbar.getByRole('button', { name: 'Expand contextual sidebar' }).click()
   await expect(virtualSidebar).toBeVisible()
-  await expect(virtualSidebar.getByRole('alert')).toContainText(
-    'Unread conversations could not be marked as read.'
-  )
+  await expect(virtualSidebar.getByRole('button', { name: 'Mark all read' })).toBeEnabled()
 })
 
 test('workspace search keeps duplicate destination labels tied to their domain identity', async ({
@@ -3042,8 +3073,8 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
 
   await settings.getByRole('tab', { name: 'Agents' }).focus()
   await page.keyboard.press('End')
-  // 'permissions' is the newest section, so it owns the End edge now.
-  await expect(settings.getByRole('tab', { name: 'Permissions' })).toBeFocused()
+  // Archived sessions closes the list, so it owns the End edge.
+  await expect(settings.getByRole('tab', { name: 'Archived sessions' })).toBeFocused()
   await page.keyboard.press('Home')
   await expect(settings.getByRole('tab', { name: 'Account & app' })).toBeFocused()
   await settings.getByRole('tab', { name: 'Agents' }).click()
@@ -3305,7 +3336,7 @@ for (const { width, fontSize } of [
     const appearance = tablist.getByRole('tab', { name: 'Appearance', exact: true })
     const workspacesTab = tablist.getByRole('tab', { name: 'Your workspaces', exact: true })
     const agentsTab = tablist.getByRole('tab', { name: 'Agents', exact: true })
-    const permissions = tablist.getByRole('tab', { name: 'Permissions', exact: true })
+    const archived = tablist.getByRole('tab', { name: 'Archived sessions', exact: true })
     await expect(tablist).toHaveAttribute('data-slot', 'settings-navigation')
     await expect(tablist).toHaveAttribute('aria-orientation', rail ? 'vertical' : 'horizontal')
 
@@ -3314,6 +3345,12 @@ for (const { width, fontSize } of [
     await expect(appearance).toBeFocused()
     await expect(appearance).toHaveAttribute('aria-selected', 'true')
     await expect(page).toHaveURL(/#settings\/appearance$/)
+
+    // Terminal and Code sit beside Appearance in the Account group.
+    for (const section of ['terminal', 'code']) {
+      await page.keyboard.press(next)
+      await expect(page).toHaveURL(new RegExp(`#settings/${section}$`))
+    }
 
     // The Workspaces group (directory, then the selected workspace's own
     // sections) sits between Account and Workflows in the same tab order.
@@ -3340,33 +3377,31 @@ for (const { width, fontSize } of [
     await expect(account).toBeFocused()
     await expect(page).toHaveURL(/#settings\/account$/)
 
+    // Archived sessions closes the list.
     await page.keyboard.press('End')
-    await expect(permissions).toBeFocused()
+    await expect(archived).toBeFocused()
     // Font metrics shift fractional line heights at the narrow widths, so the
     // scrolled-in tab can sit a sub-pixel outside the viewport; require the
     // focus target to be visible, not pixel-exact.
-    if (rail) await expect(permissions).toBeInViewport({ ratio: 0.99 })
+    if (rail) await expect(archived).toBeInViewport({ ratio: 0.99 })
     else {
       // At 200% on a phone one tab can be wider than the whole strip, so the
       // strip shows as much of the focused tab as it can hold.
-      const [tabBox, stripBox] = await Promise.all([
-        permissions.boundingBox(),
-        tablist.boundingBox(),
-      ])
+      const [tabBox, stripBox] = await Promise.all([archived.boundingBox(), tablist.boundingBox()])
       if (!tabBox || !stripBox)
-        throw new Error('The Permissions tab and its strip must be laid out')
+        throw new Error('The Archived sessions tab and its strip must be laid out')
       const shown =
         Math.min(tabBox.x + tabBox.width, stripBox.x + stripBox.width) -
         Math.max(tabBox.x, stripBox.x)
       expect(shown).toBeGreaterThanOrEqual(Math.min(tabBox.width, stripBox.width) * 0.99)
     }
-    // The selected panel opens at its top: its opening description is in view.
+    // The selected panel opens at its top: its heading is in view.
     await expect(
       settings
-        .getByRole('tabpanel', { name: 'Permissions' })
-        .getByText('macOS access granted to ADEA', { exact: false })
+        .getByRole('tabpanel', { name: 'Archived sessions' })
+        .getByRole('heading', { name: 'Archived sessions', exact: true })
     ).toBeInViewport({ ratio: 0.99 })
-    await expect(page).toHaveURL(/#settings\/permissions$/)
+    await expect(page).toHaveURL(/#settings\/archived-sessions$/)
 
     await page.keyboard.press(next)
     await expect(account).toBeFocused()
@@ -3727,29 +3762,14 @@ test.describe('touch workspace sidebar actions', () => {
 
   test('keeps a navigation opened during boot open when the sidebar mounts', async ({ page }) => {
     await mockConnectedWorkspace(page)
-    // Hold the bootstrap response: the shell must not resolve its workspace
-    // until after the press below arms the store's open flag.
-    let releaseBootstrap: (() => void) | undefined
-    const bootGate = new Promise<void>((resolve) => {
-      releaseBootstrap = resolve
-    })
-    // Registered last, so this gate shadows mockConnectedWorkspace's
-    // bootstrap fulfilment while every other route falls through to it.
-    await page.route('**/api/workspaces/bootstrap', async (route) => {
-      await bootGate
-      return route.fallback()
-    })
-    // Hold the chat entry chunk as well. While it loads, the frame renders
-    // its own fallback — top bar and toggle present, sidebar absent — which
-    // is the window in which a boot-time press can arm the open flag. Once
-    // the chunk lands, the shell takes over and, with bootstrap still held,
-    // hides the toggle (its bootstrap fallback renders no contextual
-    // sidebar), so the press has to happen before this gate releases.
+    // Hold the chat entry chunk. While it loads, the frame renders its own
+    // fallback (top bar and toggle present, sidebar absent): the window in
+    // which a boot-time press arms the store's open flag.
     let releaseEntry: (() => void) | undefined
     const entryGate = new Promise<void>((resolve) => {
       releaseEntry = resolve
     })
-    await page.route('**/components/conventional-workspace-entry*', async (route) => {
+    await page.route(lazyModule('conventional-workspace-entry'), async (route) => {
       await entryGate
       return route.fallback()
     })
@@ -3759,22 +3779,15 @@ test.describe('touch workspace sidebar actions', () => {
     const navigationToggle = toolbar.getByRole('button', {
       name: /^(Expand|Collapse) contextual sidebar$/,
     })
-    await expect(page.locator('.conventional-workspace--loading')).toBeVisible()
+    await expect(openingWorkspace(page)).toBeVisible()
     await expect(navigationToggle).toBeVisible()
 
     await navigationToggle.press('Enter')
 
-    // The entry chunk lands; the shell mounts and holds bootstrap on its own
-    // skeleton fallback, which hides the toggle. The armed flag has to
-    // survive that unmount.
+    // The entry chunk lands and the sidebar mounts with the open flag armed.
+    // The viewport guard used to misread that mount as a desktop-to-narrow
+    // crossing and force-close the flag, so the Sheet never appeared at all.
     releaseEntry!()
-    await expect(page.locator('.conventional-skeleton')).toBeVisible()
-    await expect(navigationToggle).toHaveCount(0)
-
-    // Boot lands; the sidebar mounts with the open flag armed. The viewport
-    // guard used to misread that mount as a desktop-to-narrow crossing and
-    // force-close the flag, so the Sheet never appeared at all.
-    releaseBootstrap!()
     const navigationDialog = page.getByRole('dialog')
     const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
     await expect(navigationDialog).toHaveAttribute('data-expanded', '')
@@ -4419,14 +4432,17 @@ async function expectWorkspaceSwitcherChrome(selector: Locator) {
           const leftInset = parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)
           const rightInset = parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth)
           const gap = parseFloat(style.columnGap) || 0
-          const required = markBox.width + caretBox.width + 2 * gap + leftInset + rightInset
+          // The name gives way when the bar is tight (the switcher's container query hides it),
+          // and the mark and caret then keep the one gap between them.
+          const gaps = getComputedStyle(label).display === 'none' ? 1 : 2
+          const required = markBox.width + caretBox.width + gaps * gap + leftInset + rightInset
           return (
             markBox.width > 0 &&
             caretBox.width > 0 &&
             button.width + 0.5 >= required &&
             markBox.left >= button.left + leftInset - 0.5 &&
             caretBox.right <= button.right - rightInset + 0.5 &&
-            markBox.right + 2 * gap <= caretBox.left + 0.5 &&
+            markBox.right + gaps * gap <= caretBox.left + 0.5 &&
             markBox.top >= button.top &&
             markBox.bottom <= button.bottom &&
             caretBox.top >= button.top &&
@@ -4435,7 +4451,7 @@ async function expectWorkspaceSwitcherChrome(selector: Locator) {
         }),
       {
         message:
-          'Workspace mark and caret retain their own space, both gaps and padding, with the full accessible name',
+          'Workspace mark and caret retain their own space, their gaps and padding, with the full accessible name',
       }
     )
     .toBe(true)
@@ -4675,13 +4691,12 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
   const closeAll = paneMount.locator('button[data-close-all]')
   const paneActions = [
     paneMount.getByRole('button', { name: /^(Expand|Collapse) left utility sidebar$/ }),
-    paneMount.getByRole('button', { name: 'Split right', exact: true }),
     paneMount.getByRole('button', { name: 'Reopen closed pane', exact: true }),
   ]
-  // This is the actual Dev mount contract, not a generic set of visible buttons.
-  // The fourth convenience action deliberately hides below 48rem; its work is
-  // still available through per-pane close controls.
-  await expect(paneMount.locator('button')).toHaveCount(4)
+  // This is the actual Dev mount contract, not a generic set of visible buttons. Splitting
+  // lives on each pane's own bar, not here. Close all deliberately hides below 48rem; its
+  // work is still available through per-pane close controls.
+  await expect(paneMount.locator('button')).toHaveCount(3)
   await expect(closeAll).toHaveCount(1)
   const leading = [
     toolbar.getByRole('button', { name: 'Back', exact: true }),
@@ -4764,7 +4779,8 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
   // 320/390px legitimately wrap without horizontal overflow. This separate
   // narrower stress case verifies the same real mount's focus-scrolling path;
   // it is not a claim of whole-shell acceptance below the supported widths.
-  await paneActions[1]!.click()
+  // Splitting is on the pane's own bar.
+  await page.getByRole('button', { name: 'Split right', exact: true }).first().click()
   const closeTerminal = page.getByRole('button', { name: 'Close terminal pane', exact: true })
   await expect(closeTerminal).toHaveCount(2)
   await closeTerminal.last().click()
@@ -4772,14 +4788,16 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
   // Closing a pane queues focus onto the surviving pane. Let that real host
   // transition finish before testing keyboard navigation from the toolbar.
   await expect(page.locator('section[aria-label="terminal pane"][data-focused]')).toBeFocused()
-  const reopen = paneActions[2]!
+  const reopen = paneActions[1]!
   await expect(reopen).toBeEnabled()
-  await page.setViewportSize({ width: 224, height: 900 })
+  // The pane actions fit a 224px window since Split moved onto each pane's bar, so the
+  // overflow this exercises needs a narrower one.
+  await page.setViewportSize({ width: 160, height: 900 })
   await expect
     .poll(() => navigation.evaluate((element) => element.scrollWidth > element.clientWidth))
     .toBe(true)
-  await paneActions[1]!.focus()
-  await expect(paneActions[1]!).toBeFocused()
+  await paneActions[0]!.focus()
+  await expect(paneActions[0]!).toBeFocused()
   await navigation.evaluate((element) => {
     element.scrollLeft = 0
   })
@@ -4877,15 +4895,17 @@ test('Kanban leaves the prior Agent surface intact and rail keyboard reorders pe
   await page.goto('/?view=agent')
   const rail = page.getByRole('navigation', { name: 'ADEA navigation' })
   const views = rail.getByRole('group', { name: 'Workspace views' })
+  // Home is the rail's fixed first item; the views below it are the ones a person reorders.
+  await expect(views.getByRole('button').first()).toHaveAttribute('aria-label', 'Home')
   await page.getByRole('button', { name: 'Agents', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
   // Alt+Arrow moves the focused rail view; the live region announces it.
   await views.getByRole('button', { name: 'Agent view', exact: true }).click()
   await page.keyboard.press('Alt+ArrowUp')
   await expect(rail.getByRole('status')).toHaveText('Agent moved to position 1 of 4')
-  await expect(views.getByRole('button').first()).toHaveAttribute('aria-label', 'Agent view')
+  await expect(views.getByRole('button').nth(1)).toHaveAttribute('aria-label', 'Agent view')
   await page.reload()
-  await expect(views.getByRole('button').first()).toHaveAttribute('aria-label', 'Agent view')
+  await expect(views.getByRole('button').nth(1)).toHaveAttribute('aria-label', 'Agent view')
   await rail.getByRole('button', { name: 'App Library', exact: true }).click()
   const library = page.getByRole('main', { name: 'App Library' })
   await library.getByRole('button', { name: 'Open Kanban', exact: true }).click()
@@ -4899,7 +4919,7 @@ test('Kanban leaves the prior Agent surface intact and rail keyboard reorders pe
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
   await rail.getByRole('button', { name: 'App Library', exact: true }).click()
   await library.getByRole('button', { name: 'Reset Navigation', exact: true }).click()
-  await expect(views.getByRole('button').first()).toHaveAttribute('aria-label', 'Agent view')
+  await expect(views.getByRole('button').nth(1)).toHaveAttribute('aria-label', 'Agent view')
   // Reset restores core-only defaults; extras require an explicit opt-in.
   await expect(rail.getByRole('button', { name: 'Kanban', exact: true })).toHaveCount(0)
 })
@@ -4930,7 +4950,9 @@ test('App Library drag and keyboard ordering shares rail placements and persists
       .locator('.workspace-app-library__grid > [data-app-id][data-enabled="true"]')
       .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute('data-app-id')))
 
-  await expect.poll(appOrder).toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control'])
+  await expect
+    .poll(appOrder)
+    .toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control', 'usage'])
   // An enabled-only filter must not replace the canonical order with its
   // partial list. Move Dev with a keyboard-activated shared ActionButton.
   await library.getByRole('button', { name: 'Show enabled only', exact: true }).click()
@@ -4940,9 +4962,11 @@ test('App Library drag and keyboard ordering shares rail placements and persists
   await page.keyboard.press('Enter')
   await expect.poll(appOrder).toEqual(['virtual', 'dev', 'agent', 'kanban'])
   await expect(library.getByRole('button', { name: 'Move Dev left', exact: true })).toBeFocused()
-  await expect(library.getByRole('status')).toHaveText('Dev moved to position 2 of 5')
+  await expect(library.getByRole('status')).toHaveText('Dev moved to position 2 of 6')
   await library.getByRole('button', { name: 'Show enabled only', exact: true }).click()
-  await expect.poll(appOrder).toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control'])
+  await expect
+    .poll(appOrder)
+    .toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control', 'usage'])
   await expect.poll(railOrder).toEqual(['virtual', 'dev', 'agent', 'kanban'])
 
   // Drag the optional, currently hidden app before Virtual. Reordering keeps
@@ -4958,7 +4982,9 @@ test('App Library drag and keyboard ordering shares rail placements and persists
   await sourceGrip.dragTo(library.locator('[data-app-id="virtual"]'), {
     targetPosition: { x: 1, y: 24 },
   })
-  await expect.poll(appOrder).toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban'])
+  await expect
+    .poll(appOrder)
+    .toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban', 'usage'])
   await expect(
     library.getByRole('button', { name: 'Enable Source control', exact: true })
   ).toBeVisible()
@@ -4973,7 +4999,9 @@ test('App Library drag and keyboard ordering shares rail placements and persists
     })
   await page.reload()
   await expect(library).toBeVisible()
-  await expect.poll(appOrder).toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban'])
+  await expect
+    .poll(appOrder)
+    .toEqual(['source-control', 'virtual', 'dev', 'agent', 'kanban', 'usage'])
   await expect(
     library.getByRole('button', { name: 'Disable Source control', exact: true })
   ).toBeVisible()
@@ -5013,10 +5041,14 @@ test('App Library reorder actions are visible and operable on touch devices', as
     const moveDevLeft = devTile.getByRole('button', { name: 'Move Dev left', exact: true })
     await expect(moveDevLeft).toBeVisible()
     await expect(moveDevLeft).toHaveCSS('pointer-events', 'auto')
-    await expect.poll(appOrder).toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control'])
+    await expect
+      .poll(appOrder)
+      .toEqual(['virtual', 'agent', 'dev', 'kanban', 'source-control', 'usage'])
 
     await moveDevLeft.tap()
-    await expect.poll(appOrder).toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control'])
+    await expect
+      .poll(appOrder)
+      .toEqual(['virtual', 'dev', 'agent', 'kanban', 'source-control', 'usage'])
   } finally {
     await context.close()
   }
@@ -5041,17 +5073,17 @@ test('Rail drag-and-drop reorders views across disabled apps and persists after 
     .dragTo(views.getByRole('button', { name: 'Virtual view', exact: true }), {
       targetPosition: { x: 24, y: 4 },
     })
-  await expect(views.getByRole('button').first()).toHaveAttribute('aria-label', 'Dev view')
+  await expect(views.getByRole('button').nth(1)).toHaveAttribute('aria-label', 'Dev view')
   await views
     .getByRole('button', { name: 'Dev view', exact: true })
     .dragTo(views.getByRole('button', { name: 'Virtual view', exact: true }), {
       targetPosition: { x: 24, y: 28 },
     })
-  await expect(views.getByRole('button').first()).toHaveAttribute('aria-label', 'Virtual view')
+  await expect(views.getByRole('button').nth(1)).toHaveAttribute('aria-label', 'Virtual view')
   await page.reload()
-  await expect(views.getByRole('button').first()).toHaveAttribute('aria-label', 'Virtual view')
+  await expect(views.getByRole('button').nth(1)).toHaveAttribute('aria-label', 'Virtual view')
   await library.getByRole('button', { name: 'Enable Agent', exact: true }).click()
-  await expect(views.getByRole('button').nth(2)).toHaveAttribute('aria-label', 'Agent view')
+  await expect(views.getByRole('button').nth(3)).toHaveAttribute('aria-label', 'Agent view')
 })
 
 test('themed shell and Library remain usable across desktop and narrow layouts', async ({
@@ -5342,13 +5374,13 @@ test('the contextual sidebar toggle hides while the chat shell renders its boots
   })
   await page.goto('/?view=agent')
 
-  // Pending bootstrap: the skeleton renders, no sidebar, no toggle.
-  await expect(page.locator('.conventional-skeleton')).toBeVisible()
+  // Pending bootstrap: the workspace holds its place, no sidebar, no toggle.
+  await expect(openingWorkspace(page)).toBeVisible()
   await expect(toggle()).toHaveCount(0)
 
   // Failed bootstrap: the error state renders, still no sidebar, no toggle.
   releaseBootstrap({ status: 500, body: 'bootstrap refused' })
-  await expect(page.getByRole('alert')).toContainText('Something interrupted the workspace')
+  await expect(page.getByRole('alert')).toContainText('Could not open the workspace.')
   await expect(toggle()).toHaveCount(0)
 
   // Released bootstrap: the workspace mounts with its sidebar, and exactly
@@ -5609,7 +5641,8 @@ test.describe("Threads in Agent view lists the conversation's lead turns", () =>
     const threads = page.getByRole('complementary', { name: 'Threads' })
     await expect(threads).toBeVisible()
     const lead = threads.getByRole('region', { name: 'Lead thread' })
-    await expect(lead).toContainText('Lead')
+    // The lead's own thread is Octy's, whatever the workspace calls its lead Agent.
+    await expect(lead).toContainText('Octy')
     await expect(lead).toContainText('completed')
     const earlier = threads.getByRole('region', { name: 'Earlier threads' }).getByRole('listitem')
     await expect(earlier).toHaveCount(2)
@@ -5651,7 +5684,13 @@ test.describe("Threads in Agent view lists the conversation's lead turns", () =>
   })
 })
 
-test('Settings opens with no reachable workspace and no account', async ({ page }) => {
+test('an unreachable workspace with no account says so and Try again reaches it', async ({
+  page,
+}) => {
+  let bootstraps = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/workspaces/bootstrap')) bootstraps += 1
+  })
   await page.route('**/api/**', (route) =>
     route.fulfill({
       contentType: 'application/json',
@@ -5662,14 +5701,23 @@ test('Settings opens with no reachable workspace and no account', async ({ page 
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto('/')
-  await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
-  const settings = page.getByRole('dialog', { name: 'Settings' })
+  // Nothing is known about the workspace, so nothing of it is drawn: the window says it could
+  // not open, and the settings chord has nothing to open over it.
+  const failure = page.getByRole('alert').filter({ hasText: 'Could not open the workspace.' })
+  await expect(failure).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByLabel('ADEA toolbar')).toHaveCount(0)
   for (const chord of ['Meta+,', 'Control+,']) {
     await page.keyboard.press(chord)
-    await expect(settings).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(settings).toBeHidden()
+    await expect(page.getByRole('dialog', { name: 'Settings' })).toHaveCount(0)
+    await expect(failure).toBeVisible()
   }
+  // Once Adea answers, Try again opens the workspace without a reload.
+  await page.unroute('**/api/**')
+  await mockConnectedWorkspace(page)
+  const before = bootstraps
+  await failure.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(page.getByLabel('ADEA toolbar')).toBeVisible()
+  expect(bootstraps).toBeGreaterThan(before)
   expect(errors).toEqual([])
 })
 

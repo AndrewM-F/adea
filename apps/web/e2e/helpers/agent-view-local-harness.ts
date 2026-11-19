@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 
 import type { Page } from '@playwright/test'
 
+import { stagePiHostBundle } from '../../../desktop/scripts/stage-shell.mjs'
+
 export const AGENT_VIEW_LOCAL_HARNESS_PATH = '/__adea-agent-view-local-harness'
 export const AGENT_VIEW_LOCAL_WORKSPACE_ID = '7f0f7a9e-3b0c-4a45-8f6d-2f5d1e7b9a10'
 export const AGENT_VIEW_LOCAL_API_KEY = 'sk-e2e-agent-view-key'
@@ -10,15 +12,23 @@ export const AGENT_VIEW_LOCAL_API_KEY = 'sk-e2e-agent-view-key'
 const SIDECAR_PORT = 3481
 const PI_HOST_PORT = 3482
 
-/** The Pi host bundle the flows run on; the specs skip without it (see agent-view-local.spec.ts). */
-export const agentViewLocalBundle = process.env.ADEA_PI_HOST_BUNDLE
+/**
+ * The Pi host bundle the flows run on: ADEA_PI_HOST_BUNDLE when set (a host built from
+ * control-plane main), otherwise the release the desktop app pins (pi-host-pin.json), staged where
+ * the shell build stages it.
+ */
+async function piHostBundle(): Promise<string> {
+  if (process.env.ADEA_PI_HOST_BUNDLE) return process.env.ADEA_PI_HOST_BUNDLE
+  const staged = await stagePiHostBundle()
+  if (!staged) throw new Error('The desktop app pins no Pi host release (pi-host-pin.json)')
+  return staged
+}
 
 export type Sidecar = Readonly<{ stop(): void }>
 
 /** Starts the Bun process that runs the shell's local agent on a real Pi host. */
 export async function startAgentViewSidecar(): Promise<Sidecar> {
-  const bundle = agentViewLocalBundle
-  if (!bundle) throw new Error('ADEA_PI_HOST_BUNDLE is required')
+  const bundle = await piHostBundle()
   const child: ChildProcess = spawn(
     'bun',
     [

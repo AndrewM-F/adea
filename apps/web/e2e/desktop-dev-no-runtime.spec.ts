@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 
+import { openUtilitySidebar } from './helpers/dev-utility-sidebar'
 import { expectInsideWindow, MAC_WINDOWS } from './helpers/window-fit'
 
 // A fresh desktop app opens Dev before its runtime has reported in, and nothing here needs an
@@ -24,7 +25,7 @@ for (const window of MAC_WINDOWS) {
       await addProject.hover()
       await expect(page.getByRole('tooltip')).toHaveText('Start the runtime to add projects.')
 
-      await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
+      await openUtilitySidebar(page, 'left')
       await expect(
         page.locator('.dev-pane-state__line', {
           hasText: 'is available once this device’s runtime is running',

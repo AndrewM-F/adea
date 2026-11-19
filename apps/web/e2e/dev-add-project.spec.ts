@@ -83,6 +83,26 @@ test('the sources list New project, Local folder, GitHub, GitLab and Git URL, an
   await expect(option(page, 'Local folder')).toHaveCount(0)
 })
 
+// WCAG 3.3.1/3.3.2 and 2.5.8 (the Dev View keyboard certification, dev-view-a11y-certification):
+// the picker opens, browses and reports errors with the keyboard alone.
+test('keyboard alone opens the picker with a labelled search and an announced refusal', async ({
+  page,
+}) => {
+  const opener = page.getByRole('button', { name: 'New project', exact: true })
+  const openerBox = await opener.boundingBox()
+  expect(openerBox!.height).toBeGreaterThanOrEqual(24)
+
+  await opener.focus()
+  await page.keyboard.press('Enter')
+  const input = search(page)
+  await expect(input).toBeFocused()
+  await expect(input).toHaveAttribute('aria-label', /\S/)
+
+  await input.fill('~/Documents/')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('is not authorized for import')
+})
+
 test('Local folder browses from home, Tab completes, and Enter adds the folder named after it', async ({
   page,
 }) => {

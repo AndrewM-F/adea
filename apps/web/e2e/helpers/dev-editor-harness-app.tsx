@@ -9,6 +9,7 @@ import type {
 import { render } from 'solid-js/web'
 
 import { CodeEditor } from '../../../../packages/dev-view/src/editor/code-editor'
+import { setEditorPreferences } from '../../../../packages/dev-view/src/editor/editor-preferences'
 import type { DevRuntimeService } from '../../../../packages/dev-view/src/platform'
 
 // The Files editor over an in-memory file: reads, compare-and-swap writes and a way to change the
@@ -137,6 +138,8 @@ Object.assign(window, {
       text = next
       serial += 1
     },
+    /** The Settings switch, through the same module instance the editor reads. */
+    setWordWrap: (wordWrap: boolean) => setEditorPreferences({ wordWrap }),
   },
 })
 

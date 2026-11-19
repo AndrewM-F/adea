@@ -1,13 +1,20 @@
 // Direct first-run onboarding through Dev view's production DevFirstRun.
 // Lead configuration never gates direct sessions: the lead route is broken in
 // this harness and must never be called from the direct path.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 import {
   DESKTOP_FIRST_RUN_ENTRY_HARNESS_PATH,
   desktopFirstRunEntryHarnessHtml,
   desktopFirstRunEntryHarnessModuleSource,
 } from './helpers/desktop-first-run-entry-harness'
+import { test } from './helpers/app-harness-test'
+
+// The picker installs by the device's platform: a Mac here. Playwright's Desktop Chrome reports
+// Windows, where a harness with only a shell installer links out instead (Get).
+const MAC_USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
+test.use({ userAgent: MAC_USER_AGENT })
 
 async function mount(page: Page, pi: 'ready' | 'absent') {
   const errors: string[] = []

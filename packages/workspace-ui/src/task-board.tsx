@@ -1,6 +1,6 @@
 import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
 import { Play, Plus, Search, X } from 'lucide-solid'
-import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -33,6 +33,7 @@ import {
   validTransitions,
   type TaskState,
 } from './task-presentation'
+import { useViewActive } from './view-active'
 
 type Props = Readonly<{
   agents: readonly AgentSummary[]
@@ -84,6 +85,18 @@ export function TaskBoard(props: Props) {
   // that lease is bounded by the frame's own lifetime (it ends when the frame
   // is replaced), which is what keeps it from outliving the surface.
   onCleanup(() => cancelTaskBackgroundLease())
+  // A board kept mounted behind another view has left as surely as an unmounted one: its repair
+  // ends with it, so a later view's own modal state is never undone by an observer it cannot see.
+  const viewActive = useViewActive()
+  createEffect(
+    on(
+      viewActive,
+      (active) => {
+        if (!active) cancelTaskBackgroundLease()
+      },
+      { defer: true }
+    )
+  )
   const [creating, setCreating] = createSignal(false)
   const [query, setQuery] = createSignal('')
   const [boardError, setBoardError] = createSignal<string | null>(null)
@@ -292,7 +305,10 @@ export function TaskBoard(props: Props) {
       <Board
         columns={boardColumns()}
         items={taskRows()}
-        itemId={(entry) => entry.item().id}
+        // The row's key, not `entry.item().id`: the board reads the id where it tracks a card's drag
+        // state, so reading the task there re-rendered the card (and dropped its focus) on every
+        // new task object, a save or a refetch.
+        itemId={(entry) => entry.key}
         itemColumn={(entry) => entry.item().lifecycleState}
         canDrop={canMoveTask}
         onMove={(move) => void moveTask(move)}

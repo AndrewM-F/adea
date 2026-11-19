@@ -336,7 +336,6 @@ function GlobalQuickActions(props: {
       </Show>
       <SidebarNavButton
         type="button"
-        aria-label="Mark all read"
         aria-keyshortcuts="Meta+Shift+A Control+Shift+A"
         disabled={!props.hasUnread}
         onClick={() => props.onMarkAllRead()}
@@ -345,8 +344,9 @@ function GlobalQuickActions(props: {
         Mark all read
         {/* Modifier first, then ⇧ then A — the same cap order the Help
             Center draws for this chord; the modifier follows the running OS
-            while `aria-keyshortcuts` declares both working modifiers. */}
-        <KbdGroup size="compact" class="ml-auto">
+            while `aria-keyshortcuts` declares both working modifiers. The caps are for the
+            eye: the name is the visible label and the chord is in `aria-keyshortcuts`. */}
+        <KbdGroup size="compact" class="ml-auto" aria-hidden="true">
           <Kbd size="compact">{platformModifierKey()}</Kbd>
           <Kbd size="compact">⇧</Kbd>
           <Kbd size="compact">A</Kbd>

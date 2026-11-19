@@ -264,7 +264,8 @@ function record(surface: Surface) {
     ...(surface.axe?.status === 'fail'
       ? surface.axe.rules
           .filter((rule) => rule.impact === 'serious' || rule.impact === 'critical')
-          .map((rule) => `axe ${rule.id}`)
+          // The targets name the elements, so a failure says where to look.
+          .map((rule) => `axe ${rule.id} at ${JSON.stringify(rule.targets)}`)
       : []),
     ...Object.entries(surface.checks ?? {})
       .filter(([, check]) => check.status !== 'pass')

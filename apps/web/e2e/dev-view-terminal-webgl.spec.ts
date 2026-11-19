@@ -5,13 +5,14 @@
 // live and paints streamed output, and the real context-loss ladder (two
 // recoveries, then DOM for good) runs against a context the browser actually
 // loses. Same scripted-socket harness as the pane spec.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 import {
   TERMINAL_PANE_HARNESS_PATH,
   terminalPaneHarnessHtml,
   terminalPaneHarnessModuleSource,
 } from './helpers/dev-terminal-pane-harness'
+import { test } from './helpers/app-harness-test'
 
 test.use({
   launchOptions: {

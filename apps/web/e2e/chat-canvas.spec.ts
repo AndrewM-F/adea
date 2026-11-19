@@ -1123,8 +1123,13 @@ test.describe('a reply split across history pages keeps the reader’s place', (
     await expect(scroller.getByText('The build failed in two places.')).toHaveCount(1)
     await expect(scroller.getByText('What failed in the build?')).toBeVisible()
 
-    const after = await offsetOf(page, 'Paragraph 13 of the long answer')
-    expect(Math.abs((after ?? 0) - (before ?? 0))).toBeLessThanOrEqual(2)
+    // The view holds the reader's line once the inserted pages have laid out (the frame they land
+    // in can still be a few pixels off while the scroll position follows them).
+    await expect
+      .poll(async () =>
+        Math.abs(((await offsetOf(page, 'Paragraph 13 of the long answer')) ?? 0) - (before ?? 0))
+      )
+      .toBeLessThanOrEqual(2)
     await expect(copy).toBeFocused()
     expect(errors).toEqual([])
   })
@@ -1172,7 +1177,8 @@ test.describe('a stream that ends is not shown as live', () => {
     await expect(status(page)).toHaveText(/Live/)
     await close(page, { code: 'incompatible', error: 'sequence_gap' })
     await expect(status(page)).toHaveText(/Disconnected/)
-    await expect(page.getByText(/host refused its position/)).toBeVisible()
+    // A refused position says only that the stream closed; the reconnect starts from the top.
+    await expect(page.getByText('Stream closed. Reconnect.', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Reconnect transcript' }).click()
     await expect(status(page)).toHaveText(/Live/)
     const opened = await opens(page)
@@ -1209,7 +1215,8 @@ test.describe('a stream that ends is not shown as live', () => {
     await close(page, { code: 'normal' })
     await reconnect(page).click()
     await expect(status(page)).toHaveText(/Disconnected/)
-    await expect(page.getByText(/host refused its position/)).toBeVisible()
+    // A refused position says only that the stream closed; the reconnect starts from the top.
+    await expect(page.getByText('Stream closed. Reconnect.', { exact: true })).toBeVisible()
     await reconnect(page).click()
     await expect(status(page)).toHaveText(/Live/)
     const opened = await opens(page)

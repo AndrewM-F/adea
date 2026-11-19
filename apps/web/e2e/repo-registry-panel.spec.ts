@@ -5,8 +5,9 @@
 // panel's reload observes the same moves the real register makes: removal
 // drops only the record, the project binding survives as the honest
 // binding-only row, and nothing re-adopts it in the background.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
+import { test } from './helpers/app-harness-test'
 
 const HARNESS_PATH = '/__repo-registry-panel'
 const ADOPTED = '[data-repo-id="44444444-4444-4444-8444-444444444444"]'

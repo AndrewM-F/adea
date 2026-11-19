@@ -67,6 +67,9 @@ async function mockTwoWorkspaceBootstrap(page: Page) {
     const url = new URL(route.request().url())
     if (url.pathname.includes('/read-state'))
       return route.fulfill({ contentType: 'application/json', json: { readState: [] } })
+    // The member list is an object, not a bare list: a conversation reads the caller's role from it.
+    if (url.pathname.endsWith('/members'))
+      return route.fulfill({ contentType: 'application/json', json: { members: [] } })
     if (url.pathname.endsWith('/messages'))
       return route.fulfill({
         contentType: 'application/json',

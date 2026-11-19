@@ -1,6 +1,7 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import axe from 'axe-core'
 import { resolve } from 'node:path'
+import { test } from './helpers/app-harness-test'
 
 // The manage-group dialog over an in-page stand-in for the server. Every identity is synthetic. What the
 // browser shows for the real roster, the member picker, same-named Agents, the member menu, narrow layouts,

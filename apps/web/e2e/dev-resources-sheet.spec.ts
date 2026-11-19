@@ -1,10 +1,11 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 
 import {
   BROWSER_PANE_HARNESS_PATH,
   browserPaneHarnessHtml,
   browserPaneHarnessModuleSource,
 } from './helpers/dev-browser-pane-harness'
+import { test } from './helpers/app-harness-test'
 
 test.use({ headless: true })
 

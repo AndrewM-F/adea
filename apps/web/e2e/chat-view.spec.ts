@@ -11,10 +11,11 @@
 //
 // Every journey fails on any page error or console error: the chat surface
 // must render and stream without a single one.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
 import type { ComposerDecisionInputs, DecisionResolutionRequest } from '@adea-ai/dev-view/chat'
 import { chooseComposerPill, composerPill, expectComposerPill } from './helpers/composer-pills'
+import { test } from './helpers/app-harness-test'
 
 declare global {
   interface Window {
@@ -130,11 +131,15 @@ async function openDraftChatFixture(page: Page, fallback = false) {
 }
 
 async function openDecisionHarness(page: Page, readiness: string) {
-  // A real dev-server navigation retains Chromium's loopback address space.
-  // Fulfilling the document in Playwright makes Vite's same-origin HMR socket
-  // fail local-network checks before the component assertions run.
-  const path =
-    '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/chat-view-decision-harness.html')
+  // A blank page on the app's origin for the bundled harness (app-harness-test) to mount into.
+  // The harness module is built, not served by Vite, so no HMR socket needs the page's address.
+  const path = '/__chat-view-decision'
+  await page.route('**' + path + '?*', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ChatView decision harness</title></head><body><div id="harness-root"></div></body></html>',
+    })
+  )
   await page.goto(`${path}?readiness=${readiness}`)
   const entry = resolve(process.cwd(), 'apps/web/e2e/helpers/chat-view-decision-harness-app.tsx')
   await page.evaluate(async (moduleUrl) => {

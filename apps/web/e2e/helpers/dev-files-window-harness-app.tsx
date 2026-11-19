@@ -12,6 +12,7 @@ import { createSignal } from 'solid-js'
 
 import { FilesPane } from '../../../../packages/dev-view/src/files/files-pane'
 import type { DevRuntimeService } from '../../../../packages/dev-view/src/platform'
+import { setFilesPreferences } from '../../../../packages/dev-view/src/files/files-preferences'
 
 const scope: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -218,6 +219,8 @@ window.devFilesWindowHarness = {
     openRequests: [...openRequests],
     externalOpens: externalOpens.map((call) => ({ ...call })),
   }),
+  // The Settings choice, set through the same module instance the pane reads.
+  setShowHidden: (show) => setFilesPreferences({ showHidden: show }),
 }
 
 declare global {
@@ -230,6 +233,7 @@ declare global {
         openRequests: readonly OpenedFile[]
         externalOpens: readonly Readonly<{ relativePath: string; applicationId?: string }>[]
       }>
+      setShowHidden(show: boolean): void
     }
   }
 }

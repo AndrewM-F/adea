@@ -251,39 +251,26 @@ describe('test suite boundaries', () => {
       return calls
     }
     const unsharded = callsFor(1, 1)[0].args.filter((arg) => arg.startsWith('apps/web/e2e/'))
-    // conventional-workspace.spec.ts:<line> of the listener test, and no other test of that spec.
-    const listenerProbe = 'apps/web/e2e/conventional-workspace.spec.ts:'
-    const probeLine = readFileSync(
-      resolve(root, 'apps/web/e2e/conventional-workspace.spec.ts'),
-      'utf8'
-    )
-      .split('\n')
-      .findIndex((line) =>
-        line.includes(
-          "test('repeated Chat and Library transitions release workspace event listeners'"
-        )
-      )
-    expect(unsharded.filter((arg) => arg.startsWith(listenerProbe))).toEqual([
-      `${listenerProbe}${probeLine + 1}`,
-    ])
+    // conventional-workspace runs whole, never as a line-selected probe.
+    const conventional = 'apps/web/e2e/conventional-workspace.spec.ts'
+    expect(unsharded.filter((arg) => arg.startsWith(conventional))).toEqual([conventional])
     expect(unsharded).toContain('apps/web/e2e/runtime-inventory.spec.ts')
     expect(unsharded).toContain('apps/web/e2e/workspace-settings.spec.ts')
     for (let total = 2; total <= 8; total++) {
       const selected: string[] = []
-      let listenerCalls = 0
+      let conventionalCalls = 0
       for (let index = 1; index <= total; index++) {
         const calls = callsFor(index, total)
         expect(calls[0].args).not.toContain('--shard')
         const slice = calls[0].args.filter((arg) => arg.startsWith('apps/web/e2e/'))
         expect(slice.length).toBeGreaterThan(0)
         selected.push(...slice)
-        // The event-listener probe rides in the shard's one Playwright run, selected by line.
         expect(calls).toHaveLength(1)
-        listenerCalls += slice.filter((arg) => arg.startsWith(listenerProbe)).length
+        conventionalCalls += slice.filter((arg) => arg.startsWith(conventional)).length
       }
       expect(selected.toSorted()).toEqual(unsharded.toSorted())
       expect(new Set(selected).size).toBe(unsharded.length)
-      expect(listenerCalls).toBe(1)
+      expect(conventionalCalls).toBe(1)
     }
   })
 
@@ -448,7 +435,7 @@ describe('test suite boundaries', () => {
     )
   })
 
-  test('the E2E lane runs every spec but the few it names, and that list only shrinks', () => {
+  test('the E2E lane runs every spec, and none may be left out', () => {
     // A hand-written allowlist once left 58 specs out of every lane without anyone noticing. The lane
     // now finds its specs, so leaving one out takes an entry here, with the reason.
     const files = e2eSpecFiles(root)
@@ -460,8 +447,9 @@ describe('test suite boundaries', () => {
       expect({ spec, reason: reason.length > 20 }).toEqual({ spec, reason: true })
     expect(lane.filter((spec) => left.includes(spec))).toEqual([])
     expect([...lane, ...left].toSorted()).toEqual(files)
-    // 42 when the list was written (Nov 18 2026). Fix a spec and delete its entry; never add one.
-    expect(left.length).toBeLessThanOrEqual(42)
+    // 42 when the list was written (Nov 18 2026), empty since every one was fixed. A failing spec
+    // is fixed, never moved out of the lane.
+    expect(left).toEqual([])
     // The runner reads the inventory instead of listing specs itself.
     const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8')
     expect(runner).toContain('const specs = e2eLaneSpecs()')

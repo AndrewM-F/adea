@@ -3,20 +3,47 @@
 // native window and the application menu replaced, and the vault key in memory where no keyring can
 // run (apps/desktop/tests/support/electrobun-headless.ts). Nothing here is a stand-in for the runtime.
 //
-// Prerequisites, once per machine (the spec says so when they are missing):
-//   bun run --cwd apps/desktop shell:client:build         # apps/web/dist-desktop/client
-//   the pinned Herdr Core staged at apps/desktop/shell/build/herdr-core
-//   (bun -e "import('./apps/desktop/scripts/herdr-core.mjs')" via stageHerdrCore, as the desktop tests do)
+// It needs the built desktop client (apps/web/dist-desktop/client) and the pinned Herdr Core staged
+// at apps/desktop/shell/build/herdr-core. prepareHeadlessShell makes whichever is missing, once per
+// worker, so the specs run in the e2e lane on a fresh checkout.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
+import { readCorePin, stageHerdrCore } from '../../../desktop/scripts/herdr-core.mjs'
 import { dataDirCoreSessionName } from '../../../desktop/shell/src/desktop-profile'
 
 const root = process.cwd()
 const clientIndex = resolve(root, 'apps/web/dist-desktop/client/index.html')
 const coreBinary = resolve(root, 'apps/desktop/shell/build/herdr-core/herdr-core')
+
+let prepared: Promise<void> | undefined
+
+/**
+ * Builds the desktop client and stages the pinned Herdr Core when this checkout has neither, so the
+ * real-runtime specs need no setup of their own. A spec's beforeAll awaits it with a long timeout:
+ * the client build takes a few minutes on a fresh checkout.
+ */
+export function prepareHeadlessShell(): Promise<void> {
+  prepared ??= (async () => {
+    if (!existsSync(clientIndex)) {
+      const build = spawnSync('bun', ['run', '--cwd', 'apps/desktop', 'shell:client:build'], {
+        cwd: root,
+        encoding: 'utf8',
+        stdio: ['ignore', 'ignore', 'pipe'],
+      })
+      if (build.status !== 0)
+        throw new Error(`Building the desktop client failed:\n${build.stderr.slice(-4000)}`)
+    }
+    if (!existsSync(coreBinary))
+      await stageHerdrCore({
+        pin: readCorePin(resolve(root, 'apps/desktop/shell')),
+        directory: dirname(coreBinary),
+      })
+  })()
+  return prepared
+}
 
 /** Why the real runtime cannot start here, or undefined when it can. */
 export function headlessShellUnavailable(): string | undefined {
@@ -157,11 +184,22 @@ export async function startHeadlessShell(
     detached: true,
   })
   const origin = `http://127.0.0.1:${port}`
-  const stop = async () => {
+  // The shell's process group: the shell, its Dev Runtime and the browser host it starts.
+  const group = (signal: NodeJS.Signals | 0) => {
     try {
-      if (child.pid) process.kill(-child.pid, 'SIGTERM')
+      if (child.pid) process.kill(-child.pid, signal)
+      return true
     } catch {
-      /* already gone */
+      return false // already gone
+    }
+  }
+  const stop = async () => {
+    // The browser host closes its profile as it exits, so the shell's data can only be removed
+    // once the whole group has gone. Give it the time a person's quit gives it, then end it.
+    if (group('SIGTERM')) {
+      await until(async () => !group(0), 'the shell to exit', 15_000).catch(() => {
+        group('SIGKILL')
+      })
     }
     // Core outlives the shell by design; stop the one this run started, which lives under this HOME.
     spawnSync(coreBinary, ['server', 'stop'], {
@@ -170,7 +208,7 @@ export async function startHeadlessShell(
       stdio: 'ignore',
       timeout: 10_000,
     })
-    rmSync(base, { recursive: true, force: true })
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
   try {
     await until(

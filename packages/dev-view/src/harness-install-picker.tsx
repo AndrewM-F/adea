@@ -72,7 +72,13 @@ function InstallAction(
       <Show
         when={installable()}
         fallback={
-          <Button type="button" variant="outline" size={props.size} onClick={open}>
+          <Button
+            type="button"
+            variant="outline"
+            size={props.size}
+            aria-label={`Get ${props.entry.displayName}`}
+            onClick={open}
+          >
             Get
           </Button>
         }

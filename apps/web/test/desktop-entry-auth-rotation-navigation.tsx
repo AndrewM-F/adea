@@ -31,10 +31,17 @@ export function WorkspaceNavigation(props: {
     principalId: () => props.accountPrincipalId?.(),
     workspaceId: () => props.activeWorkspace.id,
   })
-  onMount(() => recordWorkspaceViewMount(props.account.authenticated, props.activeWorkspace.id))
+  // The view records what it mounted as. Its cleanup runs after the Entry's <Show> has let go of
+  // the workspace, so reading the props there would read a value that no longer exists.
+  const mountedAs = { authenticated: false, workspaceId: '' }
+  onMount(() => {
+    mountedAs.authenticated = props.account.authenticated
+    mountedAs.workspaceId = props.activeWorkspace.id
+    recordWorkspaceViewMount(mountedAs.authenticated, mountedAs.workspaceId)
+  })
   onCleanup(() => {
     selectionAuthority.dispose()
-    recordWorkspaceViewRetire(props.account.authenticated, props.activeWorkspace.id)
+    recordWorkspaceViewRetire(mountedAs.authenticated, mountedAs.workspaceId)
   })
   createEffect(() => observeProvider(props.services.nativeSessionInventoryDiagnostics))
   const openThreadSession = (runtimeSessionId: string) =>

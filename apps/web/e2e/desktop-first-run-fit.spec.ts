@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
 
 import {
@@ -12,6 +12,7 @@ import {
   expectPressable,
   MAC_WINDOWS,
 } from './helpers/window-fit'
+import { test } from './helpers/app-harness-test'
 
 test.use({ headless: true })
 

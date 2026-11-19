@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 import { resolve } from 'node:path'
+import { test } from './helpers/app-harness-test'
 
 // adea #270. A signed-out desktop opens its device-local Home. Agent view opened from Dev view
 // after the seeded bootstrap went stale (30 s) re-read the workspace bootstrap from the cloud,
