@@ -1,5 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
+import { test } from './helpers/app-harness-test'
 
 test.use({ headless: true })
 
@@ -90,10 +91,22 @@ test('Files tree mounts a bounded row window with aligned top, middle and end ge
     element.scrollTop = element.scrollHeight
   })
   await expect.poll(() => tree.evaluate((element) => element.scrollTop)).toBeGreaterThan(middleTop)
-  const endTop = await tree.evaluate((element) => element.scrollTop)
-  const endStart = Math.floor(endTop / rowHeight) - 8
-  const endOffset = endStart * rowHeight
-  await expect(virtualContent).toHaveAttribute('style', `transform: translateY(${endOffset}px);`)
+  // The tail rows refine the measured extent as they mount, which can move the end scroll position
+  // by a row after the first read. The window follows the settled position, so read both together
+  // until the window matches the scroll it was rendered for.
+  const endWindow = async () => {
+    const endTop = await tree.evaluate((element) => element.scrollTop)
+    const offset = (Math.floor(endTop / rowHeight) - 8) * rowHeight
+    const style = await virtualContent.getAttribute('style')
+    return { offset, style }
+  }
+  await expect
+    .poll(async () => {
+      const { offset, style } = await endWindow()
+      return style === `transform: translateY(${offset}px);`
+    })
+    .toBe(true)
+  const endOffset = (await endWindow()).offset
   const endMountedRows = await mountedRows(tree)
   expect(endMountedRows).toBeLessThan(64)
   expect(endOffset + endMountedRows * rowHeight).toBe(fullWindowHeight)
@@ -128,17 +141,8 @@ test('hiding dotfiles and ignored files in Settings re-lists the tree under that
   // Everything is listed unless the person turned that off: no option is sent.
   expect((await calls()).some((call) => call.includeHidden !== undefined)).toBe(false)
 
-  const setShowHidden = (value: boolean) =>
-    page.evaluate(
-      async ({ module, show }) => {
-        const preferences = await import(/* @vite-ignore */ module)
-        preferences.setFilesPreferences({ showHidden: show })
-      },
-      {
-        module: '/@fs' + resolve(process.cwd(), 'packages/dev-view/src/files/files-preferences.ts'),
-        show: value,
-      }
-    )
+  const setShowHidden = (show: boolean) =>
+    page.evaluate((value) => window.devFilesWindowHarness.setShowHidden(value), show)
   await setShowHidden(false)
   // The tree reloads, and every page of the new listing asks the host to hide.
   await expect.poll(async () => (await calls()).length).toBeGreaterThan(3)

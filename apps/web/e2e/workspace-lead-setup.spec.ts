@@ -1,10 +1,11 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 import {
   WORKSPACE_LEAD_SETUP_HARNESS_PATH,
   workspaceLeadSetupHarnessHtml,
   workspaceLeadSetupHarnessModuleSource,
 } from './helpers/workspace-lead-setup-harness'
+import { test } from './helpers/app-harness-test'
 
 async function mount(page: Page) {
   const pageErrors: string[] = []

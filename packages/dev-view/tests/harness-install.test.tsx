@@ -165,6 +165,8 @@ describe('harness install picker', () => {
       button.closest('li')?.textContent?.includes('OpenCode')
     ) as HTMLButtonElement
     expect(get.textContent).toBe('Get')
+    // Every link-out reads Get, so its name says which harness it gets.
+    expect(get.getAttribute('aria-label')).toBe('Get OpenCode')
     get.click()
     expect(opened).toEqual(['https://opencode.ai'])
     dispose()

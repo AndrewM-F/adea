@@ -10,14 +10,11 @@ export const TERMINAL_PANE_HARNESS_PATH = '/__adea-terminal-pane-harness'
 
 /** Minimal host page: a sized root for the pane, nothing else. */
 export function terminalPaneHarnessHtml(): string {
-  // xterm's structural stylesheet is a dependency of @adea-ai/dev-view, not of
-  // the web app, so the page loads it straight from the package tree.
-  const xtermCss =
-    '/@fs' + resolve(process.cwd(), 'packages/dev-view/node_modules/@xterm/xterm/css/xterm.css')
+  // xterm's structural stylesheet comes with TerminalPane (terminal-pane.tsx imports it), so the
+  // page links nothing: a link to the dev server's package tree has nothing to answer on a build.
   return [
     '<!doctype html>',
     '<html><head><meta charset="utf-8"><title>terminal pane harness</title>',
-    `<link rel="stylesheet" href="${xtermCss}" />`,
     '<style>',
     'html, body { margin: 0; height: 100%; }',
     '#harness-root { width: 100vw; height: 70vh; }',

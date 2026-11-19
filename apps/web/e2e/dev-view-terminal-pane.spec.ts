@@ -8,13 +8,17 @@
 //
 // The lane renders its own intercepted page and asserts no console errors, so
 // it cannot pollute the conventional-workspace visual lane.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 import {
   TERMINAL_PANE_HARNESS_PATH,
   terminalPaneHarnessHtml,
   terminalPaneHarnessModuleSource,
 } from './helpers/dev-terminal-pane-harness'
+import { test } from './helpers/app-harness-test'
+
+// The terminal's search: Cmd+F on a Mac, Ctrl+Shift+F elsewhere (Cmd+Shift+F is focus mode).
+const TERMINAL_SEARCH_KEY = process.platform === 'darwin' ? 'Meta+f' : 'Control+Shift+f'
 
 // The headless lane pins the DOM renderer: WebGL (SwiftShader here) paints
 // into a canvas where no text is assertable, while the WebGL/DOM fallback
@@ -42,18 +46,48 @@ function holdChunk(page: Page, pattern: RegExp) {
     .route(pattern, async (route) => {
       requests.push(route.request().url())
       await gate
-      await route.continue()
+      // fallback, not continue: the harness bundle is itself served by a route, not the network.
+      await route.fallback()
     })
     .then(() => ({ requests, release }))
 }
 
-async function seedNeedles(page: Page, pane: ReturnType<Page['locator']>) {
+async function seedNeedles(page: Page, pane: Locator) {
   await page.evaluate(() => {
     window.__adeaTerminalPaneHarness.write(
       '\r\nneedle one\r\nfiller line\r\nneedle two\r\nfiller line\r\nneedle three\r\n'
     )
   })
   await expect(pane.locator('.xterm-rows')).toContainText('needle three')
+}
+
+/**
+ * Waits for the grid's cells to stop moving. The code font arrives after the first paint and the
+ * pane refits to it, so a row measured before then is not where the pointer would find it.
+ */
+async function settleGrid(page: Page, pane: Locator) {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  const screen = pane.locator('.xterm-screen')
+  let previous = ''
+  await expect
+    .poll(async () => {
+      const current = JSON.stringify(await screen.boundingBox())
+      const settled = current === previous
+      previous = current
+      return settled
+    })
+    .toBe(true)
+}
+
+/**
+ * Double-clicks a word in the grid, as a person selects it. xterm owns the mouse above the row
+ * spans, so the click goes to the span's coordinates once the grid has stopped refitting.
+ */
+async function selectWord(page: Page, pane: Locator, word: Locator) {
+  await expect(word).toBeVisible()
+  await settleGrid(page, pane)
+  const box = (await word.boundingBox())!
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
 }
 
 test.describe('terminal pane (real xterm surface)', () => {
@@ -101,6 +135,7 @@ test.describe('terminal pane (real xterm surface)', () => {
     await expect(pane.locator('.dev-terminal-pane-status')).toHaveAttribute('data-state', 'open', {
       timeout: 15_000,
     })
+    await settleGrid(page, pane)
     return pane
   }
 
@@ -147,14 +182,17 @@ test.describe('terminal pane (real xterm surface)', () => {
       })
       const editor = pane.getByLabel('Command input')
       await editor.fill('unsent font draft')
+      // A full-screen program owns the pane, so the command input steps aside until it exits.
+      const expectDraft = () =>
+        bufferType === 'alternate'
+          ? expect(editor).toHaveCount(0)
+          : expect(editor).toHaveValue('unsent font draft')
       if (bufferType === 'alternate') {
         await page.evaluate(() => window.__adeaTerminalPaneHarness.write('\u001b[?1049h'))
       }
       await page.evaluate(() => window.__adeaTerminalPaneHarness.write('font-selection-marker\r\n'))
       const marker = pane.locator('.xterm-rows').getByText('font-selection-marker')
-      await expect(marker).toBeVisible()
-      const box = (await marker.boundingBox())!
-      await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
+      await selectWord(page, pane, marker)
       await expect(pane).toHaveAttribute('data-has-selection', 'true')
       const originalTerminal = (await pane.locator('.xterm-helper-textarea').elementHandle())!
       const beforeCodeFont = await report(page)
@@ -183,7 +221,7 @@ test.describe('terminal pane (real xterm surface)', () => {
         )
         .toBe(true)
       await expect(marker).toBeVisible()
-      await expect(editor).toHaveValue('unsent font draft')
+      await expectDraft()
       await expect(pane).toHaveAttribute('data-has-selection', 'true')
       expect(await originalTerminal.evaluate((element) => element.isConnected)).toBe(true)
       const afterCodeFont = await report(page)
@@ -210,7 +248,7 @@ test.describe('terminal pane (real xterm surface)', () => {
         .toBeGreaterThan(beforeSystemFont.resizes.length)
       await expect(pane.locator('.xterm-rows')).toHaveCSS('font-size', '12px')
       await expect(pane.locator('.xterm-rows')).not.toHaveCSS('font-family', /JetBrains Mono/)
-      await expect(editor).toHaveValue('unsent font draft')
+      await expectDraft()
       const afterSystemFont = await report(page)
       expect(afterSystemFont.sockets).toBe(1)
       expect(afterSystemFont.resizes.at(-1)?.generation).toBe(beforeSystemFont.generation)
@@ -227,6 +265,10 @@ test.describe('terminal pane (real xterm surface)', () => {
       expect(await originalTerminal.evaluate((element) => element.isConnected)).toBe(true)
       await expect(pane.locator('.xterm-rows')).toContainText('font-selection-marker')
       await expect(pane).toHaveAttribute('data-has-selection', 'true')
+      if (bufferType === 'alternate') {
+        await page.evaluate(() => window.__adeaTerminalPaneHarness.write('\u001b[?1049l'))
+        await expect(editor).toHaveValue('unsent font draft')
+      }
       expect(consoleErrors).toEqual([])
       expect(pageErrors).toEqual([])
     })
@@ -239,13 +281,7 @@ test.describe('terminal pane (real xterm surface)', () => {
     const editor = pane.getByLabel('Command input')
     await editor.fill('unsent draft')
     await page.evaluate(() => window.__adeaTerminalPaneHarness.write('theme-selection-marker\r\n'))
-    const selectionTarget = pane.locator('.xterm-rows').getByText('theme-selection-marker')
-    await expect(selectionTarget).toBeVisible()
-    const selectionBox = (await selectionTarget.boundingBox())!
-    await page.mouse.dblclick(
-      selectionBox.x + selectionBox.width / 2,
-      selectionBox.y + selectionBox.height / 2
-    )
+    await selectWord(page, pane, pane.locator('.xterm-rows').getByText('theme-selection-marker'))
     // xterm >= 6 paints the theme background on its `.xterm-scrollable-element`
     // (the propagation boundary for `terminal.options.theme`); the legacy
     // `.xterm-viewport` backdrop follows the palette through the pane's own
@@ -377,7 +413,7 @@ test.describe('terminal pane (real xterm surface)', () => {
     })
     await expect(pane.locator('.xterm-rows')).toContainText('needle three')
     await pane.click()
-    await page.keyboard.press('ControlOrMeta+Shift+f')
+    await page.keyboard.press(TERMINAL_SEARCH_KEY)
     const search = pane.getByRole('search', { name: 'Search terminal' })
     await expect(search).toBeVisible()
     await search.getByLabel('Search terminal').fill('needle')
@@ -403,7 +439,7 @@ test.describe('terminal pane (real xterm surface)', () => {
     await expect(search).toBeHidden()
     // Escape closes too.
     await pane.click()
-    await page.keyboard.press('ControlOrMeta+Shift+f')
+    await page.keyboard.press(TERMINAL_SEARCH_KEY)
     await expect(search).toBeVisible()
     await search.getByLabel('Search terminal').press('Escape')
     await expect(search).toBeHidden()
@@ -430,13 +466,13 @@ test.describe('terminal pane (real xterm surface)', () => {
       await pane.click()
       const bar = pane.getByRole('search', { name: 'Search terminal' })
       const input = bar.getByLabel('Search terminal')
-      await page.keyboard.press('ControlOrMeta+Shift+f')
+      await page.keyboard.press(TERMINAL_SEARCH_KEY)
       await expect(bar).toBeVisible()
       await input.pressSequentially('need')
       await input.press('Escape')
       await expect(bar).toBeHidden()
       await pane.click()
-      await page.keyboard.press('ControlOrMeta+Shift+f')
+      await page.keyboard.press(TERMINAL_SEARCH_KEY)
       await expect(bar).toBeVisible()
       await input.fill('filler')
       // One fetch for the whole sequence, and the bar says so while it waits.
@@ -470,7 +506,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       await seedNeedles(page, pane)
       await pane.click()
       const bar = pane.getByRole('search', { name: 'Search terminal' })
-      await page.keyboard.press('ControlOrMeta+Shift+f')
+      await page.keyboard.press(TERMINAL_SEARCH_KEY)
       await bar.getByLabel('Search terminal').fill('needle')
       await expect.poll(() => search.requests.length).toBe(1)
       await bar.getByRole('button', { name: 'Close search' }).click()
@@ -492,7 +528,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       await seedNeedles(page, pane)
       await pane.click()
       const bar = pane.getByRole('search', { name: 'Search terminal' })
-      await page.keyboard.press('ControlOrMeta+Shift+f')
+      await page.keyboard.press(TERMINAL_SEARCH_KEY)
       await bar.getByLabel('Search terminal').fill('needle')
       await expect(bar.locator('.dev-terminal-search-count')).toHaveText('Search unavailable')
       await page.evaluate(() => window.__adeaTerminalPaneHarness.write('still-alive\r\n'))
@@ -505,7 +541,7 @@ test.describe('terminal pane (real xterm surface)', () => {
       const pane = await openHarness(page)
       await pane.click()
       const bar = pane.getByRole('search', { name: 'Search terminal' })
-      await page.keyboard.press('ControlOrMeta+Shift+f')
+      await page.keyboard.press(TERMINAL_SEARCH_KEY)
       await bar.getByLabel('Search terminal').fill('needle')
       await expect.poll(() => search.requests.length).toBe(1)
       await page.evaluate(() => window.__adeaTerminalPaneHarness.unmount())
@@ -568,13 +604,7 @@ test.describe('terminal pane (real xterm surface)', () => {
     await page.evaluate(() => {
       window.__adeaTerminalPaneHarness.write('selectable-marker-word\r\n')
     })
-    const target = pane.locator('.xterm-rows').getByText('selectable-marker-word')
-    await expect(target).toBeVisible()
-    // xterm owns its own mouse handling above the row spans, so dispatch the
-    // double click at the span's coordinates rather than relying on
-    // Playwright's hit-target check for the span element itself.
-    const box = (await target.boundingBox())!
-    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
+    await selectWord(page, pane, pane.locator('.xterm-rows').getByText('selectable-marker-word'))
     await expect(pane).toHaveAttribute('data-has-selection', 'true')
     await pane.locator('.xterm-helper-textarea').focus()
     await page.keyboard.press('Control+Shift+C')

@@ -246,6 +246,10 @@ describe('surface key routing (TUI pass-through, IME-safe)', () => {
     expect(routePaneKey(key({ key: 'c', ctrlKey: true }), 'raw')).toBe('none')
   })
 
+  test('Cmd+Shift+F is left to the Dev view (focus mode on a Mac), not taken for search', () => {
+    expect(routePaneKey(key({ key: 'f', metaKey: true, shiftKey: true }), 'raw')).toBe('none')
+  })
+
   test('search opens via Cmd+F and Ctrl+Shift+F; copy mirrors the convention', () => {
     expect(routePaneKey(key({ key: 'f', metaKey: true }), 'raw')).toBe('search')
     expect(routePaneKey(key({ key: 'F', ctrlKey: true, shiftKey: true }), 'raw')).toBe('search')

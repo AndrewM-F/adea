@@ -2,7 +2,6 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import {
   AGENT_VIEW_LOCAL_API_KEY,
-  agentViewLocalBundle,
   openAgentViewLocal,
   startAgentViewSidecar,
   type Sidecar,
@@ -27,18 +26,18 @@ async function expectReachable(locator: Locator) {
   expect(reachable).toMatchObject({ inWindow: true, unobstructed: true })
 }
 
-// The flows need a Pi host that serves model connections, which the control-plane release bundle
-// pinned for the desktop app (pi-host-pin.json) may predate (its model calls answer
-// MODEL_CONNECTIONS_NOT_CONFIGURED). Build the host from control-plane main:
+// The flows run on a real Pi host: the release the desktop app pins, downloaded and checked
+// against its sha256 the first time, or a host built from control-plane main named by
+// ADEA_PI_HOST_BUNDLE:
 //
 //   cd control-plane && bun install --frozen-lockfile && bun run build \
 //     && bun apps/local-control-plane/scripts/build-pi-host-bundle.mts /tmp/pi-host-main
 //   ADEA_PI_HOST_BUNDLE=/tmp/pi-host-main/pi-host.js npx playwright test apps/web/e2e/agent-view-local.spec.ts
-test.skip(!agentViewLocalBundle, 'ADEA_PI_HOST_BUNDLE names the pi-host bundle the flows run on')
 test.describe.configure({ mode: 'serial' })
 
 let sidecar: Sidecar | undefined
 test.beforeAll(async () => {
+  test.setTimeout(180_000)
   sidecar = await startAgentViewSidecar()
 })
 test.afterAll(() => sidecar?.stop())
@@ -115,9 +114,19 @@ async function sendAndStart(page: Page, text: string) {
   const review = page.getByRole('button', { name: 'Review model and payer' })
   await expectReachable(review)
   await review.click()
-  await expect(page.getByText('Provider: openai · Model: gpt-5')).toBeVisible()
-  await page.getByRole('button', { name: 'Confirm this model and payer' }).click()
-  const start = page.getByRole('button', { name: 'Start lead turn' })
+  // The prepared turn names its model and who pays for it before anything runs.
+  const turn = page.getByRole('region', { name: 'Workspace lead turn' })
+  const current = turn.getByLabel('Current model and payer')
+  await expect(current).toContainText('gpt-5')
+  await expect(current).toHaveAttribute('title', /^OpenAI · /u)
+  const start = turn.getByRole('button', { name: 'Start', exact: true })
+  // Start waits for the payer to be confirmed.
+  await expect(start).toBeDisabled()
+  await turn.getByRole('button', { name: 'Confirm payer', exact: true }).click()
+  await expect(turn.getByRole('button', { name: 'Payer confirmed', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
   await expectReachable(start)
   await start.click()
 }

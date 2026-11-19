@@ -1,5 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
+import { test } from './helpers/app-harness-test'
 
 // The Files editor with its two Settings choices, through the real editor over an in-memory file:
 // word wrap follows the switch while the file is open, and autosave writes after a pause or when
@@ -8,13 +9,12 @@ test.use({ headless: true })
 
 const PATH = '/__dev-editor'
 const PREFERENCES_KEY = 'adea:files-editor:v1'
-const PREFERENCES_MODULE =
-  '/@fs' + resolve(process.cwd(), 'packages/dev-view/src/editor/editor-preferences.ts')
 
 type Harness = Window & {
   devEditorHarness: {
     report(): { text: string; writes: string[] }
     changeOnDisk(next: string): void
+    setWordWrap(wordWrap: boolean): void
   }
 }
 
@@ -66,15 +66,9 @@ test('with word wrap saved, a long line wraps onto several rows', async ({ page 
 test('the switch in Settings reaches an open editor without a reload', async ({ page }) => {
   const editor = await mountEditor(page)
   await expect(editor.locator('.cm-lineWrapping')).toHaveCount(0)
-  await page.evaluate(async (path) => {
-    const module = await import(/* @vite-ignore */ path)
-    module.setEditorPreferences({ wordWrap: true })
-  }, PREFERENCES_MODULE)
+  await page.evaluate(() => (window as Harness).devEditorHarness.setWordWrap(true))
   await expect(editor.locator('.cm-lineWrapping')).toHaveCount(1)
-  await page.evaluate(async (path) => {
-    const module = await import(/* @vite-ignore */ path)
-    module.setEditorPreferences({ wordWrap: false })
-  }, PREFERENCES_MODULE)
+  await page.evaluate(() => (window as Harness).devEditorHarness.setWordWrap(false))
   await expect(editor.locator('.cm-lineWrapping')).toHaveCount(0)
 })
 

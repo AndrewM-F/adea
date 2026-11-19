@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 import { resolve } from 'node:path'
+import { test } from './helpers/app-harness-test'
 
 // #1173: a session Octy runs for the workspace (a lead turn or a child job) has no project, so
 // Dev opens it in a read-only view keyed by runtimeSessionId. The view reads the session and its
@@ -13,9 +14,15 @@ type Harness = {
 test('Dev shows an Octy session read-only from its runtimeSessionId', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.goto(
-    '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/agent-session-dev-harness.html')
+  // A blank page on the app's origin for the bundled harness (app-harness-test) to mount into.
+  const path = '/__agent-session-dev'
+  await page.route('**' + path, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html><head><meta charset="utf-8"><title>Octy session Dev test</title></head><body><div id="app"></div></body></html>',
+    })
   )
+  await page.goto(path)
   await page.evaluate(
     async (url) => {
       await import(/* @vite-ignore */ url)

@@ -1,7 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { expectInsideWindow } from './helpers/window-fit'
+import { test } from './helpers/app-harness-test'
 
 test.use({
   hasTouch: true,

@@ -1,8 +1,9 @@
 // The Dev view's Source control pane over an in-memory repository: one Changes list with a stage
 // box per row and one for the list, Commit from the message box, Discard behind a dialog, and the
 // list keys. The pane is mounted at the files sidebar's default width.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
+import { test } from './helpers/app-harness-test'
 
 test.use({ headless: true })
 

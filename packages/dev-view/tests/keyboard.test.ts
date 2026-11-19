@@ -88,6 +88,23 @@ describe('Dev keyboard controller', () => {
     expect(actions.calls).toEqual(['quick-open'])
     controller.dispose()
   })
+  test('Ctrl+Shift+F in a terminal is its search, not focus mode, off a Mac', () => {
+    // The terminal pane opens its search on Ctrl+Shift+F (pane-keys.ts); the same chord is focus
+    // mode everywhere else in the Dev view. On a Mac, Cmd+Shift+F stays focus mode in the terminal.
+    const target = new EventTarget()
+    const actions = recordingActions()
+    const linux = createDevKeyboardController({ target, actions, mac: false })
+    target.dispatchEvent(terminalKeyEvent({ key: 'F', ctrlKey: true, shiftKey: true }))
+    expect(actions.calls).toEqual([])
+    target.dispatchEvent(keyEvent({ key: 'F', ctrlKey: true, shiftKey: true }))
+    expect(actions.calls).toEqual(['focus'])
+    linux.dispose()
+    const mac = createDevKeyboardController({ target, actions, mac: true })
+    target.dispatchEvent(terminalKeyEvent({ key: 'f', metaKey: true, shiftKey: true }))
+    expect(actions.calls).toEqual(['focus', 'focus'])
+    mac.dispose()
+  })
+
   test('registers focus and move shortcuts centrally and removes them on dispose', () => {
     const target = new EventTarget()
     const actions = recordingActions()

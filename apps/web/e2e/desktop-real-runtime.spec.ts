@@ -5,24 +5,23 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import {
   headlessShellUnavailable,
+  prepareHeadlessShell,
   startHeadlessShell,
   type HeadlessShell,
 } from './helpers/headless-shell'
+import { openUtilitySidebar } from './helpers/dev-utility-sidebar'
 import { expectInsideWindow, MAC_WINDOWS } from './helpers/window-fit'
 
 // Flow tests against the REAL desktop runtime, not stubs: the shell's own entry runs Herdr Core,
 // the Dev Runtime and the channel gateway, serves the built desktop client, and the page talks to
 // it exactly as the app's window does. No account and no cloud are involved (the shell opens its
-// device-local identity). The lane is opt-in because it needs the built desktop client and the
-// staged Core; run it with
-//
-//   ADEA_REAL_RUNTIME=1 npx playwright test apps/web/e2e/desktop-real-runtime.spec.ts
-//
-// See helpers/headless-shell.ts for the prerequisites.
-test.skip(
-  process.env.ADEA_REAL_RUNTIME !== '1',
-  'set ADEA_REAL_RUNTIME=1 to run the real-runtime lane'
-)
+// device-local identity). It runs in the e2e lane: prepareHeadlessShell builds the desktop client
+// and stages the pinned Core when the checkout has neither (helpers/headless-shell.ts).
+test.skip(process.platform === 'win32', 'the headless shell is Linux and macOS only')
+test.beforeAll(async () => {
+  test.setTimeout(600_000)
+  await prepareHeadlessShell()
+})
 
 let shell: HeadlessShell
 let port = 4800
@@ -57,6 +56,22 @@ async function addProjectWithRepository(page: Page) {
   await expect(dialog.getByRole('button', { name: /^Add \(/ })).toBeEnabled()
   await input.press('Enter')
   await expect(dialog).toBeHidden()
+  await answerGitButlerOffer(page)
+}
+
+/**
+ * The device's first repository offers GitButler once. Where GitButler is missing (this Linux shell
+ * has none) that is the "Hate worktrees?" card, and Skip closes it for good; where it is installed,
+ * a toast says Adea uses it and nothing waits on the person.
+ */
+async function answerGitButlerOffer(page: Page) {
+  const offer = page.getByRole('alertdialog', { name: /Hate worktrees\?/ })
+  const inUse = page.getByText(/^Using your GitButler /)
+  await expect(offer.or(inUse).first()).toBeVisible()
+  if (!(await offer.isVisible())) return
+  await expect(offer.getByRole('button', { name: 'Install GitButler' })).toBeEnabled()
+  await offer.getByRole('button', { name: 'Skip' }).click()
+  await expect(offer).toBeHidden()
 }
 
 /**
@@ -112,6 +127,7 @@ for (const window of MAC_WINDOWS) {
       await expectInsideWindow(page, dialog, 8)
       await input.press('Enter')
       await expect(dialog).toBeHidden()
+      await answerGitButlerOffer(page)
 
       const tree = page.getByRole('tree')
       await expect(tree.getByText(project())).toBeVisible()
@@ -148,8 +164,8 @@ for (const window of MAC_WINDOWS) {
 
     test('the Browser pane keeps a usable address field beside Files', async ({ page }) => {
       await openDev(page)
-      await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
-      await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
+      await openUtilitySidebar(page, 'left')
+      await openUtilitySidebar(page, 'right')
       const url = page.getByRole('textbox', { name: 'URL' })
       await expect(url).toBeVisible()
       await expectInsideWindow(page, url, 0)
@@ -175,7 +191,7 @@ for (const window of MAC_WINDOWS) {
       })
       await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/devices')
       await createWorktree(worktree)
-      await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
+      await openUtilitySidebar(page, 'right')
       await page.getByRole('button', { name: 'Devices', exact: true }).click()
       const section = page.locator('section.dev-browser[aria-label="Devices"]')
       await expect(section).toContainText('Start responsive session')
@@ -206,7 +222,7 @@ for (const window of MAC_WINDOWS) {
       await createWorktree(worktree)
 
       // Files lists the project's files, not git's own bookkeeping.
-      await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
+      await openUtilitySidebar(page, 'left')
       await expect(page.getByText('README.md', { exact: true })).toBeVisible()
       await expect(page.getByText('.git', { exact: true })).toHaveCount(0)
 
@@ -218,7 +234,7 @@ for (const window of MAC_WINDOWS) {
       await expectInsideWindow(page, remote, 0)
 
       // The Agents pane keeps its notes on the same left edge as its headings.
-      await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
+      await openUtilitySidebar(page, 'right')
       await page.getByRole('button', { name: 'Agents', exact: true }).click()
       const heading = page.getByText('Machines', { exact: true })
       const note = page.getByText('No harness activity for this scope.')
@@ -247,19 +263,30 @@ for (const window of MAC_WINDOWS) {
       await expectInsideWindow(page, page.locator('[role="menu"][data-expanded]'), 0)
       await page.keyboard.press('Escape')
 
-      // A second pane, with both utility sidebars open: every control is on screen and each
-      // terminal keeps a width a person can read.
+      // A second pane, with both utility sidebars open: every control is on screen, and the two
+      // terminals share the centre evenly, each filling its pane. The right pane resizes freely
+      // and the centre gives way to it (`.dev-utility--right` in dev-view.css), so the panes owe
+      // no fixed width at this window; they owe an even split with no dead space.
+      // Splitting a terminal opens a second terminal beside it, running the default shell.
       await page.getByRole('button', { name: 'Split right' }).first().click()
-      await page.getByRole('button', { name: 'New terminal' }).click()
-      await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
-      await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
+      await openUtilitySidebar(page, 'left')
+      await openUtilitySidebar(page, 'right')
       await expect(page.locator('.xterm-screen')).toHaveCount(2)
       for (const control of await page
         .getByRole('button', { name: /^(Toolbar settings|Close terminal pane)$/ })
         .all())
         await expectInsideWindow(page, control, 0)
-      for (const screen of await page.locator('.xterm-screen').all())
-        expect((await screen.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(240)
+      const panes = page.getByRole('region', { name: 'terminal pane' })
+      await expect(panes).toHaveCount(2)
+      const widths: number[] = []
+      for (const pane of await panes.all()) {
+        const paneWidth = (await pane.boundingBox())?.width ?? 0
+        const screenWidth = (await pane.locator('.xterm-screen').boundingBox())?.width ?? 0
+        // The terminal grid fills its pane, short only of the pane's padding and a part column.
+        expect(paneWidth - screenWidth).toBeLessThanOrEqual(40)
+        widths.push(paneWidth)
+      }
+      expect(Math.abs(widths[0]! - widths[1]!)).toBeLessThanOrEqual(2)
     })
 
     test('the message box sends to the terminal and a reload finds the terminal still running', async ({
@@ -325,6 +352,8 @@ for (const window of MAC_WINDOWS) {
 // Settings against the real runtime, at the two Mac windows and a 768 px tablet width: every page
 // fits its dialog across, and its last control can be scrolled to with the wheel (a clipped page
 // that cannot scroll is the failure this catches).
+/** The Settings tabs that open the Appearance panel on their tab instead of a page. */
+const APPEARANCE_PANEL_TABS = ['Appearance', 'Terminal', 'Code']
 const SETTINGS_WINDOWS = [{ name: 'narrow', width: 768, height: 1024 }, ...MAC_WINDOWS]
 for (const window of SETTINGS_WINDOWS) {
   test.describe(`settings at a ${window.name} window`, () => {
@@ -346,8 +375,24 @@ for (const window of SETTINGS_WINDOWS) {
       const tabs = await dialog.getByRole('tab').allInnerTexts()
       expect(tabs.length).toBeGreaterThan(8)
       for (const name of tabs) {
-        // Appearance is its own panel, covered by the appearance baselines.
-        if (name === 'Appearance') continue
+        // Appearance, Terminal and Code open the Appearance panel on their own tab, not a page of
+        // this dialog; the panel is covered by the appearance baselines.
+        if (APPEARANCE_PANEL_TABS.includes(name)) {
+          await open()
+          await dialog.getByRole('tab', { name, exact: true }).first().click()
+          const panel = page.getByRole('dialog', { name: 'Appearance', exact: true })
+          await expect(panel).toBeVisible()
+          // Terminal and Code open the panel on their own tab; Appearance opens it on its first.
+          if (name !== 'Appearance')
+            await expect(panel.getByRole('tab', { name, exact: true })).toHaveAttribute(
+              'aria-selected',
+              'true'
+            )
+          await expectInsideWindow(page, panel, 0)
+          await page.keyboard.press('Escape')
+          await expect(panel).toBeHidden()
+          continue
+        }
         await open()
         await dialog.getByRole('tab', { name, exact: true }).first().click()
         const panel = dialog.getByRole('tabpanel')
@@ -362,6 +407,8 @@ for (const window of SETTINGS_WINDOWS) {
                 element.clientWidth > 40 &&
                 element.scrollWidth > element.clientWidth + 1 &&
                 getComputedStyle(element).overflowX !== 'visible' &&
+                // A one-line caption that ends in an ellipsis is cut on purpose, not clipped.
+                getComputedStyle(element).textOverflow !== 'ellipsis' &&
                 !element.classList.contains('sr-only') &&
                 element.getBoundingClientRect().height > 8
             )

@@ -30,11 +30,14 @@ export function isImeComposing(event: PaneKeyEvent): boolean {
   return event.isComposing === true || event.keyCode === 229
 }
 
-/** Search: Cmd/Cmd+F on macOS, Ctrl+Shift+F elsewhere. Never plain Ctrl+F. */
+/**
+ * Search: Cmd+F on macOS, Ctrl+Shift+F elsewhere. Never plain Ctrl+F (readline's forward-char),
+ * and never Cmd+Shift+F, which is the Dev view's focus mode on a Mac.
+ */
 function isSearchShortcut(event: PaneKeyEvent): boolean {
   const key = event.key.toLowerCase()
   if (key !== 'f') return false
-  if (event.metaKey && !event.ctrlKey) return true
+  if (event.metaKey && !event.ctrlKey) return !event.shiftKey && !event.altKey
   return event.ctrlKey && event.shiftKey && !event.altKey
 }
 

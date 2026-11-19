@@ -259,12 +259,25 @@ export const clientCodeSplitting = {
       test: /@adea-ai\/ui\/src\/components\/ui\/(dialog|modal-dialog|sheet|tabs|switch|toggle-group|native-select|item|avatar|field)\/\1.tsx$/,
       includeDependenciesRecursively: false,
     },
+    // zod builds every schema as its module loads, so the code that declares
+    // schemas runs zod the moment it is evaluated. Sharing a chunk with any of
+    // those callers lets the chunks import each other, and whichever the
+    // browser reaches second runs before zod exists ("is not a constructor"):
+    // the relay's sync schemas did, so no sealed message opened and no message
+    // could be sent. In a chunk of its own, zod imports nothing of the app and
+    // is always evaluated first. check-client.mjs holds it to that.
+    {
+      name: 'zod',
+      priority: 50,
+      test: /\/zod\//,
+      includeDependenciesRecursively: false,
+    },
     // The device relay's encryption code (HPKE, envelope schemas) loads only
     // when a browser first uses the relay. Keeping it in its own chunk stops
     // shared bundler helpers from landing beside it and pulling it into startup.
     {
       name: 'device-relay',
-      test: /(@adea-ai\/runtime-gateway-protocol|@hpke|\/zod\/|api-client\/(?:src|dist)\/relay-)/,
+      test: /(@adea-ai\/runtime-gateway-protocol|@hpke|api-client\/(?:src|dist)\/relay-)/,
       includeDependenciesRecursively: false,
     },
     // The Connections section loads its device, host and model panes

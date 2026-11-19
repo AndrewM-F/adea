@@ -75,6 +75,17 @@ for (const path of await filesUnder(clientDirectory)) {
   })
 }
 if (chunks.length === 0) throw new Error('No built client JavaScript found; run start:build first')
+// zod runs as its schemas are declared, so it must be evaluated before any chunk that declares
+// one. A zod chunk that imports another chunk can be part of an import cycle, where the browser
+// evaluates a schema module first and zod's classes are still undefined (client-bundle.ts, `zod`).
+const zodChunks = chunks.filter(({ file }) => /(?:^|\/)zod-[\w-]+\.js$/.test(file))
+if (modules.some((id) => /\/zod\//.test(id)) && zodChunks.length !== 1)
+  throw new Error(`zod must build to one chunk of its own, found ${zodChunks.length}`)
+for (const { file, source } of zodChunks) {
+  const imported = [...source.matchAll(/(?:\bfrom|\bimport)\s*["'](\.\.?\/[^"']+)["']/g)]
+  if (imported.length)
+    throw new Error(`${file} imports ${imported.map((match) => match[1]).join(', ')}`)
+}
 // octy.ink serves Octy alone. The workspace ships only in the desktop build, so no chunk of it
 // may reach this output (the workspace budgets measure the desktop lane's own graph).
 const workspaceChunks = chunks.filter(({ file }) =>

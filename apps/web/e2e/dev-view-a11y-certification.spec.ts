@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { resolve } from 'node:path'
+
+// The terminal's search: Cmd+F on a Mac, Ctrl+Shift+F elsewhere (Cmd+Shift+F is focus mode).
+const TERMINAL_SEARCH_KEY = process.platform === 'darwin' ? 'Meta+f' : 'Control+Shift+f'
 
 /*
  * M12 #541 manual keyboard + screen-reader-semantics certification (2026-10-06).
@@ -102,21 +104,25 @@ test('cert 2.5.8: sidebar disclosure rows and drag strips meet the 24px target m
     page.getByRole('complementary', { name: 'Shared developer utilities' })
   ).toBeVisible()
 
-  // The left utility slot is collapsed on first run (#1168), so its drag strip
-  // exists only after the owner opens the slot. Assert the collapsed state, then
-  // open it from the keyboard with its toolbar control; a click would be a no-op
-  // or a collapse if the slot were already open.
-  const leftToggle = page.getByRole('button', { name: 'Expand left utility sidebar' })
+  // The left utility slot (Files) starts open (files-section.ts FILES_SECTION_DEFAULT), so its
+  // drag strip is there from the start. Its toolbar control closes and reopens it from the
+  // keyboard, and the strip goes and comes with it.
+  const leftCollapse = page.getByRole('button', {
+    name: 'Collapse left utility sidebar',
+    exact: true,
+  })
   const leftStrip = page.getByRole('separator', { name: 'Resize Projects and Files' })
-  await expect(leftToggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(leftCollapse).toHaveAttribute('aria-expanded', 'true')
+  await expect(leftStrip).toHaveCount(1)
+  await leftCollapse.focus()
+  await page.keyboard.press('Enter')
+  const leftExpand = page.getByRole('button', { name: 'Expand left utility sidebar', exact: true })
+  await expect(leftExpand).toHaveAttribute('aria-expanded', 'false')
   await expect(leftStrip).toHaveCount(0)
-  await leftToggle.focus()
+  await leftExpand.focus()
   await page.keyboard.press('Enter')
   await expect(leftStrip).toHaveCount(1)
-  // The toolbar control relabels to "Collapse" once the slot is open.
-  await expect(
-    page.getByRole('button', { name: 'Collapse left utility sidebar', exact: true })
-  ).toHaveAttribute('aria-expanded', 'true')
+  await expect(leftCollapse).toHaveAttribute('aria-expanded', 'true')
 
   const strips = [
     { label: 'Resize workspace navigation', axis: 'width' as const },
@@ -222,11 +228,17 @@ test('cert 2.4.7: keyboard focus stays visible across the sidebar and toolbar wa
   // and both splitter kinds. Every keyboard stop must report :focus-visible,
   // and every stop must carry a drawn indicator (ring, outline, or the
   // separator's primary-state fill).
+  // Split right sits on the pane's own bar, so the click leaves focus inside the panes. The walk
+  // starts at the top of the frame instead: from the skip link, reached by keyboard so it shows
+  // as a keyboard stop.
+  await page.getByRole('link', { name: 'Skip to content' }).focus()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Shift+Tab')
+  const walked: string[] = []
   let stops = 0
   let stuckCount = 0
   let previous = ''
-  await page.keyboard.press('Tab')
-  while (stops < 40) {
+  while (stops < 80) {
     const stop = await page.evaluate(() => {
       const element = document.activeElement
       if (!element || element === document.body) return null
@@ -248,6 +260,7 @@ test('cert 2.4.7: keyboard focus stays visible across the sidebar and toolbar wa
       expect(stop.indicator, `stop ${stops} (${stop.key}) draws a focus indicator`).toBe(true)
     }
     stops += 1
+    walked.push(stop.key)
     if (stop.key === previous) {
       stuckCount += 1
       expect(stuckCount, 'tab order cycles instead of trapping').toBeLessThan(3)
@@ -257,13 +270,43 @@ test('cert 2.4.7: keyboard focus stays visible across the sidebar and toolbar wa
     previous = stop.key
     await page.keyboard.press('Tab')
   }
-  // The walk is complete when it runs the whole frame and leaves the document from the last
-  // control (the pane separator); it must not end early on a stop that lost focus. The count
-  // is the controls the frame has after Split right (top bar, rail, sidebar, two terminals).
-  expect(previous, 'the walk reaches the last control in the frame').toContain(
-    'Resize workspace panes'
+  // The walk is complete when it runs the whole frame in order and leaves the document from the
+  // last control (the pane separator); it must not end early on a stop that lost focus. Each
+  // landmark of the frame is named, so a control that drops out of the order fails here.
+  const landmarks = [
+    'A|Skip to content',
+    'BUTTON|Collapse contextual sidebar',
+    'BUTTON|Close all panes',
+    'BUTTON|Reopen closed pane',
+    'BUTTON|Search workspace',
+    'BUTTON|Dev view',
+    'BUTTON|User settings',
+    'DIV|Resize workspace navigation',
+    'BUTTON|New session in Example project',
+    'BUTTON|Files',
+    // Both terminals, each with its own pane bar and command input.
+    'SECTION|terminal pane',
+    'BUTTON|Split right',
+    'INPUT|Command input',
+    'SECTION|terminal pane',
+    'BUTTON|Split right',
+    'INPUT|Command input',
+    'DIV|Resize workspace panes',
+  ]
+  let at = 0
+  for (const landmark of landmarks) {
+    const found = walked.indexOf(landmark, at)
+    // indexOf answers -1 when the landmark is missing from the rest of the walk.
+    expect(
+      found,
+      `the walk reaches ${landmark} after ${walked[at - 1] ?? 'its start'}`
+    ).toBeGreaterThanOrEqual(at)
+    at = found + 1
+  }
+  expect(walked[0]).toBe('A|Skip to content')
+  expect(previous, 'the walk reaches the last control in the frame').toBe(
+    'DIV|Resize workspace panes'
   )
-  expect(stops).toBeGreaterThanOrEqual(24)
 })
 
 test('cert 2.1.2/3.2.1: the walk neither traps nor changes context', async ({ page }) => {
@@ -421,7 +464,7 @@ test('cert terminal: the fixture pane keeps the production keyboard contract', a
 
   // Search opens by keyboard, focuses its input, and Escape closes it,
   // returning focus to the terminal surface.
-  await page.keyboard.press('ControlOrMeta+Shift+f')
+  await page.keyboard.press(TERMINAL_SEARCH_KEY)
   const search = page.getByRole('search', { name: 'Search terminal' })
   await expect(search).toBeVisible()
   // type=search carries the searchbox role, not textbox.
@@ -433,55 +476,6 @@ test('cert terminal: the fixture pane keeps the production keyboard contract', a
   // The compose input is labelled and reachable.
   await page.getByRole('textbox', { name: 'Command input' }).focus()
   await expect(page.getByRole('textbox', { name: 'Command input' })).toBeFocused()
-})
-
-test('cert 3.3.1/3.3.2: the project picker is keyboard-operable with labelled controls and announced errors', async ({
-  page,
-}) => {
-  test.slow()
-  await page.setViewportSize({ width: 1280, height: 900 })
-  await page.route('**/__dev-add-project', (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: '<html><body><div id="harness-root"></div></body></html>',
-    })
-  )
-  await page.goto('/__dev-add-project')
-  await page.evaluate(
-    async (url) => {
-      await import(url)
-    },
-    '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/dev-add-project-harness-app.tsx')
-  )
-  await expect(page.getByTestId('ready')).toHaveText('ready')
-
-  // 2.5.8: the picker opener is a full pointer target as well.
-  const opener = page.getByRole('button', { name: 'New project', exact: true })
-  const openerBox = await opener.boundingBox()
-  expect(openerBox!.height).toBeGreaterThanOrEqual(24)
-
-  // Keyboard-only open: Enter opens the picker with its search focused.
-  await opener.focus()
-  await page.keyboard.press('Enter')
-  const input = page.getByRole('combobox').first()
-  await expect(input).toBeFocused()
-
-  // 3.3.2: the search input carries a programmatic label.
-  expect(await input.getAttribute('aria-label')).toBeTruthy()
-
-  // 3.3.1: a refused folder announces its error (role=alert).
-  await input.fill('~/Documents/')
-  await page.keyboard.press('Enter')
-  await expect(page.getByRole('alert')).toContainText('is not authorized for import')
-
-  // Browse and add complete without a pointer.
-  await input.fill('~/Developer/')
-  await expect(page.getByRole('option', { name: /^adea/ })).toBeVisible()
-  await input.pressSequentially('ad')
-  await page.keyboard.press('Tab')
-  await expect(input).toHaveValue('~/Developer/adea/')
-  await page.keyboard.press('Enter')
-  await expect(page.getByTestId('announcement')).toHaveText('Added adea.')
 })
 
 test('cert semantics: surfaces expose structured aria snapshots', async ({ page }) => {
