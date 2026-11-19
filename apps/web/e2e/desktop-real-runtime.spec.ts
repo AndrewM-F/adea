@@ -67,8 +67,14 @@ async function addProjectWithRepository(page: Page) {
 async function answerGitButlerOffer(page: Page) {
   const offer = page.getByRole('alertdialog', { name: /Hate worktrees\?/ })
   const inUse = page.getByText(/^Using your GitButler /)
-  await expect(offer.or(inUse).first()).toBeVisible()
-  if (!(await offer.isVisible())) return
+  // Prefer the consent card: a "Using your GitButler" toast from an earlier boot can still be
+  // visible, and the old `.or(...).first()` wait could return on that toast and leave the card up.
+  try {
+    await expect(offer).toBeVisible({ timeout: 5_000 })
+  } catch {
+    await expect(inUse.first()).toBeVisible()
+    return
+  }
   await expect(offer.getByRole('button', { name: 'Install GitButler' })).toBeEnabled()
   // Skip by keyboard: the Add project dialog can still have a closing footer over this
   // alertdialog's button during the handoff, so a pointer click hits the leaving dialog.
