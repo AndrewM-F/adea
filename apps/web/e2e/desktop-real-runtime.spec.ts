@@ -70,7 +70,10 @@ async function answerGitButlerOffer(page: Page) {
   await expect(offer.or(inUse).first()).toBeVisible()
   if (!(await offer.isVisible())) return
   await expect(offer.getByRole('button', { name: 'Install GitButler' })).toBeEnabled()
-  await offer.getByRole('button', { name: 'Skip' }).click()
+  // Skip by keyboard: the Add project dialog can still have a closing footer over this
+  // alertdialog's button during the handoff, so a pointer click hits the leaving dialog.
+  await offer.getByRole('button', { name: 'Skip' }).focus()
+  await page.keyboard.press('Enter')
   await expect(offer).toBeHidden()
 }
 
