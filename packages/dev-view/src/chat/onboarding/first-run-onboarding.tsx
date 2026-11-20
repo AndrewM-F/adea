@@ -10,6 +10,7 @@ import type {
 import { createFirstRunController, projectFirstRun } from './index'
 import { ChatRuntimeError } from '../model/commands'
 import { createHarnessInstallController } from '../../harness-install'
+import { gitButlerOfferOpen } from '../../gitbutler/offer-open'
 import { HarnessInstallDialog } from '../../harness-install-picker'
 import './onboarding.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -64,12 +65,15 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
   }))
   const state = createMemo(() => projectFirstRun(facts()))
   // No harness on this device: the picker opens by itself, once. Not now closes it, and Choose a
-  // harness opens it again.
+  // harness opens it again. It waits while the GitButler offer is open, so it never covers it.
+  let offered = false
   createEffect(
     on(
-      () => facts().harness.state === 'none',
-      (none) => {
-        if (none) setPicking(true)
+      () => facts().harness.state === 'none' && !gitButlerOfferOpen(),
+      (ready) => {
+        if (!ready || offered) return
+        offered = true
+        setPicking(true)
       }
     )
   )

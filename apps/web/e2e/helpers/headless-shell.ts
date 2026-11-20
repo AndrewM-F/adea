@@ -15,6 +15,9 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 
 import { readCorePin, stageHerdrCore } from '../../../desktop/scripts/herdr-core.mjs'
 import { dataDirCoreSessionName } from '../../../desktop/shell/src/desktop-profile'
+import { harnessFamilySpecs } from '../../../desktop/shell/src/dev-runtime/discovery/families'
+import { importLoginShellPath } from '../../../desktop/shell/src/dev-runtime/discovery/login-path'
+import { createLocalExecutableDiscoverySource } from '../../../desktop/shell/src/dev-runtime/discovery/source'
 import {
   detectGitButler,
   type GitButlerDetection,
@@ -25,6 +28,17 @@ const clientIndex = resolve(root, 'apps/web/dist-desktop/client/index.html')
 const coreBinary = resolve(root, 'apps/desktop/shell/build/herdr-core/herdr-core')
 
 let prepared: Promise<void> | undefined
+
+/** The harness families the shell's discovery finds with this environment, as the shell runs it. */
+async function detectHarnesses(env: Record<string, string | undefined>): Promise<string[]> {
+  const scan = { ...env }
+  const report = await createLocalExecutableDiscoverySource({
+    specs: harnessFamilySpecs,
+    env: scan,
+    ready: () => importLoginShellPath(scan),
+  }).discover({ now: new Date().toISOString() })
+  return report.connections.map((connection) => connection.family)
+}
 
 /**
  * Builds the desktop client and stages the pinned Herdr Core when this checkout has neither, so the
@@ -72,6 +86,12 @@ export type HeadlessShell = {
    * repository offers, and with Auto whether worktrees are on.
    */
   gitButler: GitButlerDetection
+  /**
+   * The harnesses the shell finds, read the way the shell reads them (its PATH with the login
+   * shell's added). With none, the first-run picker opens by itself once the GitButler offer, if
+   * any, has closed.
+   */
+  harnesses: readonly string[]
   stop(): Promise<void>
 }
 
@@ -175,6 +195,7 @@ export async function startHeadlessShell(
       { mode: 0o755 }
     )
   }
+  const shellPath = process.env.SHELL || '/bin/bash'
   const path = options.gitButlerVersion
     ? `${bin}${delimiter}${process.env.PATH ?? ''}`
     : process.env.PATH
@@ -223,7 +244,7 @@ export async function startHeadlessShell(
             XDG_RUNTIME_DIR: runtimeDir(base),
           }
         : {}),
-      SHELL: process.env.SHELL || '/bin/bash',
+      SHELL: shellPath,
       // What the native folder panel answers: the folder that holds the repository.
       ADEA_HEADLESS_FOLDER_PICK: base,
     },
@@ -268,5 +289,6 @@ export async function startHeadlessShell(
     throw error
   }
   const gitButler = await detectGitButler({ env: { PATH: path }, home })
-  return { origin, repository, worktrees, gitButler, stop }
+  const harnesses = await detectHarnesses({ PATH: path, HOME: home, SHELL: shellPath })
+  return { origin, repository, worktrees, gitButler, harnesses, stop }
 }
