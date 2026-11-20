@@ -203,6 +203,47 @@ describe('detectGitButler', () => {
     expect(found).toMatchObject({ state: 'installed', channel: 'adea' })
   })
 
+  test('an older but earlier on PATH does not hide a supported one', async () => {
+    const old = tempDir()
+    const current = tempDir()
+    const versions: Record<string, string> = {
+      [join(old, 'but')]: 'but 0.22.4',
+      [join(current, 'but')]: 'but 0.23.2',
+    }
+    const found = await detectGitButler({
+      platform: 'linux',
+      env: { PATH: `${old}:${current}` },
+      home: tempDir(),
+      exists: (path) => path in versions,
+      realpath: (path) => path,
+      run: (binary) => Promise.resolve({ exitCode: 0, stdout: versions[binary]!, stderr: '' }),
+    })
+    expect(found).toMatchObject({
+      state: 'installed',
+      path: join(current, 'but'),
+      version: '0.23.2',
+      supported: true,
+    })
+  })
+
+  test('only an older but is reported as installed and unsupported', async () => {
+    const old = tempDir()
+    const found = await detectGitButler({
+      platform: 'linux',
+      env: { PATH: old },
+      home: tempDir(),
+      exists: (path) => path === join(old, 'but'),
+      realpath: (path) => path,
+      run: () => Promise.resolve({ exitCode: 0, stdout: 'but 0.22.4', stderr: '' }),
+    })
+    expect(found).toMatchObject({
+      state: 'installed',
+      path: join(old, 'but'),
+      version: '0.22.4',
+      supported: false,
+    })
+  })
+
   test('missing when nothing is found', async () => {
     expect(
       await detectGitButler({

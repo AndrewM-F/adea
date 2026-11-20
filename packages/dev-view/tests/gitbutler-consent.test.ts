@@ -8,11 +8,14 @@ void mock.module('@adea-ai/ui/components/ui/toast', () => ({
       toasts.push({ kind: 'success', title, description: options?.description }),
     error: (title: string, options?: { description?: string }) =>
       toasts.push({ kind: 'error', title, description: options?.description }),
+    warning: (title: string, options?: { description?: string }) =>
+      toasts.push({ kind: 'warning', title, description: options?.description }),
     show: () => 0,
   },
 }))
 
 const {
+  gitButlerInstallOutdated,
   gitButlerInstallSucceeded,
   gitButlerPollDelay,
   trackGitButlerInstall,
@@ -45,6 +48,17 @@ const installed: GitButlerState = {
   },
   worktrees: false,
 }
+/** An install that finished, but the `but` found is older than ADEA supports. */
+const outdated: GitButlerState = {
+  ...base,
+  gitbutler: {
+    state: 'installed',
+    version: '0.22.4',
+    path: '/usr/local/bin/but',
+    channel: 'system',
+    supported: false,
+  },
+}
 
 function fakeClient(states: GitButlerState[]) {
   let index = 0
@@ -71,6 +85,24 @@ describe('GitButler install tracking', () => {
     expect(gitButlerInstallSucceeded(installed)).toBe(true)
     expect(gitButlerInstallSucceeded(installing(40))).toBe(false)
     expect(gitButlerInstallSucceeded(base)).toBe(false)
+  })
+
+  test('an unsupported GitButler is not a success, and says it needs an update', () => {
+    expect(gitButlerInstallSucceeded(outdated)).toBe(false)
+    expect(gitButlerInstallOutdated(outdated)).toBe('GitButler 0.22.4 needs an update')
+    expect(gitButlerInstallOutdated(installed)).toBeUndefined()
+    expect(gitButlerInstallOutdated(installing(40))).toBeUndefined()
+    expect(gitButlerInstallOutdated(base)).toBeUndefined()
+  })
+
+  test('a hidden install that leaves only an older GitButler warns instead of announcing it', async () => {
+    toasts.length = 0
+    const stop = trackGitButlerInstall(fakeClient([installing(60), outdated]))
+    stop()
+    await until(() => toasts.length > 0)
+    expect(toasts).toEqual([
+      { kind: 'warning', title: 'GitButler 0.22.4 needs an update', description: undefined },
+    ])
   })
 
   test('an open card hears every state; a hidden install still announces its success', async () => {

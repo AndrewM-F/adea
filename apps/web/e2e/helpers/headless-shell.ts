@@ -9,10 +9,14 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 
 import { readCorePin, stageHerdrCore } from '../../../desktop/scripts/herdr-core.mjs'
 import { dataDirCoreSessionName } from '../../../desktop/shell/src/desktop-profile'
+import {
+  detectGitButler,
+  type GitButlerDetection,
+} from '../../../desktop/shell/src/gitbutler/detect'
 
 const root = process.cwd()
 const clientIndex = resolve(root, 'apps/web/dist-desktop/client/index.html')
@@ -59,8 +63,22 @@ export type HeadlessShell = {
   origin: string
   /** A git repository with one commit, outside the shell's data. */
   repository: string
+  /** The Worktrees switch this shell runs with (Settings › Source control). */
+  worktrees: HeadlessWorktrees
+  /**
+   * The GitButler the shell finds, read the way the shell reads it. It decides what the first
+   * repository offers, and with Auto whether worktrees are on.
+   */
+  gitButler: GitButlerDetection
   stop(): Promise<void>
 }
+
+/**
+ * The Worktrees switch the shell starts with. The app's own default is Auto, which turns worktrees
+ * off when a GitButler the app can drive is installed, so a spec that leaves it to Auto runs a
+ * different flow on a computer with GitButler. Each run sets it, as a person's saved choice.
+ */
+export type HeadlessWorktrees = 'on' | 'off' | 'auto'
 
 function withoutBus(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const { DBUS_SESSION_BUS_ADDRESS: _bus, ...rest } = env
@@ -121,9 +139,18 @@ export function headlessKeyringAvailable(): boolean {
 
 export async function startHeadlessShell(
   port: number,
-  options: { keyring?: HeadlessKeyring } = {}
+  options: {
+    keyring?: HeadlessKeyring
+    worktrees?: HeadlessWorktrees
+    /**
+     * Puts a GitButler `but` that reports this version first on the shell's PATH, as on a computer
+     * with that GitButler installed. It answers only `--version`.
+     */
+    gitButlerVersion?: string
+  } = {}
 ): Promise<HeadlessShell> {
   const keyring = options.keyring ?? 'unlocked'
+  const worktrees = options.worktrees ?? 'on'
   // Short paths: Core's unix sockets have a small length limit.
   const base = mkdtempSync(join(tmpdir(), 'adea-hs-'))
   const dataDir = join(base, 'data')
@@ -132,6 +159,23 @@ export async function startHeadlessShell(
   mkdirSync(dataDir)
   mkdirSync(home)
   mkdirSync(repository)
+  // The saved Worktrees choice, where Settings › Source control writes it. Auto saves nothing.
+  if (worktrees !== 'auto') {
+    mkdirSync(join(dataDir, 'desktop-state'))
+    writeFileSync(join(dataDir, 'desktop-state', 'preferences.json'), JSON.stringify({ worktrees }))
+  }
+  const bin = join(base, 'bin')
+  if (options.gitButlerVersion) {
+    mkdirSync(bin)
+    writeFileSync(
+      join(bin, 'but'),
+      `#!/bin/sh\n[ "$1" = --version ] && echo "but ${options.gitButlerVersion}" && exit 0\nexit 2\n`,
+      { mode: 0o755 }
+    )
+  }
+  const path = options.gitButlerVersion
+    ? `${bin}${delimiter}${process.env.PATH ?? ''}`
+    : process.env.PATH
   await run('git', ['init', '-q', '-b', 'main'], repository)
   writeFileSync(join(repository, 'README.md'), '# Demo\n')
   await run('git', ['add', '.'], repository)
@@ -166,6 +210,7 @@ export async function startHeadlessShell(
     cwd: resolve(root, 'apps/desktop/shell'),
     env: {
       ...(keyring === 'no_bus' ? withoutBus(process.env) : process.env),
+      ...(path === undefined ? {} : { PATH: path }),
       ADEA_DATA_DIR: dataDir,
       ADEA_SHELL_PORT: String(port),
       HOME: home,
@@ -220,5 +265,6 @@ export async function startHeadlessShell(
     await stop()
     throw error
   }
-  return { origin, repository, stop }
+  const gitButler = await detectGitButler({ env: { PATH: path }, home })
+  return { origin, repository, worktrees, gitButler, stop }
 }
