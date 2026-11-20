@@ -5,7 +5,9 @@
 //
 // It needs the built desktop client (apps/web/dist-desktop/client) and the pinned Herdr Core staged
 // at apps/desktop/shell/build/herdr-core. prepareHeadlessShell makes whichever is missing, once per
-// worker, so the specs run in the e2e lane on a fresh checkout.
+// worker, so the specs run in the e2e lane on a fresh checkout. CI also rebuilds the client: a
+// reused build directory can carry the client another commit built, and the specs must exercise
+// this checkout's source.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,7 +33,7 @@ let prepared: Promise<void> | undefined
  */
 export function prepareHeadlessShell(): Promise<void> {
   prepared ??= (async () => {
-    if (!existsSync(clientIndex)) {
+    if (!existsSync(clientIndex) || process.env.CI) {
       const build = spawnSync('bun', ['run', '--cwd', 'apps/desktop', 'shell:client:build'], {
         cwd: root,
         encoding: 'utf8',
