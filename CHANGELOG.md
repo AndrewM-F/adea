@@ -1,5 +1,71 @@
 # Changelog
 
+## [0.142.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.141.0...v0.142.0) (2026-11-20)
+
+
+### Features
+
+* **desktop:** install harnesses with their own installers; drop the managed Pi ([fbabcb2](https://gitlab.com/adea-ai/ade/adea/commit/fbabcb2c17d118f0e8f5bf7ba5dded9efd0fbf5d))
+* **desktop:** run the installed Dev app from a worktree of main ([5038aaa](https://gitlab.com/adea-ai/ade/adea/commit/5038aaa1c3beb1fa1c924509128af1f924b0bb70))
+* **dev-view:** sidebar, project picker, browser and menu feedback ([92bcfa2](https://gitlab.com/adea-ai/ade/adea/commit/92bcfa296071c4f87c22a77287f61572900ba2a9))
+* **dev:** Zed-style browser toolbar, shared sidebar edge, sidebar feedback round 2 ([8d5e2d3](https://gitlab.com/adea-ai/ade/adea/commit/8d5e2d3359a9265c5dfbcaf014b14c75ce3feba0))
+* polish Settings, Home and side sheets ([b51160c](https://gitlab.com/adea-ai/ade/adea/commit/b51160cd80ca0984f867184c227bcfb0f93dcab1))
+* skills as cards that open in full; Agent view options menu with icons, Delete and right-click ([620edc6](https://gitlab.com/adea-ai/ade/adea/commit/620edc610ff93c19952f5b211cd5bc8748ce388f))
+* **web:** Effect request runtime for the Worker server ([6e35905](https://gitlab.com/adea-ai/ade/adea/commit/6e3590532cf2b60fd0688a3b0561305c662b4b79))
+* **web:** Settings stays in reach when no workspace could open ([ff30001](https://gitlab.com/adea-ai/ade/adea/commit/ff30001d814f792b8c19eb5584a838a6812cfa63))
+
+
+### Bug Fixes
+
+* conversation Delete offers Undo; one Threads toggle; e2e console-guard findings ([be8add5](https://gitlab.com/adea-ai/ade/adea/commit/be8add5cdd1d7b4a3803d3a4d52f2ff6d310c1fb))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([4cfab94](https://gitlab.com/adea-ai/ade/adea/commit/4cfab949f0412c0ab69613178346435ef757a8f3))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([d9c7a31](https://gitlab.com/adea-ai/ade/adea/commit/d9c7a31aa10b9850ea33fede43b9b732985013b0))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([4234099](https://gitlab.com/adea-ai/ade/adea/commit/423409950b7171cbb1ee53f875d98d86ef762120))
+* **deps:** use the latest [@adea-ai](https://gitlab.com/adea-ai) packages ([6a14bbb](https://gitlab.com/adea-ai/ade/adea/commit/6a14bbbbba9784a9bd7e38479f2c796a2bafb23c))
+* **desktop:** a supervision query's time bound holds when a descendant keeps its output open ([29a3a88](https://gitlab.com/adea-ai/ade/adea/commit/29a3a88cfa39cee9859983297ef27ee82adffb25))
+* **desktop:** an orphaned shell no longer blocks the next launch ([ec5a2ff](https://gitlab.com/adea-ai/ade/adea/commit/ec5a2ff6d440b196990372b3a079a24dc0f258d9))
+* **desktop:** catch a dependency that disagrees with its override pin ([1450582](https://gitlab.com/adea-ai/ade/adea/commit/14505821225cc05accebdf1bcdfb4437aba8d32f))
+* **desktop:** fast-forward the main worktree, never reset it ([910ef49](https://gitlab.com/adea-ai/ade/adea/commit/910ef4915ad5568d5c04994c6b544637387a300c))
+* **desktop:** keep lockfile edits and recover from refused sign-in callbacks ([a261b2b](https://gitlab.com/adea-ai/ade/adea/commit/a261b2b031a4fdcd38203825cc6b9a4bdda04d96))
+* **desktop:** keep the managed worktree clean, so the Dock always launches ([09b8b73](https://gitlab.com/adea-ai/ade/adea/commit/09b8b7369f3604413230160c905a84267bdf2a30))
+* **desktop:** one dependency marker per checkout ([c3af502](https://gitlab.com/adea-ai/ade/adea/commit/c3af502dd75ab11c09338d2e100f3934d4b208f0))
+* **dev-view:** announce terminal link outcomes, show refused file listings, keep followed folders and late free sizes ([2dae70f](https://gitlab.com/adea-ai/ade/adea/commit/2dae70ffbcaa5575e124a696bb268a1c8a956df4))
+* **dev-view:** say why a refused Browser read failed instead of blanking the pane ([baafece](https://gitlab.com/adea-ai/ade/adea/commit/baafece5587329d7e6128fb1bc484c599ce25685))
+* **dev:** real-runtime flows cover worktrees on and off, and an old GitButler is never announced as in use ([2de0a36](https://gitlab.com/adea-ai/ade/adea/commit/2de0a369c7439373d12c5a696ac3332676a0949b))
+* **dev:** the first-run harness picker waits for the GitButler offer ([6f0ee5a](https://gitlab.com/adea-ai/ade/adea/commit/6f0ee5a05f04d64590efa73e366c0ba0c7df0438))
+* **dev:** the sidebar follows the Worktrees switch at once; GitButler mode covered on the real runtime ([b7febe1](https://gitlab.com/adea-ai/ade/adea/commit/b7febe1fa02ba59ee946c4f765abfda665c24613))
+* **e2e:** click Add instead of pressing Enter in the project picker ([1c595cd](https://gitlab.com/adea-ai/ade/adea/commit/1c595cd9a069464798a7ea74c0b3d6578efc7518))
+* **e2e:** prefer the GitButler consent card over a stale toast ([5fa954f](https://gitlab.com/adea-ai/ade/adea/commit/5fa954f48829cbf6847e6b2f150b5b0a41cb8a8c))
+* **e2e:** skip the GitButler offer by keyboard ([8ca1442](https://gitlab.com/adea-ai/ade/adea/commit/8ca1442c52ee861b844b952fe99ac0a47b9dc884))
+* harness updates, sign-in renew, steady loading states, Reasoning pill ([35c14ee](https://gitlab.com/adea-ai/ade/adea/commit/35c14ee303215d6601be98ba945926efab281a79))
+* **harness:** prefer the user's own Pi and say why the Pi host is off ([0c69509](https://gitlab.com/adea-ai/ade/adea/commit/0c6950939c9e6884653b8a7a3d26e3a1159acd1f))
+* nightly Adea test regressions (Nov 18) ([317b100](https://gitlab.com/adea-ai/ade/adea/commit/317b100e9fadf9d2a05fcf7242ceaa956ab19259))
+* nightly repair of e2e 2/4, e2e 3/4, e2e 4/4 ([2a46532](https://gitlab.com/adea-ai/ade/adea/commit/2a465325057b18b8175a223ba1b9ba6743f9a387))
+* nightly repair of e2e 3/4 ([f50431b](https://gitlab.com/adea-ai/ade/adea/commit/f50431bea2841affd890458f8651f7d00a5c8ec4))
+* nightly repair of e2e 3/4 ([3f1e89c](https://gitlab.com/adea-ai/ade/adea/commit/3f1e89c034fe7e12ebed6f1b2f4ad732d81e5622))
+* nightly repair of e2e 3/4 ([230c60c](https://gitlab.com/adea-ai/ade/adea/commit/230c60c9ce051a2e32fdf2d4ddc3824d9cb57606))
+* nightly repair of integration 2/2, e2e 3/4 ([c99c6df](https://gitlab.com/adea-ai/ade/adea/commit/c99c6df1ca58594d704aa5c59057daf598a37643))
+* nightly repair of unit, e2e 3/4 ([6f27da9](https://gitlab.com/adea-ai/ade/adea/commit/6f27da97029aa2c3a34a43c431da3116217e4c11))
+* Reasoning beside the Agent model, harness update icon, Claude plan tier, instant usage periods ([e9bf02b](https://gitlab.com/adea-ai/ade/adea/commit/e9bf02b0a4435f46b359bdaccea3f09aa79ed882))
+* **release:** publish Linux desktop and CLI on every release ([7283d82](https://gitlab.com/adea-ai/ade/adea/commit/7283d8256d9f5c55f13b8eec489681ba42e3477c))
+* restore a green static lane (dev-runtime typecheck, knip findings) ([a270799](https://gitlab.com/adea-ai/ade/adea/commit/a270799c419d726faabb59196ae513561890f3c1))
+* Solid leaks from conditional props read in Dev sidebar and composer handlers ([8e4de71](https://gitlab.com/adea-ai/ade/adea/commit/8e4de71733dc082f375695ce5ded69f98b3bcb2f))
+* **web:** e2e lane runs every spec; tour findings in conversations, workspaces and Home ([c767033](https://gitlab.com/adea-ai/ade/adea/commit/c76703326c6efcf5e5f29724f1306526bef23cc1))
+* **workspace-ui:** load the plugin catalog once and say when a prepared lead turn expired ([225bfc6](https://gitlab.com/adea-ai/ade/adea/commit/225bfc6d0c5c104da4be667efeb98c236248e22b))
+
+
+### Reverts
+
+* **e2e:** restore the GitButler offer helper ([1582c30](https://gitlab.com/adea-ai/ade/adea/commit/1582c30687d6c5569b0286011109e8aaed5c761e))
+
+
+### Tests
+
+* **desktop:** re-pin the acceptance entry to the current shell source ([49decf6](https://gitlab.com/adea-ai/ade/adea/commit/49decf626563480942352450c07931c2740241f8))
+* **e2e:** declare the focused-field chord case only for the Dev view ([d3fa4a5](https://gitlab.com/adea-ai/ade/adea/commit/d3fa4a5e6c7b82badcca6d60e9023166d078b168))
+* **e2e:** every spec runs in the e2e lane, and the app bugs they found are fixed ([e6b9e2f](https://gitlab.com/adea-ai/ade/adea/commit/e6b9e2f8c4c6e47026eb17e2ec78c2f376331239))
+* **e2e:** refresh the Linux archive confirmation baseline ([60ee5d3](https://gitlab.com/adea-ai/ade/adea/commit/60ee5d34f0eff63545fc86bce22fbde4f5c3b1c2))
+
 ## [0.141.0](https://gitlab.com/adea-ai/ade/adea/compare/v0.140.0...v0.141.0) (2026-11-18)
 
 
