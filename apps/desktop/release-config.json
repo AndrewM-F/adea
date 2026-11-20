@@ -2,6 +2,7 @@
   "appName": "Adea",
   "appId": "dev.adea.desktop",
   "soakHours": 96,
+  "stablePlatforms": ["macos-arm64", "linux-x64"],
   "versionSource": {
     "kind": "source-manifest",
     "path": "apps/desktop/package.json"

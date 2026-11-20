@@ -24,10 +24,20 @@ reads GitLab, CircleCI or GitHub Actions variable names, so the lane can move to
 - `desktop-daily-linux` adds the Linux x64 app and CLI to the same release, on a native x86-64
   VM. Electrobun's linux-x64 Hutch cannot run under Rosetta, which is why this left the Mac's
   emulated Docker runner. `desktop-qualify-linux` then runs the real installer from the feed on a
-  disposable VM (`release-step qualify`) and keeps the receipts as job artifacts.
+  disposable VM (`release-step qualify`) and keeps the receipts as job artifacts. The framework
+  qualifies only on GitHub-hosted runners or GitLab tag pipelines, so the job passes CircleCI's
+  tag, commit and build number under GitLab's variable names (`GITLAB_CI`, `CI_COMMIT_TAG`,
+  `CI_COMMIT_SHA`, `CI_PIPELINE_ID`, `CI_JOB_ID`) on its fresh VM.
+- `desktop-daily-linux-catch-up` publishes the Linux app and CLI for the release before the tag
+  when that release's own workflow ended without them (v0.137.0, v0.137.1 and v0.138.1 were
+  cancelled mid-lane, adea#17). It builds that release's own commit with its own
+  `scripts/desktop-release.sh` (`scripts/desktop-release-catch-up.sh`), and does nothing when
+  the release already has Linux or its commit is no longer on main.
 - `desktop-stable` then promotes the newest qualified daily once 96 hours have passed since the
   last stable, so stable moves about every four days. It waits for both dailies, but not on the
-  Linux daily's success. It signs nothing: each daily already carries its stable descriptors.
+  Linux daily's success, and it promotes only a daily that carries both macOS and Linux
+  (`stablePlatforms` in `apps/desktop/release-config.json`), so the stable channel always has the
+  Linux app and CLI. It signs nothing: each daily already carries its stable descriptors.
   `STABLE_PROMOTION_HELD=true` in the `release-feed` context holds promotion. When nothing has
   soaked yet it promotes nothing and succeeds; after the soak, rerun `desktop-stable` in the
   newest tag's workflow (or wait for the next release tag) to promote.

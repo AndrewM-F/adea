@@ -26,6 +26,9 @@ test('parses under the framework schema and names the app the shell builds', () 
 test('promotes stable only after a 96-hour soak, from releases built for every platform (#1657)', () => {
   // The release policy: one daily, promoted to stable about every four days.
   expect(releaseConfig.soakHours).toBe(96)
+  // Stable takes only a daily that carries the macOS and Linux apps and CLIs, so stable.json never
+  // lists linux-x64 under missingPlatforms (adea#17). Windows has no release runner yet.
+  expect(releaseConfig.stablePlatforms).toEqual(['macos-arm64', 'linux-x64'])
   // Every channel discovers all three desktop platforms and the CLI on each, so
   // a promotion can never select a release missing a platform's signed
   // descriptor, and stable discovery can never name a daily one. There is no dev
