@@ -11,10 +11,12 @@
 #
 # desktop-release: on a release tag (v<version>, a GitLab "Tag Push" trigger), builds and publishes
 #   the desktop daily for macOS arm64 and linux-x64 (app and CLI) to the release feed
-#   (https://adea.dev/releases/) with scripts/desktop-release.sh, qualifies the Linux installer, then
-#   promotes the newest qualified daily to stable once its soak has passed. All the logic is in the
-#   scripts, so the jobs stay thin enough to move to another CI as they are. GitLab's own runners
-#   only test merge requests.
+#   (https://adea.dev/releases/) with scripts/desktop-release.sh, publishes linux-x64 for the
+#   release before the tag when that release's own workflow never did
+#   (scripts/desktop-release-catch-up.sh), qualifies the Linux installer, then promotes the newest
+#   qualified daily that carries both platforms to stable once its soak has passed. All the logic
+#   is in the scripts, so the jobs stay thin enough to move to another CI as they are. GitLab's own
+#   runners only test merge requests.
 #   Contexts: release-feed (CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, optional
 #   STABLE_PROMOTION_HELD=true), adea-desktop-release (DESKTOP_UPDATE_SIGNING_KEY_B64, base64 of the
 #   update key PEM, key id adea-desktop-2026b) and release-please (GITLAB_RELEASE_TOKEN, which links
@@ -258,6 +260,22 @@ jobs:
           paths:
             - ~/.bun/install/cache
 
+  # A tag's workflow can end before its Linux daily ran or finished (v0.137.0, v0.137.1 and v0.138.1
+  # were cancelled mid-lane and have no linux-x64 files, adea#17). The next tag's lane publishes the
+  # missing linux-x64 app and CLI for the release before it, from that release's own commit.
+  desktop-daily-linux-catch-up:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
+    steps:
+      - checkout
+      - linux-desktop-packages
+      - release-tools
+      - run:
+          name: Publish linux-x64 for the previous release when its own run never did
+          no_output_timeout: 60m
+          command: bash scripts/desktop-release-catch-up.sh
+
   # Installer qualification for the linux-x64 daily (adea#36): downloads the tag's linux-x64 files
   # from the feed, runs the real installer on this disposable VM, observes the installed app with
   # app-framework's `release-step qualify`, and keeps the receipts as job artifacts.
@@ -289,6 +307,12 @@ jobs:
           command: |
             # The adea app ships the CEF renderer (scripts/desktop-release.sh); qualify reads it.
             export RELEASE_TAG="$CIRCLE_TAG" SOURCE_SHA="$CIRCLE_SHA1" ADEA_APP_RENDERER=cef
+            # The framework qualifies only on a GitHub-hosted runner or in a GitLab tag pipeline on a
+            # disposable executor, and refused every CircleCI run with "Installer execution requires a
+            # disposable hosted runner". This machine job is a fresh VM per run, so it passes the tag,
+            # commit and build number under GitLab's names, as scripts/desktop-release.sh reads them.
+            export GITLAB_CI=true CI_COMMIT_TAG="$CIRCLE_TAG" CI_COMMIT_SHA="$CIRCLE_SHA1" \
+              CI_PIPELINE_ID="$CIRCLE_BUILD_NUM" CI_JOB_ID="$CIRCLE_BUILD_NUM" TMPDIR="$(mktemp -d)"
             cd apps/desktop
             xvfb-run -a dbus-run-session -- bunx --bun adea-release-step qualify linux-x64 "$HOME/payloads"
       - run:
@@ -332,16 +356,25 @@ job-groups:
           requires:
             - desktop-daily-macos: [success, failed, canceled]
           filters: *release-tags
+      # After this tag's Linux daily whatever its outcome, since both write the feed's shared files.
+      - desktop-daily-linux-catch-up:
+          context: [release-feed, adea-desktop-release, release-please]
+          requires:
+            - desktop-daily-linux: [success, failed, canceled]
+          filters: *release-tags
       - desktop-qualify-linux:
           requires: [desktop-daily-linux]
           filters: *release-tags
-      # Stable waits for the Linux daily too (a tag promoted first refuses the Linux cut), but not on
-      # its success: a broken Linux lane never holds back stable.
+      # Stable waits for the Linux jobs too (a tag promoted first refuses the Linux cut), but not on
+      # their success. It promotes only a daily that carries macOS and Linux (stablePlatforms in
+      # apps/desktop/release-config.json), so a broken Linux lane holds stable at the last release
+      # that has both rather than promoting one without the Linux app and CLI.
       - desktop-stable:
           context: [release-feed, release-please]
           requires:
             - desktop-daily-macos
             - desktop-daily-linux: [success, failed, canceled]
+            - desktop-daily-linux-catch-up: [success, failed, canceled]
           filters: *release-tags
 
 workflows:

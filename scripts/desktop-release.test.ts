@@ -73,6 +73,9 @@ describe('CircleCI desktop release', () => {
     expect(entry('desktop-daily-linux').requires).toEqual([
       { 'desktop-daily-macos': ['success', 'failed', 'canceled'] },
     ])
+    expect(entry('desktop-daily-linux-catch-up').requires).toEqual([
+      { 'desktop-daily-linux': ['success', 'failed', 'canceled'] },
+    ])
   })
 
   test('builds macOS on Apple silicon and linux-x64 natively, never emulated', () => {
@@ -89,7 +92,11 @@ describe('CircleCI desktop release', () => {
   })
 
   test('the dailies get the key and feed contexts, and stable waits for Linux without needing it', () => {
-    for (const name of ['desktop-daily-macos', 'desktop-daily-linux'])
+    for (const name of [
+      'desktop-daily-macos',
+      'desktop-daily-linux',
+      'desktop-daily-linux-catch-up',
+    ])
       expect(entry(name).context).toEqual([
         'release-feed',
         'adea-desktop-release',
@@ -99,9 +106,38 @@ describe('CircleCI desktop release', () => {
     expect(entry('desktop-stable').requires).toEqual([
       'desktop-daily-macos',
       { 'desktop-daily-linux': ['success', 'failed', 'canceled'] },
+      { 'desktop-daily-linux-catch-up': ['success', 'failed', 'canceled'] },
     ])
     expect(entry('desktop-qualify-linux').requires).toEqual(['desktop-daily-linux'])
     expect(entry('desktop-qualify-linux').context).toBeUndefined()
+  })
+
+  test('a cancelled Linux daily is published by the next tag on a native x86-64 VM (adea#17)', () => {
+    const job = config.jobs['desktop-daily-linux-catch-up']!
+    expect(job.machine?.image).toStartWith('ubuntu-')
+    expect(job.resource_class).not.toContain('arm')
+    expect(commands(job)).toContain('bash scripts/desktop-release-catch-up.sh')
+    const script = read('scripts/desktop-release-catch-up.sh')
+    expect(
+      spawnSync('bash', ['-n', resolve(root, 'scripts/desktop-release-catch-up.sh')]).status
+    ).toBe(0)
+    expect(script).not.toMatch(/set -[a-z]*x|set -o xtrace/)
+    // The previous release is built from its own commit, with its own release script and tag.
+    expect(script).toContain('git worktree add --quiet --detach "$tree" "$prev_sha"')
+    expect(script).toContain(
+      'CI_COMMIT_TAG="$prev_tag" CI_COMMIT_SHA="$prev_sha" bash scripts/desktop-release.sh daily'
+    )
+    expect(script).toContain('git merge-base --is-ancestor "$prev_sha" refs/remotes/origin/main')
+  })
+
+  test('installer qualification runs on CircleCI under the names the framework accepts (adea#36)', () => {
+    const qualify = commands(config.jobs['desktop-qualify-linux']!).join('\n')
+    expect(config.jobs['desktop-qualify-linux']!.machine?.image).toStartWith('ubuntu-')
+    expect(qualify).toContain(
+      'export GITLAB_CI=true CI_COMMIT_TAG="$CIRCLE_TAG" CI_COMMIT_SHA="$CIRCLE_SHA1"'
+    )
+    expect(qualify).toContain('CI_PIPELINE_ID="$CIRCLE_BUILD_NUM" CI_JOB_ID="$CIRCLE_BUILD_NUM"')
+    expect(qualify).toContain('TMPDIR="$(mktemp -d)"')
   })
 
   test('the script takes the tag, commit and run id from CircleCI or GitHub Actions too', () => {
