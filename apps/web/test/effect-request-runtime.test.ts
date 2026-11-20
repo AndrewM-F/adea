@@ -1,0 +1,201 @@
+import { describe, expect, test } from 'bun:test'
+import { Data, Effect, Layer } from 'effect'
+
+import { forbiddenClientModule } from '../start/client-policy.mjs'
+import { CLIENT_CLOSED_STATUS, runRequest } from '../src/server/effect/boundary'
+import {
+  BackgroundWork,
+  backgroundWorkLayer,
+  RequestInfo,
+  RequestResources,
+} from '../src/server/effect/services'
+import {
+  openRequestScope,
+  RequestAnsweredError,
+  withRequestScope,
+} from '../src/server/request-scope'
+
+class NotFound extends Data.TaggedError('NotFound')<{ readonly id: string }> {}
+
+const mapping = (error: NotFound) => new Response(`missing ${error.id}`, { status: 404 })
+
+function counter() {
+  const events: string[] = []
+  const resource = (name: string) =>
+    Effect.gen(function* () {
+      const resources = yield* RequestResources
+      return yield* resources.acquire(
+        Effect.sync(() => {
+          events.push(`open ${name}`)
+          return name
+        }),
+        () => Effect.sync(() => events.push(`close ${name}`))
+      )
+    })
+  return { events, resource }
+}
+
+const makeRequest = (signal?: AbortSignal) =>
+  new Request('https://adea.test/api', signal ? { signal } : {})
+
+describe('runRequest', () => {
+  test('success answers with the program response and closes resources once', async () => {
+    const { events, resource } = counter()
+    const response = await runRequest(
+      Effect.gen(function* () {
+        const name = yield* resource('db')
+        const { request } = yield* RequestInfo
+        return new Response(`${name} ${new URL(request.url).pathname}`)
+      }),
+      { request: makeRequest(), mapping }
+    )
+    expect(await response.text()).toBe('db /api')
+    expect(events).toEqual(['open db', 'close db'])
+  })
+
+  test('an expected failure goes through the mapping and still closes resources once', async () => {
+    const { events, resource } = counter()
+    const response = await runRequest(
+      Effect.gen(function* () {
+        yield* resource('db')
+        return yield* new NotFound({ id: 'p1' })
+      }),
+      { request: makeRequest(), mapping }
+    )
+    expect(response.status).toBe(404)
+    expect(await response.text()).toBe('missing p1')
+    expect(events).toEqual(['open db', 'close db'])
+  })
+
+  test('a client abort interrupts the program, answers 499 and closes resources once', async () => {
+    const { events, resource } = counter()
+    const controller = new AbortController()
+    const pending = runRequest(
+      Effect.gen(function* () {
+        yield* resource('db')
+        yield* Effect.sync(() => controller.abort())
+        return yield* Effect.never
+      }),
+      { request: makeRequest(controller.signal), mapping }
+    )
+    const response = await pending
+    expect(response.status).toBe(CLIENT_CLOSED_STATUS)
+    expect(events).toEqual(['open db', 'close db'])
+  })
+
+  test('a defect rethrows the original error; a RequestAnsweredError answers itself', async () => {
+    const boom = new Error('boom')
+    await expect(runRequest(Effect.die(boom), { request: makeRequest(), mapping })).rejects.toBe(
+      boom
+    )
+    const answered = new Response('busy', { status: 503 })
+    const response = await runRequest(
+      Effect.die(new RequestAnsweredError(answered, 'session store down')),
+      { request: makeRequest(), mapping }
+    )
+    expect(response).toBe(answered)
+  })
+
+  test('inside a retained scope, resources outlive the handler until the stream releases', async () => {
+    const { events, resource } = counter()
+    const scope = openRequestScope()
+    const release = scope.retain()
+    const response = await scope.run(() =>
+      runRequest(
+        Effect.gen(function* () {
+          yield* resource('stream-db')
+          return new Response('streaming')
+        }),
+        { request: makeRequest(), mapping }
+      )
+    )
+    await scope.end()
+    expect(response.status).toBe(200)
+    expect(events).toEqual(['open stream-db'])
+    release()
+    await scope.completion
+    expect(events).toEqual(['open stream-db', 'close stream-db'])
+  })
+
+  test('a resource acquired after the scope closed is released at once', async () => {
+    const { events, resource } = counter()
+    let late: Effect.Effect<string, never, RequestResources> | undefined
+    await withRequestScope(() =>
+      runRequest(
+        Effect.gen(function* () {
+          const resources = yield* RequestResources
+          late = resource('late').pipe(Effect.provideService(RequestResources, resources))
+          return new Response('ok')
+        }),
+        { request: makeRequest(), mapping }
+      )
+    )
+    if (!late) throw new Error('late acquisition was not captured')
+    await Effect.runPromise(late)
+    expect(events).toEqual(['open late', 'close late'])
+  })
+
+  test('two concurrent requests never share request resources', async () => {
+    const opened: string[] = []
+    const closed: string[] = []
+    const gate = Promise.withResolvers<void>()
+    const program = (id: string) =>
+      Effect.gen(function* () {
+        const resources = yield* RequestResources
+        const value = yield* resources.acquire(
+          Effect.sync(() => {
+            opened.push(id)
+            return { id }
+          }),
+          (resource) => Effect.sync(() => closed.push(resource.id))
+        )
+        yield* Effect.promise(() => gate.promise)
+        return new Response(value.id)
+      })
+    const first = withRequestScope(() =>
+      runRequest(program('a'), { request: makeRequest(), mapping })
+    )
+    const second = withRequestScope(() =>
+      runRequest(program('b'), { request: makeRequest(), mapping })
+    )
+    await Promise.resolve()
+    gate.resolve()
+    const [a, b] = await Promise.all([first, second])
+    expect(await a.text()).toBe('a')
+    expect(await b.text()).toBe('b')
+    expect(opened.toSorted()).toEqual(['a', 'b'])
+    expect(closed.toSorted()).toEqual(['a', 'b'])
+  })
+})
+
+describe('BackgroundWork', () => {
+  test('a failing background task is logged, an interrupted one is not', async () => {
+    const logged: string[] = []
+    const layer = backgroundWorkLayer((entry) => logged.push(`${entry.event} ${entry.task}`))
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const background = yield* BackgroundWork
+        yield* background.run('fails', Effect.fail('nope'))
+        yield* background.run('interrupted', Effect.interrupt)
+        yield* background.run('succeeds', Effect.void)
+      }).pipe(Effect.provide(Layer.mergeAll(layer)))
+    )
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(logged).toEqual(['background_task_failure fails'])
+  })
+})
+
+describe('client boundary', () => {
+  test.each([
+    '/repo/node_modules/effect/dist/Effect.js',
+    '/repo/node_modules/.bun/effect@4.1.4/node_modules/effect/dist/index.js',
+    '/repo/node_modules/@effect/platform/dist/index.js',
+    '/repo/apps/web/src/server/effect/boundary.ts',
+  ])('the browser graph refuses %s', (path) => {
+    expect(forbiddenClientModule(path)).toBe(true)
+  })
+
+  test('similarly named packages stay allowed', () => {
+    expect(forbiddenClientModule('/repo/node_modules/effector/index.js')).toBe(false)
+  })
+})
