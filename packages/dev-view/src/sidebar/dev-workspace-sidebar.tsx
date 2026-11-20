@@ -103,6 +103,7 @@ import {
   writeDevNavMarks,
   type DevNavMarks,
 } from './nav-marks'
+import { gitButlerUpdateNeeded } from '../gitbutler/update-needed'
 
 const DevNameDialog = lazy(() =>
   import('./dev-nav-dialogs').then((module) => ({ default: module.DevNameDialog }))
@@ -1085,9 +1086,17 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   }
 
   /** Worktrees OFF: "New session" starts a session in the main checkout; the runtime branches it. */
-  const startSessionInCheckout = (project: NavProject) => {
+  const startSessionInCheckout = (project: NavProject, afterRead = false) => {
     const checkout = primaryCheckout(project.id)
     if (!checkout) {
+      // A project added a moment ago is listed before the runtime's worktree read comes back:
+      // read it now and go on, rather than calling a checkout that is on its way missing.
+      if (!afterRead) {
+        props.announce(`Loading ${project.name}…`)
+        const retry = () => startSessionInCheckout(project, true)
+        void refresh().then(retry, retry)
+        return
+      }
       fail(`${project.name}'s main checkout is not listed by the runtime yet.`)
       return
     }
@@ -1444,6 +1453,11 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const state = await readGitButler()
     if (!state || state.consent !== 'pending') return
     if (state.gitbutler.state === 'installed') {
+      // Too old to drive: ADEA keeps worktrees, so it must not say it uses this GitButler.
+      if (!state.gitbutler.supported) {
+        toast.warning(gitButlerUpdateNeeded(state.gitbutler.version))
+        return
+      }
       if (claimUsingGitButlerToast())
         toast.show({ title: `Using your GitButler ${state.gitbutler.version}`, tone: 'info' })
       return

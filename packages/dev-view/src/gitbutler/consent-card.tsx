@@ -30,6 +30,7 @@ import { Show, createSignal, onCleanup, onMount, untrack } from 'solid-js'
 
 import { GITBUTLER_CREDITS, GitButlerClientError, type GitButlerClient } from './client'
 import { GitButlerMark } from './mark'
+import { gitButlerUpdateNeeded } from './update-needed'
 
 /** How often a running install is polled for progress. */
 export const GITBUTLER_INSTALL_POLL_MS = 700
@@ -85,7 +86,20 @@ export function announceGitButlerInstalled(state: GitButlerState): void {
 
 /** Whether a reported state means the install finished and GitButler is usable. */
 export function gitButlerInstallSucceeded(state: GitButlerState): boolean {
-  return state.install.state === 'idle' && state.gitbutler.state === 'installed'
+  return (
+    state.install.state === 'idle' &&
+    state.gitbutler.state === 'installed' &&
+    state.gitbutler.supported
+  )
+}
+
+/**
+ * Why a finished install left no usable GitButler: the only `but` found is older than ADEA needs.
+ * Undefined while it runs, after a success, or when the install itself reported the failure.
+ */
+export function gitButlerInstallOutdated(state: GitButlerState): string | undefined {
+  if (state.install.state !== 'idle' || state.gitbutler.state !== 'installed') return undefined
+  return state.gitbutler.supported ? undefined : gitButlerUpdateNeeded(state.gitbutler.version)
 }
 
 function poll(generation: number, delay = GITBUTLER_INSTALL_POLL_MS): void {
@@ -111,7 +125,9 @@ function poll(generation: number, delay = GITBUTLER_INSTALL_POLL_MS): void {
         stopGitButlerInstallTracking()
         // A card that is open reports the outcome itself; a hidden install reports it here.
         if (watched) return
+        const outdated = gitButlerInstallOutdated(state)
         if (gitButlerInstallSucceeded(state)) announceGitButlerInstalled(state)
+        else if (outdated) toast.warning(outdated)
         else if (state.install.state === 'failed')
           toast.error('GitButler could not be installed', {
             description: state.install.message,
@@ -193,6 +209,9 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
       close()
     } else if (next.install.state === 'failed') {
       setFailure(next.install.message)
+    } else {
+      const outdated = gitButlerInstallOutdated(next)
+      if (outdated) setFailure(outdated)
     }
   }
 
@@ -214,8 +233,10 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
     try {
       const next = await props.client.install()
       setState(next)
+      const outdated = gitButlerInstallOutdated(next)
       if (gitButlerInstallSucceeded(next)) follow(next)
       else if (next.install.state === 'failed') setFailure(next.install.message)
+      else if (outdated) setFailure(outdated)
       else startTracking()
     } catch (error) {
       setFailure(errorMessage(error))

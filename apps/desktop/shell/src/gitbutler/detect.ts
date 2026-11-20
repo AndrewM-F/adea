@@ -85,12 +85,18 @@ export function classifyChannel(
   return 'system'
 }
 
+/**
+ * The first supported `but` in candidate order; when none is supported, the first one found, so
+ * Settings can say it needs an update. A supported install (say, the one the official installer just
+ * put in ~/.local/bin) is never hidden by an older `but` earlier on PATH.
+ */
 export async function detectGitButler(input: DetectInput = {}): Promise<GitButlerDetection> {
   const platform = input.platform ?? process.platform
   if (platform === 'win32') return { state: 'unavailable', reason: 'unsupported_platform' }
   const exists = input.exists ?? existsSync
   const realpath = input.realpath ?? ((p: string) => realpathSync(p))
   const adeaInstalled = readInstallRecordPath(input.installRecordPath)
+  let outdated: GitButlerDetection | undefined
   for (const candidate of gitButlerCandidates(input)) {
     if (!exists(candidate)) continue
     let real: string
@@ -109,14 +115,16 @@ export async function detectGitButler(input: DetectInput = {}): Promise<GitButle
     } catch {
       continue // Not a GitButler `but` (or broken); keep looking.
     }
-    return {
+    const found = {
       state: 'installed',
       path: candidate,
       realPath: real,
       version,
       channel: classifyChannel(candidate, real, adeaInstalled),
       supported: compareVersions(version, compat.minimum) >= 0,
-    }
+    } as const
+    if (found.supported) return found
+    outdated ??= found
   }
-  return { state: 'missing' }
+  return outdated ?? { state: 'missing' }
 }

@@ -8,6 +8,7 @@ import {
   prepareHeadlessShell,
   startHeadlessShell,
   type HeadlessShell,
+  type HeadlessWorktrees,
 } from './helpers/headless-shell'
 import { openUtilitySidebar } from './helpers/dev-utility-sidebar'
 import { expectInsideWindow, MAC_WINDOWS } from './helpers/window-fit'
@@ -26,15 +27,31 @@ test.beforeAll(async () => {
 let shell: HeadlessShell
 let port = 4800
 
-test.beforeEach(async () => {
-  const missing = headlessShellUnavailable()
-  if (missing) throw new Error(`the real-runtime lane cannot start: ${missing}`)
-  port += 1
-  shell = await startHeadlessShell(port)
-})
-test.afterEach(async () => {
-  await shell?.stop()
-})
+/**
+ * Each test in the calling block gets its own shell with the Worktrees switch set, so the flow under
+ * test does not depend on whether this computer has GitButler (the app's Auto mode would turn
+ * worktrees off where it does). The mode and the GitButler found are kept on the test's report.
+ */
+function onShell(worktrees: HeadlessWorktrees, options: { gitButlerVersion?: string } = {}) {
+  test.beforeEach(async () => {
+    const missing = headlessShellUnavailable()
+    if (missing) throw new Error(`the real-runtime lane cannot start: ${missing}`)
+    port += 1
+    shell = await startHeadlessShell(port, { ...options, worktrees })
+    const found = shell.gitButler
+    test.info().annotations.push({
+      type: 'shell',
+      description: `worktrees ${shell.worktrees}; GitButler ${
+        found.state === 'installed'
+          ? `${found.version} at ${found.path}${found.supported ? '' : ' (unsupported)'}`
+          : found.state
+      }`,
+    })
+  })
+  test.afterEach(async () => {
+    await shell?.stop()
+  })
+}
 
 async function openDev(page: Page) {
   await page.goto(`${shell.origin}/?view=dev`)
@@ -62,12 +79,14 @@ async function addProjectWithRepository(page: Page) {
 /**
  * The device's first repository offers GitButler once. Where GitButler is missing (this Linux shell
  * has none) that is the "Hate worktrees?" card, and Skip closes it for good; where it is installed,
- * a toast says Adea uses it and nothing waits on the person.
+ * a toast says Adea uses it (or, for one too old, that it needs an update) and nothing waits on the
+ * person.
  */
 async function answerGitButlerOffer(page: Page) {
   const offer = page.getByRole('alertdialog', { name: /Hate worktrees\?/ })
   const inUse = page.getByText(/^Using your GitButler /)
-  await expect(offer.or(inUse).first()).toBeVisible()
+  const outdated = page.getByText(/^GitButler \S+ needs an update$/)
+  await expect(offer.or(inUse).or(outdated).first()).toBeVisible()
   if (!(await offer.isVisible())) return
   await expect(offer.getByRole('button', { name: 'Install GitButler' })).toBeEnabled()
   await offer.getByRole('button', { name: 'Skip' }).click()
@@ -114,6 +133,7 @@ async function worktreeHas(file: string): Promise<boolean> {
 for (const window of MAC_WINDOWS) {
   test.describe(`at a ${window.name} Mac window`, () => {
     test.use({ viewport: { width: window.width, height: window.height } })
+    onShell('on')
 
     test('a person adds a project and its repository and sees the branch by name', async ({
       page,
@@ -349,6 +369,99 @@ for (const window of MAC_WINDOWS) {
   })
 }
 
+/** The project's main checkout has `file`: with worktrees off, sessions work in it. */
+const checkoutHas = (file: string) => existsSync(join(shell.repository, file))
+
+// Worktrees OFF: the project is its checkout. "New session" starts a session there at once (the
+// runtime puts it on a branch of its own), no worktree folder is asked for, and the person's
+// commands run in the repository they added.
+for (const window of MAC_WINDOWS) {
+  test.describe(`with worktrees off, at a ${window.name} Mac window`, () => {
+    test.use({ viewport: { width: window.width, height: window.height } })
+    onShell('off')
+
+    test('New session opens a terminal in the main checkout', async ({ page }) => {
+      await openDev(page)
+      await addProjectWithRepository(page)
+      const row = page.getByRole('treeitem', { name: new RegExp(project()) }).first()
+      await row.hover()
+      // Worktrees off: the project offers New session and no New worktree.
+      await expect(page.getByRole('button', { name: `New worktree in ${project()}` })).toHaveCount(
+        0
+      )
+      await page.getByRole('button', { name: `New session in ${project()}` }).click()
+
+      // Nothing asks for a worktree folder, and nothing says the checkout is missing.
+      await expect(page.locator('.xterm-screen')).toBeVisible({ timeout: 30_000 })
+      await expect(page.locator('body')).not.toContainText('is not listed by the runtime')
+      await expect(page.getByRole('button', { name: 'Choose the folder…' })).toHaveCount(0)
+      // The session's row sits under the project row; there is no "main" row.
+      const sessions = page.getByRole('tree').getByRole('treeitem', { level: 2 })
+      await expect(sessions).toHaveCount(1)
+
+      await page.locator('.xterm-screen').click()
+      await page.keyboard.type('touch typed-in-the-checkout')
+      await page.keyboard.press('Enter')
+      await expect.poll(() => checkoutHas('typed-in-the-checkout'), { timeout: 20_000 }).toBe(true)
+      expect(existsSync(join(dirname(shell.repository), 'adea-worktrees'))).toBe(false)
+    })
+
+    test('a second session joins the first in the same checkout', async ({ page }) => {
+      await openDev(page)
+      await addProjectWithRepository(page)
+      const create = page.getByRole('button', { name: `New session in ${project()}` })
+      await page
+        .getByRole('treeitem', { name: new RegExp(project()) })
+        .first()
+        .hover()
+      await create.click()
+      await expect(page.locator('.xterm-screen')).toBeVisible({ timeout: 30_000 })
+      await page
+        .getByRole('treeitem', { name: new RegExp(project()) })
+        .first()
+        .hover()
+      await create.click()
+      // One row per live session under the project row, and no "main" row.
+      await expect(page.getByRole('tree').getByRole('treeitem', { level: 2 })).toHaveCount(2)
+      await expect(page.getByRole('tree').getByText('main', { exact: true })).toHaveCount(0)
+      await expect(page.locator('body')).not.toContainText('is not listed by the runtime')
+    })
+  })
+}
+
+// A GitButler older than ADEA supports, with the Worktrees switch on Auto: ADEA must not claim to
+// use it, and worktrees stay on. Where this computer also has a supported GitButler, the shell
+// picks that one instead, and the test checks the supported flow it then runs.
+test.describe('with an older GitButler on PATH and worktrees on Auto', () => {
+  onShell('auto', { gitButlerVersion: '0.22.4' })
+
+  test('the first repository says it needs an update and keeps worktrees on', async ({ page }) => {
+    const found = shell.gitButler
+    expect(found.state).toBe('installed')
+    const supported = found.state === 'installed' && found.supported
+    await openDev(page)
+    await addProjectWithRepository(page)
+    await page
+      .getByRole('treeitem', { name: new RegExp(project()) })
+      .first()
+      .hover()
+    if (supported) {
+      // A supported GitButler elsewhere on this computer wins over the old one on PATH.
+      await expect(page.getByText(/^Using your GitButler /)).toBeVisible()
+      await expect(page.getByRole('button', { name: `New session in ${project()}` })).toBeVisible()
+      await expect(page.getByRole('button', { name: `New worktree in ${project()}` })).toHaveCount(
+        0
+      )
+      return
+    }
+    await expect(page.getByText('GitButler 0.22.4 needs an update', { exact: true })).toBeVisible()
+    await expect(page.getByText(/^Using your GitButler /)).toHaveCount(0)
+    await expect(page.getByRole('alertdialog', { name: /Hate worktrees\?/ })).toHaveCount(0)
+    // Auto keeps worktrees on for a GitButler ADEA cannot drive.
+    await expect(page.getByRole('button', { name: `New worktree in ${project()}` })).toBeVisible()
+  })
+})
+
 // Settings against the real runtime, at the two Mac windows and a 768 px tablet width: every page
 // fits its dialog across, and its last control can be scrolled to with the wheel (a clipped page
 // that cannot scroll is the failure this catches).
@@ -358,6 +471,7 @@ const SETTINGS_WINDOWS = [{ name: 'narrow', width: 768, height: 1024 }, ...MAC_W
 for (const window of SETTINGS_WINDOWS) {
   test.describe(`settings at a ${window.name} window`, () => {
     test.use({ viewport: { width: window.width, height: window.height } })
+    onShell('on')
 
     test('every page fits across and scrolls to its last control, with no raw ids', async ({
       page,
@@ -478,6 +592,7 @@ async function openInputSettings(page: Page) {
 }
 
 test.describe('dictation in Settings', () => {
+  onShell('on')
   test('a shell without the helper says dictation is not available', async ({ page }) => {
     test.skip(process.platform === 'darwin', 'a Mac shell has the helper; see the release list')
     const panel = await openInputSettings(page)
