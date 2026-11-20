@@ -1,14 +1,16 @@
-// A pane under `<Suspense>` that re-reads a resource it already shows must stay mounted: Solid's
-// own resource read suspends the boundary on every refetch, which swaps the pane for the fallback
-// and back and resets its scroll position. The DOM is registered before Solid loads because its
-// browser build decides what it is when it is imported.
+// A pane under `<Loading>` that re-reads a resource it already shows must stay mounted and must not
+// hold the frame: a plain async memo would wait on every refetch, which keeps the rest of the page
+// from updating while the read is out. A load for another source waits as Solid 2 waits: the first
+// shows the fallback, a later one holds the frame on what it showed, so the old source's value is
+// never shown beside the new source. The DOM is registered before Solid loads because its browser
+// build decides what it is when it is imported.
 import { afterAll, afterEach, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { Suspense, createSignal } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { Loading, createSignal, flush, untrack } = await import('solid-js')
 const { createShownResource } = await import('../src/shown-resource')
 type ShownResourceOptions<S> = import('../src/shown-resource').ShownResourceOptions<S>
 
@@ -29,6 +31,8 @@ const settle = async () => {
 type Source = Readonly<{ key: string; tick: number }>
 
 const pane = () => document.querySelector<HTMLElement>('[data-pane]')
+/** The committed source, rendered outside the boundary: it moves only when the frame is not held. */
+const committedSource = () => document.querySelector<HTMLElement>('[data-source]')?.textContent
 
 /** Mounts a pane reading `key:fetch count` under a boundary that counts its fallbacks. */
 async function mountPane(options?: ShownResourceOptions<Source>) {
@@ -38,7 +42,8 @@ async function mountPane(options?: ShownResourceOptions<Source>) {
   let fetches = 0
   let refetch!: () => unknown
   const Fallback = () => {
-    fallbacks.push(key())
+    // Records which source the fallback was shown for, once, as it mounts.
+    fallbacks.push(untrack(key))
     return <p>Loading</p>
   }
   const Pane = () => {
@@ -58,9 +63,12 @@ async function mountPane(options?: ShownResourceOptions<Source>) {
   document.body.append(root)
   dispose = render(
     () => (
-      <Suspense fallback={<Fallback />}>
-        <Pane />
-      </Suspense>
+      <>
+        <span data-source="">{`${key()}:${tick()}`}</span>
+        <Loading fallback={<Fallback />}>
+          <Pane />
+        </Loading>
+      </>
     ),
     root
   )
@@ -111,27 +119,48 @@ test('a refetch keeps the pane mounted, its scroll position and the shown value 
   expect(shown.textContent).toBe('a:4')
 })
 
-test('a load for another source still suspends, then later refetches of it do not', async () => {
+test('a load for another source holds the frame on the shown value, then later refetches of it do not', async () => {
   const { fallbacks, refetch, setKey } = await mountPane({
     identity: (source) => source.key,
   })
   setKey('b')
+  flush()
+  // Held: the page still shows source a with a's value, never b beside a's value.
+  expect(committedSource()).toBe('a:0')
+  expect(pane()?.textContent).toBe('a:1')
   await settle()
-  expect(fallbacks).toEqual(['a', 'b'])
+  expect(committedSource()).toBe('b:0')
+  expect(fallbacks).toEqual(['a'])
   expect(pane()?.textContent).toBe('b:2')
   const shown = pane()!
   void refetch()
+  flush()
+  // A refetch of the shown source holds nothing.
+  expect(committedSource()).toBe('b:0')
   await settle()
-  expect(fallbacks).toEqual(['a', 'b'])
+  expect(fallbacks).toEqual(['a'])
   expect(pane()).toBe(shown)
   expect(shown.textContent).toBe('b:3')
 })
 
 test('a source rebuilt on every change needs an identity, or each change is another source', async () => {
-  const { fallbacks, setTick } = await mountPane()
+  const { setTick } = await mountPane()
   setTick(1)
+  flush()
+  // Without an identity the new tick is another source: the frame waits for its value.
+  expect(committedSource()).toBe('a:0')
   await settle()
-  expect(fallbacks).toEqual(['a', 'a'])
+  expect(committedSource()).toBe('a:1')
+  expect(pane()?.textContent).toBe('a:2')
+
+  dispose?.()
+  document.body.innerHTML = ''
+  const keyed = await mountPane({ identity: (source) => source.key })
+  keyed.setTick(1)
+  flush()
+  // With one, the tick is a reload of the shown source: nothing waits.
+  expect(committedSource()).toBe('a:1')
+  expect(pane()?.textContent).toBe('a:1')
 })
 
 test("'any' keeps the shown value through a load for another source", async () => {
@@ -166,9 +195,9 @@ test('a sourceless resource keeps its value through a refetch', async () => {
   document.body.append(root)
   dispose = render(
     () => (
-      <Suspense fallback={<Fallback />}>
+      <Loading fallback={<Fallback />}>
         <Pane />
-      </Suspense>
+      </Loading>
     ),
     root
   )

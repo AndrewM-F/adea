@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { Briefcase, Folder, Server, Utensils } from 'lucide-solid'
+import { Briefcase, Folder, Server, Utensils } from '@lucide/solid'
 
 import { resolveShellIcon } from '@adea-ai/ui/components/composites/icon-picker'
 import { DEFAULT_PROJECT_ICON_KEY } from '../../src/project-identity-fields'

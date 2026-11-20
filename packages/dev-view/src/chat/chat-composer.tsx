@@ -1,9 +1,10 @@
-import { createComputed, createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { AtomicChatComposer } from '@adea-ai/ui/components/conversation/atomic'
 import { ModelSelector } from '@adea-ai/ui/components/composites/model-selector'
 import { PromptInputButton } from '@adea-ai/ui/components/composites/prompt-input'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { Bot, Brain, Cpu, ListPlus, MapPin, Rocket, Sparkles, Square, Target } from 'lucide-solid'
+import { Bot, Brain, Cpu, ListPlus, MapPin, Rocket, Sparkles, Square, Target } from '@lucide/solid'
 import { HarnessMark } from '../harness-mark'
 import { ComposerPill } from './composer-pill'
 
@@ -14,6 +15,7 @@ import type { ChatDraftValue } from './model'
 import type { ChatDraftIdentity as ScopedChatDraftIdentity } from './draft'
 import { chatComposerDisabledReason } from './composer-availability'
 import { listenInsertText } from '../insert-text'
+import { createCurrentSignal } from '../current-signal'
 import { ChatFollowUps, followUpsReady, type FollowUpsBinding } from './chat-follow-ups'
 import {
   attachmentsVisible,
@@ -112,12 +114,18 @@ function pinOptions(
 }
 
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
-  const [draft, setDraft] = createSignal<ChatDraftValue>(
-    normalizeChatDraft({ text: props.conversation.draft, blocks: props.conversation.draftBlocks })
+  // The draft and mode start from the props as they are now; the effects below follow them.
+  // The draft is a current signal: JSX reads the committed draft, while a handler (Send, Steer,
+  // Queue, an "Add to agent" insert) reads the latest write, so a keystroke or an insert followed
+  // by a submit in the same tick sends what was typed.
+  const [draft, setDraft] = createCurrentSignal<ChatDraftValue>(
+    untrack(() =>
+      normalizeChatDraft({ text: props.conversation.draft, blocks: props.conversation.draftBlocks })
+    )
   )
   const sendRequests = createChatSendRequests()
   const [sendRevision, setSendRevision] = createSignal(0)
-  const [mode, setMode] = createSignal<ComposerMode>(props.mode ?? 'auto')
+  const [mode, setMode] = createSignal<ComposerMode>(untrack(() => props.mode ?? 'auto'))
   const [resolvedLocation, setResolvedLocation] = createSignal<string | undefined>(undefined)
   const [resolving, setResolving] = createSignal(false)
   const [resolutionStatus, setResolutionStatus] = createSignal<string>()
@@ -127,8 +135,6 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   let latestDecisionRequestRevision = 0
   let previousDecisionIdentity: readonly unknown[] | undefined
   let previousSendIdentity: readonly unknown[] | undefined
-  const [decisionEpoch, setDecisionEpoch] = createSignal(0)
-  const [sendContextEpoch, setSendContextEpoch] = createSignal(0)
   const currentSendKey = () =>
     [
       props.conversation.scope.accountId,
@@ -169,26 +175,29 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
       props.authority,
     ] as const
   }
-  createComputed(() => {
+  // The epochs are derived: each one moves when its identity changes, so every reader in a frame
+  // sees the epoch of that frame's identity (they were bumped by a computed before Solid 2).
+  const decisionEpoch = createMemo<number>((epoch = 0) => {
     const identity = currentDecisionIdentity()
     const changed =
       previousDecisionIdentity === undefined ||
       identity.length !== previousDecisionIdentity.length ||
       identity.some((value, index) => !Object.is(value, previousDecisionIdentity?.[index]))
-    if (!changed) return
+    if (!changed) return epoch
     if (previousDecisionIdentity !== undefined) latestDecisionRequestRevision += 1
     previousDecisionIdentity = identity
-    setDecisionEpoch((epoch) => epoch + 1)
+    return epoch + 1
   })
-  createComputed(() => {
+  const sendContextEpoch = createMemo<number>((epoch = 0) => {
     const identity = [currentSendKey()] as const
     if (
       previousSendIdentity !== undefined &&
       identity.every((value, index) => Object.is(value, previousSendIdentity?.[index]))
     )
-      return
-    if (previousSendIdentity !== undefined) setSendContextEpoch((epoch) => epoch + 1)
+      return epoch
+    const next = previousSendIdentity === undefined ? epoch : epoch + 1
     previousSendIdentity = identity
+    return next
   })
   onCleanup(() => {
     mounted = false
@@ -196,34 +205,44 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   })
   const currentDraftKey = () =>
     `${chatDraftScopeKey(props.conversation.scope)}:${props.conversation.runtimeSessionId}:${props.conversation.generation}`
-  createEffect(() => {
-    void currentDraftKey()
-    void props.draftRevision
-    setDraft(
-      normalizeChatDraft({ text: props.conversation.draft, blocks: props.conversation.draftBlocks })
-    )
-  })
+  createEffect(
+    () => {
+      void currentDraftKey()
+      void props.draftRevision
+      return normalizeChatDraft({
+        text: props.conversation.draft,
+        blocks: props.conversation.draftBlocks,
+      })
+    },
+    (next) => {
+      setDraft(next)
+    }
+  )
   let observedDecisionEpoch: number | undefined
-  createEffect(() => {
-    const epoch = decisionEpoch()
-    const ready = decisionReady()
-    if (observedDecisionEpoch !== undefined && observedDecisionEpoch !== epoch) {
-      setResolving(false)
+  createEffect(
+    () => {
+      const ready = decisionReady()
+      // Not ready means Auto: while not ready the mode is followed, so a later pick is undone too.
+      return { epoch: decisionEpoch(), ready, mode: ready ? undefined : mode() }
+    },
+    ({ epoch, ready, mode: currentMode }) => {
+      if (observedDecisionEpoch !== undefined && observedDecisionEpoch !== epoch) {
+        setResolving(false)
+        setResolvedLocation(undefined)
+        setResolutionStatus(undefined)
+      }
+      observedDecisionEpoch = epoch
+      if (ready) return
+      if (currentMode !== 'auto') {
+        setMode('auto')
+        props.onModeChange?.('auto')
+      }
       setResolvedLocation(undefined)
       setResolutionStatus(undefined)
     }
-    observedDecisionEpoch = epoch
-    if (ready) return
-    if (mode() !== 'auto') {
-      setMode('auto')
-      props.onModeChange?.('auto')
-    }
-    setResolvedLocation(undefined)
-    setResolutionStatus(undefined)
-  })
+  )
   let observedSendContextEpoch: number | undefined
-  createEffect(() => {
-    const epoch = sendContextEpoch()
+  createEffect(sendContextEpoch, (epoch) => {
     if (observedSendContextEpoch !== undefined && observedSendContextEpoch !== epoch)
       setSendStatus(undefined)
     observedSendContextEpoch = epoch
@@ -424,15 +443,18 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     input.setSelectionRange(end, end)
   }
 
+  // A ref cannot register a cleanup in Solid 2; the listener goes with the component.
+  let stopInsertText: (() => void) | undefined
+  onCleanup(() => stopInsertText?.())
   return (
     <section
       class="border-t border-border bg-background px-4 py-3"
       aria-label="Chat composer"
       data-chat-composer=""
       data-insert-text=""
-      ref={(element) =>
-        onCleanup(listenInsertText(element, (text) => insertFromWorkspace(element, text)))
-      }
+      ref={(element) => {
+        stopInsertText = listenInsertText(element, (text) => insertFromWorkspace(element, text))
+      }}
     >
       <AtomicChatComposer
         value={draft().text}
@@ -560,7 +582,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         notices={
           <div class="flex flex-col gap-0.5 text-xs text-muted-foreground">
             <p id="dev-chat-composer-status" role="status">
-              <Show when={disabledReason()}>{(reason) => reason()}</Show>
+              <Show when={disabledReason()}>{(reason) => <>{reason()}</>}</Show>
             </p>
             <Show when={decisionReady() && resolvedLocation()}>
               {(label) => (

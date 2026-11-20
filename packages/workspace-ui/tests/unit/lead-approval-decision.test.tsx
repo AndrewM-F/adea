@@ -3,7 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { LeadApprovalDecision, leadApprovalErrorMessage, pendingLeadApprovals } =
   await import('../../src/lead-approval-decision')
 

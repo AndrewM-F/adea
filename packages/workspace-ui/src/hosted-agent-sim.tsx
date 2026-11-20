@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from 'solid-js'
 
 import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -83,15 +83,15 @@ export function HostedAgentSim(props: {
   // `requestGrant`, `frameUrl`, `onNavigate` and `onCharacterSave` are bound when the launch is
   // created and are not tracked: change the configuration to launch again. A configuration that
   // arrives later starts the launch then.
-  createEffect(() => {
-    const config = {
+  createEffect(
+    () => ({
       frameOrigin: props.frameOrigin,
       allowLoopbackHttp: props.allowLoopbackHttp,
       workspaceId: props.workspaceId,
       surface: props.surface,
       platform: props.platform,
-    }
-    untrack(() => {
+    }),
+    (config) => {
       const { requestGrant, onNavigate, onCharacterSave } = props
       const instance = createHostedSimController({
         ...config,
@@ -113,14 +113,14 @@ export function HostedAgentSim(props: {
       controller = instance
       frameUrl = props.frameUrl
       instance.start()
-    })
-    onCleanup(() => {
-      controller?.dispose()
-      controller = undefined
-      frameUrl = undefined
-      setSnapshot(null)
-    })
-  })
+      return () => {
+        controller?.dispose()
+        controller = undefined
+        frameUrl = undefined
+        setSnapshot(null)
+      }
+    }
+  )
 
   // One scene feed per running frame: a new attempt, a navigation or a workspace change starts
   // again from a full snapshot, so the engine never applies a diff against another frame's state.
@@ -129,50 +129,65 @@ export function HostedAgentSim(props: {
       const current = snapshot()
       return current?.state.phase === 'running' ? current.frame : null
     },
-    null,
     { equals: (a, b) => a?.bridgeId === b?.bridgeId && a?.origin === b?.origin }
   )
-  createEffect(() => {
-    const frame = runningFrame()
-    const workspaceId = props.workspaceId
-    if (!frame || !props.scene) return
-    const allowLoopbackHttp = untrack(() => props.allowLoopbackHttp === true)
-    const origins = createOriginAllowlist([frame.origin], { allowLoopbackHttp })
-    const feed = createSimSceneFeed({
-      workspaceId,
-      send: (message) => {
-        const target = frameElement?.contentWindow
-        if (!target) throw new Error('Agent Sim frame is gone')
-        postSceneToFrame(target, frame.origin, origins, frame.bridgeId, message)
-      },
-      onPerf: (perf) => props.onScenePerf?.(perf),
-    })
-    sceneFeed = feed
-    createEffect(() => {
-      const scene = props.scene?.()
-      if (scene && scene.workspaceId === workspaceId) feed.update(scene.entities)
-    })
-    onCleanup(() => {
-      feed.dispose()
-      if (sceneFeed === feed) sceneFeed = undefined
-    })
-  })
+  // The workspace the running feed was started for; scenes from another workspace are not sent.
+  let sceneFeedWorkspaceId: string | undefined
+  createEffect(
+    () => ({
+      frame: runningFrame(),
+      workspaceId: props.workspaceId,
+      hasScene: Boolean(props.scene),
+    }),
+    ({ frame, workspaceId, hasScene }) => {
+      if (!frame || !hasScene) return
+      const allowLoopbackHttp = props.allowLoopbackHttp === true
+      const origins = createOriginAllowlist([frame.origin], { allowLoopbackHttp })
+      const feed = createSimSceneFeed({
+        workspaceId,
+        send: (message) => {
+          const target = frameElement?.contentWindow
+          if (!target) throw new Error('Agent Sim frame is gone')
+          postSceneToFrame(target, frame.origin, origins, frame.bridgeId, message)
+        },
+        onPerf: (perf) => props.onScenePerf?.(perf),
+      })
+      sceneFeed = feed
+      sceneFeedWorkspaceId = workspaceId
+      return () => {
+        feed.dispose()
+        if (sceneFeed === feed) sceneFeed = undefined
+      }
+    }
+  )
+  // After the feed above, so a new feed gets the current scene in the same pass.
+  createEffect(
+    () => {
+      void runningFrame()
+      void props.workspaceId
+      return props.scene?.()
+    },
+    (scene) => {
+      if (sceneFeed && scene && scene.workspaceId === sceneFeedWorkspaceId)
+        sceneFeed.update(scene.entities)
+    }
+  )
 
   const onMessage = (event: MessageEvent) =>
     controller?.handleMessage({ origin: event.origin, source: event.source, data: event.data })
   const onOffline = () => controller?.setOffline()
   const onOnline = () => controller?.setOnline()
 
-  onMount(() => {
+  onSettled(() => {
     // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation - test harness page or a handler that passes origin to the allowlist check
     window.addEventListener('message', onMessage)
     window.addEventListener('offline', onOffline)
     window.addEventListener('online', onOnline)
-    onCleanup(() => {
+    return () => {
       window.removeEventListener('message', onMessage)
       window.removeEventListener('offline', onOffline)
       window.removeEventListener('online', onOnline)
-    })
+    }
   })
 
   return (

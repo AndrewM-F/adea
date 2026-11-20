@@ -6,7 +6,8 @@
  * caller-owned callbacks only.
  */
 import type { HarnessRun } from '@adea-ai/types/dev-runtime'
-import { For, Show, type JSX } from 'solid-js'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { buildRunHistoryRows, type RunHistoryRow } from './run-history-model'
 import { Button } from '@adea-ai/ui/components/ui/button'

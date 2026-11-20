@@ -3,7 +3,7 @@
 // it used to re-render and create a new RuntimeTerminalPane, which re-attached and replayed the
 // whole scrollback. This drives the same memo chain the entry builds.
 import { describe, expect, test } from 'bun:test'
-import { createComputed, createMemo, createRoot, createSignal } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal, flush } from 'solid-js'
 
 import { resolveDevSelection, sameDevSelection, type DevSelection } from '../src/selection'
 import {
@@ -40,8 +40,18 @@ const projection = (title: string, terminalId = 'term-1'): Project[] => [
 ]
 
 function chain(initial: Project[]) {
+  // The signals live outside the root: Solid 2 forbids writes from inside an owned scope.
   const [projects, setProjects] = createSignal(initial)
   const [requested, setRequested] = createSignal('session-1')
+  return createRoot((dispose) => ({
+    ...derive(projects, requested),
+    dispose,
+    setProjects: (next: Project[]) => (setProjects(next), flush()),
+    setRequested: (next: string) => (setRequested(next), flush()),
+  }))
+}
+
+function derive(projects: () => Project[], requested: () => string) {
   const selection = createMemo(
     (): DevSelection =>
       resolveDevSelection({
@@ -57,7 +67,6 @@ function chain(initial: Project[]) {
         requestedSessionId: requested(),
         scope,
       }),
-    undefined,
     { equals: sameDevSelection }
   )
   const selectedSession = () => {
@@ -71,7 +80,6 @@ function chain(initial: Project[]) {
         for (const session of project.sessions) if (session.id === id) return session
       return undefined
     },
-    undefined,
     { equals: sameSessionBinding }
   )
   const worktreeId = createMemo(() => record()?.worktreeId || undefined)
@@ -86,51 +94,46 @@ function chain(initial: Project[]) {
         firstUnbound: true,
         primaryTerminalId: () => record()?.terminalId,
       }),
-    undefined,
     { equals: sameTerminalLeafView }
   )
   let selectionRuns = 0
   let leafRenders = 0
-  createComputed(() => {
-    selection()
+  // Effects run once per flush in which what they read changed; a memo whose `equals` holds
+  // does not wake them, which is what "the leaf did not re-render" means here.
+  createEffect(selection, () => {
     selectionRuns += 1
   })
-  createComputed(() => {
-    view()
+  createEffect(view, () => {
     leafRenders += 1
   })
   return {
     view,
-    setProjects,
-    setRequested,
     counts: () => ({ selectionRuns, leafRenders }),
   }
 }
 
 describe('terminal leaf identity', () => {
   test('a projection reload with the same session does not re-render the terminal leaf', () => {
-    createRoot((dispose) => {
-      const model = chain(projection('First'))
-      expect(model.view()).toMatchObject({ kind: 'terminal', terminalId: 'term-1' })
-      // A rename reloads the projection: every object is new, the binding is the same.
-      model.setProjects(projection('Renamed'))
-      model.setProjects(projection('Renamed again'))
-      expect(model.counts()).toEqual({ selectionRuns: 1, leafRenders: 1 })
-      dispose()
-    })
+    const model = chain(projection('First'))
+    flush()
+    expect(model.view()).toMatchObject({ kind: 'terminal', terminalId: 'term-1' })
+    // A rename reloads the projection: every object is new, the binding is the same.
+    model.setProjects(projection('Renamed'))
+    model.setProjects(projection('Renamed again'))
+    expect(model.counts()).toEqual({ selectionRuns: 1, leafRenders: 1 })
+    model.dispose()
   })
 
   test('a different primary terminal or a session switch does re-render it', () => {
-    createRoot((dispose) => {
-      const model = chain(projection('First'))
-      model.setProjects(projection('First', 'term-2'))
-      expect(model.view()).toMatchObject({ kind: 'terminal', terminalId: 'term-2' })
-      expect(model.counts().leafRenders).toBe(2)
-      model.setRequested('session-2')
-      expect(model.view()).toMatchObject({ kind: 'unbound' })
-      expect(model.counts()).toEqual({ selectionRuns: 2, leafRenders: 3 })
-      dispose()
-    })
+    const model = chain(projection('First'))
+    flush()
+    model.setProjects(projection('First', 'term-2'))
+    expect(model.view()).toMatchObject({ kind: 'terminal', terminalId: 'term-2' })
+    expect(model.counts().leafRenders).toBe(2)
+    model.setRequested('session-2')
+    expect(model.view()).toMatchObject({ kind: 'unbound' })
+    expect(model.counts()).toEqual({ selectionRuns: 2, leafRenders: 3 })
+    model.dispose()
   })
 
   test('selection equality covers status, ids, staleness and recovery reason', () => {

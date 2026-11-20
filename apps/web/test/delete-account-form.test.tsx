@@ -26,7 +26,7 @@ const fakeClient = {
   }),
 }
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { DeleteAccountForm } = await import('../src/components/delete-account-form')
 
 type Loader = NonNullable<Parameters<typeof DeleteAccountForm>[0]['loadAuthClient']>

@@ -2,7 +2,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { lazy, Show, Suspense } from 'solid-js'
+import { lazy, Loading, Show } from 'solid-js'
 
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceSettingsSection } from './workspace-settings-section'
@@ -131,47 +131,49 @@ export function WorkspaceSettingsSectionBody(props: {
         </SettingsSection>
       </Show>
       <Show when={props.section === 'memory'}>
-        <MemoryPane service={props.services?.memory} workspaceId={props.workspace.id} />
+        <Loading fallback={null}>
+          <MemoryPane service={props.services?.memory} workspaceId={props.workspace.id} />
+        </Loading>
       </Show>
       <Show when={props.open && props.section === 'providers'}>
-        <Suspense fallback={<LoadingIndicator label="Loading harnesses" />}>
+        <Loading fallback={<LoadingIndicator label="Loading harnesses" />}>
           <ConnectionsPane part="harnesses" service={props.services?.connections} />
-        </Suspense>
-        <Suspense fallback={<LoadingIndicator label="Loading providers" />}>
+        </Loading>
+        <Loading fallback={<LoadingIndicator label="Loading providers" />}>
           <ProvidersPane
             client={deviceClient()}
             workspaceId={props.workspace.id}
             {...(props.services?.connections ? { connections: props.services.connections } : {})}
           />
-        </Suspense>
+        </Loading>
         <Show when={props.services?.usageLimits}>
           {(usageLimits) => (
-            <Suspense fallback={<p role="status">Loading usage limits…</p>}>
+            <Loading fallback={<p role="status">Loading usage limits…</p>}>
               <UsageLimitsPane service={usageLimits()} />
-            </Suspense>
+            </Loading>
           )}
         </Show>
-        <Suspense fallback={<p role="status">Loading agent models…</p>}>
+        <Loading fallback={<p role="status">Loading agent models…</p>}>
           <LeadModelPane client={deviceClient()} workspaceId={props.workspace.id} />
-        </Suspense>
+        </Loading>
       </Show>
       <Show when={props.open && props.section === 'machines'}>
-        <Suspense fallback={<LoadingIndicator label="Loading machines" />}>
+        <Loading fallback={<LoadingIndicator label="Loading machines" />}>
           <RuntimeNodesPane
             client={deviceClient()}
             nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
             selfApprovesRelaySession={props.services?.selfRelaySession !== undefined}
             workspaceId={props.workspace.id}
           />
-        </Suspense>
+        </Loading>
       </Show>
       <Show when={props.open && props.section === 'connections'}>
-        <Suspense fallback={<LoadingIndicator label="Loading connections" />}>
+        <Loading fallback={<LoadingIndicator label="Loading connections" />}>
           <ConnectionsPane part="git" service={props.services?.connections} />
           <Show when={props.services?.serviceClis}>
             {(serviceClis) => <ServiceClisSection service={serviceClis()} />}
           </Show>
-        </Suspense>
+        </Loading>
       </Show>
     </>
   )

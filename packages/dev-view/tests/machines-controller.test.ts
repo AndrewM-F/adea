@@ -2,7 +2,7 @@
 // trusted and exactly that fingerprint is what gets trusted; Core is installed
 // on a machine only after the person says so; a failure is a local message.
 import { describe, expect, test } from 'bun:test'
-import { createRoot } from 'solid-js'
+import { createRoot, flush } from 'solid-js'
 
 import type { DevCommand, DevReply, Machine, MachineRoot, Scope } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '../src/platform'
@@ -206,6 +206,7 @@ describe('adding a machine', () => {
     await withController(state, async (controller, commands) => {
       await controller.startAdd(DRAFT)
       controller.cancelAdd()
+      flush()
       expect(controller.add().step).toBe('idle')
       expect(state.trusted).toEqual([])
       expect(operations(commands)).not.toContain('dev.machine.add')

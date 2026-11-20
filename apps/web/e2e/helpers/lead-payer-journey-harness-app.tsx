@@ -4,7 +4,7 @@ import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { LeadTurnControls } from '../../../../packages/workspace-ui/src/lead-turn-controls'
 
 // Scripted API responses test real mounted UI state; this is not a connected runtime proof.

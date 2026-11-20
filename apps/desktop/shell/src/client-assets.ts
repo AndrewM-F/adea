@@ -64,3 +64,16 @@ export async function serveDesktopClient(
     verificationCache: policy.verificationCache,
   })
 }
+
+/**
+ * Adds the shell's own scripts to a served document, last in its `<head>`. Solid hydrates the
+ * prerendered document shell by walking `<head>` from its first child, so a node put ahead of
+ * the server-rendered ones breaks that walk and the window renders nothing. At the end of the
+ * head they are still classic scripts that run before `<body>`, and with it the app's module
+ * script, is parsed. A document without a closing head tag gets them first in the head.
+ */
+export function insertHeadScripts(html: string, scripts: string): string {
+  return html.includes('</head>')
+    ? html.replace('</head>', `${scripts}</head>`)
+    : html.replace('<head>', `<head>${scripts}`)
+}

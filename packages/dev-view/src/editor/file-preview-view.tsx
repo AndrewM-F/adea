@@ -3,17 +3,8 @@
  * through the Source Control reader, which builds Solid text nodes only, so a file never becomes
  * HTML. SVG renders through `<img>`, where its scripts do not run.
  */
-import {
-  For,
-  Match,
-  Show,
-  Switch,
-  createMemo,
-  createSignal,
-  createEffect,
-  onCleanup,
-} from 'solid-js'
-import type { JSX } from 'solid-js'
+import { For, Match, Show, Switch, createMemo, createSignal, createEffect } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 import {
   Table,
   TableBody,
@@ -75,11 +66,14 @@ export function FilePreview(props: FilePreviewProps): JSX.Element {
 
 function SvgPreview(props: { text: string; name: string }): JSX.Element {
   const [url, setUrl] = createSignal<string>()
-  createEffect(() => {
-    const next = URL.createObjectURL(new Blob([props.text], { type: 'image/svg+xml' }))
-    setUrl(next)
-    onCleanup(() => URL.revokeObjectURL(next))
-  })
+  createEffect(
+    () => props.text,
+    (text) => {
+      const next = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }))
+      setUrl(next)
+      return () => URL.revokeObjectURL(next)
+    }
+  )
   return (
     <Show when={url()}>
       {(src) => <img class="dev-preview__image" src={src()} alt={props.name} />}

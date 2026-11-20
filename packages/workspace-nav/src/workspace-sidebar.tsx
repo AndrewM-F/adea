@@ -36,9 +36,10 @@ export type WorkspaceSidebarProps = Omit<
  */
 export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   const sidebarWidth = createSidebarWidth({
-    // Read once: the root selector names the host's own markup.
-    // oxlint-disable-next-line solid/reactivity
-    fallbackRootSelector: props.fallbackRootSelector,
+    // A getter, so the width's root memo reads the prop where it tracks.
+    get fallbackRootSelector() {
+      return props.fallbackRootSelector
+    },
   })
   return (
     <ContextualSidebar

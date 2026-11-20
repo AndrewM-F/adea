@@ -3,8 +3,8 @@
 The shared Workspace › Project › Leaf sidebar of
 [ADR 0011](https://adea.dev/docs/reference/adea/). Both
 `@adea-ai/dev-view` and `@adea-ai/workspace-ui` consume it, so it depends only
-on `@adea-ai/ui`, `@adea-ai/app-ui`, `@adea-ai/types`, `solid-js` and
-`lucide-solid`.
+on `@adea-ai/ui`, `@adea-ai/app-ui`, `@adea-ai/types`, `solid-js`,
+`@solidjs/web` and `@lucide/solid`.
 
 The package has no root entry point; import from these subpaths:
 

@@ -8,7 +8,7 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { ChatView } = await import('../src/chat/chat-view')
 const { acceptRuntimeEvent, createTranscriptAccumulator, runStateCursor } =
   await import('../src/chat/model/transcript')

@@ -3,20 +3,21 @@ import {
   createRenderEffect,
   createRoot,
   createSignal,
+  flush,
   untrack,
   type Accessor,
-  type JSX,
 } from 'solid-js'
-import { insert } from 'solid-js/web'
+import { insert, type JSX } from '@solidjs/web'
 
 /**
  * Row actions that mount on first use.
  *
  * A sidebar row's actions are `ActionButton`s with their `Tooltip`s and, for
- * the options menu, a `DropdownMenu`: a popper root, a presence tracker and a
- * handful of Kobalte contexts for each control. A workspace with hundreds of
+ * the options menu, a `DropdownMenu`: a positioned popup root, presence and a
+ * handful of contexts for each control. A workspace with hundreds of
  * conversations spent most of its sidebar mount building controls nobody had
- * touched (about 6 s of a 4x-throttled switch into Virtual view at 500 rows).
+ * touched (about 6 s of a 4x-throttled switch into Virtual view at 500 rows,
+ * measured on the Kobalte-era controls).
  *
  * Until a row is used, each action renders as a placeholder: the same `button`
  * with the same classes, icon, accessible name and popup state, so it looks,
@@ -97,6 +98,8 @@ export function createRowActions(): RowActions {
         const stranded = !active || active === target || active === document.body
         if (mounted() && !stranded) return
         mount()
+        // The real controls draw on the next flush; apply it so there is a control to focus.
+        flush()
         focusControl(row, action)
       }, 0)
     },
@@ -130,11 +133,12 @@ function placeholderTemplate(shape: PlaceholderShape): HTMLElement {
           variant="ghost"
           size={shape.size}
           touchTarget={shape.touchTarget}
-          data-slot="action-button"
+          // The ui-sdk menu trigger stamps its own slot and names its popup a menu.
+          data-slot={shape.popup === 'menu' ? 'menu-trigger' : 'action-button'}
           data-row-action-placeholder=""
           data-closed={shape.popup ? '' : undefined}
-          tabIndex={shape.tooltip ? 0 : undefined}
-          aria-haspopup={shape.popup === 'menu' ? 'true' : shape.popup}
+          tabindex={shape.tooltip ? 0 : undefined}
+          aria-haspopup={shape.popup}
           aria-expanded={shape.popup ? 'false' : undefined}
         />
       )
@@ -187,7 +191,12 @@ export function RowActionPlaceholder(props: {
     ACTION_ATTRIBUTE,
     untrack(() => props.action)
   )
-  createRenderEffect(() => button.setAttribute('aria-label', props['aria-label']))
+  createRenderEffect(
+    () => props['aria-label'],
+    (label) => {
+      button.setAttribute('aria-label', label)
+    }
+  )
   insert(button, () => props.children)
   button.addEventListener('click', () => {
     // The controls replace their placeholders inside the same container.
@@ -197,6 +206,8 @@ export function RowActionPlaceholder(props: {
       return
     }
     props.actions.mount()
+    // The real controls draw on the next flush; apply it so the press can hand over to them.
+    flush()
     // The press focused the placeholder, which is gone now. Focus moves to the real control
     // before the action runs, so a dialog or popover the action opens keeps the focus it takes.
     if (container?.isConnected) focusControl(container, props.action)

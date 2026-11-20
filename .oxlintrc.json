@@ -37,6 +37,7 @@
               "react-dom/*",
               "@radix-ui/*",
               "@base-ui-components/*",
+              "@base-ui/*",
               "@ark-ui/*",
               "@zag-js/*",
               "react-aria*",
@@ -46,7 +47,24 @@
               "next-themes",
               "lucide-react"
             ],
-            "message": "This is a Solid codebase \u2014 React libraries will not run. Use @adea-ai/app-ui components (@kobalte/core and @corvu primitives) and lucide-solid."
+            "message": "This is a Solid codebase \u2014 React libraries will not run. Use ui-sdk (@ui-sdk/solid) primitives with @lucide/solid icons."
+          },
+          {
+            "group": [
+              "@kobalte/*",
+              "@corvu/*",
+              "cmdk-solid",
+              "cmdk-solid/*",
+              "lucide-solid",
+              "lucide-solid/*",
+              "solid-js/web",
+              "solid-js/store",
+              "vite-plugin-solid",
+              "solid-motionone",
+              "embla-carousel-solid",
+              "solid-chartjs"
+            ],
+            "message": "This is a Solid 2 + ui-sdk codebase. Kobalte, corvu and cmdk-solid were replaced by ui-sdk (@ui-sdk/solid), lucide-solid by @lucide/solid, solid-js/web by @solidjs/web, solid-js/store by solid-js itself, and vite-plugin-solid by @solidjs/vite-plugin; solid-motionone, embla-carousel-solid and solid-chartjs have no Solid 2 release (use Motion/Presence, embla-carousel and chart.js through the design system)."
           }
         ]
       }

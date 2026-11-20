@@ -20,8 +20,9 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { ChevronLeft, PanelRightClose, PanelRightOpen } from 'lucide-solid'
-import { Match, Show, Switch, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js'
+import { ChevronLeft, PanelRightClose, PanelRightOpen } from '@lucide/solid'
+import { Match, Show, Switch, createEffect, createMemo, createSignal, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
 import { errorText } from '../client'
@@ -85,11 +86,9 @@ export function PullRequestDetail(props: {
     samePullRequest
   )
   // A fresh read folds back into the inbox so the row matches the detail.
-  createEffect(
-    on(summary, (fresh) => {
-      if (fresh) props.state.absorb(fresh)
-    })
-  )
+  createEffect(summary, (fresh) => {
+    if (fresh) untrack(() => props.state).absorb(fresh)
+  })
   const pr = createMemo((): PullRequestView | undefined => {
     const fresh = summary()
     return fresh ? props.state.link(fresh) : cached()
@@ -110,7 +109,6 @@ export function PullRequestDetail(props: {
       const head = pr()?.headSha
       return head === undefined ? undefined : { id: props.pullRequestId, head }
     },
-    undefined,
     { equals: (left, right) => left?.id === right?.id && left?.head === right?.head }
   )
   const [commits] = createReadResource(
@@ -162,14 +160,12 @@ export function PullRequestDetail(props: {
     }))
 
   createEffect(
-    on(
-      () => props.pullRequestId,
-      () => {
-        setBusy(undefined)
-        setConfirmClose(false)
-      },
-      { defer: true }
-    )
+    () => props.pullRequestId,
+    () => {
+      setBusy(undefined)
+      setConfirmClose(false)
+    },
+    { defer: true }
   )
 
   const absorb = (next: GitHubPullRequestSummary) => {
@@ -214,7 +210,7 @@ export function PullRequestDetail(props: {
       size="icon-sm"
       tooltip={detailsOpen() ? 'Hide details panel' : 'Show details panel'}
       aria-label={detailsOpen() ? 'Hide details panel' : 'Show details panel'}
-      aria-pressed={detailsOpen()}
+      aria-pressed={detailsOpen() ? 'true' : 'false'}
       onClick={() => setDetailsOpen(!detailsOpen())}
     >
       <Show when={detailsOpen()} fallback={<PanelRightOpen aria-hidden="true" />}>

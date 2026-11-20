@@ -19,8 +19,8 @@ import {
 GlobalRegistrator.register()
 const { workspaceSettingsSections: defineSections } =
   await import('../../src/workspace-settings-sections')
-const { createSignal } = await import('solid-js')
-const { render } = await import('solid-js/web')
+const { createSignal, flush } = await import('solid-js')
+const { render } = await import('@solidjs/web')
 afterAll(() => GlobalRegistrator.unregister())
 
 describe('Adea settings sections', () => {
@@ -113,6 +113,7 @@ describe('Adea settings sections', () => {
     const dispose = render(() => memory.render(), host)
     expect(host.textContent).toContain('Notes for agents working in Studio.')
     setWorkspaceName('Lab')
+    flush()
     expect(host.textContent).toContain('Notes for agents working in Lab.')
     dispose()
   })

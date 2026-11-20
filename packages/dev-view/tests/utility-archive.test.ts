@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createRoot, createSignal } from 'solid-js'
+import { createRoot, createSignal, flush } from 'solid-js'
 
 import type { DevCommand, Scope } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '../src/platform'
@@ -61,8 +61,11 @@ function createHarness(
   })
   return {
     owner,
+    // A host publishes each scope as its own update: Solid 2 commits a write on flush, and the
+    // owner (like every reader) only observes committed scopes.
     setScope(scope: Scope | undefined) {
       setActiveScope(scope)
+      flush()
     },
     dispose() {
       owner.dispose()

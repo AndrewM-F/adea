@@ -5,7 +5,7 @@
 // Inline text stays for what a toast cannot carry: a field's validation beside its field, a
 // pane that has nothing else to show, and a notice whose buttons are the way forward.
 import { toast } from '@adea-ai/ui/components/ui/toast'
-import { createEffect, on } from 'solid-js'
+import { createEffect, createMemo } from 'solid-js'
 
 export type NotifyTone = 'info' | 'success' | 'warning' | 'error'
 
@@ -77,10 +77,10 @@ export function createNoticeToast(
   message: () => string | null | undefined | false,
   options: NotifyOptions & { key: string; tone?: NotifyTone }
 ): void {
-  createEffect(
-    on(message, (text) => {
-      if (text) notify(options.tone ?? 'error', text, options)
-      else dismissNotice(options.key)
-    })
-  )
+  // The memo's equality keeps a recomputed but unchanged text from toasting again.
+  const text = createMemo(() => message() || null)
+  createEffect(text, (current) => {
+    if (current) notify(options.tone ?? 'error', current, options)
+    else dismissNotice(options.key)
+  })
 }

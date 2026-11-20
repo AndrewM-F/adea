@@ -10,7 +10,7 @@ import type { DevRuntimeService } from '../src/platform'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { FilesPane } = await import('../src/files/files-pane')
 const { SourceControlPane } = await import('../src/source-control/source-control-pane')

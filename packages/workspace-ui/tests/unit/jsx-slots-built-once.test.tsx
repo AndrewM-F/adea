@@ -3,7 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { WorkspaceEmpty } = await import('../../src/workspace-states')
 const { WorkspaceNav } = await import('../../../workspace-nav/src/workspace-nav')
 

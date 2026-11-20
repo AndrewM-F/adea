@@ -32,25 +32,22 @@ import {
   PanelRightOpen,
   SquareX,
   Undo2,
-} from 'lucide-solid'
+} from '@lucide/solid'
 import {
+  Loading,
   Show,
-  Suspense,
-  batch,
   createEffect,
   createMemo,
-  createSignal,
   getOwner,
   lazy,
   onCleanup,
-  on,
-  onMount,
+  onSettled,
   runWithOwner,
   untrack,
   type Accessor,
-  type JSX,
 } from 'solid-js'
-import { Portal } from 'solid-js/web'
+import { type JSX } from '@solidjs/web'
+import { Portal } from '@solidjs/web'
 import { sessionSurfaceFor, sessionSurfacePreferences, setSessionSurface } from './session-surface'
 
 import { createDevKeyboardController } from './keyboard'
@@ -80,6 +77,7 @@ import { devSessionTabsOn } from './layout/session-layout'
 import type { DevProjectNames, DevRuntimeService, DevWorkspaceProjection } from './platform'
 import type { CanonicalRuntimeBinding } from './utility-context'
 import { createSharedDevUtilityOwner, type SharedDevUtilityOwner } from './utility-owner'
+import { createCurrentSignal } from './current-signal'
 import { utilityPaneById } from './utility-preferences'
 import type { TerminalStreamSocket } from './terminal/transport'
 import type { ShellObservation } from './terminal/blocks'
@@ -504,7 +502,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // focuses (or creates) the one editor leaf beside the active terminal and opens the file there
   // in the preview tab; editing or opening it again keeps it (see editor/editor-tabs.ts).
   // Every editor pane keeps its own tabs (Zed); plain opens land in the one last focused.
-  const [editorPanes, setEditorPanes] = createSignal<EditorPanesState>(EMPTY_EDITOR_PANES)
+  const [editorPanes, setEditorPanes] = createCurrentSignal<EditorPanesState>(EMPTY_EDITOR_PANES)
   const activeEditorFile = () => activeEditorPaneTab(editorPanes())?.file
   // One memo per editor leaf, made once under the workspace's owner, so a leaf re-renders only
   // when it gains its first tab or loses its last.
@@ -521,10 +519,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     return open()
   }
   // Files opened recently, newest first, per worktree: quick open lists them first.
-  const [recentFiles, setRecentFiles] = createSignal<ReadonlyMap<string, readonly string[]>>(
+  const [recentFiles, setRecentFiles] = createCurrentSignal<ReadonlyMap<string, readonly string[]>>(
     new Map()
   )
-  const [projection, setProjection] = createSignal<DevWorkspaceProjection | undefined>()
+  const [projection, setProjection] = createCurrentSignal<DevWorkspaceProjection | undefined>()
   // Production renders the authoritative flat projection with host-supplied
   // names; fixture mode renders the readonly E2E input as given.
   // Names come from the host's cloud project list; an explicit map wins.
@@ -572,7 +570,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const focusMode = useWorkspaceState((state) => state.devFocusMode)
   const compactSidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
   const utilityPreferences = utilityOwner.utilityPreferences
-  const [layout, setLayout] = createSignal<DevLayoutState>(initialLayout())
+  const [layout, setLayout] = createCurrentSignal<DevLayoutState>(initialLayout())
   const firstUnboundTerminalLeafId = createMemo(
     () =>
       listLeaves(layout().center).find(
@@ -585,10 +583,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * command failed, `undefined` while no closed instance is pending. Drives
    * the closed pane's truthful hint copy.
    */
-  const [terminalCloseOutcome, setTerminalCloseOutcome] = createSignal<
+  const [terminalCloseOutcome, setTerminalCloseOutcome] = createCurrentSignal<
     'freed' | 'kept' | undefined
   >(undefined)
-  const [newTerminalPending, setNewTerminalPending] = createSignal(false)
+  const [newTerminalPending, setNewTerminalPending] = createCurrentSignal(false)
   const newTerminalWith = createExclusiveRunner()
   /** Sessions whose harness launch passed its deadline after dispatch and has not answered yet. */
   const harnessLaunchInFlight = new Set<string>()
@@ -603,11 +601,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         }),
       () => 'The runtime could not open a new terminal.'
     )
-  const [announcement, setAnnouncement] = createSignal('')
-  const [capabilities, setCapabilities] = createSignal<
+  const [announcement, setAnnouncement] = createCurrentSignal('')
+  const [capabilities, setCapabilities] = createCurrentSignal<
     ReadonlyMap<DevCapability, { granted: boolean; reason?: string }>
   >(new Map())
-  const [capabilitySnapshotStatus, setCapabilitySnapshotStatus] = createSignal<
+  const [capabilitySnapshotStatus, setCapabilitySnapshotStatus] = createCurrentSignal<
     'loading' | 'ready' | 'unavailable'
   >('loading')
   /**
@@ -615,10 +613,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * recovery, kept visible across the URL/store convergence, and cleared only
    * when the user makes an explicit selection.
    */
-  const [recoveryNotice, setRecoveryNotice] = createSignal('')
+  const [recoveryNotice, setRecoveryNotice] = createCurrentSignal('')
   // The right utility slot's panes share one bundled sidebar, so its single
   // top-bar toggle reopens the pane that was visible before the collapse.
-  const [runtimeBindingReady, setRuntimeBindingReady] = createSignal(false)
+  const [runtimeBindingReady, setRuntimeBindingReady] = createCurrentSignal(false)
   const runtimeState = createMemo(() => props.runtime.state())
   const fixtureMode = () => props.projects !== undefined
 
@@ -630,7 +628,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     apply: setProjection,
   })
   /** Whether a projection read has settled (or none can run), so the sidebar stops waiting. */
-  const [projectionSettled, setProjectionSettled] = createSignal(false)
+  const [projectionSettled, setProjectionSettled] = createCurrentSignal(false)
   // Accessors, not conditional props: the sidebar reads them from click handlers, where a
   // conditional prop would create an unowned computation on every read.
   const sidebarScope = () => (fixtureMode() ? undefined : activeScope())
@@ -653,7 +651,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     if (props.projects !== undefined) return
     const ready = props.runtime.ready
     if (ready) {
@@ -668,56 +666,63 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   })
   // Settings › Archived sessions restores and deletes over the same runtime: a restored
   // session shows up in the sidebar at once.
-  createEffect(on(archivedSessionsRevision, () => void loadProjection(), { defer: true }))
+  createEffect(archivedSessionsRevision, () => void loadProjection(), { defer: true })
 
   const capabilityOf = (pane: DevUtilityPane) => capabilities().get(PANE_CAPABILITY[pane])
   /** The scope the capability map on screen was read for. */
   let capabilitiesScope: Scope | undefined
 
-  createEffect(() => {
-    if (props.runtime.ready && !runtimeBindingReady()) return
-    const scope = activeScope()
-    if (!scope || fixtureMode()) {
-      capabilitiesScope = undefined
-      setCapabilities(new Map())
-      setCapabilitySnapshotStatus('unavailable')
-      return
-    }
-    let current = true
-    // Revalidating the same scope keeps the last snapshot on screen: blanking it
-    // dropped every terminal pane to "Connecting…" until the read returned.
-    if (!capabilitiesScope || !sameRuntimeScope(capabilitiesScope, scope)) {
-      setCapabilities(new Map())
-      setCapabilitySnapshotStatus('loading')
-    }
-    onCleanup(() => {
-      current = false
-    })
-    void props.runtime
-      .capabilitySnapshot(scope)
-      .then((snapshot) => {
-        if (!current || !sameRuntimeScope(scope, activeScope())) return
-        if (!sameRuntimeScope(scope, snapshot.scope)) {
-          capabilitiesScope = undefined
-          setCapabilities(new Map())
-          setCapabilitySnapshotStatus('unavailable')
-          return
-        }
-        const next = new Map<DevCapability, { granted: boolean; reason?: string }>()
-        for (const capability of snapshot.granted) next.set(capability, { granted: true })
-        for (const entry of snapshot.unavailable)
-          next.set(entry.capability, { granted: false, reason: entry.reason })
-        capabilitiesScope = scope
-        setCapabilities(next)
-        setCapabilitySnapshotStatus('ready')
-      })
-      .catch(() => {
-        if (!current || !sameRuntimeScope(scope, activeScope())) return
+  createEffect(
+    () => ({
+      runtime: props.runtime,
+      waiting: Boolean(props.runtime.ready) && !runtimeBindingReady(),
+      scope: activeScope(),
+      fixture: fixtureMode(),
+    }),
+    ({ runtime, waiting, scope, fixture }) => {
+      if (waiting) return
+      if (!scope || fixture) {
         capabilitiesScope = undefined
         setCapabilities(new Map())
         setCapabilitySnapshotStatus('unavailable')
-      })
-  })
+        return
+      }
+      let current = true
+      // Revalidating the same scope keeps the last snapshot on screen: blanking it
+      // dropped every terminal pane to "Connecting…" until the read returned.
+      if (!capabilitiesScope || !sameRuntimeScope(capabilitiesScope, scope)) {
+        setCapabilities(new Map())
+        setCapabilitySnapshotStatus('loading')
+      }
+      void runtime
+        .capabilitySnapshot(scope)
+        .then((snapshot) => {
+          if (!current || !sameRuntimeScope(scope, activeScope())) return
+          if (!sameRuntimeScope(scope, snapshot.scope)) {
+            capabilitiesScope = undefined
+            setCapabilities(new Map())
+            setCapabilitySnapshotStatus('unavailable')
+            return
+          }
+          const next = new Map<DevCapability, { granted: boolean; reason?: string }>()
+          for (const capability of snapshot.granted) next.set(capability, { granted: true })
+          for (const entry of snapshot.unavailable)
+            next.set(entry.capability, { granted: false, reason: entry.reason })
+          capabilitiesScope = scope
+          setCapabilities(next)
+          setCapabilitySnapshotStatus('ready')
+        })
+        .catch(() => {
+          if (!current || !sameRuntimeScope(scope, activeScope())) return
+          capabilitiesScope = undefined
+          setCapabilities(new Map())
+          setCapabilitySnapshotStatus('unavailable')
+        })
+      return () => {
+        current = false
+      }
+    }
+  )
 
   // Selection always resolves inside the active scope's projection; a stale,
   // archived, revoked, or cross-project ID recovers visibly and is corrected
@@ -739,7 +744,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         observedAt: projection()?.observedAt,
         staleAfterMs: PROJECTION_FRESHNESS_MS,
       }),
-    undefined,
     { equals: sameDevSelection }
   )
   const selectedProject = () => {
@@ -766,7 +770,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         for (const session of project.sessions) if (session.id === sessionId) return session
       return undefined
     },
-    undefined,
     {
       // A projection reload hands back a new record for the same session; only
       // the fields the panes bind to count as a change.
@@ -804,7 +807,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         },
       }
     },
-    undefined,
     {
       equals: (previous, next) =>
         previous === next ||
@@ -843,7 +845,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   })
   // The top bar's Workspace › Project › branch path follows the sidebar's
   // selected leaf: its project and the branch that leaf has checked out.
-  const [selectedBreadcrumb, setSelectedBreadcrumb] = createSignal<
+  const [selectedBreadcrumb, setSelectedBreadcrumb] = createCurrentSignal<
     Readonly<{ projectId: string; projectName: string; branch?: string }> | undefined
   >(undefined, {
     equals: (previous, next) =>
@@ -851,7 +853,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       previous?.projectName === next?.projectName &&
       previous?.branch === next?.branch,
   })
-  createEffect(() => props.onBreadcrumbChange?.(selectedBreadcrumb()))
+  createEffect(
+    () => ({ crumb: selectedBreadcrumb(), notify: props.onBreadcrumbChange }),
+    ({ crumb, notify }) => {
+      notify?.(crumb)
+    }
+  )
   onCleanup(() => props.onBreadcrumbChange?.(undefined))
   const selectedCanonicalBinding = (): CanonicalRuntimeBinding | undefined => {
     const current = selection()
@@ -869,23 +876,24 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       worktreeId: session.worktreeId,
     }
   }
-  createEffect(() => {
-    utilityOwner.selectDevSession(selectedCanonicalBinding())
+  createEffect(selectedCanonicalBinding, (binding) => {
+    utilityOwner.selectDevSession(binding)
   })
-  createEffect(() => {
-    // A session switch invalidates any recorded close outcome: the closed
-    // pane's hint must describe the runtime the pane now points at, not the
-    // previous session's terminal.
-    selectedSession()
+  // A session switch invalidates any recorded close outcome: the closed
+  // pane's hint must describe the runtime the pane now points at, not the
+  // previous session's terminal.
+  createEffect(selectedSession, () => {
     setTerminalCloseOutcome(undefined)
   })
-  createEffect(() => {
-    // A defaulting mount (no requested IDs) is silent; recovery notices apply
-    // only when a stored or deep-linked selection actually failed to resolve.
-    const hadRequest = Boolean(requestedProjectId() || requestedSessionId())
-    const result = selection()
-    if (result.status !== 'recovered') return
-    if (hadRequest) {
+  createEffect(
+    () => ({
+      // A defaulting mount (no requested IDs) is silent; recovery notices apply
+      // only when a stored or deep-linked selection actually failed to resolve.
+      hadRequest: Boolean(requestedProjectId() || requestedSessionId()),
+      result: selection(),
+    }),
+    ({ hadRequest, result }) => {
+      if (result.status !== 'recovered' || !hadRequest) return
       // Latch the visible notice before the reporting effect below records
       // the corrected selection, so the banner cannot unmount in the same
       // tick it appeared.
@@ -897,7 +905,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       }
       setAnnouncement(RECOVERY_COPY[result.reason])
     }
-  })
+  )
 
   // The Dev selection family in the shared store is this surface's own record
   // of what it resolved; Dev View is its single writer (sidebar picks,
@@ -905,21 +913,28 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // receives the same report so a URL-owning shell converges the address bar
   // with one guarded navigation, and presentation consumers (resources
   // control, desktop chat hints) keep reading the store.
-  createEffect(() => {
-    const result = selection()
-    if (result.status === 'empty') return
-    // A project_empty recovery keeps the requested session record — the
-    // selection did not move to a live session.
-    const sessionId = result.runtimeSessionId || requestedSessionId() || null
-    untrack(() => {
+  createEffect(
+    () => {
+      const result = selection()
+      if (result.status === 'empty') return undefined
+      // A project_empty recovery keeps the requested session record — the
+      // selection did not move to a live session.
+      const sessionId = result.runtimeSessionId || requestedSessionId() || null
+      return { projectId: result.projectId, sessionId }
+    },
+    (resolved) => {
+      if (!resolved) return
+      const { projectId, sessionId } = resolved
+      // The store is compared as last written, not tracked: this effect is its writer. A fresh
+      // snapshot for each test, since a new project clears the session in the same tick.
       const store = workspaceStore.getState()
-      if (store.selectedDevProjectId !== result.projectId)
-        store.setSelectedDevProjectId(result.projectId)
-      if (sessionId && store.selectedRuntimeSessionId !== sessionId)
+      if (workspaceStore.snapshot().selectedDevProjectId !== projectId)
+        store.setSelectedDevProjectId(projectId)
+      if (sessionId && workspaceStore.snapshot().selectedRuntimeSessionId !== sessionId)
         store.setSelectedRuntimeSessionId(sessionId)
-      props.onSelectionChange?.({ projectId: result.projectId, sessionId })
-    })
-  })
+      props.onSelectionChange?.({ projectId, sessionId })
+    }
+  )
 
   const visiblePaneOf = (side: 'left' | 'right') =>
     utilityPreferences().find((item) => item.side === side && item.visible)
@@ -947,7 +962,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     )
   }
   // Terminals a pane found exited. Their panes show "This terminal has ended." and count as empty.
-  const [endedTerminals, setEndedTerminals] = createSignal<ReadonlySet<string>>(new Set())
+  const [endedTerminals, setEndedTerminals] = createCurrentSignal<ReadonlySet<string>>(new Set())
   const noteTerminalEnded = (terminalId: string) => {
     if (!endedTerminals().has(terminalId))
       setEndedTerminals(new Set([...endedTerminals(), terminalId]))
@@ -964,12 +979,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
 
   /** A command to run in a terminal as it opens: the agent picked for a new tab. */
-  const [initialCommands, setInitialCommands] = createSignal<ReadonlyMap<string, string>>(new Map())
+  const [initialCommands, setInitialCommands] = createCurrentSignal<ReadonlyMap<string, string>>(
+    new Map()
+  )
   /**
    * Each terminal pane's working directory relative to its worktree root, as its shell last
    * reported it. The Files tree follows the focused terminal's, so a `cd` reveals that folder.
    */
-  const [terminalFolders, setTerminalFolders] = createSignal<
+  const [terminalFolders, setTerminalFolders] = createCurrentSignal<
     ReadonlyMap<string, string | undefined>
   >(new Map())
   const focusedTerminalFolder = () => terminalFolders().get(layout().focusedLeafId)
@@ -1146,20 +1163,19 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * default CLI harness, instead of stopping on "No terminal" with a button to press. Without a
    * host launcher, or when the harness cannot start, the device's default shell opens instead.
    */
-  const [firstTerminalFor, setFirstTerminalFor] = createSignal<string>()
+  const [firstTerminalFor, setFirstTerminalFor] = createCurrentSignal<string>()
   // While the first terminal is on its way (the session is listed, the grant arrives, the harness
   // starts), the pane says so instead of offering "New terminal": a click there started a plain
   // shell, and the harness launch then saw a terminal and stood down. A start that never gets
   // going gives the button back.
   const firstTerminalStarting = (runtimeSessionId: string) =>
     firstTerminalFor() === runtimeSessionId || newTerminalPending()
-  createEffect(() => {
-    const pending = firstTerminalFor()
+  createEffect(firstTerminalFor, (pending) => {
     if (!pending) return
     const timer = setTimeout(() => {
       if (firstTerminalFor() === pending) setFirstTerminalFor(undefined)
     }, FIRST_TERMINAL_WAIT_MS)
-    onCleanup(() => clearTimeout(timer))
+    return () => clearTimeout(timer)
   })
   /**
    * Starts the default harness in a new terminal: in the pane `leafId` names, or beside the
@@ -1247,23 +1263,31 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
       })
     if (fallback) await startTerminal('device-default', leafId)
   }
-  createEffect(() => {
-    const runtimeSessionId = firstTerminalFor()
-    if (!runtimeSessionId || selectedSession() !== runtimeSessionId) return
-    const record = selectedSessionRecord()
-    const scope = activeScope()
-    const projectId = selectedProject()
-    // Wait for the new session to be listed with its worktree and for the terminal grant.
-    if (!record || !scope || !projectId || !selectedSessionWorktreeId() || !canManageTerminal())
-      return
-    const leafId =
-      firstUnboundTerminalLeafId() ??
-      listLeaves(layout().center).find(isTerminalPlaceholderLeaf)?.id
-    if (!leafId) return
-    setFirstTerminalFor(undefined)
-    if (record.terminalId) return
-    void untrack(() => openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId))
-  })
+  createEffect(
+    () => {
+      const runtimeSessionId = firstTerminalFor()
+      if (!runtimeSessionId || selectedSession() !== runtimeSessionId) return undefined
+      const record = selectedSessionRecord()
+      const scope = activeScope()
+      const projectId = selectedProject()
+      // Wait for the new session to be listed with its worktree and for the terminal grant.
+      if (!record || !scope || !projectId || !selectedSessionWorktreeId() || !canManageTerminal())
+        return undefined
+      const leafId =
+        firstUnboundTerminalLeafId() ??
+        listLeaves(layout().center).find(isTerminalPlaceholderLeaf)?.id
+      if (!leafId) return undefined
+      return { runtimeSessionId, scope, projectId, leafId, hasTerminal: Boolean(record.terminalId) }
+    },
+    (ready) => {
+      if (!ready) return
+      setFirstTerminalFor(undefined)
+      if (ready.hasTerminal) return
+      const { scope, projectId, runtimeSessionId, leafId } = ready
+      // The launch reads the layout and selection as it starts, like a click would.
+      void untrack(() => openFirstTerminal({ scope, projectId, runtimeSessionId }, leafId))
+    }
+  )
   /**
    * The test fixture renders its own terminal in every terminal leaf (see `renderTerminalLeaf`), so
    * under it no terminal pane is empty: each keeps its header and pane actions, and Split Right
@@ -1415,16 +1439,21 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     if (moveFocus) focusPaneElement(leafId)
   }
   // The editor pane the person moves into takes the next plain open; closed panes drop their tabs.
-  createEffect(() => {
-    const focusedId = layout().focusedLeafId
-    const editorLeafIds = listLeaves(layout().center)
-      .filter((leaf) => leaf.pane === 'editor')
-      .map((leaf) => leaf.id)
-    setEditorPanes((state) => {
-      const live = pruneEditorPanes(state, editorLeafIds)
-      return editorLeafIds.includes(focusedId) ? focusEditorPane(live, focusedId) : live
-    })
-  })
+  createEffect(
+    () => {
+      const state = layout()
+      const editorLeafIds = listLeaves(state.center)
+        .filter((leaf) => leaf.pane === 'editor')
+        .map((leaf) => leaf.id)
+      return { focusedId: state.focusedLeafId, editorLeafIds }
+    },
+    ({ focusedId, editorLeafIds }) => {
+      setEditorPanes((state) => {
+        const live = pruneEditorPanes(state, editorLeafIds)
+        return editorLeafIds.includes(focusedId) ? focusEditorPane(live, focusedId) : live
+      })
+    }
+  )
   /** The open editor file's path, when it belongs to the given worktree —
    *  the Files tree marks that row with the shared selected affordance. */
   const openEditorPathFor = (worktreeId: string | undefined): string | undefined => {
@@ -1443,33 +1472,39 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
 
   let restoredPreferenceRevision = 0
-  createEffect(() => {
-    const revision = utilityOwner.layoutLoadRevision()
-    if (revision === 0 || revision === restoredPreferenceRevision) return
-    const saved = utilityOwner.preferences()
-    if (!saved) return
-    const scope = activeScope()
-    if (
-      !scope ||
-      !sameRuntimeScope(saved.scope, scope) ||
-      saved.projectId !== selectedProject() ||
-      saved.runtimeSessionId !== selectedSession()
-    )
-      return
-    restoredPreferenceRevision = revision
-    const loadState = utilityOwner.layoutLoadState()
-    if (loadState === 'corrupt' || loadState === 'unsupported')
-      setAnnouncement('Stored Dev layout was unreadable and is kept for recovery.')
-    const restored = normalizeLayout(createLayoutState<PaneLeaf>(saved.center))
-    nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(restored))
-    setLayout({
-      ...restored,
-      focusedLeafId: saved.focusTargetId ?? restored.focusedLeafId,
-    })
-    workspaceStore.getState().setDevFocusMode(saved.focusMode)
-  })
+  createEffect(
+    () => {
+      const revision = utilityOwner.layoutLoadRevision()
+      if (revision === 0) return undefined
+      const saved = utilityOwner.preferences()
+      if (!saved) return undefined
+      const scope = activeScope()
+      if (
+        !scope ||
+        !sameRuntimeScope(saved.scope, scope) ||
+        saved.projectId !== selectedProject() ||
+        saved.runtimeSessionId !== selectedSession()
+      )
+        return undefined
+      return { revision, saved, loadState: utilityOwner.layoutLoadState() }
+    },
+    (restore) => {
+      if (!restore || restore.revision === restoredPreferenceRevision) return
+      const { revision, saved, loadState } = restore
+      restoredPreferenceRevision = revision
+      if (loadState === 'corrupt' || loadState === 'unsupported')
+        setAnnouncement('Stored Dev layout was unreadable and is kept for recovery.')
+      const restored = normalizeLayout(createLayoutState<PaneLeaf>(saved.center))
+      nextPaneId = Math.max(nextPaneId, highestPaneIdNumber(restored))
+      setLayout({
+        ...restored,
+        focusedLeafId: saved.focusTargetId ?? restored.focusedLeafId,
+      })
+      workspaceStore.getState().setDevFocusMode(saved.focusMode)
+    }
+  )
 
-  onMount(() => {
+  onSettled(() => {
     const controller = createDevKeyboardController({
       target: window,
       actions: {
@@ -1557,7 +1592,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         },
       },
     })
-    onCleanup(() => controller.dispose())
+    return () => controller.dispose()
   })
 
   const rightFullWidth = () => visiblePaneOf('right')?.fullWidth ?? false
@@ -1567,7 +1602,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   /** Registered by the sidebar's "New project" flow; center-pane empty states
    *  use it to start adding a project (no-op without a runtime scope). */
   // A folder on a machine opened from the sidebar; any session selection leaves it.
-  const [selectedLocation, setSelectedLocation] = createSignal<DevNavLocationTarget | undefined>()
+  const [selectedLocation, setSelectedLocation] = createCurrentSignal<
+    DevNavLocationTarget | undefined
+  >()
   const selectSession = (
     projectId: string,
     sessionId: string | null,
@@ -1575,16 +1612,17 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   ) => {
     setSelectedLocation(undefined)
     if (options?.created && sessionId) setFirstTerminalFor(sessionId)
-    // One batch, then clear: the two store writes must not be seen one at a time (the half-applied
+    // Together, then clear: the two store writes must not be seen one at a time (Solid 2 lands
+    // writes made in one frame together; the half-applied
     // pair resolved as a missing session and latched "That session link is no longer available"
     // after a person picked, or just started, a session), and a person's own pick makes any earlier
     // recovery notice stale.
-    batch(() => {
-      const store = workspaceStore.getState()
-      if (store.selectedDevProjectId !== projectId) store.setSelectedDevProjectId(projectId)
-      if (sessionId) store.setSelectedRuntimeSessionId(sessionId)
-      setRecoveryNotice('')
-    })
+    const store = workspaceStore.getState()
+    // Compared as last written: a pick earlier in this tick has not reached the store's readers.
+    if (workspaceStore.snapshot().selectedDevProjectId !== projectId)
+      store.setSelectedDevProjectId(projectId)
+    if (sessionId) store.setSelectedRuntimeSessionId(sessionId)
+    setRecoveryNotice('')
     props.onSelectionChange?.({ projectId, sessionId })
   }
   let openAddProjectPanel: (() => void) | undefined
@@ -1594,9 +1632,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   let openNewSessionPanel: ((projectId: string) => void) | undefined
   /** The horizontal layout's session tabs, registered by the sidebar that owns them. */
   let sessionTabs: DevSessionTabsApi | undefined
-  const [sessionTabsMount, setSessionTabsMount] = createSignal<HTMLElement>()
+  const [sessionTabsMount, setSessionTabsMount] = createCurrentSignal<HTMLElement>()
   /** The selected project's main checkout, which Files shows while no session is selected. */
-  const [projectCheckoutId, setProjectCheckoutId] = createSignal<string>()
+  const [projectCheckoutId, setProjectCheckoutId] = createCurrentSignal<string>()
   /** The worktree Files and Source control show: the session's, else the project's checkout. */
   const filesWorktreeId = () =>
     selectedSessionWorktreeId() ?? (selectedSession() ? undefined : projectCheckoutId())
@@ -1631,7 +1669,6 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           firstUnbound: firstUnboundTerminalLeafId() === leaf.id,
           primaryTerminalId: () => selectedSessionRecord()?.terminalId,
         }),
-      undefined,
       { equals: sameTerminalLeafView }
     )
     return (
@@ -1685,7 +1722,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
               )
             case 'terminal':
               return (
-                <Suspense fallback={<LoadingIndicator label="Loading terminal" />}>
+                <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
                   <RuntimeTerminalPane
                     runtime={props.runtime}
                     scope={current.scope}
@@ -1727,7 +1764,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         }
                       : {})}
                   />
-                </Suspense>
+                </Loading>
               )
           }
         }}
@@ -1774,7 +1811,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         data-expanded={open() ? '' : undefined}
         tooltip={open() ? 'Collapse utility sidebar' : 'Expand utility sidebar'}
         aria-label={open() ? 'Collapse utility sidebar' : 'Expand utility sidebar'}
-        aria-expanded={open()}
+        aria-expanded={open() ? 'true' : 'false'}
         onClick={toggleRightUtilitySlot}
       >
         <Show when={open()} fallback={<PanelRightOpen aria-hidden="true" />}>
@@ -1796,7 +1833,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         data-expanded={open() ? '' : undefined}
         tooltip={open() ? 'Collapse left utility sidebar' : 'Expand left utility sidebar'}
         aria-label={open() ? 'Collapse left utility sidebar' : 'Expand left utility sidebar'}
-        aria-expanded={open()}
+        aria-expanded={open() ? 'true' : 'false'}
         onClick={() => setFilesSection({ open: !open() })}
       >
         <FolderTree aria-hidden="true" />
@@ -1847,7 +1884,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
    * one of the panes is running something, the close asks first; an idle prompt closes at once.
    */
   const [pendingClose, setPendingClose] =
-    createSignal<Readonly<{ running: string; count: number; run: () => void }>>()
+    createCurrentSignal<Readonly<{ running: string; count: number; run: () => void }>>()
   const runningInLeaf = (leafId: string): string | undefined => {
     const leaf = listLeaves(layout().center).find((candidate) => candidate.id === leafId)
     if (leaf?.pane !== 'terminal') return undefined
@@ -1885,8 +1922,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   }
   // Float Pane and Zoom Pane are views of the layout, not edits to it: the floating pane stays in
   // the saved tree (a reload docks it again) and a zoomed pane only covers its neighbours.
-  const [floatingLeafId, setFloatingLeafId] = createSignal<string>()
-  const [zoomedLeafId, setZoomedLeafId] = createSignal<string>()
+  const [floatingLeafId, setFloatingLeafId] = createCurrentSignal<string>()
+  const [zoomedLeafId, setZoomedLeafId] = createCurrentSignal<string>()
   const leafById = (leafId: string | undefined) =>
     leafId === undefined
       ? undefined
@@ -1936,17 +1973,21 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
     focusPaneElement(leafId, { typing: true })
   }
   // The zoomed pane covers the center; its neighbours keep their size, stream and scrollback.
-  createEffect(() => {
-    const zoomed = zoomedLeaf()?.id
-    gridLayout()
-    const panes = centerPanes
-    if (!panes) return
-    panes.toggleAttribute('data-zoom', zoomed !== undefined)
-    for (const section of panes.querySelectorAll<HTMLElement>(
-      "[data-slot='split-layout'] section[data-pane-id]"
-    ))
-      section.toggleAttribute('data-zoomed', section.dataset.paneId === zoomed)
-  })
+  createEffect(
+    () => {
+      gridLayout()
+      return zoomedLeaf()?.id
+    },
+    (zoomed) => {
+      const panes = centerPanes
+      if (!panes) return
+      panes.toggleAttribute('data-zoom', zoomed !== undefined)
+      for (const section of panes.querySelectorAll<HTMLElement>(
+        "[data-slot='split-layout'] section[data-pane-id]"
+      ))
+        section.toggleAttribute('data-zoomed', section.dataset.paneId === zoomed)
+    }
+  )
   const paneActionHandlers: DevPaneActionHandlers = {
     floatingLeafId: () => floatingLeaf()?.id,
     zoomedLeafId: () => zoomedLeaf()?.id,
@@ -2187,7 +2228,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             data-center-empty={centerShowsNoTerminal() ? '' : undefined}
             id="dev-center"
             aria-label="Developer workspace panes"
-            tabIndex={-1}
+            tabindex={-1}
           >
             <KeyringNotice
               problem={(() => {
@@ -2216,9 +2257,9 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       class="dev-center-panes"
                       data-covered={chatShown() ? '' : undefined}
                       inert={chatShown() || undefined}
-                      aria-hidden={chatShown() || undefined}
+                      aria-hidden={chatShown() ? 'true' : undefined}
                     >
-                      <Suspense
+                      <Loading
                         fallback={<p class="dev-pane-state__line">Loading workspace panes…</p>}
                       >
                         <DevLayoutView
@@ -2229,7 +2270,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                           renderTerminalLeaf={(leaf) => {
                             if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
                               return (
-                                <Suspense
+                                <Loading
                                   fallback={
                                     <p class="dev-pane-state__line">Loading test terminal…</p>
                                   }
@@ -2241,7 +2282,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                                     write={() => true}
                                     worktreeLabel="Example project"
                                   />
-                                </Suspense>
+                                </Loading>
                               )
 
                             return renderRuntimeTerminalLeaf(leaf)
@@ -2255,7 +2296,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             const update = (change: (tabs: EditorTabsState) => EditorTabsState) =>
                               setEditorPanes((state) => updateEditorPane(state, leaf.id, change))
                             return (
-                              <Suspense fallback={<LoadingIndicator label="Loading editor" />}>
+                              <Loading fallback={<LoadingIndicator label="Loading editor" />}>
                                 <EditorDeck
                                   runtime={props.runtime}
                                   state={editorPaneTabs(editorPanes(), leaf.id)}
@@ -2268,7 +2309,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                                     update((tabs) => setEditorTabDirty(tabs, key, dirty))
                                   }
                                 />
-                              </Suspense>
+                              </Loading>
                             )
                           }}
                           onClose={closeLeaf}
@@ -2294,14 +2335,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                             setAnnouncement('Pane moved')
                           }}
                         />
-                      </Suspense>
+                      </Loading>
                     </div>
                   </>
                 </Show>
               }
             >
               {(location) => (
-                <Suspense fallback={<LoadingIndicator label="Loading terminal" />}>
+                <Loading fallback={<LoadingIndicator label="Loading terminal" />}>
                   <Show when={activeScope()}>
                     {(scope) => (
                       <LocationTerminalPane
@@ -2315,14 +2356,14 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       />
                     )}
                   </Show>
-                </Suspense>
+                </Loading>
               )}
             </Show>
           </section>
         </div>
 
         <Show when={!props.utilityHostOwnedByShell && visiblePaneOf('right')}>
-          <Suspense fallback={<p class="dev-pane-state__line">Loading workspace utilities…</p>}>
+          <Loading fallback={<p class="dev-pane-state__line">Loading workspace utilities…</p>}>
             <SharedDevUtilityHost
               owner={utilityOwner}
               restoreFocusRef={() => rightUtilityOpener}
@@ -2330,7 +2371,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                 selectSession(projectId, runtimeSessionId)
               }
             />
-          </Suspense>
+          </Loading>
         </Show>
       </div>
       <p class="sr-only" aria-live="polite">
@@ -2453,7 +2494,7 @@ function FileSourceControlSlot(props: {
     if (runtimeReady() && folder && scope && (pane === 'files' || pane === 'source_control')) {
       const label = `${folder.machine}: ${folder.root.label}`
       return (
-        <Suspense fallback={<LoadingIndicator label="Loading" />}>
+        <Loading fallback={<LoadingIndicator label="Loading" />}>
           <Show
             when={pane === 'files'}
             fallback={
@@ -2472,7 +2513,7 @@ function FileSourceControlSlot(props: {
               label={label}
             />
           </Show>
-        </Suspense>
+        </Loading>
       )
     }
     if (pane === 'files') {
@@ -2528,9 +2569,9 @@ function FileSourceControlSlot(props: {
       class="dev-sidebar-files"
     >
       <div class="dev-utility-panel__content">
-        <Suspense fallback={<LoadingIndicator label="Loading pane" />}>
+        <Loading fallback={<LoadingIndicator label="Loading pane" />}>
           {paneBody(shownPane()!)}
-        </Suspense>
+        </Loading>
       </div>
       <div class="dev-sidebar-files__switch">
         <Show
@@ -2548,7 +2589,7 @@ function FileSourceControlSlot(props: {
               size="sm"
               class="min-w-0 flex-1"
               aria-label="Files"
-              aria-pressed={props.visiblePane?.pane === 'files'}
+              aria-pressed={props.visiblePane?.pane === 'files' ? 'true' : 'false'}
               onClick={() => props.onShow('files')}
             >
               <FolderTree aria-hidden="true" />
@@ -2560,7 +2601,7 @@ function FileSourceControlSlot(props: {
               size="sm"
               class="min-w-0 flex-1"
               aria-label="Source control"
-              aria-pressed={props.visiblePane?.pane === 'source_control'}
+              aria-pressed={props.visiblePane?.pane === 'source_control' ? 'true' : 'false'}
               onClick={() => props.onShow('source_control')}
             >
               <GitBranch aria-hidden="true" />

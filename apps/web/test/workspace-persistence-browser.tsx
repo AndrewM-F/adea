@@ -1,5 +1,5 @@
 import { createSignal, For, Show } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Label } from '@adea-ai/ui/components/ui/label'

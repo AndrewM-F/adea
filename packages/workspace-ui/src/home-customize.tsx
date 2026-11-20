@@ -13,20 +13,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@adea-ai/ui/components/ui/sheet'
-import { Slider } from '@adea-ai/ui/components/ui/slider'
+import { Slider, type SliderProps } from '@adea-ai/ui/components/ui/slider'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
-import { ImageUp, RefreshCw, Trash2 } from 'lucide-solid'
-import {
-  createEffect,
-  createSignal,
-  For,
-  Match,
-  on,
-  onCleanup,
-  Show,
-  Switch as Branch,
-} from 'solid-js'
+import { ImageUp, RefreshCw, Trash2 } from '@lucide/solid'
+import { createEffect, createSignal, For, Match, onCleanup, Show, Switch as Branch } from 'solid-js'
 import { homeCatalogFor, type HomeTheme } from './home-catalog'
 import {
   defaultHomeSettings,
@@ -188,11 +179,9 @@ export function HomeCustomizeSheet(props: {
     void runner.start(file)
   }
   // A refused or failed file is a toast: the sheet keeps its layout.
-  createEffect(
-    on(upload, (state) => {
-      if (state.kind === 'failed') notifyError(state.message, { key: 'home-background-upload' })
-    })
-  )
+  createEffect(upload, (state) => {
+    if (state.kind === 'failed') notifyError(state.message, { key: 'home-background-upload' })
+  })
 
   /** Scenes, Rotate and the upload all live in the Image tab; the stored mode says which. */
   const tab = () => (props.settings.background === 'color' ? 'color' : 'image')
@@ -229,7 +218,7 @@ export function HomeCustomizeSheet(props: {
                 ref={setInput}
                 type="file"
                 class="sr-only"
-                tabIndex={-1}
+                tabindex={-1}
                 aria-label="Background file"
                 accept={HOME_UPLOAD_ACCEPT}
                 onChange={(event: Event & { currentTarget: HTMLInputElement }) => {
@@ -333,8 +322,13 @@ export function HomeCustomizeSheet(props: {
                     step={5}
                     valueLabel
                     value={[props.settings.dim]}
-                    onChange={(value: number[]) => set({ dim: value[0] ?? props.settings.dim })}
-                    getValueLabel={(params: { values: number[] }) => `${params.values[0]}%`}
+                    // SliderProps intersects the DOM `onChange` with its own value callback, so
+                    // the handler is cast to it (reported in ui-notes/adea-workspace.md).
+                    onChange={
+                      ((value: number[]) =>
+                        set({ dim: value[0] ?? props.settings.dim })) as SliderProps['onChange']
+                    }
+                    format={(value) => `${value}%`}
                   />
                 </SettingsRow>
               </SettingsSection>

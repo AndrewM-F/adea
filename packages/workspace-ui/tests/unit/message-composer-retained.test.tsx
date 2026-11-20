@@ -4,8 +4,8 @@ import type { ArtifactSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { createSignal } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { createSignal, flush } = await import('solid-js')
 const { MessageComposer } = await import('../../src/message-composer')
 type ComposerSubmission = import('../../src/message-composer').ComposerSubmission
 
@@ -101,6 +101,7 @@ test('editing the retained text sends a new message with a new key', async () =>
   const view = mount(['ok'])
   await settle()
   view.setDraft('Plan the launch for Friday')
+  flush()
   send(view.root)
   await settle()
   expect(view.sent).toHaveLength(1)
@@ -175,4 +176,37 @@ test('a send refused for want of the main machine says so; any other failure kee
   expect(status()?.textContent).toBe(
     'Not sent. Connect your main machine to send messages. Your draft is kept.'
   )
+})
+
+test('a draft rewritten from outside stays in the field when another of its props changes', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  const [draft, setDraft] = createSignal('Plan the launch')
+  const [disabled, setDisabled] = createSignal(false)
+  dispose = render(
+    () => (
+      <MessageComposer
+        agents={[]}
+        artifacts={[]}
+        channelId="channel-1"
+        draft={draft()}
+        disabled={disabled()}
+        onDraftChange={setDraft}
+        onSubmit={async () => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  const field = root.querySelector('textarea')!
+  // Non-empty to non-empty: the field's own value prop keeps its shape, the text still moves.
+  setDraft('Plan the launch for Friday')
+  flush()
+  expect(field.value).toBe('Plan the launch for Friday')
+  // Any other prop change re-applies the field's props; the newer draft must survive it.
+  setDisabled(true)
+  flush()
+  setDisabled(false)
+  flush()
+  expect(field.value).toBe('Plan the launch for Friday')
 })

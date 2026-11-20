@@ -9,8 +9,8 @@ import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { createSignal } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { Loading, createSignal } = await import('solid-js')
 const { BrowserPane } = await import('../src/browser/browser-pane')
 type DevRuntimeService = import('../src/platform').DevRuntimeService
 type DevUtilityContext = import('../src/utility-context').DevUtilityContext
@@ -118,7 +118,15 @@ describe('Browser pane back and forward', () => {
     })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    const dispose = render(() => <BrowserPane context={context} />, container)
+    const dispose = render(
+      () => (
+        // As the utility host mounts it: a pane's first reads suspend into a Loading.
+        <Loading fallback={null}>
+          <BrowserPane context={context} />
+        </Loading>
+      ),
+      container
+    )
     await settle()
 
     const button = (name: string) =>
@@ -126,7 +134,13 @@ describe('Browser pane back and forward', () => {
     // The toolbar's buttons stay focusable when off, so they say so with aria-disabled.
     const off = (name: string) => button(name).getAttribute('aria-disabled') === 'true'
     const url = container.querySelector('input[aria-label="URL"]') as HTMLInputElement
+    // The person focuses the field and types: input commits the draft the field shows.
+    url.focus()
+    await settle()
     url.value = 'http://b.test/'
+    url.dispatchEvent(new Event('input', { bubbles: true }))
+    // Typing and pressing Enter are separate tasks, so the draft is applied before the submit.
+    await settle()
     url.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await settle()
     expect(navigations).toEqual(['http://b.test/'])

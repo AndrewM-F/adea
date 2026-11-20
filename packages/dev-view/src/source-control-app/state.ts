@@ -10,7 +10,9 @@ import type {
   GitHubPullRequestSummary,
   GitHubRepository,
 } from '@adea-ai/types/dev-runtime'
-import { batch, createMemo, createSignal, onCleanup } from 'solid-js'
+import { createMemo, onCleanup } from 'solid-js'
+
+import { createCurrentSignal } from '../current-signal'
 import { devProjectDisplayName, type DevProjectNames } from '../platform'
 import { createPoll } from '../polling'
 
@@ -106,7 +108,7 @@ export function createSourceControlState(options: {
   const cached = options.cacheKey === undefined ? undefined : snapshots.get(options.cacheKey)
   // The client is new with this state: it needs the remembered routing too.
   if (cached) client.setRepoProviders(repoProviderPairs(cached.repos))
-  const [accounts, setAccounts] = createSignal<ReadonlyMap<ScmProvider, AccountState>>(
+  const [accounts, setAccounts] = createCurrentSignal<ReadonlyMap<ScmProvider, AccountState>>(
     cached?.accounts ?? new Map()
   )
   // A check flips an account to an explicit `loading` state first so the UI
@@ -122,31 +124,33 @@ export function createSourceControlState(options: {
       if (state.status !== 'loading') next.set(provider, state)
     return next
   })
-  const [projects, setProjects] = createSignal<Awaited<ReturnType<ScmClient['projects']>>>(
+  const [projects, setProjects] = createCurrentSignal<Awaited<ReturnType<ScmClient['projects']>>>(
     cached?.projects ?? []
   )
-  const [repos, setRepos] = createSignal<Awaited<ReturnType<ScmClient['repos']>>>(
+  const [repos, setRepos] = createCurrentSignal<Awaited<ReturnType<ScmClient['repos']>>>(
     cached?.repos ?? []
   )
-  const [sessionIndex, setSessionIndex] = createSignal<ReadonlyMap<string, LinkedSession>>(
+  const [sessionIndex, setSessionIndex] = createCurrentSignal<ReadonlyMap<string, LinkedSession>>(
     cached?.sessionIndex ?? new Map()
   )
-  const [pulls, setPulls] = createSignal<ReadonlyMap<string, RepoPulls>>(cached?.pulls ?? new Map())
-  const [repoMeta, setRepoMeta] = createSignal<ReadonlyMap<string, GitHubRepository>>(
+  const [pulls, setPulls] = createCurrentSignal<ReadonlyMap<string, RepoPulls>>(
+    cached?.pulls ?? new Map()
+  )
+  const [repoMeta, setRepoMeta] = createCurrentSignal<ReadonlyMap<string, GitHubRepository>>(
     cached?.repoMeta ?? new Map()
   )
-  const [remotes, setRemotes] = createSignal<ReadonlyMap<ScmProvider, RemoteListing>>(
+  const [remotes, setRemotes] = createCurrentSignal<ReadonlyMap<ScmProvider, RemoteListing>>(
     cached?.remotes ?? new Map()
   )
-  const [catalogError, setCatalogError] = createSignal<string>()
-  const [catalogLoaded, setCatalogLoaded] = createSignal(cached !== undefined)
-  const [syncing, setSyncing] = createSignal(false)
-  const [syncedAt, setSyncedAt] = createSignal<number | undefined>(cached?.syncedAt)
-  const [preferences, setPreferencesSignal] = createSignal<AppPreferences>(
+  const [catalogError, setCatalogError] = createCurrentSignal<string>()
+  const [catalogLoaded, setCatalogLoaded] = createCurrentSignal(cached !== undefined)
+  const [syncing, setSyncing] = createCurrentSignal(false)
+  const [syncedAt, setSyncedAt] = createCurrentSignal<number | undefined>(cached?.syncedAt)
+  const [preferences, setPreferencesSignal] = createCurrentSignal<AppPreferences>(
     storage.loadPreferences()
   )
-  const [route, setRoute] = createSignal<Route>({ view: 'inbox' })
-  const [tick, setTick] = createSignal(options.now())
+  const [route, setRoute] = createCurrentSignal<Route>({ view: 'inbox' })
+  const [tick, setTick] = createCurrentSignal(options.now())
 
   const setPreferences = (update: (current: AppPreferences) => AppPreferences) => {
     const next = update(preferences())
@@ -330,10 +334,8 @@ export function createSourceControlState(options: {
   })
 
   const select = (next: Selection) => {
-    batch(() => {
-      setPreferences((current) => ({ ...current, selection: next }))
-      setRoute({ view: 'inbox' })
-    })
+    setPreferences((current) => ({ ...current, selection: next }))
+    setRoute({ view: 'inbox' })
   }
 
   async function loadRepo(repoId: string): Promise<void> {
@@ -370,34 +372,32 @@ export function createSourceControlState(options: {
       client.sessions().catch(() => []),
     ])
     client.setRepoProviders(repoProviderPairs(repoList))
-    batch(() => {
-      setProjects(projectList)
-      setRepos(repoList)
-      setSessionIndex((current) =>
-        keepEqual(
-          current,
-          indexSessions(
-            worktrees.map((worktree) => ({
-              id: worktree.id,
-              ...(worktree.repoId ? { repoId: worktree.repoId } : {}),
-              ...(worktree.headRef ? { headRef: worktree.headRef } : {}),
-              ...(worktree.canonicalRoot ? { path: worktree.canonicalRoot } : {}),
-              archived: worktree.archived,
-            })),
-            sessions.map((session) => ({
-              id: session.id,
-              projectId: session.projectId,
-              worktreeId: session.worktreeId,
-              ...(session.displayName ? { displayName: session.displayName } : {}),
-              lifecycle: session.lifecycle,
-              archived: session.archived,
-            }))
-          )
+    setProjects(projectList)
+    setRepos(repoList)
+    setSessionIndex((current) =>
+      keepEqual(
+        current,
+        indexSessions(
+          worktrees.map((worktree) => ({
+            id: worktree.id,
+            ...(worktree.repoId ? { repoId: worktree.repoId } : {}),
+            ...(worktree.headRef ? { headRef: worktree.headRef } : {}),
+            ...(worktree.canonicalRoot ? { path: worktree.canonicalRoot } : {}),
+            archived: worktree.archived,
+          })),
+          sessions.map((session) => ({
+            id: session.id,
+            projectId: session.projectId,
+            worktreeId: session.worktreeId,
+            ...(session.displayName ? { displayName: session.displayName } : {}),
+            lifecycle: session.lifecycle,
+            archived: session.archived,
+          }))
         )
       )
-      setCatalogError(undefined)
-      setCatalogLoaded(true)
-    })
+    )
+    setCatalogError(undefined)
+    setCatalogLoaded(true)
   }
 
   /** Keep what is on screen for the next time this scope opens Source control. */

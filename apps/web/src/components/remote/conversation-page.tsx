@@ -1,6 +1,7 @@
-import { createResource, createSignal, Match, Show, Switch } from 'solid-js'
+import { createAsyncResource } from '../../lib/async-resource'
+import { createSignal, Match, Show, Switch } from 'solid-js'
 import { Link } from '@tanstack/solid-router'
-import { ArrowLeft } from 'lucide-solid'
+import { ArrowLeft } from '@lucide/solid'
 import {
   useAgentListQuery,
   useArtifactListQuery,
@@ -37,15 +38,15 @@ export function ConversationPage(props: ConversationProps) {
 
 function Conversation(props: ConversationProps) {
   const client = remoteClient()
-  const [workspace] = createResource(
+  const [workspace] = createAsyncResource(
     () => props.workspaceId,
     async (id) => (await client.listWorkspaces()).find((entry) => entry.id === id) ?? null
   )
-  const [access] = createResource(
+  const [access] = createAsyncResource(
     () => workspace() ?? undefined,
     (entry) => connectRemoteWorkspace(entry).catch(() => 'no_machine' as const)
   )
-  const [userId] = createResource(remoteUserId)
+  const [userId] = createAsyncResource(remoteUserId)
   const workspaceId = () => props.workspaceId
   const channels = useChannelListQuery(client, workspaceId)
   const agents = useAgentListQuery(client, workspaceId)

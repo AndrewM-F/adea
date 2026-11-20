@@ -6,9 +6,9 @@ import type {
   ApiAddressedTurnResponse,
   ApiAddressedTurnState,
 } from '@adea-ai/api-client'
-import { workspaceStore } from '@adea-ai/state'
-import { type QueryClient, useMutation, useQueryClient } from '@tanstack/solid-query'
-import { useQuery } from './use-query'
+import { type QueryClient, useQueryClient } from '@tanstack/solid-query'
+import { useMutation, useQuery } from './use-query'
+import { audienceEpochNow } from './audience-epoch'
 
 import { type MaybeAccessor, resolveAccessor } from './accessor'
 
@@ -269,8 +269,7 @@ export const addressedTurnQueryOptions = {
     }): Promise<AddressedTurnReplay> => {
       readClock += 1
       const readSeq = readClock
-      const conversationAudienceEpoch =
-        workspaceStore.getState().conversationAudienceEpochs[workspaceId!] ?? 0
+      const conversationAudienceEpoch = audienceEpochNow(workspaceId)
       const held = queryClient.getQueryData<AddressedTurnCache>(
         addressedTurnQueryKeys.list(workspaceId!, channelId!)
       )
@@ -346,12 +345,8 @@ function foldIntoCache(
 ) {
   const key = addressedTurnQueryKeys.list(workspaceId, channelId)
   queryClient.setQueryData<AddressedTurnCache>(key, (current) =>
-    foldTurnIntoReplay(current, turn, audienceEpochOf(workspaceId))
+    foldTurnIntoReplay(current, turn, audienceEpochNow(workspaceId))
   )
-}
-
-function audienceEpochOf(workspaceId: string) {
-  return workspaceStore.getState().conversationAudienceEpochs[workspaceId] ?? 0
 }
 
 export const addressedTurnMutationOptions = {
@@ -362,13 +357,13 @@ export const addressedTurnMutationOptions = {
     channelId: string
   ) => ({
     mutationFn: (input: ApiAddressedTurnInput) => client.addressTurn(workspaceId, channelId, input),
-    onMutate: () => ({ audienceEpoch: audienceEpochOf(workspaceId) }),
+    onMutate: () => ({ audienceEpoch: audienceEpochNow(workspaceId) }),
     onSuccess: async (
       result: ApiAddressedTurnResponse,
       _variables: unknown,
       context?: { audienceEpoch: number }
     ) => {
-      if (context?.audienceEpoch !== audienceEpochOf(workspaceId)) return
+      if (context?.audienceEpoch !== audienceEpochNow(workspaceId)) return
       foldIntoCache(queryClient, workspaceId, channelId, result.turn)
       await queryClient.invalidateQueries({
         queryKey: addressedTurnQueryKeys.list(workspaceId, channelId),
@@ -382,13 +377,13 @@ export const addressedTurnMutationOptions = {
     channelId: string
   ) => ({
     mutationFn: (turnId: string) => client.cancelAddressedTurn(workspaceId, channelId, turnId),
-    onMutate: () => ({ audienceEpoch: audienceEpochOf(workspaceId) }),
+    onMutate: () => ({ audienceEpoch: audienceEpochNow(workspaceId) }),
     onSuccess: async (
       result: ApiAddressedTurnCancelResponse,
       _variables: unknown,
       context?: { audienceEpoch: number }
     ) => {
-      if (context?.audienceEpoch !== audienceEpochOf(workspaceId)) return
+      if (context?.audienceEpoch !== audienceEpochNow(workspaceId)) return
       foldIntoCache(queryClient, workspaceId, channelId, result.turn)
       await queryClient.invalidateQueries({
         queryKey: addressedTurnQueryKeys.list(workspaceId, channelId),

@@ -9,7 +9,7 @@ import type { LoginItemService, LoginItemStatus } from '../../src/platform'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { LoginItemSetting } = await import('../../src/login-item-setting')
 
 const disposers: Array<() => void> = []

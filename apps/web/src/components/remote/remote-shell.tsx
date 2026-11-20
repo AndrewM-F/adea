@@ -1,6 +1,7 @@
 import { Link, useLocation } from '@tanstack/solid-router'
-import { For, Show, type JSX } from 'solid-js'
-import { CircleUser, House, MessagesSquare, ShieldCheck, Users } from 'lucide-solid'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+import { CircleUser, House, MessagesSquare, ShieldCheck, Users } from '@lucide/solid'
 
 /**
  * Octy's frame. A phone gets the mockups' bottom tab bar; a wider window gets the

@@ -19,7 +19,7 @@ import {
   devOperationMetadataFor_dev_machine_terminalCreate,
   devOperationMetadataFor_dev_terminal_list,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
-import { createEffect, createSignal, on, untrack } from 'solid-js'
+import { createEffect, createSignal, untrack } from 'solid-js'
 
 import {
   buildDevCommandFromMetadata,
@@ -141,18 +141,19 @@ export function createLocationController(input: {
   }
 
   createEffect(
-    on(
-      () => input.location().rootId,
-      () => {
-        setTerminals([])
-        setHarnesses([])
-        setSelectedId(undefined)
-        setError(undefined)
-        setReadError(undefined)
+    () => input.location().rootId,
+    () => {
+      setTerminals([])
+      setHarnesses([])
+      setSelectedId(undefined)
+      setError(undefined)
+      setReadError(undefined)
+      // The reads take the location as it is now; they are not dependencies of this effect.
+      untrack(() => {
         void refresh()
         void readHarnesses()
-      }
-    )
+      })
+    }
   )
 
   // The poll reaches a remote machine, so it runs only while the window is visible; coming back

@@ -2,7 +2,7 @@
 // imports only this file; the Solid harness itself
 // (dev-terminal-pane-harness-app.tsx) is loaded by the BROWSER through the
 // app's own Vite dev server via /@fs/, so the real TerminalPane compiles with
-// vite-plugin-solid exactly like application code.
+// @solidjs/vite-plugin exactly like application code.
 import { resolve } from 'node:path'
 
 /** Intercepted harness page path; never hits the application router. */

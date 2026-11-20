@@ -5,7 +5,7 @@ import { createChatConversationModel } from '../../../packages/dev-view/src/chat
 import { createFirstRunRuntimePort } from '../../../packages/dev-view/src/chat/onboarding'
 
 GlobalRegistrator.register()
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { FirstRunOnboarding } =
   await import('../../../packages/dev-view/src/chat/onboarding/first-run-onboarding')
 

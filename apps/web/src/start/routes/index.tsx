@@ -1,3 +1,4 @@
+import { Show } from 'solid-js'
 import { ClientOnly, createFileRoute } from '@tanstack/solid-router'
 import { createServerOnlyFn } from '@tanstack/solid-start'
 import { getRequestHeader } from '@tanstack/solid-start/server'
@@ -60,10 +61,12 @@ export const Route = createFileRoute('/')({
 })
 
 function WorkspaceRoute() {
-  if (Route.useLoaderData()().denied) return <EarlyAccessNotice />
+  const access = Route.useLoaderData()
   return (
-    <ClientOnly fallback={<Loading />}>
-      <WorkspaceMount />
-    </ClientOnly>
+    <Show when={!access().denied} fallback={<EarlyAccessNotice />}>
+      <ClientOnly fallback={<Loading />}>
+        <WorkspaceMount />
+      </ClientOnly>
+    </Show>
   )
 }

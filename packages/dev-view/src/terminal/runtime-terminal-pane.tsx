@@ -5,8 +5,8 @@ import {
   type TerminalRecord,
 } from '@adea-ai/types/dev-runtime'
 import {
+  Loading,
   Show,
-  Suspense,
   createEffect,
   createMemo,
   createSignal,
@@ -114,7 +114,6 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       canAttach: props.canAttach,
       canInput: props.canInput,
     }),
-    undefined,
     {
       equals: (previous, next) =>
         previous.runtime === next.runtime &&
@@ -203,8 +202,12 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
     })
   }
 
-  createEffect(() => {
-    const {
+  createEffect(
+    () => {
+      retrySequence()
+      return request()
+    },
+    ({
       runtime,
       scope,
       runtimeSessionId,
@@ -213,114 +216,114 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       capabilityStatus,
       canAttach,
       canInput,
-    } = request()
-    retrySequence()
-    // A capability re-read (ready, loading, ready again) for the terminal this
-    // pane already shows keeps it: dropping to "Connecting…" unmounted the
-    // terminal and replayed its whole scrollback.
-    const identity = `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}|${runtimeSessionId}|${worktreeId}|${terminalId ?? ''}`
-    const shown = untrack(state)
-    const showing =
-      shown.status === 'ready' && readyIdentity === identity && readyRuntime === runtime
-    if (capabilityStatus === 'loading') {
-      if (!showing) setState({ status: 'loading' })
-      return
-    }
-    if (capabilityStatus !== 'ready') {
-      setState({
-        status: 'unavailable',
-        reason: 'capability_unavailable',
-        message: 'Terminal permissions could not be verified.',
-        retryable: false,
-      })
-      return
-    }
-    if (canAttach !== true) {
-      setState({
-        status: 'unavailable',
-        reason: 'capability_denied',
-        message: 'Terminal attachment is unavailable for this runtime.',
-        retryable: false,
-      })
-      return
-    }
-    if (canInput !== true) {
-      setState({
-        status: 'unavailable',
-        reason: 'capability_denied',
-        message: 'Terminal input is unavailable for this runtime.',
-        retryable: false,
-      })
-      return
-    }
-    if (!terminalId) {
-      setState({
-        status: 'unavailable',
-        reason: 'not_found',
-        message: messageFor('not_found'),
-        retryable: false,
-      })
-      return
-    }
-
-    if (showing) return
-
-    const controller = new AbortController()
-    onCleanup(() => controller.abort())
-    setState({ status: 'loading' })
-    // The shell menu is offered only with host-confirmed profiles, and a failed
-    // read leaves it out rather than blocking the terminal. The list is shared
-    // by every pane on this runtime and scope.
-    void cachedShellProfiles({
-      runtime,
-      execute: (command) => runtime.execute(command),
-      scope,
-    }).then((profiles) => {
-      if (!controller.signal.aborted) setShellProfiles(profiles)
-    })
-    void resolveSelectedTerminal({
-      execute: (command) => runtime.execute(command),
-      scope,
-      selection: { runtimeSessionId, worktreeId, terminalId },
-      signal: controller.signal,
-    })
-      .then((result) => {
-        if (controller.signal.aborted) return
-        if (result.status !== 'ready') {
-          if (result.ended) {
-            // An exited terminal stays exited: no Retry, a new terminal takes the pane instead.
-            setState({ ...result, message: 'This terminal has ended.', retryable: false })
-            props.onEnded?.(terminalId)
-            return
-          }
-          setState({
-            ...result,
-            message: messageFor(result.reason),
-            retryable: true,
-          })
-          return
-        }
-        readyIdentity = identity
-        readyRuntime = runtime
-        setState({
-          status: 'ready',
-          terminal: result.terminal,
-          connect: createTerminalRuntimeConnection({
-            runtime,
-            terminal: result.terminal,
-          }).connect,
-        })
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return
+    }) => {
+      // A capability re-read (ready, loading, ready again) for the terminal this
+      // pane already shows keeps it: dropping to "Connecting…" unmounted the
+      // terminal and replayed its whole scrollback.
+      const identity = `${scope.accountId}/${scope.workspaceId}/${scope.runtimeNodeId}|${runtimeSessionId}|${worktreeId}|${terminalId ?? ''}`
+      const shown = untrack(state)
+      const showing =
+        shown.status === 'ready' && readyIdentity === identity && readyRuntime === runtime
+      if (capabilityStatus === 'loading') {
+        if (!showing) setState({ status: 'loading' })
+        return
+      }
+      if (capabilityStatus !== 'ready') {
         setState({
           status: 'unavailable',
-          reason: 'unavailable',
-          message: 'The selected terminal could not be checked. Try again.',
-          retryable: true,
+          reason: 'capability_unavailable',
+          message: 'Terminal permissions could not be verified.',
+          retryable: false,
         })
+        return
+      }
+      if (canAttach !== true) {
+        setState({
+          status: 'unavailable',
+          reason: 'capability_denied',
+          message: 'Terminal attachment is unavailable for this runtime.',
+          retryable: false,
+        })
+        return
+      }
+      if (canInput !== true) {
+        setState({
+          status: 'unavailable',
+          reason: 'capability_denied',
+          message: 'Terminal input is unavailable for this runtime.',
+          retryable: false,
+        })
+        return
+      }
+      if (!terminalId) {
+        setState({
+          status: 'unavailable',
+          reason: 'not_found',
+          message: messageFor('not_found'),
+          retryable: false,
+        })
+        return
+      }
+
+      if (showing) return
+
+      const controller = new AbortController()
+      setState({ status: 'loading' })
+      // The shell menu is offered only with host-confirmed profiles, and a failed
+      // read leaves it out rather than blocking the terminal. The list is shared
+      // by every pane on this runtime and scope.
+      void cachedShellProfiles({
+        runtime,
+        execute: (command) => runtime.execute(command),
+        scope,
+      }).then((profiles) => {
+        if (!controller.signal.aborted) setShellProfiles(profiles)
       })
-  })
+      void resolveSelectedTerminal({
+        execute: (command) => runtime.execute(command),
+        scope,
+        selection: { runtimeSessionId, worktreeId, terminalId },
+        signal: controller.signal,
+      })
+        .then((result) => {
+          if (controller.signal.aborted) return
+          if (result.status !== 'ready') {
+            if (result.ended) {
+              // An exited terminal stays exited: no Retry, a new terminal takes the pane instead.
+              setState({ ...result, message: 'This terminal has ended.', retryable: false })
+              props.onEnded?.(terminalId)
+              return
+            }
+            setState({
+              ...result,
+              message: messageFor(result.reason),
+              retryable: true,
+            })
+            return
+          }
+          readyIdentity = identity
+          readyRuntime = runtime
+          setState({
+            status: 'ready',
+            terminal: result.terminal,
+            connect: createTerminalRuntimeConnection({
+              runtime,
+              terminal: result.terminal,
+            }).connect,
+          })
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return
+          setState({
+            status: 'unavailable',
+            reason: 'unavailable',
+            message: 'The selected terminal could not be checked. Try again.',
+            retryable: true,
+          })
+        })
+      return () => controller.abort()
+    }
+  )
 
   return (
     <Show
@@ -349,7 +352,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
       }
     >
       {(ready) => (
-        <Suspense
+        <Loading
           fallback={
             <p class="dev-pane-state__line" role="status" data-state="loading">
               Loading terminal…
@@ -363,8 +366,11 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             resizeEnabled={props.canManage === true}
             worktreeId={ready().terminal.worktreeId}
             worktreeLabel={props.worktreeLabel}
-            onAgent={(agent) => reportTerminalAgent(ready().terminal.id, agent)}
-            onRunningCommand={(running) => reportTerminalCommand(ready().terminal.id, running)}
+            // The pane calls these from its effects; the terminal is read as it is now.
+            onAgent={(agent) => reportTerminalAgent(untrack(ready).terminal.id, agent)}
+            onRunningCommand={(running) =>
+              reportTerminalCommand(untrack(ready).terminal.id, running)
+            }
             branch={props.branch}
             shellProfiles={shellProfiles()}
             currentShellProfileId={ready().terminal.shellProfileId}
@@ -405,7 +411,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
                   }
                 : {})}
           />
-        </Suspense>
+        </Loading>
       )}
     </Show>
   )

@@ -1,6 +1,6 @@
 import './harness.css'
 import { createSignal, Show } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { AboutDialog } from '@adea-ai/ui/components/composites/about-dialog'
 import {
   CreateWorkspaceDialog,

@@ -18,7 +18,7 @@ import {
   devOperationMetadataFor_dev_machine_gitDiff,
   devOperationMetadataFor_dev_machine_gitStatus,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
-import { createEffect, createSignal, on } from 'solid-js'
+import { createEffect, createSignal, untrack } from 'solid-js'
 
 import {
   buildDevCommandFromMetadata,
@@ -165,18 +165,19 @@ export function createFolderController(input: {
   }
 
   createEffect(
-    on(
-      () => input.rootId(),
-      () => {
-        setDirectory('')
-        setEntries([])
-        setGit(undefined)
-        setPreview(undefined)
-        setError(undefined)
+    () => input.rootId(),
+    () => {
+      setDirectory('')
+      setEntries([])
+      setGit(undefined)
+      setPreview(undefined)
+      setError(undefined)
+      // The reads take the folder as it is now; they are not dependencies of this effect.
+      untrack(() => {
         void list('')
         void readGit()
-      }
-    )
+      })
+    }
   )
 
   return {

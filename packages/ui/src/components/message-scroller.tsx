@@ -2,7 +2,7 @@ import {
   MessageScroller as SharedMessageScroller,
   type MessageScrollerProps,
 } from '@adea-ai/ui/components/composites/message-scroller'
-import { children as resolveChildren, splitProps } from 'solid-js'
+import { children as resolveChildren, omit } from 'solid-js'
 
 /**
  * The shared `MessageScroller`, with its transcript built once.
@@ -19,7 +19,8 @@ import { children as resolveChildren, splitProps } from 'solid-js'
  * getter it read before was always truthy).
  */
 export function MessageScroller(props: MessageScrollerProps) {
-  const [local, rest] = splitProps(props, ['children'])
+  const local = props
+  const rest = omit(props, 'children')
   const transcript = resolveChildren(() => local.children)
   return <SharedMessageScroller {...rest}>{transcript.toArray()}</SharedMessageScroller>
 }

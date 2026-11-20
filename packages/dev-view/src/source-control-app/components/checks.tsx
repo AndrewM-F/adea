@@ -13,17 +13,9 @@ import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-ch
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
-import { RefreshCw } from 'lucide-solid'
-import {
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  on,
-  onCleanup,
-  type JSX,
-} from 'solid-js'
+import { RefreshCw } from '@lucide/solid'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
 import { errorText, type ScmClient } from '../client'
@@ -126,25 +118,26 @@ export function ChecksView(props: {
   now: number
   actions: AppActions
 }): JSX.Element {
-  const [sha, setSha] = createSignal(props.pr.headSha)
+  const [sha, setSha] = createSignal(untrack(() => props.pr.headSha))
   const [selected, setSelected] = createSignal<string>()
   const [mode, setMode] = createSignal<'failures' | 'full'>('failures')
   const [rerunning, setRerunning] = createSignal(false)
   const [copyStatus, setCopyStatus] = createSignal('')
   let copyGeneration = 0
   createEffect(
-    on([sha, selected, mode], () => {
+    () => [sha(), selected(), mode()],
+    () => {
       copyGeneration++
       setCopyStatus('')
-    })
+    }
   )
   onCleanup(() => copyGeneration++)
   createEffect(
-    on(
-      () => props.pr.headSha,
-      (head) => setSha(head),
-      { defer: true }
-    )
+    () => props.pr.headSha,
+    (head) => {
+      setSha(head)
+    },
+    { defer: true }
   )
 
   const [checks, { refetch }] = createReadResource(
@@ -168,13 +161,11 @@ export function ChecksView(props: {
     }
     return counts
   })
-  createEffect(
-    on(checks, (list) => {
-      if (!list) return
-      if (list.some((check) => check.id === selected())) return
-      setSelected((list.find(failed) ?? list[0])?.id)
-    })
-  )
+  createEffect(checks, (list) => {
+    if (!list) return
+    if (list.some((check) => check.id === untrack(selected))) return
+    setSelected((list.find(failed) ?? list[0])?.id)
+  })
   const selectedCheck = () => (checks() ?? []).find((check) => check.id === selected())
   const logged = (check: GitHubCheck) =>
     props.capabilities.checkLogs && hasCheckLog(check, providerOf(props.pr.id))
@@ -327,7 +318,7 @@ export function ChecksView(props: {
                           type="button"
                           variant="link"
                           size="sm"
-                          aria-pressed={check.id === selected()}
+                          aria-pressed={check.id === selected() ? 'true' : 'false'}
                           aria-label={`View log for ${check.name}`}
                           onClick={() => setSelected(check.id)}
                         >

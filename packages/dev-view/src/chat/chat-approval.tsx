@@ -1,4 +1,5 @@
-import { Show, type JSX } from 'solid-js'
+import { Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { Confirmation } from '@adea-ai/ui/components/composites/confirmation'
 import { Trace, TraceLine } from '@adea-ai/ui/components/ui/trace'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'

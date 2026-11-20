@@ -7,7 +7,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { CleanupReview } = await import('../src/resources/resources-cleanup')
 type Candidate = import('../src/resources/resources-view-model').CleanupCandidate
 

@@ -3,7 +3,7 @@ import { AgentHqApiClient, type ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { AgentHqQueryProvider } from '@adea-ai/data'
 import type { AgentSummary, ChannelSummary, OpenedMessage } from '@adea-ai/types'
 import { createComponent, createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ConversationSurface } from '../../../../packages/workspace-ui/src/conversation-surface'
 
@@ -168,7 +168,6 @@ function makeClient(
 }
 
 function Harness() {
-  const [client, setClient] = createSignal<AgentHqApiClient>()
   const counters: Counters = {
     oldLists: 0,
     oldResolves: 0,
@@ -180,8 +179,12 @@ function Harness() {
     ...counters,
     messageClients: [],
   })
+  // The client's methods are called from inside the app's queries; a write there is refused
+  // (Solid 2), so the counters are published a microtask later.
   const touch = () =>
-    setObservedCounters({ ...counters, messageClients: [...counters.messageClients] })
+    queueMicrotask(() =>
+      setObservedCounters({ ...counters, messageClients: [...counters.messageClients] })
+    )
   const [draft, setDraft] = createSignal('Retained draft')
   const [latestTurn, setLatestTurn] = createSignal<ApiLeadTurnStatus>()
   let releaseOld!: () => void
@@ -190,7 +193,8 @@ function Harness() {
   })
   const old = makeClient('old', counters, () => oldResolution, touch, setLatestTurn)
   const replacement = makeClient('replacement', counters, async () => {}, touch, setLatestTurn)
-  setClient(old)
+  // Starts on the old client: a component body may not write state (Solid 2).
+  const [client, setClient] = createSignal<AgentHqApiClient>(old)
   return (
     <AgentHqQueryProvider>
       <Button onClick={() => setClient(replacement)}>Replace signed client</Button>

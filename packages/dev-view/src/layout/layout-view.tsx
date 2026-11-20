@@ -1,8 +1,9 @@
 import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
 import { SplitLayout } from '@adea-ai/ui/components/layout/split-layout'
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import type { Accessor, JSX } from 'solid-js'
-import { Files, TerminalSquare } from 'lucide-solid'
+import type { Accessor } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import { Files, TerminalSquare } from '@lucide/solid'
 import { Show, createMemo } from 'solid-js'
 
 import { countLeaves, type DevLayoutState } from './operations'
@@ -58,7 +59,7 @@ function PaneContent(props: {
   // A different leaf id is a different pane, though: closing the last terminal
   // swaps in a placeholder leaf with the same pane and no resource, and the
   // renderer has to see it to show the closed state.
-  const content = createMemo(() => props.leaf(), undefined, {
+  const content = createMemo(() => props.leaf(), {
     equals: (previous, next) =>
       previous.id === next.id &&
       previous.pane === next.pane &&

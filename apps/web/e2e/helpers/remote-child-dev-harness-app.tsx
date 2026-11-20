@@ -1,5 +1,5 @@
 import { createSignal, Show } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { DevCommand, DevReply } from '@adea-ai/types/dev-runtime'

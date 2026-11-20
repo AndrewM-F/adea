@@ -6,8 +6,9 @@
  * worktree is still being prepared, and consume the watcher lane's
  * `git.statusInvalidated` pushes through the shared decision.
  */
-import { createResource, createSignal, onCleanup, type Accessor } from 'solid-js'
+import { createEffect, createSignal, onCleanup, untrack, type Accessor } from 'solid-js'
 
+import { createCurrentSignal } from '../current-signal'
 import type { DevRuntimeService } from '../platform'
 import { createLatest } from '../polling'
 import { pushInvalidationDecision } from './status-cache'
@@ -50,7 +51,9 @@ export function createWorktreePaneContext(
   options: WorktreePaneContextOptions
 ): WorktreePaneContext {
   const { runtime } = options
-  const [worktree, setWorktree] = createSignal<WorktreeContext | undefined>()
+  // The panes' loads read the context they were just handed (`options.load` runs right after the
+  // write, and its reads call `worktree()` again), so an untracked read sees the latest write.
+  const [worktree, setWorktree] = createCurrentSignal<WorktreeContext>()
   const [version, setVersion] = createSignal(0)
   const contextLoad = createLatest()
   let loadedWorktreeId: string | undefined | null = null
@@ -122,9 +125,13 @@ export function createWorktreePaneContext(
     }
   }
 
-  // The source holds the worktree id, so a session switch re-resolves (and
-  // first clears) everything the pane holds.
-  createResource(
+  // A refresh waits for the load its own write starts. The effect below runs at the next flush,
+  // so until then `currentLoad` is still the previous load.
+  let onLoadStarted: (() => void) | undefined
+
+  // The compute holds the worktree id, so a session switch re-resolves (and
+  // first clears) everything the pane holds. Every change re-runs the load.
+  createEffect(
     () => ({
       worktreeId: options.worktreeId(),
       version: version(),
@@ -140,13 +147,24 @@ export function createWorktreePaneContext(
         setWorktree(undefined)
         options.reset()
       }
-      currentLoad = loadContext(isLatest, worktreeId)
-      return currentLoad
+      // The load reads the runtime as it is now; its state is already a dependency above.
+      currentLoad = untrack(() => loadContext(isLatest, worktreeId))
+      const started = onLoadStarted
+      onLoadStarted = undefined
+      started?.()
     }
   )
 
   async function refresh(): Promise<void> {
+    const started = new Promise<void>((resolve) => {
+      const earlier = onLoadStarted
+      onLoadStarted = () => {
+        earlier?.()
+        resolve()
+      }
+    })
     setVersion((current) => current + 1)
+    await started
     await currentLoad
   }
 

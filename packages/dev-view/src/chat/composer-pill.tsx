@@ -1,5 +1,6 @@
-import { ChevronDown } from 'lucide-solid'
-import { For, Show, type JSX } from 'solid-js'
+import { ChevronDown } from '@lucide/solid'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { PromptInputControl } from '@adea-ai/ui/components/composites/prompt-input'
 import {
   DropdownMenu,

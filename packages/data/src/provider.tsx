@@ -1,6 +1,15 @@
 import { workspaceStore } from '@adea-ai/state'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/solid-query'
-import { createEffect, createMemo, onCleanup, Show, type JSX, type ParentProps } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  Show,
+  untrack,
+  type ParentProps,
+} from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { type MaybeAccessor, resolveAccessor } from './accessor'
 import { setWorkspaceEventStreamStatus } from './event-stream-status'
@@ -69,15 +78,17 @@ function createWorkspaceQueryClient(): QueryClient {
   // its own client (`WorkspacePrincipalQueryProvider`).
   let recentWorkspaceIds: string[] = []
 
-  createEffect(() => {
-    const selectedWorkspaceId = workspaceStore.getState().selectedWorkspaceId
-    if (!selectedWorkspaceId) return
-    recentWorkspaceIds = retainRecentWorkspaceCache(
-      queryClient,
-      recentWorkspaceIds,
-      selectedWorkspaceId
-    )
-  })
+  createEffect(
+    () => workspaceStore.getState().selectedWorkspaceId,
+    (selectedWorkspaceId) => {
+      if (!selectedWorkspaceId) return
+      recentWorkspaceIds = retainRecentWorkspaceCache(
+        queryClient,
+        recentWorkspaceIds,
+        selectedWorkspaceId
+      )
+    }
+  )
 
   onCleanup(() => queryClient.clear())
 
@@ -114,14 +125,14 @@ export function WorkspacePrincipalQueryProvider(
     initialize?: (queryClient: QueryClient) => void
   }>
 ) {
-  let previousKey = principalScopeKey(resolveAccessor(props.identity))
-  const identityKey = createMemo(() => {
-    const key = principalScopeKey(resolveAccessor(props.identity))
-    if (key !== previousKey) {
-      previousKey = key
-      props.onIdentityChange?.()
-    }
-    return key
+  const identityKey = createMemo(() => principalScopeKey(resolveAccessor(props.identity)))
+  // The scope the children mount under starts at the mount's identity, so they mount with the
+  // provider, and then follows `identityKey` from an effect: the transition callback (which writes
+  // state) runs before the new client and its observers mount, and outside any computation.
+  const [scopeKey, setScopeKey] = createSignal<string | undefined>(untrack(identityKey))
+  createEffect(identityKey, (key, previous) => {
+    if (previous !== undefined && key !== previous) props.onIdentityChange?.()
+    setScopeKey(key)
   })
 
   // The outer client owns the bootstrap that the host reads to pick the active
@@ -160,10 +171,13 @@ export function WorkspacePrincipalQueryProvider(
 
   return (
     <Show when={enabled()} fallback={props.fallback}>
-      <Show when={identityKey()} keyed>
+      <Show when={scopeKey()} keyed>
         {(_identityKey) => {
           const queryClient = createWorkspaceQueryClient()
-          props.initialize?.(queryClient)
+          // Seeding is one-time per client: what `initialize` reads (the bootstrap, the
+          // identity) is copied into this client as it is at mount. A later identity remounts
+          // this branch with a new client, which seeds again.
+          untrack(() => props.initialize?.(queryClient))
           mirrorBootstrapToOuter(queryClient)
           return <QueryClientProvider client={queryClient}>{props.children}</QueryClientProvider>
         }}
@@ -208,48 +222,55 @@ export function useWorkspaceEventStream(
   // Callers build the header callback inline; reading it through the options
   // object keeps the subscription identity tied to the workspace rather than to
   // a render.
-  createEffect(() => {
-    if (!enabled()) return
-    const workspaceId = workspaceIdMemo()
-    const url = urlMemo()
-    // A connected stream keeps the authorization headers used for its current
-    // request. Reading this identity here makes a same-workspace sign-in or
-    // sign-out stop that stream and reconnect with the current headers.
-    const identity = identityMemo()
-    if (!workspaceId || !url) return
-    // The stream's own connect/drop diagnostics feed a status views read, so a transcript can
-    // say it is reconnecting instead of silently going stale. Only a stream that was live can
-    // drop: failed first attempts stay `connecting`, where the transcript's own read speaks.
-    setWorkspaceEventStreamStatus(workspaceId, 'connecting')
-    let stopping = false
-    let wasLive = false
-    const subscription = createWorkspaceEventSubscription({
-      headers: () => options.headers?.() ?? {},
-      queryClient,
-      selfUserId: () => identity ?? undefined,
-      // A restarted subscription (a workspace switch and back, a hidden
-      // document, a remount) resumes from the cursor it last held instead of
-      // starting cursorless at the head and losing what it missed.
-      storage: cursorStorageFor(queryClient, identity),
-      onAudienceChanged: () =>
-        workspaceStore.getState().invalidateConversationAudience(workspaceId),
-      onDiagnostic: ({ event }) => {
-        if (stopping) return
-        if (event === 'connected') {
-          wasLive = true
-          setWorkspaceEventStreamStatus(workspaceId, 'live')
-        } else if (event === 'disconnected' && wasLive)
-          setWorkspaceEventStreamStatus(workspaceId, 'reconnecting')
-      },
-      url,
-      workspaceId,
-    })
-    onCleanup(() => {
-      stopping = true
-      subscription.stop()
-      setWorkspaceEventStreamStatus(workspaceId, undefined)
-    })
-  })
+  createEffect(
+    () => {
+      if (!enabled()) return undefined
+      const workspaceId = workspaceIdMemo()
+      const url = urlMemo()
+      // A connected stream keeps the authorization headers used for its current
+      // request. Reading this identity here makes a same-workspace sign-in or
+      // sign-out stop that stream and reconnect with the current headers.
+      const identity = identityMemo()
+      if (!workspaceId || !url) return undefined
+      return { workspaceId, url, identity }
+    },
+    (target) => {
+      if (!target) return
+      const { workspaceId, url, identity } = target
+      // The stream's own connect/drop diagnostics feed a status views read, so a transcript can
+      // say it is reconnecting instead of silently going stale. Only a stream that was live can
+      // drop: failed first attempts stay `connecting`, where the transcript's own read speaks.
+      setWorkspaceEventStreamStatus(workspaceId, 'connecting')
+      let stopping = false
+      let wasLive = false
+      const subscription = createWorkspaceEventSubscription({
+        headers: () => options.headers?.() ?? {},
+        queryClient,
+        selfUserId: () => identity ?? undefined,
+        // A restarted subscription (a workspace switch and back, a hidden
+        // document, a remount) resumes from the cursor it last held instead of
+        // starting cursorless at the head and losing what it missed.
+        storage: cursorStorageFor(queryClient, identity),
+        onAudienceChanged: () =>
+          workspaceStore.getState().invalidateConversationAudience(workspaceId),
+        onDiagnostic: ({ event }) => {
+          if (stopping) return
+          if (event === 'connected') {
+            wasLive = true
+            setWorkspaceEventStreamStatus(workspaceId, 'live')
+          } else if (event === 'disconnected' && wasLive)
+            setWorkspaceEventStreamStatus(workspaceId, 'reconnecting')
+        },
+        url,
+        workspaceId,
+      })
+      return () => {
+        stopping = true
+        subscription.stop()
+        setWorkspaceEventStreamStatus(workspaceId, undefined)
+      }
+    }
+  )
 }
 
 /**

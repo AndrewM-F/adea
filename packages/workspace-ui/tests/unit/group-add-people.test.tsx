@@ -6,7 +6,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { GroupManageDialog } = await import('../../src/group-audience')
 const { groupAudienceCopy } = await import('../../src/group-audience-model')
 

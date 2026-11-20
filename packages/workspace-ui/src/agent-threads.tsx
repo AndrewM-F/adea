@@ -11,7 +11,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { statusDotVariants, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 
 import { AGENT_THREADS_OVERLAY_QUERY } from './agent-threads-layout'
 import {
@@ -143,13 +143,19 @@ export function AgentThreads(props: {
         : { state: 'unavailable' }
     )
   }
-  const refresh = async () => {
+  // The conversation a read is for. The effect below tracks it, so a new client or conversation
+  // reads again; a poll or a handler reads it as it is.
+  const conversation = () => ({
+    client: props.client,
+    workspaceId: props.workspaceId,
+    channelId: props.channelId,
+  })
+  const refresh = async (input = conversation()) => {
     const current = ++epoch
-    const workspaceId = props.workspaceId
-    const channelId = props.channelId
+    const { client, workspaceId, channelId } = input
     if (!workspaceId || !channelId) return
     try {
-      const response = await props.client.getChannelLeadTurns(workspaceId, channelId, {
+      const response = await client.getChannelLeadTurns(workspaceId, channelId, {
         limit: RECENT_TURNS,
       })
       if (current !== epoch) return
@@ -164,19 +170,14 @@ export function AgentThreads(props: {
     const value = read()
     return value.state === 'ready' && value.stale === true
   }
-  createEffect(() => {
-    void props.workspaceId
-    void props.channelId
-    setRead({ state: 'loading' })
-    void refresh()
-  })
+
   const turns = () => {
     const value = read()
     return value.state === 'ready' ? value.turns : []
   }
   const turn = () => turns()[0] ?? null
-  const openInDev = (sessionId: string) => (
-    <Button size="sm" variant="outline" onClick={() => props.onOpenSession?.(sessionId)}>
+  const openInDev = (sessionId: () => string) => (
+    <Button size="sm" variant="outline" onClick={() => props.onOpenSession?.(sessionId())}>
       Open in Dev
     </Button>
   )
@@ -217,18 +218,17 @@ export function AgentThreads(props: {
   // Each child keeps one rendered thread across polls: the list is keyed by delegation id, and
   // a thread reads its row by id, so a refresh updates it in place (its draft, retry id and
   // stream survive) instead of recreating it.
-  const childIds = createMemo(() => childRows().map(({ row }) => row.delegationId), [], {
+  const childIds = createMemo(() => childRows().map(({ row }) => row.delegationId), {
     equals: (a, b) => a.length === b.length && a.every((id, index) => id === b[index]),
   })
   const childRow = (delegationId: string) =>
     childRows().find(({ row }) => row.delegationId === delegationId)
-  const [tab, setTab] = createSignal('lead')
   // A new turn opens on Octy; a re-read of the same turn keeps the open tab, and a tab whose job
   // is gone falls back to Octy.
   const turnIntent = createMemo(() => turn()?.intentId)
-  createEffect(() => {
+  const [tab, setTab] = createSignal(() => {
     void turnIntent()
-    setTab('lead')
+    return 'lead'
   })
   const selectedTab = () =>
     tab() === 'lead' || childRows().some(({ row }) => row.delegationId === tab()) ? tab() : 'lead'
@@ -257,22 +257,41 @@ export function AgentThreads(props: {
   // started from the composer (which this panel is not told about) still shows up on its own.
   // A view kept mounted behind another one does not poll; showing it again reads at once.
   const active = useViewActive()
-  createEffect(() => {
-    if (!active()) return
-    const timer = setInterval(() => void refresh(), live() ? 5_000 : 15_000)
-    onCleanup(() => clearInterval(timer))
+  const pollMs = createMemo(() => (active() ? (live() ? 5_000 : 15_000) : undefined))
+  createEffect(pollMs, (ms) => {
+    if (ms === undefined) return
+    const timer = setInterval(() => void refresh(), ms)
+    return () => clearInterval(timer)
   })
-  createEffect(on(active, (shown) => shown && void refresh(), { defer: true }))
+  // A new conversation (or client) starts over from loading; the same one shown again after
+  // being kept hidden re-reads in place.
+  let previous: { input: ReturnType<typeof conversation>; shown: boolean } | undefined
+  createEffect(
+    () => ({ input: conversation(), shown: active() }),
+    (next) => {
+      const last = previous
+      previous = next
+      const sameConversation =
+        last !== undefined &&
+        last.input.client === next.input.client &&
+        last.input.workspaceId === next.input.workspaceId &&
+        last.input.channelId === next.input.channelId
+      if (!sameConversation) {
+        setRead({ state: 'loading' })
+        void refresh(next.input)
+      } else if (next.shown && !last.shown) void refresh(next.input)
+    }
+  )
   // Back online, read at once rather than waiting out the poll.
   const reconnect = () => void refresh()
-  onMount(() => {
+  onSettled(() => {
     window.addEventListener('online', reconnect)
-    onCleanup(() => window.removeEventListener('online', reconnect))
+    return () => window.removeEventListener('online', reconnect)
   })
   // Over the conversation (narrow windows) Threads takes focus when it opens and Escape
   // closes it; the shell returns focus to the toggle. Beside the conversation it stays put.
   let panel: HTMLElement | undefined
-  onMount(() => {
+  onSettled(() => {
     if (overlaid()) panel?.focus()
   })
   const closeOnEscape = (event: KeyboardEvent) => {
@@ -288,7 +307,7 @@ export function AgentThreads(props: {
       ref={(element) => (panel = element)}
       class="workspace-threads"
       aria-label="Threads"
-      tabIndex={-1}
+      tabindex={-1}
       onKeyDown={closeOnEscape}
     >
       {/* The top bar's threads toggle collapses this panel; Escape closes it as an overlay. */}
@@ -418,7 +437,7 @@ export function AgentThreads(props: {
                         <span class="text-sm font-medium">Octy</span>
                         <Badge variant="outline">{turnStateLabel(current())}</Badge>
                         <Show when={props.onOpenSession && current().runtimeSessionId}>
-                          {(sessionId) => openInDev(sessionId())}
+                          {(sessionId) => openInDev(sessionId)}
                         </Show>
                       </div>
                       <Show when={current().dispatchId}>
@@ -535,7 +554,7 @@ export function AgentThreads(props: {
                             <span class="text-sm">Turn {turns().length - 1 - index()}</span>
                             <Badge variant="outline">{turnStateLabel(earlier)}</Badge>
                             <Show when={props.onOpenSession && earlier.runtimeSessionId}>
-                              {(sessionId) => openInDev(sessionId())}
+                              {(sessionId) => openInDev(sessionId)}
                             </Show>
                           </li>
                         )}

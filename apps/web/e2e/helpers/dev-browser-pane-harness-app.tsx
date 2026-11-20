@@ -1,6 +1,6 @@
 import './harness.css'
-import { createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { createSignal, Loading } from 'solid-js'
+import { render } from '@solidjs/web'
 
 import {
   applyAppearanceFontSettings,
@@ -1046,7 +1046,10 @@ dispose = render(() => {
           />
         </Sheet>
       ) : (
-        <BrowserPane context={utilityContext} />
+        // Inside a Loading boundary, as the utility host mounts it: the pane's reads are async.
+        <Loading fallback={null}>
+          <BrowserPane context={utilityContext} />
+        </Loading>
       )}
     </>
   )

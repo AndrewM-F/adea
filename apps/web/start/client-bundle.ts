@@ -32,28 +32,35 @@ export const entryFoundationGroups = [
     name: 'boot',
     modules: [
       /\/apps\/web\/src\/lib\/desktop-bridge\.ts$/,
-      /\/apps\/web\/src\/start\/(?:client\.tsx|routeTree\.gen\.ts|router\.tsx|search-codec\.mjs)$/,
+      // Not client.tsx: the entry module stays in the entry chunk, so boot is never the entry itself
+      // and the chunks that import boot never import the entry back.
+      /\/apps\/web\/src\/start\/(?:routeTree\.gen\.ts|router\.tsx|search-codec\.mjs)$/,
       BOOT_PAGE_ROUTE_MODULES,
       // The root route's own imports. Left out, they stay in the entry chunk, which imports boot
       // while boot imports them back.
-      /\/apps\/web\/src\/lib\/product\.ts$/,
+      /\/apps\/web\/src\/lib\/(?:native-history|product)\.ts$/,
+      // The document head the root route renders: Solid Router 2's HeadContent and the theme script.
+      /\/node_modules\/@adea-ai\/ui\/src\/lib\/safe-script\.ts$/,
+      /\/node_modules\/@adea-ai\/ui\/src\/components\/theme\/(?:script-projection|theme-script)\.ts$/,
+      /\/node_modules\/@adea-ai\/themes\/dist\/theme-token-projection-script\.js$/,
+      /\/node_modules\/@adea-ai\/app-framework\/src\/appearance\/legacy-imported-theme-token-projection\.ts$/,
       /\/apps\/web\/src\/start\/globals\.css$/,
       /\/node_modules\/@adea-ai\/ui\/src\/styles\/fonts\.css$/,
       /\/node_modules\/@adea-ai\/ui\/src\/components\/ui\/text-link\/text-link\.tsx$/,
       /\/node_modules\/@adea-ai\/ui\/src\/components\/ui\/typography\/typography\.tsx$/,
       /\/node_modules\/@solidjs\/meta\/dist\/index\.jsx$/,
       /\/node_modules\/@tanstack\/history\/dist\/esm\/index\.js$/,
-      /\/node_modules\/@tanstack\/router-core\/dist\/esm\/(?:await-signal\.js|invariant\.js|link\.js|load-client\.js|load-server\.js|new-process-route-tree\.js|not-found\.js|path\.js|qss\.js|redirect\.js|rewrite\.js|root\.js|route\.js|router\.js|scroll-restoration\.js|searchParams\.js|sieve-cache\.js|stores\.js|utils\.js)$/,
+      /\/node_modules\/@tanstack\/router-core\/dist\/esm\/(?:await-signal\.js|invariant\.js|link\.js|load-client\.js|load-server\.js|new-process-route-tree\.js|not-found\.js|path\.js|qss\.js|redirect\.js|rewrite\.js|root\.js|route\.js|router\.js|manifest\.js|scroll-restoration\.js|searchParams\.js|sieve-cache\.js|stores\.js|utils\.js)$/,
       /\/node_modules\/@tanstack\/router-core\/dist\/esm\/scroll-restoration-script\/client\.js$/,
       /\/node_modules\/@tanstack\/router-core\/dist\/esm\/ssr\/(?:bodyScripts\.js|ssr-match-id\.js)$/,
       /\/node_modules\/@tanstack\/router-core\/dist\/esm\/ssr\/serializer\/(?:RawStream\.js|RawStreamJSONPlugin\.js|RawStreamRPCPlugin\.js|ShallowErrorPlugin\.js|makeSerovalPlugin\.js|rawStreamCodec\.js|seroval-plugins\.js|transformer\.js)$/,
-      /\/node_modules\/@tanstack\/solid-router\/dist\/source\/(?:Asset\.jsx|CatchBoundary\.jsx|ClientOnly\.jsx|Match\.jsx|Matches\.jsx|RouterProvider\.jsx|SafeFragment\.jsx|ScriptOnce\.jsx|Scripts\.jsx|Transitioner\.jsx|fileRoute\.js|lazyRouteComponent\.jsx|link\.jsx|matchContext\.jsx|nonRouteComponentContext\.jsx|not-found\.jsx|renderRouteNotFound\.jsx|route\.jsx|router\.js|routerContext\.jsx|routerStores\.js|scroll-restoration\.jsx|useLoaderData\.jsx|useLoaderDeps\.jsx|useMatch\.jsx|useNavigate\.jsx|useParams\.jsx|useRouteContext\.js|useRouter\.jsx|useSearch\.jsx|utils\.js)$/,
+      /\/node_modules\/@tanstack\/solid-router\/dist\/source\/(?:Asset\.jsx|CatchBoundary\.jsx|ClientOnly\.jsx|HeadContent\.jsx|flightData\.js|headContentUtils\.jsx|observe\.js|registryTransfer\.js|Match\.jsx|Matches\.jsx|RouterProvider\.jsx|SafeFragment\.jsx|ScriptOnce\.jsx|Scripts\.jsx|Transitioner\.jsx|fileRoute\.js|lazyRouteComponent\.jsx|link\.jsx|matchContext\.jsx|nonRouteComponentContext\.jsx|not-found\.jsx|renderRouteNotFound\.jsx|route\.jsx|router\.js|routerContext\.jsx|routerStores\.js|scroll-restoration\.jsx|useLoaderData\.jsx|useLoaderDeps\.jsx|useMatch\.jsx|useNavigate\.jsx|useParams\.jsx|useRouteContext\.js|useRouter\.jsx|useSearch\.jsx|utils\.js)$/,
       /\/node_modules\/@tanstack\/solid-start-client\/dist\/esm\/(?:StartClient\.js|hydrateStart\.js)$/,
       /\/node_modules\/@tanstack\/start-client-core\/dist\/esm\/(?:constants\.js|empty-plugin-adapters\.js|getDefaultSerovalPlugins\.js|getStartOptions\.js)$/,
       /\/node_modules\/@tanstack\/start-client-core\/dist\/esm\/client\/(?:ServerFunctionSerializationAdapter\.js|hydrateStart\.js)$/,
       /\/node_modules\/@tanstack\/start-client-core\/dist\/esm\/client-rpc\/(?:createClientRpc\.js|frame-decoder\.js|serverFnFetcher\.js)$/,
       /\/node_modules\/seroval-plugins\/dist\/(?:dev\/)?web(?:-[\w-]+)?\.js$/,
-      /\/node_modules\/seroval\/dist\/(?:dev\/)?index\.js$/,
+      /\/node_modules\/seroval\/dist\/(?:dev\/)?[\w-]+\.js$/,
       /\/packages\/spatial\/(?:dist\/(?:index|manifests|telemetry)\.js|src\/(?:index|manifests|telemetry)\.ts)$/,
     ],
   },
@@ -89,7 +96,7 @@ export const entryFoundationGroups = [
       /\/node_modules\/@adea-ai\/app-framework\/src\/appearance\/(?:appearance-host\.tsx|appearance-preferences\.ts|custom-theme-library\.ts)$/,
       /\/node_modules\/@adea-ai\/ui\/src\/components\/theme\/(?:theme-catalogue-source\.ts|theme-context\.ts|theme-document-core\.ts|theme-persistence\.ts|theme-provider-core\.tsx|theme-provider-lazy\.tsx|theme-provider-value\.ts|theme-state-core\.ts)$/,
       /\/node_modules\/@adea-ai\/ui\/src\/lib\/(?:accent-presets\.ts|appearance-font-settings\.ts|font-catalog\.ts|font-zoom\.ts|preference-store\.ts|theme-engine-light\.ts|theme-engine\.ts|theme-surface\.ts)$/,
-      /\/node_modules\/lucide-solid\/dist\/source\/icons\/(?:music-2\.jsx|music\.jsx)$/,
+      /\/node_modules\/@lucide\/solid\/dist\/source\/icons\/(?:music-2\.jsx|music\.jsx)$/,
       /\/packages\/app-core\/dist\/workspace-scene\.js$/,
       /\/packages\/audio\/src\/(?:config\.ts|controller\.ts|sound\.tsx)$/,
       /\/packages\/spatial\/(?:dist\/scene-spawn\.js|src\/scene-spawn\.ts)$/,
@@ -320,14 +327,14 @@ export const clientCodeSplitting = {
     // the measured graphs.
     {
       name: 'nav',
-      test: /lucide-solid\/dist\/source\/icons\/(check|chevron-down|chevron-right|chevron-up|square|arrow-left|arrow-right|arrow-down|plus|sliders-horizontal)\.jsx$/,
+      test: /@lucide\/solid\/dist\/source\/icons\/(check|chevron-down|chevron-right|chevron-up|square|arrow-left|arrow-right|arrow-down|plus|sliders-horizontal)\.jsx$/,
       minShareCount: 2,
     },
     // These shared cold-pane glyphs can share their factory and
     // module boilerplate while remaining outside the startup graph.
     {
       name: 'shared-lazy-icons',
-      test: /lucide-solid\/dist\/source\/icons\/(archive|arrow-up|pin|pin-off|folder-input|book-open|bot|download|external-link|file-text|message-square|lock-keyhole|mic|pencil|play|rotate-ccw|square-terminal|upload|copy|file|trash|eye-off|shield-check|git-commit-horizontal|git-pull-request|grip-vertical|monitor|ellipsis|file-down|file-image|mouse-pointer-click)\.jsx$/,
+      test: /@lucide\/solid\/dist\/source\/icons\/(archive|arrow-up|pin|pin-off|folder-input|book-open|bot|download|external-link|file-text|message-square|lock-keyhole|mic|pencil|play|rotate-ccw|square-terminal|upload|copy|file|trash|eye-off|shield-check|git-commit-horizontal|git-pull-request|grip-vertical|monitor|ellipsis|file-down|file-image|mouse-pointer-click)\.jsx$/,
       includeDependenciesRecursively: false,
       minShareCount: 2,
     },

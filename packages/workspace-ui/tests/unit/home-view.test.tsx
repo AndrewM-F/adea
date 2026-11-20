@@ -3,7 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { HomeView } = await import('../../src/home-view')
 const { globalWorkspaceRailSlots } = await import('../../src/global-workspace-rail')
 const { HOME_SETTINGS_STORAGE_KEY, defaultHomeSettings, homeColumns, readHomeSettings } =

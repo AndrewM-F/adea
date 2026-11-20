@@ -17,7 +17,7 @@ if (!process.argv.includes('--ui-source') || !uiSource)
 const root = resolve(import.meta.dirname, '..')
 const resolveBuildDependency = createRequire(join(root, 'packages/dev-view/package.json'))
 const { createServer } = await import(resolveBuildDependency.resolve('vite'))
-const { default: solid } = await import(resolveBuildDependency.resolve('vite-plugin-solid'))
+const { default: solid } = await import(resolveBuildDependency.resolve('@solidjs/vite-plugin'))
 const temporary = realpathSync(mkdtempSync(join(tmpdir(), 'adea-transcript-scroll-')))
 const scope = { accountId: 'account-a', workspaceId: 'workspace-a', runtimeNodeId: 'node-a' }
 const log = createSessionEventLog({ dataDir: temporary, scope })
@@ -66,7 +66,7 @@ try {
     join(temporary, 'fixture.tsx'),
     `
 import { createSignal, For } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { MessageScroller } from './message-scroller'
 import { createRuntimeHistoryLoader } from ${JSON.stringify(join(root, 'packages/dev-view/src/chat/model/history.ts'))}
 import { createTranscriptAccumulator, acceptRuntimeEvent } from ${JSON.stringify(join(root, 'packages/dev-view/src/chat/model/transcript.ts'))}
@@ -154,12 +154,12 @@ html, body, #root { margin: 0; height: 600px; font-family: sans-serif; }
       },
       solid(),
     ],
-    optimizeDeps: { exclude: ['@adea-ai/ui', 'lucide-solid'] },
+    optimizeDeps: { exclude: ['@adea-ai/ui', '@lucide/solid'] },
     resolve: {
       dedupe: ['solid-js'],
       alias: [
         {
-          find: /^lucide-solid$/,
+          find: /^@lucide\/solid$/,
           replacement: join(root, 'apps/web/start/lucide-solid-dev-shim.jsx'),
         },
       ],

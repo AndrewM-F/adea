@@ -6,7 +6,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
-import { CircleArrowUp, GripVertical } from 'lucide-solid'
+import { CircleArrowUp, GripVertical } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 
 import type { HarnessAccountRow } from './connections-model'
@@ -29,13 +29,19 @@ export function HarnessAccountsList(props: {
   const [over, setOver] = createSignal<string>()
   const [announcement, setAnnouncement] = createSignal('')
 
-  const announce = (id: string) => {
-    const index = ordered().findIndex((row) => row.harnessId === id)
-    const row = ordered()[index]
-    if (row)
-      setAnnouncement(
-        `${row.displayName} moved to position ${index + 1} of ${ordered().length}${index === 0 ? ', now the default' : ''}.`
-      )
+  // Announces the place a move gives a row. The order read back right after the move is still the
+  // old one (a read sees a write only after the flush), so the new place is worked out from the
+  // order before the move: the moved row lands just before `before`, or last without one.
+  const announce = (list: readonly HarnessAccountRow[], id: string, before: string | undefined) => {
+    const row = list.find((candidate) => candidate.harnessId === id)
+    if (!row) return
+    const rest = list.filter((candidate) => candidate.harnessId !== id)
+    const at =
+      before === undefined ? -1 : rest.findIndex((candidate) => candidate.harnessId === before)
+    const index = at === -1 ? rest.length : at
+    setAnnouncement(
+      `${row.displayName} moved to position ${index + 1} of ${list.length}${index === 0 ? ', now the default' : ''}.`
+    )
   }
   // Moves among the rows on screen: a harness that is not installed here never takes a place.
   const nudge = (id: string, direction: -1 | 1) => {
@@ -43,8 +49,9 @@ export function HarnessAccountsList(props: {
     const index = list.findIndex((row) => row.harnessId === id)
     const target = index + direction
     if (index === -1 || target < 0 || target >= list.length) return
-    store().move(id, direction === -1 ? list[target]!.harnessId : list[target + 1]?.harnessId)
-    announce(id)
+    const before = direction === -1 ? list[target]!.harnessId : list[target + 1]?.harnessId
+    store().move(id, before)
+    announce(list, id, before)
     queueMicrotask(() =>
       document.querySelector<HTMLElement>(`[data-harness-handle="${id}"]`)?.focus()
     )
@@ -57,8 +64,8 @@ export function HarnessAccountsList(props: {
           {(row, index) => (
             <li
               data-harness-id={row.harnessId}
-              data-default={index() === 0 || undefined}
-              data-drop-target={over() === row.harnessId || undefined}
+              data-default={index() === 0 ? 'true' : undefined}
+              data-drop-target={over() === row.harnessId ? 'true' : undefined}
               class="flex flex-col data-[drop-target]:bg-muted/60"
               onDragOver={(event) => {
                 if (dragging() === undefined || dragging() === row.harnessId) return
@@ -72,8 +79,9 @@ export function HarnessAccountsList(props: {
                 setDragging(undefined)
                 setOver(undefined)
                 if (id === undefined || id === row.harnessId) return
+                const list = ordered()
                 store().move(id, row.harnessId)
-                announce(id)
+                announce(list, id, row.harnessId)
               }}
             >
               <div class="flex flex-wrap items-center gap-3 p-3 sm:flex-nowrap">
@@ -160,8 +168,9 @@ export function HarnessAccountsList(props: {
                       variant="ghost"
                       aria-label={`Make ${row.displayName} the default`}
                       onClick={() => {
+                        const list = ordered()
                         store().makeDefault(row.harnessId)
-                        announce(row.harnessId)
+                        announce(list, row.harnessId, list[0]?.harnessId)
                       }}
                     >
                       Make default

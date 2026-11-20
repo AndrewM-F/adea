@@ -5,7 +5,8 @@
 // transcript gives. A question the host marked answerable opens for an answer when the
 // host passes `onAnswerQuestion`; any other stays read-only. The usage the turn reported
 // sits where a composer would.
-import { createMemo, Show, type JSX } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { Chat, ChatEmpty } from '@adea-ai/ui/components/composites/chat'
 import { Trace, TraceLine } from '@adea-ai/ui/components/ui/trace'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'

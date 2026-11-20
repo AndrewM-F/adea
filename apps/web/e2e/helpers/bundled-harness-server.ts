@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import tailwindcss from '@tailwindcss/postcss'
 import { build, type InlineConfig, type Manifest, type Plugin } from 'vite'
-import solid from 'vite-plugin-solid'
+import solid from '@solidjs/vite-plugin'
 
 import { PUBLIC_ENV_NAMES } from '../../start/client-policy.mjs'
 import { solidPlugins } from '../../start/solid-compile'

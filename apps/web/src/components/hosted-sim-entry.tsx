@@ -1,4 +1,5 @@
-import { createMemo, createResource, createSignal, Show, onCleanup, onMount } from 'solid-js'
+import { createAsyncResource } from '../lib/async-resource'
+import { createMemo, createSignal, Show, onCleanup, onSettled } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import { useWorkspaceState } from '@adea-ai/state'
 import {
@@ -47,21 +48,17 @@ export function HostedSimEntry(props: {
   })
   const shownScene = whileShown(() => props.scene ?? 'home')
   // One launch per scene and per character it was shown with.
-  const launch = createMemo(
-    () => ({ scene: shownScene(), character: shownCharacter() }),
-    undefined,
-    {
-      equals: (previous, next) =>
-        previous?.scene === next.scene && previous?.character === next.character,
-    }
-  )
+  const launch = createMemo(() => ({ scene: shownScene(), character: shownCharacter() }), {
+    equals: (previous, next) =>
+      previous?.scene === next.scene && previous?.character === next.character,
+  })
   const [isOnline, setIsOnline] = createSignal(
     typeof navigator === 'undefined' || navigator.onLine !== false
   )
   // Read through `.latest`: a re-check (back online, Try again) keeps the configuration shown
   // instead of suspending the boundary around the sim, which took the whole surface out. Only the
   // first read, with nothing to show, suspends.
-  const [configuration, { refetch }] = createResource(
+  const [configuration, { refetch }] = createAsyncResource(
     () => isOnline() && client(),
     async (
       api
@@ -114,7 +111,7 @@ export function HostedSimEntry(props: {
     window.addEventListener('message', message, { capture: true })
     onCleanup(() => window.removeEventListener('message', message, { capture: true }))
   }
-  onMount(() => {
+  onSettled(() => {
     // Moving a live iframe destroys its browsing context in Chromium. The
     // controller intentionally refuses ready replays, so replace the component
     // and obtain a fresh grant instead of replaying a consumed launch code.
@@ -142,16 +139,14 @@ export function HostedSimEntry(props: {
     const observer = new MutationObserver(watchFrames)
     if (container) observer.observe(container, { childList: true, subtree: true })
     watchFrames()
-    onCleanup(() => {
-      observer.disconnect()
-      for (const [element, loaded] of frames) element.removeEventListener('load', loaded)
-    })
     window.addEventListener('online', online)
     window.addEventListener('offline', offline)
-    onCleanup(() => {
+    return () => {
+      observer.disconnect()
+      for (const [element, loaded] of frames) element.removeEventListener('load', loaded)
       window.removeEventListener('online', online)
       window.removeEventListener('offline', offline)
-    })
+    }
   })
   return (
     <div

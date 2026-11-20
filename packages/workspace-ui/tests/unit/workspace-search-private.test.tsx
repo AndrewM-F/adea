@@ -5,7 +5,7 @@ import type { TaskSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { WorkspaceSearchDialog } = await import('../../src/workspace-utility-dialogs')

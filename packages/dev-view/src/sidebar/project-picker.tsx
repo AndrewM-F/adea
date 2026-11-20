@@ -48,7 +48,7 @@ import {
   FolderPlus,
   Globe,
   Plus,
-} from 'lucide-solid'
+} from '@lucide/solid'
 import {
   For,
   Show,
@@ -56,10 +56,10 @@ import {
   createMemo,
   createSignal,
   onCleanup,
-  onMount,
+  onSettled,
   untrack,
-  type JSX,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { buildDevCommand } from '../browser/command'
 import { GitHubMark, GitLabMark } from './forge-marks'
@@ -215,7 +215,7 @@ function RemoteMark(props: { remote: PickerRemote }) {
 
 export function ProjectPicker(props: ProjectPickerProps) {
   const [view, setView] = createSignal<View>('sources')
-  const [query, setQuery] = createSignal(props.initialQuery ?? '')
+  const [query, setQuery] = createSignal(untrack(() => props.initialQuery ?? ''))
   const [highlighted, setHighlighted] = createSignal('')
   const [folders, setFolders] = createSignal<Listing<ScanBookmarkRow>>({ status: 'loading' })
   const [repositoryListings, setRepositoryListings] = createSignal<
@@ -331,7 +331,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
     if (!disposed) setDiscovered(found)
   }
 
-  onMount(() => {
+  onSettled(() => {
     void loadFolders()
     void discover()
   })
@@ -349,9 +349,8 @@ export function ProjectPicker(props: ProjectPickerProps) {
   })
   // Fetch whenever the directory part of the query changes; typing within it only filters.
   const browseDirectory = createMemo(() => (isBrowsing() ? browsePath().directoryPath : undefined))
-  createEffect(() => {
-    const directoryPath = browseDirectory()
-    if (directoryPath !== undefined) void loadDirectory(directoryPath)
+  createEffect(browseDirectory, (directoryPath) => {
+    if (directoryPath !== undefined) void untrack(() => loadDirectory(directoryPath))
   })
 
   /**
@@ -716,7 +715,10 @@ export function ProjectPicker(props: ProjectPickerProps) {
         value={query()}
         onValueChange={(value) => {
           // A path pasted from Finder or a shell replaces what was typed (T3's resolvePastedPath).
-          setQuery(view() === 'sources' ? resolvePastedPath(query(), value) : value)
+          // The input can report a value from its own effect, so the reads are point-in-time.
+          setQuery(
+            untrack(() => (view() === 'sources' ? resolvePastedPath(query(), value) : value))
+          )
           setMoved(false)
           setError('')
         }}
@@ -727,7 +729,7 @@ export function ProjectPicker(props: ProjectPickerProps) {
         ref={(element: HTMLInputElement) => (input = element)}
         onKeyDown={onKeyDown}
       />
-      <CommandList class="max-h-96" label="Add project">
+      <CommandList class="max-h-96" aria-label="Add project">
         {/* T3's Directories group: ".." then the folders matching the typed segment. */}
         <Show when={isBrowsing()}>
           <CommandGroup heading="Directories">

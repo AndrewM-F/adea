@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup, type Accessor } from 'solid-js'
+import { createEffect, createSignal, onCleanup, untrack, type Accessor } from 'solid-js'
 
 /**
  * One side sheet at a time. Runtime resources, Appearance and Customize Home each dock a sheet on
@@ -11,22 +11,20 @@ const [holder, setHolder] = createSignal<symbol>()
 
 export function exclusiveSideSheet(open: Accessor<boolean>, close: () => void): void {
   const id = Symbol('side-sheet')
+  // Each effect tracks only its own trigger; the other value is a deliberate
+  // point-in-time check, so it is read untracked.
+  createEffect(open, (isOpen) => {
+    if (isOpen) setHolder(id)
+    else if (untrack(holder) === id) setHolder(undefined)
+  })
   createEffect(
-    on(open, (isOpen) => {
-      if (isOpen) setHolder(id)
-      else if (holder() === id) setHolder(undefined)
-    })
-  )
-  createEffect(
-    on(
-      holder,
-      (current) => {
-        if (current !== undefined && current !== id && open()) close()
-      },
-      { defer: true }
-    )
+    holder,
+    (current) => {
+      if (current !== undefined && current !== id && untrack(open)) close()
+    },
+    { defer: true }
   )
   onCleanup(() => {
-    if (holder() === id) setHolder(undefined)
+    if (untrack(holder) === id) setHolder(undefined)
   })
 }

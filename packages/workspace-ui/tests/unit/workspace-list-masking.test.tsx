@@ -12,7 +12,7 @@ import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { AgentRoster } = await import('../../src/agent-roster')
 const { TaskBoard } = await import('../../src/task-board')

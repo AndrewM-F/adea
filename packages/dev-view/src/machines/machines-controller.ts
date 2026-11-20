@@ -16,6 +16,7 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { createSignal, onCleanup } from 'solid-js'
 
+import { createCurrentSignal } from '../current-signal'
 import { createShownResource, sameKey } from '../shown-resource'
 import { executeDevUtilityCommand, readDevUtilityCommand } from '../utility-command'
 import {
@@ -73,7 +74,8 @@ export function createMachinesController(readContext: DevUtilityContextReader) {
   }
 
   const [tick, setTick] = createSignal(0)
-  const [busy, setBusy] = createSignal(false)
+  // Read by the double-submit guard right after an action in the same frame set it.
+  const [busy, setBusy] = createCurrentSignal(false)
   const [actionError, setActionError] = createSignal<string | undefined>()
   const [add, setAdd] = createSignal<AddStep>(IDLE)
   const [gitByRoot, setGitByRoot] = createSignal<Record<string, MachineGitStatus | string>>({})

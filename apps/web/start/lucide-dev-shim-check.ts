@@ -8,14 +8,14 @@ export interface LucideImportRequirement {
   names: string[]
 }
 
-/** The named `lucide-solid` icons each linked shared UI module needs from the dev shim. */
+/** The named `@lucide/solid` icons each linked shared UI module needs from the dev shim. */
 export function lucideImportRequirements(linked: LinkedImport[]): LucideImportRequirement[] {
   const imports = new Map<string, Set<string>>()
   for (const { file, selection } of linked) {
     if (selection.kind === 'all' || selection.kind === 'side-effect') {
       const reason = selection.kind === 'all' ? 'opaque or namespace' : 'side-effect-only'
       throw new Error(
-        `[adea-lucide-dev-shim] ${reason} runtime import of 'lucide-solid' in ${file}; use named icon imports so the dev shim can be checked without loading the full catalogue`
+        `[adea-lucide-dev-shim] ${reason} runtime import of '@lucide/solid' in ${file}; use named icon imports so the dev shim can be checked without loading the full catalogue`
       )
     }
     if (selection.kind !== 'named') continue
@@ -37,7 +37,7 @@ export function missingLucideDevShimExports(
   for (const statement of shim.program.body) {
     if (
       statement.type !== 'ExportNamedDeclaration' ||
-      !statement.source?.value.startsWith('lucide-solid/icons/')
+      !statement.source?.value.startsWith('@lucide/solid/icons/')
     )
       continue
     for (const element of statement.specifiers) {
@@ -83,7 +83,7 @@ export function assertLucideDevShimCoverage(
 const lucideDevShimPath = (webRoot: string) => resolve(webRoot, 'start/lucide-solid-dev-shim.jsx')
 
 /**
- * The dev server aliases `lucide-solid` to the curated shim, so every icon the
+ * The dev server aliases `@lucide/solid` to the curated shim, so every icon the
  * linked shared UI graph names must be one of its exports. Builds use the real
  * package and skip the check.
  */
@@ -91,7 +91,7 @@ export function lucideDevShimCheck(webRoot: string) {
   return async ({ command, repositoryRoot, linkedImports }: GraphCheckContext) => {
     if (command !== 'serve') return
     assertLucideDevShimCoverage(
-      lucideImportRequirements(await linkedImports('lucide-solid')),
+      lucideImportRequirements(await linkedImports('@lucide/solid')),
       readFileSync(lucideDevShimPath(webRoot), 'utf8'),
       repositoryRoot
     )

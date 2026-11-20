@@ -12,7 +12,8 @@
 // closed with the integration gap. All copy uses shared primitives so
 // keyboard, focus, screen-reader, zoom, and reduced-motion behavior comes
 // from the design system, not local markup.
-import { For, Show, createUniqueId, type JSX } from 'solid-js'
+import { For, Show, createUniqueId } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'

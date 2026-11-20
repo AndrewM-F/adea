@@ -1,5 +1,16 @@
-import { createEffect, createMemo, createRoot, type Accessor } from 'solid-js'
-import { createStore, reconcile } from 'solid-js/store'
+import {
+  createEffect,
+  createMemo,
+  createRoot,
+  createStore,
+  deep,
+  getOwner,
+  reconcile,
+  runWithOwner,
+  snapshot,
+  type Accessor,
+  type Owner,
+} from 'solid-js'
 import type { SidebarGroupMode, WorkspaceViewMode } from '@adea-ai/types'
 
 /** The workspace sidebar's grouping of the active workspace (ADR 0011). */
@@ -85,8 +96,14 @@ export { wideViewportAtLoad }
 
 function initialState(): WorkspaceState {
   // `set` writes a shallow merge into the Solid store, matching the previous
-  // store's set semantics for every action below.
-  const set = (partial: Partial<WorkspaceState>) => setStore(partial)
+  // store's set semantics for every action below. Solid 2 applies store writes
+  // on the next flush, so an action that derives its write from the current
+  // state reads it from the setter's draft, which already holds writes queued
+  // earlier in the same tick.
+  const set = (partial: Partial<WorkspaceState>) =>
+    setStore((draft) => {
+      Object.assign(draft, partial)
+    })
 
   return {
     cameraViewMode: 'orthographic',
@@ -106,18 +123,21 @@ function initialState(): WorkspaceState {
     devFocusMode: false,
     drafts: {},
     conversationAudienceEpochs: {},
-    invalidateConversationAudience: (workspaceId) => {
-      const conversationAudienceEpochs = {
-        ...state.conversationAudienceEpochs,
-        [workspaceId]: (state.conversationAudienceEpochs[workspaceId] ?? 0) + 1,
-      }
-      // During bootstrap the active workspace is resolved by the provider while
-      // the explicit workspace selection is still null. One write, so a reader
-      // never sees the new epoch beside the replaced audience's selection.
-      if (state.selectedWorkspaceId === workspaceId || state.selectedWorkspaceId === null)
-        set({ conversationAudienceEpochs, selectedChannelId: null, threadRootMessageId: null })
-      else set({ conversationAudienceEpochs })
-    },
+    invalidateConversationAudience: (workspaceId) =>
+      // One write, so a reader never sees the new epoch beside the replaced
+      // audience's selection.
+      setStore((draft) => {
+        draft.conversationAudienceEpochs = {
+          ...draft.conversationAudienceEpochs,
+          [workspaceId]: (draft.conversationAudienceEpochs[workspaceId] ?? 0) + 1,
+        }
+        // During bootstrap the active workspace is resolved by the provider while
+        // the explicit workspace selection is still null.
+        if (draft.selectedWorkspaceId === workspaceId || draft.selectedWorkspaceId === null) {
+          draft.selectedChannelId = null
+          draft.threadRootMessageId = null
+        }
+      }),
     mobileSidebarOpen: wideViewportAtLoad,
     globalPanel: null,
     setCameraViewMode: (cameraViewMode) => set({ cameraViewMode }),
@@ -171,35 +191,79 @@ function initialState(): WorkspaceState {
     // Merged, not a copied map: a keystroke writes one property instead of
     // copying, unwrapping and merging every draft.
     // An emptied draft keeps its key, so the persisted record learns it was cleared.
-    setDraft: (channelId, value) => setStore('drafts', { [channelId]: value }),
+    setDraft: (channelId, value) =>
+      setStore((draft) => {
+        ;(draft.drafts as Record<string, string>)[channelId] = value
+      }),
     setMobileSidebarOpen: (mobileSidebarOpen) => set({ mobileSidebarOpen }),
     setGlobalPanel: (globalPanel) => set({ globalPanel }),
     toggleProjectCollapsed: (projectId) =>
-      setStore('collapsedProjectIds', (collapsedProjectIds) =>
-        collapsedProjectIds.includes(projectId)
+      setStore((draft) => {
+        const collapsedProjectIds = draft.collapsedProjectIds
+        draft.collapsedProjectIds = collapsedProjectIds.includes(projectId)
           ? collapsedProjectIds.filter((id) => id !== projectId)
           : [...collapsedProjectIds, projectId]
-      ),
+      }),
     // Per workspace on purpose: switching workspaces keeps each one's grouping.
     setSidebarGroupBy: (workspaceId, groupBy) =>
-      setStore('sidebarGroupBy', (current) => ({ ...current, [workspaceId]: groupBy })),
+      setStore((draft) => {
+        draft.sidebarGroupBy = { ...draft.sidebarGroupBy, [workspaceId]: groupBy }
+      }),
     setDevFocusMode: (devFocusMode) => set({ devFocusMode }),
     restoreConventionalState: (state) => set(state),
   }
 }
 
-const [state, setStore] = createStore<WorkspaceState>(initialState())
+const initial = initialState()
+const [state, setStore] = createStore<WorkspaceState>(initial)
+
+type WorkspaceActionKey = {
+  [K in keyof WorkspaceState]: WorkspaceState[K] extends (...args: never[]) => unknown ? K : never
+}[keyof WorkspaceState]
+
+// The actions never change, so they are served as plain functions: calling `getState().setX()`
+// from an effect apply or a query function reads no reactive field. The store still holds them,
+// so a snapshot of the state keeps its shape.
+const actions = Object.fromEntries(
+  Object.entries(initial).filter(([, value]) => typeof value === 'function')
+) as Pick<WorkspaceState, WorkspaceActionKey>
+const view = new Proxy(state, {
+  get(target, property, receiver) {
+    if (typeof property === 'string' && Object.hasOwn(actions, property))
+      return actions[property as WorkspaceActionKey]
+    return Reflect.get(target, property, receiver === view ? target : receiver)
+  },
+})
+
+// Subscriptions are owned here, not by whoever subscribes: a subscriber may be an effect apply
+// or an `onSettled`, where no reactive primitive may be created, and a subscription lives until
+// its `unsubscribe`, not until the caller's scope ends.
+const subscriptions = createRoot(() => getOwner() as Owner)
 
 /**
  * The one workspace state container. It is a Solid store, so consumers select
  * the fields they need through `useWorkspaceState` and only those fields
- * re-render.
+ * re-render. Writes follow Solid 2: `getState()` shows them after the next
+ * flush (a microtask, or `flush()`), and a write from a component body or a
+ * computation throws in development.
  */
 export const workspaceStore = {
-  getState: (): WorkspaceState => state,
+  /**
+   * The state. Its fields are the store's own, so a read inside a tracking scope (JSX, a memo, an
+   * effect's compute) follows them; its actions are plain functions, callable from anywhere.
+   */
+  getState: (): WorkspaceState => view,
+  /**
+   * The state as last written, as a plain object: writes queued in this tick included, nothing
+   * tracked. For code that records the state rather than reacting to it (persistence, a fence
+   * check); reactive readers use `useWorkspaceState` or read `getState()` in a tracking scope.
+   */
+  snapshot: (): WorkspaceState => snapshot(state),
   setState(next: Partial<WorkspaceState>, replace = false): void {
-    if (replace) setStore(reconcile(next as WorkspaceState))
-    else setStore(next)
+    setStore((draft) => {
+      if (replace) reconcile(next as WorkspaceState, null)(draft)
+      else Object.assign(draft, next)
+    })
   },
   /** Replaces the persisted workspace substate, removing stale nested owner data. */
   replaceConventionalState(
@@ -220,19 +284,30 @@ export const workspaceStore = {
     >
   ): void {
     const { drafts, sidebarGroupBy, ...rest } = next
-    if (drafts !== undefined) setStore('drafts', reconcile(drafts))
-    if (sidebarGroupBy !== undefined) setStore('sidebarGroupBy', reconcile(sidebarGroupBy))
-    setStore(rest)
+    setStore((draft) => {
+      if (drafts !== undefined) reconcile(drafts, null)(draft.drafts)
+      if (sidebarGroupBy !== undefined) reconcile(sidebarGroupBy, null)(draft.sidebarGroupBy)
+      Object.assign(draft, rest)
+    })
   },
   /**
-   * Subscribes to every field the listener reads. Runs the listener once for
-   * the current state, then again whenever a read field changes.
+   * Calls the listener with a plain snapshot of the state once the current
+   * writes have flushed, then again after every flush that changed any field.
+   * The listener runs outside the tracking scope, so it may write other state.
    */
   subscribe(listener: (state: WorkspaceState) => void): () => void {
-    return createRoot((rootDispose) => {
-      createEffect(() => listener(state))
-      return rootDispose
-    })
+    return runWithOwner(subscriptions, () =>
+      createRoot((rootDispose) => {
+        createEffect(
+          () => deep(state),
+          (plain) => {
+            // An apply's return value is its cleanup, so never hand back the listener's.
+            listener(plain)
+          }
+        )
+        return rootDispose
+      })
+    )
   },
 }
 

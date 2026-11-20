@@ -7,7 +7,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
 const {
   centerSquare,
   LOCAL_PROFILE_STORAGE_KEY,
@@ -26,6 +27,7 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
   updateLocalProfile({ name: '', photo: '' })
+  flush()
 })
 
 afterAll(async () => {
@@ -106,6 +108,7 @@ describe('ProfileSettings', () => {
       PHOTO
     )
     button(host, 'Remove')!.click()
+    flush()
     expect(localProfile().photo).toBe('')
     expect(button(host, 'Upload')).toBeDefined()
   })
@@ -149,8 +152,10 @@ describe('ProfileSettings', () => {
     const input = host.querySelector('input[aria-label="Username"]') as HTMLInputElement
     input.value = ' octy '
     input.dispatchEvent(new Event('input', { bubbles: true }))
+    flush()
     expect(localProfile().name).toBe('')
     input.dispatchEvent(new Event('blur'))
+    flush()
     expect(localProfile().name).toBe('octy')
     expect(JSON.parse(localStorage.getItem(LOCAL_PROFILE_STORAGE_KEY)!).name).toBe('octy')
   })

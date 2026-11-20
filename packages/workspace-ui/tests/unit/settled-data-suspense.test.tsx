@@ -3,8 +3,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { createMemo, Suspense } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { createMemo, Loading } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { settledConversationPage, settledData, useQuery } = await import('@adea-ai/data')
 
@@ -53,9 +53,9 @@ test('reading a cached query never suspends the boundary on later refetches', as
   dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <Suspense fallback={<Fallback />}>
+        <Loading fallback={<Fallback />}>
           <Reader />
-        </Suspense>
+        </Loading>
       </QueryClientProvider>
     ),
     document.body

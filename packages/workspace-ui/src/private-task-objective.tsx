@@ -1,5 +1,5 @@
 import type { TaskSummary } from '@adea-ai/types'
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
 
 import type { PrivateContentResolver } from './platform'
 
@@ -42,12 +42,8 @@ export function TaskObjective(props: {
   }
   const failed = () => currentResolution()?.status === 'failed'
 
-  createEffect(() => {
+  createEffect(currentIdentity, (identity) => {
     let active = true
-    onCleanup(() => {
-      active = false
-    })
-    const identity = currentIdentity()
     if (!identity) {
       setResolution(undefined)
       return
@@ -61,6 +57,9 @@ export function TaskObjective(props: {
       .catch(() => {
         if (active) setResolution({ ...identity, status: 'failed' })
       })
+    return () => {
+      active = false
+    }
   })
 
   return (

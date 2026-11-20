@@ -13,7 +13,7 @@ import {
   createHarnessInstallController,
   preferredHarnesses,
 } from '@adea-ai/dev-view/harness-install'
-import { For, Show, createSignal, onMount } from 'solid-js'
+import { For, Show, createSignal, onSettled } from 'solid-js'
 
 import { HarnessMark } from './harness-mark'
 
@@ -89,7 +89,7 @@ export function ConnectionsPane(props: {
       // Offline or refused: the installed versions stay, with no update offered.
     }
   }
-  onMount(() => void load().then(checkUpdates))
+  onSettled(() => void load().then(checkUpdates))
 
   const version = () => {
     const current = state()

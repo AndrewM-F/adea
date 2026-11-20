@@ -6,8 +6,8 @@ import type {
   ApiModelConnectionCreateInput,
   ApiModelConnectionRevokeInput,
 } from '@adea-ai/api-client/model-connections'
-import { type QueryClient, useMutation, useQueryClient } from '@tanstack/solid-query'
-import { useQuery } from './use-query'
+import { type QueryClient, useQueryClient } from '@tanstack/solid-query'
+import { useMutation, useQuery } from './use-query'
 
 import { clientIdentity } from './client-identity'
 

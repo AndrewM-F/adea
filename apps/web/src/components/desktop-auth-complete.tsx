@@ -1,5 +1,5 @@
-import { Check, ExternalLink } from 'lucide-solid'
-import { createSignal, Match, onMount, Show, Switch } from 'solid-js'
+import { Check, ExternalLink } from '@lucide/solid'
+import { createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 
 import { parseDesktopCallbackFragment } from '../lib/desktop-auth-navigation'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -37,7 +37,7 @@ export function DesktopAuthComplete() {
   // Client-only: the callback fragment, the history cleanup, and the
   // `adea://` handoff all need the browser. A server render shows the
   // in-progress state until hydration runs this.
-  onMount(() => {
+  onSettled(() => {
     // The fragment arrives pre-hydration and is gone by the time this runs
     // (router normalization restores the server-side URL); read the capture.
     const fragment =
@@ -138,7 +138,7 @@ export function DesktopAuthComplete() {
                 a terminal you started yourself, and never share it.
               </p>
               <Input
-                readOnly
+                readonly
                 aria-label="Return link"
                 value={link()}
                 onFocus={(event) => event.currentTarget.select()}

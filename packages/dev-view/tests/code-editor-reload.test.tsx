@@ -10,7 +10,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { CodeEditor } = await import('../src/editor/code-editor')
 
 afterAll(() => GlobalRegistrator.unregister())

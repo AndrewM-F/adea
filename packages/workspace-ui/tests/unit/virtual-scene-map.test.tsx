@@ -3,7 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { workspaceStore } = await import('@adea-ai/state')
 const { coordinationCopy, VirtualSceneMap } = await import('../../src/virtual-scene-map')

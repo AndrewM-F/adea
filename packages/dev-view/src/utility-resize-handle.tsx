@@ -1,5 +1,5 @@
 import { PixelResizeHandle } from '@adea-ai/ui/components/layout/contextual-sidebar'
-import { createSignal, onCleanup, onMount } from 'solid-js'
+import { createSignal, onSettled } from 'solid-js'
 
 import { rightUtilityMinimum, snapUtilitySize, utilitySizeSteps } from './utility-model'
 
@@ -15,7 +15,7 @@ export function UtilityResizeHandle(props: {
   // centre panes keep their room). The ruler draws its grip from the width it is given, so it is
   // given the width on screen; otherwise the grip floats outside the pane's edge.
   const [paneWidth, setPaneWidth] = createSignal(0)
-  onMount(() => {
+  onSettled(() => {
     const pane = host()?.parentElement
     if (!pane) return
     const measure = () => setPaneWidth(pane.getBoundingClientRect().width)
@@ -23,17 +23,17 @@ export function UtilityResizeHandle(props: {
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(pane)
-    onCleanup(() => observer.disconnect())
+    return () => observer.disconnect()
   })
   // The right pane has no widest step: its ruler reaches across the whole window.
   const [viewportWidth, setViewportWidth] = createSignal(
     typeof window === 'undefined' ? 1280 : window.innerWidth
   )
   const measure = () => setViewportWidth(window.innerWidth)
-  onMount(() => {
+  onSettled(() => {
     if (props.side !== 'right' || typeof window === 'undefined') return
     window.addEventListener('resize', measure)
-    onCleanup(() => window.removeEventListener('resize', measure))
+    return () => window.removeEventListener('resize', measure)
   })
   const minimum = () => (props.side === 'right' ? rightUtilityMinimum : steps[0])
   const maximum = () =>

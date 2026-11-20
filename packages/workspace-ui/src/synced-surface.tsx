@@ -17,18 +17,18 @@ import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
-import { Download, LockKeyhole, RefreshCw } from 'lucide-solid'
+import { Download, LockKeyhole, RefreshCw } from '@lucide/solid'
 import {
   createEffect,
   createMemo,
   createSignal,
   For,
-  on,
   onCleanup,
-  onMount,
+  onSettled,
   Show,
-  type JSX,
+  untrack,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { formatSyncBytes } from './device-sync-format'
 import { keyedRows } from './keyed-rows'
@@ -114,7 +114,7 @@ function Preview(props: {
   const [imageUrl, setImageUrl] = createSignal<string>()
   let live = 0
   const revoke = () => {
-    const url = imageUrl()
+    const url = untrack(imageUrl)
     if (url) URL.revokeObjectURL(url)
     setImageUrl(undefined)
   }
@@ -122,7 +122,9 @@ function Preview(props: {
     const attempt = ++live
     revoke()
     setOpened({ state: 'opening' })
-    void props.library.open(props.item).then(
+    // The item as it is now: open runs from the effect below and from Retry.
+    const { library, item } = untrack(() => ({ library: props.library, item: props.item }))
+    void library.open(item).then(
       (content) => {
         if (attempt !== live) return
         if (content.kind === 'image')
@@ -138,7 +140,7 @@ function Preview(props: {
       }
     )
   }
-  createEffect(on(() => props.item.id, open))
+  createEffect(() => props.item.id, open)
   onCleanup(() => {
     live += 1
     revoke()
@@ -271,7 +273,7 @@ function ItemTable(props: {
             {({ item }) => (
               <tr
                 class="border-b last:border-b-0 aria-selected:bg-muted"
-                aria-selected={item().id === props.selectedId}
+                aria-selected={item().id === props.selectedId ? 'true' : 'false'}
               >
                 <td class="px-3 py-2">
                   <div class="flex flex-wrap items-center gap-2">
@@ -279,7 +281,7 @@ function ItemTable(props: {
                       type="button"
                       variant="link"
                       size="sm"
-                      aria-pressed={item().id === props.selectedId}
+                      aria-pressed={item().id === props.selectedId ? 'true' : 'false'}
                       onClick={() => props.onSelect(item())}
                     >
                       {item().name}
@@ -475,14 +477,12 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
   }
 
   createEffect(
-    on(
-      () => props.library,
-      () => {
-        setLoad({ state: 'loading' })
-        setSelectedId(undefined)
-        void refresh()
-      }
-    )
+    () => props.library,
+    () => {
+      setLoad({ state: 'loading' })
+      setSelectedId(undefined)
+      void refresh()
+    }
   )
   // Going offline is said at once, not at the next failed read; coming back reads again.
   const wentOffline = () => {
@@ -498,7 +498,7 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     setOnline(true)
     void refresh()
   }
-  onMount(() => {
+  onSettled(() => {
     const timer = setInterval(() => {
       if (!isOnline()) return
       if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void refresh()
@@ -508,14 +508,14 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
       window.addEventListener('offline', wentOffline)
       window.addEventListener('online', cameOnline)
     }
-    onCleanup(() => {
+    return () => {
       clearInterval(timer)
       clearInterval(tick)
       if (typeof window !== 'undefined') {
         window.removeEventListener('offline', wentOffline)
         window.removeEventListener('online', cameOnline)
       }
-    })
+    }
   })
 
   const failure = (): SyncedFailure | undefined => {
@@ -669,7 +669,9 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
                           <TabsTrigger value={entry.kind}>
                             {entry.label}
                             <span class="text-muted-foreground ml-1.5">
-                              {groupedItems()[entry.kind].length}
+                              {/* A string: Solid 2 inserts a lone number as `textContent`, and
+                                  some DOMs (happy-dom) drop a 0 written that way. */}
+                              {String(groupedItems()[entry.kind].length)}
                             </span>
                           </TabsTrigger>
                         )}

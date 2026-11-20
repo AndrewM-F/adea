@@ -28,9 +28,26 @@ test('production status tooltip uses shared content without intercepting pointer
   await expect(tooltip).toHaveText('The selected profile version is configured.')
   await expect(tooltip.locator('svg')).toHaveCount(0)
   expect(await tooltip.evaluate((node) => getComputedStyle(node).pointerEvents)).toBe('none')
+  // Whatever wraps the tooltip, a pointer over it reaches the page beneath: hit-testing the
+  // tooltip's centre finds the same element with or without the tooltip's whole layer shown.
   expect(
-    await tooltip.evaluate((node) => getComputedStyle(node.parentElement!).pointerEvents)
-  ).toBe('none')
+    await tooltip.evaluate((node) => {
+      let layer: HTMLElement = node as HTMLElement
+      while (layer.parentElement && layer.parentElement !== document.body) {
+        if (layer.matches('[popover]')) break
+        layer = layer.parentElement
+      }
+      const box = node.getBoundingClientRect()
+      const x = box.left + box.width / 2
+      const y = box.top + box.height / 2
+      const shown = document.elementFromPoint(x, y)
+      const visibility = layer.style.visibility
+      layer.style.visibility = 'hidden'
+      const beneath = document.elementFromPoint(x, y)
+      layer.style.visibility = visibility
+      return shown === beneath
+    })
+  ).toBe(true)
   await page.getByRole('button', { name: 'Next action', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Next action', exact: true })).toBeFocused()
   await expect(tooltip).toBeHidden()

@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import type * as AuthClient from '@adea-ai/auth/client'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -57,7 +57,7 @@ export function PasswordResetForm(props: {
   const loadAuthClient = () => (props.loadAuthClient ?? loadDefaultAuthClient)()
   let isMounted = true
   onCleanup(() => (isMounted = false))
-  onMount(() => {
+  onSettled(() => {
     setInteractiveReady(true)
     loadAuthClient().catch(() => undefined)
   })
@@ -171,7 +171,7 @@ export function PasswordResetForm(props: {
               name="new-password"
               type="password"
               autocomplete="new-password"
-              minLength={8}
+              minlength={8}
               required
               disabled={!interactiveReady() || pending()}
               size="lg"
@@ -182,7 +182,7 @@ export function PasswordResetForm(props: {
               name="confirm-password"
               type="password"
               autocomplete="new-password"
-              minLength={8}
+              minlength={8}
               required
               disabled={!interactiveReady() || pending()}
               size="lg"

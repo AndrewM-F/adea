@@ -8,7 +8,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { ProjectInbox } = await import('../src/source-control-app/components/inbox')
 

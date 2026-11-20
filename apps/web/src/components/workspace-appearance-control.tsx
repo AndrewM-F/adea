@@ -1,8 +1,8 @@
 import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Palette } from 'lucide-solid'
-import { createEffect, createSignal, on, Show } from 'solid-js'
+import { Palette } from '@lucide/solid'
+import { createEffect, createSignal, Show } from 'solid-js'
 import lazyComponent from './lazy-component'
 
 const AppearanceControl = lazyComponent(
@@ -86,14 +86,12 @@ export function WorkspaceAppearanceControl() {
     setInstance((count) => count + 1)
   })
   createEffect(
-    on(
-      openRequests,
-      () => {
-        setOpen(true)
-        setAccessed(true)
-      },
-      { defer: true }
-    )
+    openRequests,
+    () => {
+      setOpen(true)
+      setAccessed(true)
+    },
+    { defer: true }
   )
   return (
     <Show

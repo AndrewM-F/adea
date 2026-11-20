@@ -3,8 +3,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { createRoot, createSignal, Show } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { createRoot, createSignal, flush, Show } = await import('solid-js')
 const { MessageComposer } = await import('../../src/message-composer')
 const { createPendingOpenings, openingRetryDraft } = await import('../../src/pending-openings')
 type ComposerSubmission = import('../../src/message-composer').ComposerSubmission
@@ -30,22 +30,28 @@ const opening: ComposerSubmission = {
 }
 
 test('an opening is offered once, kept while unacknowledged, and forgotten once settled', () => {
-  createRoot((done) => {
-    const openings = createPendingOpenings()
-    openings.start({ channelId: 'c1', submission: opening })
-    expect(openings.toSend('c1')).toMatchObject({ submission: opening })
-    expect(openings.retained('c1')).toBeUndefined()
-    openings.taken('c1')
-    expect(openings.toSend('c1')).toBeUndefined()
-    expect(openings.retained('c1')).toBe(opening)
-    expect(openings.retained('c2')).toBeUndefined()
-    openings.settle('c1')
-    expect(openings.retained('c1')).toBeUndefined()
-    openings.start({ channelId: 'c3', submission: opening })
-    openings.clear()
-    expect(openings.toSend('c3')).toBeUndefined()
-    done()
-  })
+  // The model lives in a root; its writes come from the sends that drive it, outside it.
+  const { openings, dispose: done } = createRoot((disposeRoot) => ({
+    openings: createPendingOpenings(),
+    dispose: disposeRoot,
+  }))
+  openings.start({ channelId: 'c1', submission: opening })
+  flush()
+  expect(openings.toSend('c1')).toMatchObject({ submission: opening })
+  expect(openings.retained('c1')).toBeUndefined()
+  openings.taken('c1')
+  flush()
+  expect(openings.toSend('c1')).toBeUndefined()
+  expect(openings.retained('c1')).toBe(opening)
+  expect(openings.retained('c2')).toBeUndefined()
+  openings.settle('c1')
+  flush()
+  expect(openings.retained('c1')).toBeUndefined()
+  openings.start({ channelId: 'c3', submission: opening })
+  openings.clear()
+  flush()
+  expect(openings.toSend('c3')).toBeUndefined()
+  done()
 })
 
 test('a failed opening survives the conversation view unmounting, and the retry reuses its key', async () => {
@@ -57,6 +63,7 @@ test('a failed opening survives the conversation view unmounting, and the retry 
   // The first send happened in a view that has since unmounted: it was taken, and its answer was lost.
   openings.start({ channelId: 'c1', submission: opening })
   openings.taken('c1')
+  flush()
   const [shown, setShown] = createSignal(false)
   const [draft, setDraft] = createSignal(opening.bodyText)
   dispose = render(
@@ -100,17 +107,21 @@ test('a send that fails after switching away restores the text into its own draf
   const [selected, setSelected] = createSignal('c1')
   openings.start({ channelId: 'c1', submission: opening })
   openings.taken('c1')
+  flush()
   // The person switches to conversation B before A's send fails; the draft written is A's own.
   setSelected('c2')
+  flush()
   const failed = (channelId: string) => {
     const retained = openings.retained(channelId)
     const draft = retained ? openingRetryDraft(drafts()[channelId] ?? '', retained) : undefined
     if (draft !== undefined) setDrafts((current) => ({ ...current, [channelId]: draft }))
   }
   failed('c1')
+  flush()
   expect(drafts()).toEqual({ c1: 'Plan the launch', c2: 'Note for B' })
   // Back to A: a fresh composer with A's restored draft, nothing typed by hand.
   setSelected('c1')
+  flush()
   dispose = render(
     () => (
       <MessageComposer

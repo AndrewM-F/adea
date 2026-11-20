@@ -1,7 +1,7 @@
 import './harness.css'
 import type { MessageSummary, TaskSummary } from '@adea-ai/types'
 import { createRenderEffect, createSignal, Show } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { MessageRow } from '../../../../packages/workspace-ui/src/message-row'
 import { TaskObjective } from '../../../../packages/workspace-ui/src/private-task-objective'
 import type { PrivateContentResolver } from '../../../../packages/workspace-ui/src/platform'
@@ -9,12 +9,21 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 
 function SwitchObservation(props: { currentId: string; oldContent: string }) {
   const [observation, setObservation] = createSignal('waiting')
-  createRenderEffect(() => {
-    if (props.currentId !== 'second') return
-    const currentSurface = document.querySelector('[data-message-id="second"]')
-    if (currentSurface)
-      setObservation(currentSurface.textContent?.includes(props.oldContent) ? 'stale' : 'clear')
-  })
+  // Solid 2 splits the effect: the props are read in the compute, the page in the apply. The page
+  // is read once the switch's flush has finished, which is still before the browser paints: a
+  // render effect's apply can run before the row's own updates in the same flush, so reading
+  // there would see a frame no one is ever shown.
+  createRenderEffect(
+    () => ({ currentId: props.currentId, oldContent: props.oldContent }),
+    ({ currentId, oldContent }) => {
+      if (currentId !== 'second') return
+      queueMicrotask(() => {
+        const currentSurface = document.querySelector('[data-message-id="second"]')
+        if (currentSurface)
+          setObservation(currentSurface.textContent?.includes(oldContent) ? 'stale' : 'clear')
+      })
+    }
+  )
   return <output data-testid="switch-observation">{observation()}</output>
 }
 

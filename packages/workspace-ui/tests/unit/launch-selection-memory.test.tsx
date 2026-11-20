@@ -5,7 +5,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
 const {
   LAUNCH_SELECTION_KEY,
   launchSelectionMemory,
@@ -144,6 +145,7 @@ describe('the Settings row', () => {
     expect(toggle.checked).toBe(true)
     rememberLaunchSelection({ harnessId: 'codex' })
     toggle.click()
+    flush()
     expect(launchSelectionMemory()).toEqual({ remember: false, last: {}, efforts: {} })
     expect(toggle.checked).toBe(false)
     toggle.click()

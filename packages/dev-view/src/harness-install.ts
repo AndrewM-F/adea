@@ -15,7 +15,7 @@ import {
   devOperationMetadataFor_dev_harness_installStatus,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
 import { HARNESS_CATALOG, type HarnessCatalogEntry } from '@adea-ai/types/harness-catalog'
-import { createSignal } from 'solid-js'
+import { createCurrentSignal } from './current-signal'
 
 import { buildDevCommandFromMetadata } from './browser/command-core'
 
@@ -80,7 +80,7 @@ export function createHarnessInstallController(
     now?: () => number
   }> = {}
 ) {
-  const [views, setViews] = createSignal<Readonly<Record<string, HarnessInstallView>>>({})
+  const [views, setViews] = createCurrentSignal<Readonly<Record<string, HarnessInstallView>>>({})
   const sleep = options.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)))
   const now = options.now ?? Date.now
   const set = (id: string, view: HarnessInstallView) =>

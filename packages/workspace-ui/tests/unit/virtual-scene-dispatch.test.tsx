@@ -3,7 +3,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { MachineNotConnectedError } = await import('@adea-ai/api-client')
 const { publishMachineSelection } = await import('../../src/machine-selection')
@@ -88,6 +89,7 @@ test('sends a lead turn through the composer call, in the lead conversation', as
     machines: [machine('online')],
     choice: { machine: machine('online'), reason: 'primary' },
   })
+  flush()
   const calls: unknown[][] = []
   const { sent } = mount('ws-dispatch', async (...args) => {
     calls.push(args)
@@ -98,6 +100,7 @@ test('sends a lead turn through the composer call, in the lead conversation', as
   expect(textarea().value).toBe('About “Launch”: ')
   textarea().value = 'About “Launch”: draft the release notes'
   textarea().dispatchEvent(new Event('input', { bubbles: true }))
+  flush()
   await submit()
   expect(calls).toHaveLength(1)
   const [workspaceId, channelId, input] = calls[0] as [string, string, Record<string, unknown>]
@@ -117,6 +120,7 @@ test('an offline chosen machine says so, and the turn is still sent to wait ther
     machines: [machine('offline')],
     choice: { machine: machine('offline'), reason: 'chosen' },
   })
+  flush()
   expect(dispatchReadiness('ws-offline')).toEqual({
     canSend: true,
     note: 'Octy on Desk is offline. Start ADEA there, or pick another machine. Nothing moves to another machine on its own.',
@@ -129,6 +133,7 @@ test('no machine, or a chosen machine that cannot run turns, refuses to send', (
     machines: [],
     choice: { machine: null, reason: 'no_machine' },
   })
+  flush()
   expect(dispatchReadiness('ws-none')).toEqual({
     canSend: false,
     note: 'No machine can run Octy yet.',
@@ -140,6 +145,7 @@ test('a refused send keeps the draft and says why', async () => {
     machines: [machine('online')],
     choice: { machine: machine('online'), reason: 'primary' },
   })
+  flush()
   mount('ws-refused', async () => {
     throw Object.assign(new Error('mismatch'), { code: 'LEAD_TURN_MACHINE_MISMATCH', status: 409 })
   })
@@ -147,6 +153,7 @@ test('a refused send keeps the draft and says why', async () => {
   await settle()
   textarea().value = 'go'
   textarea().dispatchEvent(new Event('input', { bubbles: true }))
+  flush()
   await submit()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(
     'It can only continue there, so nothing was sent to another machine.'

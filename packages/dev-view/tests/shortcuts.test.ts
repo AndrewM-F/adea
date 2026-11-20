@@ -137,9 +137,31 @@ describe('shortcut registry', () => {
   })
 })
 
-/** The toast library's own test: every named modifier or key code is down. */
-const toastHotkeyFires = (event: Record<string, unknown>) =>
-  TOAST_REGION_HOTKEY.every((key) => Boolean(event[key]) || event.code === key)
+/**
+ * The toast library's own test (ui-sdk's `matchesShortcut`): the key matches by its code when the
+ * typed character is not a plain letter, and each modifier is down exactly when the chord names it.
+ */
+const toastHotkeyFires = (event: {
+  key: string
+  code: string
+  metaKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  ctrlKey?: boolean
+}) => {
+  const keys = TOAST_REGION_HOTKEY.split('+')
+  const key = keys.at(-1)!.toUpperCase()
+  const typed = event.key.toLowerCase()
+  const keyMatches =
+    typed === key.toLowerCase() || (!/^[a-z0-9]$/.test(typed) && event.code === `Key${key}`)
+  return (
+    keyMatches &&
+    event.metaKey === keys.includes('meta') &&
+    (event.ctrlKey ?? false) === keys.includes('ctrl') &&
+    event.altKey === keys.includes('alt') &&
+    event.shiftKey === keys.includes('shift')
+  )
+}
 
 describe('toast region hotkey', () => {
   test('New agent terminal does not also focus the toast stack', () => {

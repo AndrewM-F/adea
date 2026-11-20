@@ -44,20 +44,12 @@ import {
   SlidersHorizontal,
   SquarePen,
   SquareTerminal,
-} from 'lucide-solid'
-import {
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  untrack,
-  type ComponentProps,
-} from 'solid-js'
+} from '@lucide/solid'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { type ComponentProps } from '@solidjs/web'
 
 import './browser-pane.css'
-import { createShownResource } from '../shown-resource'
+import { createShownResource, sameKey } from '../shown-resource'
 import type { DevRuntimeService } from '../platform'
 import { createLatest } from '../polling'
 import {
@@ -274,7 +266,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   const [histories, setHistories] = createSignal<ReadonlyMap<string, BrowserHistory>>(new Map())
   /** The canvas the page is drawn on, for Export PNG and PDF. */
   let pageCanvas: HTMLCanvasElement | undefined
-  let moreButtonRef: HTMLButtonElement | undefined
+  let moreButtonRef: HTMLElement | undefined
   const [paneError, writeError] = createSignal<DevError | undefined>(undefined)
   let errorRevision = 0
   function setError(value: DevError | undefined): void {
@@ -304,6 +296,13 @@ export function BrowserPane(props: BrowserPaneProps) {
   const screenshotRequest = createLatest()
   const latestViewportRequests = new Map<string, number>()
   const presetsInFlight = new Set<string>()
+  /**
+   * A free size refused as stale while it was out, by lane: the generation the refresh found and
+   * the size that was refused. The lane's new generation reaches the free-size effect after the
+   * refused request settles, so the effect would otherwise send that same size again at once,
+   * where the request still in flight used to hold it back. A new size, or another lane, sends.
+   */
+  const refusedAsStale = new Map<string, { generation: number; free: FreeViewport }>()
   let screenshotMounted = true
 
   // ── Annotation frame (#718) ────────────────────────────────────────────────
@@ -475,33 +474,6 @@ export function BrowserPane(props: BrowserPaneProps) {
   }
 
   // A pending annotation belongs to one runtime and authoritative context.
-  // Equivalent resource refreshes retain the draft; A-to-B-to-A retires replies.
-  // The context epoch keeps a Dev→Chat→Dev roundtrip from reviving a draft the
-  // spec requires a view switch to invalidate.
-  let previousAnnotationContext: { runtime: DevRuntimeService; key: string } | undefined
-  createEffect(() => {
-    const currentRuntime = runtime()
-    const key = JSON.stringify([
-      browserScopeKey(scope()),
-      utilityContext().runtimeSessionId,
-      utilityContext().revision,
-      currentRuntime.state().status,
-      activeLane()?.id,
-      activeLane()?.generation,
-      activeLane()?.state,
-      activeLane()?.automationOwner,
-      activePageTarget()?.id,
-      activePageTarget()?.url,
-    ])
-    if (
-      previousAnnotationContext?.runtime === currentRuntime &&
-      previousAnnotationContext.key === key
-    )
-      return
-    previousAnnotationContext = { runtime: currentRuntime, key }
-    clearAnnotationDraft()
-    setAnnotationResult(undefined)
-  })
 
   function captureSessionFence(): DevUtilityFence | undefined {
     return fences.capture('session')
@@ -557,7 +529,7 @@ export function BrowserPane(props: BrowserPaneProps) {
   // The live page and the cookie panel are keyed on the lane they serve. A re-read of the lanes
   // (Take over, Release) hands back a new object for the same lane, which would remount both and
   // attach the page's streams again; only a new lane or generation should.
-  const mountedLane = createMemo(() => activeLane(), undefined, {
+  const mountedLane = createMemo(() => activeLane(), {
     equals: (previous, next) =>
       previous?.id === next?.id && previous?.generation === next?.generation,
   })
@@ -616,14 +588,15 @@ export function BrowserPane(props: BrowserPaneProps) {
     () => {
       const key = utilityContextKey()
       const lane = activeLane()
-      return key && lane ? JSON.stringify([key, lane.id, lane.generation]) : undefined
+      return key && lane
+        ? { key: JSON.stringify([key, lane.id, lane.generation]), lane }
+        : undefined
     },
-    async (key): Promise<TargetsPage> => {
-      const lane = activeLane()
+    // The lane comes with the source: read again here, a microtask later, it can still be the
+    // committed lane while a newer one (a new generation) is pending.
+    async ({ key, lane }): Promise<TargetsPage> => {
       const fence = captureSessionFence()
       if (
-        !key ||
-        !lane ||
         !fence ||
         lane.runtimeSessionId !== fence.context.runtimeSessionId ||
         !sameDevUtilityScope(lane.scope, fence.context.scope) ||
@@ -645,7 +618,8 @@ export function BrowserPane(props: BrowserPaneProps) {
           (target) => target.browserLaneId === lane.id && target.generation === lane.generation
         ),
       }
-    }
+    },
+    sameKey
   )
 
   const [ports] = createShownResource(utilityContextKey, async (key): Promise<PortsPage> => {
@@ -673,14 +647,15 @@ export function BrowserPane(props: BrowserPaneProps) {
     () => {
       const key = utilityContextKey()
       const lane = activeLane()
-      return key && lane ? JSON.stringify([key, lane.id, lane.generation]) : undefined
+      return key && lane
+        ? { key: JSON.stringify([key, lane.id, lane.generation]), lane }
+        : undefined
     },
-    async (key): Promise<DiagnosticsPage> => {
-      const lane = activeLane()
+    // The lane comes with the source: read again here, a microtask later, it can still be the
+    // committed lane while a newer one (a new generation) is pending.
+    async ({ key, lane }): Promise<DiagnosticsPage> => {
       const fence = captureSessionFence()
       if (
-        !key ||
-        !lane ||
         !fence ||
         lane.runtimeSessionId !== fence.context.runtimeSessionId ||
         !sameDevUtilityScope(lane.scope, fence.context.scope) ||
@@ -699,7 +674,8 @@ export function BrowserPane(props: BrowserPaneProps) {
         laneId: lane.id,
         laneGeneration: lane.generation,
       }
-    }
+    },
+    sameKey
   )
 
   const portRows = (): readonly PreviewableServer[] =>
@@ -773,19 +749,54 @@ export function BrowserPane(props: BrowserPaneProps) {
     void navigateToUrl(url)
   }
 
+  // Equivalent resource refreshes retain the draft; A-to-B-to-A retires replies.
+  // The context epoch keeps a Dev→Chat→Dev roundtrip from reviving a draft the
+  // spec requires a view switch to invalidate.
+  let previousAnnotationContext: { runtime: DevRuntimeService; key: string } | undefined
+  // It sits below the accessors it reads: an effect's compute runs as it is created.
+  createEffect(
+    () => {
+      const currentRuntime = runtime()
+      return {
+        currentRuntime,
+        key: JSON.stringify([
+          browserScopeKey(scope()),
+          utilityContext().runtimeSessionId,
+          utilityContext().revision,
+          currentRuntime.state().status,
+          activeLane()?.id,
+          activeLane()?.generation,
+          activeLane()?.state,
+          activeLane()?.automationOwner,
+          activePageTarget()?.id,
+          activePageTarget()?.url,
+        ]),
+      }
+    },
+    ({ currentRuntime, key }) => {
+      if (
+        previousAnnotationContext?.runtime === currentRuntime &&
+        previousAnnotationContext.key === key
+      )
+        return
+      previousAnnotationContext = { runtime: currentRuntime, key }
+      untrack(clearAnnotationDraft)
+      setAnnotationResult(undefined)
+    }
+  )
+
   // The lane's page joins its history once the lane reports it.
-  createEffect(() => {
-    const lane = activeLane()
-    const url = activePageTarget()?.url
-    if (!lane || !url) return
-    untrack(() =>
+  createEffect(
+    () => ({ lane: activeLane(), url: activePageTarget()?.url }),
+    ({ lane, url }) => {
+      if (!lane || !url) return
       setHistories((current) => {
         const before = current.get(lane.id) ?? EMPTY_BROWSER_HISTORY
         const after = visitBrowserHistory(before, url)
         return after === before ? current : new Map(current).set(lane.id, after)
       })
-    )
-  })
+    }
+  )
 
   function stepHistory(direction: -1 | 1): void {
     const lane = activeLane()
@@ -1092,23 +1103,34 @@ export function BrowserPane(props: BrowserPaneProps) {
 
   // Free size gives the active lane its size: when turned on, when the device or size changes,
   // and when another lane is picked. A zoom change leaves the lane as it is.
-  createEffect(() => {
-    const lane = activeLane()
-    const viewport = freeViewport()
-    if (!lane || !viewport) return
-    untrack(() => {
-      const applied = viewportForActiveLane()
-      if (
-        applied &&
-        applied.kind === viewport.kind &&
-        applied.width === viewport.width &&
-        applied.height === viewport.height
-      )
-        return
-      if (presetsInFlight.has(lane.id)) return
-      applyFreeViewport(viewport)
-    })
-  })
+  createEffect(
+    () => ({ lane: activeLane(), viewport: freeViewport() }),
+    ({ lane, viewport }) => {
+      if (!lane || !viewport) return
+      untrack(() => {
+        const applied = viewportForActiveLane()
+        if (
+          applied &&
+          applied.kind === viewport.kind &&
+          applied.width === viewport.width &&
+          applied.height === viewport.height
+        )
+          return
+        if (presetsInFlight.has(lane.id)) return
+        const refused = refusedAsStale.get(lane.id)
+        refusedAsStale.delete(lane.id)
+        if (
+          refused &&
+          refused.generation === lane.generation &&
+          refused.free.kind === viewport.kind &&
+          refused.free.width === viewport.width &&
+          refused.free.height === viewport.height
+        )
+          return
+        applyFreeViewport(viewport)
+      })
+    }
+  )
 
   /**
    * Lays the page out for the pane: the lane's viewport follows the pane's size while no
@@ -1138,16 +1160,21 @@ export function BrowserPane(props: BrowserPaneProps) {
   // The pane is a browser: a session with no lane gets one, once, instead of a "create a lane"
   // menu. A session-owned lane, since the embedded one cannot be driven yet.
   const autoLaneSessions = new Set<string>()
-  createEffect(() => {
-    const current = utilityContext()
-    const page = lanes()
-    if (!hasDevUtilitySession(current) || !page || page.contextKey !== utilityContextKey()) return
-    if (runtime().state().status !== 'ready' || activeLane()) return
-    const sessionId = current.runtimeSessionId!
-    if (autoLaneSessions.has(sessionId)) return
-    autoLaneSessions.add(sessionId)
-    void untrack(() => createLane('task_owned'))
-  })
+  createEffect(
+    () => {
+      const current = utilityContext()
+      const page = lanes()
+      if (!hasDevUtilitySession(current) || !page || page.contextKey !== utilityContextKey())
+        return undefined
+      if (runtime().state().status !== 'ready' || activeLane()) return undefined
+      return current.runtimeSessionId!
+    },
+    (sessionId) => {
+      if (sessionId === undefined || autoLaneSessions.has(sessionId)) return
+      autoLaneSessions.add(sessionId)
+      void untrack(() => createLane('task_owned'))
+    }
+  )
 
   /**
    * Gives the active lane the free-size viewport through `dev.browser.viewport`; the runtime
@@ -1204,16 +1231,21 @@ export function BrowserPane(props: BrowserPaneProps) {
           return
         const failure = commandError(reply)
         const revisionBeforeRefresh = errorRevision
+        // The lanes as the refresh returned them: a read of the resource right after the await
+        // can still give the page from before it.
+        let refreshed: LanePage | undefined
         if (failure.code === 'stale_generation') {
           try {
-            await refetchLanes()
+            refreshed = await refetchLanes()
           } catch {
             // Keep the original typed command error if the lane refresh fails.
           }
         }
         if (requestId !== latestViewportRequests.get(lane.id) || !fence.isCurrent()) return
+        const currentLane = (refreshed?.items ?? laneItems()).find((item) => item.id === lane.id)
+        if (failure.code === 'stale_generation' && currentLane)
+          refusedAsStale.set(lane.id, { generation: currentLane.generation, free })
         if (errorRevision !== revisionBeforeRefresh) return
-        const currentLane = laneItems().find((item) => item.id === lane.id)
         if (activeLane()?.id !== lane.id) return
         if (currentLane?.generation === lane.generation) {
           setError(failure)
@@ -1279,15 +1311,14 @@ export function BrowserPane(props: BrowserPaneProps) {
   }
 
   let previousScreenshotContext: ScreenshotContext | undefined
-  createEffect(() => {
-    const next = screenshotContext()
+  createEffect(screenshotContext, (next) => {
     if (previousScreenshotContext && !sameScreenshotContext(previousScreenshotContext, next)) {
       const runtimeContextChanged =
         previousScreenshotContext.runtime !== next.runtime ||
         previousScreenshotContext.scopeKey !== next.scopeKey ||
         previousScreenshotContext.requestedSessionId !== next.requestedSessionId
-      clearScreenshotContext()
-      if (runtimeContextChanged) void refetchLanes()
+      untrack(clearScreenshotContext)
+      if (runtimeContextChanged) void untrack(refetchLanes)
     }
     previousScreenshotContext = next
   })
@@ -1298,13 +1329,20 @@ export function BrowserPane(props: BrowserPaneProps) {
 
   // A lane that opens with nothing loaded puts the caret in the address field.
   let focusedEmptyLane: string | undefined
-  createEffect(() => {
-    const lane = activeLane()
-    const page = targets()
-    if (!lane || !page || targets.loading || focusedEmptyLane === lane.id) return
-    focusedEmptyLane = lane.id
-    if (!currentUrl()) urlInput?.focus()
-  })
+  createEffect(
+    () => {
+      const lane = activeLane()
+      const page = targets()
+      if (!lane || !page || targets.loading) return undefined
+      return { laneId: lane.id, empty: !currentUrl() }
+    },
+    (ready) => {
+      if (!ready || focusedEmptyLane === ready.laneId) return
+      focusedEmptyLane = ready.laneId
+      // Focus runs the field's focus handler at once; its reads are not this effect's.
+      if (ready.empty) untrack(() => urlInput?.focus())
+    }
+  )
 
   function handleUrlKeyDown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
@@ -1363,7 +1401,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           }}
         >
           <span class="dev-browser__site-menu">
-            <DropdownMenu>
+            <DropdownMenu placement="bottom-start">
               <DropdownMenuTrigger
                 as={ActionButton}
                 type="button"
@@ -1375,7 +1413,7 @@ export function BrowserPane(props: BrowserPaneProps) {
               >
                 <SlidersHorizontal aria-hidden="true" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent hideArrow placement="bottom-start">
+              <DropdownMenuContent hideArrow>
                 <DropdownMenuItem onSelect={() => setCookiesOpen((value) => !value)}>
                   <Cookie aria-hidden="true" />
                   {cookiesOpen() ? 'Close cookie import' : 'Import cookies'}
@@ -1421,7 +1459,7 @@ export function BrowserPane(props: BrowserPaneProps) {
           <BrowserAction
             aria-label="Free size"
             tooltip={freeViewport() ? 'Back to full size' : 'Set a device size'}
-            aria-pressed={Boolean(freeViewport())}
+            aria-pressed={freeViewport() ? 'true' : 'false'}
             disabled={!activeLane()}
             onClick={toggleFreeViewport}
           >
@@ -1430,12 +1468,12 @@ export function BrowserPane(props: BrowserPaneProps) {
           <BrowserAction
             aria-label="Inspect"
             tooltip="Select an element on the page"
-            aria-pressed={devTool() === 'inspect'}
+            aria-pressed={devTool() === 'inspect' ? 'true' : 'false'}
             onClick={() => toggleDevTool('inspect')}
           >
             <MousePointerClick aria-hidden="true" />
           </BrowserAction>
-          <DropdownMenu>
+          <DropdownMenu placement="bottom-end">
             <DropdownMenuTrigger
               as={ActionButton}
               type="button"
@@ -1443,11 +1481,13 @@ export function BrowserPane(props: BrowserPaneProps) {
               size="icon-sm"
               tooltip="More"
               aria-label="More browser actions"
-              ref={(element: HTMLButtonElement) => (moreButtonRef = element)}
+              ref={(element: HTMLElement) => {
+                moreButtonRef = element
+              }}
             >
               <Ellipsis aria-hidden="true" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent hideArrow placement="bottom-end">
+            <DropdownMenuContent hideArrow>
               <DropdownMenuItem disabled={!currentUrl()} onSelect={openInDefaultBrowser}>
                 <ExternalLink aria-hidden="true" />
                 Open in default browser
@@ -1600,7 +1640,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 type="button"
                 variant={annotateTool() === 'region' ? 'secondary' : 'outline'}
                 size="sm"
-                aria-pressed={annotateTool() === 'region'}
+                aria-pressed={annotateTool() === 'region' ? 'true' : 'false'}
                 disabled={annotationBusy()}
                 onClick={() => setAnnotateTool('region')}
               >
@@ -1610,7 +1650,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 type="button"
                 variant={annotateTool() === 'note' ? 'secondary' : 'outline'}
                 size="sm"
-                aria-pressed={annotateTool() === 'note'}
+                aria-pressed={annotateTool() === 'note' ? 'true' : 'false'}
                 disabled={annotationBusy()}
                 onClick={() => setAnnotateTool('note')}
               >
@@ -1630,7 +1670,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                 variant="default"
                 size="sm"
                 disabled={!activeDraft() || annotationBusy()}
-                aria-busy={annotationBusy()}
+                aria-busy={annotationBusy() ? 'true' : 'false'}
                 onClick={submitAnnotation}
               >
                 {annotationBusy() ? 'Submitting…' : 'Submit annotation'}
@@ -1653,7 +1693,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   type="text"
                   aria-label="Note text"
                   disabled={annotationBusy() || Boolean(annotateReason())}
-                  maxLength={MAX_NOTE_LENGTH}
+                  maxlength={MAX_NOTE_LENGTH}
                   autocomplete="off"
                   spellcheck={false}
                   placeholder="Bounded note carried with the annotation"
@@ -1747,7 +1787,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   class="dev-browser__inspection-result"
                   role="status"
                   aria-label="Screenshot result"
-                  aria-busy={screenshotBusy()}
+                  aria-busy={screenshotBusy() ? 'true' : 'false'}
                 >
                   <strong>Screenshot reference</strong>
                   <span>Reference: {state().reference.id}</span>
@@ -1902,7 +1942,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   type="button"
                   variant={picking() ? 'secondary' : 'outline'}
                   size="sm"
-                  aria-pressed={picking()}
+                  aria-pressed={picking() ? 'true' : 'false'}
                   disabled={!activeLane() || !activePageTarget()}
                   onClick={() => setPicking((on) => !on)}
                 >
@@ -1984,7 +2024,7 @@ export function BrowserPane(props: BrowserPaneProps) {
                   type="text"
                   size="sm"
                   aria-label="CSS selector"
-                  maxLength={512}
+                  maxlength={512}
                   autocomplete="off"
                   spellcheck={false}
                   value={inspectionSelector()}
@@ -2159,18 +2199,20 @@ export function BrowserPane(props: BrowserPaneProps) {
             laneId={lane.id}
             generation={lane.generation}
             run={(operation, body, resource) => {
+              // The panel's own lane, not a fresh read of the active one: the panel mounts with a
+              // lane that can still be pending, and its first read runs a microtask later, where
+              // the active lane read outside the render is the committed one (none yet, after a
+              // session switch). A panel whose lane is replaced is unmounted with it.
               const fence = captureSessionFence()
-              const current = activeLane()
               if (
                 !fence ||
                 !fence.isCurrent() ||
-                !current ||
-                current.runtimeSessionId !== fence.context.runtimeSessionId ||
-                !sameDevUtilityScope(current.scope, fence.context.scope) ||
+                lane.runtimeSessionId !== fence.context.runtimeSessionId ||
+                !sameDevUtilityScope(lane.scope, fence.context.scope) ||
                 (resource !== undefined &&
                   (resource.kind !== 'browser_lane' ||
-                    resource.id !== current.id ||
-                    resource.generation !== current.generation))
+                    resource.id !== lane.id ||
+                    resource.generation !== lane.generation))
               )
                 return Promise.reject(new DevUtilityContextChangedError())
               return executeDevUtilityCommand(fence, operation, body, resource)

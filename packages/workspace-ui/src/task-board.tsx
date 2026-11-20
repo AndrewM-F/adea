@@ -1,7 +1,7 @@
 import type { AgentSummary, ProjectSummary, TaskSummary } from '@adea-ai/types'
-import { Play, Plus, Search, X } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
-import { Dynamic } from 'solid-js/web'
+import { Play, Plus, Search, X } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js'
+import { Dynamic } from '@solidjs/web'
 
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
@@ -89,19 +89,20 @@ export function TaskBoard(props: Props) {
   // ends with it, so a later view's own modal state is never undone by an observer it cannot see.
   const viewActive = useViewActive()
   createEffect(
-    on(
-      viewActive,
-      (active) => {
-        if (!active) cancelTaskBackgroundLease()
-      },
-      { defer: true }
-    )
+    viewActive,
+    (active) => {
+      if (!active) cancelTaskBackgroundLease()
+    },
+    { defer: true }
   )
   const [creating, setCreating] = createSignal(false)
   const [query, setQuery] = createSignal('')
   const [boardError, setBoardError] = createSignal<string | null>(null)
   const selected = createMemo(() => props.tasks.find(({ id }) => id === props.selectedTaskId))
-  const [panel, setPanel] = createSignal<typeof TaskPanel | undefined>(taskPanelModule.current())
+  // A function argument is a compute, so the component is returned from one.
+  const [panel, setPanel] = createSignal<typeof TaskPanel | undefined>(() =>
+    taskPanelModule.current()
+  )
   // The element focused when the person asked for a panel. The panel loads
   // asynchronously and focus can move meanwhile, so the request records it and
   // the next panel to mount takes it; a panel opened without a request (a
@@ -445,7 +446,7 @@ export function TaskBoard(props: Props) {
  */
 function LaneEnd(props: { onVisible: () => void }) {
   let marker: HTMLSpanElement | undefined
-  onMount(() => {
+  onSettled(() => {
     if (!marker || typeof IntersectionObserver === 'undefined') return
     const lane = marker.closest('article')?.parentElement ?? null
     const observer = new IntersectionObserver(
@@ -455,7 +456,7 @@ function LaneEnd(props: { onVisible: () => void }) {
       { root: lane, rootMargin: '0px 0px 600px 0px' }
     )
     observer.observe(marker)
-    onCleanup(() => observer.disconnect())
+    return () => observer.disconnect()
   })
   return (
     <span

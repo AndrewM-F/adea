@@ -9,8 +9,9 @@ import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { Folder, LockKeyhole } from 'lucide-solid'
-import { createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { Folder, LockKeyhole } from '@lucide/solid'
+import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 
@@ -133,9 +134,9 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     void refresh()
-    onCleanup(visibleInterval(refresh, DEVICE_SYNC_REFRESH_MS))
+    return visibleInterval(refresh, DEVICE_SYNC_REFRESH_MS)
   })
   onCleanup(() => {
     disposed = true

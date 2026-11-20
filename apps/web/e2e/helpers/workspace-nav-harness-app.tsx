@@ -1,5 +1,5 @@
 import './harness.css'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { For, createMemo, createSignal } from 'solid-js'
 import { TooltipProvider } from '@adea-ai/ui/components/ui/tooltip'
 import { createViewAdapter } from '../../../../packages/workspace-nav/src/adapters'

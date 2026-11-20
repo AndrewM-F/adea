@@ -7,7 +7,7 @@ import type { DesktopAccountCheck } from '../src/lib/desktop-account-deletion'
 
 GlobalRegistrator.register({ url: 'http://127.0.0.1/#settings/account' })
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { DesktopAccountDeletionSettings } =
   await import('../src/components/desktop-account-deletion-settings')
 

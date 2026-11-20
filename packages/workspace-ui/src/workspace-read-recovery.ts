@@ -1,5 +1,5 @@
 import { ApiClientError } from '@adea-ai/api-client'
-import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
 
 /** Waits before each automatic re-read of a workspace query that failed with no data. */
 const WORKSPACE_READ_RECOVERY_DELAYS_MS: readonly number[] = [1_000, 3_000]
@@ -50,15 +50,20 @@ export function createWorkspaceReadRecovery(
     setRecovering(false)
   }
 
-  createEffect(() => {
-    if (episode?.isSuccess) {
-      untrack(endEpisode)
-      return
-    }
-    const failed = episode?.isLoadingError ? episode : reads().find((read) => read.isLoadingError)
-    if (!failed) return // still loading, or a re-read is in flight: keep the current state
-    const error = failed.error
-    untrack(() => {
+  createEffect(
+    () => {
+      if (episode?.isSuccess) return { ended: true } as const
+      const failed = episode?.isLoadingError ? episode : reads().find((read) => read.isLoadingError)
+      // Still loading, or a re-read is in flight: keep the current state.
+      return failed ? ({ ended: false, failed, error: failed.error } as const) : undefined
+    },
+    (read) => {
+      if (!read) return
+      if (read.ended) {
+        endEpisode()
+        return
+      }
+      const { failed, error } = read
       if (failed !== episode) {
         endEpisode()
         episode = failed
@@ -76,8 +81,8 @@ export function createWorkspaceReadRecovery(
         attempts += 1
         void failed.refetch()
       }, delays[attempts])
-    })
-  })
+    }
+  )
   onCleanup(cancel)
 
   return recovering

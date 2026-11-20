@@ -1,4 +1,4 @@
-import { serveDesktopClient } from '../client-assets'
+import { insertHeadScripts, serveDesktopClient } from '../client-assets'
 import {
   proxyClientDevRequest,
   resolveClientDevOrigin,
@@ -1280,7 +1280,7 @@ function injectBridge(html: string, request: Request): string {
   const bootstrap = shouldInjectBootstrap(request)
     ? `<script>window.__ADEA_LAUNCH_BOOTSTRAP__=${JSON.stringify(gateway.bootstrapToken())}</script>`
     : ''
-  return html.replace('<head>', `<head>${bootstrap}<script src="/__adea/bridge.js"></script>`)
+  return insertHeadScripts(html, `${bootstrap}<script src="/__adea/bridge.js"></script>`)
 }
 
 bootComplete()

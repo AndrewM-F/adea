@@ -4,7 +4,7 @@ import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { MachinePicker, machineOptionLabel } = await import('../../src/machine-picker')
 const { chooseMachine, chosenMachine, lastSeenCopy, machineChoiceCopy, turnMachineName } =
   await import('../../src/machine-selection')

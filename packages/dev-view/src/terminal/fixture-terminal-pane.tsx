@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { For, Show, createMemo, createSignal, onCleanup, onSettled } from 'solid-js'
 
 import {
   createTerminalTransport,
@@ -85,12 +85,12 @@ export function FixtureTerminalPane(props: FixtureTerminalPaneProps) {
     surface()?.focus()
   }
 
-  onMount(() => {
+  onSettled(() => {
     transport.start(props.fromSequence)
     const unsubscribe = props.subscribeToObservations?.((observation) =>
       setObservations((current) => [...current, observation])
     )
-    onCleanup(unsubscribe ?? (() => undefined))
+    return unsubscribe
   })
 
   onCleanup(() => transport.dispose())

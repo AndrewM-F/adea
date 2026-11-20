@@ -110,8 +110,9 @@ function clientAssetManifest() {
 const LIVE_SSR_INLINE = [
   /^@adea-ai\//,
   /^solid-js/,
+  /^@solidjs\//,
   /^@tanstack\/solid/,
-  /^lucide-solid/,
+  /^@lucide\/solid/,
   /^@kobalte\//,
   /^@solid-primitives\//,
 ]

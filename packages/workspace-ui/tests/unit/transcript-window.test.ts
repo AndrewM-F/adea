@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { batch, createRoot, createSignal } from 'solid-js'
+import { createRoot, createSignal, flush } from 'solid-js'
 import { createTranscriptWindow } from '../../src/transcript-window'
 
 const rows = (from: number, to: number) =>
@@ -24,6 +24,7 @@ test('mounts only the newest rows of a long transcript', () => {
 test('keeps the mounted rows when messages arrive at the bottom', () => {
   const { window, setList, dispose } = windowOver(rows(0, 10))
   setList(rows(0, 12))
+  flush()
   expect(ids(window.shown())).toEqual(['m7', 'm8', 'm9', 'm10', 'm11'])
   dispose()
 })
@@ -31,8 +32,10 @@ test('keeps the mounted rows when messages arrive at the bottom', () => {
 test('reveals older loaded rows a chunk at a time, then reports none left', () => {
   const { window, dispose } = windowOver(rows(0, 6))
   expect(window.reveal()).toBe(true)
+  flush()
   expect(ids(window.shown())).toEqual(['m1', 'm2', 'm3', 'm4', 'm5'])
   expect(window.reveal()).toBe(true)
+  flush()
   expect(window.hidden()).toBe(0)
   expect(window.reveal()).toBe(false)
   dispose()
@@ -42,6 +45,7 @@ test('an older page lands above the window unmounted', () => {
   const { window, setList, dispose } = windowOver(rows(10, 13))
   expect(window.hidden()).toBe(0)
   setList(rows(0, 13))
+  flush()
   expect(ids(window.shown())).toEqual(['m10', 'm11', 'm12'])
   expect(window.hidden()).toBe(10)
   dispose()
@@ -50,10 +54,13 @@ test('an older page lands above the window unmounted', () => {
 test('reveals down to a row something needs, and only when it is hidden', () => {
   const { window, dispose } = windowOver(rows(0, 10))
   window.revealTo('m4')
+  flush()
   expect(ids(window.shown())[0]).toBe('m4')
   window.revealTo('m8')
+  flush()
   expect(ids(window.shown())[0]).toBe('m4')
   window.revealTo('missing')
+  flush()
   expect(ids(window.shown())[0]).toBe('m4')
   dispose()
 })
@@ -61,13 +68,14 @@ test('reveals down to a row something needs, and only when it is hidden', () => 
 test('restarts at the newest rows, or at a remembered count', () => {
   const { window, setList, dispose } = windowOver(rows(0, 10))
   window.reveal()
+  flush()
   window.restart()
+  flush()
   expect(ids(window.shown())).toEqual(['m7', 'm8', 'm9'])
-  // A switch replaces the history and restarts the window in one batch.
-  batch(() => {
-    window.restart(6)
-    setList(rows(0, 20))
-  })
+  // A switch replaces the history and restarts the window in one flush.
+  window.restart(6)
+  setList(rows(0, 20))
+  flush()
   expect(window.shown().length).toBe(6)
   expect(ids(window.shown())[0]).toBe('m14')
   dispose()
@@ -76,9 +84,12 @@ test('restarts at the newest rows, or at a remembered count', () => {
 test('starts again at the newest rows when the pinned row leaves the list', () => {
   const { window, setList, dispose } = windowOver(rows(0, 10))
   window.reveal()
+  flush()
   setList(rows(50, 60))
+  flush()
   expect(ids(window.shown())).toEqual(['m57', 'm58', 'm59'])
   setList(rows(50, 61))
+  flush()
   expect(ids(window.shown())).toEqual(['m57', 'm58', 'm59', 'm60'])
   dispose()
 })
@@ -87,16 +98,22 @@ test('slides with a followed conversation, a chunk at a time', () => {
   const { window, setList, dispose } = windowOver(rows(0, 10))
   // Within a chunk of slack the mounted rows stay put.
   setList(rows(0, 12))
+  flush()
   window.follow()
+  flush()
   expect(ids(window.shown())).toEqual(['m7', 'm8', 'm9', 'm10', 'm11'])
   // One more arrival passes the slack: back to the newest rows.
   setList(rows(0, 13))
+  flush()
   window.follow()
+  flush()
   expect(ids(window.shown())).toEqual(['m10', 'm11', 'm12'])
   // A long session in one conversation keeps the window bounded.
   for (let end = 14; end <= 500; end++) {
     setList(rows(0, end))
+    flush()
     window.follow()
+    flush()
     expect(window.shown().length).toBeLessThanOrEqual(5)
   }
   // The unmounted rows are still loaded and can be revealed again.

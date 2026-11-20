@@ -3,8 +3,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { MessageSquareReply } = await import('lucide-solid')
+const { render } = await import('@solidjs/web')
+const { MessageSquareReply } = await import('@lucide/solid')
 const { staticIcon } = await import('../../src/static-icon')
 
 afterAll(async () => {

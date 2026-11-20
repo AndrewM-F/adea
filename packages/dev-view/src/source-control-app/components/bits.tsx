@@ -9,8 +9,9 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@adea-ai/ui/co
 import { EntityIcon } from '@adea-ai/ui/components/ui/entity-icon'
 import { Skeleton } from '@adea-ai/ui/components/ui/skeleton'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
-import { Bot } from 'lucide-solid'
-import { For, Show, type Component, type JSX } from 'solid-js'
+import { Bot } from '@lucide/solid'
+import { For, Show, type Component } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { changeCounts, displayLogin, initial } from '../model/format'
 import type { Facet } from '../model/status'

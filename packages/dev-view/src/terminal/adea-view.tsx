@@ -51,17 +51,9 @@ import {
   Timer,
   User,
   X,
-} from 'lucide-solid'
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  on,
-  onCleanup,
-  Show,
-  type JSX,
-} from 'solid-js'
+} from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import {
   applyCompletion,
@@ -122,9 +114,14 @@ export function BlockActions(props: {
   /** The pointer left the actions for `next`. */
   onLeave?: (next: EventTarget | null) => void
 }): JSX.Element {
-  let element: HTMLDivElement | undefined
   // The offset follows the hovered block; it is a measured value, so it is set on the element.
-  createEffect(() => element?.style.setProperty('--block-top', `${Math.max(0, props.top)}px`))
+  let element: HTMLDivElement | undefined
+  createEffect(
+    () => Math.max(0, props.top),
+    (top) => {
+      element?.style.setProperty('--block-top', `${top}px`)
+    }
+  )
   return (
     <div
       ref={(node) => (element = node)}
@@ -242,35 +239,37 @@ export function CommandInput(props: {
   let pathTimer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(pathTimer))
   createEffect(
-    on(
-      () => props.draft,
-      (draft) => {
-        clearTimeout(pathTimer)
-        const completePath = props.completePath
-        if (!completePath || draft.includes('\n') || inlineSuggestion(draft, props.history)) return
-        const request = completionsAt(draft, draft.length, { history: props.history })
-        if (request.word === '' || !wantsPathCompletion(request, draft)) return
-        pathTimer = setTimeout(() => {
-          void completePath(request.word).then(
-            (paths) => {
-              // The person kept typing: this answer is for a word that is gone.
-              if (props.draft !== draft) return
-              setPathGhost({ draft, rest: pathSuggestion(request.word, paths) })
-            },
-            () => {}
-          )
-        }, 120)
-      }
-    )
+    () => props.draft,
+    (draft) => {
+      clearTimeout(pathTimer)
+      // Completion follows the draft only (main's `on`); its helpers are read as they are now.
+      const { completePath, history } = untrack(() => ({
+        completePath: props.completePath,
+        history: props.history,
+      }))
+      if (!completePath || draft.includes('\n') || inlineSuggestion(draft, history)) return
+      const request = completionsAt(draft, draft.length, { history })
+      if (request.word === '' || !wantsPathCompletion(request, draft)) return
+      pathTimer = setTimeout(() => {
+        void completePath(request.word).then(
+          (paths) => {
+            // The person kept typing: this answer is for a word that is gone.
+            if (props.draft !== draft) return
+            setPathGhost({ draft, rest: pathSuggestion(request.word, paths) })
+          },
+          () => {}
+        )
+      }, 120)
+    }
   )
 
   // Any edit closes the menu; Tab opens it again for the new word.
   createEffect(
-    on(
-      () => props.draft,
-      () => setMenu(undefined),
-      { defer: true }
-    )
+    () => props.draft,
+    () => {
+      setMenu(undefined)
+    },
+    { defer: true }
   )
   const onFirstLine = () => !props.draft.slice(0, textarea?.selectionStart ?? 0).includes('\n')
   const onLastLine = () => !props.draft.slice(textarea?.selectionEnd ?? 0).includes('\n')
@@ -414,7 +413,8 @@ export function CommandInput(props: {
         <Textarea
           ref={(element: HTMLTextAreaElement) => {
             textarea = element
-            props.ref?.(element)
+            // A ref is handed over once, when the element is made.
+            untrack(() => props.ref)?.(element)
           }}
           rows={Math.min(6, props.draft.split('\n').length)}
           variant="code"
@@ -426,7 +426,7 @@ export function CommandInput(props: {
           aria-autocomplete="list"
           aria-controls="dev-terminal-completions"
           placeholder={props.busy?.placeholder ?? 'Run a command'}
-          readOnly={props.busy !== undefined}
+          readonly={props.busy !== undefined}
           data-busy={props.busy ? 'true' : undefined}
           onFocus={() => props.busy?.onFocus()}
           value={props.draft}
@@ -451,8 +451,8 @@ export function CommandInput(props: {
                   type="button"
                   variant="ghost"
                   size="xs"
-                  tabIndex={-1}
-                  aria-pressed={index() === active()}
+                  tabindex={-1}
+                  aria-pressed={index() === active() ? 'true' : 'false'}
                   data-active={index() === active() ? 'true' : undefined}
                   onMouseDown={(event: MouseEvent) => {
                     event.preventDefault()
@@ -612,13 +612,18 @@ function InfoChip(props: {
 /** The clock for the date and time chips, ticking only while one of them shows. */
 function createToolbarClock(): () => Date {
   const [now, setNow] = createSignal(new Date())
-  createEffect(() => {
-    const items = toolbarPreferences().agentToolbar
-    if (!items.some((item) => item === 'date' || item === 'time12' || item === 'time24')) return
-    setNow(new Date())
-    const timer = setInterval(() => setNow(new Date()), 15_000)
-    onCleanup(() => clearInterval(timer))
-  })
+  createEffect(
+    () =>
+      toolbarPreferences().agentToolbar.some(
+        (item) => item === 'date' || item === 'time12' || item === 'time24'
+      ),
+    (shown) => {
+      if (!shown) return
+      setNow(new Date())
+      const timer = setInterval(() => setNow(new Date()), 15_000)
+      return () => clearInterval(timer)
+    }
+  )
   return now
 }
 
@@ -756,7 +761,7 @@ export function AgentToolbar(props: AgentToolbarProps): JSX.Element {
                     : 'Voice input: speak to the agent'
               }
               aria-label={voice() === 'listening' ? 'Stop voice input' : 'Voice input'}
-              aria-pressed={voice() === 'listening'}
+              aria-pressed={voice() === 'listening' ? 'true' : 'false'}
               data-state={voice()}
               onClick={() => void toggleVoice()}
             >

@@ -10,7 +10,7 @@ import {
   Sparkles,
   Wrench,
   type LucideIcon,
-} from 'lucide-solid'
+} from '@lucide/solid'
 
 export type TaskState = TaskSummary['lifecycleState']
 

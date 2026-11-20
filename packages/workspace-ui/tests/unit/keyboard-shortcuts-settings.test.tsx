@@ -7,7 +7,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { resetShortcuts } = await import('@adea-ai/dev-view/shortcuts')
 const { KeyboardShortcutsSettings } = await import('../../src/keyboard-shortcuts-settings')
 
@@ -89,6 +89,7 @@ describe('Keyboard shortcuts page', () => {
       [...container.querySelectorAll('button')].find((b) => b.textContent === 'Reset all')
     expect(resetAll()).toBeUndefined()
     button(CHANGE_UNREAD)!.click()
+    await waitFor(() => container.textContent!.includes('Press the new keys'), 'the prompt')
     press({ key: 'y', ctrlKey: true })
     await waitFor(() => resetAll() !== undefined, 'Reset all')
     resetAll()!.click()

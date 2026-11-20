@@ -68,14 +68,19 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
   const showing = () => props.showing !== false
 
   // Each time the view shows, as when it mounted for every visit.
-  createEffect(() => {
-    if (showing())
-      workspaceStore.getState().setCameraViewMode(props.cameraViewMode ?? 'orthographic')
-  })
+  createEffect(
+    () => (showing() ? (props.cameraViewMode ?? 'orthographic') : undefined),
+    (mode) => {
+      if (mode) workspaceStore.getState().setCameraViewMode(mode)
+    }
+  )
 
-  createEffect(() => {
-    if (showing()) document.title = `ADEA | ${scene().label}`
-  })
+  createEffect(
+    () => (showing() ? scene().label : undefined),
+    (label) => {
+      if (label !== undefined) document.title = `ADEA | ${label}`
+    }
+  )
 
   // The map's scene, fed to the hosted Agent Sim engine over the bridge's scene channel.
   const [wireScene, setWireScene] = createSignal<VirtualWireScene | undefined>(undefined)

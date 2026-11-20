@@ -5,8 +5,9 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@adea-ai/ui/components/ui/popover'
-import { Check, Settings2 } from 'lucide-solid'
-import { For, Show, createSignal, type JSX } from 'solid-js'
+import { Check, Settings2 } from '@lucide/solid'
+import { For, Show, createSignal } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
 import { errorText } from '../client'
@@ -113,7 +114,7 @@ export function Picker(props: {
                       variant="ghost"
                       size="sm"
                       class="w-full justify-start"
-                      aria-pressed={selected()}
+                      aria-pressed={selected() ? 'true' : 'false'}
                       disabled={props.disabled}
                       onClick={() => props.onToggle(option.value, !selected())}
                     >

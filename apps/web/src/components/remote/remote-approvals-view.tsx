@@ -1,5 +1,7 @@
-import { createResource, createSignal, For, Match, Show, Switch, type JSX } from 'solid-js'
-import { ShieldCheck } from 'lucide-solid'
+import { createAsyncResource } from '../../lib/async-resource'
+import { createSignal, For, Match, Show, Switch } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+import { ShieldCheck } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { ItemDescription, ItemGroupEntry, ItemTitle } from '@adea-ai/ui/components/ui/item'
@@ -16,7 +18,7 @@ import { RemoteSignedOutError } from '../../lib/remote-machines'
 
 /** The account's pending approvals, read once per page visit. Both Today and Approvals use it. */
 export function useRemoteApprovals() {
-  const [approvals, { refetch }] = createResource(loadRemoteApprovals)
+  const [approvals, { refetch }] = createAsyncResource(loadRemoteApprovals)
   return { approvals, refetch }
 }
 

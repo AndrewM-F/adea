@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { serveDesktopClient } from '../shell/src/client-assets'
+import { insertHeadScripts, serveDesktopClient } from '../shell/src/client-assets'
 
 // Request decoding, traversal and link checks are covered where serveClient
 // lives, in adea-ai/app-framework. This suite checks Adea's own policy.
@@ -27,6 +27,25 @@ test('injects the bridge into each served document', async () => {
     (body, incoming) => body + new URL(incoming.url).pathname
   )
   expect(await html.text()).toBe('<main>Chat and Dev</main>/workspace')
+})
+
+// Solid hydrates the prerendered document shell by walking <head> from its first child, so a
+// script put ahead of the server-rendered head nodes made that walk fail and the window stayed
+// empty. The shell's scripts go last in <head>: still classic scripts that run before <body>,
+// and so before the app's module script, is parsed.
+test('adds the shell scripts at the end of the head, leaving its first node in place', () => {
+  const html =
+    '<!DOCTYPE html><html lang="en"><head><!--$--><script>hydration()</script><!--/--><meta name="a"></head><body><script type="module" src="/app.js"></script></body></html>'
+  const served = insertHeadScripts(html, '<script src="/__adea/bridge.js"></script>')
+  expect(served).toBe(
+    '<!DOCTYPE html><html lang="en"><head><!--$--><script>hydration()</script><!--/--><meta name="a"><script src="/__adea/bridge.js"></script></head><body><script type="module" src="/app.js"></script></body></html>'
+  )
+})
+
+test('adds the shell scripts to a document without a closing head tag', () => {
+  expect(
+    insertHeadScripts('<html><head><title>x</title><body></body></html>', '<script>s</script>')
+  ).toBe('<html><head><script>s</script><title>x</title><body></body></html>')
 })
 
 const IMMUTABLE = 'public, max-age=31536000, immutable'

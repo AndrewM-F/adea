@@ -6,9 +6,9 @@ import {
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
-import { ArrowLeft, ChevronRight, Globe, RefreshCw } from 'lucide-solid'
+import { ArrowLeft, ChevronRight, Globe, RefreshCw } from '@lucide/solid'
 import type { InstalledSkill } from '@adea-ai/types/dev-runtime'
-import { For, Show, createMemo, createResource, createSignal } from 'solid-js'
+import { For, Show, createMemo, createSignal } from 'solid-js'
 import { HarnessMark } from './harness-mark'
 
 export type InstalledSkillsReader = () => Promise<readonly InstalledSkill[] | undefined>
@@ -147,11 +147,32 @@ function SkillDetail(props: OpenedSkill & { onBack: () => void }) {
 }
 
 export default function SkillsPane(props: { read: InstalledSkillsReader }) {
-  const [skills, { refetch }] = createResource(() => props.read())
+  // The scan, read beside the pane rather than through a Loading boundary: a rescan keeps the
+  // skills it last found on screen and only disables its button.
+  const [skills, setSkills] = createSignal<
+    Readonly<{ loading: boolean; error?: unknown; latest?: readonly InstalledSkill[] }>
+  >({ loading: true })
+  let scans = 0
+  const scan = () => {
+    const order = ++scans
+    props.read().then(
+      (latest) => {
+        if (order === scans) setSkills({ loading: false, latest })
+      },
+      (error: unknown) => {
+        if (order === scans) setSkills((previous) => ({ ...previous, loading: false, error }))
+      }
+    )
+  }
+  const refetch = () => {
+    setSkills((previous) => ({ loading: true, latest: previous.latest }))
+    scan()
+  }
+  scan()
   // Global is always the first tab, even with nothing in the shared folder, and the one shown
   // first; each harness with skills of its own follows with its mark.
   const groups = createMemo<SkillGroup[]>(() => {
-    const grouped = groupInstalledSkills(skills.latest ?? [])
+    const grouped = groupInstalledSkills(skills().latest ?? [])
     return grouped[0]?.title === GLOBAL_GROUP
       ? grouped
       : [{ title: GLOBAL_GROUP, skills: [] }, ...grouped]
@@ -168,16 +189,16 @@ export default function SkillsPane(props: { read: InstalledSkillsReader }) {
       size="icon-sm"
       tooltip="Rescan"
       aria-label="Rescan installed skills"
-      disabled={skills.loading}
+      disabled={skills().loading}
       onClick={() => void refetch()}
     >
       <RefreshCw aria-hidden="true" />
     </ActionButton>
   )
   return (
-    <Show when={!skills.error && (skills.loading || skills.latest !== undefined)}>
+    <Show when={!skills().error && (skills().loading || skills().latest !== undefined)}>
       <Show
-        when={skills.latest}
+        when={skills().latest}
         fallback={<EmptyDescription role="status">Loading skills…</EmptyDescription>}
       >
         <Show
@@ -211,7 +232,7 @@ export default function SkillsPane(props: { read: InstalledSkillsReader }) {
                       when={group.skills.length > 0}
                       fallback={
                         <EmptyDescription role="status">
-                          {skills.latest!.length === 0
+                          {skills().latest!.length === 0
                             ? 'No skills installed.'
                             : 'No skills shared by every harness.'}
                         </EmptyDescription>

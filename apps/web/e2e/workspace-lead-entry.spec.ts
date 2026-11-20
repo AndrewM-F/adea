@@ -438,7 +438,7 @@ test('without an approved machine the lead stays blocked before a key', async ({
     timeout: 30_000,
   })
   await expect(details.getByText('Couldn’t load model settings.', { exact: true })).toBeVisible()
-  await expect(details.getByRole('button', { name: /^Lead\b/ })).toBeDisabled()
+  await expect(details.getByRole('combobox', { name: /^Lead\b/ })).toBeDisabled()
   // The client refuses before sending: Adea is never asked for model connections.
   expect(state.modelConnectionRequests).toEqual([])
   expect(state.posts).toBe(0)

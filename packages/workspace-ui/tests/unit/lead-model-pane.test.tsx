@@ -10,7 +10,7 @@ import type {
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { default: LeadModelPane } = await import('../../src/lead-model-pane')
 

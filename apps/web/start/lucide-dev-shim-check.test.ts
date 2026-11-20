@@ -119,7 +119,7 @@ export function Button() { return <button class="bg-[#123456] size-8" data-size=
       return resolveFile(join(uiSourceRoot, specifier.slice('@adea-ai/ui/'.length)))
     if (specifier === '@vendor/engine')
       return resolveFile(join(root, 'node_modules/@vendor/engine/index.js'))
-    if (specifier === 'lucide-solid')
+    if (specifier === '@lucide/solid')
       return resolveFile(join(root, 'node_modules/lucide-solid/index.ts'))
     if (specifier.startsWith('#lib/'))
       return resolveFile(join(uiSourceRoot, 'lib', specifier.slice(5)))
@@ -174,7 +174,7 @@ async function collectUiSourceGraph(options: {
   return {
     uiSourceFiles: await collectUiSourceFiles(options),
     devLucideImports: lucideImportRequirements(
-      await collectLinkedImports({ ...options, specifier: 'lucide-solid' })
+      await collectLinkedImports({ ...options, specifier: '@lucide/solid' })
     ),
   }
 }
@@ -184,7 +184,7 @@ const shimCheckedPlugin = (webRoot: string) =>
 
 describe('lucide dev shim coverage of the linked shared UI graph', () => {
   test('separates ESM dev barrel links from selected-export CSS discovery', async () => {
-    const fixture = makeFixture(`import { AppArrow } from 'lucide-solid'
+    const fixture = makeFixture(`import { AppArrow } from '@lucide/solid'
 import { PropertyList } from '@adea-ai/ui'
 export const appIcon = AppArrow
 export const details = PropertyList
@@ -206,7 +206,7 @@ export { PropertyList, Stat } from './components/composites/stat'
       write(
         fixture.uiRoot,
         'src/components/composites/stat/stat.tsx',
-        `import { ArrowDownRight as Down, ArrowUpRight as Up } from 'lucide-solid'
+        `import { ArrowDownRight as Down, ArrowUpRight as Up } from '@lucide/solid'
 export function PropertyList() { return null }
 export function Stat() { return [Down, Up] }
 `
@@ -221,7 +221,7 @@ export function Stat() { return [Down, Up] }
       write(
         fixture.uiRoot,
         'src/components/ui/calendar/calendar.tsx',
-        `import { Calendar as CalendarIcon } from 'lucide-solid'
+        `import { Calendar as CalendarIcon } from '@lucide/solid'
 export function Calendar() { return CalendarIcon }
 `
       )
@@ -245,14 +245,14 @@ export function Calendar() { return CalendarIcon }
         before.devLucideImports,
         `export {
   default as ArrowUpRight
-} from 'lucide-solid/icons/arrow-up-right'
+} from '@lucide/solid/icons/arrow-up-right'
 `
       )
     ).toEqual([{ file: statPath, names: ['ArrowDownRight'] }])
     expect(() =>
       assertLucideDevShimCoverage(
         before.devLucideImports,
-        "export { default as ArrowUpRight } from 'lucide-solid/icons/arrow-up-right'\n",
+        "export { default as ArrowUpRight } from '@lucide/solid/icons/arrow-up-right'\n",
         realpathSync(fixture.root)
       )
     ).toThrow(/components\/composites\/stat\/stat\.tsx: ArrowDownRight/)
@@ -268,7 +268,7 @@ export const route = PropertyList
     write(
       fixture.root,
       'apps/web/start/lucide-solid-dev-shim.jsx',
-      "export { default as ArrowUpRight } from 'lucide-solid/icons/arrow-up-right'\n"
+      "export { default as ArrowUpRight } from '@lucide/solid/icons/arrow-up-right'\n"
     )
     const plugin = shimCheckedPlugin(join(fixture.root, 'apps/web'))
     await expect(resolvePluginConfig(plugin, 'serve', fixture.resolveId)).rejects.toThrow(
@@ -320,8 +320,8 @@ export { Calendar } from './components/ui/calendar'
     write(
       fixture.root,
       'apps/web/start/lucide-solid-dev-shim.jsx',
-      `export { default as ArrowDownRight } from 'lucide-solid/icons/arrow-down-right'
-export { default as ArrowUpRight } from 'lucide-solid/icons/arrow-up-right'
+      `export { default as ArrowDownRight } from '@lucide/solid/icons/arrow-down-right'
+export { default as ArrowUpRight } from '@lucide/solid/icons/arrow-up-right'
 `
     )
     const calendarPlugin = shimCheckedPlugin(join(fixture.root, 'apps/web'))
@@ -337,7 +337,7 @@ export const control = Button
     write(
       fixture.uiRoot,
       'src/components/ui/button/button.tsx',
-      `import * as Icons from 'lucide-solid'
+      `import * as Icons from '@lucide/solid'
 export function Button() { return Object.values(Icons) }
 `
     )
@@ -350,7 +350,7 @@ export function Button() { return Object.values(Icons) }
         uiSourceRoot: fixture.uiSourceRoot,
         resolveId: fixture.resolveId,
       })
-    ).rejects.toThrow(/opaque or namespace runtime import of 'lucide-solid'/)
+    ).rejects.toThrow(/opaque or namespace runtime import of '@lucide\/solid'/)
   })
 
   test('preflights literal lazy shared UI imports without loading them', async () => {
@@ -365,7 +365,7 @@ export function Button() { return Object.values(Icons) }
         fixture.uiRoot,
         'src/components/ui/calendar/calendar.tsx',
         [
-          "import { Calendar as CalendarIcon } from 'lucide-solid'",
+          "import { Calendar as CalendarIcon } from '@lucide/solid'",
           'export function Calendar() { return CalendarIcon }',
           '',
         ].join('\n')
@@ -401,7 +401,7 @@ export function Button() { return Object.values(Icons) }
         fixture.uiRoot,
         'src/components/composites/stat/stat.tsx',
         [
-          "import { ArrowDownRight as Down, ArrowUpRight as Up } from 'lucide-solid'",
+          "import { ArrowDownRight as Down, ArrowUpRight as Up } from '@lucide/solid'",
           'export function PropertyList() { return null }',
           'export function Stat() { return [Down, Up] }',
           '',
@@ -417,7 +417,7 @@ export function Button() { return Object.values(Icons) }
     write(
       fixture.root,
       'apps/web/start/lucide-solid-dev-shim.jsx',
-      "export { default as ArrowUpRight } from 'lucide-solid/icons/arrow-up-right'\n"
+      "export { default as ArrowUpRight } from '@lucide/solid/icons/arrow-up-right'\n"
     )
 
     const graph = await collectUiSourceGraph({

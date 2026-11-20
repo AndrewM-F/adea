@@ -171,7 +171,7 @@ describe('shared UI lint configuration', () => {
       sourcePath,
       [
         "import { Root as KobalteRoot } from '@kobalte/core/select'",
-        "import { Dynamic } from 'solid-js/web'",
+        "import { Dynamic } from '@solidjs/web'",
         "import { Button } from '@adea-ai/ui/components/ui/button'",
         "import { ActionButton } from '@adea-ai/ui/components/composites/action-button'",
         '',
@@ -181,7 +181,7 @@ describe('shared UI lint configuration', () => {
         '    <Dynamic component="input" />',
         '    <div classList={{ active: true }} />',
         '    <div role="button" onClick={() => {}} />',
-        '    <span tabIndex={0} />',
+        '    <span tabindex={0} />',
         '    <KobalteRoot />',
         '    <div style={{ color: "red" }} />',
         '    <div {...{ style: { color: "red" } }} />',

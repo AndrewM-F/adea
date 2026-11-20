@@ -1,5 +1,6 @@
-import { AlertTriangle, Inbox, RefreshCw } from 'lucide-solid'
-import { children as resolveChildren, For, Show, type JSX } from 'solid-js'
+import { AlertTriangle, Inbox, RefreshCw } from '@lucide/solid'
+import { children as resolveChildren, For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { ApiClientError } from '@adea-ai/api-client'
 import {
   Empty,

@@ -1,12 +1,13 @@
 // A reader of the workspace store must never see a new conversation audience epoch beside the
 // replaced audience's channel selection: invalidating an audience is one store write.
 import { expect, mock, test } from 'bun:test'
+import { flush } from 'solid-js'
 
-const actualStore = await import('solid-js/store')
+const actualStore = await import('solid-js')
 // The mock rebinds the module's exports, so keep the real one first.
 const realCreateStore = actualStore.createStore
 let writes = 0
-mock.module('solid-js/store', () => ({
+mock.module('solid-js', () => ({
   ...actualStore,
   createStore: <T extends object>(initial: T) => {
     const [state, setState] = realCreateStore(initial)
@@ -28,9 +29,11 @@ test('invalidating the active audience is one write that already clears its sele
     selectedChannelId: 'channel',
     threadRootMessageId: 'root',
   })
+  flush()
   writes = 0
   workspaceStore.getState().invalidateConversationAudience('work')
   expect(writes).toBe(1)
+  flush()
   expect(workspaceStore.getState()).toMatchObject({
     conversationAudienceEpochs: { work: 1 },
     selectedChannelId: null,
@@ -40,5 +43,6 @@ test('invalidating the active audience is one write that already clears its sele
   writes = 0
   workspaceStore.getState().invalidateConversationAudience('other')
   expect(writes).toBe(1)
+  flush()
   expect(workspaceStore.getState().selectedChannelId).toBeNull()
 })

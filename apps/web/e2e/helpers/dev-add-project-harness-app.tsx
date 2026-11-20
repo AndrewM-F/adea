@@ -1,8 +1,8 @@
 import './harness.css'
 import type { DevCommand, DevReply } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Show, Suspense, createSignal, lazy } from 'solid-js'
-import { render } from 'solid-js/web'
+import { Loading, Show, createSignal, lazy } from 'solid-js'
+import { render } from '@solidjs/web'
 
 // The Dev sidebar opens the project picker from "New project" and from a project's
 // "Add repository…" item; the picker loads with its first open.
@@ -171,7 +171,7 @@ function Harness() {
       <Button type="button" onClick={() => setMode('existing')}>
         Add repository…
       </Button>
-      <Suspense fallback={null}>
+      <Loading fallback={null}>
         <Show when={mode()}>
           {(current) => (
             <ProjectPicker
@@ -200,7 +200,7 @@ function Harness() {
             />
           )}
         </Show>
-      </Suspense>
+      </Loading>
       <output data-testid="ready">ready</output>
       <output data-testid="operations">{JSON.stringify(operations())}</output>
       <output data-testid="announcement">{announcement()}</output>

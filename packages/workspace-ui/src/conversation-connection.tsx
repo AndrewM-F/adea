@@ -1,7 +1,7 @@
 import type { WorkspaceEventStreamStatus } from '@adea-ai/data'
 import { Alert, AlertAction, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
 
 /**
  * What an open conversation says about its connection while it shows history it already loaded.
@@ -45,23 +45,26 @@ export function ConversationConnectionNotice(
   }>
 ) {
   const [shown, setShown] = createSignal<ConversationConnection>()
-  createEffect(() => {
-    const state = props.state
-    if (!state) {
-      setShown(undefined)
-      return
+  createEffect(
+    () => ({
+      state: props.state,
+      graceMs: props.graceMs ?? CONVERSATION_CONNECTION_GRACE_MS,
+      showing: shown() !== undefined,
+    }),
+    ({ state, graceMs, showing }) => {
+      if (!state) {
+        setShown(undefined)
+        return
+      }
+      // Switching between problems keeps the notice up; a fresh problem waits out the grace.
+      if (showing) {
+        setShown(state)
+        return
+      }
+      const timer = setTimeout(() => setShown(state), graceMs)
+      return () => clearTimeout(timer)
     }
-    // Switching between problems keeps the notice up; a fresh problem waits out the grace.
-    if (shown()) {
-      setShown(state)
-      return
-    }
-    const timer = setTimeout(
-      () => setShown(state),
-      props.graceMs ?? CONVERSATION_CONNECTION_GRACE_MS
-    )
-    onCleanup(() => clearTimeout(timer))
-  })
+  )
   return (
     <Show when={shown()}>
       {(state) => (

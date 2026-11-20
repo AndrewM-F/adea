@@ -80,12 +80,14 @@ function waitForLayoutRevision(
 ) {
   return new Promise<void>((resolve) => {
     createRoot((dispose) => {
-      createEffect(() => {
-        if (owner.layoutLoadRevision() >= revision) {
+      createEffect(
+        () => owner.layoutLoadRevision(),
+        (current) => {
+          if (current < revision) return
           dispose()
           resolve()
         }
-      })
+      )
     })
   })
 }
@@ -96,14 +98,14 @@ function waitForLoadedPreferences(
 ) {
   return new Promise<void>((resolve) => {
     createRoot((dispose) => {
-      createEffect(() => {
-        const state = owner.layoutLoadState()
-        const value = owner.preferences()
-        if (state && state !== 'loading' && value && predicate(value)) {
+      createEffect(
+        () => ({ state: owner.layoutLoadState(), value: owner.preferences() }),
+        ({ state, value }) => {
+          if (!state || state === 'loading' || !value || !predicate(value)) return
           dispose()
           resolve()
         }
-      })
+      )
     })
   })
 }

@@ -1,5 +1,5 @@
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
-import { createEffect, createSignal, on, onCleanup, untrack, type Accessor } from 'solid-js'
+import { createEffect, createSignal, untrack, type Accessor } from 'solid-js'
 
 /** The part of an events page the hook reads; `leadTurnEvents` from the relay lead client fits. */
 export type LeadTurnEventsPageLike = Readonly<{
@@ -107,70 +107,69 @@ export function useLeadTurnEvents(input: {
   const [events, setEvents] = createSignal<readonly RuntimeEvent[]>([])
   const [state, setState] = createSignal<LeadTurnEventsState>('loading')
 
+  // A new dispatch starts a new read; the source in hand is taken as it starts (a source that
+  // changes later does not restart the read).
   createEffect(
-    on(
-      () => read(input.dispatchId),
-      (dispatchId) => {
-        setEvents([])
-        const source = untrack(() => read(input.source))
-        if (!dispatchId || !source) {
-          setState('unavailable')
-          return
-        }
-        setState('loading')
-        let active = true
-        let cancelTimer: (() => void) | undefined
-        let cursor = 0
-        let failures = 0
-        // The events so far, ordered by seq, with their seqs alongside (read once per event).
-        let ordered: readonly RuntimeEvent[] = []
-        const orderedSeqs: number[] = []
-        const seen = new Set<number>()
-        const poll = async () => {
-          cancelTimer = undefined
-          const startedAt = now()
-          try {
-            const page = await source.events(cursor, LEAD_TURN_EVENTS_WAIT_MS)
-            if (!active) return
-            failures = 0
-            const fresh: SeqEvent[] = []
-            for (const event of page.events) {
-              const seq = Number(event.seq)
-              if (!Number.isSafeInteger(seq) || seq <= 0 || seen.has(seq)) continue
-              seen.add(seq)
-              fresh.push({ seq, event })
-              cursor = Math.max(cursor, seq)
-            }
-            const added = fresh.length > 0
-            if (Number.isSafeInteger(page.nextSeq)) cursor = Math.max(cursor, page.nextSeq)
-            if (added) setEvents((ordered = mergeBySeq(ordered, orderedSeqs, fresh)))
-            if (page.complete) {
-              setState('complete')
-              return
-            }
-            setState('live')
-            // New events read again at once; an empty page that came back early waits out the rest
-            // of the interval, so a machine that does not hold reads is not polled in a tight loop.
-            const delay = added
-              ? 0
-              : Math.max(0, LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS - (now() - startedAt))
-            cancelTimer = schedule(() => void poll(), delay)
-          } catch {
-            if (!active) return
-            // Keep what arrived; try again later from the same seq.
-            setState('unavailable')
-            const delay = Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** failures)
-            failures += 1
-            cancelTimer = schedule(() => void poll(), delay)
-          }
-        }
-        void poll()
-        onCleanup(() => {
-          active = false
-          cancelTimer?.()
-        })
+    () => ({ dispatchId: read(input.dispatchId), source: untrack(() => read(input.source)) }),
+    ({ dispatchId, source }) => {
+      setEvents([])
+      if (!dispatchId || !source) {
+        setState('unavailable')
+        return
       }
-    )
+      setState('loading')
+      let active = true
+      let cancelTimer: (() => void) | undefined
+      let cursor = 0
+      let failures = 0
+      // The events so far, ordered by seq, with their seqs alongside (read once per event).
+      let ordered: readonly RuntimeEvent[] = []
+      const orderedSeqs: number[] = []
+      const seen = new Set<number>()
+      const poll = async () => {
+        cancelTimer = undefined
+        const startedAt = now()
+        try {
+          const page = await source.events(cursor, LEAD_TURN_EVENTS_WAIT_MS)
+          if (!active) return
+          failures = 0
+          const fresh: SeqEvent[] = []
+          for (const event of page.events) {
+            const seq = Number(event.seq)
+            if (!Number.isSafeInteger(seq) || seq <= 0 || seen.has(seq)) continue
+            seen.add(seq)
+            fresh.push({ seq, event })
+            cursor = Math.max(cursor, seq)
+          }
+          const added = fresh.length > 0
+          if (Number.isSafeInteger(page.nextSeq)) cursor = Math.max(cursor, page.nextSeq)
+          if (added) setEvents((ordered = mergeBySeq(ordered, orderedSeqs, fresh)))
+          if (page.complete) {
+            setState('complete')
+            return
+          }
+          setState('live')
+          // New events read again at once; an empty page that came back early waits out the rest
+          // of the interval, so a machine that does not hold reads is not polled in a tight loop.
+          const delay = added
+            ? 0
+            : Math.max(0, LEAD_TURN_EVENTS_EMPTY_INTERVAL_MS - (now() - startedAt))
+          cancelTimer = schedule(() => void poll(), delay)
+        } catch {
+          if (!active) return
+          // Keep what arrived; try again later from the same seq.
+          setState('unavailable')
+          const delay = Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** failures)
+          failures += 1
+          cancelTimer = schedule(() => void poll(), delay)
+        }
+      }
+      void poll()
+      return () => {
+        active = false
+        cancelTimer?.()
+      }
+    }
   )
 
   return { events, state }

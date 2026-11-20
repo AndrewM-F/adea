@@ -10,7 +10,7 @@ import {
   CollapsibleTrigger,
 } from '@adea-ai/ui/components/ui/collapsible'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import {
   connectionFreshness,
   conservativeNodeProof,
@@ -93,13 +93,13 @@ function RuntimeNodesContent(props: {
   const tick = () => {
     if (document.visibilityState !== 'hidden') setNow(Date.now())
   }
-  onMount(() => {
+  onSettled(() => {
     const timer = setInterval(tick, 1_000)
     document.addEventListener('visibilitychange', tick)
-    onCleanup(() => {
+    return () => {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', tick)
-    })
+    }
   })
   const inventory = () => (nodes.isFetching ? undefined : settledData(nodes))
   const selectedNode = () => inventory()?.nodes.find((node) => node.id === selectedId())
@@ -151,7 +151,7 @@ function RuntimeNodesContent(props: {
                         size="sm"
                         variant="outline"
                         aria-label={`View runtimes on ${node.displayName}`}
-                        aria-pressed={selectedId() === node.id}
+                        aria-pressed={selectedId() === node.id ? 'true' : 'false'}
                         onClick={() => setSelectedId(node.id)}
                       >
                         View runtimes
@@ -396,9 +396,7 @@ function RuntimeConnectionDetails(props: {
               {runtimeInspectionState(connection(), props.node, props.now())}
             </Badge>
             <CollapsibleTrigger
-              as={Button}
-              variant="ghost"
-              size="sm"
+              render={(part) => <Button {...part} variant="ghost" size="sm" />}
               aria-label={`Details for ${connection().runtimeDefinitionId}`}
             >
               Details

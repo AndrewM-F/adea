@@ -7,9 +7,9 @@
  * drill-in views and closing and reopening the sheet, and resets when the app
  * reloads.
  */
-import { createSignal } from 'solid-js'
+import { createCurrentSignal } from '../current-signal'
 
-const [expandedSections, setExpandedSections] = createSignal<ReadonlySet<string>>(new Set())
+const [expandedSections, setExpandedSections] = createCurrentSignal<ReadonlySet<string>>(new Set())
 
 export function sectionExpanded(id: string): boolean {
   return expandedSections().has(id)

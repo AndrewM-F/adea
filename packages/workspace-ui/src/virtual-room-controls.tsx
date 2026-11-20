@@ -20,6 +20,7 @@ import { createEffect, createMemo } from 'solid-js'
 import {
   captureWorkspaceSelectionAuthority,
   isWorkspaceSelectionAuthorityCurrent,
+  setStoreSelection,
 } from './workspace-selection-authority'
 import { useWorkspacePersistence } from './use-workspace-persistence'
 import { projectWorkspaceNavigation, reconcileWorkspaceChannelSelection } from './workspace-model'
@@ -52,7 +53,7 @@ export function VirtualRoomControls(props: {
   const workspaceId = () => activeWorkspace()?.id
   const mutationWorkspaceId = () => workspaceId() ?? ''
   const channels = useChannelListQuery(client(), workspaceId)
-  const refreshChannels = channels.refetch
+  const refreshChannels = () => channels.refetch()
   const agents = useAgentListQuery(client(), workspaceId)
   const readState = useReadStateQuery(client(), workspaceId)
   const updateChannelMutation = useUpdateChannelMutation(client(), mutationWorkspaceId)
@@ -71,44 +72,62 @@ export function VirtualRoomControls(props: {
     isWorkspaceSelectionAuthorityCurrent(authority, workspaceId())
   const navigation = createMemo(() => projectWorkspaceNavigation([], channelData() ?? []))
 
-  createEffect(() => {
-    const data = bootstrapData()
-    if (!persistenceReady() || !data || selectedWorkspaceId()) return
-    workspaceStore.getState().setSelectedWorkspaceId(data.activeWorkspace?.id ?? null)
-  })
+  createEffect(
+    () => {
+      const data = bootstrapData()
+      if (!persistenceReady() || !data || selectedWorkspaceId()) return
+      return { workspaceId: data.activeWorkspace?.id ?? null }
+    },
+    (fallback) => {
+      if (fallback) workspaceStore.getState().setSelectedWorkspaceId(fallback.workspaceId)
+    }
+  )
 
   // Leave every valid direct-agent or group selection untouched. The
   // store's channel setter closes an open thread, so only stale selections may
   // be replaced while Virtual is mounted.
   let explicitSelection: string | null = null
-  let selectionScope = selectionAuthority()
-  createEffect(() => {
-    // A kept, hidden Virtual view leaves the selection to the view on screen and
-    // reconciles it again when it shows.
-    if (!active()) return
-    if (!currentSelectionAuthority(selectionScope)) {
-      explicitSelection = null
-      selectionScope = selectionAuthority()
+  // The authority the selection was made under, captured by the effect and by a selection,
+  // never during setup: the authority reads the bootstrap query, and an async read in setup
+  // (even untracked) re-runs the owning scope once the query settles, replacing this view.
+  let selectionScope: ReturnType<typeof selectionAuthority> | undefined
+  // The decision is made in the compute, from what it reads, so a change inside the channel list
+  // or the navigation reaches it as well as a new list. `explicitSelection` and `selectionScope`
+  // are this view's own bookkeeping (plain values the apply and a selection keep).
+  createEffect(
+    () => {
+      // A kept, hidden Virtual view leaves the selection to the view on screen and
+      // reconciles it again when it shows.
+      if (!active()) return undefined
+      const current = selectionScope ? currentSelectionAuthority(selectionScope) : undefined
+      const decision = reconcileWorkspaceChannelSelection({
+        channels: channelData(),
+        explicitSelection: current === false ? null : explicitSelection,
+        navigation: navigation(),
+        selectedChannelId: selectedChannelId(),
+      })
+      return { current, authority: selectionAuthority(), decision }
+    },
+    (input) => {
+      if (!input) return
+      const { decision } = input
+      if (input.current === undefined) selectionScope ??= input.authority
+      else if (!input.current) {
+        explicitSelection = null
+        selectionScope = input.authority
+      }
+      if (decision.action === 'preserve') {
+        if (decision.clearExplicitSelection) explicitSelection = null
+        return
+      }
+      if (decision.action === 'clear') {
+        setStoreSelection(null, null)
+        return
+      }
+      if (decision.action !== 'select') return
+      setStoreSelection(decision.projectId, decision.channelId)
     }
-    const decision = reconcileWorkspaceChannelSelection({
-      channels: channelData(),
-      explicitSelection,
-      navigation: navigation(),
-      selectedChannelId: selectedChannelId(),
-    })
-    if (decision.action === 'preserve') {
-      if (decision.clearExplicitSelection) explicitSelection = null
-      return
-    }
-    if (decision.action === 'clear') {
-      workspaceStore.getState().setSelectedProjectId(null)
-      workspaceStore.getState().setSelectedChannelId(null)
-      return
-    }
-    if (decision.action !== 'select') return
-    workspaceStore.getState().setSelectedProjectId(decision.projectId)
-    workspaceStore.getState().setSelectedChannelId(decision.channelId)
-  })
+  )
 
   const routeToAgent = (surface: 'agents' | 'conversation') => {
     workspaceStore.getState().setActiveSurface(surface)
@@ -135,6 +154,7 @@ export function VirtualRoomControls(props: {
   }
   const selectChannel = (channelId: string) => {
     explicitSelection = channelId
+    selectionScope = selectionAuthority()
     workspaceStore.getState().setSelectedProjectId(null)
     workspaceStore.getState().setSelectedChannelId(channelId)
     routeToAgent('conversation')

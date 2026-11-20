@@ -2,7 +2,8 @@
 // harness picker) waits until it closes, so the two never stack and neither covers the other.
 import { createSignal, type Accessor } from 'solid-js'
 
-const [count, setCount] = createSignal(0)
+// `ownedWrite`: a card takes its hold while it renders, inside its component's owner.
+const [count, setCount] = createSignal(0, { ownedWrite: true })
 
 /** True while a GitButler offer card is open. */
 export const gitButlerOfferOpen: Accessor<boolean> = () => count() > 0

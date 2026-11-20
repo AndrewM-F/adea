@@ -1,7 +1,7 @@
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createEffect, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import {
   DESCENDANT_CANCEL_UNAVAILABLE,
   leadChildCancelMessage,
@@ -47,13 +47,17 @@ export function LeadChildJobs(props: {
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
   const [notice, setNotice] = createSignal<string | null>(null)
   let disposed = false
-  const refresh = async () => {
-    const workspaceId = props.workspaceId
-    const intentId = props.intentId
+  // The lead turn a read is for: the effect below tracks it, a tick or a handler reads it as is.
+  const lead = () => ({
+    client: props.client,
+    workspaceId: props.workspaceId,
+    intentId: props.intentId,
+  })
+  const refresh = async ({ client, workspaceId, intentId } = lead()) => {
     const key = readKey(workspaceId, intentId)
     const order = ++asked
     try {
-      const response = await props.client.getLeadTurnChildren(workspaceId, intentId, {
+      const response = await client.getLeadTurnChildren(workspaceId, intentId, {
         limit: 50,
       })
       if (!disposed) recordRead(key, order, leadChildJobsRead(response))
@@ -65,44 +69,55 @@ export function LeadChildJobs(props: {
         })
     }
   }
-  createEffect(() => {
-    void props.workspaceId
-    void props.intentId
+  createEffect(lead, (input) => {
     setPending(new Set<string>())
     setNotice(null)
-    void untrack(refresh)
+    void refresh(input)
   })
   // The live re-read runs only while the jobs are on screen: a hidden view or
   // window skips its ticks and reads once when it is shown again.
   const active = useViewActive()
   const shown = () => active() && document.visibilityState !== 'hidden'
+  // From a tick or a visibility change: the view as it is now.
   const readIfShown = () => {
     if (shown()) void refresh()
   }
-  createEffect(() => {
-    if (!props.live) return
-    const timer = setInterval(readIfShown, 5_000)
-    document.addEventListener('visibilitychange', readIfShown)
-    onCleanup(() => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', readIfShown)
-    })
-  })
   createEffect(
-    on(
-      active,
-      () => {
-        if (props.live) readIfShown()
-      },
-      { defer: true }
-    )
+    () => props.live,
+    (live) => {
+      if (!live) return
+      const timer = setInterval(readIfShown, 5_000)
+      document.addEventListener('visibilitychange', readIfShown)
+      return () => {
+        clearInterval(timer)
+        document.removeEventListener('visibilitychange', readIfShown)
+      }
+    }
+  )
+  // Shown again (a kept view brought back): a live lead reads at once. Only the transition reads;
+  // a lead going live starts its poll above, and a new lead is read by the first effect.
+  let wasShown: boolean | undefined
+  createEffect(
+    () => ({ shown: active(), live: props.live, lead: lead() }),
+    ({ shown: nowShown, live, lead: input }) => {
+      const showing = nowShown && wasShown === false
+      wasShown = nowShown
+      if (showing && live && document.visibilityState !== 'hidden') void refresh(input)
+    }
   )
   onCleanup(() => {
     disposed = true
   })
   const cancel = async (delegationId: string, role: string) => {
-    if (pending().has(delegationId)) return
-    setPending(new Set([...pending(), delegationId]))
+    // `pending()` lags a write until the next flush; a second press before then is caught by
+    // the updater, which sees the set the first press wrote.
+    let claimed = false
+    setPending((current) => {
+      if (current.has(delegationId)) return current
+      claimed = true
+      return new Set([...current, delegationId])
+    })
+    if (!claimed) return
     setNotice(null)
     try {
       const response = await props.client.cancelLeadTurnChild(
@@ -114,9 +129,11 @@ export function LeadChildJobs(props: {
     } catch {
       setNotice(leadChildCancelMessage(role, 'request_failed'))
     } finally {
-      const next = new Set(pending())
-      next.delete(delegationId)
-      setPending(next)
+      setPending((current) => {
+        const next = new Set(current)
+        next.delete(delegationId)
+        return next
+      })
       await refresh()
     }
   }

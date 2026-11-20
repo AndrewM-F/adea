@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, Show, type Accessor, type JSX } from 'solid-js'
+import { createSignal, onCleanup, Show, type Accessor } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { QueueFollowUps } from '@adea-ai/ui/components/composites/queue'
 import { Button } from '@adea-ai/ui/components/ui/button'
 

@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { CircleCheck } from 'lucide-solid'
+import { CircleCheck } from '@lucide/solid'
 import { Callout, CalloutTitle } from '@adea-ai/ui/components/ui/callout'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import { ItemGroup } from '@adea-ai/ui/components/ui/item'

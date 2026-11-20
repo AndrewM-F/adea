@@ -33,8 +33,9 @@ import {
 } from '@adea-ai/ui/components/ui/dropdown-menu'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { StatusChip } from '@adea-ai/ui/components/ui/status-chip'
-import { CloudDownload, Eye, EyeOff, GitMerge, Inbox, Plus } from 'lucide-solid'
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, type JSX } from 'solid-js'
+import { CloudDownload, Eye, EyeOff, GitMerge, Inbox, Plus } from '@lucide/solid'
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import {
   reduceDragBar,
@@ -367,11 +368,14 @@ export function SourceControlSidebar(props: {
   const onDragKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') handleDragEvent({ type: 'escape' })
   }
-  createEffect(() => {
-    if (!gesture()) return
-    window.addEventListener('keydown', onDragKey, true)
-    onCleanup(() => window.removeEventListener('keydown', onDragKey, true))
-  })
+  createEffect(
+    () => gesture() !== undefined,
+    (active) => {
+      if (!active) return
+      window.addEventListener('keydown', onDragKey, true)
+      return () => window.removeEventListener('keydown', onDragKey, true)
+    }
+  )
 
   return (
     <div class={cn('dev-sidebar', { 'dev-sidebar--open': props.open })}>
@@ -489,7 +493,7 @@ export function SourceControlSidebar(props: {
                                 type="button"
                                 variant="ghost"
                                 size="2xs"
-                                aria-expanded={moreOpen().has(owner.key)}
+                                aria-expanded={moreOpen().has(owner.key) ? 'true' : 'false'}
                                 onClick={() => toggleMore(owner.key)}
                               >
                                 {moreOpen().has(owner.key)

@@ -1,5 +1,6 @@
-import { createSignal, onMount, Show, type Component, type JSX } from 'solid-js'
-import { createComponent } from 'solid-js/web'
+import { createSignal, onSettled, Show, type Component } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+import { createComponent } from '@solidjs/web'
 
 type DeferredState<Props extends object> = {
   component?: Component<Props>
@@ -48,19 +49,22 @@ export default function lazyComponent<Props extends object>(
 
   function DeferredComponent(props: Props) {
     // Mount-only: a server render never starts the browser import.
-    onMount(start)
+    onSettled(() => {
+      void start()
+    })
 
     return (
       <Show
         when={state().failure}
+        keyed
         fallback={
-          <Show when={state().component} fallback={options.loading?.() ?? null}>
-            {(loaded) => createComponent(loaded(), props)}
+          <Show when={state().component} keyed fallback={options.loading?.() ?? null}>
+            {(loaded) => createComponent(loaded, props)}
           </Show>
         }
       >
         {(error) => {
-          throw error()
+          throw error
         }}
       </Show>
     )

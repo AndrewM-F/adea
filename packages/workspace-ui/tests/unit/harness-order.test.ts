@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { flush } from 'solid-js'
 import {
   createHarnessOrder,
   harnessFamilyOrder,
@@ -47,14 +48,19 @@ describe('harness order', () => {
     const storage = memoryStorage()
     const store = createHarnessOrder(storage)
     store.makeDefault('codex')
+    flush()
     expect(store.order()).toEqual(['codex', 'pi', 'claude-code', 'opencode', ...rest])
     store.move('opencode', 'pi')
+    flush()
     expect(store.order()).toEqual(['codex', 'opencode', 'pi', 'claude-code', ...rest])
     store.move('codex')
+    flush()
     expect(store.order()).toEqual(['opencode', 'pi', 'claude-code', ...rest, 'codex'])
     store.nudge('claude-code', -1)
+    flush()
     expect(store.order()).toEqual(['opencode', 'claude-code', 'pi', ...rest, 'codex'])
     store.nudge('opencode', -1)
+    flush()
     expect(store.order()[0]).toBe('opencode')
     expect(JSON.parse(storage.getItem(harnessOrderStorageKey)!)).toEqual(store.order())
     // A second device session reads what this one saved.

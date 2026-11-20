@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
-import { createComponent, createRoot, createSignal } from 'solid-js'
+import {
+  createComponent,
+  createRenderEffect,
+  createRoot,
+  createSignal,
+  flush as applyWrites,
+} from 'solid-js'
 
 import { createMachineConnection } from '../../src/machine-connection'
 import type { MachineConnection } from '../../src/machine-relay'
@@ -68,13 +74,19 @@ function mount(setup: () => void) {
   let dispose: (() => void) | undefined
   createRoot((rootDispose) => {
     dispose = rootDispose
-    createComponent(QueryClientProvider, {
+    const view = createComponent(QueryClientProvider, {
       client: queryClient,
       get children() {
         setup()
         return undefined
       },
     })
+    // Solid 2's context provider builds its children when they are read; reading them from a
+    // render effect, as an insert does, also runs the effects they create.
+    createRenderEffect(
+      () => (typeof view === 'function' ? (view as () => unknown)() : view),
+      () => {}
+    )
   })
   return { invalidated, refetched, dispose: () => dispose?.() }
 }
@@ -272,11 +284,15 @@ test('serves a workspace this machine hosts with no account, no relay and no pre
 test('a presence read that shows nothing new keeps the published selection', () => {
   const first = connection(deskId, 'Desk')
   publishMachineSelection('ws-same', { machines: first.machines, choice: first.choice })
+  applyWrites()
   const before = machineSelection('ws-same')
+  expect(before?.choice?.machine?.name).toBe('Desk')
   const again = connection(deskId, 'Desk')
   publishMachineSelection('ws-same', { machines: again.machines, choice: again.choice })
+  applyWrites()
   expect(machineSelection('ws-same')).toBe(before)
   const renamed = connection(deskId, 'Desk 2')
   publishMachineSelection('ws-same', { machines: renamed.machines, choice: renamed.choice })
+  applyWrites()
   expect(machineSelection('ws-same')?.choice?.machine?.name).toBe('Desk 2')
 })

@@ -1,5 +1,5 @@
 import { createSignal, Match, Switch } from 'solid-js'
-import { Dynamic } from 'solid-js/web'
+import { Dynamic } from '@solidjs/web'
 import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import type {
   LeadTurnEventTranscript,
@@ -37,7 +37,8 @@ const transcriptModule = createLazyModule(() =>
  * the page, so a failed load asks for a reload rather than importing again in place.
  */
 export function LeadTurnTranscript(props: LeadTurnTranscriptProps) {
-  const [transcript, setTranscript] = createSignal<typeof LeadTurnEventTranscript | undefined>(
+  // A function argument is a compute, so the component is returned from one.
+  const [transcript, setTranscript] = createSignal<typeof LeadTurnEventTranscript | undefined>(() =>
     transcriptModule.current()
   )
   const [failed, setFailed] = createSignal(false)

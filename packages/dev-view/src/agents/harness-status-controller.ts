@@ -14,6 +14,7 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { createMemo, createSignal, onCleanup } from 'solid-js'
 
+import { createCurrentSignal } from '../current-signal'
 import {
   createDevUtilityFenceSource,
   devUtilityContextKey,
@@ -94,7 +95,8 @@ export function createHarnessStatusController(readContext: DevUtilityContextRead
 
   // Bumped after a rescan or a default change so the reads below refetch.
   const [tick, setTick] = createSignal(0)
-  const [busy, setBusy] = createSignal(false)
+  // Read by the double-submit guard right after an action in the same frame set it.
+  const [busy, setBusy] = createCurrentSignal(false)
   const [actionError, setActionError] = createSignal<string | undefined>()
   // Bumped by Try again after a failed read.
   const [retryTick, setRetryTick] = createSignal(0)

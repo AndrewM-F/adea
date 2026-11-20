@@ -3,8 +3,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { Suspense } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { Loading } = await import('solid-js')
 const { QueryClient, QueryClientProvider } = await import('@tanstack/solid-query')
 const { useQuery } = await import('@adea-ai/data')
 
@@ -49,9 +49,9 @@ async function mountView(client: InstanceType<typeof QueryClient>, fetchRevision
   dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <Suspense fallback={<Fallback />}>
+        <Loading fallback={<Fallback />}>
           <View />
-        </Suspense>
+        </Loading>
       </QueryClientProvider>
     ),
     root

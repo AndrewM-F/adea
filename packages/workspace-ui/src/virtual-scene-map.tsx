@@ -23,17 +23,8 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { visibleInterval } from '@adea-ai/state/visible-interval'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { ChevronDown, ChevronUp } from 'lucide-solid'
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  onCleanup,
-  onMount,
-  Show,
-  untrack,
-} from 'solid-js'
+import { ChevronDown, ChevronUp } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
 import { pendingLeadApprovals } from './lead-approval-decision'
 import { leadChildJobsRead } from './lead-child-jobs-state'
@@ -118,10 +109,10 @@ export function VirtualSceneMap(props: {
   // rebuilt for every workspace event. Showing it again catches up once.
   const active = useViewActive()
   const whileActive = <T,>(compute: () => T, initial?: T) =>
-    createMemo<T>(
-      (previous) => (active() || previous === undefined ? compute() : previous),
-      initial as T
-    )
+    createMemo<T>((previous?: T) => {
+      const prior = previous ?? initial
+      return active() || prior === undefined ? compute() : prior
+    })
   const bootstrap = useWorkspaceBootstrapQuery(props.client)
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
@@ -172,75 +163,80 @@ export function VirtualSceneMap(props: {
   const anyLive = createMemo(() =>
     [...leadTurns().values()].some((turns) => turns[0] !== undefined && liveTurn(turns[0]))
   )
-  createEffect(() => {
-    if (!active()) return
-    onCleanup(
-      visibleInterval(
-        () => setTick((value) => value + 1),
-        anyLive() ? VIRTUAL_SCENE_LIVE_REFRESH_MS : VIRTUAL_SCENE_REFRESH_MS
-      )
-    )
-  })
+  createEffect(
+    () =>
+      active() ? (anyLive() ? VIRTUAL_SCENE_LIVE_REFRESH_MS : VIRTUAL_SCENE_REFRESH_MS) : undefined,
+    (ms) => {
+      if (ms === undefined) return
+      return visibleInterval(() => setTick((value) => value + 1), ms)
+    }
+  )
   let epoch = 0
   let lastRead = ''
-  createEffect(() => {
-    if (!active()) {
-      // The first read after showing again is not held back to coalesce a burst.
-      lastRead = ''
-      return
+  createEffect(
+    () => {
+      if (!active()) return
+      void tick()
+      // Every message and channel event, and every resync, refetches the conversation list, so the
+      // map re-reads lead turns then too: a turn started from Agent view shows up without waiting
+      // for the next tick, and a replay or resync converges the map with the durable state (#27).
+      // The fetch time, not the list: a refetch that changes no channel keeps the same list.
+      void channels.dataUpdatedAt
+      return { id: workspaceId(), focused: focus() }
+    },
+    (input) => {
+      if (!input) {
+        // The first read after showing again is not held back to coalesce a burst.
+        lastRead = ''
+        return
+      }
+      const { id, focused } = input
+      const ids = focused ? focused.split('\u0000') : []
+      const current = ++epoch
+      if (!id || ids.length === 0) {
+        setLeadTurns((previous) => (previous.size === 0 ? previous : new Map()))
+        setChildJobs((previous) => (previous.size === 0 ? previous : new Map()))
+        return
+      }
+      // A burst of message events refetches the conversation list several times in a row; reading
+      // once after the burst settles keeps one round of lead turn reads per burst. The first read
+      // after a workspace or focus change is not delayed.
+      const readKey = `${id}\u0001${focused}`
+      const delay = readKey === lastRead ? LEAD_TURN_COALESCE_MS : 0
+      lastRead = readKey
+      const readLeadTurns = async () => {
+        const turns = new Map<string, readonly ApiLeadTurnStatus[]>()
+        const children = new Map<string, readonly ApiLeadTurnChild[]>()
+        await Promise.all(
+          ids.map(async (channelId) => {
+            try {
+              const response = await props.client.getChannelLeadTurns(id, channelId, {
+                limit: MAP_TURNS,
+              })
+              if (!Array.isArray(response.leadTurns)) return
+              turns.set(channelId, response.leadTurns)
+              // The newest turn's child jobs, read from its machine while it is live.
+              const newest = response.leadTurns[0]
+              if (!newest || !liveTurn(newest)) return
+              const read = leadChildJobsRead(
+                await props.client.getLeadTurnChildren(id, newest.intentId)
+              )
+              if (read.availability === 'available') children.set(newest.intentId, read.children)
+            } catch {
+              // An unreadable conversation keeps no markers; the area still shows.
+            }
+          })
+        )
+        if (current !== epoch) return
+        // A poll that reads the same turns keeps the same map, so the scene is not rebuilt and laid
+        // out again for nothing.
+        setLeadTurns((previous) => (sameEntries(previous, turns) ? previous : turns))
+        setChildJobs((previous) => (sameEntries(previous, children) ? previous : children))
+      }
+      const timer = setTimeout(() => void readLeadTurns(), delay)
+      return () => clearTimeout(timer)
     }
-    void tick()
-    // Every message and channel event, and every resync, refetches the conversation list, so the
-    // map re-reads lead turns then too: a turn started from Agent view shows up without waiting
-    // for the next tick, and a replay or resync converges the map with the durable state (#27).
-    // The fetch time, not the list: a refetch that changes no channel keeps the same list.
-    void channels.dataUpdatedAt
-    const id = workspaceId()
-    const ids = focus() ? focus().split('\u0000') : []
-    const current = ++epoch
-    if (!id || ids.length === 0) {
-      setLeadTurns((previous) => (previous.size === 0 ? previous : new Map()))
-      setChildJobs((previous) => (previous.size === 0 ? previous : new Map()))
-      return
-    }
-    // A burst of message events refetches the conversation list several times in a row; reading
-    // once after the burst settles keeps one round of lead turn reads per burst. The first read
-    // after a workspace or focus change is not delayed.
-    const readKey = `${id}\u0001${focus()}`
-    const delay = readKey === lastRead ? LEAD_TURN_COALESCE_MS : 0
-    lastRead = readKey
-    const readLeadTurns = async () => {
-      const turns = new Map<string, readonly ApiLeadTurnStatus[]>()
-      const children = new Map<string, readonly ApiLeadTurnChild[]>()
-      await Promise.all(
-        ids.map(async (channelId) => {
-          try {
-            const response = await props.client.getChannelLeadTurns(id, channelId, {
-              limit: MAP_TURNS,
-            })
-            if (!Array.isArray(response.leadTurns)) return
-            turns.set(channelId, response.leadTurns)
-            // The newest turn's child jobs, read from its machine while it is live.
-            const newest = response.leadTurns[0]
-            if (!newest || !liveTurn(newest)) return
-            const read = leadChildJobsRead(
-              await props.client.getLeadTurnChildren(id, newest.intentId)
-            )
-            if (read.availability === 'available') children.set(newest.intentId, read.children)
-          } catch {
-            // An unreadable conversation keeps no markers; the area still shows.
-          }
-        })
-      )
-      if (current !== epoch) return
-      // A poll that reads the same turns keeps the same map, so the scene is not rebuilt and laid
-      // out again for nothing.
-      setLeadTurns((previous) => (sameEntries(previous, turns) ? previous : turns))
-      setChildJobs((previous) => (sameEntries(previous, children) ? previous : children))
-    }
-    const timer = setTimeout(() => void readLeadTurns(), delay)
-    onCleanup(() => clearTimeout(timer))
-  })
+  )
 
   // Memos, and the lead looked up once per search: with hundreds of agents and direct channels a
   // `find` that re-read `lead()` for every channel cost tens of milliseconds per read, and the
@@ -306,16 +302,19 @@ export function VirtualSceneMap(props: {
       : undefined
   })
 
-  createEffect(() => {
-    const current = graph()
-    const placed = layout()
-    const id = workspaceId()
-    props.onScene?.(
-      current && placed && id
+  createEffect(
+    () => {
+      const current = graph()
+      const placed = layout()
+      const id = workspaceId()
+      return current && placed && id
         ? { workspaceId: id, entities: sceneWireEntities(current, placed) }
         : undefined
-    )
-  })
+    },
+    (scene) => {
+      props.onScene?.(scene)
+    }
+  )
   onCleanup(() => {
     // A read still in flight when the map closes never lands.
     epoch += 1
@@ -356,27 +355,34 @@ export function VirtualSceneMap(props: {
   }
   let areas!: SVGGElement
   let points!: SVGGElement
-  onMount(() => {
+  // Bound to the layers on the first apply below, which runs once they are rendered.
+  let registry: ReturnType<typeof createSceneEntityRegistry<SceneMapHandle>> | undefined
+  const sceneRegistry = () => {
+    if (registry) return registry
     const binding = createSceneMapBinding({ areas, points }, { activate })
-    const registry = createSceneEntityRegistry<SceneMapHandle>(
+    return (registry = createSceneEntityRegistry<SceneMapHandle>(
       profiler ? profiledSceneBinding(binding, profiler) : binding
-    )
-    createEffect(() => {
-      const next = graph()
-      const placed = layout()
-      untrack(() => {
-        timed('update.apply', () => registry.apply(next))
-        if (next && placed)
-          timed('update.place', () => placeSceneHandles(next.entities, registry.get, placed))
-      })
-    })
-    createEffect(() => {
-      const selected = selectedChannelId()
+    ))
+  }
+  createEffect(
+    () => ({ next: graph(), placed: layout() }),
+    ({ next, placed }) => {
+      const current = sceneRegistry()
+      timed('update.apply', () => current.apply(next))
+      if (next && placed)
+        timed('update.place', () => placeSceneHandles(next.entities, current.get, placed))
+    }
+  )
+  createEffect(
+    () => {
       void graph()
+      return selectedChannelId()
+    },
+    (selected) => {
       markSelectedArea(areas, selected ? sceneEntityId('conversation', selected) : null)
-    })
-    onCleanup(() => registry.clear())
-  })
+    }
+  )
+  onCleanup(() => registry?.clear())
 
   const point = (id: string) => {
     const placement = layout()?.placements.get(id as never)
@@ -421,7 +427,7 @@ export function VirtualSceneMap(props: {
           type="button"
           size="icon-sm"
           variant="ghost"
-          aria-expanded={!collapsed()}
+          aria-expanded={!collapsed() ? 'true' : 'false'}
           aria-label={collapsed() ? 'Show workspace map' : 'Hide workspace map'}
           tooltip={collapsed() ? 'Show workspace map' : 'Hide workspace map'}
           onClick={() => setCollapsed((value) => !value)}

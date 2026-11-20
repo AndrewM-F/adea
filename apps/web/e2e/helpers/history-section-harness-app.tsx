@@ -9,7 +9,7 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { encodeCbor } from '@adea-ai/types/dev-runtime-wire'
 import { createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 // The real SessionHistorySection (not the pure pane) over a fake runtime: the
 // scan, the stream replay with its replay-end heartbeat, and the section's own

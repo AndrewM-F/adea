@@ -28,9 +28,10 @@ import {
   GitPullRequestDraft,
   Plus,
   type LucideIcon,
-} from 'lucide-solid'
-import { For, Show, createMemo, createSignal, type JSX } from 'solid-js'
-import { Dynamic } from 'solid-js/web'
+} from '@lucide/solid'
+import { For, Show, createMemo, createSignal } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+import { Dynamic } from '@solidjs/web'
 
 import { createReadResource } from '../resource'
 import { errorText } from '../client'

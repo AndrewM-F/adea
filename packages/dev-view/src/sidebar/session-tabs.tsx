@@ -5,8 +5,9 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import { LeafStatusIcon } from '@adea-ai/workspace-nav/nav-icons'
-import { Plus, X } from 'lucide-solid'
-import { For, Show, type JSX } from 'solid-js'
+import { Plus, X } from '@lucide/solid'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 export type DevSessionTab = Readonly<{
   /** The sidebar leaf the tab stands for. */

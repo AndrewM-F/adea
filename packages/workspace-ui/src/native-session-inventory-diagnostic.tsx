@@ -116,19 +116,25 @@ export function NativeSessionInventoryDiagnostic(props: {
     savePortableFile('adea-native-session-inventory.json', text)
   }
 
-  createEffect(() => {
-    const next = readBindingIdentity()
-    if (
-      next === observedBindingIdentity &&
-      props.workspaceId === observedWorkspaceId &&
-      props.diagnostics === observedDiagnostics
-    )
-      return
-    observedBindingIdentity = next
-    observedWorkspaceId = props.workspaceId
-    observedDiagnostics = props.diagnostics
-    clearCapture()
-  })
+  createEffect(
+    () => ({
+      bindingIdentity: readBindingIdentity(),
+      workspaceId: props.workspaceId,
+      diagnostics: props.diagnostics,
+    }),
+    ({ bindingIdentity, workspaceId, diagnostics }) => {
+      if (
+        bindingIdentity === observedBindingIdentity &&
+        workspaceId === observedWorkspaceId &&
+        diagnostics === observedDiagnostics
+      )
+        return
+      observedBindingIdentity = bindingIdentity
+      observedWorkspaceId = workspaceId
+      observedDiagnostics = diagnostics
+      clearCapture()
+    }
+  )
 
   onCleanup(() => {
     activeController?.abort()

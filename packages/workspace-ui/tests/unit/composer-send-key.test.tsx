@@ -5,7 +5,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
+const { flush } = await import('solid-js')
 const {
   composerSendHint,
   composerSendKey,
@@ -37,8 +38,10 @@ describe('which key sends', () => {
   test('Enter by default, and the choice is kept on this device', () => {
     expect(composerSendKey()).toBe('enter')
     setComposerSendKey('mod-enter')
+    flush()
     expect(localStorage.getItem('adea:composer-send-key:v1')).toBe('mod-enter')
     setComposerSendKey('enter')
+    flush()
     expect(localStorage.getItem('adea:composer-send-key:v1')).toBeNull()
   })
 
@@ -78,6 +81,7 @@ describe('keeping a bare Enter as a line break', () => {
     )
     disposers.push(installComposerSendKey())
     setComposerSendKey('mod-enter')
+    flush()
     field.dispatchEvent(key({}))
     field.dispatchEvent(key({ ctrlKey: true }))
     field.dispatchEvent(key({ key: 'a' }))
@@ -85,6 +89,7 @@ describe('keeping a bare Enter as a line break', () => {
     // The browser's own line break is not cancelled.
     expect(field.dispatchEvent(key({}))).toBe(true)
     setComposerSendKey('enter')
+    flush()
     field.dispatchEvent(key({}))
     expect(seen.at(-1)).toBe('Enter')
   })
@@ -100,9 +105,11 @@ describe('the setting row', () => {
     const modEnter = buttons.find((button) => button.textContent?.endsWith('+Enter'))!
     expect(enter.getAttribute('aria-pressed')).toBe('true')
     modEnter.click()
+    flush()
     expect(composerSendKey()).toBe('mod-enter')
     expect(modEnter.getAttribute('aria-pressed')).toBe('true')
     setComposerSendKey('enter')
+    flush()
     expect(enter.getAttribute('aria-pressed')).toBe('true')
   })
 })

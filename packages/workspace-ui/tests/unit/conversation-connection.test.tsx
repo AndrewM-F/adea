@@ -4,7 +4,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { createSignal } = await import('solid-js')
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { conversationConnection, ConversationConnectionNotice } =
   await import('../../src/conversation-connection')
 

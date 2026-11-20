@@ -9,8 +9,9 @@ import {
   ContextMenuTrigger,
 } from '@adea-ai/ui/components/ui/context-menu'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { Archive, CircleAlert, House, Pin, Plus } from 'lucide-solid'
-import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { Archive, CircleAlert, House, Pin, Plus } from '@lucide/solid'
+import { For, Show, createMemo, createSignal, onSettled } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { NavMenuItem, NavMenuItemId, ViewAdapter } from './adapters'
 import {
@@ -104,9 +105,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
   const [ownCollapsed, setOwnCollapsed] = createSignal<ReadonlySet<string>>(new Set())
   const [activeId, setActiveId] = createSignal<string | null>(null)
   const [now, setNow] = createSignal(Date.now())
-  onMount(() => {
+  onSettled(() => {
     const timer = setInterval(() => setNow(Date.now()), CLOCK_TICK_MS)
-    onCleanup(() => clearInterval(timer))
+    return () => clearInterval(timer)
   })
 
   /*
@@ -475,8 +476,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                           onSelect={(id) => props.onProjectMenuAction?.(id, group.project)}
                         />
                       </Show>
-                      <Show when={!group.project.machine && props.projectActions}>
-                        {(projectActions) => projectActions()(group.project, actions)}
+                      {/* Keyed: the host's actions are built once per function it passes. */}
+                      <Show when={!group.project.machine && props.projectActions} keyed>
+                        {(projectActions) => projectActions(group.project, actions)}
                       </Show>
                       {/* New session is always the row's right-most action. */}
                       <Show when={props.onCreateLeaf && !group.project.machine}>
@@ -546,8 +548,9 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                       </Show>
                     </TreeRow>
                     <Show when={expanded()}>
-                      <Show when={checkout()}>
-                        {(leaf) => leafRow(leaf(), group.project, 'project')}
+                      {/* Keyed like the other rows' <For>: a new leaf object builds a new row. */}
+                      <Show when={checkout()} keyed>
+                        {(leaf) => leafRow(leaf, group.project, 'project')}
                       </Show>
                       <Show when={checkout() && others().length > 0}>
                         <div aria-hidden="true" class="workspace-nav-divider">
@@ -570,7 +573,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                 // Built once: TreeRow reads its `trailing` slot twice.
                 const count = (
                   <Text variant="micro" numeric>
-                    {group.items.length}
+                    {String(group.items.length)}
                   </Text>
                 )
                 return (
@@ -585,8 +588,8 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                     <Show when={isGroupExpanded(group.status)}>
                       <For each={group.items}>
                         {(entry) => (
-                          <Show when={projectsById().get(entry.projectId)}>
-                            {(project) => leafRow(entry.leaf, project(), 'status')}
+                          <Show when={projectsById().get(entry.projectId)} keyed>
+                            {(project) => leafRow(entry.leaf, project, 'status')}
                           </Show>
                         )}
                       </For>
@@ -599,15 +602,15 @@ export function NavLeafTree(props: NavLeafTreeProps) {
           <Show when={grouping().mode === 'recent'}>
             <For each={recentItems()}>
               {(entry) => (
-                <Show when={projectsById().get(entry.projectId)}>
-                  {(project) => leafRow(entry.leaf, project(), 'recent')}
+                <Show when={projectsById().get(entry.projectId)} keyed>
+                  {(project) => leafRow(entry.leaf, project, 'recent')}
                 </Show>
               )}
             </For>
           </Show>
         </Tree>
       </ContextMenuTrigger>
-      <ContextMenuContent class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto">
+      <ContextMenuContent class="max-h-(--available-height) overflow-x-hidden overflow-y-auto">
         <Show when={contextMenu()}>
           {(menu) => (
             <NavMenuItems

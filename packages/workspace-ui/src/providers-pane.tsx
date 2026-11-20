@@ -46,8 +46,9 @@ import { Item, ItemTitle } from '@adea-ai/ui/components/ui/item'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { KeyRound, LogIn, Plus } from 'lucide-solid'
-import { For, Match, Show, Switch, createEffect, createSignal, onMount, type JSX } from 'solid-js'
+import { KeyRound, LogIn, Plus } from '@lucide/solid'
+import { For, Match, Show, Switch, createEffect, createSignal, onSettled } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import {
   canChangeConnection,
@@ -197,7 +198,7 @@ function ProvidersContent(props: {
   /** The provider the Add key dialog opens on, when a provider row's + opened it. */
   const [addFor, setAddFor] = createSignal<string>()
 
-  onMount(() => {
+  onSettled(() => {
     const service = props.connections
     if (!service) return
     service
@@ -437,11 +438,17 @@ function ProvidersContent(props: {
   const signedIn = () => signInRows(harnesses()).filter((row) => row.state === 'signed_in')
   // A notice naming the lead's model is withdrawn once the lead moves to another model (Agent
   // models saves the default; the shared defaults query re-reads it here).
-  createEffect(() => {
-    const current = notice()
-    if (current && !leadNoticeCurrent(current.leadModel, settledData(defaults)?.defaults))
-      setNotice(undefined)
-  })
+  createEffect(
+    () => {
+      const current = notice()
+      return Boolean(
+        current && !leadNoticeCurrent(current.leadModel, settledData(defaults)?.defaults)
+      )
+    },
+    (withdrawn) => {
+      if (withdrawn) setNotice(undefined)
+    }
+  )
 
   return (
     <>
@@ -578,12 +585,14 @@ function AddProviderDialog(props: {
     setKeyLabel(nextKeyName(props.keys, next))
   }
   // A provider row's Add key opens straight on that provider.
-  createEffect(() => {
-    if (props.step === 'api-key' && props.provider) {
-      choose(props.provider)
+  createEffect(
+    () => (props.step === 'api-key' ? props.provider : undefined),
+    (opened) => {
+      if (!opened) return
+      choose(opened)
       setSecret('')
     }
-  })
+  )
   const close = () => {
     setSecret('')
     props.onStep(undefined)
@@ -711,7 +720,7 @@ function AddProviderDialog(props: {
                 <Input
                   id="provider-key-name"
                   spellcheck={false}
-                  maxLength={40}
+                  maxlength={40}
                   value={keyLabel()}
                   onInput={(event) => setKeyLabel(event.currentTarget.value)}
                 />
@@ -738,7 +747,7 @@ function AddProviderDialog(props: {
                 type="password"
                 autocomplete="new-password"
                 spellcheck={false}
-                maxLength={65_536}
+                maxlength={65_536}
                 value={secret()}
                 onInput={(event) => setSecret(event.currentTarget.value)}
               />
@@ -942,7 +951,7 @@ function KeyRow(props: {
                 aria-label={`New ${name()} key`}
                 autocomplete="new-password"
                 spellcheck={false}
-                maxLength={65_536}
+                maxlength={65_536}
                 value={secret()}
                 onInput={(event) => setSecret(event.currentTarget.value)}
               />

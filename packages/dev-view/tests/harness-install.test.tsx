@@ -7,9 +7,9 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { delegateEvents, render } = await import('solid-js/web')
+const { delegateEvents, render } = await import('@solidjs/web')
 delegateEvents(['click'])
-const { createRoot } = await import('solid-js')
+const { createRoot, flush: flushSync } = await import('solid-js')
 const { createHarnessInstallController, installFailureText } =
   await import('../src/harness-install')
 const { HarnessInstallPicker } = await import('../src/harness-install-picker')
@@ -26,8 +26,10 @@ describe('harness install controller', () => {
     const asked: string[] = []
     const replies = [status('pi', 'installing'), status('pi', 'ready', { installationId: 'x' })]
     const ready: string[] = []
-    await createRoot(async (dispose) => {
-      const controller = createHarnessInstallController(
+    // The controller is owned by a root; its methods run outside it, as a click handler does.
+    const { controller, dispose } = createRoot((disposeRoot) => ({
+      dispose: disposeRoot,
+      controller: createHarnessInstallController(
         {
           install: async (id) => {
             asked.push(`install ${id}`)
@@ -39,47 +41,49 @@ describe('harness install controller', () => {
           },
         },
         { sleep: async () => undefined, onReady: (done) => ready.push(done.harnessId) }
-      )
-      const settled = controller.install('pi')
-      expect(controller.view('pi')).toEqual({ state: 'installing' })
-      expect(controller.busy()).toBe(true)
-      await settled
-      expect(controller.view('pi')).toEqual({ state: 'ready' })
-      expect(controller.busy()).toBe(false)
-      dispose()
-    })
+      ),
+    }))
+    const settled = controller.install('pi')
+    expect(controller.view('pi')).toEqual({ state: 'installing' })
+    expect(controller.busy()).toBe(true)
+    await settled
+    expect(controller.view('pi')).toEqual({ state: 'ready' })
+    expect(controller.busy()).toBe(false)
+    dispose()
     expect(asked).toEqual(['install pi', 'status pi', 'status pi'])
     expect(ready).toEqual(['pi'])
   })
 
   test('a failed install says so in plain words and never shows the installer output', async () => {
-    await createRoot(async (dispose) => {
-      const controller = createHarnessInstallController({
+    const { controller, dispose } = createRoot((disposeRoot) => ({
+      dispose: disposeRoot,
+      controller: createHarnessInstallController({
         install: async (id) =>
           status(id, 'failed', { lastErrorCode: 'unavailable', lastError: 'curl: (6) host' }),
         status: async (id) => status(id, 'absent'),
-      })
-      await controller.install('codex')
-      expect(controller.view('codex')).toEqual({
-        state: 'failed',
-        error: 'Codex could not be installed. Try again.',
-      })
-      dispose()
+      }),
+    }))
+    await controller.install('codex')
+    expect(controller.view('codex')).toEqual({
+      state: 'failed',
+      error: 'Codex could not be installed. Try again.',
     })
+    dispose()
   })
 
   test('a refused request is a failure, not an endless install', async () => {
-    await createRoot(async (dispose) => {
-      const controller = createHarnessInstallController({
+    const { controller, dispose } = createRoot((disposeRoot) => ({
+      dispose: disposeRoot,
+      controller: createHarnessInstallController({
         install: async () => {
           throw new Error('refused')
         },
         status: async (id) => status(id, 'absent'),
-      })
-      expect(await controller.install('pi')).toBeUndefined()
-      expect(controller.view('pi')?.state).toBe('failed')
-      dispose()
-    })
+      }),
+    }))
+    expect(await controller.install('pi')).toBeUndefined()
+    expect(controller.view('pi')?.state).toBe('failed')
+    dispose()
   })
 
   test('the npm prerequisite is passed on as the host words it', () => {
@@ -157,10 +161,13 @@ describe('harness install picker', () => {
         />
       )
     }, host)
+    flushSync()
     const discover = [...host.querySelectorAll('button')].find(
       (button) => button.textContent === 'Discover more'
     )!
     discover.click()
+    // Solid 2 applies the open on the next flush.
+    flushSync()
     const get = [...host.querySelectorAll('[aria-label="More harnesses"] button')].find((button) =>
       button.closest('li')?.textContent?.includes('OpenCode')
     ) as HTMLButtonElement
@@ -168,6 +175,7 @@ describe('harness install picker', () => {
     // Every link-out reads Get, so its name says which harness it gets.
     expect(get.getAttribute('aria-label')).toBe('Get OpenCode')
     get.click()
+    flushSync()
     expect(opened).toEqual(['https://opencode.ai'])
     dispose()
     host.remove()

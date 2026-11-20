@@ -32,17 +32,10 @@ import type { RemoteRuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import { openRemoteChild } from '../lib/remote-child-presentation'
 import { remoteChildAvailable } from '../lib/remote-child-availability'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  onCleanup,
-  Show,
-  untrack,
-  type JSX,
-} from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
-import { AlertCircle } from 'lucide-solid'
+import { AlertCircle } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyMedia } from '@adea-ai/ui/components/ui/empty'
 import '@adea-ai/app-ui/dev-view.css'
@@ -130,60 +123,64 @@ export function DevSessionChat(
   // read only when a launch is asked for. Reading a session starts and reads nothing else.
   const [launchFacts, setLaunchFacts] = createSignal<LaunchFacts>()
   const [launchSelection, setLaunchSelection] = createSignal<LaunchSelection>({})
-  createEffect(() => {
-    void props.target
-    setLaunchFacts(undefined)
-    setLaunchSelection({})
-  })
+  createEffect(
+    () => props.target,
+    () => {
+      setLaunchFacts(undefined)
+      setLaunchSelection({})
+    }
+  )
 
   // Each target owns its async attach; a newer target, retry or unmount
   // rejects the older response without opening a transcript.
-  createEffect(() => {
-    const target = props.target
-    const modelHost = props.modelHost
-    void retry()
-    const request = lifecycle.begin()
-    setConversation(undefined)
-    setAttachmentError('')
-    const next = modelHost.get(target.scope)
-    setModel(next)
-    // The attach reads the project list and pages the session list through the host, and that
-    // channel has no deadline of its own: a request the host never answers left the pane on
-    // "Opening conversation…" for good. Past the deadline it says so and offers Retry.
-    let deadline: ReturnType<typeof setTimeout> | undefined
-    const timedOut = new Promise<never>((_, reject) => {
-      deadline = setTimeout(
-        () => reject(new Error(CHAT_ATTACH_TIMEOUT_MESSAGE)),
-        CHAT_ATTACH_DEADLINE_MS
-      )
-    })
-    onCleanup(() => clearTimeout(deadline))
-    void Promise.race([next.attach(target.runtimeSessionId), timedOut])
-      .finally(() => clearTimeout(deadline))
-      .then((attached) => {
-        if (!lifecycle.isCurrent(request)) return
-        if (
-          attached.runtimeSessionId !== target.runtimeSessionId ||
-          attached.projectId !== target.projectId ||
-          !sameScope(attached.scope, target.scope)
-        ) {
-          setAttachmentError('This session has no chat transcript. Show it as a terminal instead.')
-          return
-        }
-        next.switchTo(attached.runtimeSessionId)
-        setConversation(attached)
+  createEffect(
+    () => ({ target: props.target, modelHost: props.modelHost, retry: retry() }),
+    ({ target, modelHost }) => {
+      const request = lifecycle.begin()
+      setConversation(undefined)
+      setAttachmentError('')
+      const next = modelHost.get(target.scope)
+      setModel(next)
+      // The attach reads the project list and pages the session list through the host, and that
+      // channel has no deadline of its own: a request the host never answers left the pane on
+      // "Opening conversation…" for good. Past the deadline it says so and offers Retry.
+      let deadline: ReturnType<typeof setTimeout> | undefined
+      const timedOut = new Promise<never>((_, reject) => {
+        deadline = setTimeout(
+          () => reject(new Error(CHAT_ATTACH_TIMEOUT_MESSAGE)),
+          CHAT_ATTACH_DEADLINE_MS
+        )
       })
-      .catch((error: unknown) => {
-        // A failed read (the runtime is restarting or unreachable) is not a session without a
-        // transcript: say it could not open, so Retry reads as the way forward.
-        if (lifecycle.isCurrent(request))
-          setAttachmentError(
-            error instanceof Error && error.message === CHAT_ATTACH_TIMEOUT_MESSAGE
-              ? error.message
-              : 'This conversation could not be opened. Retry, or show the session as a terminal.'
-          )
-      })
-  })
+      void Promise.race([next.attach(target.runtimeSessionId), timedOut])
+        .finally(() => clearTimeout(deadline))
+        .then((attached) => {
+          if (!lifecycle.isCurrent(request)) return
+          if (
+            attached.runtimeSessionId !== target.runtimeSessionId ||
+            attached.projectId !== target.projectId ||
+            !sameScope(attached.scope, target.scope)
+          ) {
+            setAttachmentError(
+              'This session has no chat transcript. Show it as a terminal instead.'
+            )
+            return
+          }
+          next.switchTo(attached.runtimeSessionId)
+          setConversation(attached)
+        })
+        .catch((error: unknown) => {
+          // A failed read (the runtime is restarting or unreachable) is not a session without a
+          // transcript: say it could not open, so Retry reads as the way forward.
+          if (lifecycle.isCurrent(request))
+            setAttachmentError(
+              error instanceof Error && error.message === CHAT_ATTACH_TIMEOUT_MESSAGE
+                ? error.message
+                : 'This conversation could not be opened. Retry, or show the session as a terminal.'
+            )
+        })
+      return () => clearTimeout(deadline)
+    }
+  )
   onCleanup(() => lifecycle.invalidate())
 
   // The naming style is chosen in Settings > Agents. A conversation that is already open takes the
@@ -229,8 +226,11 @@ export function DevSessionChat(
       channelId: resolution.channelId,
     })
   }
-  const resolveLeadSupply = (force: boolean): void => {
-    const activeConversation = conversation()
+  const resolveLeadSupply = (
+    force: boolean,
+    activeConversation = conversation(),
+    client = props.client
+  ): void => {
     if (!activeConversation) return
     const workspaceId = activeConversation.scope.workspaceId
     const sessionId = activeConversation.runtimeSessionId
@@ -241,7 +241,7 @@ export function DevSessionChat(
     const request = lifecycle.current()
     const epoch = leadScope.begin()
     setLeadSupply({})
-    void resolveLeadHandoffSupply(props.client, workspaceId, taskId, {
+    void resolveLeadHandoffSupply(client, workspaceId, taskId, {
       runtimeSessionId: sessionId,
     }).then((resolution) => {
       if (!lifecycle.isCurrent(request)) return
@@ -250,9 +250,12 @@ export function DevSessionChat(
       applyLeadResolution(resolution)
     })
   }
-  createEffect(() => {
-    resolveLeadSupply(false)
-  })
+  createEffect(
+    () => ({ activeConversation: conversation(), client: props.client }),
+    ({ activeConversation, client }) => {
+      resolveLeadSupply(false, activeConversation, client)
+    }
+  )
 
   // Lead-status polling (#1177): while an unsettled turn is observed —
   // awaiting admission, dispatching, or live — re-read on the shared 30s
@@ -290,12 +293,13 @@ export function DevSessionChat(
   // control plane decides, and the children read is re-read straight after so the row shows it.
   const [childCancelPending, setChildCancelPending] = createSignal<readonly string[]>([])
   const [childCancelNotice, setChildCancelNotice] = createSignal<string>()
-  createEffect(() => {
-    void conversation()?.runtimeSessionId
-    void leadSupply().turn?.intentId
-    setChildCancelPending([])
-    setChildCancelNotice(undefined)
-  })
+  createEffect(
+    () => [conversation()?.runtimeSessionId, leadSupply().turn?.intentId],
+    () => {
+      setChildCancelPending([])
+      setChildCancelNotice(undefined)
+    }
+  )
   const cancelChild = async (delegationId: string, role: string): Promise<void> => {
     const active = conversation()
     const turn = leadSupply().turn
@@ -324,48 +328,55 @@ export function DevSessionChat(
 
   // The product read is an affordance check only. The host independently
   // rechecks authority and the current owner when the person opens the child.
-  createEffect(() => {
-    const active = conversation()
-    const turn = leadSupply().turn
-    const observed = childObservations()
-    const request = lifecycle.current()
-    let current = true
-    setOpenableChildIds([])
-    onCleanup(() => {
-      current = false
-    })
-    if (!active || !turn?.dispatchId || observed?.availability !== 'available') return
-    const workspaceId = active.scope.workspaceId
-    const intentId = turn.intentId
-    const dispatchId = turn.dispatchId
-    const children = observed.children.slice(0, 16)
-    void Promise.all(
-      children.map(async (child) =>
-        (await remoteChildAvailable(props.client, {
-          workspaceId,
-          intentId,
-          dispatchId,
-          delegationId: child.delegationId,
-        }))
-          ? child.delegationId
-          : undefined
-      )
-    ).then((ids) => {
-      if (current && lifecycle.isCurrent(request))
-        setOpenableChildIds(ids.filter((id): id is string => id !== undefined))
-    })
-  })
+  createEffect(
+    () => ({
+      active: conversation(),
+      turn: leadSupply().turn,
+      observed: childObservations(),
+      client: props.client,
+    }),
+    ({ active, turn, observed, client }) => {
+      const request = lifecycle.current()
+      let current = true
+      setOpenableChildIds([])
+      const cleanup = () => {
+        current = false
+      }
+      if (!active || !turn?.dispatchId || observed?.availability !== 'available') return cleanup
+      const workspaceId = active.scope.workspaceId
+      const intentId = turn.intentId
+      const dispatchId = turn.dispatchId
+      const children = observed.children.slice(0, 16)
+      void Promise.all(
+        children.map(async (child) =>
+          (await remoteChildAvailable(client, {
+            workspaceId,
+            intentId,
+            dispatchId,
+            delegationId: child.delegationId,
+          }))
+            ? child.delegationId
+            : undefined
+        )
+      ).then((ids) => {
+        if (current && lifecycle.isCurrent(request))
+          setOpenableChildIds(ids.filter((id): id is string => id !== undefined))
+      })
+      return cleanup
+    }
+  )
 
   // A view is scoped to the selected local conversation and lead. Navigating away
   // invalidates in-flight requests; reopening always asks the host to reauthorize.
-  createEffect(() => {
-    void conversation()?.runtimeSessionId
-    void leadSupply().turn?.intentId
-    remoteRequest++
-    setRemoteSession(undefined)
-    setRemoteOpening(false)
-    setRemoteError('')
-  })
+  createEffect(
+    () => [conversation()?.runtimeSessionId, leadSupply().turn?.intentId],
+    () => {
+      remoteRequest++
+      setRemoteSession(undefined)
+      setRemoteOpening(false)
+      setRemoteError('')
+    }
+  )
   onCleanup(() => {
     remoteRequest++
   })
@@ -769,34 +780,36 @@ export function DevFirstRun(
   const [state, setState] = createSignal<FirstRunState>()
   const lifecycle = createDesktopChatLifecycleFence()
 
-  createEffect(() => {
-    // These reads make auth/workspace changes start a fresh scoped load.
-    void props.client
-    void props.modelHost
-    void props.runtime
-    void props.temporary
-    void props.workspaceId
-    void props.projectCount
+  // What a load starts from. These reads make auth/workspace changes start a fresh scoped load.
+  const loadInput = () => ({
+    client: props.client,
+    modelHost: props.modelHost,
+    runtime: props.runtime,
+    temporary: props.temporary,
+    workspaceId: props.workspaceId,
+    projectCount: props.projectCount,
+  })
+  createEffect(loadInput, (input) => {
     setState(undefined)
     const request = lifecycle.begin()
-    void load(request).then((next) => {
+    void load(request, input).then((next) => {
       if (lifecycle.isCurrent(request) && next) setState(next)
     })
-    onCleanup(() => lifecycle.invalidate())
+    return () => lifecycle.invalidate()
   })
 
-  async function load(request: number): Promise<FirstRunState | undefined> {
-    const runtime = props.runtime
-    const client = props.client
-    const workspaceId = props.workspaceId
-    const temporary = props.temporary
+  async function load(
+    request: number,
+    input: ReturnType<typeof loadInput> = loadInput()
+  ): Promise<FirstRunState | undefined> {
+    const { runtime, client, workspaceId, temporary, modelHost } = input
     await runtime.ready?.catch(() => undefined)
     if (!lifecycle.isCurrent(request)) return undefined
     const scope = runtime.preferenceScope?.()
     if (!scope || scope.workspaceId !== workspaceId || runtime.state().status !== 'ready')
       return undefined
     try {
-      const model = props.modelHost.get(scope)
+      const model = modelHost.get(scope)
       const projection = await runtime.projection?.(scope)
       if (!projection || !lifecycle.isCurrent(request)) return undefined
       const port = createFirstRunRuntimePort(runtime, scope, model)

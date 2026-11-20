@@ -958,7 +958,7 @@ test('replacing a key leaves roles on other providers as they were', async ({ pa
   })
   const panel = settingsPanel(page, 'Providers')
   // Put the lead on Anthropic first, in Agent models, as a person would.
-  await panel.getByRole('button', { name: /^Lead\b/u }).click()
+  await panel.getByRole('combobox', { name: /^Lead\b/u }).click()
   await page
     .getByRole('option')
     .filter({ hasText: 'claude-sonnet-5-5' })

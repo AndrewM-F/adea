@@ -1,7 +1,7 @@
-import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createResource, lazy, Show, Suspense } from 'solid-js'
+import { createEffect, createSignal, lazy, Loading, Show } from 'solid-js'
 
 // The same lazy entry the 1:1 lead conversation uses, so a group adds no second copy of the controls.
 const LeadTurnControls = lazy(() =>
@@ -24,15 +24,37 @@ export function GroupLeadTurnRun(props: {
   agentLabel: string
   onTimelineChange: () => void
 }) {
-  const [receipt, { refetch }] = createResource(
-    () => ({
-      workspaceId: props.workspaceId,
-      intentId: props.intentId,
-      epoch: props.audienceEpoch,
-    }),
-    async ({ workspaceId, intentId }) =>
-      (await props.client.getLeadTurnStatus(workspaceId, intentId)).leadTurn
+  // Read beside the controls rather than through a Loading boundary: the section says itself that
+  // the turn is loading or could not be read. A re-read keeps the turn shown until it answers.
+  const [read, setRead] = createSignal<Readonly<{ turn?: ApiLeadTurnStatus; error?: unknown }>>({})
+  const [reads, setReads] = createSignal(0)
+  const refetch = () => setReads((count) => count + 1)
+  createEffect(
+    () => {
+      void reads()
+      return {
+        workspaceId: props.workspaceId,
+        intentId: props.intentId,
+        epoch: props.audienceEpoch,
+      }
+    },
+    ({ workspaceId, intentId }) => {
+      let current = true
+      setRead((previous) => ({ turn: previous.turn }))
+      props.client.getLeadTurnStatus(workspaceId, intentId).then(
+        ({ leadTurn }) => {
+          if (current) setRead({ turn: leadTurn })
+        },
+        (error: unknown) => {
+          if (current) setRead((previous) => ({ turn: previous.turn, error }))
+        }
+      )
+      return () => {
+        current = false
+      }
+    }
   )
+  const receipt = () => read().turn
   return (
     <section
       class="flex flex-col gap-1"
@@ -40,11 +62,11 @@ export function GroupLeadTurnRun(props: {
       data-group-lead-turn={props.intentId}
     >
       <Show
-        when={!receipt.error && receipt()}
+        when={!read().error && receipt()}
         keyed
         fallback={
           <Show
-            when={receipt.error}
+            when={read().error}
             fallback={
               <Text variant="caption" tone="muted" role="status">
                 Loading this turn…
@@ -63,7 +85,7 @@ export function GroupLeadTurnRun(props: {
         }
       >
         {(turn) => (
-          <Suspense
+          <Loading
             fallback={
               <Text variant="caption" tone="muted" role="status">
                 Loading this turn…
@@ -78,7 +100,7 @@ export function GroupLeadTurnRun(props: {
               receipt={turn}
               onTimelineChange={props.onTimelineChange}
             />
-          </Suspense>
+          </Loading>
         )}
       </Show>
     </section>

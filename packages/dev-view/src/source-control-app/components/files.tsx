@@ -17,8 +17,9 @@ import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-grou
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Textarea } from '@adea-ai/ui/components/ui/textarea'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { CircleCheck, MessageSquarePlus, Trash2 } from 'lucide-solid'
-import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js'
+import { CircleCheck, MessageSquarePlus, Trash2 } from '@lucide/solid'
+import { For, Show, createEffect, createMemo, createSignal, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { errorText, type ScmClient } from '../client'
 import {
@@ -226,8 +227,8 @@ function FileDiff(props: {
   // from the whole lists, every row of every file rebuilt its annotations on
   // each draft keystroke or thread update, which also dropped a comment or
   // reply being typed.
-  const threads = createMemo(() => props.threads, NONE, { equals: sameItems })
-  const pending = createMemo(() => props.pending, NONE, { equals: sameItems })
+  const threads = createMemo(() => props.threads, { equals: sameItems })
+  const pending = createMemo(() => props.pending, { equals: sameItems })
   const threadsAt = createMemo(() =>
     groupBy(threads(), (thread) =>
       thread.outdated || thread.line === undefined
@@ -407,8 +408,9 @@ export function FilesChanged(props: {
 }): JSX.Element {
   const [filter, setFilter] = createSignal('')
   const [viewed, setViewed] = createSignal<ReadonlySet<string>>(new Set())
+  // A placeholder until the effect below loads the pull request's saved draft.
   const [draft, setDraft] = createSignal<ReviewDraft>({
-    headSha: props.pr.headSha,
+    headSha: untrack(() => props.pr.headSha),
     body: '',
     verdict: 'comment',
     comments: [],
@@ -418,15 +420,12 @@ export function FilesChanged(props: {
   const [submitting, setSubmitting] = createSignal(false)
 
   createEffect(
-    on(
-      () => [props.pr.id, props.pr.headSha] as const,
-      ([id, headSha]) => {
-        setViewed(props.storage.loadViewed(id, headSha))
-        setDraft(
-          props.storage.loadDraft(id) ?? { headSha, body: '', verdict: 'comment', comments: [] }
-        )
-      }
-    )
+    () => [props.pr.id, props.pr.headSha] as const,
+    ([id, headSha]) => {
+      const storage = untrack(() => props.storage)
+      setViewed(storage.loadViewed(id, headSha))
+      setDraft(storage.loadDraft(id) ?? { headSha, body: '', verdict: 'comment', comments: [] })
+    }
   )
 
   const updateDraft = (change: (current: ReviewDraft) => ReviewDraft) => {

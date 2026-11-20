@@ -19,8 +19,8 @@ import type {
   JanitorPlan,
   JanitorScanReport,
 } from '@adea-ai/types/dev-runtime'
-import { FolderPlus, Trash2, X } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js'
+import { FolderPlus, Trash2, X } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -247,12 +247,11 @@ export function JanitorTab(props: {
   // A memo, so a phase-two report on the same generation neither clears the
   // selection nor re-asks for sizes.
   const generation = createMemo(() => props.report.observationGeneration)
-  createEffect(
-    on(generation, () => {
-      setSelected(new Set<string>())
-      props.onMeasure(janitorMeasureIds(props.items))
-    })
-  )
+  createEffect(generation, () => {
+    setSelected(new Set<string>())
+    // Sizes are asked for once per generation (main's `on`), for the items listed now.
+    untrack(() => props.onMeasure(janitorMeasureIds(props.items)))
+  })
 
   const chosen = createMemo(() => props.items.filter((item) => selected().has(item.id)))
   const summary = createMemo(() => janitorSelectionSummary(chosen()))

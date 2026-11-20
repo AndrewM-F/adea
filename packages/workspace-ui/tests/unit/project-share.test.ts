@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { createRoot } from 'solid-js'
+import { createRoot, flush } from 'solid-js'
 
 import { createProjectShare } from '../../src/project-share'
 import {
@@ -90,26 +90,30 @@ describe('project share dialog model', () => {
   })
 
   test('open and close track the project being shared', () => {
-    createRoot((dispose) => {
-      const share = createProjectShare()
-      expect(share.project()).toBeNull()
-      const project = {
-        createdAt: '2026-10-01T00:00:00.000Z',
-        iconKey: 'secret',
-        id: 'p',
-        lifecycleState: 'active' as const,
-        name: 'Secret',
-        sortOrder: 0,
-        sourceKind: 'none' as const,
-        updatedAt: '2026-10-01T00:00:00.000Z',
-        visibility: 'members' as const,
-        workspaceId: 'w',
-      }
-      share.open(project)
-      expect(share.project()).toEqual(project)
-      share.close()
-      expect(share.project()).toBeNull()
-      dispose()
-    })
+    // Opening and closing are handler writes, made outside the root that owns the model.
+    const { share, dispose } = createRoot((disposeRoot) => ({
+      share: createProjectShare(),
+      dispose: disposeRoot,
+    }))
+    expect(share.project()).toBeNull()
+    const project = {
+      createdAt: '2026-10-01T00:00:00.000Z',
+      iconKey: 'secret',
+      id: 'p',
+      lifecycleState: 'active' as const,
+      name: 'Secret',
+      sortOrder: 0,
+      sourceKind: 'none' as const,
+      updatedAt: '2026-10-01T00:00:00.000Z',
+      visibility: 'members' as const,
+      workspaceId: 'w',
+    }
+    share.open(project)
+    flush()
+    expect(share.project()).toEqual(project)
+    share.close()
+    flush()
+    expect(share.project()).toBeNull()
+    dispose()
   })
 })

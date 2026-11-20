@@ -8,18 +8,10 @@
  */
 import type { FileEntry, Scope } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { Copy, ExternalLink, FilePlus, Pencil, Trash2, RefreshCw, Search } from 'lucide-solid'
-import {
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  on,
-  onCleanup,
-  type JSX,
-} from 'solid-js'
-import { AtSign, Columns2, CopyPlus, Ellipsis, FolderPlus, X } from 'lucide-solid'
+import { Copy, ExternalLink, FilePlus, Pencil, Trash2, RefreshCw, Search } from '@lucide/solid'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
+import { AtSign, Columns2, CopyPlus, Ellipsis, FolderPlus, X } from '@lucide/solid'
 
 import type { DevRuntimeService } from '../platform'
 import { createDebouncedRefresh, createLatest } from '../polling'
@@ -1003,14 +995,12 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
   >()
   const [findUnavailable, setFindUnavailable] = createSignal(false)
   createEffect(
-    on(
-      () => (quickOpenOpen() ? quickOpenParsed().text : undefined),
-      (text) => {
-        if (text === undefined || text.length === 0 || findUnavailable()) return
-        const timer = setTimeout(() => void findPaths(text), FIND_DEBOUNCE_MS)
-        onCleanup(() => clearTimeout(timer))
-      }
-    )
+    () => (quickOpenOpen() ? quickOpenParsed().text : undefined),
+    (text) => {
+      if (text === undefined || text.length === 0 || untrack(findUnavailable)) return
+      const timer = setTimeout(() => void findPaths(text), FIND_DEBOUNCE_MS)
+      return () => clearTimeout(timer)
+    }
   )
   async function findPaths(text: string): Promise<void> {
     const context = worktree()
@@ -1094,16 +1084,16 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       active === null || active === document.body || quickOpenPanel()?.contains(active) === true
     )
   }
-  createEffect(() => {
-    if (!quickOpenOpen()) return
+  createEffect(quickOpenOpen, (open) => {
+    if (!open) return
     document.addEventListener('pointerdown', dismissQuickOpenOutside, true)
     document.addEventListener('focusin', dismissQuickOpenOutside)
     document.addEventListener('keydown', dismissQuickOpenOnEscape)
-    onCleanup(() => {
+    return () => {
       document.removeEventListener('pointerdown', dismissQuickOpenOutside, true)
       document.removeEventListener('focusin', dismissQuickOpenOutside)
       document.removeEventListener('keydown', dismissQuickOpenOnEscape)
-    })
+    }
   })
 
   /** Move focus through the result buttons; `from` is -1 for the search box. */
@@ -1317,7 +1307,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
    *  are measured from the scroll content's start, but the tree's block padding sits above row 0,
    *  so it is added or the row lands padding-height past the edge. Returns whether it scrolled. */
   function keepRowInScrollport(id: string): boolean {
-    const geometry = rowGeometry()
+    // A point-in-time measurement: the tree view calls this from its own effects.
+    const geometry = untrack(rowGeometry)
     const index = geometry.indexOf(id)
     if (index < 0 || !treeElement || !geometry.isMeasured) return false
     const paddingTop = Number.parseFloat(getComputedStyle(treeElement).paddingTop) || 0
@@ -1379,11 +1370,9 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     setTimeout(correct, 0)
   }
 
-  createEffect(
-    on(activeRowId, (id) => {
-      if (id !== null && userFocusedRow()) revealTreeItem(id)
-    })
-  )
+  createEffect(activeRowId, (id) => {
+    if (id !== null && untrack(userFocusedRow)) untrack(() => revealTreeItem(id))
+  })
 
   function activateTreeItem(id: string): void {
     const node = nodeIndex().get(id)
@@ -1418,33 +1407,29 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
 
   // Follow the open file (Zed's auto_reveal_entries): switching editor tabs reveals the file here.
   createEffect(
-    on(
-      () => [props.openPath, shownContext()] as const,
-      ([openPath, context]) => {
-        if (openPath !== undefined && context !== undefined) void revealPath(openPath)
-      }
-    )
+    () => [props.openPath, shownContext()] as const,
+    ([openPath, context]) => {
+      if (openPath !== undefined && context !== undefined) void untrack(() => revealPath(openPath))
+    }
   )
 
   // Follow the focused terminal's `cd`: its folder opens and scrolls into view.
   createEffect(
-    on(
-      () => [props.followFolder, shownContext()] as const,
-      ([folder, context]) => {
-        if (folder === undefined || context === undefined) return
-        if (folder === '') return
-        void revealPath(folder).then(async () => {
-          if (!listed.has(folder)) {
-            try {
-              await loadDirectory(context, folder)
-            } catch {
-              return
-            }
+    () => [props.followFolder, shownContext()] as const,
+    ([folder, context]) => {
+      if (folder === undefined || context === undefined) return
+      if (folder === '') return
+      void untrack(() => revealPath(folder)).then(async () => {
+        if (!listed.has(folder)) {
+          try {
+            await loadDirectory(context, folder)
+          } catch {
+            return
           }
-          if (!expanded().has(folder)) setExpanded((current) => new Set(current).add(folder))
-        })
-      }
-    )
+        }
+        if (!expanded().has(folder)) setExpanded((current) => new Set(current).add(folder))
+      })
+    }
   )
 
   /** F2 renames; Delete (or Cmd+Backspace) deletes the focused row: the first press arms it, the
@@ -1843,7 +1828,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                           <TreeRow
                             class="h-6 min-h-6"
                             item={treeItemById().get(row.node.relativePath)!}
-                            draggable={renaming() !== row.node.relativePath}
+                            draggable={renaming() !== row.node.relativePath ? 'true' : 'false'}
                             onDragStart={(event: DragEvent) => dragRow(row.node, event)}
                             data-git-tint={tints().get(row.node.relativePath)}
                             onDoubleClick={pinTreeItem}
@@ -1875,6 +1860,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                                         when={armedAction(row.node)}
                                         fallback={
                                           <DropdownMenu
+                                            placement="bottom-end"
                                             onOpenChange={(open) =>
                                               setMenuOpenFor(
                                                 open ? row.node.relativePath : undefined
@@ -1893,11 +1879,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                                             </DropdownMenuTrigger>
                                             {/* Solid hands a click in this portalled menu to the row
                                                 that hosts it, which would also open the file. */}
-                                            <DropdownMenuContent
-                                              hideArrow
-                                              placement="bottom-end"
-                                              onClick={stopRowClick}
-                                            >
+                                            <DropdownMenuContent hideArrow onClick={stopRowClick}>
                                               {rowMenuItems(row.node, {
                                                 Item: DropdownMenuItem,
                                                 Separator: DropdownMenuSeparator,

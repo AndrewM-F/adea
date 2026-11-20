@@ -20,7 +20,7 @@ GlobalRegistrator.register()
 
 const { recordedTitles } = await import('./toast-recorder')
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { createSignal } = await import('solid-js')
 const { SourceControlSettings } = await import('../../src/source-control-settings')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')

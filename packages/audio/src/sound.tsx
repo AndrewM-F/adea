@@ -1,14 +1,5 @@
-import { Music, Music2 } from 'lucide-solid'
-import {
-  createContext,
-  createSignal,
-  on,
-  onCleanup,
-  onMount,
-  createEffect,
-  useContext,
-  type ParentProps,
-} from 'solid-js'
+import { Music, Music2 } from '@lucide/solid'
+import { createContext, createSignal, onSettled, useContext, type ParentProps } from 'solid-js'
 import { soundController, type MusicOptions } from './controller'
 import { musicForScene } from './scene-music'
 import type { MusicId } from './config'
@@ -28,7 +19,7 @@ export function SoundProvider(props: ParentProps) {
   const [musicMuted, setMusicMuted] = createSignal(false)
   const [ready, setReady] = createSignal(false)
 
-  onMount(() => {
+  onSettled(() => {
     let mounted = true
     queueMicrotask(() => {
       if (mounted) setMusicMuted(soundController.musicMuted)
@@ -54,10 +45,10 @@ export function SoundProvider(props: ParentProps) {
       ;(window as unknown as { __agentHqSound?: typeof soundController }).__agentHqSound =
         soundController
     }
-    onCleanup(() => {
+    return () => {
       mounted = false
       removeGestureListeners()
-    })
+    }
   })
 
   // A Solid provider reads its value once, so the context is one object whose fields read the
@@ -74,7 +65,7 @@ export function SoundProvider(props: ParentProps) {
     playMusic: (id, options) => soundController.playMusic(id, options),
   }
 
-  return <SoundContext.Provider value={value}>{props.children}</SoundContext.Provider>
+  return <SoundContext value={value}>{props.children}</SoundContext>
 }
 
 export function useSound(): SoundContextValue {
@@ -95,18 +86,14 @@ export function useOptionalSound(): SoundContextValue | null {
   return useContext(SoundContext)
 }
 
+/** Plays the scene's music shortly after the calling owner settles; `sceneId` is read once. */
 export function useSceneMusic(sceneId: string | null | undefined): void {
-  createEffect(
-    on(
-      () => sceneId,
-      (scene) => {
-        const timeout = window.setTimeout(() => {
-          soundController.playMusic(musicForScene(scene))
-        }, 1500)
-        onCleanup(() => window.clearTimeout(timeout))
-      }
-    )
-  )
+  onSettled(() => {
+    const timeout = window.setTimeout(() => {
+      soundController.playMusic(musicForScene(sceneId))
+    }, 1500)
+    return () => window.clearTimeout(timeout)
+  })
 }
 
 function MusicButton(props: { muted: boolean; onToggle: () => void }) {
@@ -115,7 +102,7 @@ function MusicButton(props: { muted: boolean; onToggle: () => void }) {
       type="button"
       tooltip={props.muted ? 'Unmute music' : 'Mute music'}
       aria-label={props.muted ? 'Unmute music' : 'Mute music'}
-      aria-pressed={props.muted}
+      aria-pressed={props.muted ? 'true' : 'false'}
       onClick={() => props.onToggle()}
       variant={props.muted ? 'outline' : 'default'}
       size="icon-lg"

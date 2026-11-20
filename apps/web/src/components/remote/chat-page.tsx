@@ -1,7 +1,8 @@
-import { createResource, For, Match, Switch } from 'solid-js'
-import { Dynamic } from 'solid-js/web'
+import { createAsyncResource } from '../../lib/async-resource'
+import { For, Match, Switch } from 'solid-js'
+import { Dynamic } from '@solidjs/web'
 import { Link } from '@tanstack/solid-router'
-import { FolderOpen, MessageCircle, MessagesSquare, Users } from 'lucide-solid'
+import { FolderOpen, MessageCircle, MessagesSquare, Users } from '@lucide/solid'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 import {
   ItemDescription,
@@ -57,7 +58,7 @@ function ConversationRow(props: { conversation: RemoteConversation }) {
  * Opening one shows its history and composer; turns run on the workspace's machine.
  */
 export function ChatPage() {
-  const [conversations, { refetch }] = createResource(loadRemoteConversations)
+  const [conversations, { refetch }] = createAsyncResource(loadRemoteConversations)
   return (
     <>
       <RemotePageHeader

@@ -1,5 +1,6 @@
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
-import { For, Show, type JSX } from 'solid-js'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 export type ChoiceGroupOption<Value extends string> = Readonly<{
   value: Value
@@ -45,7 +46,7 @@ export function ChoiceGroup<Value extends string>(props: ChoiceGroupProps<Value>
             size={props.size ?? 'sm'}
             disabled={option.disabled}
           >
-            <Show when={option.icon}>{(icon) => icon()}</Show>
+            <Show when={option.icon}>{(icon) => <>{icon()}</>}</Show>
             {option.label}
           </ToggleGroupItem>
         )}

@@ -379,7 +379,7 @@ test('without an approved machine the lead stays blocked before a key, with no h
   await expect(settings.getByText('Couldn’t load model settings.', { exact: true })).toBeVisible({
     timeout: 30_000,
   })
-  await expect(settings.getByRole('button', { name: /^Lead\b/ })).toBeDisabled()
+  await expect(settings.getByRole('combobox', { name: /^Lead\b/ })).toBeDisabled()
   await expect(status).not.toHaveAttribute('data-state', 'setup_ready')
   await page.screenshot({ path: testInfo.outputPath('home-agent-models-blocked.png') })
 

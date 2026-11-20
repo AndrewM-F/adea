@@ -8,7 +8,7 @@
 import { createNoticeToast } from '@adea-ai/app-ui/lib/notify'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import type { ResourcePreferencesInput } from '@adea-ai/types/dev-runtime'
-import { ChevronLeft, X } from 'lucide-solid'
+import { ChevronLeft, X } from '@lucide/solid'
 import { createSignal, For, Show } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'

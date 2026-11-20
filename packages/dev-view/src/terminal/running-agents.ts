@@ -1,10 +1,10 @@
 // The CLI agent each terminal is running right now, by terminal id, so surfaces outside the pane
 // (a tab, a session row) can show the same mark as the terminal's own toolbar.
-import { createSignal } from 'solid-js'
+import { createCurrentSignal } from '../current-signal'
 
 import type { CliAgent } from './agents'
 
-const [agents, setAgents] = createSignal<ReadonlyMap<string, CliAgent>>(new Map())
+const [agents, setAgents] = createCurrentSignal<ReadonlyMap<string, CliAgent>>(new Map())
 
 /** The agent the terminal's toolbar shows, or undefined while it runs a plain shell. */
 export function runningTerminalAgent(terminalId: string | undefined): CliAgent | undefined {
@@ -21,7 +21,7 @@ export function reportTerminalAgent(terminalId: string, agent: CliAgent | undefi
   setAgents(next)
 }
 
-const [commands, setCommands] = createSignal<ReadonlyMap<string, string>>(new Map())
+const [commands, setCommands] = createCurrentSignal<ReadonlyMap<string, string>>(new Map())
 
 /**
  * What the terminal is running at its prompt right now (the agent's name, else the command line),

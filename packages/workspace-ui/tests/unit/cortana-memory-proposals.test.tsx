@@ -3,7 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { CortanaMemoryProposals } = await import('../../src/cortana-memory-proposals')
 type View = import('../../src/cortana-add-on').CortanaProposalView
 

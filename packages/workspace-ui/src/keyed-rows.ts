@@ -64,7 +64,10 @@ function createEntry<T, K>(
   // The tuple wrapper keeps the item out of createSignal's
   // `Exclude<T, Function>` overload, which unconstrained generics cannot
   // satisfy, while giving the custom equality a stable shape to compare.
+  // `ownedWrite`: the row's value is pushed from the list's memo, the one place
+  // that sees the fresh item.
   const [holder, setHolder] = createSignal<readonly [T]>([item], {
+    ownedWrite: true,
     equals:
       equals === false
         ? false

@@ -1,4 +1,6 @@
-import { createRoot, createSignal } from 'solid-js'
+import { createRoot } from 'solid-js'
+
+import { createCurrentSignal } from './current-signal'
 
 /**
  * How Dev view shows an agent session: the harness CLI in its terminal, or the
@@ -102,7 +104,7 @@ function readStorage(): Storage | undefined {
 // One device-wide record shared by Settings and every mounted Dev view; other
 // windows follow through the storage event.
 const store = createRoot(() => {
-  const [preferences, setPreferences] = createSignal(
+  const [preferences, setPreferences] = createCurrentSignal(
     parseSessionSurfacePreferences(readStorage()?.getItem(SESSION_SURFACE_STORAGE_KEY) ?? null)
   )
   if (typeof window !== 'undefined')

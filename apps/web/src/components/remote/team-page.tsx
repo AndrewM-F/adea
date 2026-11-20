@@ -1,5 +1,6 @@
-import { createResource, For, Match, Show, Switch } from 'solid-js'
-import { Users } from 'lucide-solid'
+import { createAsyncResource } from '../../lib/async-resource'
+import { For, Match, Show, Switch } from 'solid-js'
+import { Users } from '@lucide/solid'
 import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
@@ -70,7 +71,7 @@ function WorkspaceTeam(props: { team: RemoteTeam }) {
  * mission mode stay post-MVP, as on the canvas.
  */
 export function TeamPage() {
-  const [teams, { refetch }] = createResource(loadRemoteTeams)
+  const [teams, { refetch }] = createAsyncResource(loadRemoteTeams)
   return (
     <>
       <RemotePageHeader

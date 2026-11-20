@@ -1,6 +1,7 @@
-import { CircleAlert, CircleCheck, Info, Lock } from 'lucide-solid'
+import { CircleAlert, CircleCheck, Info, Lock } from '@lucide/solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Show, splitProps, type JSX } from 'solid-js'
+import { Show, omit } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 export type ModelPaneNoticeTone = 'ok' | 'warn' | 'bad' | 'info' | 'lock'
 
@@ -28,7 +29,8 @@ export function ModelPaneNotice(
     action?: { label: string; onClick: () => void }
   } & Omit<JSX.HTMLAttributes<HTMLDivElement>, 'children'>
 ) {
-  const [local, rest] = splitProps(props, ['tone', 'text', 'action'])
+  const local = props
+  const rest = omit(props, 'tone', 'text', 'action')
   return (
     <div
       {...rest}

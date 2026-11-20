@@ -13,7 +13,7 @@ import {
   MessageHeader,
   MessageText,
 } from '@adea-ai/ui/components/ui/message'
-import { LockKeyhole, MessageSquareReply, Pencil, RotateCcw, Trash2 } from 'lucide-solid'
+import { LockKeyhole, MessageSquareReply, Pencil, RotateCcw, Trash2 } from '@lucide/solid'
 import {
   children as resolveChildren,
   createEffect,
@@ -23,8 +23,8 @@ import {
   onCleanup,
   Show,
   untrack,
-  type JSX,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type { PrivateContentResolver } from './platform'
 import { artifactAttachment } from './artifact-attachment'
@@ -101,7 +101,6 @@ function PrivateMessageBody(props: {
       if (!contentRefId || props.message.bodyText || !resolver) return
       return { contentRefId, resolver, workspaceId: props.message.workspaceId }
     },
-    undefined,
     {
       equals: (left, right) =>
         left === right || (!!left && !!right && samePrivateContentIdentity(left, right)),
@@ -121,12 +120,11 @@ function PrivateMessageBody(props: {
     return currentResolution()?.status === 'unavailable' ? 'unavailable' : 'loading'
   }
 
-  createEffect(() => {
+  createEffect(currentIdentity, (identity) => {
     let active = true
-    onCleanup(() => {
+    const stop = () => {
       active = false
-    })
-    const identity = currentIdentity()
+    }
     if (!identity) {
       setResolution(undefined)
       return
@@ -147,6 +145,7 @@ function PrivateMessageBody(props: {
       .catch(() => {
         if (active) setResolution({ ...identity, status: 'unavailable' })
       })
+    return stop
   })
 
   return (
@@ -274,15 +273,18 @@ export function MessageRow(props: {
     if (reservedBlockSize !== undefined)
       element.style.setProperty('--message-row-block-size', `${reservedBlockSize}px`)
   }
+  // The ref only starts the observation; its cleanup belongs to the row's own
+  // scope, since a ref callback cannot register one.
+  let stopTracking: (() => void) | undefined
+  onCleanup(() => stopTracking?.())
   const trackSize = (element: HTMLElement) => {
     const rowSizes = untrack(() => props.rowSizes)
-    if (rowSizes)
-      onCleanup(
-        rowSizes.observe(
-          element,
-          untrack(() => props.message.id)
-        )
-      )
+    if (!rowSizes) return
+    stopTracking?.()
+    stopTracking = rowSizes.observe(
+      element,
+      untrack(() => props.message.id)
+    )
   }
   const canOpenThread = () =>
     Boolean(props.onOpenThread) && !props.message.threadRootMessageId && !props.message.deleted
@@ -324,7 +326,7 @@ export function MessageRow(props: {
   return (
     <div
       ref={reserveSize}
-      data-highlighted={props.highlighted || undefined}
+      data-highlighted={props.highlighted ? 'true' : undefined}
       class={
         cn(
           props.highlighted && 'bg-primary-subtle rounded-lg',

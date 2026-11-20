@@ -5,8 +5,8 @@
 // is on a ui release that ships it; this local copy then goes away.
 // `createLatest` replaces the hand-rolled `++generation … if (generation !==
 // current) return` guards on async reads.
-import { createEffect, createSignal, getOwner, onCleanup, untrack, type Accessor } from 'solid-js'
-import { isServer } from 'solid-js/web'
+import { createEffect, createSignal, getOwner, onCleanup, type Accessor } from 'solid-js'
+import { isServer } from '@solidjs/web'
 
 export type PollOptions = {
   /** Run once as soon as the poll starts, before the first interval. Default `true`. */
@@ -54,6 +54,9 @@ export function createPoll(
   let missed = false
   let disposed = false
   let inFlight: Promise<void> | undefined
+  let started = false
+  let lastPeriod: number | false = false
+  let rescheduleOnVisible = false
 
   const clear = () => {
     if (timer !== undefined) clearTimeout(timer)
@@ -62,11 +65,13 @@ export function createPoll(
 
   const schedule = () => {
     clear()
-    const ms = untrack(period)
+    // The interval the effect last applied, not a fresh read: schedule runs from
+    // timers and the effect's apply phase, neither of which tracks.
+    const ms = lastPeriod
     if (disposed || !ms || ms <= 0) return
     timer = setTimeout(() => {
       timer = undefined
-      if (untrack(hidden)) {
+      if (hidden()) {
         missed = true
         return
       }
@@ -106,33 +111,39 @@ export function createPoll(
     onCleanup(() => document.removeEventListener('visibilitychange', onVisibility))
   }
 
-  let started = false
-  let lastPeriod: number | false = false
-  createEffect(() => {
-    const ms = period()
-    const isHidden = hidden()
-    if (isServer) return
-    const periodChanged = ms !== lastPeriod
-    lastPeriod = ms
-    if (!ms || ms <= 0) {
-      clear()
-      return
+  createEffect(
+    () => ({ ms: period(), isHidden: hidden() }),
+    ({ ms, isHidden }) => {
+      if (isServer) return
+      const periodChanged = ms !== lastPeriod
+      lastPeriod = ms
+      if (!ms || ms <= 0) {
+        clear()
+        return
+      }
+      if (!started) {
+        started = true
+        if (options.immediate === false || isHidden) {
+          // A start while hidden owes the immediate run to the first visible moment.
+          missed = isHidden && options.immediate !== false
+          schedule()
+        } else void run()
+        return
+      }
+      if (isHidden) {
+        // A new interval while hidden is owed a schedule on return: no timer may be
+        // pending (a `false` cleared it), and nothing else would start one.
+        if (periodChanged) rescheduleOnVisible = true
+        return
+      }
+      const reschedule = periodChanged || rescheduleOnVisible
+      rescheduleOnVisible = false
+      if (missed) {
+        missed = false
+        void run()
+      } else if (reschedule && !inFlight) schedule()
     }
-    if (!started) {
-      started = true
-      if (options.immediate === false || isHidden) {
-        // A start while hidden owes the immediate run to the first visible moment.
-        missed = isHidden && options.immediate !== false
-        schedule()
-      } else void run()
-      return
-    }
-    if (isHidden) return
-    if (missed) {
-      missed = false
-      void run()
-    } else if (periodChanged && !inFlight) schedule()
-  })
+  )
 
   onCleanup(() => {
     disposed = true
@@ -172,9 +183,11 @@ export function createDebouncedRefresh(task: () => unknown, debounceMs: number):
   let timer: ReturnType<typeof setTimeout> | undefined
   let owed = false
   const visible = createPageVisible()
-  const run = () => {
+  // Runs from the debounce timer (no tracking scope) or from the effect below,
+  // which hands in the visibility its compute read.
+  const run = (isVisible: boolean = visible()) => {
     timer = undefined
-    if (!untrack(visible)) {
+    if (!isVisible) {
       owed = true
       return
     }
@@ -185,8 +198,8 @@ export function createDebouncedRefresh(task: () => unknown, debounceMs: number):
         // The task reports its own failures.
       })
   }
-  createEffect(() => {
-    if (visible() && owed && timer === undefined) run()
+  createEffect(visible, (isVisible) => {
+    if (isVisible && owed && timer === undefined) run(isVisible)
   })
   onCleanup(() => {
     if (timer !== undefined) clearTimeout(timer)
@@ -195,7 +208,7 @@ export function createDebouncedRefresh(task: () => unknown, debounceMs: number):
   })
   return () => {
     if (timer !== undefined) clearTimeout(timer)
-    timer = setTimeout(run, debounceMs)
+    timer = setTimeout(() => run(), debounceMs)
   }
 }
 

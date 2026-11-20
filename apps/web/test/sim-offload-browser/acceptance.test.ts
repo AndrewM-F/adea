@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { chromium } from '@playwright/test'
 import { createServer } from 'vite'
-import solid from 'vite-plugin-solid'
+import solid from '@solidjs/vite-plugin'
 import { fileURLToPath } from 'node:url'
 import { realpath, stat } from 'node:fs/promises'
 import { resolve, sep, extname } from 'node:path'

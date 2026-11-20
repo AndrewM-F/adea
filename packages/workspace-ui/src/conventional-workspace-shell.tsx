@@ -5,14 +5,12 @@ import {
   createMemo,
   createSignal,
   lazy,
-  on,
-  onCleanup,
-  onMount,
+  Loading,
+  onSettled,
   Show,
-  Suspense,
   untrack,
-  type ComponentProps,
 } from 'solid-js'
+import { type ComponentProps } from '@solidjs/web'
 import { settledData, usePrefetchChannelMessages } from '@adea-ai/data'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
@@ -63,9 +61,9 @@ const LazyAgentRoster = lazy(() =>
 )
 function AgentRoster(props: ComponentProps<typeof LazyAgentRoster>) {
   return (
-    <Suspense fallback={null}>
+    <Loading fallback={null}>
       <LazyAgentRoster {...props} />
-    </Suspense>
+    </Loading>
   )
 }
 // The Synced section opens sealed files and history, so its code loads only when it is opened.
@@ -135,15 +133,14 @@ export function ConventionalWorkspaceShell(props: {
   const [dialog, setDialog] = createSignal<DialogId>(null)
   // The search palette's code is fetched once the view is idle, so the first
   // Ctrl+K opens without waiting on its chunk. The other dialogs stay on demand.
-  onMount(() => {
+  onSettled(() => {
     const idle = globalThis.requestIdleCallback
     if (idle) {
       const handle = idle(() => void WorkspaceSearchDialog.preload(), { timeout: 5_000 })
-      onCleanup(() => globalThis.cancelIdleCallback?.(handle))
-    } else {
-      const handle = setTimeout(() => void WorkspaceSearchDialog.preload(), 2_000)
-      onCleanup(() => clearTimeout(handle))
+      return () => globalThis.cancelIdleCallback?.(handle)
     }
+    const handle = setTimeout(() => void WorkspaceSearchDialog.preload(), 2_000)
+    return () => clearTimeout(handle)
   })
   // New conversation shows an empty chat in place of the selected one until its first message is sent.
   const [newConversation, setNewConversation] = createSignal(false)
@@ -155,8 +152,9 @@ export function ConventionalWorkspaceShell(props: {
   const [sessionNoticeDismissed, setSessionNoticeDismissed] = createSignal(false)
   const chatSurface = useWorkspaceState((state) => state.activeSurface)
   const chatShown = () => !props.taskBoardOnly
-  const chatMounted = createMemo((mounted: boolean) => mounted || chatShown(), false)
-  const boardMounted = createMemo((mounted: boolean) => mounted || !chatShown(), false)
+  // Latches: once a side has shown it stays mounted.
+  const chatMounted = createMemo((mounted?: boolean) => Boolean(mounted) || chatShown())
+  const boardMounted = createMemo((mounted?: boolean) => Boolean(mounted) || !chatShown())
   // A kept side is inactive while the other shows: its read marks, polling and shortcuts stop.
   const chatActive = () => active() && chatShown()
   const boardActive = () => active() && !chatShown()
@@ -197,7 +195,13 @@ export function ConventionalWorkspaceShell(props: {
   const sessionRotated = () => settledData(controller.bootstrap)?.sessionRotated ?? false
   const sessionIdentity = () => settledData(controller.bootstrap)?.principal.userId
 
-  createEffect(on(sessionIdentity, () => setSessionNoticeDismissed(false), { defer: true }))
+  createEffect(
+    sessionIdentity,
+    () => {
+      setSessionNoticeDismissed(false)
+    },
+    { defer: true }
+  )
   createMachineConnection({
     client: controller.client,
     workspaceId: () => controller.workspaceId,
@@ -210,14 +214,16 @@ export function ConventionalWorkspaceShell(props: {
   // Exactly the render condition of the fallback mains below: while it holds,
   // no contextual sidebar is mounted, so a frame top bar has nothing for its
   // sidebar toggle to control.
-  createEffect(() => {
-    props.onBootstrapFallbackChange?.(
+  createEffect(
+    () =>
       controller.bootstrap.isPending ||
-        controller.bootstrap.isError ||
-        !controller.persistenceReady ||
-        !(controller.activeWorkspace && controller.workspaceId)
-    )
-  })
+      controller.bootstrap.isError ||
+      !controller.persistenceReady ||
+      !(controller.activeWorkspace && controller.workspaceId),
+    (fallback) => {
+      props.onBootstrapFallbackChange?.(fallback)
+    }
+  )
 
   const selectChannel = (channelId: string, projectId?: string) => {
     setNewConversation(false)
@@ -240,20 +246,17 @@ export function ConventionalWorkspaceShell(props: {
       workspaceStore.getState().setMobileSidebarOpen(false)
   }
   // Virtual view's New conversation arrives here once the Agent view is showing.
-  createEffect(() => {
-    newConversationRequests()
-    if (takeNewConversationRequest()) untrack(openNewConversation)
+  createEffect(newConversationRequests, () => {
+    if (takeNewConversationRequest()) openNewConversation()
   })
   // An empty chat and a handed-over first message belong to the workspace they were started in.
   createEffect(
-    on(
-      () => controller.workspaceId,
-      () => {
-        setNewConversation(false)
-        openings.clear()
-      },
-      { defer: true }
-    )
+    () => controller.workspaceId,
+    () => {
+      setNewConversation(false)
+      openings.clear()
+    },
+    { defer: true }
   )
   const startConversation = async (start: NewConversationStart) => {
     const channel = await controller.startAgentTopic(start.agentId, {
@@ -283,27 +286,30 @@ export function ConventionalWorkspaceShell(props: {
     setSurface('conversation')
   }
 
-  createEffect(() => {
+  createEffect(
     // Settings is the host's shared dialog; the shell owns only search.
-    if (!active() || globalPanel() !== 'search') return
-    setDialog('search')
-    workspaceStore.getState().setGlobalPanel(null)
-  })
+    () => active() && globalPanel() === 'search',
+    (requested) => {
+      if (!requested) return
+      setDialog('search')
+      workspaceStore.getState().setGlobalPanel(null)
+    }
+  )
 
-  createEffect(() => {
+  onSettled(() => {
     // Captures setOnline from the component scope.
     // oxlint-disable-next-line unicorn/consistent-function-scoping
     const updateOnlineStatus = () => setOnline(navigator.onLine)
     updateOnlineStatus()
     window.addEventListener('online', updateOnlineStatus)
     window.addEventListener('offline', updateOnlineStatus)
-    onCleanup(() => {
+    return () => {
       window.removeEventListener('online', updateOnlineStatus)
       window.removeEventListener('offline', updateOnlineStatus)
-    })
+    }
   })
 
-  createEffect(() => {
+  onSettled(() => {
     // Captures the shell's dialog and pane signals from the component scope.
     // oxlint-disable-next-line unicorn/consistent-function-scoping
     const onKeyDown = (event: KeyboardEvent) => {
@@ -371,15 +377,16 @@ export function ConventionalWorkspaceShell(props: {
     // Capture workspace shortcuts before a portalled dialog's focus trap can
     // stop propagation while it restores focus after closing.
     window.addEventListener('keydown', onKeyDown, { capture: true })
-    onCleanup(() => window.removeEventListener('keydown', onKeyDown, { capture: true }))
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
   })
 
-  createEffect(() => {
-    if (!active()) return
-    document.title = controller.activeWorkspace
-      ? `${controller.activeWorkspace.name} | ADEA`
-      : 'ADEA'
-  })
+  createEffect(
+    () => (active() ? (controller.activeWorkspace?.name ?? null) : undefined),
+    (name) => {
+      if (name === undefined) return
+      document.title = name === null ? 'ADEA' : `${name} | ADEA`
+    }
+  )
 
   // Deep links are read through the host's accessor when one is provided —
   // reactive to router search, so links apply on SPA navigation, not just at
@@ -405,37 +412,48 @@ export function ConventionalWorkspaceShell(props: {
       url.searchParams.delete(key)
     window.history.replaceState(null, '', url)
   }
-  createEffect(() => {
-    // A hidden view leaves links to the one showing; it applies them when shown.
-    if (!active()) return
-    const query = deepLinkQuery()
-    // A link to another workspace the member belongs to (an accepted
-    // invitation opens `/?workspace=<id>`) switches to it first; an unknown id
-    // is ignored by selectWorkspace.
-    if (query.workspace && controller.workspaceId && query.workspace !== controller.workspaceId) {
-      controller.selectWorkspace(query.workspace)
-      return
+  createEffect(
+    () =>
+      // A hidden view leaves links to the one showing; it applies them when shown.
+      active()
+        ? {
+            query: deepLinkQuery(),
+            workspaceId: controller.workspaceId,
+            channels: controller.channels,
+            tasks: controller.tasks,
+          }
+        : undefined,
+    (input) => {
+      if (!input) return
+      const { query, workspaceId, channels, tasks } = input
+      // A link to another workspace the member belongs to (an accepted
+      // invitation opens `/?workspace=<id>`) switches to it first; an unknown id
+      // is ignored by selectWorkspace.
+      if (query.workspace && workspaceId && query.workspace !== workspaceId) {
+        controller.selectWorkspace(query.workspace)
+        return
+      }
+      if (!workspaceId || !channels.length) return
+      if (query.workspace && query.workspace !== workspaceId) return
+      const channelId = query.channel
+      const taskId = query.task
+      if (!channelId && !taskId && query.workspace) {
+        // A workspace-only link has nothing further to select.
+      } else if (channelId && channels.some(({ id }) => id === channelId)) {
+        const channel = channels.find(({ id }) => id === channelId)!
+        selectChannel(channel.id, channel.projectId)
+        workspaceStore.getState().setThreadRootMessageId(query.thread ?? null)
+        setSearchTargetMessageId(query.message ?? null)
+      } else if (taskId && tasks.some(({ id }) => id === taskId)) {
+        workspaceStore.getState().setSelectedTaskId(taskId)
+        setSurface('tasks')
+      } else return
+      // Consume the deep link: it applies once. Leaving the params in the URL
+      // would re-select the stale destination every time the channel list
+      // changes and re-runs this effect.
+      consumeDeepLink()
     }
-    if (!controller.workspaceId || !controller.channels.length) return
-    if (query.workspace && query.workspace !== controller.workspaceId) return
-    const channelId = query.channel
-    const taskId = query.task
-    if (!channelId && !taskId && query.workspace) {
-      // A workspace-only link has nothing further to select.
-    } else if (channelId && controller.channels.some(({ id }) => id === channelId)) {
-      const channel = controller.channels.find(({ id }) => id === channelId)!
-      selectChannel(channel.id, channel.projectId)
-      workspaceStore.getState().setThreadRootMessageId(query.thread ?? null)
-      setSearchTargetMessageId(query.message ?? null)
-    } else if (taskId && controller.tasks.some(({ id }) => id === taskId)) {
-      workspaceStore.getState().setSelectedTaskId(taskId)
-      setSurface('tasks')
-    } else return
-    // Consume the deep link: it applies once. Leaving the params in the URL
-    // would re-select the stale destination every time the channel list
-    // changes and re-runs this effect.
-    consumeDeepLink()
-  })
+  )
 
   const selectSearchResult = (result: SearchResult) => {
     if (result.kind === 'settings') {
@@ -566,14 +584,14 @@ export function ConventionalWorkspaceShell(props: {
               {/* Octy is provisioned as soon as the chat surface mounts, not only on the Agents
                   roster: a first New conversation addresses the lead, and without one the
                   composer had no Agent and could not send. */}
-              <Suspense fallback={null}>
+              <Loading fallback={null}>
                 <WorkspaceLeadProvisioner
                   client={controller.client}
                   workspaceId={controller.workspaceId!}
                   agents={controller.agents}
                   onProvisioned={() => void controller.refreshAgents()}
                 />
-              </Suspense>
+              </Loading>
               <Show
                 when={chatSurface() === 'conversation'}
                 fallback={
@@ -581,12 +599,12 @@ export function ConventionalWorkspaceShell(props: {
                     when={chatSurface() === 'agents'}
                     fallback={
                       <Show when={chatSurface() === 'synced'} fallback={taskBoard()}>
-                        <Suspense fallback={<WorkspaceSkeleton label="Opening Synced" />}>
+                        <Loading fallback={<WorkspaceSkeleton label="Opening Synced" />}>
                           <SyncedSurface
                             library={desktopSynced() ?? syncedLibrary(controller.workspaceId!)}
                             machines={machineSelection(controller.workspaceId!)?.machines ?? []}
                           />
-                        </Suspense>
+                        </Loading>
                       </Show>
                     }
                   >
@@ -648,7 +666,7 @@ export function ConventionalWorkspaceShell(props: {
                 <Show
                   when={!newConversation()}
                   fallback={
-                    <Suspense fallback={<WorkspaceSkeleton label="Opening a new conversation" />}>
+                    <Loading fallback={<WorkspaceSkeleton label="Opening a new conversation" />}>
                       <NewConversationSurface
                         agents={controller.agents}
                         artifacts={controller.artifacts}
@@ -662,7 +680,7 @@ export function ConventionalWorkspaceShell(props: {
                         transcription={services()?.transcription}
                         workspaceId={controller.workspaceId!}
                       />
-                    </Suspense>
+                    </Loading>
                   }
                 >
                   <ConversationSurface
@@ -756,7 +774,7 @@ export function ConventionalWorkspaceShell(props: {
       >
         <Show when={chatMounted()}>{sidebar()}</Show>
 
-        <section id="workspace-main" class="conventional-main" tabIndex={-1}>
+        <section id="workspace-main" class="conventional-main" tabindex={-1}>
           <Show when={sessionRotated() && !sessionNoticeDismissed()}>
             <div class="conventional-session-notice shrink-0 px-4 pt-3">
               <Alert variant="warning">
@@ -833,7 +851,7 @@ export function ConventionalWorkspaceShell(props: {
             </Show>
           </Show>
         </section>
-        <Suspense fallback={null}>
+        <Loading fallback={null}>
           {/* Dialogs mount only while their id is active. Rendering every
                   lazy dialog unconditionally asks the browser for each chunk on
                   workspace mount (settings alone is ~108 KB raw), which is the
@@ -889,7 +907,7 @@ export function ConventionalWorkspaceShell(props: {
               </div>
             </ModalDialog>
           </Show>
-        </Suspense>
+        </Loading>
         <div class="visually-hidden" aria-live="polite">
           {online() ? 'Workspace online' : 'Workspace offline. Drafts remain on this device.'}
         </div>

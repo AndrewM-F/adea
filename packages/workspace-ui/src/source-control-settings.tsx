@@ -28,7 +28,7 @@ import {
   For,
   Match,
   onCleanup,
-  onMount,
+  onSettled,
   Show,
   Switch as SwitchCase,
 } from 'solid-js'
@@ -127,7 +127,7 @@ export function SourceControlSettings(props: SourceControlSettingsProps) {
     }
   }
 
-  onMount(() => void refresh())
+  onSettled(() => void refresh())
 
   const act = async (run: (gitbutler: SourceControlGitButler) => Promise<GitButlerState>) => {
     const gitbutler = props.gitbutler

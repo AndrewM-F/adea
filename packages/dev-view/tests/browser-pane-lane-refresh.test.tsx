@@ -10,8 +10,8 @@ import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { Suspense } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { Loading } = await import('solid-js')
 const { BrowserPane } = await import('../src/browser/browser-pane')
 type DevRuntimeService = import('../src/platform').DevRuntimeService
 type DevUtilityContext = import('../src/utility-context').DevUtilityContext
@@ -30,19 +30,15 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 
 /** Opens one of the toolbar's menus and picks an item: Import cookies sits in Site settings. */
 async function pickMenuItem(container: HTMLElement, trigger: string, item: string) {
+  // ui-sdk menus open on a click of the trigger and choose an item on its click.
   const button = container.querySelector(`[aria-label="${trigger}"]`) as HTMLElement
-  button.dispatchEvent(
-    new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })
-  )
+  button.click()
   for (let tick = 0; tick < 3; tick += 1) await settle()
   const entry = [...document.querySelectorAll('[role="menuitem"]')].find(
     (element) => element.textContent?.trim() === item
   ) as HTMLElement | undefined
   if (!entry) throw new Error(`no ${item} in ${trigger}`)
-  // Menu items select on pointer up, as a real click delivers it.
-  entry.dispatchEvent(
-    new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' })
-  )
+  entry.click()
   for (let tick = 0; tick < 3; tick += 1) await settle()
 }
 
@@ -111,7 +107,15 @@ describe('Browser pane lane refresh', () => {
     })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    const dispose = render(() => <BrowserPane context={context} />, container)
+    const dispose = render(
+      () => (
+        // As the utility host mounts it: a pane's first reads suspend into a Loading.
+        <Loading fallback={null}>
+          <BrowserPane context={context} />
+        </Loading>
+      ),
+      container
+    )
     for (let tick = 0; tick < 5; tick += 1) await settle()
     const attaches = () =>
       commands.filter((command) => command.operation === 'dev.browser.attach').length
@@ -136,10 +140,10 @@ describe('Browser pane lane refresh', () => {
     dispose()
   })
 
-  // The pane sits under a Suspense boundary in the Dev view. Opening Import cookies, and a re-read
+  // The pane sits under a Loading boundary in the Dev view. Opening Import cookies, and a re-read
   // of what it already shows (the lanes after Take over, the cookie sources on Reload sources), used
   // to suspend that boundary, which took the whole pane out, live page included, and put it back.
-  test('re-reads under a Suspense boundary never show its fallback', async () => {
+  test('re-reads under a Loading boundary never show its fallback', async () => {
     const { runtime, commands } = fakeRuntime()
     const context = (): DevUtilityContext => ({
       view: 'dev',
@@ -159,9 +163,9 @@ describe('Browser pane lane refresh', () => {
     document.body.appendChild(container)
     const dispose = render(
       () => (
-        <Suspense fallback={<Fallback />}>
+        <Loading fallback={<Fallback />}>
           <BrowserPane context={context} />
-        </Suspense>
+        </Loading>
       ),
       container
     )

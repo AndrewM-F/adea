@@ -1,4 +1,5 @@
-import { For, Show, type JSX } from 'solid-js'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { TraceDetail, TraceLine, type TraceStatus } from '@adea-ai/ui/components/ui/trace'
 import { formatDuration } from '@adea-ai/ui/components/composites/reasoning'
 import { Checkpoint } from '@adea-ai/ui/components/composites/checkpoint'

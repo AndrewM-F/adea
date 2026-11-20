@@ -23,8 +23,8 @@ import {
   Rows3,
   SquareTerminal,
   TextCursor,
-} from 'lucide-solid'
-import { createSignal, onMount, Show } from 'solid-js'
+} from '@lucide/solid'
+import { createSignal, onSettled, Show } from 'solid-js'
 
 import { TerminalToolbarChips } from './terminal-toolbar-chips'
 
@@ -60,7 +60,7 @@ export function TerminalAppearanceRows(props: { runtime?: DevRuntimeService }) {
   const preferences = toolbarPreferences
   const appearance = () => preferences().appearance
 
-  onMount(() => {
+  onSettled(() => {
     const runtime = props.runtime
     const scope = runtime?.preferenceScope?.()
     if (!runtime || !scope) {

@@ -7,7 +7,7 @@ import type {
   FileIdentity,
   Scope,
 } from '@adea-ai/types/dev-runtime'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { createSignal } from 'solid-js'
 
 import { FilesPane } from '../../../../packages/dev-view/src/files/files-pane'

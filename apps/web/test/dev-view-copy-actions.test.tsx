@@ -1,11 +1,11 @@
 import { afterAll, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
-import type { ComponentProps } from 'solid-js'
+import type { ComponentProps } from '@solidjs/web'
 
 GlobalRegistrator.register()
 afterAll(() => GlobalRegistrator.unregister())
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { workspaceStore } = await import('@adea-ai/state')
 const { ChecksView } =
   await import('../../../packages/dev-view/src/source-control-app/components/checks')
@@ -87,18 +87,16 @@ test('sidebar copy path announces success, failure, and fallback', async () => {
         '[aria-label="Worktree options for feature/demo"]:not([data-row-action-placeholder])'
       )
     await waitFor(() => realTrigger() !== null)
-    const trigger = realTrigger()!
-    trigger.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    )
+    // A click opens the menu, as a press of the trigger does.
+    const trigger = realTrigger() as HTMLElement
+    trigger.click()
     const item = () =>
       [...document.querySelectorAll('[data-menu-item-id]')].find(
         (element) => element.getAttribute('data-menu-item-id') === id
       )
     await waitFor(() => item() !== undefined)
-    item()!.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    )
+    const chosen = item() as HTMLElement
+    chosen.click()
   }
   const copyPath = () => selectMenu('copy-path')
   try {

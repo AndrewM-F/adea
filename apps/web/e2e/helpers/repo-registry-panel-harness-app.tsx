@@ -1,8 +1,8 @@
 import './harness.css'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
-import { render } from 'solid-js/web'
-import { createSignal, onMount } from 'solid-js'
+import { render } from '@solidjs/web'
+import { createSignal, onSettled } from 'solid-js'
 
 // The Dev view's Repositories panel rides its own lazy chunk; the harness
 // mounts it directly over a deterministic registry: one adopted repository
@@ -146,7 +146,10 @@ function Harness() {
     }
   }
 
-  onMount(() => setReady(true))
+  // Braced: what onSettled's callback returns is its cleanup.
+  onSettled(() => {
+    setReady(true)
+  })
   return (
     <main>
       <RepoRegistryPanel scope={scope} execute={execute} announce={setAnnouncement} />

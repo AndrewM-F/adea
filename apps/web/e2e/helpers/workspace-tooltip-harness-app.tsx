@@ -1,7 +1,7 @@
 import './harness.css'
-import { render } from 'solid-js/web'
-import { createSignal, onMount, Show } from 'solid-js'
-import { Bell, RefreshCw, Search } from 'lucide-solid'
+import { render } from '@solidjs/web'
+import { createSignal, onSettled, Show } from 'solid-js'
+import { Bell, RefreshCw, Search } from '@lucide/solid'
 import {
   Tooltip,
   TooltipContent,
@@ -33,7 +33,7 @@ const [sheetOpen, setSheetOpen] = createSignal(false)
  */
 function MockResourcesSheet(props: { onClose(): void }) {
   const [panel, setPanel] = createSignal<HTMLDivElement>()
-  onMount(() => panel()?.querySelector('button')?.focus())
+  onSettled(() => panel()?.querySelector('button')?.focus())
   return (
     <div role="dialog" aria-label="Runtime resources mock" ref={setPanel}>
       <ActionButton

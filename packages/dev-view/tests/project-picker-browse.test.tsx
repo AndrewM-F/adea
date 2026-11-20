@@ -10,7 +10,7 @@ import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { ProjectPicker } = await import('../src/sidebar/project-picker')
 
 afterAll(async () => {

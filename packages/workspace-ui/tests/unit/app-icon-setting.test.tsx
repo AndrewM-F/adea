@@ -9,7 +9,7 @@ GlobalRegistrator.register()
 
 const { recordedToasts: notices, clearRecordedToasts } = await import('./toast-recorder')
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { AppIconSetting } = await import('../../src/app-icon-picker')
 
 type Variant = 'white' | 'violet' | 'black'

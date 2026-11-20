@@ -9,7 +9,10 @@ import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
+// Solid 2 applies writes on its next flush; a person's input and their next click are separate
+// tasks, so the tests flush between them.
+const { flush: applyWrites } = await import('solid-js')
 const { LeadTurnTranscript } = await import('../../src/lead-turn-transcript')
 const { fixtureEvent } = await import('../../../dev-view/src/chat/visual-fixture-data')
 
@@ -163,6 +166,7 @@ describe('LeadTurnTranscript', () => {
     expect(delegate.getAttribute('data-kind')).toBe('tool.completed')
     // The delegate's line opens to show the calls it parented.
     delegate.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click()
+    applyWrites()
     expect(delegate.querySelector('[data-entry-id="lead-2"]')?.getAttribute('data-kind')).toBe(
       'tool.completed'
     )
@@ -228,6 +232,7 @@ function type(host: HTMLElement, text: string) {
   const field = host.querySelector<HTMLTextAreaElement>('[data-slot="questionnaire"] textarea')!
   field.value = text
   field.dispatchEvent(new Event('input', { bubbles: true }))
+  applyWrites()
 }
 
 const submitButton = (host: HTMLElement) =>

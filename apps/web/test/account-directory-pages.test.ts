@@ -27,7 +27,7 @@ import {
 import { workspaceStore, type WorkspaceState } from '@adea-ai/state'
 import { QueryClient } from '@tanstack/solid-query'
 import { createRoot, createSignal } from 'solid-js'
-import { isServer as isServerSolid } from 'solid-js/web'
+import { isServer as isServerSolid } from '@solidjs/web'
 
 import {
   createAccountDirectoryPages,

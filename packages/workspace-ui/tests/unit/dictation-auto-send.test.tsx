@@ -6,8 +6,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
-const { createSignal } = await import('solid-js')
+const { render } = await import('@solidjs/web')
+const { createSignal, flush } = await import('solid-js')
 const { MessageComposer } = await import('../../src/message-composer')
 const { DictationAutoSendSetting } = await import('../../src/dictation-auto-send-setting')
 const { dictationAutoSend, setDictationAutoSend, subscribeDictationAutoSend } =
@@ -85,9 +85,11 @@ describe('the preference', () => {
     let calls = 0
     const stop = subscribeDictationAutoSend(() => (calls += 1))
     setDictationAutoSend(true)
+    flush()
     expect(dictationAutoSend()).toBe(true)
     expect(localStorage.getItem('adea:dictation-auto-send:v1')).toBe('on')
     setDictationAutoSend(false)
+    flush()
     expect(localStorage.getItem('adea:dictation-auto-send:v1')).toBeNull()
     expect(calls).toBe(2)
     stop()
@@ -100,8 +102,10 @@ describe('the preference', () => {
     const toggle = host.querySelector<HTMLInputElement>('input[aria-label="Send after dictating"]')!
     expect(toggle.checked).toBe(false)
     toggle.click()
+    flush()
     expect(dictationAutoSend()).toBe(true)
     toggle.click()
+    flush()
     expect(dictationAutoSend()).toBe(false)
   })
 })
@@ -111,6 +115,7 @@ describe('a dictated message', () => {
     const submissions: ComposerSubmission[] = []
     const composer = mount(provider('hello there'), submissions)
     dictateButton().click()
+    flush()
     await settle()
     await settle()
     expect(submissions).toHaveLength(0)
@@ -119,9 +124,11 @@ describe('a dictated message', () => {
 
   test('sends itself once the transcript is in when the person chose that', async () => {
     setDictationAutoSend(true)
+    flush()
     const submissions: ComposerSubmission[] = []
     const composer = mount(provider('hello there'), submissions, { draft: 'Quick note:' })
     dictateButton().click()
+    flush()
     await settle()
     await settle()
     expect(submissions).toHaveLength(1)
@@ -132,9 +139,11 @@ describe('a dictated message', () => {
 
   test('an empty transcript sends nothing, even with the choice on', async () => {
     setDictationAutoSend(true)
+    flush()
     const submissions: ComposerSubmission[] = []
     mount(provider('   '), submissions, { draft: 'Unsent draft' })
     dictateButton().click()
+    flush()
     await settle()
     await settle()
     expect(submissions).toHaveLength(0)

@@ -1,12 +1,23 @@
 import { afterEach, expect, test } from 'bun:test'
+import { createEffect, createRoot, flush, onSettled, snapshot } from 'solid-js'
 
-import { workspaceStore } from '../src'
+import { workspaceStore, type WorkspaceState } from '../src'
 
-const initialState = workspaceStore.getState()
+const initialState = snapshot(workspaceStore.getState())
 
 afterEach(() => {
   workspaceStore.setState(initialState, true)
+  flush()
 })
+
+/**
+ * Solid 2 applies store writes on the next flush; read the state after it, as a
+ * plain snapshot so the matchers compare data rather than the store proxy.
+ */
+function current(): WorkspaceState {
+  flush()
+  return snapshot(workspaceStore.getState())
+}
 
 test('the store keeps only ephemeral UI and Dev selection state', () => {
   // The boundary contract (docs/architecture/state-and-data-boundaries.md):
@@ -14,7 +25,7 @@ test('the store keeps only ephemeral UI and Dev selection state', () => {
   // pins exactly the fields that remain — layout, presentation hints, and the
   // Dev View selection family the router cannot reach. A selection fact that
   // grows a URL deep link must be REMOVED here, not mirrored.
-  expect(Object.keys(workspaceStore.getState()).toSorted()).toEqual([
+  expect(Object.keys(current()).toSorted()).toEqual([
     'activeSurface',
     'cameraViewMode',
     'collapsedProjectIds',
@@ -66,8 +77,8 @@ test('conventional state replacement removes stale nested owner data', () => {
 
   workspaceStore.replaceConventionalState({ drafts: {}, sidebarGroupBy: {} })
 
-  expect(workspaceStore.getState().drafts).toEqual({})
-  expect(workspaceStore.getState().sidebarGroupBy).toEqual({})
+  expect(current().drafts).toEqual({})
+  expect(current().sidebarGroupBy).toEqual({})
 })
 
 test('conversation audience invalidation clears channel/thread without resetting direct runtime sessions', () => {
@@ -80,10 +91,10 @@ test('conversation audience invalidation clears channel/thread without resetting
     selectedRuntimeSessionId: 'direct-session',
     selectedDevPaneId: 'terminal',
   })
-  workspaceStore.getState().invalidateConversationAudience('other')
-  expect(workspaceStore.getState().selectedChannelId).toBe('private-channel')
-  workspaceStore.getState().invalidateConversationAudience('work')
-  expect(workspaceStore.getState()).toMatchObject({
+  current().invalidateConversationAudience('other')
+  expect(current().selectedChannelId).toBe('private-channel')
+  current().invalidateConversationAudience('work')
+  expect(current()).toMatchObject({
     selectedChannelId: null,
     threadRootMessageId: null,
     selectedRuntimeNodeId: 'node',
@@ -91,7 +102,7 @@ test('conversation audience invalidation clears channel/thread without resetting
     selectedRuntimeSessionId: 'direct-session',
     selectedDevPaneId: 'terminal',
   })
-  expect(workspaceStore.getState().conversationAudienceEpochs).toMatchObject({ work: 1, other: 1 })
+  expect(current().conversationAudienceEpochs).toMatchObject({ work: 1, other: 1 })
 })
 
 test('conversation audience invalidation clears bootstrap selection and preserves direct runtime authority', () => {
@@ -104,8 +115,8 @@ test('conversation audience invalidation clears bootstrap selection and preserve
     selectedRuntimeSessionId: 'direct-session',
     selectedDevPaneId: 'terminal',
   })
-  workspaceStore.getState().invalidateConversationAudience('bootstrap-workspace')
-  expect(workspaceStore.getState()).toMatchObject({
+  current().invalidateConversationAudience('bootstrap-workspace')
+  expect(current()).toMatchObject({
     selectedWorkspaceId: null,
     selectedChannelId: null,
     threadRootMessageId: null,
@@ -126,8 +137,8 @@ test('Dev selections reset at their authority boundaries without storing durable
     devFocusMode: true,
   })
 
-  workspaceStore.getState().setSelectedRuntimeNodeId('node-b')
-  expect(workspaceStore.getState()).toMatchObject({
+  current().setSelectedRuntimeNodeId('node-b')
+  expect(current()).toMatchObject({
     selectedRuntimeNodeId: 'node-b',
     selectedDevProjectId: null,
     selectedRuntimeSessionId: null,
@@ -138,11 +149,11 @@ test('Dev selections reset at their authority boundaries without storing durable
     devFocusMode: false,
   })
 
-  workspaceStore.getState().setSelectedDevProjectId('project-b')
-  workspaceStore.getState().setSelectedRuntimeSessionId('session-b')
-  workspaceStore.getState().setSelectedDevPaneId('pane-b')
-  workspaceStore.getState().setSelectedDevProjectId('project-c')
-  expect(workspaceStore.getState()).toMatchObject({
+  current().setSelectedDevProjectId('project-b')
+  current().setSelectedRuntimeSessionId('session-b')
+  current().setSelectedDevPaneId('pane-b')
+  current().setSelectedDevProjectId('project-c')
+  expect(current()).toMatchObject({
     selectedDevProjectId: 'project-c',
     selectedRuntimeSessionId: null,
     selectedDevPaneId: null,
@@ -170,9 +181,9 @@ test('switchWorkspace starts a fresh workspace context', () => {
     threadRootMessageId: 'thread-work',
   })
 
-  workspaceStore.getState().switchWorkspace('workspace-home')
+  current().switchWorkspace('workspace-home')
 
-  expect(workspaceStore.getState()).toMatchObject({
+  expect(current()).toMatchObject({
     activeSurface: 'conversation',
     cameraViewMode: 'orthographic',
     collapsedProjectIds: [],
@@ -206,11 +217,11 @@ test('switchWorkspace preserves the Dev selection family when asked', () => {
     selectedDevPaneId: 'pane-work',
   })
 
-  workspaceStore.getState().switchWorkspace('workspace-next', {
+  current().switchWorkspace('workspace-next', {
     preserveDevSelection: true,
   })
 
-  expect(workspaceStore.getState()).toMatchObject({
+  expect(current()).toMatchObject({
     selectedWorkspaceId: 'workspace-next',
     // The freshly recovered Dev deep-link selection survives the reconcile.
     selectedDevProjectId: 'project-recovered',
@@ -223,12 +234,12 @@ test('switchWorkspace preserves the Dev selection family when asked', () => {
 })
 
 test('the sidebar grouping is kept per workspace across switches', () => {
-  workspaceStore.getState().setSelectedWorkspaceId('workspace-work')
-  workspaceStore.getState().setSidebarGroupBy('workspace-work', 'status')
-  workspaceStore.getState().switchWorkspace('workspace-home')
-  workspaceStore.getState().setSidebarGroupBy('workspace-home', 'recent')
+  current().setSelectedWorkspaceId('workspace-work')
+  current().setSidebarGroupBy('workspace-work', 'status')
+  current().switchWorkspace('workspace-home')
+  current().setSidebarGroupBy('workspace-home', 'recent')
 
-  expect(workspaceStore.getState().sidebarGroupBy).toEqual({
+  expect(current().sidebarGroupBy).toEqual({
     'workspace-work': 'status',
     'workspace-home': 'recent',
   })
@@ -238,9 +249,94 @@ test('Dev, Chat and Virtual share one collapsed-project set', () => {
   // The Dev sidebar and the Chat/Virtual sidebars both toggle through
   // toggleProjectCollapsed: collapsing a project in one view collapses the
   // same cloud project in the others.
-  workspaceStore.getState().toggleProjectCollapsed('project-a')
-  workspaceStore.getState().toggleProjectCollapsed('project-b')
-  expect(workspaceStore.getState().collapsedProjectIds).toEqual(['project-a', 'project-b'])
-  workspaceStore.getState().toggleProjectCollapsed('project-a')
-  expect(workspaceStore.getState().collapsedProjectIds).toEqual(['project-b'])
+  current().toggleProjectCollapsed('project-a')
+  current().toggleProjectCollapsed('project-b')
+  expect(current().collapsedProjectIds).toEqual(['project-a', 'project-b'])
+  current().toggleProjectCollapsed('project-a')
+  expect(current().collapsedProjectIds).toEqual(['project-b'])
+})
+
+test('subscribers get a plain snapshot after each flush that changed the state', () => {
+  const seen: Array<string | null> = []
+  const unsubscribe = createRoot(() =>
+    workspaceStore.subscribe((state) => seen.push(state.selectedChannelId))
+  )
+  flush()
+  expect(seen).toEqual([null])
+
+  workspaceStore.getState().setSelectedChannelId('channel-a')
+  workspaceStore.getState().setDraft('channel-a', 'draft')
+  flush()
+  expect(seen).toEqual([null, 'channel-a'])
+
+  unsubscribe()
+  workspaceStore.getState().setSelectedChannelId('channel-b')
+  flush()
+  expect(seen).toEqual([null, 'channel-a'])
+})
+
+test('an action called from an effect apply reads no reactive field', () => {
+  // Solid 2 warns (STRICT_READ_UNTRACKED) when an apply reads a reactive value in a development
+  // build. Actions are plain functions, so calling one is not a read of the store.
+  const warnings: string[] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => warnings.push(String(args[0]))
+  try {
+    const dispose = createRoot((disposeRoot) => {
+      createEffect(
+        () => 'channel-a',
+        (channelId) => {
+          workspaceStore.getState().setSelectedChannelId(channelId)
+        }
+      )
+      return disposeRoot
+    })
+    flush()
+    expect(current().selectedChannelId).toBe('channel-a')
+    dispose()
+  } finally {
+    console.warn = warn
+  }
+  expect(warnings.filter((message) => message.includes('STRICT_READ_UNTRACKED'))).toEqual([])
+})
+
+test('a subscription made from an effect apply or onSettled outlives that scope until unsubscribed', () => {
+  // Neither scope may create a reactive primitive; the store owns its subscriptions.
+  const seen: Array<string | null> = []
+  const unsubscribes: Array<() => void> = []
+  const dispose = createRoot((disposeRoot) => {
+    createEffect(
+      () => true,
+      () => {
+        unsubscribes.push(workspaceStore.subscribe((state) => seen.push(state.selectedTaskId)))
+      }
+    )
+    onSettled(() => {
+      unsubscribes.push(workspaceStore.subscribe((state) => seen.push(state.selectedAgentId)))
+    })
+    return disposeRoot
+  })
+  flush()
+  flush()
+  expect(seen).toEqual([null, null])
+
+  dispose()
+  workspaceStore.getState().setSelectedTaskId('task-a')
+  flush()
+  expect(seen).toEqual([null, null, 'task-a', null])
+
+  for (const unsubscribe of unsubscribes) unsubscribe()
+  workspaceStore.getState().setSelectedTaskId('task-b')
+  flush()
+  expect(seen).toEqual([null, null, 'task-a', null])
+})
+
+test('snapshot() is plain and already holds the writes of this tick', () => {
+  workspaceStore.getState().setSelectedChannelId('channel-now')
+  const now = workspaceStore.snapshot()
+  // getState() still reads the committed value until the flush; the snapshot sees the write.
+  expect(workspaceStore.getState().selectedChannelId).toBeNull()
+  expect(now.selectedChannelId).toBe('channel-now')
+  flush()
+  expect(workspaceStore.getState().selectedChannelId).toBe('channel-now')
 })

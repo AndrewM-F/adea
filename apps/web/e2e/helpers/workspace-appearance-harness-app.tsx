@@ -1,6 +1,6 @@
 import './harness.css'
 import { createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { AppearanceControl } from '@adea-ai/app-framework/appearance-surface'
 

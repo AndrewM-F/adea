@@ -4,7 +4,7 @@ import { toast } from '@adea-ai/ui/components/ui/toast'
 
 GlobalRegistrator.register()
 
-const { render } = await import('solid-js/web')
+const { render } = await import('@solidjs/web')
 const { Toaster } = await import('@adea-ai/ui/components/ui/toast')
 const { showDesktopSurfaceMirrorFailure } = await import('../src/components/desktop-surface-notice')
 const { registerDesktopWindowSurfaceMirror } = await import('../src/lib/desktop-platform-services')
@@ -59,7 +59,9 @@ test('shows a persistent shared error toast with a retry action and dismiss call
 
   const container = document.createElement('div')
   document.body.appendChild(container)
-  dispose = render(() => options!.action, container)
+  // The toast builds its action when it inserts the card, so the option is a builder.
+  expect(typeof options!.action).toBe('function')
+  dispose = render(() => options!.action!(), container)
   const tryAgain = [...container.querySelectorAll('button')].find(
     (button) => button.textContent?.trim() === 'Try again'
   )

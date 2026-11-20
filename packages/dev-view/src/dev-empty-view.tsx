@@ -11,8 +11,9 @@
  * primary and secondary action); presentation is its own, with no Dev-specific
  * paragraph styling.
  */
-import { FolderOpen, GitBranch, Plug, ServerOff, TerminalSquare } from 'lucide-solid'
-import { For, Show, type JSX } from 'solid-js'
+import { FolderOpen, GitBranch, Plug, ServerOff, TerminalSquare } from '@lucide/solid'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {

@@ -34,38 +34,45 @@ export function WorkspaceLeadStatus(props: {
   const [attempt, setAttempt] = createSignal(0)
   let token = 0
 
-  createEffect(() => {
-    const state = setup()?.state
-    props.onFailingChange?.(
-      state === 'unavailable' || state === 'provisioning_failed' || state === 'auth_required'
-    )
-  })
+  createEffect(
+    () => {
+      const state = setup()?.state
+      return state === 'unavailable' || state === 'provisioning_failed' || state === 'auth_required'
+    },
+    (failing) => {
+      props.onFailingChange?.(failing)
+    }
+  )
 
-  createEffect(() => {
-    const workspaceId = props.workspaceId
-    const client = props.client
-    void props.agents
-    void attempt()
-    void workspaceLeadRevision(workspaceId)
-    const request = (token += 1)
-    setSetup(undefined)
-    loadWorkspaceLeadSetup({
-      client,
-      workspaceId,
-      isCurrent: () => request === token,
-      onProvisioned: () => props.onProvisioned?.(),
-    }).then(
-      (result) => {
-        if (result.current && request === token) {
-          setSetup(result.setup)
+  createEffect(
+    () => {
+      const workspaceId = props.workspaceId
+      void props.agents
+      void attempt()
+      void workspaceLeadRevision(workspaceId)
+      return { workspaceId, client: props.client }
+    },
+    ({ workspaceId, client }) => {
+      const request = (token += 1)
+      setSetup(undefined)
+      loadWorkspaceLeadSetup({
+        client,
+        workspaceId,
+        isCurrent: () => request === token,
+        onProvisioned: () => props.onProvisioned?.(),
+      }).then(
+        (result) => {
+          if (result.current && request === token) {
+            setSetup(result.setup)
+          }
+        },
+        () => {
+          if (request === token)
+            setSetup({ state: 'unavailable', detail: 'Lead status could not be read. Try again.' })
         }
-      },
-      () => {
-        if (request === token)
-          setSetup({ state: 'unavailable', detail: 'Lead status could not be read. Try again.' })
-      }
-    )
-  })
+      )
+    }
+  )
   onCleanup(() => {
     token += 1
   })

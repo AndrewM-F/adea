@@ -1,5 +1,5 @@
 import { createComponent, createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'

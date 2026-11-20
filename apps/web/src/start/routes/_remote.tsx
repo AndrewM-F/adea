@@ -1,3 +1,4 @@
+import { Show } from 'solid-js'
 import { ClientOnly, createFileRoute, Outlet } from '@tanstack/solid-router'
 import { createServerOnlyFn } from '@tanstack/solid-start'
 import { getRequestHeader } from '@tanstack/solid-start/server'
@@ -30,12 +31,14 @@ export const Route = createFileRoute('/_remote')({
 })
 
 function RemoteLayout() {
-  if (Route.useLoaderData()().denied) return <EarlyAccessNotice product="Octy" />
+  const access = Route.useLoaderData()
   return (
-    <ClientOnly fallback={<Loading />}>
-      <RemoteShell>
-        <Outlet />
-      </RemoteShell>
-    </ClientOnly>
+    <Show when={!access().denied} fallback={<EarlyAccessNotice product="Octy" />}>
+      <ClientOnly fallback={<Loading />}>
+        <RemoteShell>
+          <Outlet />
+        </RemoteShell>
+      </ClientOnly>
+    </Show>
   )
 }

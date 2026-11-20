@@ -16,8 +16,9 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@adea-ai/ui/components/ui/dropdown-menu'
-import { ChevronDown } from 'lucide-solid'
-import { For, Show, type JSX } from 'solid-js'
+import { ChevronDown } from '@lucide/solid'
+import { For, Show } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import { mergeMethodLabel, type MergeDock } from '../model/merge-dock'
 import { termsOf, type PullRequestView } from '../model/types'
@@ -84,7 +85,7 @@ export function MergeDockView(props: {
               Update branch
             </Button>
             <Show when={props.updateMethods.length > 1}>
-              <DropdownMenu>
+              <DropdownMenu placement="bottom-end">
                 <DropdownMenuTrigger
                   as={ActionButton}
                   type="button"
@@ -96,7 +97,7 @@ export function MergeDockView(props: {
                 >
                   <ChevronDown aria-hidden="true" />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent hideArrow placement="bottom-end">
+                <DropdownMenuContent hideArrow>
                   <DropdownMenuItem onSelect={() => props.onUpdateBranch('merge')}>
                     Update with a merge commit
                   </DropdownMenuItem>
@@ -128,7 +129,7 @@ export function MergeDockView(props: {
                 {merge().label}
               </ActionButton>
               <Show when={methods().length > 1 && merge().kind !== 'disabled'}>
-                <DropdownMenu>
+                <DropdownMenu placement="top-start">
                   <DropdownMenuTrigger
                     as={ActionButton}
                     type="button"
@@ -140,7 +141,7 @@ export function MergeDockView(props: {
                   >
                     <ChevronDown aria-hidden="true" />
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent hideArrow placement="top-start">
+                  <DropdownMenuContent hideArrow>
                     <DropdownMenuRadioGroup
                       value={props.method ?? ''}
                       onChange={(value) => props.onMethod(value as GitHubMergeMethod)}

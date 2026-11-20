@@ -123,7 +123,7 @@ export function WorkspaceArchivedProjectsSettings(props: {
                             <div class="flex items-center gap-2">
                               <Button
                                 disabled={restore.isPending}
-                                aria-busy={restore.isPending}
+                                aria-busy={restore.isPending ? 'true' : 'false'}
                                 onClick={() => void confirmRestore()}
                               >
                                 {restore.isPending ? 'Restoring…' : 'Restore project'}

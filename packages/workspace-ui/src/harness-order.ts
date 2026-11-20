@@ -79,10 +79,14 @@ function read(storage: Storage | undefined): string[] {
  * about it goes to the account.
  */
 export function createHarnessOrder(storage: Storage | undefined = safeStorage()) {
-  const [order, setOrder] = createSignal(read(storage))
+  // The order last saved, which the next move builds on: the signal's read lags its write
+  // until the flush, so two moves in one turn would otherwise drop the first.
+  let saved = read(storage)
+  const [order, setOrder] = createSignal(saved)
   const persist = (next: string[]) => {
     // The screen only changes once the device has the new order, so a refused write is visible.
     if (storage) storage.setItem(harnessOrderStorageKey, JSON.stringify(next))
+    saved = next
     setOrder(next)
   }
   return {
@@ -90,7 +94,7 @@ export function createHarnessOrder(storage: Storage | undefined = safeStorage())
     order,
     /** Moves `id` to sit before `beforeId`, or last when `beforeId` is undefined. */
     move(id: string, beforeId?: string): void {
-      const current = order()
+      const current = saved
       if (!current.includes(id) || id === beforeId) return
       const rest = current.filter((entry) => entry !== id)
       const at = beforeId === undefined ? rest.length : rest.indexOf(beforeId)
@@ -99,7 +103,7 @@ export function createHarnessOrder(storage: Storage | undefined = safeStorage())
     },
     /** Moves `id` one place up or down. */
     nudge(id: string, direction: -1 | 1): void {
-      const current = order()
+      const current = saved
       const index = current.indexOf(id)
       const target = index + direction
       if (index === -1 || target < 0 || target >= current.length) return
@@ -110,7 +114,7 @@ export function createHarnessOrder(storage: Storage | undefined = safeStorage())
     },
     /** Puts `id` first. */
     makeDefault(id: string): void {
-      const current = order()
+      const current = saved
       if (current[0] === id || !current.includes(id)) return
       persist([id, ...current.filter((entry) => entry !== id)])
     },

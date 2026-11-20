@@ -1,4 +1,4 @@
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-solid'
+import { PanelLeftClose, PanelLeftOpen } from '@lucide/solid'
 import { Show } from 'solid-js'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 
@@ -25,7 +25,7 @@ export function SidebarToggleButton(props: { expanded: boolean; onOpen: () => vo
         touchTarget="comfortable"
         tooltip={label()}
         aria-label={label()}
-        aria-expanded={props.expanded}
+        aria-expanded={props.expanded ? 'true' : 'false'}
         onClick={() => props.onOpen()}
       >
         <Show when={props.expanded} fallback={<PanelLeftOpen aria-hidden="true" />}>

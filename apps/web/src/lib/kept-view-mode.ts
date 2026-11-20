@@ -12,5 +12,11 @@ import { createMemo, type Accessor } from 'solid-js'
  * shell itself is shown in the other mode.
  */
 export function createKeptViewMode<T>(showing: Accessor<boolean>, mode: Accessor<T>): Accessor<T> {
-  return createMemo<T>((previous) => (showing() ? mode() : previous), mode())
+  // Boxed so the first run can tell "no mode kept yet" from a kept `undefined`; the equality
+  // keeps an unchanged mode from notifying when the view is shown again.
+  const kept = createMemo<{ value: T }>(
+    (previous) => (previous && !showing() ? previous : { value: mode() }),
+    { equals: (a, b) => a.value === b.value }
+  )
+  return () => kept().value
 }

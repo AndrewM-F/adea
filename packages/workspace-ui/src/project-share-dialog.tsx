@@ -44,8 +44,8 @@ import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { ChoiceGroup } from '@adea-ai/app-ui/components/choice-group'
 import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { X } from 'lucide-solid'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { X } from '@lucide/solid'
+import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
 
 import {
   canManageSharing,
@@ -93,7 +93,10 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
   const createInvitation = useCreateWorkspaceInvitationMutation(props.client, workspaceId)
   const revokeInvitation = useRevokeWorkspaceInvitationMutation(props.client, workspaceId)
 
-  const [visibility, setVisibilityValue] = createSignal<ProjectVisibility>(props.project.visibility)
+  // Seeded from the project once; the dialog's own pick then leads until the save answers.
+  const [visibility, setVisibilityValue] = createSignal<ProjectVisibility>(
+    untrack(() => props.project.visibility)
+  )
   const [candidate, setCandidate] = createSignal('')
   const [candidateRole, setCandidateRole] = createSignal<ProjectMemberRole>('editor')
   const [inviteEmail, setInviteEmail] = createSignal('')
@@ -311,7 +314,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                 class="min-w-0 flex-1"
                 type="email"
                 required
-                maxLength={320}
+                maxlength={320}
                 aria-label="Email address to invite"
                 placeholder="name@example.com"
                 value={inviteEmail()}
@@ -335,7 +338,7 @@ export function ProjectShareDialog(props: ProjectShareDialogProps) {
                     <Input
                       id="project-share-invite-link"
                       class="min-w-0 flex-1"
-                      readOnly
+                      readonly
                       value={link()}
                       onFocus={(event) => event.currentTarget.select()}
                     />

@@ -1,10 +1,10 @@
 import './harness.css'
 import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
-import { createSignal, Show, onCleanup, onMount } from 'solid-js'
+import { createSignal, Show, onSettled } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
-import { Palette } from 'lucide-solid'
-import { render } from 'solid-js/web'
+import { Palette } from '@lucide/solid'
+import { render } from '@solidjs/web'
 import { ApplicationSettings, defineSettingsSections } from '@adea-ai/app-framework/app-settings'
 import {
   WorkspaceSettingsPanel,
@@ -304,14 +304,15 @@ function Harness() {
       return
     }
     if (expectedVersion !== workspace().version) throw new Error('Workspace version conflict')
-    setWorkspace({
+    // A signal read returns the new value only after the next flush, so the attribute is written
+    // from the value just stored, not read back from the signal.
+    const next = {
       ...workspace(),
       ...changes,
       version: workspace().version + 1,
-    } as WorkspaceSummary)
-    document
-      .querySelector('#harness-root')
-      ?.setAttribute('data-workspace', JSON.stringify(workspace()))
+    } as WorkspaceSummary
+    setWorkspace(next)
+    document.querySelector('#harness-root')?.setAttribute('data-workspace', JSON.stringify(next))
   }
   const controlPlaneMode = document
     .querySelector('#harness-root')
@@ -346,10 +347,11 @@ function Harness() {
       setWorkspace({ ...workspace(), id: detail.workspaceId, name: 'Other workspace' })
     if (detail.replaceClient) setClient(controlPlaneSettingsClient('scoped'))
   }
-  onMount(() => {
+  onSettled(() => {
     if (!document.querySelector('#harness-root')?.hasAttribute('data-runtime-inventory')) return
     window.addEventListener('runtime-fixture-switch-scope', switchScope)
-    onCleanup(() => window.removeEventListener('runtime-fixture-switch-scope', switchScope))
+    // onSettled takes its cleanup as a return value; onCleanup is not allowed inside it.
+    return () => window.removeEventListener('runtime-fixture-switch-scope', switchScope)
   })
   const panelProps = (): Omit<WorkspaceSettingsPanelProps, 'section'> => ({
     accountAuthenticated: false,

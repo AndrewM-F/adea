@@ -6,7 +6,7 @@ import {
 import { useAcceptWorkspaceInvitationMutation } from '@adea-ai/data'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
-import { createSignal, Match, onMount, Show, Switch } from 'solid-js'
+import { createSignal, Match, onSettled, Show, Switch } from 'solid-js'
 
 import { describeInvitationContext, invitationRoleLabel } from '../lib/workspace-invitation-preview'
 
@@ -91,7 +91,7 @@ export function AcceptInvitation() {
     }
   }
 
-  onMount(() => {
+  onSettled(() => {
     const fragment =
       (window as { __ADEA_INITIAL_HASH__?: string }).__ADEA_INITIAL_HASH__ ?? window.location.hash
     const fromLink = new URLSearchParams(fragment.startsWith('#') ? fragment.slice(1) : '').get(
@@ -193,7 +193,7 @@ export function AcceptInvitation() {
         <Button
           type="button"
           disabled={status() !== 'ready'}
-          aria-busy={status() === 'accepting'}
+          aria-busy={status() === 'accepting' ? 'true' : 'false'}
           onClick={() => void accept()}
         >
           {status() === 'accepting'

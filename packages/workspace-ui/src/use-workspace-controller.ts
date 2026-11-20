@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
+import { createEffect, createMemo } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { ChannelSummary, TaskSummary } from '@adea-ai/types'
 import {
@@ -46,6 +46,7 @@ import { createClientRequestId } from './request-id'
 import {
   captureWorkspaceSelectionAuthority,
   isWorkspaceSelectionAuthorityCurrent,
+  setStoreSelection,
 } from './workspace-selection-authority'
 
 const taskInput = (task: TaskSummary, prefix: string) => command(prefix, task.version)
@@ -64,8 +65,8 @@ const taskMutation = <T>(mutation: { mutateAsync: (input: T) => Promise<unknown>
   mutation.mutateAsync(input).then(() => undefined)
 
 export function useWorkspaceController(providedClient?: AgentHqApiClient) {
-  const [defaultClient] = createSignal(createApiClient())
-  const client = () => providedClient ?? defaultClient()
+  const apiClient = providedClient ?? createApiClient()
+  const client = () => apiClient
   const persistenceReady = useWorkspacePersistence()
   const bootstrap = useWorkspaceBootstrapQuery(client())
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
@@ -125,41 +126,62 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
   const updateChannel = useUpdateChannelMutation(client(), () => workspaceId() ?? '')
   const archiveChannel = useArchiveChannelMutation(client(), () => workspaceId() ?? '')
 
-  createEffect(() => {
-    const data = bootstrapData()
-    if (!persistenceReady() || !data || activeWorkspace()) return
-    workspaceStore.getState().setSelectedWorkspaceId(data.activeWorkspace?.id ?? null)
-  })
+  // Falls back to the bootstrap's active workspace once persistence is ready and the selected
+  // one is not in the list. `undefined` means nothing to select.
+  createEffect(
+    () => {
+      const data = bootstrapData()
+      if (!persistenceReady() || !data || activeWorkspace()) return undefined
+      return data.activeWorkspace?.id ?? null
+    },
+    (fallbackId) => {
+      if (fallbackId !== undefined) workspaceStore.getState().setSelectedWorkspaceId(fallbackId)
+    }
+  )
 
   let explicitSelection: string | null = null
-  // Untracked: the authority reads the store directly, and a tracked read here would
-  // subscribe whatever scope instantiated the controller to the audience epoch and
-  // re-run (and dispose) it on every revocation.
-  let selectionScope = untrack(selectionAuthority)
-  createEffect(() => {
-    if (!currentSelectionAuthority(selectionScope)) {
-      explicitSelection = null
-      selectionScope = selectionAuthority()
+  // The authority an explicit selection was made under. Captured by the effect and by
+  // `selectChannel`, never during setup: the authority reads the bootstrap query, and an
+  // async read in setup (even untracked) re-runs whatever scope instantiated the controller
+  // once the query settles, which would replace this controller and its explicit selection.
+  let selectionScope: ReturnType<typeof selectionAuthority> | undefined
+  // The decision is made in the compute, from what it reads, so a change inside the channel list
+  // or the navigation reaches it as well as a new list. `explicitSelection` and `selectionScope`
+  // are this controller's own bookkeeping (plain values the apply and `selectChannel` keep).
+  createEffect(
+    () => {
+      const authority = selectionAuthority()
+      // The same test as `currentSelectionAuthority(selectionScope)`, against the authority read
+      // here: a new workspace or audience drops the explicit selection made under the old one.
+      const rescoped =
+        selectionScope !== undefined &&
+        (authority.workspaceId !== selectionScope.workspaceId ||
+          authority.epoch !== selectionScope.epoch)
+      const decision = reconcileWorkspaceChannelSelection({
+        channels: channelData(),
+        explicitSelection: rescoped ? null : explicitSelection,
+        navigation: navigation(),
+        selectedChannelId: selectedChannelId(),
+      })
+      return { authority, rescoped, decision }
+    },
+    ({ authority, rescoped, decision }) => {
+      if (!selectionScope || rescoped) {
+        if (rescoped) explicitSelection = null
+        selectionScope = authority
+      }
+      if (decision.action === 'preserve') {
+        if (decision.clearExplicitSelection) explicitSelection = null
+        return
+      }
+      if (decision.action === 'clear') {
+        setStoreSelection(null, null)
+        return
+      }
+      if (decision.action !== 'select') return
+      setStoreSelection(decision.projectId, decision.channelId)
     }
-    const decision = reconcileWorkspaceChannelSelection({
-      channels: channelData(),
-      explicitSelection,
-      navigation: navigation(),
-      selectedChannelId: selectedChannelId(),
-    })
-    if (decision.action === 'preserve') {
-      if (decision.clearExplicitSelection) explicitSelection = null
-      return
-    }
-    if (decision.action === 'clear') {
-      workspaceStore.getState().setSelectedProjectId(null)
-      workspaceStore.getState().setSelectedChannelId(null)
-      return
-    }
-    if (decision.action !== 'select') return
-    workspaceStore.getState().setSelectedProjectId(decision.projectId)
-    workspaceStore.getState().setSelectedChannelId(decision.channelId)
-  })
+  )
 
   const selectWorkspace = (nextWorkspaceId: string) => {
     const nextWorkspace = bootstrapData()?.workspaces.find(({ id }) => id === nextWorkspaceId)
@@ -170,6 +192,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
   }
   const selectChannel = (channelId: string, projectId?: string) => {
     explicitSelection = channelId
+    selectionScope = selectionAuthority()
     workspaceStore.getState().setSelectedProjectId(projectId ?? null)
     workspaceStore.getState().setSelectedChannelId(channelId)
   }

@@ -1,5 +1,6 @@
-import { createResource, createSignal, For, Show } from 'solid-js'
-import { ChevronRight, KeyRound, Laptop, Trash2 } from 'lucide-solid'
+import { createAsyncResource } from '../../lib/async-resource'
+import { createSignal, For, Show } from 'solid-js'
+import { ChevronRight, KeyRound, Laptop, Trash2 } from '@lucide/solid'
 import { Avatar, AvatarFallback } from '@adea-ai/ui/components/ui/avatar'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { itemVariants } from '@adea-ai/ui/components/ui/item'
@@ -20,7 +21,7 @@ async function readProfile() {
 
 /** The account (Octy Mobile N3, Settings): who is signed in, account links, sign out. */
 export function MePage() {
-  const [profile] = createResource(readProfile)
+  const [profile] = createAsyncResource(readProfile)
   const [signingOut, setSigningOut] = createSignal(false)
   const name = () => profile()?.displayName || profile()?.email || 'Account'
 

@@ -93,8 +93,9 @@ export function localProfile(): LocalProfile {
 }
 
 export function updateLocalProfile(patch: Partial<LocalProfile>): boolean {
-  const next = normalizeLocalProfile({ ...localProfile(), ...patch })
-  signal()[1](next)
+  // The updater sees an earlier update not flushed yet; a read of the signal would not.
+  let next = readLocalProfile()
+  signal()[1]((current) => (next = normalizeLocalProfile({ ...current, ...patch })))
   return writeLocalProfile(next)
 }
 

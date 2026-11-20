@@ -6,7 +6,7 @@
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import { exclusiveSideSheet } from '@adea-ai/app-ui/lib/side-sheet'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Gauge } from 'lucide-solid'
+import { Gauge } from '@lucide/solid'
 import { createSignal, Show } from 'solid-js'
 import { useWorkspaceState } from '@adea-ai/state'
 import lazyComponent from './lazy-component'
@@ -78,8 +78,8 @@ export function RuntimeResourcesControl(props: {
         tooltip={open() ? 'Close runtime resources' : 'Open runtime resources'}
         tooltipIcon={<Gauge aria-hidden="true" />}
         aria-label="Runtime resources"
-        aria-pressed={open()}
-        aria-expanded={open()}
+        aria-pressed={open() ? 'true' : 'false'}
+        aria-expanded={open() ? 'true' : 'false'}
         onClick={toggle}
         onPointerDown={notePriorFocus}
         onKeyDown={() => setReturnFocus(undefined)}

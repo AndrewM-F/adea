@@ -41,8 +41,8 @@ const desktopChatPresentation = createChatPresentationReporter((focusedSessionId
 
 /** Bind the mounted Dev surface to the presentation hint and clear it on disposal. */
 export function bindDesktopChatPresentation(runtimeSessionId: () => string | undefined): void {
-  createEffect(() => {
-    void desktopChatPresentation.setSession(runtimeSessionId())
+  createEffect(runtimeSessionId, (sessionId) => {
+    void desktopChatPresentation.setSession(sessionId)
   })
   onCleanup(() => void desktopChatPresentation.setSession(undefined))
 }

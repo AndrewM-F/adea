@@ -1,6 +1,6 @@
 import './harness.css'
 import { createSignal } from 'solid-js'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 import { PluginsDialog } from '@adea-ai/workspace-ui/plugins-dialog'
 import type { AppLibraryNavigation } from '@adea-ai/workspace-ui/plugins-dialog'
 import type { WorkspacePlugin, WorkspacePluginsProvider } from '@adea-ai/workspace-ui/platform'

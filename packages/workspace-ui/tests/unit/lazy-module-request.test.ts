@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { createRoot, createSignal } from 'solid-js'
+// `applyWrites` is Solid's flush: a selection reaches the request's effect on the next flush.
+import { createRoot, createSignal, flush as applyWrites } from 'solid-js'
 
 import { createLazyModule } from '../../src/lazy-module'
 import { createLazyModuleRequest } from '../../src/lazy-module-request'
@@ -42,6 +43,7 @@ function mount(load: () => Promise<string>) {
     })
     return { dispose, request, select }
   })
+  applyWrites()
   return { ...owner, loaded, failed }
 }
 
@@ -51,6 +53,7 @@ for (const outcome of ['resolve', 'reject'] as const) {
     const board = mount(() => pending.promise)
     board.dispose()
     board.select('edit:another-board')
+    applyWrites()
     if (outcome === 'resolve') pending.resolve('panel')
     else pending.reject(new Error('offline'))
     await flush()
@@ -66,6 +69,7 @@ for (const outcome of ['resolve', 'reject'] as const) {
     const board = mount(() => (++calls === 1 ? first.promise : second.promise))
     try {
       board.select('edit:second')
+      applyWrites()
       expect(calls).toBe(2)
       if (outcome === 'resolve') first.resolve('obsolete panel')
       else first.reject(new Error('offline'))
@@ -88,6 +92,7 @@ test('changing A to B to A cannot revive the first request', async () => {
   const board = mount(() => requests[calls++]!.promise)
   try {
     board.select('edit:second')
+    applyWrites()
     board.select('edit:first')
     requests[0]!.reject(new Error('old failure'))
     requests[1]!.resolve('old panel')
@@ -108,6 +113,7 @@ test('clearing selection cancels the pending failure callback', async () => {
   const board = mount(() => pending.promise)
   try {
     board.select(undefined)
+    applyWrites()
     pending.reject(new Error('offline'))
     await flush()
     expect(board.failed).toEqual([])
@@ -126,12 +132,14 @@ test('a shared import failure reports only for the current selection and a new r
   const board = mount(module.load)
   try {
     board.select('edit:second')
+    applyWrites()
     expect(calls).toBe(1)
     pending.reject(new Error('offline'))
     await flush()
     expect(board.failed).toEqual(['edit:second'])
     expect(board.request()).toBeUndefined()
     board.select('create')
+    applyWrites()
     await flush()
     expect(calls).toBe(2)
     expect(board.loaded).toEqual(['panel'])

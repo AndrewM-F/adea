@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { flush } from 'solid-js'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
@@ -571,6 +572,7 @@ test('the harness the person put first in Settings starts new sessions, and the 
   const original = harnessOrder.order()
   try {
     harnessOrder.makeDefault('codex')
+    flush()
     expect(preferredInstallation([claude, codex])?.id).toBe('x')
     const custom = launchCustomization(
       { ...facts(), installations: [claude, codex] },
@@ -580,6 +582,7 @@ test('the harness the person put first in Settings starts new sessions, and the 
     expect(custom.harnessOptions.map((option) => option.id)).toEqual(['codex', 'claude-code'])
   } finally {
     harnessOrder.makeDefault(original[0]!)
+    flush()
   }
 })
 

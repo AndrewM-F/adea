@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test'
-import { createRoot, createSignal } from 'solid-js'
+import { createRoot, createSignal, flush } from 'solid-js'
 import { ApiClientError } from '@adea-ai/api-client'
 import {
   createWorkspaceReadRecovery,
@@ -53,6 +53,7 @@ test('a lasting 403 spends the budget across pending re-reads, then is shown', a
   }))
 
   query.fail(new ApiClientError('forbidden', 403))
+  flush()
   expect(recovering()).toBe(true)
   await wait(20)
   expect(query.refetch).toHaveBeenCalledTimes(1)
@@ -60,12 +61,14 @@ test('a lasting 403 spends the budget across pending re-reads, then is shown', a
   expect(recovering()).toBe(true)
 
   query.fail(new ApiClientError('forbidden', 403))
+  flush()
   expect(recovering()).toBe(true)
   await wait(20)
   expect(query.refetch).toHaveBeenCalledTimes(2)
   expect(recovering()).toBe(true)
 
   query.fail(new ApiClientError('forbidden', 403))
+  flush()
   expect(recovering()).toBe(false)
   await wait(20)
   expect(query.refetch).toHaveBeenCalledTimes(2)
@@ -80,16 +83,20 @@ test('a re-read that loads ends the episode and restores the full budget', async
   }))
 
   query.fail(new ApiClientError('forbidden', 403))
+  flush()
   await wait(20)
   expect(query.refetch).toHaveBeenCalledTimes(1)
   query.succeed()
+  flush()
   expect(recovering()).toBe(false)
 
   // The next reconnect gets both re-reads again.
   query.fail(new ApiClientError('forbidden', 403))
+  flush()
   expect(recovering()).toBe(true)
   await wait(20)
   query.fail(new ApiClientError('forbidden', 403))
+  flush()
   expect(recovering()).toBe(true)
   await wait(20)
   expect(query.refetch).toHaveBeenCalledTimes(3)
@@ -103,6 +110,7 @@ test('a refusal that is not auth or network is shown at once', async () => {
     dispose: disposeRoot,
   }))
   query.fail(new ApiClientError('gone', 404))
+  flush()
   expect(recovering()).toBe(false)
   await wait(20)
   expect(query.refetch).not.toHaveBeenCalled()

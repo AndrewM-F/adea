@@ -10,7 +10,7 @@ import {
   type FirstRunFacts,
 } from '@adea-ai/dev-view/chat'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
-import { render } from 'solid-js/web'
+import { render } from '@solidjs/web'
 
 import LeadModelPane from '../../../../packages/workspace-ui/src/lead-model-pane'
 import ProvidersPane from '../../../../packages/workspace-ui/src/providers-pane'

@@ -5,12 +5,13 @@ import {
   createRoot,
   createSignal,
   onCleanup,
-  onMount,
+  onSettled,
   Show,
   useContext,
   type Accessor,
-  type JSX,
+  type Component,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { workspaceStore, type WorkspaceState } from '@adea-ai/state'
 
 import { createWorkspaceStatePersister } from './workspace-state-persister'
@@ -77,7 +78,8 @@ type RetiredPersistenceSession = Readonly<{
   flush: () => boolean
 }>
 
-const PersistenceContext = createContext<PersistenceContextValue>()
+// Optional: the hooks below fail closed outside the provider, so the default is null.
+const PersistenceContext = createContext<PersistenceContextValue | null>(null)
 
 function ownerToken(owner: WorkspacePersistenceOwner | undefined): string | undefined {
   if (!owner || !owner.id.trim()) return undefined
@@ -105,6 +107,7 @@ export function resolveWorkspacePersistenceOwner(
   return id ? { kind: 'principal', id } : undefined
 }
 
+// From a plain snapshot of the state (a store listener's, or `workspaceStore.snapshot()`).
 function persistedState(state: WorkspaceState): PersistedWorkspaceState {
   return {
     activeSurface: state.activeSurface,
@@ -258,7 +261,7 @@ function createPersistenceCoordinator() {
       storage,
       owner,
       writerId,
-      workspaceStore.getState().drafts
+      workspaceStore.snapshot().drafts
     )
     let sessionActive = true
     let remainingWriteRetries = ACTIVE_WRITE_RETRY_LIMIT
@@ -293,10 +296,12 @@ function createPersistenceCoordinator() {
       cancelActiveWriteRetry()
       persister.save(persistedState(state))
     }
-    writeNow(workspaceStore.getState())
+    writeNow(workspaceStore.snapshot())
+    // The store owns the subscription, so a lease may reconcile from an onSettled or an effect
+    // (where no primitive may be made); `unsubscribe` ends it with the session.
     const unsubscribe = workspaceStore.subscribe(writeNow)
     const flushLatest = () => {
-      writeNow(workspaceStore.getState())
+      writeNow(workspaceStore.snapshot())
       return persister.flush()
     }
     if (typeof window !== 'undefined') {
@@ -378,6 +383,8 @@ function createPersistenceCoordinator() {
     return true
   }
 
+  // The coordinator's own bookkeeping, run from a lease's onSettled or effect. It reads the
+  // store only through `workspaceStore.snapshot()`, so it never subscribes the caller.
   const reconcile = () => {
     cancelStorageReadRetry()
     const entries = [...leases.values()]
@@ -525,21 +532,26 @@ export function WorkspacePersistenceProvider(props: {
 }) {
   const [ready, setReady] = createSignal(false)
   const [status, setStatus] = createSignal<WorkspacePersistenceStatus>(EMPTY_STATUS)
-  const [continueSessionOnly, setContinueSessionOnly] = createSignal<() => void>(() => undefined)
+  // The function form computes the initial value, so it returns the no-op to hold.
+  const [continueSessionOnly, setContinueSessionOnly] = createSignal<() => void>(
+    () => () => undefined
+  )
   let lease: PersistenceLease | undefined
 
-  onMount(() => {
+  onSettled(() => {
     if (typeof window === 'undefined') return
     lease = persistenceCoordinator.register(props.owner(), setReady, setStatus)
     setContinueSessionOnly(() => () => lease?.continueSessionOnly())
   })
-  createEffect(() => {
-    const owner = props.owner()
-    lease?.update(owner)
-  })
+  createEffect(
+    () => props.owner(),
+    (owner) => {
+      lease?.update(owner)
+    }
+  )
   onCleanup(() => lease?.dispose())
 
-  return createComponent(PersistenceContext.Provider, {
+  return createComponent(PersistenceContext, {
     value: { ready, status, continueSessionOnly },
     get children() {
       return props.children
@@ -552,15 +564,27 @@ export function useWorkspacePersistence(): Accessor<boolean> {
   return useContext(PersistenceContext)?.ready ?? NEVER_READY
 }
 
+/**
+ * `Show` with element children. `createComponent` types a component from its last overload (a
+ * render callback), so the element-children overload is named here.
+ */
+const ShowWhen = Show as Component<{
+  when: boolean
+  fallback?: JSX.Element
+  children: JSX.Element
+}>
+
 /** Keeps owner-sensitive workspace content unmounted until its cache is safe. */
 export function WorkspacePersistenceGate(props: { fallback: JSX.Element; children: JSX.Element }) {
   const ready = useWorkspacePersistence()
-  return createComponent(Show, {
+  return createComponent(ShowWhen, {
     get when() {
       return ready()
     },
-    keyed: true,
-    fallback: props.fallback,
+    // A boolean `when`: keyed or not, the content mounts each time it turns true.
+    get fallback() {
+      return props.fallback
+    },
     get children() {
       return props.children
     },

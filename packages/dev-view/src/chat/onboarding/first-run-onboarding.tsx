@@ -1,5 +1,6 @@
 import type { HarnessInstallStatus } from '@adea-ai/types/dev-runtime'
-import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import type {
   FirstRunActionKind,
@@ -68,14 +69,12 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
   // harness opens it again. It waits while the GitButler offer is open, so it never covers it.
   let offered = false
   createEffect(
-    on(
-      () => facts().harness.state === 'none' && !gitButlerOfferOpen(),
-      (ready) => {
-        if (!ready || offered) return
-        offered = true
-        setPicking(true)
-      }
-    )
+    () => facts().harness.state === 'none' && !gitButlerOfferOpen(),
+    (ready) => {
+      if (!ready || offered) return
+      offered = true
+      setPicking(true)
+    }
   )
   const controller = createFirstRunController({
     createConversation: (request) => props.port.createConversation(request),
@@ -113,7 +112,7 @@ export function FirstRunOnboarding(props: FirstRunOnboardingProps): JSX.Element 
   }
 
   return (
-    <main class="dev-onboarding" aria-busy={pending() || state().busy}>
+    <main class="dev-onboarding" aria-busy={pending() || state().busy ? 'true' : 'false'}>
       <section class="dev-onboarding__panel" aria-labelledby="dev-onboarding-title">
         <Text as="p" variant="overline">
           ADEA chat

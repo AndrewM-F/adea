@@ -30,23 +30,23 @@ import {
   SidebarNavRow,
   SidebarNavSection,
 } from '@adea-ai/ui/components/layout/sidebar-nav'
-import { Bot, Ellipsis, FolderSync, MessageCircle, Plus, Users, X } from 'lucide-solid'
+import { Bot, Ellipsis, FolderSync, MessageCircle, Plus, Users, X } from '@lucide/solid'
 import {
   createMemo,
+  createProjection,
   createRenderEffect,
-  createSelector,
   createSignal,
   For,
   lazy,
+  Loading,
   onCleanup,
-  onMount,
+  onSettled,
   Show,
-  Suspense,
   children as resolveChildren,
   type Accessor,
   untrack,
-  type JSX,
 } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 import { createMediaQuery } from '@adea-ai/app-framework/app-utilities'
 import { type ContextualSidebarRenderContext } from '@adea-ai/ui/components/layout/contextual-sidebar'
 import { useWorkspaceState, wideViewportAtLoad } from '@adea-ai/state'
@@ -141,12 +141,17 @@ function ConversationRowControls(props: {
   touchTarget?: 'comfortable'
 }) {
   // Read once: the menu opens as it mounts, never again from this flag.
-  onMount(() => {
+  onSettled(() => {
     if (untrack(() => props.openMenu)) props.onMenuOpenChange(true)
   })
   return (
     <>
-      <DropdownMenu open={props.menuOpen} onOpenChange={props.onMenuOpenChange}>
+      <DropdownMenu
+        open={props.menuOpen}
+        onOpenChange={props.onMenuOpenChange}
+        placement="bottom-end"
+        gutter={4}
+      >
         <DropdownMenuTrigger
           as={ActionButton}
           variant="ghost"
@@ -160,10 +165,8 @@ function ConversationRowControls(props: {
         </DropdownMenuTrigger>
         <DropdownMenuContent
           hideArrow
-          placement="bottom-end"
-          gutter={4}
           portalMount={props.portalMount}
-          class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto"
+          class="max-h-(--available-height) overflow-x-hidden overflow-y-auto"
         >
           <NavMenuItems
             items={CONVERSATION_MENU}
@@ -420,7 +423,13 @@ function ConversationsSection(props: {
     if (!count && !state?.manuallyUnread) return undefined
     return count > 99 ? '99+' : count ? String(count) : '•'
   }
-  const isSelected = createSelector(() => props.selectedChannelId)
+  // One entry per selected id, so a selection change re-runs only the two rows it touches.
+  const selection = createProjection<Record<string, true>>((draft) => {
+    const id = props.selectedChannelId
+    for (const key of Object.keys(draft)) if (key !== id) delete draft[key]
+    if (id) draft[id] = true
+  }, {})
+  const isSelected = (channelId: string) => selection[channelId] === true
   /*
    * A right-click opens the conversation's options at the pointer, as a Dev view row does. The
    * row names itself while the event bubbles; the list's one context menu then opens for it.
@@ -547,7 +556,7 @@ function ConversationsSection(props: {
             <For each={groupChannelRows()}>{(entry) => renderLocalChannel(entry.item)}</For>
           </div>
         </ContextMenuTrigger>
-        <ContextMenuContent class="max-h-(--kb-popper-available-height) overflow-x-hidden overflow-y-auto">
+        <ContextMenuContent class="max-h-(--available-height) overflow-x-hidden overflow-y-auto">
           <Show when={menuChannel()}>
             {(channel) => (
               <NavMenuItems
@@ -658,15 +667,17 @@ export function AgentSidebar(props: Props) {
   const active = useViewActive()
   const open = () => props.mobileOpen && (active() || !isNarrowViewport())
   const [desktopAside, setDesktopAside] = createSignal<HTMLElement>()
-  createRenderEffect(() => {
-    const aside = desktopAside()
-    if (!aside) return
-    // Out of the accessibility tree too: content-visibility skips the aside's contents, not
-    // the landmark itself.
-    for (const name of ['data-kept-hidden', 'aria-hidden'])
-      if (props.kept) aside.setAttribute(name, name === 'aria-hidden' ? 'true' : '')
-      else aside.removeAttribute(name)
-  })
+  createRenderEffect(
+    () => ({ aside: desktopAside(), kept: props.kept }),
+    ({ aside, kept }) => {
+      if (!aside) return
+      // Out of the accessibility tree too: content-visibility skips the aside's contents, not
+      // the landmark itself.
+      for (const name of ['data-kept-hidden', 'aria-hidden'])
+        if (kept) aside.setAttribute(name, name === 'aria-hidden' ? 'true' : '')
+        else aside.removeAttribute(name)
+    }
+  )
   const [renaming, setRenaming] = createSignal<ChannelSummary | null>(null)
   const [actionError, setActionError] = createSignal<string | null>(null)
   createNoticeToast(actionError, { key: 'agent-sidebar-action' })
@@ -700,10 +711,7 @@ export function AgentSidebar(props: Props) {
         ]
       : []
   })
-  onMount(() => {
-    const unregister = props.host.registerBreadcrumbs?.(breadcrumbs)
-    if (unregister) onCleanup(unregister)
-  })
+  onSettled(() => props.host.registerBreadcrumbs?.(breadcrumbs))
 
   const hasUnread = () => readStateHasUnread(props.readState)
   const copyChannelLink = (channel: ChannelSummary) => {
@@ -763,16 +771,14 @@ export function AgentSidebar(props: Props) {
     const toastId = toast.show({
       title: `${conversationLabel(channel)} deleted`,
       duration,
-      // A getter, so the Undo is built inside the toast and shares its lifetime; this runs from a
-      // click, which has no owner of its own.
-      get action() {
-        return (
-          <DeleteUndoAction
-            onUndo={() => undoDelete(channel.id)}
-            onClose={() => commitDelete(channel.id)}
-          />
-        )
-      },
+      // A function, so the toast card builds the Undo when it inserts it and the Undo shares the
+      // card's lifetime; this runs from a click, which has no owner of its own.
+      action: () => (
+        <DeleteUndoAction
+          onUndo={() => undoDelete(channel.id)}
+          onClose={() => commitDelete(channel.id)}
+        />
+      ),
     })
     const pending = pendingDeletes.get(channel.id)
     if (pending) pending.toastId = toastId
@@ -875,22 +881,19 @@ export function AgentSidebar(props: Props) {
         titleVisibility="mobile"
         content={renderSidebarContent}
       />
-      <Suspense fallback={null}>
-        <Show when={renaming()}>
-          {(target) => {
-            const channel = target()
-            return (
-              <RenameConversationDialog
-                busy={props.channelBusy}
-                initialTitle={channel.title}
-                onClose={() => setRenaming(null)}
-                onSave={(title) => props.onRenameChannel(channel, title)}
-                open
-              />
-            )
-          }}
+      <Loading fallback={null}>
+        <Show when={renaming()} keyed>
+          {(channel) => (
+            <RenameConversationDialog
+              busy={props.channelBusy}
+              initialTitle={channel.title}
+              onClose={() => setRenaming(null)}
+              onSave={(title) => props.onRenameChannel(channel, title)}
+              open
+            />
+          )}
         </Show>
-      </Suspense>
+      </Loading>
     </>
   )
 }

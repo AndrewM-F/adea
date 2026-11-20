@@ -24,18 +24,9 @@ import {
 import { InputGroupInput } from '@adea-ai/ui/components/ui/input-group'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { Bot, EllipsisVertical, Info, Lock, Search, X } from 'lucide-solid'
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  on,
-  onCleanup,
-  Show,
-  untrack,
-  type JSX,
-} from 'solid-js'
+import { Bot, EllipsisVertical, Info, Lock, Search, X } from '@lucide/solid'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { type JSX } from '@solidjs/web'
 
 import {
   addPeopleDescription,
@@ -236,7 +227,7 @@ function MemberPicker(props: {
               </Show>
             </>
           }
-          aria-invalid={props.problems[item.choice.key] ? true : undefined}
+          aria-invalid={props.problems[item.choice.key] ? 'true' : undefined}
         />
         <Show when={props.problems[item.choice.key]}>
           {(problem) => (
@@ -389,8 +380,11 @@ export function GroupManageDialog(props: {
   const [draft, setDraft] = createSignal<RosterDraft>(emptyDraft)
   const [failure, setFailure] = createSignal<GroupFailure | null>(null)
   const [pending, setPending] = createSignal(false)
-  const [reviewed, setReviewed] = createSignal(props.channel.version)
-  const [rosterAtReview, setRosterAtReview] = createSignal(props.channel.participants)
+  // The version and roster the member reviewed: snapshots, moved on only by a review or a context change.
+  const [reviewed, setReviewed] = createSignal(untrack(() => props.channel.version))
+  const [rosterAtReview, setRosterAtReview] = createSignal(
+    untrack(() => props.channel.participants)
+  )
   const [local, setLocal] = createSignal<string | null>(null)
   const [saved, setSaved] = createSignal(false)
   let inFlight = false
@@ -426,15 +420,13 @@ export function GroupManageDialog(props: {
   }
   onCleanup(invalidate)
   createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (open) return
-        invalidate()
-        setPending(false)
-      },
-      { defer: true }
-    )
+    () => props.open,
+    (open) => {
+      if (open) return
+      invalidate()
+      setPending(false)
+    },
+    { defer: true }
   )
   // Set when the last save's outcome was not known, so a conflict right after it is explained truthfully.
   let unclear = false
@@ -451,29 +443,27 @@ export function GroupManageDialog(props: {
   const hidden = () => !sameWorkspace() || unavailable()
 
   createEffect(
-    on(
-      context,
-      () => {
-        generation += 1
-        inFlight = false
-        unclear = false
-        setPending(false)
-        setDraft(emptyDraft)
-        setFailure(null)
-        setLocal(null)
-        setSaved(false)
-        setReviewed(props.channel.version)
-        setRosterAtReview(props.channel.participants)
-        grantGeneration += 1
-        setStanding(null)
-        setStandingFailed(false)
-        setForeign([])
-        setGrantBusy(null)
-        setConfirmRevoke(null)
-        setGrantNote(null)
-      },
-      { defer: true }
-    )
+    context,
+    () => {
+      generation += 1
+      inFlight = false
+      unclear = false
+      setPending(false)
+      setDraft(emptyDraft)
+      setFailure(null)
+      setLocal(null)
+      setSaved(false)
+      setReviewed(props.channel.version)
+      setRosterAtReview(props.channel.participants)
+      grantGeneration += 1
+      setStanding(null)
+      setStandingFailed(false)
+      setForeign([])
+      setGrantBusy(null)
+      setConfirmRevoke(null)
+      setGrantNote(null)
+    },
+    { defer: true }
   )
 
   const loadStanding = async () => {
@@ -506,16 +496,16 @@ export function GroupManageDialog(props: {
     }
   }
   createEffect(
-    on([() => props.open, context, () => props.channel.version], ([open]) => {
-      if (!open) return
-      void untrack(loadStanding)
-    })
+    () => [props.open, context(), props.channel.version] as const,
+    ([open]) => {
+      if (open) void loadStanding()
+    }
   )
   createEffect(
-    on([() => props.open, context], ([open]) => {
-      if (!open) return
-      void untrack(loadForeign)
-    })
+    () => [props.open, context()] as const,
+    ([open]) => {
+      if (open) void loadForeign()
+    }
   )
 
   const participantOf = (key: string) =>
@@ -811,7 +801,7 @@ export function GroupManageDialog(props: {
       >
         <div
           class="flex min-w-0 flex-col gap-3"
-          aria-busy={pending()}
+          aria-busy={pending() ? 'true' : 'false'}
           data-group-manage={addMode() ? 'add' : 'manage'}
         >
           <Show when={stale()}>

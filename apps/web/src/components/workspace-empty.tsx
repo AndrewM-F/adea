@@ -45,7 +45,7 @@ export function WorkspaceEmpty(props: {
         class="max-w-sm"
         value={name()}
         disabled={pending()}
-        maxLength={80}
+        maxlength={80}
         onInput={(event) => setName(event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') void create()

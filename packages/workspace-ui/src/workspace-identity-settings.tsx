@@ -6,7 +6,7 @@ import { IconPickerDropdown, isShellIconKey } from '@adea-ai/ui/components/compo
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createEffect, createSignal } from 'solid-js'
+import { createSignal } from 'solid-js'
 /** The color the picker starts on before a custom accent is chosen. */
 const EXAMPLE_ACCENT_DIGITS = '7c3aed'
 
@@ -21,9 +21,9 @@ export function WorkspaceIdentitySettings(props: {
   onUpdate?: (update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>) => Promise<void>
   workspace: WorkspaceSummary
 }) {
-  const [name, setName] = createSignal(props.workspace.name)
+  // Follows the stored name; typing edits it until the host's refetch brings the next one.
+  const [name, setName] = createSignal(() => props.workspace.name)
   const [state, setState] = createSignal<SaveState>('idle')
-  createEffect(() => setName(props.workspace.name))
 
   const defaultIcon = () => (props.workspace.isPersonal ? ('home' as const) : ('box' as const))
   // An accessor, not a conditional prop: the picker reads it from its change handler.
@@ -87,7 +87,7 @@ export function WorkspaceIdentitySettings(props: {
         <Input
           aria-label="Workspace name"
           value={name()}
-          maxLength={80}
+          maxlength={80}
           disabled={!editable()}
           onInput={(event) => setName(event.currentTarget.value)}
           onBlur={commitName}
