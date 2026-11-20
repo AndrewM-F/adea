@@ -25,6 +25,7 @@ import {
   type BoundDevOperationMetadata,
 } from '../browser/command-core'
 import type { DevRuntimeService } from '../platform'
+import { announceGitButlerState } from './state-events'
 
 export class GitButlerClientError extends Error {
   constructor(
@@ -70,7 +71,9 @@ export function createGitButlerClient(
         error?.message ?? 'GitButler failed.'
       )
     }
-    return decodeGitButlerState(reply.value)
+    const state = decodeGitButlerState(reply.value)
+    announceGitButlerState(state)
+    return state
   }
 
   return {
