@@ -107,6 +107,15 @@ async function traverse(page: Page, budget = 90): Promise<Stop[]> {
   const stops: Stop[] = []
   for (let press = 0; press < budget; press += 1) {
     await page.keyboard.press('Tab')
+    // A citation's keyboard peek closes when focus leaves it. Let its exit animation leave the
+    // document before judging what covers the newly focused stop, or the closing card hides the
+    // next badge by a frame.
+    await page.evaluate(async () => {
+      for (let frame = 0; frame < 20; frame += 1) {
+        if (!document.querySelector('[data-popper-positioner] [data-closed]')) return
+        await new Promise<void>((next) => requestAnimationFrame(() => next()))
+      }
+    })
     const stop = await page.evaluate((index) => {
       const element = document.activeElement as HTMLElement | null
       if (!element || element === document.body) return null

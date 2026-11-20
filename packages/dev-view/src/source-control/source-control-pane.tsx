@@ -1435,8 +1435,10 @@ function toWorkspacePath(
 function describeError(reply: unknown): string {
   const error = reply as { error?: { code?: string; message?: string } }
   const code = error?.error?.code ?? 'error'
-  // GitHub is optional: a device without a signed-in `gh` says so plainly, not with the CLI's own text.
-  if (code === 'unauthenticated') return githubNotConnectedNotice
+  // GitHub is optional: a device without `gh`, or without a signed-in `gh`, says so plainly, not
+  // with the CLI's own text.
+  if (code === 'unauthenticated' || code === 'capability_unavailable')
+    return githubNotConnectedNotice
   const message = truncateUntrusted(error?.error?.message ?? 'operation failed')
   return `${code}: ${message}`
 }

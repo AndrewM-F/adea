@@ -111,7 +111,7 @@ export function truncateUntrusted(text: string, budget = 200): string {
   return printable.length > budget ? `${printable.slice(0, budget - 1)}…` : printable
 }
 
-/** Shown when GitHub actions are refused because this device has no signed-in GitHub CLI. Local
- *  source control (stage, commit, history) never needs it. */
+/** Shown when GitHub actions are refused because this device has no GitHub CLI or no signed-in
+ *  GitHub CLI. Local source control (stage, commit, history) never needs it. */
 export const githubNotConnectedNotice =
-  'GitHub isn’t connected. Run gh auth login to push or open PRs.'
+  'GitHub isn’t connected. Install the GitHub CLI (gh) and run gh auth login to push or open PRs.'
