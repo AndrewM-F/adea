@@ -100,18 +100,12 @@ export function pullLatestMain(input: {
       ok: false,
       message: `Could not read the checkout${lastLine(dirty.output) ? `: ${lastLine(dirty.output)}` : '.'}`,
     }
-  // A modified bun.lock is what a plain `bun install` leaves behind on this platform; the app's own
-  // install does that, so it is restored instead of blocking the person's pull.
+  // bun.lock is no exception: every install here is `--frozen-lockfile` and never writes it, so a
+  // modified lockfile is someone's edit and is preserved (#283).
   const localChanges = dirty.output
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '')
-  if (localChanges.length > 0 && localChanges.every((line) => line === 'M bun.lock')) {
-    const restored = run('git', ['checkout', '--', 'bun.lock'], checkout)
-    if (restored.status !== 0)
-      return { ok: false, message: `Could not restore bun.lock: ${lastLine(restored.output)}` }
-    return pullLatestMain(input)
-  }
   if (localChanges.length > 0)
     return {
       ok: false,

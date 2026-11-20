@@ -28,8 +28,10 @@ import {
 } from '../cloud-proxy'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
 import { installStandardApplicationMenu, menuActionHandler, menuVariantFrom } from '../native-menu'
+import { createShellLog } from '../shell-log'
 import {
   DESKTOP_AUTH_CALLBACK_READY_EVENT,
+  DESKTOP_AUTH_CALLBACK_REFUSED_EVENT,
   createDesktopAuthCallbackReceiver,
   writeDesktopAuthCallback,
   type DesktopAuthorizationAttempt,
@@ -164,6 +166,8 @@ const CLIENT_ROOT =
 assertProfileDataDir(ACTIVE_DESKTOP_PROFILE)
 const DATA_DIR =
   process.env.ADEA_DATA_DIR ?? join(process.env.HOME ?? '.', 'Library/Application Support/Adea')
+// Console plus `<data dir>/logs/shell.log`: a packaged app's stdout is /dev/null (#267).
+const shellLog = createShellLog(DATA_DIR)
 // A Dock or Finder launch has launchd's bare PATH; add the login shell's so installed harnesses and
 // the runtimes they need (node, bun, python) are found. Discovery waits for it before scanning.
 const loginShellPathImport = importLoginShellPath(process.env)
@@ -770,8 +774,11 @@ const authCallbackReceiver = createDesktopAuthCallbackReceiver({
       // handoff, so a later delivery may retry safely.
       writeDesktopAuthCallback(DATA_DIR, callback)
     } catch (error) {
-      console.log(
-        `desktop shell: could not queue the adea://auth/callback handoff (${String(error)})`
+      // The error's own text is not logged: a filesystem error can echo the path and payload.
+      shellLog(
+        `desktop shell: could not queue the adea://auth/callback handoff (${
+          error instanceof Error && 'code' in error ? String(error.code) : 'write failed'
+        })`
       )
       return 'failed'
     }
@@ -787,9 +794,15 @@ const authCallbackReceiver = createDesktopAuthCallbackReceiver({
   },
   onReceipt: (receipt) => {
     if (receipt.status === 'delivered') {
-      console.log('desktop shell: queued the adea://auth/callback handoff')
+      shellLog('desktop shell: queued the adea://auth/callback handoff')
     } else if (receipt.status === 'rejected') {
-      console.log(`desktop shell: refused an adea://auth/callback (${receipt.reason})`)
+      // The typed reason only; `detail` and the URL can carry callback parameters.
+      shellLog(`desktop shell: refused an adea://auth/callback (${receipt.reason})`)
+      try {
+        gateway.publish(DESKTOP_AUTH_CALLBACK_REFUSED_EVENT, { reason: receipt.reason })
+      } catch {
+        // The renderer's wait times out on its own.
+      }
     }
   },
 })
