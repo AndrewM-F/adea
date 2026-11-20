@@ -5,9 +5,7 @@
 //
 // It needs the built desktop client (apps/web/dist-desktop/client) and the pinned Herdr Core staged
 // at apps/desktop/shell/build/herdr-core. prepareHeadlessShell makes whichever is missing, once per
-// worker, so the specs run in the e2e lane on a fresh checkout. CI also rebuilds the client: a
-// reused build directory can carry the client another commit built, and the specs must exercise
-// this checkout's source.
+// worker, so the specs run in the e2e lane on a fresh checkout.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,9 +13,6 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 
 import { readCorePin, stageHerdrCore } from '../../../desktop/scripts/herdr-core.mjs'
 import { dataDirCoreSessionName } from '../../../desktop/shell/src/desktop-profile'
-import { harnessFamilySpecs } from '../../../desktop/shell/src/dev-runtime/discovery/families'
-import { importLoginShellPath } from '../../../desktop/shell/src/dev-runtime/discovery/login-path'
-import { createLocalExecutableDiscoverySource } from '../../../desktop/shell/src/dev-runtime/discovery/source'
 import {
   detectGitButler,
   type GitButlerDetection,
@@ -29,17 +24,6 @@ const coreBinary = resolve(root, 'apps/desktop/shell/build/herdr-core/herdr-core
 
 let prepared: Promise<void> | undefined
 
-/** The harness families the shell's discovery finds with this environment, as the shell runs it. */
-async function detectHarnesses(env: Record<string, string | undefined>): Promise<string[]> {
-  const scan = { ...env }
-  const report = await createLocalExecutableDiscoverySource({
-    specs: harnessFamilySpecs,
-    env: scan,
-    ready: () => importLoginShellPath(scan),
-  }).discover({ now: new Date().toISOString() })
-  return report.connections.map((connection) => connection.family)
-}
-
 /**
  * Builds the desktop client and stages the pinned Herdr Core when this checkout has neither, so the
  * real-runtime specs need no setup of their own. A spec's beforeAll awaits it with a long timeout:
@@ -47,7 +31,7 @@ async function detectHarnesses(env: Record<string, string | undefined>): Promise
  */
 export function prepareHeadlessShell(): Promise<void> {
   prepared ??= (async () => {
-    if (!existsSync(clientIndex) || process.env.CI) {
+    if (!existsSync(clientIndex)) {
       const build = spawnSync('bun', ['run', '--cwd', 'apps/desktop', 'shell:client:build'], {
         cwd: root,
         encoding: 'utf8',
@@ -86,12 +70,6 @@ export type HeadlessShell = {
    * repository offers, and with Auto whether worktrees are on.
    */
   gitButler: GitButlerDetection
-  /**
-   * The harnesses the shell finds, read the way the shell reads them (its PATH with the login
-   * shell's added). With none, the first-run picker opens by itself once the GitButler offer, if
-   * any, has closed.
-   */
-  harnesses: readonly string[]
   stop(): Promise<void>
 }
 
@@ -195,7 +173,6 @@ export async function startHeadlessShell(
       { mode: 0o755 }
     )
   }
-  const shellPath = process.env.SHELL || '/bin/bash'
   const path = options.gitButlerVersion
     ? `${bin}${delimiter}${process.env.PATH ?? ''}`
     : process.env.PATH
@@ -244,7 +221,7 @@ export async function startHeadlessShell(
             XDG_RUNTIME_DIR: runtimeDir(base),
           }
         : {}),
-      SHELL: shellPath,
+      SHELL: process.env.SHELL || '/bin/bash',
       // What the native folder panel answers: the folder that holds the repository.
       ADEA_HEADLESS_FOLDER_PICK: base,
     },
@@ -289,6 +266,5 @@ export async function startHeadlessShell(
     throw error
   }
   const gitButler = await detectGitButler({ env: { PATH: path }, home })
-  const harnesses = await detectHarnesses({ PATH: path, HOME: home, SHELL: shellPath })
-  return { origin, repository, worktrees, gitButler, harnesses, stop }
+  return { origin, repository, worktrees, gitButler, stop }
 }
