@@ -462,6 +462,82 @@ test.describe('with an older GitButler on PATH and worktrees on Auto', () => {
   })
 })
 
+/** Settings › Source control, opened the way a person opens it. */
+async function openSourceControlSettings(page: Page) {
+  await page.getByRole('button', { name: 'User settings' }).click()
+  await page.getByRole('menuitem', { name: /^Settings/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await dialog.getByRole('tab', { name: 'Source control', exact: true }).click()
+  return dialog
+}
+
+// A GitButler ADEA can drive, with the Worktrees switch on Auto: GitButler mode. The project is its
+// checkout, sessions share it, and the Worktrees switch in Settings › Source control is the way back
+// to worktrees.
+test.describe('with a supported GitButler on PATH and worktrees on Auto', () => {
+  onShell('auto', { gitButlerVersion: '0.23.2' })
+
+  test('ADEA uses it: sessions share the checkout and Settings says it is ready', async ({
+    page,
+  }) => {
+    expect(shell.gitButler).toMatchObject({
+      state: 'installed',
+      version: '0.23.2',
+      supported: true,
+    })
+    await openDev(page)
+    await addProjectWithRepository(page)
+    await expect(page.getByText('Using your GitButler 0.23.2', { exact: true })).toBeVisible()
+    await expect(page.getByRole('alertdialog', { name: /Hate worktrees\?/ })).toHaveCount(0)
+
+    await page
+      .getByRole('treeitem', { name: new RegExp(project()) })
+      .first()
+      .hover()
+    await expect(page.getByRole('button', { name: `New worktree in ${project()}` })).toHaveCount(0)
+    await page.getByRole('button', { name: `New session in ${project()}` }).click()
+    await expect(page.locator('.xterm-screen')).toBeVisible({ timeout: 30_000 })
+    await page.locator('.xterm-screen').click()
+    await page.keyboard.type('touch typed-with-gitbutler')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => checkoutHas('typed-with-gitbutler'), { timeout: 20_000 }).toBe(true)
+
+    const dialog = await openSourceControlSettings(page)
+    const panel = dialog.getByRole('tabpanel')
+    await expect(panel.getByText('0.23.2', { exact: true })).toBeVisible()
+    await expect(panel.getByText('Ready', { exact: true })).toBeVisible()
+    await expect(panel.getByRole('switch', { name: 'Worktrees', exact: true })).not.toBeChecked()
+    await expectInsideWindow(page, dialog, 0)
+  })
+
+  test('turning Worktrees on in Settings brings New worktree back', async ({ page }) => {
+    await openDev(page)
+    await addProjectWithRepository(page)
+    const dialog = await openSourceControlSettings(page)
+    const worktrees = dialog
+      .getByRole('tabpanel')
+      .getByRole('switch', { name: 'Worktrees', exact: true })
+    await expect(worktrees).not.toBeChecked()
+    // The switch's input sits under its drawn track, so it is toggled from the keyboard.
+    await worktrees.press('Space')
+    await expect(worktrees).toBeChecked()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+
+    // The sidebar follows the switch: the New worktree row comes back above the projects.
+    await expect(page.getByRole('button', { name: 'New worktree', exact: true })).toBeVisible()
+    await page
+      .getByRole('treeitem', { name: new RegExp(project()) })
+      .first()
+      .hover()
+    await page.getByRole('button', { name: `New worktree in ${project()}` }).click()
+    const worktree = page.getByRole('dialog', { name: new RegExp(`New worktree in ${project()}`) })
+    await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/back-on')
+    await createWorktree(worktree)
+    await expect(page.getByRole('tree').getByText('feature/back-on')).toBeVisible()
+  })
+})
+
 // Settings against the real runtime, at the two Mac windows and a 768 px tablet width: every page
 // fits its dialog across, and its last control can be scrolled to with the wheel (a clipped page
 // that cannot scroll is the failure this catches).

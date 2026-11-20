@@ -103,6 +103,7 @@ import {
   writeDevNavMarks,
   type DevNavMarks,
 } from './nav-marks'
+import { onGitButlerState } from '../gitbutler/state-events'
 import { gitButlerUpdateNeeded } from '../gitbutler/update-needed'
 
 const DevNameDialog = lazy(() =>
@@ -590,6 +591,16 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       return undefined
     }
   }
+
+  // A state another surface read (Settings › Source control after the Worktrees switch) is the
+  // newest one: take it now, and let it win over a read of ours still on its way.
+  onCleanup(
+    onGitButlerState((next) => {
+      if (!production()) return
+      gitButlerRead.invalidate()
+      setGitButler(next)
+    })
+  )
 
   const refreshRead = createLatest()
   const refresh = async () => {
