@@ -30,6 +30,7 @@ import { Show, createSignal, onCleanup, onMount, untrack } from 'solid-js'
 
 import { GITBUTLER_CREDITS, GitButlerClientError, type GitButlerClient } from './client'
 import { GitButlerMark } from './mark'
+import { holdGitButlerOfferOpen } from './offer-open'
 import { gitButlerUpdateNeeded } from './update-needed'
 
 /** How often a running install is polled for progress. */
@@ -220,6 +221,8 @@ export function GitButlerConsentCard(props: GitButlerConsentCardProps) {
     stopTracking = trackGitButlerInstall(props.client, follow)
   }
 
+  // Held from the first render, so a modal that would open by itself waits for this one.
+  onCleanup(holdGitButlerOfferOpen())
   onMount(() => {
     if (props.state.install.state === 'installing') startTracking()
     else if (props.state.install.state === 'failed') setFailure(props.state.install.message)
