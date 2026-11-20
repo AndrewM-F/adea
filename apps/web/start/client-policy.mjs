@@ -17,6 +17,8 @@ export function forbiddenClientModule(id) {
       path
     ) ||
     /\/apps\/web\/src\/server\//.test(path) ||
+    // Effect is the server runtime (adea#284); no Effect runtime crosses into the browser.
+    /\/node_modules\/(?:effect|@effect\/[^/]+)\//.test(path) ||
     /\/packages\/auth\/(?:src|dist)\/(?:server|start|desktop-server|desktop-http-server|config|security|better-auth-server)\./.test(
       path
     ) ||

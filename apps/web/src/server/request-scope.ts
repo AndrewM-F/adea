@@ -1,9 +1,16 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { Effect, Exit, Scope as EffectScope } from 'effect'
 
 type Closer = () => Promise<void> | void
 
 type Scope = {
-  readonly closers: Set<Closer>
+  /**
+   * The request's Effect scope. Every closer is one of its finalizers, so Effect resources
+   * acquired into it (`RequestResources` in `effect/services.ts`) and plain closers close
+   * together, exactly once. Finalizers run in parallel, like the `Promise.allSettled` this
+   * replaced.
+   */
+  readonly effectScope: EffectScope.Closeable
   readonly values: Map<symbol, unknown>
   /** Set the moment teardown starts; nothing may be registered or created after. */
   closed: boolean
@@ -66,7 +73,11 @@ export type RequestScope = Readonly<{
 }>
 
 export function openRequestScope(): RequestScope {
-  const state: Scope = { closers: new Set<Closer>(), values: new Map(), closed: false }
+  const state: Scope = {
+    effectScope: EffectScope.makeUnsafe('parallel'),
+    values: new Map(),
+    closed: false,
+  }
   let holds = 0
   let ended = false
   let teardown: Promise<void> | undefined
@@ -81,10 +92,9 @@ export function openRequestScope(): RequestScope {
     if (teardown) return teardown
     if (!ended || holds > 0) return Promise.resolve()
     state.closed = true
-    const pending = [...state.closers]
-    state.closers.clear()
     state.values.clear()
-    teardown = Promise.allSettled(pending.map(async (close) => close())).then(finish)
+    // Finalizers never fail (see `finalizer`), so this settles after the last closer settles.
+    teardown = Effect.runPromise(EffectScope.close(state.effectScope, Exit.void)).then(finish)
     return teardown
   }
 
@@ -142,7 +152,29 @@ export function registerRequestCleanup(closer: Closer): void {
       .catch(() => undefined)
     return
   }
-  store.closers.add(closer)
+  Effect.runSync(EffectScope.addFinalizer(store.effectScope, finalizer(closer)))
+}
+
+/** A closer as a finalizer that never fails: a throwing or rejecting closer cannot stop the rest. */
+function finalizer(closer: Closer): Effect.Effect<void> {
+  return Effect.promise(() =>
+    Promise.resolve()
+      .then(closer)
+      .then(
+        () => undefined,
+        () => undefined
+      )
+  )
+}
+
+/**
+ * The current request's Effect scope, or `undefined` outside a request scope or once it began
+ * closing. Only `effect/boundary.ts` reads this; request code uses `RequestResources` instead.
+ */
+export function currentRequestEffectScope(): EffectScope.Scope | undefined {
+  const store = scope.getStore()
+  if (!store || store.closed) return undefined
+  return store.effectScope
 }
 
 /**
